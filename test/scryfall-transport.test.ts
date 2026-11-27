@@ -54,6 +54,8 @@ async function scryfallStandIn(answers: Answer[], tls = true) {
   const server: Server = tls
     ? createHttpsServer({ key, cert }, onRequest)
     : createHttpServer(onRequest);
+  const connections = { opened: 0 };
+  server.on("connection", () => connections.opened++);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   onTestFinished(async () => {
@@ -61,7 +63,7 @@ async function scryfallStandIn(answers: Answer[], tls = true) {
     await new Promise((done) => server.close(done));
   });
   const standIn: ScryfallStandIn = { port: (server.address() as AddressInfo).port, ca: cert };
-  return { standIn, arrivals };
+  return { standIn, arrivals, connections };
 }
 
 // A server that writes `head` when a request comes, and then nothing more, keeping the
@@ -80,6 +82,16 @@ async function stoppingStandIn(head: string): Promise<ScryfallStandIn> {
     await new Promise((done) => server.close(done));
   });
   return { port: (server.address() as AddressInfo).port };
+}
+
+// The transport's 10 seconds for a connection to open, 100 ms in this test.
+function shortConnect() {
+  const setTimeout = globalThis.setTimeout;
+  const shortened = vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation(((handler: () => void, ms?: number) =>
+      setTimeout(handler, ms === 10_000 ? 100 : ms)) as typeof globalThis.setTimeout);
+  onTestFinished(() => shortened.mockRestore());
 }
 
 // The transport's 300 seconds to wait, 100 ms in this test.
@@ -174,6 +186,18 @@ describe("Scryfall's transport", () => {
     expect(waited).toEqual([1000]);
   });
 
+  // A request on an open connection goes out at once, in its turn; one on a new
+  // connection waits for it to open, and may reach Scryfall late.
+  it("keeps its connection open for the next request", async () => {
+    const scryfall = await scryfallStandIn([json({ n: 1 }), json({ n: 2 }), json({ n: 3 })]);
+    const client = createHttpClient({ scryfallStandIn: scryfall.standIn });
+
+    for (const n of [1, 2, 3]) expect(await client.getJson(`${sets}?n=${n}`)).toEqual({ n });
+
+    expect(scryfall.arrivals).toHaveLength(3);
+    expect(scryfall.connections.opened).toBe(1);
+  });
+
   it("saves a download as it streams in", async () => {
     const file = Buffer.alloc(3 * 1024 * 1024, "lcb");
     const scryfall = await scryfallStandIn([
@@ -254,6 +278,19 @@ describe("Scryfall's transport", () => {
     ).rejects.toThrow(
       "http://api.scryfall.com/sets: gave up after 1 try (no answer for 300 seconds)",
     );
+  });
+
+  it("gives up on a connection that doesn't open in 10 seconds", async () => {
+    shortConnect();
+    const silent = await stoppingStandIn("");
+    const { pace, turns } = countedPace();
+
+    await expect(
+      createHttpClient({ scryfallStandIn: silent, scryfallPace: pace, maxRetries: 0 }).getJson(
+        sets,
+      ),
+    ).rejects.toThrow(`${sets}: gave up after 1 try (no connection in 10 seconds)`);
+    expect(turns.taken).toBe(1);
   });
 
   it("fails a request that closes with no answer, as after a 101", async () => {

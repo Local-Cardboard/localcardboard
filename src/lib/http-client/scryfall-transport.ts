@@ -1,16 +1,26 @@
-import { request as httpRequest, type IncomingMessage } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest, type IncomingMessage } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import type { LookupFunction } from "node:net";
 import { Readable } from "node:stream";
 
 // fetch sends a request again by itself: after a 421 it sends the same one on a new
 // connection, and its caller sees one call. To Scryfall that is a second request in one
 // turn. So createHttpClient sends to Scryfall's hosts through node:http and node:https,
-// which send each request once, on a connection of its own (agent: false) that no other
-// request shares, and follow no redirect (decision 139).
+// which send each request once and follow no redirect (decision 139).
 
-// fetch's own wait for an answer, and between parts of it, kept.
+// fetch's own waits, kept: for a connection to open, and for an answer and between its
+// parts. Node's own wait for the answer runs twice over while a TLS connection opens.
+const CONNECT_TIMEOUT_MS = 10_000;
 const TIMEOUT_MS = 300_000;
+
+// A connection stays open for the next request, as fetch keeps one: a request on it goes
+// out at once, in its turn, where one on a new connection waits for it to open and can
+// reach Scryfall late, closer to the request after it. An open connection keeps no
+// process running.
+const agents: Record<string, HttpAgent> = {
+  "http:": new HttpAgent({ keepAlive: true }),
+  "https:": new HttpsAgent({ keepAlive: true }),
+};
 
 // Statuses whose answer has no body, which a Response can't be made with.
 const NO_BODY = [204, 205, 304];
@@ -64,8 +74,9 @@ function answerOf(message: IncomingMessage): Response {
 // (test/fake-downloads.ts) can answer in its place.
 export const scryfallTransport = {
   // Sends one GET with these headers and gives back its answer once the head is in. A
-  // connection that fails or closes with no answer rejects, and an answer that stops for
-  // TIMEOUT_MS rejects or errors the body; nothing is sent again.
+  // connection that fails, doesn't open in CONNECT_TIMEOUT_MS or closes with no answer
+  // rejects, and an answer that stops for TIMEOUT_MS rejects or errors the body; nothing
+  // is sent again.
   send(url: string, headers: Record<string, string>, standIn?: ScryfallStandIn): Promise<Response> {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
@@ -75,7 +86,7 @@ export const scryfallTransport = {
         target,
         {
           headers: { ...headers, "Accept-Encoding": "identity" },
-          agent: false,
+          agent: agents[target.protocol],
           timeout: TIMEOUT_MS,
           ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),
         },
@@ -89,6 +100,16 @@ export const scryfallTransport = {
           }
         },
       );
+      sent.on("socket", (socket) => {
+        if (sent.reusedSocket) return;
+        const opening = setTimeout(
+          () => sent.destroy(new Error(`no connection in ${CONNECT_TIMEOUT_MS / 1000} seconds`)),
+          CONNECT_TIMEOUT_MS,
+        );
+        const opened = () => clearTimeout(opening);
+        socket.once(target.protocol === "http:" ? "connect" : "secureConnect", opened);
+        socket.once("close", opened);
+      });
       // The body fails with the stall too: one its server ends by closing the connection
       // would otherwise end there, cut short, as if it were whole.
       sent.on("timeout", () => {
