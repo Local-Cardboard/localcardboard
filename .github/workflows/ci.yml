@@ -59,7 +59,8 @@ jobs:
       # one before it merges (decision 21). If main ever requires this check
       # again, a filter would also stop it reporting on a PR the filter skips,
       # and that PR could not merge. The prover runs when the files the change
-      # touches include code it loads.
+      # touches include code it loads, tsconfig.json, .nvmrc or this workflow,
+      # and when there is no base to compare with.
       - name: Detect what changed
         id: changes
         env:
