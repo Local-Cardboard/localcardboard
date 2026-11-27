@@ -806,6 +806,44 @@ describe("search words", () => {
     expect(only('eur="1"').treatment).toMatchObject({ kind: "no-data" });
   });
 
+  // Empty quotes are a quoted value like any other there: after t:creature
+  // date<2026-11-01, pow>"", pow<"", pow>'' and pow>“” give the name word pow's 19
+  // cards and mv>"" mv's 11, as pow>"." and mv>"." do, and pow:"", pow="", mv:"",
+  // cn:"" and cn="" are ignored with "Unknown keyword" (Nov 27, 2026; LOC-70). A word
+  // that compares no numbers still skips them, as date>"" is ignored there too.
+  it("reads a number word's empty quotes as its value with any comparison but : and =", () => {
+    const typedWords = [
+      ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
+      ...["edhrec", "sets", "usd", "eur", "tix", "shopprice"],
+    ];
+    for (const typed of typedWords) {
+      for (const quotes of ['""', "''", "“”"]) {
+        for (const comparison of ["!=", "<", "<=", ">", ">="]) {
+          const text = `${typed}${comparison}${quotes}`;
+          expect(only(text), text).toMatchObject({
+            typed,
+            comparison,
+            value: "",
+            form: "quoted",
+            treatment: { kind: "searched" },
+          });
+          expect(writeSearch(read(text).root), text).toBe(text.replace("“”", '""'));
+        }
+        for (const comparison of [":", "="]) {
+          const text = `${typed}${comparison}${quotes}`;
+          expect(read(text).skipped.map(({ text, reason }) => [text, reason])).toEqual([
+            [text, "has no value"],
+          ]);
+        }
+      }
+    }
+    for (const text of ['date>""', 'date<""', 't:""', 'o:""']) {
+      expect(read(text).skipped.map(({ text, reason }) => [text, reason])).toEqual([
+        [text, "has no value"],
+      ]);
+    }
+  });
+
   // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with
   // "Value out of range": each word with =, pow with every comparison (Nov 23, 2026;
   // research note §2).
