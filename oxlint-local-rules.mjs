@@ -61,7 +61,9 @@ const restrictedSyntax = {
 };
 
 // ESLint's no-restricted-globals as ESLint 10 has it: a name in a type (typeof fetch)
-// is not a use. Oxlint's own rule reports it there too (decision 95).
+// is not a use. Oxlint's own rule reports it there too (decision 95). Unlike ESLint's,
+// it leaves alone a module that starts with "use client", which runs in the browser
+// (decision 136).
 const TYPE_NODES = new Set([
   "TSTypeReference",
   "TSInterfaceHeritage",
@@ -73,7 +75,7 @@ const TYPE_NODES = new Set([
 const restrictedGlobals = {
   meta: {
     type: "suggestion",
-    docs: { description: "Globals this repository keeps out, outside types" },
+    docs: { description: "Globals this repository keeps out of server code, outside types" },
     schema: {
       type: "array",
       items: {
@@ -96,6 +98,7 @@ const restrictedGlobals = {
     };
     return {
       Program(node) {
+        if (node.body.some((statement) => statement.directive === "use client")) return;
         const scope = context.sourceCode.getScope(node);
         // A global the environment declares, and one declared nowhere.
         for (const variable of scope.variables)
