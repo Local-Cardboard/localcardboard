@@ -75,7 +75,6 @@ function helloOf(record: Buffer): Hello {
   return { ciphers: cipherBytes / 2, extensions };
 }
 
-// A port nothing listens on at 127.0.0.1 or ::1, so a connection to either is refused.
 export async function refusedPort(): Promise<number> {
   const ipv4 = createTcpServer().listen(0, "127.0.0.1");
   await once(ipv4, "listening");
