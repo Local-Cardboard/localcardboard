@@ -24,6 +24,7 @@ import {
   readAnyLength,
   readSyntax,
   unclosedOf,
+  unpairedBracket,
   type Join,
   type Part,
   type SearchReading,
@@ -550,6 +551,28 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
       if (unclosedOf(text, end) !== readAnyLength(text.slice(0, end)).unclosed) {
         wrong.push(`unclosedOf(${JSON.stringify(text)}, ${end})`);
       }
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
+// Search refuses a text whose brackets don't pair (decision 141). The set and clear
+// properties compare parts, and a ) that closes nothing is skipped text, so they don't see
+// an edit that leaves one (LOC-123).
+it("never sets or clears a display option into brackets that don't pair, on every text of two pieces", () => {
+  const wrong: string[] = [];
+  const check = (text: string, did: string, result: string) => {
+    if (unpairedBracket(readAnyLength(result))) {
+      wrong.push(`${did} on ${JSON.stringify(text)} gives ${JSON.stringify(result)}`);
+    }
+  };
+  for (const text of [...textsOfUpTo(2), ...NESTED, ...CUT_SHORT]) {
+    if (unpairedBracket(readAnyLength(text))) continue;
+    for (const { word, value } of SETS) {
+      check(text, `set ${word}:${value}`, setDisplayOption(text, word, value));
+    }
+    for (const { word, value } of CLEARS) {
+      check(text, `clear ${word}:${value ?? ""}`, clearDisplayOption(text, word, value));
     }
   }
   expect(wrong).toEqual([]);
