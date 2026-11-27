@@ -1565,6 +1565,32 @@ describe("a non-breaking hyphen (#616)", () => {
   });
 });
 
+// Scryfall reads a zero-width space (U+200B) as a space wherever it stands. Each search
+// with one in place of each space gives the count it gives with spaces: bo lt 60 cards,
+// t:goblin c:r date<2026-11-01 482, name:bo lt 60, !lightning bolt and t:goblin
+// date<2026-11-01 -go blin nothing, bolt or shock 57, bolt unique:prints 150, and bolt
+// with one on each side 40. It reads U+0085 so too, which isn't followed: bo U+0085 lt
+// is one name word here (Ronny, Nov 24, 2026; #633). Measured Nov 27, 2026 (LOC-31).
+describe("a zero-width space (LOC-31)", () => {
+  it("reads it as a space, and U+0085 as part of the word", () => {
+    const texts = [
+      "bo lt",
+      "t:goblin c:r",
+      "name:bo lt",
+      "!lightning bolt",
+      "-go blin",
+      "bolt or shock",
+      "bolt unique:prints",
+      " bolt ",
+    ];
+    for (const text of texts) {
+      const zeroWidth = text.replaceAll(" ", "\u200b");
+      expect(read(zeroWidth).root, JSON.stringify(zeroWidth)).toEqual(read(text).root);
+    }
+    expect(only("bo\u0085lt")).toMatchObject({ word: "name", value: "bo\u0085lt" });
+  });
+});
+
 // Scryfall reads two typed hyphens together as an em dash first, then each
 // non-breaking hyphen (‑ in these comments) as a hyphen, and pairs no more (Nov 27,
 // 2026; research note §2, "A non-breaking hyphen"; LOC-27).

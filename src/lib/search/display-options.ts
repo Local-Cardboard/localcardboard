@@ -2,6 +2,7 @@ import {
   readAnyLength,
   readSyntax,
   SHORTHANDS,
+  SPACE,
   unclosedOf,
   type Part,
   type SearchReading,
@@ -604,8 +605,6 @@ function edit(text: string, edits: Edit[]): string {
     return result.slice(0, span.start) + written + result.slice(span.end);
   }, text);
 }
-
-const SPACE = /\s/;
 
 function isSpaceAt(text: string, index: number): boolean {
   const code = text.charCodeAt(index);
