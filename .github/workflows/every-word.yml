@@ -40,7 +40,7 @@ jobs:
     name: Every word
     if: "!github.event.pull_request.draft"
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       # Throwaway credentials for the service container below; nothing real.
       DATABASE_URL: postgres://ci:ci@localhost:5432/ci
@@ -77,6 +77,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # The container's Postgres has JIT and the server's doesn't. JIT adds about
+      # 2 s to every search (is:textless took 2.41 s with it, 0.26 s without), so
+      # the 433 searches would outlast the timeout.
+      - name: Turn off JIT
+        run: psql "$DATABASE_URL" -c "ALTER DATABASE ci SET jit = off"
+
       - name: Migrate database
         run: npm run db:migrate
 
@@ -84,19 +90,6 @@ jobs:
       # runner's turn, one a second at most (decision 139).
       - name: Import Scryfall's card file
         run: npm run import:scryfall
-
-      # TEMPORARY (LOC-87 thread): is the 2 s each search takes here JIT or missing statistics?
-      - name: Experiment, JIT and statistics
-        run: |
-          psql "$DATABASE_URL" -Atc "select version(), pg_jit_available(), current_setting('jit')"
-          echo "--- JIT on, as loaded"
-          npm run -s search -- --each is:textless is:borderless f:modern new:artist
-          psql "$DATABASE_URL" -c "ANALYZE"
-          echo "--- JIT on, after ANALYZE"
-          npm run -s search -- --each is:textless is:borderless f:modern new:artist
-          psql "$DATABASE_URL" -c "ALTER DATABASE ci SET jit = off"
-          echo "--- JIT off"
-          npm run -s search -- --each is:textless is:borderless f:modern new:artist
 
       - name: Run every word
         run: npm run search -- --every-word
