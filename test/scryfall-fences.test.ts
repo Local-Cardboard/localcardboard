@@ -131,6 +131,12 @@ function names(path: string, source: string): Set<string> {
   return found;
 }
 
+const THREADS = new Set(["worker_threads", "node:worker_threads"]);
+
+function startsThreads(path: string, source: string): boolean {
+  return [...names(path, source)].some((name) => THREADS.has(name));
+}
+
 const read = (path: string) => readFileSync(path, "utf8");
 
 describe("Scryfall's fences", () => {
@@ -202,6 +208,23 @@ describe("Scryfall's fences", () => {
     const code = files.filter((path) => path !== THIS_FILE && CODE.test(path));
     const named = code.filter((path) => names(path, read(path)).has(REFUSAL));
     expect(named.sort()).toEqual(Object.keys(REFUSAL_NAMED).sort());
+  });
+
+  // test/refuse-scryfall.ts refuses Scryfall's hosts in each worker's main thread only: a
+  // thread a test starts gets Node's own fetch and lookup.
+  it("start no thread from a test", () => {
+    const tests = files.filter(
+      (path) => path.startsWith("test/") && path !== THIS_FILE && CODE.test(path),
+    );
+    expect(tests.filter((path) => startsThreads(path, read(path)))).toEqual([]);
+  });
+
+  it.each([
+    'import { Worker } from "node:worker_threads";',
+    'const { Worker } = require("worker_threads");',
+    'const threads = await import("node:worker_threads");',
+  ])("find a thread started from a test: %s", (code) => {
+    expect(startsThreads("test/new.test.ts", code)).toBe(true);
   });
 
   it.each([

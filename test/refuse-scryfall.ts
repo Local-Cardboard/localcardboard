@@ -33,8 +33,12 @@ if (!(REFUSES in realFetch)) {
 // A stand-in server is on this machine; with none, the transport would send to Scryfall.
 const realOpen = scryfallTransport.open;
 if (!(REFUSES in realOpen)) {
-  const refusingOpen = (url: string, headers: Record<string, string>, standIn?: ScryfallStandIn) =>
-    standIn || !toScryfall(url) ? realOpen(url, headers, standIn) : refused(url);
+  const refusingOpen = (
+    url: string,
+    headers: Record<string, string>,
+    standIn?: ScryfallStandIn,
+    unsent?: AbortSignal,
+  ) => (standIn || !toScryfall(url) ? realOpen(url, headers, standIn, unsent) : refused(url));
   scryfallTransport.open = Object.assign(refusingOpen, { [REFUSES]: true });
 }
 

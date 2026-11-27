@@ -78,12 +78,15 @@ export const scryfallTransport = {
   // reach Scryfall late, closer to the request after it (decision 139). The call gives
   // back the answer once its head is in. A connection that fails or doesn't open in
   // CONNECT_TIMEOUT_MS rejects here; one that closes before the call fails the call with
-  // nothing sent. An answer that stops for TIMEOUT_MS, or a request that closes with no
-  // answer, fails the call or errors the body. Nothing is sent again.
+  // nothing sent, as does one answered before it, as a server answers a connection left
+  // idle with a 408. An answer that stops for TIMEOUT_MS, or a request that closes with no
+  // answer, fails the call or errors the body. Nothing is sent again. `unsent` closes the
+  // connection of a request whose call never comes.
   async open(
     url: string,
     headers: Record<string, string>,
     standIn?: ScryfallStandIn,
+    unsent?: AbortSignal,
   ): Promise<() => Promise<Response>> {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
@@ -91,11 +94,17 @@ export const scryfallTransport = {
       headers: { ...headers, "Accept-Encoding": "identity" },
       agent: agents[target.protocol],
       timeout: TIMEOUT_MS,
+      signal: unsent,
       ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),
     });
+    let written = false;
     let answer: IncomingMessage | undefined;
     const answered = new Promise<Response>((resolve, reject) => {
       sent.on("response", (message) => {
+        if (!written) {
+          sent.destroy(new Error(`answered HTTP ${message.statusCode} before it was sent`));
+          return;
+        }
         answer = message;
         try {
           resolve(answerOf(message));
@@ -138,6 +147,7 @@ export const scryfallTransport = {
     connection.unref();
     return () => {
       if (sent.destroyed) return answered;
+      written = true;
       connection.ref();
       sent.end();
       return answered;

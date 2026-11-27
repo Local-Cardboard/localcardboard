@@ -39,11 +39,10 @@ function startedUnderRefusal(): boolean {
   return false;
 }
 
-// The processes above this one don't change what they were started with.
-let underRefusal: boolean | undefined;
+// Read as the process starts, while the processes above it are there: a command a test
+// left running, as after the test timed out, may send after its worker has ended.
+const underRefusal = startedUnderRefusal();
 
 export function refusesScryfall(): boolean {
-  if (process.env[REFUSAL]) return true;
-  underRefusal ??= startedUnderRefusal();
-  return underRefusal;
+  return Boolean(process.env[REFUSAL]) || underRefusal;
 }

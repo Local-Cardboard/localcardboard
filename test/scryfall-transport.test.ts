@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import dns from "node:dns";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import {
   createServer as createHttpServer,
   get as httpGet,
@@ -455,6 +455,89 @@ describe("Scryfall's transport", () => {
     expect(turns.taken).toBe(2);
     expect(waited).toEqual([1000]);
   });
+
+  // A server can answer a connection left idle, with a 408, before any request comes.
+  it("sends nothing on a connection answered before its turn, and tries again", async () => {
+    const arrivals: string[] = [];
+    const sockets = new Set<Socket>();
+    let firstClosed!: Promise<unknown>;
+    const server = createTcpServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+      if (sockets.size === 1) {
+        firstClosed = once(socket, "close");
+        const idle =
+          "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+        setTimeout(() => socket.end(idle), 50);
+        return;
+      }
+      socket.once("data", (data: Buffer) => {
+        arrivals.push(data.toString().split("\r\n")[0]!);
+        const ok = '{"ok":true}';
+        socket.end(
+          `HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ${ok.length}\r\n\r\n${ok}`,
+        );
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((done) => server.close(done));
+    });
+    const turns = { taken: 0 };
+    const pace: ScryfallPace = {
+      send: async (request) => {
+        if (turns.taken++ === 0) await firstClosed.then(() => delay(100));
+        return request();
+      },
+      pause: async () => {},
+    };
+    const client = createHttpClient({
+      scryfallStandIn: { port: (server.address() as AddressInfo).port },
+      scryfallPace: pace,
+      sleep: async () => {},
+    });
+
+    expect(await client.getJson("http://api.scryfall.com/sets")).toEqual({ ok: true });
+
+    expect(arrivals).toEqual(["GET /sets HTTP/1.1"]);
+    expect(sockets.size).toBe(2);
+    expect(turns.taken).toBe(2);
+  });
+
+  it("closes the connection of a request the pace fails to give a turn", async () => {
+    const sockets = new Set<Socket>();
+    let requests = 0;
+    let closed!: Promise<unknown>;
+    const server = createTcpServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+      socket.on("data", () => requests++);
+      closed = once(socket, "close");
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((done) => server.close(done));
+    });
+    const pace: ScryfallPace = {
+      send: () => Promise.reject(new Error("no turn")),
+      pause: async () => {},
+    };
+    const client = createHttpClient({
+      scryfallStandIn: { port: (server.address() as AddressInfo).port },
+      scryfallPace: pace,
+    });
+
+    await expect(client.getText("http://api.scryfall.com/sets")).rejects.toThrow("no turn");
+
+    expect(await Promise.race([closed.then(() => "closed"), delay(2000, "still open")])).toBe(
+      "closed",
+    );
+    expect(requests).toBe(0);
+  });
 });
 
 // vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts
@@ -599,6 +682,53 @@ describe("a test that forgot its fake network", () => {
           stderr: `scryfall:get: ${refusal}\n`,
         },
       );
+    },
+  );
+
+  // A command a test left running, as after the test timed out, can send once the worker
+  // above it has ended. Here a parent started with this worker's environment stands in
+  // for the worker: it ends once the command has loaded the client, which sends after.
+  it(
+    "fails in a command a test runs with an environment of its own, after the worker above it ended",
+    { timeout: 30_000 },
+    async () => {
+      const folder = await mkdtemp(join(tmpdir(), "left-running-"));
+      onTestFinished(() => rm(folder, { recursive: true }));
+      const said = join(folder, "said");
+      const command = join(folder, "command.mjs");
+      await writeFile(
+        command,
+        `import { renameSync, writeFileSync } from "node:fs";
+import { createHttpClient } from ${JSON.stringify(resolve("src/lib/http-client/index.ts"))};
+const parent = process.ppid;
+process.stdout.write("loaded\\n");
+while (process.ppid === parent) await new Promise((done) => setTimeout(done, 20));
+const outcome = await createHttpClient({ maxRetries: 0 })
+  .getJson("https://api.scryfall.com/sets")
+  .then(() => "sent", (error) => error.message);
+writeFileSync(process.argv[2] + ".part", outcome);
+renameSync(process.argv[2] + ".part", process.argv[2]);
+`,
+      );
+      const worker = `
+const { spawn } = require("node:child_process");
+const command = spawn(process.execPath, ${JSON.stringify([
+        "--import",
+        "tsx",
+        "--import",
+        resolve("test/scryfall-tripwire.ts"),
+        command,
+        said,
+      ])}, { env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "ignore"] });
+command.stdout.once("data", () => process.exit(0));
+`;
+      await promisify(execFile)(process.execPath, ["-e", worker]);
+
+      let outcome: string | undefined;
+      while ((outcome = await readFile(said, "utf8").catch(() => undefined)) === undefined) {
+        await delay(50);
+      }
+      expect(outcome).toBe(refusal);
     },
   );
 

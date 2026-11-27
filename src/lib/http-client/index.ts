@@ -123,11 +123,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // rejects.
     const headers = { "User-Agent": userAgent, Accept: accept };
     const sendOnce = async (): Promise<Sent> => {
+      const unsent = new AbortController();
       let send: () => Promise<Response>;
       try {
         send =
           !fake && isScryfall(url)
-            ? await scryfallTransport.open(url, headers, scryfallStandIn)
+            ? await scryfallTransport.open(url, headers, scryfallStandIn, unsent.signal)
             : () => (fake ?? fetch)(url, { headers, redirect: "manual" });
       } catch (error) {
         return { error };
@@ -139,7 +140,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           return { error };
         }
       };
-      return paced ? paced.send(inTurn) : inTurn();
+      if (!paced) return inTurn();
+      // A pace that fails gives no turn: the connection opened for it closes unused.
+      return paced.send(inTurn).catch((error: unknown) => {
+        unsent.abort();
+        throw error;
+      });
     };
     for (let attempt = 0; ; attempt++) {
       const sent = await sendOnce();
