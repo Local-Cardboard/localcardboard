@@ -473,3 +473,46 @@ exit 0
     expect(lcbVerify(["launch", "--empty"], { FAKE_PRINTINGS: "0" }).code).toBe(0);
   });
 });
+
+// Every command a person runs from package.json has a step in a feature file's "Driving
+// it with lcb-verify" section, so a new script can't land with no way to prove it in the
+// real app (LOC-54). A script with no step says why here.
+describe("the feature map", () => {
+  const NO_STEP: Record<string, string> = {
+    dev: "launch --web runs its command, next dev",
+    "db:migrate": "launch runs it on the run's database",
+    lint: "checks the code, not the app",
+    format: "rewrites the code's layout, which lint checks",
+    typecheck: "checks the code, not the app",
+    test: "the tests, which reset tables, so run refuses them",
+    prepare: "installs the git hooks",
+    "prove:search-text": "the prove-search-text skill drives it",
+    "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
+  };
+  const features = resolve(".claude/skills/verify-localcardboard/features");
+  const steps = readdirSync(features)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => readFileSync(join(features, name), "utf8").split(/^## /m))
+    .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
+    .join("\n");
+  // A script counts as driven only inside a command the helper runs, `$V run <label> --
+  // …npm run <script>`, or as `$V search`, the helper's npm run -s search. A sentence that
+  // only names `npm run <script>` doesn't count.
+  const driven = new Set(
+    [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
+      ([, script, search]) => script ?? search,
+    ),
+  );
+  const scripts = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).scripts);
+
+  it("drives every script but those it says why it doesn't", () => {
+    expect(scripts.filter((script) => !(script in NO_STEP) && !driven.has(script))).toEqual([]);
+  });
+
+  it("says why only for scripts that are there and have no step", () => {
+    const stale = Object.keys(NO_STEP).filter(
+      (script) => !scripts.includes(script) || driven.has(script),
+    );
+    expect(stale).toEqual([]);
+  });
+});
