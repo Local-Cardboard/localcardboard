@@ -36,7 +36,12 @@ export function acquireMachineLock({
   notifyAfterMs?: number;
   onWait: (lockPath: string) => void;
 }): Promise<MachineLock> {
-  const holder = spawn(flockBin, [lockPath, "sh", "-c", "echo ready; read -r _"]);
+  // In a process group of its own: a Ctrl+C or a SIGTERM to the caller's group would end
+  // flock at once, and Node closes the pipe when flock ends, so the lock would be free
+  // while the caller may still be cleaning up.
+  const holder = spawn(flockBin, [lockPath, "sh", "-c", "echo ready; read -r _"], {
+    detached: true,
+  });
   const notice = setTimeout(() => onWait(lockPath), notifyAfterMs).unref();
   const taken = new Promise<MachineLock>((resolve, reject) => {
     let stdout = "";
@@ -112,8 +117,9 @@ export async function holdHeavyRunLock(run: string): Promise<void> {
   const since = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   writeFileSync(lockPath, `${run} in ${process.cwd()}, since ${since}\n`);
   if (waited) {
-    const minutes = ((performance.now() - asked) / 60_000).toFixed(1);
-    process.stderr.write(`${run} starts, after ${minutes} min waiting\n`);
+    const seconds = (performance.now() - asked) / 1000;
+    const wait = seconds < 60 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
+    process.stderr.write(`${run} starts, after ${wait} waiting\n`);
   }
 }
 

@@ -21,10 +21,11 @@ function scratchDir(): string {
 
 // A process of the test's own, on a lock file of the test's own, never the one real runs
 // share. Each is killed by its pid when the test ends.
-function start(args: string[], lockFile: string) {
+function start(args: string[], lockFile: string, detached = false) {
   const child = spawn(process.execPath, args, {
     env: { ...process.env, HEAVY_RUN_LOCK_FILE: lockFile, TMPDIR: scratchDir() },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
+    detached,
   });
   const out = { stdout: "", stderr: "" };
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out.stdout += chunk));
@@ -75,8 +76,35 @@ describe.skipIf(!hasFlock)("holdHeavyRunLock", slow, () => {
     // stderr is a pipe of its own, so its last line can come after stdout's.
     await expect
       .poll(() => second.out.stderr, poll)
-      .toMatch(/\nsecond run starts, after \d+\.\d min waiting\n$/);
+      .toMatch(/\nsecond run starts, after \d+ s waiting\n$/);
     expect(readFileSync(lockFile, "utf8")).toMatch(/^second run in \//);
+  });
+
+  it("keeps the lock while its holder cleans up after a SIGINT to its whole process group", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    // As bench:suggest stops its server on a Ctrl+C: this one exits once its stdin closes.
+    const script = `
+      const { holdHeavyRunLock } = await import(${JSON.stringify(lockModule)});
+      await holdHeavyRunLock("first run");
+      process.once("SIGINT", () => {
+        console.log("cleaning up");
+        process.stdin.once("end", () => process.exit(130)).resume();
+      });
+      console.log("started");
+      setInterval(() => {}, 1000);`;
+    const first = start(["--input-type=module", "-e", script], lockFile, true);
+    await expect.poll(() => first.out.stdout, poll).toBe("started\n");
+    const second = heavyRun("second run", lockFile);
+    await expect.poll(() => second.out.stderr, poll).toMatch(/^second run waits/);
+
+    process.kill(-first.child.pid!, "SIGINT");
+    await expect.poll(() => first.out.stdout, poll).toBe("started\ncleaning up\n");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(second.out.stdout).toBe("");
+
+    first.child.stdin.end();
+    expect(await first.exited).toBe(130);
+    await expect.poll(() => second.out.stdout, poll).toBe("started\n");
   });
 
   it("holds the lock until its process ends, without keeping the process running", async () => {
