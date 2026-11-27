@@ -56,6 +56,13 @@ describe("a name or search syntax", () => {
     "or",
     "and",
     "show or",
+    "counterspell or negate",
+    "truth or dare",
+    "fact or fiction t:instant",
+    "-fact or fiction",
+    '"fact" or fiction',
+    "(fact or fiction)",
+    "fact or -fiction",
   ])("reads %s as search syntax, with no names", async (text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });
@@ -71,6 +78,30 @@ describe("a name or search syntax", () => {
     ["jin-gitaxias tyrant", "Jin-Gitaxias, Progress Tyrant"],
   ])(
     "reads %s as a name, a word before a colon that is no search word, an and and a slash in it",
+    async (text, name) => {
+      expect(await firstName(text)).toBe(name);
+    },
+  );
+
+  it.each([
+    ["fact or fiction", "Fact or Fiction"],
+    ["Fact OR Fiction", "Fact or Fiction"],
+    ["fact or f", "Fact or Fiction"],
+    ["fact or", "Fact or Fiction"],
+    ["or fiction", "Fact or Fiction"],
+    ["truth or c", "Truth or Consequences"],
+    ["bend or break", "Bend or Break"],
+    ["death or glory", "Death or Glory"],
+    ["do or die", "Do or Die"],
+    ["feast or famine", "Feast or Famine"],
+    ["fight or flight", "Fight or Flight"],
+    ["live or die", "Live or Die"],
+    ["more or less", "More or Less"],
+    ["stand or fall", "Stand or Fall"],
+    ["truth or consequences", "Truth or Consequences"],
+    ["truth or tale", "Truth or Tale"],
+  ])(
+    "reads %s as a name, though search reads its or as a join, as a card's name matches it (LOC-100)",
     async (text, name) => {
       expect(await firstName(text)).toBe(name);
     },
@@ -193,6 +224,7 @@ describe("the order of names", () => {
 describe("a confident first name", () => {
   it.each([
     ["the text is its whole name", "sol ring", "Sol Ring"],
+    ["the text is its whole name, an or in it", "fact or fiction", "Fact or Fiction"],
     [
       "the text is a face's name",
       "insectile aberration",

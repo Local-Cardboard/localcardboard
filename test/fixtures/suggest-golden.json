@@ -1171,5 +1171,113 @@
     "confident": false,
     "group": "never-suggested",
     "neverSuggested": ["Ajani Steadfast Emblem"]
+  },
+  {
+    "text": "fact or fiction",
+    "name": "Fact or Fiction",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "fact or f",
+    "name": "Fact or Fiction",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "fact or",
+    "name": "Fact or Fiction",
+    "mode": "name",
+    "confident": "either",
+    "group": "or-names"
+  },
+  {
+    "text": "live or die",
+    "name": "Live or Die",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "truth or consequences",
+    "name": "Truth or Consequences",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "do or die",
+    "name": "Do or Die",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "fight or flight",
+    "name": "Fight or Flight",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "death or glory",
+    "name": "Death or Glory",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "feast or famine",
+    "name": "Feast or Famine",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "more or less",
+    "name": "More or Less",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names"
+  },
+  {
+    "text": "truth or tale",
+    "name": "Truth or Tale",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names",
+    "heldOut": true
+  },
+  {
+    "text": "bend or break",
+    "name": "Bend or Break",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names",
+    "heldOut": true
+  },
+  {
+    "text": "stand or fall",
+    "name": "Stand or Fall",
+    "mode": "name",
+    "confident": true,
+    "group": "or-names",
+    "heldOut": true
+  },
+  {
+    "text": "truth or dare",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "or-names"
+  },
+  {
+    "text": "counterspell or negate",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "or-names"
   }
 ]

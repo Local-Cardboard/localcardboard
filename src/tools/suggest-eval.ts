@@ -71,6 +71,7 @@ export const GROUPS = {
   ambiguous: "text many cards fit, never confident",
   syntax: "search syntax, which is never a name",
   "never-suggested": "the name of an extra, or of a printing never shown",
+  "or-names": "a text with the word or in it, a name when it matches a card's, else search syntax",
 } as const;
 
 type Group = keyof typeof GROUPS;
