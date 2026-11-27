@@ -43,6 +43,7 @@ import {
   sameWithout,
   SETS,
   unitCountFor,
+  unitsOf,
   visitUnit,
   without,
 } from "@/tools/prove-search-text.js";
@@ -171,6 +172,39 @@ it("takes a worker count, and refuses one that isn't a whole number from 1", () 
   }
 });
 
+it("takes a part k of n, and refuses one out of range or with --text", () => {
+  const units = unitCountFor(4);
+  for (const given of [
+    "0/2",
+    "3/2",
+    "1/0",
+    "1",
+    "a/b",
+    "-1/2",
+    "1.5/2",
+    `1/${units + 1}`,
+    "4294967296/4294967296",
+    "1/99999999999999999999",
+  ]) {
+    const most = units.toLocaleString("en-US");
+    expect(prove(`--part=${given}`)).toEqual({
+      code: 1,
+      out: "",
+      err: `prove:search-text: --part takes k/n, part k of n parts with k from 1 to n and n up to ${most}, not ${given}\n`,
+    });
+  }
+  expect(prove(`--part=${units}/${units}`, "--workers", "1")).toMatchObject({
+    code: 0,
+    err: "",
+    out: expect.stringContaining(`, part ${units} of ${units}) in `),
+  });
+  expect(prove("--part", "1/2", "--text", "a")).toEqual({
+    code: 1,
+    out: "",
+    err: "prove:search-text: --part checks a part of a whole scope, so it takes no --text\n",
+  });
+});
+
 it.skipIf(process.platform === "win32")(
   "removes the temporary bundle when the proof is interrupted",
   async () => {
@@ -262,6 +296,62 @@ it("has a usual entry in the coverage record for the files as they are", () => {
   });
 });
 
+it("records a scope run in parts only once every part has held on the same files", async () => {
+  await inCheckoutCopy(async (checkout) => {
+    // Up to two pieces, so each part runs in a moment.
+    await replaceIn(checkout, {
+      file: "src/tools/prove-search-text.ts",
+      find: "const MAX_PIECES = 4;",
+      replace: "const MAX_PIECES = 2;",
+    });
+    const file = join(checkout, "coverage.json");
+    const part = (given: string) =>
+      proveIn(checkout, "--part", given, "--write-record", "--record-file", file);
+    const record = async () => JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    const wrote = (given: string, left: string) =>
+      `Wrote part ${given.replace("/", " of ")} of the usual scope to ${file}; still to run: ${left}.`;
+
+    expect(part("1/3")).toMatchObject({
+      code: 0,
+      err: "",
+      out: expect.stringContaining(wrote("1/3", "2, 3")),
+    });
+    expect(part("3/3").out).toContain(wrote("3/3", "2"));
+    expect(await record()).not.toHaveProperty("usual");
+    const check = proveIn(checkout, "--check-record", "--record-file", file);
+    expect(check.code).toBe(1);
+    expect(check.out).toContain(
+      "Parts 1, 3 of 3 held on these files; still to run with --part:\n  2\n",
+    );
+
+    // An edit to a file the proof runs drops the parts held on the files before it.
+    const writer = join(checkout, "src/lib/search/writer.ts");
+    const original = await readFile(writer, "utf8");
+    await appendFile(writer, "// a comment\n");
+    const edited = part("2/3").out;
+    expect(edited).toContain(
+      "Dropped the usual parts held before: they were for other files or parts.",
+    );
+    expect(edited).toContain(wrote("2/3", "1, 3"));
+    await writeFile(writer, original);
+
+    // So does another count of parts.
+    expect(part("1/2").out).toContain("Dropped the usual parts held before");
+    expect(part("1/3").out).toContain(wrote("1/3", "2, 3"));
+    expect(part("2/3").out).toContain(wrote("2/3", "3"));
+    const last = part("3/3");
+    expect(last).toMatchObject({ code: 0, err: "" });
+    expect(last.out).toContain(`Wrote the usual entry to ${file}, from its 3 parts.`);
+
+    const wholeFile = join(checkout, "whole-coverage.json");
+    expect(proveIn(checkout, "--write-record", "--record-file", wholeFile).code).toBe(0);
+    const whole = JSON.parse(await readFile(wholeFile, "utf8")) as Record<string, unknown>;
+    expect(whole).toMatchObject({ usual: { texts: textsOfUpTo(2).length } });
+    expect(await record()).toEqual(whole);
+    expect(proveIn(checkout, "--check-record", "--record-file", file).code).toBe(0);
+  });
+}, 60_000);
+
 it("visits the exact same multiset of texts as a nested piece enumeration", () => {
   for (const most of [0, 1, 2, 3]) {
     expectSameTexts(
@@ -270,6 +360,27 @@ it("visits the exact same multiset of texts as a nested piece enumeration", () =
       `up to ${most} pieces`,
     );
   }
+});
+
+it("splits a scope into parts that take each unit, and so each text, exactly once", () => {
+  for (const most of [2, 3]) {
+    const total = unitCountFor(most);
+    const whole = textsOfUpTo(most).sort();
+    for (const of of [1, 2, 3, 7, total - 1, total, total + 1]) {
+      const units: number[] = [];
+      const texts: string[] = [];
+      for (let index = 1; index <= of; index += 1) {
+        const { first, step, count } = unitsOf(most, { index, of });
+        for (let next = 0; next < count; next += 1) {
+          units.push(first + next * step);
+          texts.push(...visited(first + next * step, most));
+        }
+      }
+      expect(units.sort((a, b) => a - b)).toEqual(Array.from({ length: total }, (_, unit) => unit));
+      expectSameTexts(texts.sort(), whole, `${of} parts of up to ${most} pieces`);
+    }
+  }
+  expect(unitsOf(5, undefined)).toEqual({ first: 0, step: 1, count: unitCountFor(5) });
 });
 
 it.each([
@@ -557,8 +668,8 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
 });
 
 // Search refuses a text whose brackets don't pair (decision 141). The set and clear
-// properties compare parts, and a ) that closes nothing is skipped text, so they don't see
-// an edit that leaves one (LOC-123).
+// properties count skipped stretches, so they see an edit that adds a ) closing nothing
+// (LOC-123), but not one that leaves a ( open: that is text left unclosed, not skipped.
 it("never sets or clears a display option into brackets that don't pair, on every text of two pieces", () => {
   const wrong: string[] = [];
   const check = (text: string, did: string, result: string) => {
@@ -596,6 +707,15 @@ it("reports BROKEN on every property when search-text code is broken", async () 
         replace: "span: { start, end: start },",
         text: "a",
         property: "reads-any-text",
+      },
+      // unclosedOf calls a bracket inside a colour's value open, so setting a display
+      // option closes it with a `)` that the reader skips (LOC-123).
+      {
+        file: "src/lib/search/reader.ts",
+        find: "if (!startsTermAt(text, i))",
+        replace: "if (false && !startsTermAt(text, i))",
+        text: "c:(",
+        property: "set-keeps-the-search",
       },
       {
         file: "src/lib/search/writer.ts",
@@ -674,9 +794,9 @@ it("reports BROKEN on every property when search-text code is broken", async () 
   });
 }, 30_000);
 
-it("reports the same breaks across three worker threads as on one, and writes no record", async () => {
+it("reports the same breaks across three worker threads as on one, and across parts as whole, and writes no record", async () => {
   await inCheckoutCopy(async (checkout) => {
-    // Up to three pieces: 52,060 texts, enough for several worker threads to share and merge.
+    // Up to three pieces: enough texts for several worker threads to share and merge.
     await replaceIn(checkout, {
       file: "src/tools/prove-search-text.ts",
       find: "const MAX_PIECES = 4;",
@@ -711,13 +831,30 @@ it("reports the same breaks across three worker threads as on one, and writes no
         .replace(/ in [\d.]+ s\n/, "\n")
         .replace(`Wrote no usual entry to ${recordFile}: a property is broken.\n`, "");
     const normalizedOne = normalize(one.out);
-    expect(normalizedOne).toContain("52,060 texts checked");
+    expect(normalizedOne).toContain(
+      `${textsOfUpTo(3).length.toLocaleString("en-US")} texts checked`,
+    );
     expect(normalizedOne).toMatch(
       /BROKEN {2}clear-keeps-the-search:.*\n {8}\d{1,3}(,\d{3})+ breaks/,
     );
     expect(normalize(three.out)).toBe(normalizedOne);
+
+    // Two parts check the scope's texts between them, and find its breaks.
+    const counts = (out: string) =>
+      [...out.matchAll(/^([\d,]+) texts checked|^ {8}([\d,]+) breaks/gm)].map((match) =>
+        Number((match[1] ?? match[2])!.replaceAll(",", "")),
+      );
+    const halves = ["1/2", "2/2"].map((part) => {
+      const ran = proveIn(checkout, "--part", part, "--write-record", "--record-file", recordFile);
+      expect(ran.code).toBe(1);
+      expect(ran.out).toContain(`Wrote no usual entry to ${recordFile}: a property is broken.`);
+      return counts(ran.out);
+    });
+    const summed = halves[0]!.map((count, i) => count + halves[1]![i]!);
+    expect(summed).toEqual(counts(one.out));
+    expect(await readdir(checkout)).not.toContain("broken-coverage.json");
   });
-}, 30_000);
+}, 60_000);
 
 it("runs nothing in a worker thread that isn't the proof's own", async () => {
   await inCheckoutCopy(async (checkout) => {
