@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -59,8 +60,13 @@ function tsx(args: string[], env: NodeJS.ProcessEnv): Promise<Ran> {
       },
     );
     // A command still running when its test ends, as on a timeout, would go on writing
-    // to the worker's database under the next test.
-    onTestFinished(() => void child.kill());
+    // to the worker's database under the next test: stop it, and wait until it has.
+    onTestFinished(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    });
   });
 }
 

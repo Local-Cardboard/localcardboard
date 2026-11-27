@@ -168,14 +168,26 @@ describe("lcb-verify.sh", () => {
     );
   const runFolder = () => join(runs, name);
 
-  // A process in its own process group, as launch --web starts the dev site, with its
-  // folder `cwd`; its parent exits at once, as launch's does.
+  // A process group of its own, as launch --web starts the dev site in: a leader and a
+  // child, like npx and next, with its folder `cwd`. Its parent exits once both are
+  // running, as launch's does. Gives the leader, whose ID is the group's.
   const startSite = (cwd: string) => {
-    const started = "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $!";
-    const pid = Number(execFileSync("bash", ["-c", started], { cwd, encoding: "utf8" }).trim());
+    const started = [
+      "setsid sh -c 'sleep 60 & exec sleep 60' </dev/null >/dev/null 2>&1 &",
+      'until [ "$(pgrep -g $! | wc -l)" = 2 ]; do sleep 0.05; done',
+      "echo $!",
+    ].join("\n");
+    const pid = Number(
+      execFileSync("bash", ["-c", started], { cwd, encoding: "utf8", timeout: 5000 }),
+    );
     sites.push(pid);
     return pid;
   };
+  const group = (pgid: number) =>
+    spawnSync("pgrep", ["-g", String(pgid)], { encoding: "utf8" })
+      .stdout.split("\n")
+      .filter(Boolean)
+      .map(Number);
   // Gone, or a zombie its new parent has yet to collect, is stopped.
   const running = (pid: number) => {
     try {
@@ -280,6 +292,8 @@ describe("lcb-verify.sh", () => {
   describe("cleanup", () => {
     it("stops the dev site's process group, drops the database and keeps only the evidence", () => {
       const site = startSite(root);
+      const members = group(site);
+      expect(members).toHaveLength(2);
       launched(site);
       expect(lcbVerify(["cleanup"])).toEqual({
         code: 0,
@@ -292,7 +306,7 @@ describe("lcb-verify.sh", () => {
         ].join("\n"),
         stderr: "",
       });
-      expect(running(site)).toBe(false);
+      expect(members.filter(running)).toEqual([]);
       expect(readdirSync(runFolder(), { recursive: true })).toEqual([
         "evidence",
         join("evidence", "01-search.txt"),
@@ -307,7 +321,7 @@ describe("lcb-verify.sh", () => {
         stdout: `evidence kept in ${join(runFolder(), "evidence")}\n`,
         stderr: "",
       });
-      expect(running(other)).toBe(true);
+      expect(group(other).filter(running)).toHaveLength(2);
     });
   });
 });
