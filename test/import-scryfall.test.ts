@@ -975,17 +975,17 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
     expect(await printings()).toEqual([]);
   });
 
-  it("prints what a run loaded, each odd record as a warning, then a night with no newer file", async () => {
+  it("prints what a run loaded with every value in one column, each odd record as a warning, then a night with no newer file", async () => {
     expect(await importScryfallCommand([], { lines: [oddLine(1), ...fixtureLines] })).toEqual({
       status: 0,
       stdout: [
         `import:scryfall: succeeded, ${fileUri}`,
-        `  printings  ${PAPER_PRINTINGS} added, 0 changed, 0 marked missing, 0 came back`,
-        `  sets       ${PAPER_SETS} added, 0 changed, 0 marked missing, 0 came back`,
-        `  symbols    ${SYMBOLS} added, 0 changed, 0 marked missing, 0 came back`,
-        `  types      ${types}`,
-        "  keywords   5 known to kw:",
-        "  digital    2 digital-only kept for the print counts",
+        `  printings   ${PAPER_PRINTINGS} added, 0 changed, 0 marked missing, 0 came back`,
+        `  sets        ${PAPER_SETS} added, 0 changed, 0 marked missing, 0 came back`,
+        `  symbols     ${SYMBOLS} added, 0 changed, 0 marked missing, 0 came back`,
+        `  types       ${types}`,
+        "  keywords    5 known to kw:",
+        "  digital     2 digital-only kept for the print counts",
         "  19 lines, 2 digital-only skipped, 1 odd records skipped",
         "  peak memory N MB",
         "",
@@ -996,10 +996,10 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
       status: 0,
       stdout: [
         `import:scryfall: unchanged, ${fileUri}`,
-        "  printings  card file unchanged; left alone",
-        `  sets       ${none}`,
-        `  symbols    ${none}`,
-        `  types      ${types}`,
+        "  printings   card file unchanged; left alone",
+        `  sets        ${none}`,
+        `  symbols     ${none}`,
+        `  types       ${types}`,
         "  peak memory N MB",
         "",
       ].join("\n"),
