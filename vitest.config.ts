@@ -32,6 +32,9 @@ export default defineConfig(async () => ({
     // started with it (src/lib/http-client/scryfall-refusal.ts). A test answers through a
     // fake network or a stand-in server instead.
     env: { REFUSE_SCRYFALL: "1" },
+    // Each worker a process of its own, started with REFUSE_SCRYFALL: a thread of
+    // Vitest's own process would leave a command started from scratch nothing to find.
+    pool: "forks",
     globalSetup: ["test/worker-databases.ts"],
     // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
     setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],

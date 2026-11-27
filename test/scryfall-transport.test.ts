@@ -345,6 +345,27 @@ describe("Scryfall's transport", () => {
     );
   });
 
+  // The 300 seconds are for the answer: a request can wait longer for its turn.
+  it("waits for its turn longer than for an answer, and still sends", async () => {
+    shortWait();
+    const { standIn, arrivals } = await scryfallStandIn([json({ ok: true })]);
+    const pace: ScryfallPace = {
+      send: async (request) => {
+        await delay(300);
+        return request();
+      },
+      pause: async () => {},
+    };
+    const client = createHttpClient({
+      scryfallStandIn: standIn,
+      scryfallPace: pace,
+      maxRetries: 0,
+    });
+
+    expect(await client.getJson(sets)).toEqual({ ok: true });
+    expect(arrivals).toHaveLength(1);
+  });
+
   // A connection opens before its request's turn, which nothing sent takes no part of.
   it("gives up on a connection that doesn't open in 10 seconds, before taking a turn", async () => {
     shortConnect();
@@ -734,6 +755,22 @@ command.stdout.once("data", () => process.exit(0));
 
   // Each request asks for port 9, which no web server serves: should one get past the
   // refusal, it would still reach no Scryfall server.
+  it("leaves every other lookup as Node gives it", async () => {
+    const given = (...args: unknown[]) =>
+      new Promise<unknown[]>((done) =>
+        (dns.lookup as (...args: unknown[]) => void)(...args, (...answer: unknown[]) =>
+          done(answer),
+        ),
+      );
+
+    expect(await promisify(dns.lookup)("localhost", { family: 4 })).toEqual({
+      address: "127.0.0.1",
+      family: 4,
+    });
+    expect(await given("localhost", { family: 4 })).toEqual([null, "127.0.0.1", 4]);
+    expect(await given("localhost", 4)).toEqual([null, "127.0.0.1", 4]);
+  });
+
   it("fails with Node's network modules called with one of Scryfall's hosts", async () => {
     expect(REFUSES in dns.lookup).toBe(true);
     expect(REFUSES in dns.promises.lookup).toBe(true);
@@ -750,6 +787,7 @@ command.stdout.once("data", () => process.exit(0));
     ];
     expect(await Promise.all(sent.map(failure))).toEqual(Array(sent.length).fill(REFUSAL));
     await expect(dns.promises.lookup("api.scryfall.com")).rejects.toThrow(REFUSAL);
+    await expect(promisify(dns.lookup)("data.scryfall.io")).rejects.toThrow(REFUSAL);
     for (const socket of sent) socket.destroy();
 
     expect(said.mock.calls.map(([text]) => text).sort()).toEqual(
@@ -760,6 +798,7 @@ command.stdout.once("data", () => process.exit(0));
         "cards.scryfall.io",
         "api.scryfall.com.",
         "api.scryfall.com",
+        "data.scryfall.io",
       ]
         .map((host) => `refuse-scryfall: not looked up: ${host}\n`)
         .sort(),

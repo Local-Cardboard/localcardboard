@@ -1,4 +1,4 @@
-import dns, { type LookupAddress, type LookupOptions } from "node:dns";
+import dns, { type LookupOptions } from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
@@ -52,25 +52,21 @@ function notLookedUp(hostname: string): Error {
   return Object.assign(new Error(REFUSAL), { code: "ENOTFOUND", hostname });
 }
 
-type LookupCallback = (
-  error: NodeJS.ErrnoException | null,
-  address: string | LookupAddress[],
-  family?: number,
-) => void;
+type LookupCallback = (error: NodeJS.ErrnoException | null, address: string) => void;
 
 const realLookup = dns.lookup;
 if (!(REFUSES in realLookup)) {
-  const refusingLookup = (
-    hostname: string,
-    options: LookupOptions | number | LookupCallback,
-    callback?: LookupCallback,
-  ) => {
+  const refusingLookup = (hostname: string, ...rest: unknown[]) => {
     if (!scryfallHost(hostname)) {
-      return (realLookup as (...args: unknown[]) => void)(hostname, options, callback);
+      return (realLookup as (...args: unknown[]) => void)(hostname, ...rest);
     }
-    const done = (callback ?? options) as LookupCallback;
+    const done = rest.at(-1) as LookupCallback;
     process.nextTick(() => done(notLookedUp(hostname), ""));
   };
+  // Node's own marks on it, as the one that has util.promisify give an address and family.
+  for (const mark of Object.getOwnPropertySymbols(realLookup)) {
+    Object.defineProperty(refusingLookup, mark, Object.getOwnPropertyDescriptor(realLookup, mark)!);
+  }
   dns.lookup = Object.assign(refusingLookup, { [REFUSES]: true }) as unknown as typeof dns.lookup;
 }
 

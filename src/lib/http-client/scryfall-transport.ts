@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 // which send each request once and follow no redirect (decision 139).
 
 // fetch's own waits, kept: for a connection to open, and for an answer and between its
-// parts. Node's own wait for the answer runs twice over while a TLS connection opens.
+// parts, which starts when the request is sent, not while it waits for its turn.
 const CONNECT_TIMEOUT_MS = 10_000;
 const TIMEOUT_MS = 300_000;
 
@@ -93,7 +93,6 @@ export const scryfallTransport = {
     const sent = request(target, {
       headers: { ...headers, "Accept-Encoding": "identity" },
       agent: agents[target.protocol],
-      timeout: TIMEOUT_MS,
       signal: unsent,
       ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),
     });
@@ -144,6 +143,7 @@ export const scryfallTransport = {
     return () => {
       if (sent.destroyed) return answered;
       written = true;
+      sent.setTimeout(TIMEOUT_MS);
       sent.end();
       return answered;
     };
