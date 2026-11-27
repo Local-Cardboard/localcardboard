@@ -128,6 +128,14 @@ export async function shopSchedule(db: Db, slug: string): Promise<Schedule | und
   return fromStoredSchedule({ timeZone: found.timeZone, hours: found.hours, weeklyEvents });
 }
 
+// Slugs of shops already in the database that had hours, weekly events or a listing
+// before this run and have none after it.
+export type ShopLosses = {
+  hours: string[];
+  weeklyEvents: string[];
+  listing: string[];
+};
+
 // A type, not an interface, so it can be an import run's counts.
 export type LoadSummary = {
   added: string[];
@@ -136,6 +144,7 @@ export type LoadSummary = {
   // In the database but not in the file. Never deleted; hide them with listed: false.
   notInFile: string[];
   eventsWritten: number;
+  lost: ShopLosses;
 };
 
 // Writes the shop file to the database in one transaction. Shops are matched by slug;
@@ -148,6 +157,7 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
       unchanged: 0,
       notInFile: [],
       eventsWritten: 0,
+      lost: { hours: [], weeklyEvents: [], listing: [] },
     };
     const current = new Map((await tx.select().from(shop)).map((row) => [row.slug, row]));
     const currentEvents = new Map<number, StoredWeeklyEvent[]>();
@@ -164,11 +174,17 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
       const values = shopValues(entry, schedule);
       const events = schedule.weeklyEvents;
       const existing = current.get(entry.slug);
+      const previousEvents = existing ? (currentEvents.get(existing.id) ?? []) : [];
       let shopId: number;
       let changed = false;
 
       if (existing) {
         shopId = existing.id;
+        if (existing.hours !== null && values.hours === null) summary.lost.hours.push(entry.slug);
+        if (previousEvents.length > 0 && events.length === 0) {
+          summary.lost.weeklyEvents.push(entry.slug);
+        }
+        if (existing.listed && !values.listed) summary.lost.listing.push(entry.slug);
         const keys = Object.keys(values) as (keyof typeof values)[];
         if (keys.some((key) => !isDeepStrictEqual(existing[key], values[key]))) {
           await tx
@@ -182,7 +198,7 @@ export async function loadShops(db: Db, entries: ShopEntry[]): Promise<LoadSumma
         shopId = inserted!.id;
       }
 
-      if (!isDeepStrictEqual(currentEvents.get(shopId) ?? [], events)) {
+      if (!isDeepStrictEqual(previousEvents, events)) {
         await tx.delete(shopWeeklyEvent).where(eq(shopWeeklyEvent.shopId, shopId));
         if (events.length > 0) {
           await tx.insert(shopWeeklyEvent).values(events.map((event) => ({ ...event, shopId })));

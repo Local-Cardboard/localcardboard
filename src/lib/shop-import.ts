@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { runImport, type ImportSource, type RunOutcome, type SourceFile } from "@/db/import-run";
-import { loadShops, type LoadSummary } from "@/db/shops";
+import { loadShops, type LoadSummary, type ShopLosses } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
 import { parseShopFile, type ShopEntry } from "./shop-file";
 
@@ -26,6 +26,21 @@ function shopFileSource(path: string) {
     readSoFar: () => (entries ? { shops: entries.length } : {}),
   };
   return source;
+}
+
+const LOSS_KINDS: Record<keyof ShopLosses, { one: string; several: string }> = {
+  hours: { one: "hours", several: "hours" },
+  weeklyEvents: { one: "weekly events", several: "weekly events" },
+  listing: { one: "its listing", several: "their listing" },
+};
+
+export function describeShopLosses(lost: ShopLosses): string[] {
+  return Object.entries(LOSS_KINDS).flatMap(([kind, phrase]) => {
+    const slugs = lost[kind as keyof ShopLosses];
+    if (slugs.length === 0) return [];
+    const [shops, lostWhat] = slugs.length === 1 ? ["shop", phrase.one] : ["shops", phrase.several];
+    return [`${slugs.length} ${shops} lost ${lostWhat}: ${slugs.join(", ")}`];
+  });
 }
 
 // A failed save rolls back all shop updates. The undated file is loaded on every run.
