@@ -13,7 +13,7 @@ import { callMoxfield, resetMoxfieldGate, type GateAnswer } from "@/lib/moxfield
 import { claimMoxfieldSlot, finishMoxfieldSlot } from "@/lib/moxfield/pace";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 import { hasRealPostgres, openTestDatabase, resetMoxfieldPace, type TestDatabase } from "./db";
-import { startMoxfieldStandIn, type MoxfieldStandIn } from "./moxfield-server";
+import { refusedPort, startMoxfieldStandIn, type MoxfieldStandIn } from "./moxfield-server";
 
 const DECK_ID = "testDeck00000000000001";
 const DECK = readFileSync("test/fixtures/moxfield-deck.json", "utf8");
@@ -427,6 +427,18 @@ describe("getMoxfieldDeck", () => {
     standIn.answer((_request, response) => response.writeHead(404, json).end(answer));
     expect(await get(DECK_ID)).toMatchObject({ ok: false, why: "not-found-or-private" });
     expect(await paceRow()).toMatchObject({ blocked_ms: null, last_reason: "not-found" });
+  });
+
+  it("names each address's reason when every address of Moxfield's host refuses", async () => {
+    const port = await refusedPort();
+    const endpoint = { ...standIn.endpoint, addresses: ["127.0.0.1", "::1"] as const, port };
+    const refused = `connect ECONNREFUSED 127.0.0.1:${port}; connect ECONNREFUSED ::1:${port}`;
+    expect(await getMoxfieldDeck(database.db, DECK_ID, { endpoint })).toEqual({
+      ok: false,
+      why: "trouble",
+      message: `Moxfield didn't answer properly (${refused}): try again in a minute, or paste the deck list`,
+    });
+    expect(await paceRow()).toMatchObject({ last_reason: `trouble: ${refused}` });
   });
 
   it("pauses deck links after a 429 and sends nothing more", async () => {

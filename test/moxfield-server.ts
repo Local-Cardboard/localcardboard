@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -72,6 +73,17 @@ function helloOf(record: Buffer): Hello {
     at += 4 + record.readUInt16BE(at + 2);
   }
   return { ciphers: cipherBytes / 2, extensions };
+}
+
+// A port nothing listens on at 127.0.0.1 or ::1, so a connection to either is refused.
+export async function refusedPort(): Promise<number> {
+  const ipv4 = createTcpServer().listen(0, "127.0.0.1");
+  await once(ipv4, "listening");
+  const { port } = ipv4.address() as AddressInfo;
+  const ipv6 = createTcpServer().listen(port, "::1");
+  await once(ipv6, "listening");
+  await Promise.all([ipv4, ipv6].map((server) => new Promise((resolve) => server.close(resolve))));
+  return port;
 }
 
 export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
