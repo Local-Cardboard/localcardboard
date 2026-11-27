@@ -18,7 +18,7 @@ import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
 import { describeOdd, type OddRecord } from "@/lib/odd-records";
-import { runImportCommand } from "./command";
+import { printReportLines, runImportCommand } from "./command";
 
 const client = createHttpClient();
 
@@ -27,17 +27,18 @@ await runImportCommand("import:prices", {
     const report = await checkPrices(client);
     const finishes = report.tcgplayerByFinish;
     console.log(`import:prices --check (nothing written)`);
-    console.log(`  MTGJSON build    ${report.date} (${report.version})`);
-    console.log(
-      `  ID rows          ${report.identifierRows} (${report.withoutScryfallId} without a Scryfall ID)`,
-    );
-    console.log(`  price rows       ${report.priceRows}`);
-    console.log(
-      `  TCGplayer rows   ${report.tcgplayerRows}: ${finishes.nonfoil} nonfoil, ` +
-        `${finishes.foil} foil, ${finishes.etched} etched`,
-    );
-    printOdd(report.oddRecords, "  odd records     ");
-    console.log(`  peak memory      ${report.peakMemoryMb} MB`);
+    printReportLines([
+      ["MTGJSON build", `${report.date} (${report.version})`],
+      ["ID rows", `${report.identifierRows} (${report.withoutScryfallId} without a Scryfall ID)`],
+      ["price rows", report.priceRows],
+      [
+        "TCGplayer rows",
+        `${report.tcgplayerRows}: ${finishes.nonfoil} nonfoil, ` +
+          `${finishes.foil} foil, ${finishes.etched} etched`,
+      ],
+      ["odd records", report.oddRecords.length, () => warnOdd(report.oddRecords)],
+      ["peak memory", `${report.peakMemoryMb} MB`],
+    ]);
   },
   run: (db, flags) => importPrices({ db, client, ...flags }),
   print: (result) => {
@@ -55,10 +56,10 @@ function printCounts(counts: PriceCounts) {
     `  skipped    ${counts.notInCatalogue} not in our catalogue, ` +
       `${counts.finishNotOnPrinting} for a finish the printing doesn't have`,
   );
-  printOdd(counts.oddRecords, "  odd        ");
+  console.log(`  odd        ${counts.oddRecords.length}`);
+  warnOdd(counts.oddRecords);
 }
 
-function printOdd(records: readonly OddRecord[], label: string) {
-  console.log(`${label}${records.length}`);
+function warnOdd(records: readonly OddRecord[]) {
   for (const odd of records) console.warn(`    ${describeOdd(odd)}`);
 }
