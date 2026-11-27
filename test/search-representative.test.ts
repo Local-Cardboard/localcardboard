@@ -45,6 +45,13 @@ const promoSet = JSON.stringify({
   code: "zzp",
   set_type: "promo",
 });
+// A made-up set of promos whose type isn't promo, as puma is for uma.
+const masterpieceSet = JSON.stringify({
+  ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+  id: "00000000-0000-4000-8000-0000000000ef",
+  code: "zzc",
+  set_type: "masterpiece",
+});
 
 // Lightning Bolt's printing as "set number". !"Lightning Bolt" also finds Emeritus of
 // Conflict // Lightning Bolt, by its back face.
@@ -264,6 +271,21 @@ describe("prefer:", () => {
     expect(await shownBolt("prefer:oldest")).toEqual(["zzb s3"]);
     expect(await shownBolt("prefer:newest")).toEqual(["zzp s4"]);
     expect(await shownBolt("-s:zzp prefer:newest")).toEqual(["zzb s6"]);
+  });
+
+  it("counts a set whose printings are all promos as a promo set, whatever its type", async () => {
+    // As Scryfall shows each of the 40 cards of in:puma in:uma date=2018-12-07 by its
+    // puma printing with newest and its uma one with oldest, though puma's set type is
+    // masterpiece: every puma printing is a promo (Nov 27, 2026; LOC-145).
+    await loadSets(database, [masterpieceSet]);
+    await loadPrintings(database, [
+      bolt(1, "zzc", "1990-01-01", { promo: true, ...scryfallId(1) }),
+      bolt(2, "zza", "1990-01-01", scryfallId(2)),
+      bolt(3, "zzc", "2099-01-01", { promo: true, ...scryfallId(4) }),
+      bolt(4, "zza", "2099-01-01", scryfallId(3)),
+    ]);
+    expect(await shownBolt("prefer:oldest")).toEqual(["zza s2"]);
+    expect(await shownBolt("prefer:newest")).toEqual(["zzc s3"]);
   });
 
   it("best is as if prefer: were left out", async () => {
