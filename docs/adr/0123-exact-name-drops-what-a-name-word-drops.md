@@ -5,7 +5,7 @@ date: Nov 24, 2026
 
 # An exact name drops what a name word drops, through an index on the names folded so, and a quoted phrase keeps its marks
 
-An exact name (`!`) is matched as Scryfall matches it: the typed name is read as a name word is (`nameWordAsMatched` in `src/db/fold.ts`), and so are each face's name, the whole name and the whole flavour name (`nameAsMatched`), so spaces and the marks a name word drops are left out on both sides and the marks it keeps stay (research note §2, "Exact names and quoted phrases"; #617). The exact names index, `card_printing_exact_names_idx`, holds each printing's names folded so, as an expression of its name (`exactNamesOf` in `src/db/schema.ts`). The generated column `exact_names` that the index was built on before, which held the names in small letters without accents, is dropped. A quoted phrase is matched inside the whole name and the front face's flavour name as written, capitals and Æ aside (`phraseAsMatched` and `phraseCaseFolded`), once the folded name indexes have found the names holding its letters a to z and digits.
+An exact name (`!`) is matched as Scryfall matches it: the typed name is read as a name word is (`nameWordAsMatched` in `src/db/fold.ts`), and so are each face's name, the whole name and the whole flavour name (`nameAsMatched`), so spaces and the marks a name word drops are left out on both sides and the marks it keeps stay (research note §2, "Exact names and quoted phrases"; #617). The exact names index, `card_printing_exact_names_idx`, holds each printing's names folded so, as an expression of its name (`exactNamesOf` in `src/db/schema.ts`). The generated column `exact_names` that the index was built on before, which held the names in small letters without accents, is dropped. A quoted phrase is matched inside the whole name and the front face's flavour name after reading escapes, composing characters, folding capitals and Æ, and reading each run of spaces as one space (`phraseAsMatched` and `phraseCaseFolded`). The folded name indexes first find the names holding its letters a to z and digits. A quoted phrase of only spaces, including U+200B, matches every name.
 
 **Why:**
 
@@ -23,3 +23,7 @@ The costs:
 
 - The list of what a name word drops is written into the index, so a change to it needs a migration that builds the index again, which `npm run db:generate` writes from the changed list. Until that migration has run, an exact name is answered without the index.
 - An exact name, like a name word, matches every name when it is nothing but what a name word drops. On Scryfall `!"_____"` finds _____ alone, where `!"_"` and `!"______"` match every name; ours matches every name for all three (We differ, #661).
+
+**Changes:**
+
+- Nov 27, 2026, clarified the existing space rule. `goblin "<U+200B>"` finds the same 259 cards as `goblin` on both sides (LOC-151).

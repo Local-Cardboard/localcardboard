@@ -41,9 +41,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.5.4");
+    expect(appVersion).toBe("0.5.5");
     expect(userAgent).toBe(
-      "LocalCardboard/0.5.4 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.5.5 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
@@ -540,8 +540,8 @@ describe("the machine's turns", () => {
       () => new Response("abc"),
     ];
     const transport = vi
-      .spyOn(scryfallTransport, "send")
-      .mockImplementation(async () => answers.shift()!());
+      .spyOn(scryfallTransport, "open")
+      .mockImplementation(async () => async () => answers.shift()!());
     vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
     const client = createHttpClient({ sleep: async () => {} });
     const dir = await paceFolder();

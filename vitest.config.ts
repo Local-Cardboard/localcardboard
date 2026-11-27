@@ -27,15 +27,20 @@ export default defineConfig(async () => ({
     // On Postgres each worker gets a database of its own (test/worker-databases.ts);
     // on PGlite each file has its own. Either way files run in parallel.
     provide: { testDatabase },
+    // No test sends to Scryfall (decision 139): with this set, in every test and every
+    // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
+    // once, in a command started with an environment of its own too, as each worker is
+    // started with it (src/lib/http-client/scryfall-refusal.ts). A test answers through a
+    // fake network or a stand-in server instead.
     env: {
-      // No test sends to Scryfall (decision 139): with this set, in every test and every
-      // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
-      // once. A test answers through a fake network or a stand-in server instead.
       REFUSE_SCRYFALL: "1",
       // A deep proof a test starts takes this lock file, never the machine's heavy-run
       // lock that real runs share (src/tools/machine-lock.ts, decision 140).
       HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock"),
     },
+    // Each worker a process of its own, started with REFUSE_SCRYFALL: a thread of
+    // Vitest's own process would leave a command started from scratch nothing to find.
+    pool: "forks",
     globalSetup: ["test/worker-databases.ts"],
     // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
     setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],

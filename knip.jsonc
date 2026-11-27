@@ -3,8 +3,9 @@
   // The Claude hooks .claude/settings.json runs, shadcn's components (a page picks from
   // src/components/ui, so a component nobody uses yet still counts, decision 89), the
   // fake downloads test/command.ts loads into an import command with node --import, the
-  // tripwire test/scryfall-transport.test.ts loads the same way, and the process
-  // test/scryfall-pace.test.ts starts to take turns beside another.
+  // tripwire test/scryfall-transport.test.ts loads the same way, the process
+  // test/scryfall-pace.test.ts starts to take turns beside another, and the command
+  // test/scryfall-transport.test.ts starts to wait for a turn.
   // Knip's plugins find the rest: Next's pages, package.json's scripts, Vitest's tests.
   "entry": [
     ".claude/hooks/{bash-guard,graph-update}.mjs",
@@ -12,6 +13,7 @@
     "test/fake-downloads.ts",
     "test/scryfall-pace-sender.ts",
     "test/scryfall-tripwire.ts",
+    "test/scryfall-waiting-command.ts",
   ],
   // The hooks' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
