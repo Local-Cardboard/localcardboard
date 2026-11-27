@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acquireMachineLock,
   isFlockAvailable,
+  progressNote,
   runningProcesses,
   takeHeavyRunLock,
   unlockedHeavyRuns,
@@ -272,5 +273,58 @@ describe.skipIf(!hasFlock)("takeHeavyRunLock and older code's heavy runs", slow,
     ]);
     await lock.release();
     await (await other).release();
+  });
+});
+
+describe("progressNote", () => {
+  it("says how far a run is, and when it ends at its pace so far", () => {
+    const startedAt = Date.parse("2026-11-27T15:00:00");
+    const now = startedAt + 10 * 60_000;
+    const ends = new Date(now + 30 * 60_000).toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(progressNote(400, 1600, "units of work", startedAt, now)).toBe(
+      `400 of 1,600 units of work done, ends about ${ends}`,
+    );
+    expect(progressNote(0, 5, "runs", startedAt, now)).toBe("0 of 5 runs done");
+  });
+});
+
+describe.skipIf(!hasFlock)("the holder's progress in the lock file", slow, () => {
+  it("is what a run waiting for the lock prints", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    const script = `
+      const { holdHeavyRunLock } = await import(${JSON.stringify(lockModule)});
+      const note = await holdHeavyRunLock("bench:suggest");
+      note("2 of 5 runs done, ends about 4:10 PM");
+      console.log("noted");
+      setInterval(() => {}, 1000);`;
+    const holder = start(["--input-type=module", "-e", script], lockFile);
+    await expect.poll(() => holder.out.stdout, poll).toBe("noted\n");
+    const line =
+      /bench:suggest in \/.+, since \d{1,2}:\d\d [AP]M, 2 of 5 runs done, ends about 4:10 PM/;
+    expect(readFileSync(lockFile, "utf8")).toMatch(new RegExp(`^${line.source}\\n$`));
+
+    const waiting = heavyRun("second run", lockFile);
+    await expect
+      .poll(() => waiting.out.stderr, poll)
+      .toMatch(
+        new RegExp(
+          `^second run waits for another heavy run on this machine to finish: ${line.source} \\(`,
+        ),
+      );
+  });
+
+  it("is left alone once the lock is let go, as the file is the next holder's", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    vi.stubEnv("HEAVY_RUN_LOCK_FILE", lockFile);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const lock = await takeHeavyRunLock("new run");
+    lock.note("1 of 5 runs done");
+    expect(readFileSync(lockFile, "utf8")).toMatch(/, 1 of 5 runs done\n$/);
+    await lock.release();
+    lock.note("2 of 5 runs done");
+    expect(readFileSync(lockFile, "utf8")).toMatch(/, 1 of 5 runs done\n$/);
   });
 });

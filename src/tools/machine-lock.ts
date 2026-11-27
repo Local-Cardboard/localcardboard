@@ -99,11 +99,25 @@ function heldBy(holder: ChildProcessWithoutNullStreams): MachineLock {
 // (LOC-175, LOC-176). HEAVY_RUN_LOCK_FILE names another lock file, for tests only.
 const HEAVY_RUN_LOCK = join(userInfo().homedir, ".cache", "localcardboard", "heavy-run.lock");
 
+export function heavyRunLockPath(): string {
+  return process.env.HEAVY_RUN_LOCK_FILE || HEAVY_RUN_LOCK;
+}
+
+// Adds how far the run holding the lock is, and when it should end, to what the lock
+// file says of it (progressNote), for a run waiting for it to print, and for a thread
+// that reads the file (LOC-178).
+type NoteProgress = (progress: string) => void;
+
+interface HeavyRunLock extends MachineLock {
+  note: NoteProgress;
+}
+
 // Waits for any other heavy run to end, saying on stderr which one it waits for, then
 // holds the lock until this process exits.
-export async function holdHeavyRunLock(run: string): Promise<void> {
+export async function holdHeavyRunLock(run: string): Promise<NoteProgress> {
   const lock = await takeHeavyRunLock(run);
   lock.holdUntilExit();
+  return lock.note;
 }
 
 // Waits for any other heavy run to end, saying on stderr which one it waits for, and
@@ -115,8 +129,8 @@ export async function holdHeavyRunLock(run: string): Promise<void> {
 export async function takeHeavyRunLock(
   run: string,
   { olderRuns, pollMs = 5_000 }: { olderRuns?: () => RunningProcess[]; pollMs?: number } = {},
-): Promise<MachineLock> {
-  const lockPath = process.env.HEAVY_RUN_LOCK_FILE || HEAVY_RUN_LOCK;
+): Promise<HeavyRunLock> {
+  const lockPath = heavyRunLockPath();
   olderRuns ??=
     lockPath === HEAVY_RUN_LOCK ? () => unlockedHeavyRuns(runningProcesses()) : () => [];
   mkdirSync(dirname(lockPath), { recursive: true });
@@ -132,9 +146,8 @@ export async function takeHeavyRunLock(
       );
     },
   });
-  if (!lock.held) return lock;
-  const since = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const holder = `${run} in ${process.cwd()}, since ${since}`;
+  if (!lock.held) return { ...lock, note: () => {} };
+  const holder = `${run} in ${process.cwd()}, since ${clockTime(new Date())}`;
   const named = new Set<number>();
   for (let older = olderRuns(); older.length > 0; older = olderRuns()) {
     for (const { pid, command } of older) {
@@ -155,7 +168,37 @@ export async function takeHeavyRunLock(
     const wait = seconds < 60 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
     process.stderr.write(`${run} starts, after ${wait} waiting\n`);
   }
-  return lock;
+  let held = true;
+  return {
+    ...lock,
+    release: () => {
+      held = false;
+      return lock.release();
+    },
+    // Once the lock is let go, the file is the next holder's.
+    note: (progress) => {
+      if (held) writeFileSync(lockPath, `${holder}, ${progress}\n`);
+    },
+  };
+}
+
+// "640 of 1,682 units of work done, ends about 3:14 PM": the end at the pace since
+// `startedAt`.
+export function progressNote(
+  done: number,
+  total: number,
+  unit: string,
+  startedAt: number,
+  now = Date.now(),
+): string {
+  const count = `${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${unit} done`;
+  if (done === 0) return count;
+  const ends = now + ((now - startedAt) / done) * (total - done);
+  return `${count}, ends about ${clockTime(new Date(ends))}`;
+}
+
+function clockTime(date: Date): string {
+  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
 // A process of this account, as /proc shows it.
@@ -231,7 +274,7 @@ export function unlockedHeavyRuns(
 }
 
 // " in <the folder the process runs in>", or nothing when it can't be read.
-function folderOf(pid: number): string {
+export function folderOf(pid: number): string {
   try {
     return ` in ${readlinkSync(`/proc/${pid}/cwd`)}`;
   } catch {
@@ -240,7 +283,7 @@ function folderOf(pid: number): string {
 }
 
 // What the lock file says holds it, or nothing when it can't be read.
-function holderOf(lockPath: string): string {
+export function holderOf(lockPath: string): string {
   try {
     return readFileSync(lockPath, "utf8").trim();
   } catch {
