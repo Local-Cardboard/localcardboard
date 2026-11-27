@@ -13,7 +13,7 @@ export default defineConfig({
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   test: {
-    include: ["test/**/*.test.ts"],
+    include: ["test/**/*.test.{ts,tsx}"],
     // On Postgres, files in a worker share its loaded modules instead of each loading
     // its own, so a file restores what it stubs, patches or opens. PGlite keeps each
     // file apart: shared, its run takes a gigabyte more memory (decision 93). A new

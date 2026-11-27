@@ -412,7 +412,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["test/**/*.test.ts"],
+      files: ["test/**/*.test.{ts,tsx}"],
       rules: { "local/restricted-syntax": ["error", nestedSql, joinedInPlace, testExports] },
     },
     {

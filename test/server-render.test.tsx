@@ -1,0 +1,365 @@
+import { readdirSync } from "node:fs";
+import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import HomeScreen from "@/app/page";
+import { AspectRatio } from "@/components/ui/aspect-ratio";
+import { Button } from "@/components/ui/button";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerTitle,
+  DrawerTrigger,
+} from "@/components/ui/drawer";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+
+// The HTML Next sends from the server, read back as each element's tag, attributes and the
+// text right inside it. Keyboard handling and popups (a dialog, a drawer, a combobox's list)
+// mount in the browser, so a page that first uses one tests them there.
+
+type Drawn = { tag: string; text: string } & Record<string, string>;
+
+// React's server markup quotes every attribute value and escapes text, so one pattern reads
+// each opening tag and the text after it.
+const OPENING_TAG = /<([a-z][a-z0-9]*)((?:\s[^\s=/>]+(?:="[^"]*")?)*)\s*\/?>([^<]*)/g;
+const ATTRIBUTE = /\s([^\s=/>]+)(?:="([^"]*)")?/g;
+
+function draw(scene: ReactElement): Drawn[] {
+  const html = renderToStaticMarkup(scene);
+  return [...html.matchAll(OPENING_TAG)].map(([, tag = "", attributes = "", text = ""]) => {
+    const pairs = [...attributes.matchAll(ATTRIBUTE)].map(([, name = "", value = ""]) => [
+      name,
+      value,
+    ]);
+    return { ...Object.fromEntries(pairs), tag, text };
+  });
+}
+
+function only(page: Drawn[], wanted: Record<string, string | undefined>): Drawn {
+  const matches = page.filter((element) =>
+    Object.entries(wanted).every(([name, value]) => element[name] === value),
+  );
+  expect(matches, JSON.stringify(wanted)).toHaveLength(1);
+  return matches[0] as Drawn;
+}
+
+describe("the home screen", () => {
+  it("draws a main landmark and the site's name as its one heading", () => {
+    const page = draw(<HomeScreen />);
+    expect(page.filter(({ tag }) => tag === "main")).toHaveLength(1);
+    expect(page.filter(({ tag }) => /^h[1-6]$/.test(tag))).toEqual([
+      expect.objectContaining({ tag: "h1", text: "Local Cardboard" }),
+    ]);
+  });
+});
+
+// Each component in src/components/ui, by file name, drawn as a page would use it.
+const COMPONENTS: Record<
+  string,
+  { draws: string; scene: ReactElement; check: (page: Drawn[]) => void }
+> = {
+  "aspect-ratio": {
+    draws: "a box that keeps a card's shape around what it holds",
+    scene: (
+      <AspectRatio ratio={488 / 680}>
+        <span>Sol Ring</span>
+      </AspectRatio>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({ tag: "div", style: `--ratio:${488 / 680}` }),
+        expect.objectContaining({ tag: "span", text: "Sol Ring" }),
+      ]);
+    },
+  },
+  button: {
+    draws: "buttons that submit only when asked to, and a disabled one",
+    scene: (
+      <>
+        <Button>Search</Button>
+        <Button type="submit">Check deck</Button>
+        <Button disabled>Clear</Button>
+      </>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({ tag: "button", type: "button", text: "Search" }),
+        expect.objectContaining({ tag: "button", type: "submit", text: "Check deck" }),
+        expect.objectContaining({ tag: "button", disabled: "", text: "Clear" }),
+      ]);
+      expect(page[0]).not.toHaveProperty("disabled");
+    },
+  },
+  combobox: {
+    draws: "a named text box that says it opens a list as the player types",
+    scene: (
+      <Combobox items={["Sol Ring", "Arcane Signet"]}>
+        <ComboboxInput aria-label="Card name" placeholder="Sol Ring" />
+        <ComboboxContent>
+          <ComboboxEmpty>No cards found</ComboboxEmpty>
+          <ComboboxList>
+            {(name: string) => (
+              <ComboboxItem key={name} value={name}>
+                {name}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    ),
+    check: (page) => {
+      expect(only(page, { tag: "input", "aria-label": "Card name" })).toMatchObject({
+        role: "combobox",
+        "aria-haspopup": "listbox",
+        "aria-autocomplete": "list",
+        "aria-expanded": "false",
+      });
+    },
+  },
+  command: {
+    draws: "a named text box that controls a list of options under a group heading",
+    scene: (
+      <Command label="Cards">
+        <CommandInput placeholder="Card name" />
+        <CommandList>
+          <CommandEmpty>No cards found</CommandEmpty>
+          <CommandGroup heading="Recently viewed">
+            <CommandItem>Sol Ring</CommandItem>
+            <CommandItem disabled>Arcane Signet</CommandItem>
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    ),
+    check: (page) => {
+      const input = only(page, { tag: "input", role: "combobox" });
+      expect(only(page, { id: input["aria-labelledby"] }).text).toBe("Cards");
+      expect(only(page, { id: input["aria-controls"] })).toMatchObject({ role: "listbox" });
+      const group = page.find((element) => element.role === "group" && element["aria-labelledby"]);
+      expect(only(page, { id: group?.["aria-labelledby"] }).text).toBe("Recently viewed");
+      expect(page.filter(({ role }) => role === "option")).toEqual([
+        expect.objectContaining({ text: "Sol Ring", "aria-disabled": "false" }),
+        expect.objectContaining({ text: "Arcane Signet", "aria-disabled": "true" }),
+      ]);
+    },
+  },
+  dialog: {
+    draws: "only the button that opens it while closed",
+    scene: (
+      <Dialog>
+        <DialogTrigger render={<Button />}>Advanced search</DialogTrigger>
+        <DialogContent>
+          <DialogTitle>Advanced search</DialogTitle>
+          <DialogDescription>Pick what the search bar finds.</DialogDescription>
+        </DialogContent>
+      </Dialog>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({
+          tag: "button",
+          "aria-haspopup": "dialog",
+          "aria-expanded": "false",
+          text: "Advanced search",
+        }),
+      ]);
+    },
+  },
+  drawer: {
+    draws: "only the button that opens it while closed",
+    scene: (
+      <Drawer>
+        <DrawerTrigger render={<Button />}>Search area</DrawerTrigger>
+        <DrawerContent>
+          <DrawerTitle>Search area</DrawerTitle>
+          <DrawerDescription>Only shops inside it count.</DrawerDescription>
+        </DrawerContent>
+      </Drawer>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({
+          tag: "button",
+          "aria-haspopup": "dialog",
+          "aria-expanded": "false",
+          text: "Search area",
+        }),
+      ]);
+    },
+  },
+  empty: {
+    draws: "its title, description and action in reading order",
+    scene: (
+      <Empty>
+        <EmptyHeader>
+          <EmptyTitle>No shop has this card in stock</EmptyTitle>
+          <EmptyDescription>Try a larger search area.</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button>Change the search area</Button>
+        </EmptyContent>
+      </Empty>
+    ),
+    check: (page) => {
+      expect(page.map(({ text }) => text).filter(Boolean)).toEqual([
+        "No shop has this card in stock",
+        "Try a larger search area.",
+        "Change the search area",
+      ]);
+    },
+  },
+  "input-group": {
+    draws: "a group holding a named text box and a button that never submits the form",
+    scene: (
+      <InputGroup>
+        <InputGroupInput aria-label="Card name" />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton>Clear</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    ),
+    check: (page) => {
+      expect(page[0]).toMatchObject({ role: "group" });
+      expect(only(page, { tag: "input" })).toMatchObject({ "aria-label": "Card name" });
+      expect(only(page, { tag: "button" })).toMatchObject({ type: "button", text: "Clear" });
+    },
+  },
+  input: {
+    draws: "a text box with the type, name, value and invalid state it is given",
+    scene: <Input type="search" aria-label="Card name" aria-invalid defaultValue="Sol Ring" />,
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({
+          tag: "input",
+          type: "search",
+          "aria-label": "Card name",
+          "aria-invalid": "true",
+          value: "Sol Ring",
+        }),
+      ]);
+    },
+  },
+  item: {
+    draws: "a list whose entry can be a link to a shop",
+    scene: (
+      <ItemGroup>
+        <Item render={<a href="/shops/test-downtown-games" />}>
+          <ItemContent>
+            <ItemTitle>Test Downtown Games</ItemTitle>
+            <ItemDescription>3 copies in stock</ItemDescription>
+          </ItemContent>
+        </Item>
+      </ItemGroup>
+    ),
+    check: (page) => {
+      expect(page[0]).toMatchObject({ role: "list" });
+      expect(only(page, { tag: "a" })).toMatchObject({ href: "/shops/test-downtown-games" });
+      expect(page.map(({ text }) => text).filter(Boolean)).toEqual([
+        "Test Downtown Games",
+        "3 copies in stock",
+      ]);
+    },
+  },
+  kbd: {
+    draws: "each key of a shortcut as a key",
+    scene: (
+      <KbdGroup>
+        <Kbd>Ctrl</Kbd>
+        <Kbd>K</Kbd>
+      </KbdGroup>
+    ),
+    check: (page) => {
+      expect(page.filter(({ text }) => text)).toEqual([
+        expect.objectContaining({ tag: "kbd", text: "Ctrl" }),
+        expect.objectContaining({ tag: "kbd", text: "K" }),
+      ]);
+    },
+  },
+  separator: {
+    draws: "separators that say which way they run",
+    scene: (
+      <>
+        <Separator />
+        <Separator orientation="vertical" />
+      </>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({ role: "separator", "aria-orientation": "horizontal" }),
+        expect.objectContaining({ role: "separator", "aria-orientation": "vertical" }),
+      ]);
+    },
+  },
+  skeleton: {
+    draws: "an empty placeholder at the size the page gives it",
+    scene: <Skeleton className="h-4 w-24" />,
+    check: (page) => {
+      expect(page).toEqual([expect.objectContaining({ text: "" })]);
+      expect(only(page, {}).class?.split(" ")).toEqual(expect.arrayContaining(["h-4", "w-24"]));
+    },
+  },
+  textarea: {
+    draws: "a named text area holding the text it starts with",
+    scene: <Textarea aria-label="Deck list" defaultValue="1 Sol Ring" />,
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({ tag: "textarea", "aria-label": "Deck list", text: "1 Sol Ring" }),
+      ]);
+    },
+  },
+};
+
+describe("each ready-made component", () => {
+  it("has a drawing here for every file in src/components/ui", () => {
+    const files = readdirSync(new URL("../src/components/ui", import.meta.url));
+    expect(Object.keys(COMPONENTS).sort()).toEqual(
+      files.map((file) => file.replace(/\.tsx$/, "")).sort(),
+    );
+  });
+
+  const drawings = Object.entries(COMPONENTS).map(([file, drawing]) => ({ file, ...drawing }));
+  it.each(drawings)("$file draws $draws", ({ scene, check }) => {
+    check(draw(scene));
+  });
+});
