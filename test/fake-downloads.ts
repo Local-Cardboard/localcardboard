@@ -1,16 +1,17 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { createScryfallPace, scryfallPace } from "@/lib/http-client/scryfall-pace";
+import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
 import type { FakeDownloads } from "./command";
 import { fakeMtgjson } from "./mtgjson-fixtures";
 import { fakeScryfall } from "./scryfall-fixtures";
 import { fakeScryfallTags } from "./tag-fixtures";
 
 // Loaded before an import command (runCommand's `downloads`), in place of the network:
-// the global fetch, which createHttpClient sends through, answers from the fake Scryfall,
-// its tag files and MTGJSON, each changed as the JSON file FAKE_DOWNLOADS names says. A
-// URL none of them serves gets a 404. With FAKE_REQUEST_LOG set, each request's time and
-// URL are added to the file it names, one JSON line each, so a test can see how they
-// were spaced.
+// the global fetch and Scryfall's transport, which createHttpClient sends through, answer
+// from the fake Scryfall, its tag files and MTGJSON, each changed as the JSON file
+// FAKE_DOWNLOADS names says. A URL none of them serves gets a 404. With FAKE_REQUEST_LOG
+// set, each request's time and URL are added to the file it names, one JSON line each,
+// so a test can see how they were spaced.
 //
 // Nothing reaches Scryfall, so no request takes a turn in the machine's folder. With
 // FAKE_SCRYFALL_PACE set, requests to Scryfall take real turns in the folder it names,
@@ -26,7 +27,7 @@ const fakes = [
 
 const requestLog = process.env.FAKE_REQUEST_LOG;
 
-globalThis.fetch = async (input, init) => {
+const answer: typeof fetch = async (input, init) => {
   if (requestLog) {
     appendFileSync(requestLog, JSON.stringify({ at: Date.now(), url: String(input) }) + "\n");
   }
@@ -36,6 +37,10 @@ globalThis.fetch = async (input, init) => {
   }
   return new Response("not found", { status: 404 });
 };
+globalThis.fetch = answer;
+scryfallTransport.send = (url, headers) => answer(url, { headers });
+// The fakes stand in for Scryfall here, so the client may send to its hosts.
+delete process.env.REFUSE_SCRYFALL;
 
 const paceFolder = process.env.FAKE_SCRYFALL_PACE;
 const pace = paceFolder

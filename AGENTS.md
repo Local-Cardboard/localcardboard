@@ -35,8 +35,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 
 | Rule | Enforced by |
 | --- | --- |
-| Server code's HTTP goes through `createHttpClient`, and Moxfield's through `getMoxfieldDeck`, the one caller of `src/lib/http-client/moxfield.ts`, the only module that imports Node's network modules | lint; `test/moxfield-fences.test.ts` |
-| Every Scryfall request takes the machine's turn, at most one a second; a Scryfall address is written only in the modules that build its requests, code runs neither curl nor wget, and only tests give `createHttpClient` a fake network or pace | `test/scryfall-pace.test.ts`; `test/scryfall-fences.test.ts`; lint for the global `fetch` |
+| Server code's HTTP goes through `createHttpClient`, and Moxfield's through `getMoxfieldDeck`, the one caller of `src/lib/http-client/moxfield.ts`; only the two transports, that module and `src/lib/http-client/scryfall-transport.ts`, import Node's network modules | lint; `test/moxfield-fences.test.ts` |
+| Every Scryfall request takes the machine's turn, at most one a second, and goes out once, through a transport that never sends it again by itself; a Scryfall address is written only in the modules that build its requests, code runs neither curl nor wget, only tests give `createHttpClient` a fake network, stand-in server or pace, and no test sends to Scryfall | `test/scryfall-pace.test.ts`; `test/scryfall-transport.test.ts`; `test/scryfall-fences.test.ts`; lint for the global `fetch` |
 | An import's command line, connection and exit go through `runImportCommand` | lint |
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | Migrated columns (types, defaults, `NOT NULL`, `STORAGE MAIN`, generated expressions), enums, indexes, constraints and `numeric` `CHECK` constraints refusing `'NaN'` match `src/db/schema.ts` | `test/schema.test.ts` |

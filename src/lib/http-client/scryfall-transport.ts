@@ -1,0 +1,84 @@
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
+import type { LookupFunction } from "node:net";
+import { Readable } from "node:stream";
+
+// fetch sends a request again by itself: after a 421 it sends the same one on a new
+// connection, and its caller sees one call. To Scryfall that is a second request in one
+// turn. So createHttpClient sends to Scryfall's hosts through node:http and node:https,
+// which send each request once, on a connection of its own (agent: false) that no other
+// request shares, and follow no redirect (decision 139).
+
+// fetch's own wait for an answer, and between parts of it, kept.
+const TIMEOUT_MS = 300_000;
+
+// Statuses whose answer has no body, which a Response can't be made with.
+const NO_BODY = [204, 205, 304];
+
+// A test's own server on this machine, in place of Scryfall: the request is the one sent
+// to Scryfall, its host name and headers included; only the address it connects to and
+// the certificate it trusts change.
+export interface ScryfallStandIn {
+  port: number;
+  ca?: string | Buffer;
+}
+
+const toLoopback: LookupFunction = (_hostname, options, callback) => {
+  if (options.all) callback(null, [{ address: "127.0.0.1", family: 4 }]);
+  else callback(null, "127.0.0.1", 4);
+};
+
+// The answer as fetch would give it. Nothing here decodes a body, so the request asks for
+// none to be encoded, and an encoded answer fails as a network error does.
+function answerOf(message: IncomingMessage): Response {
+  const encoding = message.headers["content-encoding"]?.trim().toLowerCase();
+  if (encoding && encoding !== "identity") {
+    throw new Error(`answered in ${encoding}, which was not asked for`);
+  }
+  const status = message.statusCode ?? 0;
+  const headers = new Headers();
+  for (let at = 0; at < message.rawHeaders.length; at += 2) {
+    headers.append(message.rawHeaders[at]!, message.rawHeaders[at + 1]!);
+  }
+  if (NO_BODY.includes(status)) {
+    message.resume();
+    return new Response(null, { status, headers });
+  }
+  return new Response(Readable.toWeb(message) as ReadableStream<Uint8Array>, { status, headers });
+}
+
+// The client's only way to Scryfall, an object so that a command's fake network
+// (test/fake-downloads.ts) can answer in its place.
+export const scryfallTransport = {
+  // Sends one GET with these headers and gives back its answer once the head is in. A
+  // connection that fails, or an answer that stops for TIMEOUT_MS, rejects or errors the
+  // body; nothing is sent again.
+  send(url: string, headers: Record<string, string>, standIn?: ScryfallStandIn): Promise<Response> {
+    const target = new URL(url);
+    const request = target.protocol === "http:" ? httpRequest : httpsRequest;
+    return new Promise((resolve, reject) => {
+      const sent = request(
+        target,
+        {
+          headers: { ...headers, "Accept-Encoding": "identity" },
+          agent: false,
+          timeout: TIMEOUT_MS,
+          ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),
+        },
+        (message) => {
+          try {
+            resolve(answerOf(message));
+          } catch (error) {
+            message.destroy();
+            reject(error);
+          }
+        },
+      );
+      sent.on("timeout", () =>
+        sent.destroy(new Error(`no answer for ${TIMEOUT_MS / 1000} seconds`)),
+      );
+      sent.on("error", reject);
+      sent.end();
+    });
+  },
+};

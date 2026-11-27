@@ -1,13 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer as createTcpServer, connect, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
+import { selfSigned } from "./self-signed";
 
 interface Hello {
   ciphers: number;
@@ -30,32 +27,6 @@ export interface MoxfieldStandIn {
   arrivals: Arrival[];
   answer(handler: Handler): void;
   close(): Promise<void>;
-}
-
-let certificate: { key: Buffer; cert: Buffer } | undefined;
-
-function selfSigned(): { key: Buffer; cert: Buffer } {
-  if (certificate) return certificate;
-  const dir = mkdtempSync(join(tmpdir(), "moxfield-tls-"));
-  try {
-    execFileSync(
-      "openssl",
-      [
-        ...["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"],
-        ...["-nodes", "-days", "1", "-subj", "/CN=moxfield stand-in"],
-        ...["-addext", "subjectAltName=DNS:*.moxfield.com"],
-        ...["-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")],
-      ],
-      { stdio: "ignore" },
-    );
-    certificate = {
-      key: readFileSync(join(dir, "key.pem")),
-      cert: readFileSync(join(dir, "cert.pem")),
-    };
-    return certificate;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 }
 
 // The cipher count and extension types of a ClientHello record (RFC 8446, 4.1.2).
@@ -86,7 +57,7 @@ export async function refusedPort(): Promise<number> {
 }
 
 export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
-  const { key, cert } = selfSigned();
+  const { key, cert } = selfSigned("moxfield stand-in", ["*.moxfield.com"]);
   const hellos: Hello[] = [];
   const arrivals: Arrival[] = [];
   const sockets = new Set<Socket>();
