@@ -28,7 +28,7 @@ const joinedInPlace = {
 // an Accept header and keeps to Scryfall's rate limits. Any use of the global fetch counts,
 // options.fetch ?? fetch included, the way a second client would copy http-client/index.ts.
 const FETCH_MESSAGE =
-  "Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
+  'Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits. Browser code calls the bare fetch, in a module that starts with "use client".';
 const globalFetch = ["globalThis", "window", "self"].map((object) => ({
   object,
   property: "fetch",
@@ -358,8 +358,10 @@ export default defineConfig({
       rules: { "no-restricted-imports": ["error", NETWORK_IMPORTS] },
     },
     {
-      // The server code, Next's pages and route handlers included.
-      files: ["src/{lib,db,imports,tools}/**", PAGE_FILES, "src/app/**/route.ts"],
+      // All of src is server code but a module that starts with "use client", which
+      // local/restricted-globals leaves alone (decision 136). no-restricted-properties
+      // can't read the directive, so browser code calls the bare fetch.
+      files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {
         "local/restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
