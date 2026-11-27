@@ -951,23 +951,23 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
   const oddLine = (n: number) => syntheticPrinting(n, { rarity: 7 });
   const badRarity = "rarity: Invalid input: expected string, received number";
 
-  it("with --check, reports what it read and writes nothing", async () => {
+  it("with --check, reports what it read with every value in one column, and writes nothing", async () => {
     const bytes = gzipSync(fixtureLines.join("\n") + "\n").length;
     expect(await importScryfallCommand(["--check"])).toEqual({
       status: 0,
       stdout: [
         "import:scryfall --check (nothing written)",
-        `  file           ${fileUri} (${bytes} bytes)`,
-        "  lines read     18",
-        `  kept           ${PAPER_PRINTINGS}`,
-        "  digital-only   2 skipped",
-        "  no TCGplayer   2",
-        "  odd records    0",
-        `  sets           ${PAPER_SETS} (digital-only left out)`,
-        `  symbols        ${SYMBOLS}`,
-        `  types          ${types}`,
-        "  sets not listed 0",
-        "  peak memory    N MB",
+        `  file              ${fileUri} (${bytes} bytes)`,
+        "  lines read        18",
+        `  kept              ${PAPER_PRINTINGS}`,
+        "  digital-only      2 skipped",
+        "  no TCGplayer      2",
+        "  odd records       0",
+        `  sets              ${PAPER_SETS} (digital-only left out)`,
+        `  symbols           ${SYMBOLS}`,
+        `  types             ${types}`,
+        "  sets not listed   0",
+        "  peak memory       N MB",
         "",
       ].join("\n"),
       stderr: "",

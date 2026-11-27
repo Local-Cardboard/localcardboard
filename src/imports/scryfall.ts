@@ -25,7 +25,7 @@ import type { TableCounts } from "@/db/scryfall";
 import { describeOdd } from "@/lib/odd-records";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
-import { runImportCommand } from "./command";
+import { printReportLines, runImportCommand } from "./command";
 
 const client = createScryfallClient();
 
@@ -33,20 +33,28 @@ await runImportCommand("import:scryfall", {
   check: async () => {
     const report = await checkScryfall(client);
     console.log(`import:scryfall --check (nothing written)`);
-    console.log(`  file           ${report.fileUri} (${report.compressedBytes} bytes)`);
-    console.log(`  lines read     ${report.lines}`);
-    console.log(`  kept           ${report.kept}`);
-    console.log(`  digital-only   ${report.digitalSkipped} skipped`);
-    console.log(`  no TCGplayer   ${report.withoutTcgplayerProductId}`);
-    console.log(`  odd records    ${report.oddRecords.length}`);
-    for (const odd of report.oddRecords) console.log(`    ${describeOdd(odd)}`);
-    console.log(`  sets           ${report.sets} (digital-only left out)`);
-    console.log(`  symbols        ${report.symbols}`);
-    console.log(`  types          ${describeTypes(report.types)}`);
-    console.log(
-      `  sets not listed ${report.setsNotListed.length}${report.setsNotListed.length ? `: ${report.setsNotListed.join(", ")}` : ""}`,
-    );
-    console.log(`  peak memory    ${report.peakMemoryMb} MB`);
+    printReportLines([
+      ["file", `${report.fileUri} (${report.compressedBytes} bytes)`],
+      ["lines read", report.lines],
+      ["kept", report.kept],
+      ["digital-only", `${report.digitalSkipped} skipped`],
+      ["no TCGplayer", report.withoutTcgplayerProductId],
+      [
+        "odd records",
+        report.oddRecords.length,
+        () => {
+          for (const odd of report.oddRecords) console.log(`    ${describeOdd(odd)}`);
+        },
+      ],
+      ["sets", `${report.sets} (digital-only left out)`],
+      ["symbols", report.symbols],
+      ["types", describeTypes(report.types)],
+      [
+        "sets not listed",
+        `${report.setsNotListed.length}${report.setsNotListed.length ? `: ${report.setsNotListed.join(", ")}` : ""}`,
+      ],
+      ["peak memory", `${report.peakMemoryMb} MB`],
+    ]);
   },
   run: (db, flags) => importScryfall({ db, client, ...flags }),
   print: (result) => {
