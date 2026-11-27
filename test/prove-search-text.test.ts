@@ -172,6 +172,7 @@ it("takes a worker count, and refuses one that isn't a whole number from 1", () 
 });
 
 it("takes a part k of n, and refuses one out of range or with --text", () => {
+  const units = unitCountFor(4);
   for (const given of [
     "0/2",
     "3/2",
@@ -180,14 +181,22 @@ it("takes a part k of n, and refuses one out of range or with --text", () => {
     "a/b",
     "-1/2",
     "1.5/2",
+    `1/${units + 1}`,
+    "4294967296/4294967296",
     "1/99999999999999999999",
   ]) {
+    const most = units.toLocaleString("en-US");
     expect(prove(`--part=${given}`)).toEqual({
       code: 1,
       out: "",
-      err: `prove:search-text: --part takes k/n, part k of n parts with k from 1 to n, not ${given}\n`,
+      err: `prove:search-text: --part takes k/n, part k of n parts with k from 1 to n and n up to ${most}, not ${given}\n`,
     });
   }
+  expect(prove(`--part=${units}/${units}`, "--workers", "1")).toMatchObject({
+    code: 0,
+    err: "",
+    out: expect.stringContaining(`, part ${units} of ${units}) in `),
+  });
   expect(prove("--part", "1/2", "--text", "a")).toEqual({
     code: 1,
     out: "",
@@ -288,7 +297,7 @@ it("has a usual entry in the coverage record for the files as they are", () => {
 
 it("records a scope run in parts only once every part has held on the same files", async () => {
   await inCheckoutCopy(async (checkout) => {
-    // Up to two pieces: 1,407 texts, so each part runs in a moment.
+    // Up to two pieces, so each part runs in a moment.
     await replaceIn(checkout, {
       file: "src/tools/prove-search-text.ts",
       find: "const MAX_PIECES = 4;",
@@ -336,7 +345,7 @@ it("records a scope run in parts only once every part has held on the same files
     const wholeFile = join(checkout, "whole-coverage.json");
     expect(proveIn(checkout, "--write-record", "--record-file", wholeFile).code).toBe(0);
     const whole = JSON.parse(await readFile(wholeFile, "utf8")) as Record<string, unknown>;
-    expect(whole).toMatchObject({ usual: { texts: 1407 } });
+    expect(whole).toMatchObject({ usual: { texts: textsOfUpTo(2).length } });
     expect(await record()).toEqual(whole);
     expect(proveIn(checkout, "--check-record", "--record-file", file).code).toBe(0);
   });
@@ -786,7 +795,7 @@ it("reports BROKEN on every property when search-text code is broken", async () 
 
 it("reports the same breaks across three worker threads as on one, and across parts as whole, and writes no record", async () => {
   await inCheckoutCopy(async (checkout) => {
-    // Up to three pieces: 52,060 texts, enough for several worker threads to share and merge.
+    // Up to three pieces: enough texts for several worker threads to share and merge.
     await replaceIn(checkout, {
       file: "src/tools/prove-search-text.ts",
       find: "const MAX_PIECES = 4;",
@@ -821,7 +830,9 @@ it("reports the same breaks across three worker threads as on one, and across pa
         .replace(/ in [\d.]+ s\n/, "\n")
         .replace(`Wrote no usual entry to ${recordFile}: a property is broken.\n`, "");
     const normalizedOne = normalize(one.out);
-    expect(normalizedOne).toContain("52,060 texts checked");
+    expect(normalizedOne).toContain(
+      `${textsOfUpTo(3).length.toLocaleString("en-US")} texts checked`,
+    );
     expect(normalizedOne).toMatch(
       /BROKEN {2}clear-keeps-the-search:.*\n {8}\d{1,3}(,\d{3})+ breaks/,
     );

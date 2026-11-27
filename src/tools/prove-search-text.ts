@@ -1304,18 +1304,22 @@ function readOptions() {
   if (!Number.isSafeInteger(workers) || workers < 1) {
     throw new TypeError(`--workers takes a whole number from 1, not ${values.workers}`);
   }
-  const part = values.part === undefined ? undefined : readPart(values.part);
+  const part = values.part === undefined ? undefined : readPart(values.part, unitCountFor(most));
   if (part && one !== undefined) {
     throw new TypeError("--part checks a part of a whole scope, so it takes no --text");
   }
   return { values, scope, most, one, recordFile, workers, part };
 }
 
-function readPart(given: string): ScopePart {
+// Up to one part for each unit of work: a part beyond them would check nothing.
+function readPart(given: string, units: number): ScopePart {
   const [, index, of] = /^(\d+)\/(\d+)$/.exec(given) ?? [];
   const part = { index: Number(index), of: Number(of) };
-  if (!Number.isSafeInteger(part.of) || part.index < 1 || part.index > part.of) {
-    throw new TypeError(`--part takes k/n, part k of n parts with k from 1 to n, not ${given}`);
+  if (!(part.of <= units) || part.index < 1 || part.index > part.of) {
+    const most = units.toLocaleString("en-US");
+    throw new TypeError(
+      `--part takes k/n, part k of n parts with k from 1 to n and n up to ${most}, not ${given}`,
+    );
   }
   return part;
 }
