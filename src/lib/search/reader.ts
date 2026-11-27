@@ -259,7 +259,12 @@ for (const [typed, term] of SHORTHANDS) {
 for (const bucket of SHORTHANDS_BY_FIRST_CODE) {
   bucket?.sort((a, b) => b.typed.length - a.typed.length);
 }
-const SPACE = /\s/;
+// A space outside ASCII: what `\s` matches, and a zero-width space (U+200B), which
+// Scryfall reads as a space: bo U+200B lt finds the 60 cards of bo lt there, and
+// t:goblin U+200B c:r date<2026-11-01 the 482 of t:goblin c:r (Nov 27, 2026; LOC-31). Not
+// U+0085, which Scryfall reads as one too: that isn't followed (Ronny, Nov 24, 2026;
+// #633). The display options module reads spaces with it.
+export const SPACE = /[\s\u200b]/;
 
 const CHAR_SPACE = 1;
 const CHAR_PLAIN_END = 2;

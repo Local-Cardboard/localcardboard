@@ -612,6 +612,33 @@ describe("taking out a display option in brackets with nothing on one side", () 
   });
 });
 
+// The reader reads a zero-width space (U+200B) as a space, as Scryfall does (LOC-31), so
+// setting and clearing a display option take it for one too. U+0085 is part of the word
+// it touches (#633, not followed).
+describe("a zero-width space (LOC-31)", () => {
+  const ZW = "\u200b";
+
+  it("finds the display option after one", () => {
+    expect(readDisplayOptions(`bolt${ZW}order:usd`).order).toBe("usd");
+    expect(readDisplayOptions(`bolt${ZW}include:unstocked`).unstockedShown).toBe(true);
+    expect(setDisplayOption(`bolt${ZW}order:cmc`, "order", "usd")).toBe(`bolt${ZW}order:usd`);
+    expect(clearDisplayOption(`bolt${ZW}order:cmc`, "order")).toBe("bolt");
+  });
+
+  it("adds no space beside one", () => {
+    expect(setDisplayOption(`order:cmc${ZW}bolt`, "order", "usd")).toBe(`order:usd${ZW}bolt`);
+    expect(setDisplayOption(`bolt${ZW}`, "order", "usd")).toBe(`bolt${ZW}order:usd`);
+    expect(setDisplayOption(ZW, "order", "usd")).toBe("order:usd");
+    expect(clearDisplayOption(`t:a(order:cmc)${ZW}b`, "order")).toBe(`t:a${ZW}b`);
+  });
+
+  it("reads U+0085 as part of the word", () => {
+    expect(readDisplayOptions("bolt\x85order:usd").order).toBe("name");
+    expect(setDisplayOption("bolt\x85", "order", "usd")).toBe("bolt\x85 order:usd");
+    expect(clearDisplayOption("bolt\x85order:cmc", "order")).toBe("bolt\x85order:cmc");
+  });
+});
+
 describe("writing a display option", () => {
   it("refuses a word that isn't one, or a value it doesn't list", () => {
     expect(() => setDisplayOption("bolt", "t", "goblin")).toThrow();

@@ -218,6 +218,17 @@ describe("searching names", () => {
     }
   });
 
+  // Scryfall reads a zero-width space (U+200B) as a space: bo U+200B lt finds the 60
+  // cards of bo lt, where bolt finds 40, and bolt U+200B or U+200B shock the 57 of bolt
+  // or shock. It reads U+0085 so too, which isn't followed: bo U+0085 lt finds bolt's 40
+  // here (Ronny, Nov 24, 2026; #633). Measured Nov 27, 2026 (LOC-31).
+  it("reads a zero-width space as a space, and keeps U+0085 in the word", async () => {
+    expect(await names("boltfire")).toEqual([]);
+    expect(await names("bolt\u200bfire")).toEqual(["Firebolt"]);
+    expect(await names("bolt\u200bor\u200bshock")).toEqual([...BOLTS, "Shock"]);
+    expect(await names("bolt\x85fire")).toEqual([]);
+  });
+
   // Scryfall composes a typed word, folds a letter's accents, and keeps a mark left
   // standing, which no name holds: goblin then a lone U+0301, U+0308, ≮ or ≯, name:,
   // NAME: or name= U+0301, !U+0301 and !"U+0301" find nothing, -U+0301 and -name:U+0301
