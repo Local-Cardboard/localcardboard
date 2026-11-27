@@ -332,7 +332,7 @@ describe("includedSections", () => {
   });
 });
 
-describe("npm run deck --parse-only", () => {
+describe("npm run deck --parse-only", { timeout: 30_000 }, () => {
   const deck = (...args: string[]) => {
     const ran = spawnSync(
       resolve("node_modules/.bin/tsx"),

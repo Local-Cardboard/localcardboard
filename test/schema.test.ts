@@ -156,7 +156,8 @@ describe("the migrated database", () => {
 
   // Expression indexes (exactNamesOf, flavorNameOf), CHECK constraints, column types,
   // defaults, enums and generated formulas can drift from src/db/schema.ts without
-  // changing any column's name or nullability.
+  // changing any column's name or nullability. It runs drizzle-kit export as a command,
+  // so it has a command test's time.
   it("matches src/db/schema.ts and src/db/card-names.ts on every column type, default, enum, index, constraint, generated expression and view", async () => {
     const tables = [
       ...new Set([...schemaColumns().keys()].map((key) => key.split(".")[0]!)),
@@ -288,7 +289,7 @@ describe("the migrated database", () => {
       ];
     });
     expect(problems).toEqual([]);
-  });
+  }, 30_000);
 
   // Postgres sorts 'NaN'::numeric above every finite number, so `price > 0` alone lets
   // NaN in (#561, #583). Every CHECK constraint on a numeric column must refuse 'NaN',

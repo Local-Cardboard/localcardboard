@@ -158,7 +158,7 @@ describe("checking a deck", () => {
   });
 });
 
-describe("npm run deck", () => {
+describe("npm run deck", { timeout: 30_000 }, () => {
   const deckCommand = (...args: string[]) => {
     const ran = spawnSync(
       resolve("node_modules/.bin/tsx"),
