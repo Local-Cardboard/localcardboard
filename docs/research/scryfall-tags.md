@@ -153,6 +153,7 @@ Scryfall: "Art tags — match each tagging's `illustration_id` against the `illu
 - **Quality:** "Scryfall performs content moderation on Tagger data. However, we cannot guarantee that tag data is 100% free from intentional errors or abuse" ([tags][tags]). Taggers are Scryfall supporters: "Create a Scryfall account and become a Scryfall supporter and then jump into Tagger!" ([tt][tt]).
 - **Headers:** "All HTTP requests to api.scryfall.com must include a User-Agent header and an Accept header. Your User-Agent header must be accurate to your usage context … Do not allow HTTP libraries to choose the header for you" ([api][api]).
 - **Rate limits:** the `/bulk-data` call falls under "All other methods — 10/second (100ms)"; "The direct file origins located at `*.scryfall.io` do not have rate limits"; "Recieving an HTTP 429 response will result in your access being limited for 30 seconds … It is not acceptable to ignore HTTP 429 responses" ([rate][rate]). The files are on `data.scryfall.io`.
+  - Nov 27, 2026: our own limit is stricter, at most one request a second to any Scryfall host, the tag files' too, from all our processes together (decision 139).
 - **Stability:** the Tags page carries a "New" label in the docs menu ([tags][tags]). Scryfall has announced nothing about the tag files' format; the tag files were added to the bulk list between 2026-05-07 and 2026-06-06 without a blog post ([search note][search-note] §5). The field docs and the files already disagree in two places (§2, §3.1).
 
 ## 8. What Scryfall's tag search words match

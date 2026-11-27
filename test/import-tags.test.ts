@@ -5,8 +5,7 @@ import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { importRun, tag, tagging } from "@/db/schema";
-import { userAgent } from "@/lib/http-client";
-import { createScryfallClient } from "@/lib/scryfall/client";
+import { userAgent, createHttpClient } from "@/lib/http-client";
 import {
   checkTags,
   importTagFile,
@@ -274,7 +273,7 @@ describe("the tag files' shape check", () => {
 });
 
 function clientFor(fake: ReturnType<typeof fakeScryfallTags>) {
-  return createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 });
+  return createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
 }
 
 describe("checkTags (--check)", () => {
@@ -1189,12 +1188,11 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
         : response;
     };
     const waits: number[] = [];
-    const client = createScryfallClient({
+    const client = createHttpClient({
       fetch: limited,
       sleep: async (ms) => {
         waits.push(ms);
       },
-      minApiIntervalMs: 0,
     });
 
     const results = await importTagFiles({ db: database.db, client });

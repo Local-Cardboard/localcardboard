@@ -8,10 +8,9 @@ import {
 } from "@/db/import-run";
 import { drainRows, toRows, type ImportDb, type Stager } from "@/db/staging";
 import { applyTags, TAG_STAGING, type TagCounts } from "@/db/tags";
-import { withDownloadFolder } from "@/lib/http-client";
+import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import type { OddRecord } from "@/lib/odd-records";
 import { fetchBulkListing } from "./api";
-import type { ScryfallClient } from "./client";
 import { TAG_KINDS, type BulkListing, type TagKind } from "./shapes";
 import { readTags, TAG_FILES, TagTally } from "./tags";
 
@@ -19,7 +18,7 @@ export interface TagImportOptions extends ImportFlags {
   // Which file: function tags (Oracle Tags) or art tags (Art Tags).
   kind: TagKind;
   db: ImportDb;
-  client: ScryfallClient;
+  client: HttpClient;
 }
 
 export type TagFileOutcome = RunOutcome<TagCounts>;
@@ -32,7 +31,7 @@ interface TagFile {
 
 // The import and --check share this reader. Only the database save can detect
 // tag IDs already stored under the other kind.
-function tagReader(kind: TagKind, client: ScryfallClient) {
+function tagReader(kind: TagKind, client: HttpClient) {
   const tally = new TagTally();
   return {
     tally,
@@ -49,7 +48,7 @@ function tagReader(kind: TagKind, client: ScryfallClient) {
   };
 }
 
-function tagSource(kind: TagKind, client: ScryfallClient): ImportSource<TagFile, TagCounts> {
+function tagSource(kind: TagKind, client: HttpClient): ImportSource<TagFile, TagCounts> {
   const reader = tagReader(kind, client);
   const { tally } = reader;
   return {
@@ -104,7 +103,7 @@ export type TagCheckReport = Record<TagKind, TagFileReport> & { peakMemoryMb: nu
 
 // `--check`: each file's run reader in turn, function tags first, its tags drained
 // instead of staged, and nothing written to the database.
-export async function checkTags(client: ScryfallClient): Promise<TagCheckReport> {
+export async function checkTags(client: HttpClient): Promise<TagCheckReport> {
   const files: Partial<Record<TagKind, TagFileReport>> = {};
   for (const kind of TAG_KINDS) {
     const { tally, find, read } = tagReader(kind, client);

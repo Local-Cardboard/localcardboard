@@ -4,7 +4,6 @@ import { cardPrice, importRun } from "@/db/schema";
 import { createHttpClient, userAgent } from "@/lib/http-client";
 import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
-import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { runCommand, steadyOutput } from "./command";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
@@ -33,10 +32,9 @@ beforeAll(async () => {
   await resetScryfall(database);
   await importScryfall({
     db: database.db,
-    client: createScryfallClient({
+    client: createHttpClient({
       fetch: fakeScryfall().fetch,
       sleep: async () => {},
-      minApiIntervalMs: 0,
     }),
   });
 });

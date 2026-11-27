@@ -1,6 +1,8 @@
 // Shows what Scryfall's own search answers, to check our search against it. Use this
-// instead of curl: it sends our User-Agent and Accept header and keeps Scryfall's
-// rate limit across sequential runs. At one search per second, 1,000 take about 17 minutes.
+// instead of curl: it sends our User-Agent and Accept header, and each search waits for
+// the machine's turn, at most one request a second to Scryfall from every process on
+// this machine together (decision 139). So 1,000 searches take at least 17 minutes,
+// longer while another process sends to Scryfall.
 // Try values from Scryfall's syntax guide before sweeping every possible one.
 //   npm run scryfall:search -- 't:pest'                 total, warnings, first 5 names
 //   npm run scryfall:search -- 't:pest' 'o:"~ dies"'    several queries, spaced out
@@ -17,7 +19,7 @@
 //                                                       its name, as npm run search --ids
 //                                                       prints it (--printings adds nothing)
 // Scryfall's search gives 175 cards a page. More names than that take a search for each
-// further page, each a second after the last, as every search is.
+// further page, each in a turn of its own, as every search is.
 // Each query searches paper cards only (game:paper added), as our database holds only
 // paper printings, unless it names game: itself or --all-games is given. game:paper is
 // added with the query in brackets, where Scryfall refuses a display option (prefer:,
@@ -26,28 +28,29 @@
 import { parseArgs } from "node:util";
 import { commandArgs } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
+import { createHttpClient, type HttpClient } from "@/lib/http-client";
 import {
-  GAP_BETWEEN_RUNS_MS,
   idLine,
   inPaper,
   readUnique,
-  SEARCH_STAMP,
   searchScryfall,
-  waitForTurn,
   type FoundCard,
   type SearchOptions,
 } from "@/lib/scryfall/search";
 
 // The search's first page, with its total and warnings, and the cards of each page after
 // it until `wanted` are found or there are no more.
-async function searchUpTo(query: string, options: SearchOptions, wanted: number) {
-  await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
-  const first = await searchScryfall(query, options);
+async function searchUpTo(
+  client: HttpClient,
+  query: string,
+  options: SearchOptions,
+  wanted: number,
+) {
+  const first = await searchScryfall(client, query, options);
   const cards = [...first.cards];
   let more = first.hasMore;
   for (let page = 2; more && cards.length < wanted; page += 1) {
-    await waitForTurn(SEARCH_STAMP, GAP_BETWEEN_RUNS_MS);
-    const next = await searchScryfall(query, { ...options, page });
+    const next = await searchScryfall(client, query, { ...options, page });
     cards.push(...next.cards);
     more = next.hasMore;
   }
@@ -83,8 +86,9 @@ try {
   if (positionals.length === 0) throw new Error("give at least one query");
 
   const queries = positionals.map((positional) => positional.trim());
+  const client = createHttpClient();
   for (const query of values["all-games"] ? queries : queries.map(inPaper)) {
-    const answer = await searchUpTo(query, { unique, includeExtras: values.extras }, shown);
+    const answer = await searchUpTo(client, query, { unique, includeExtras: values.extras }, shown);
     console.log(`${query}\n  ${answer.total} ${answer.total === 1 ? "card" : "cards"}`);
     for (const warning of answer.warnings) console.log(`  warning: ${warning}`);
     if (answer.details) console.log(`  ${answer.details}`);

@@ -9,9 +9,11 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { setTimeout as delay } from "node:timers/promises";
 import { errorMessage } from "@/lib/error-message";
 import { appVersion } from "@/lib/version";
+import { isScryfall, scryfallPace, type ScryfallPace } from "./scryfall-pace";
 
 // Every request to Scryfall and MTGJSON, API and file download alike, names the
-// app, its version and a way to reach us (decision 36).
+// app, its version and a way to reach us (decision 36), and every one to Scryfall waits
+// for the machine's turn, at most one a second (decision 139).
 export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.com; contact@localcardboard.com)`;
 
 // Retry-After is honoured in full. Asked to wait longer than this, the run stops
@@ -30,20 +32,22 @@ function isMoxfield(url: string): boolean {
   return host === "moxfield.com" || host.endsWith(".moxfield.com");
 }
 
-export interface HttpClientOptions {
-  fetch?: typeof fetch;
+// The real network, or a test's fake one. A fake network reaches no Scryfall, so it is
+// paced only when the test gives a pace of its own; the real network always takes the
+// machine's turns. No code under src passes either (test/scryfall-fences.test.ts).
+type Network =
+  | { fetch?: undefined; scryfallPace?: undefined }
+  | { fetch: typeof fetch; scryfallPace?: ScryfallPace };
+
+export type HttpClientOptions = Network & {
   sleep?: (ms: number) => Promise<void>;
   // Retries after the first try, for 5xx, network errors and bad downloads. A 429
   // gets one retry at most; the next one stops the job (decision 46).
   maxRetries?: number;
-  // Requests to this host take turns: each waits until the one before it is done, then
-  // until `minIntervalMs` has passed since that one was sent (an API's rate limit).
-  spacedHost?: string;
-  minIntervalMs?: number;
-  // Statuses whose body is the answer rather than a failure, as Scryfall's search
-  // answers a search that finds nothing with 404 and one it refuses with 400.
-  answerStatuses?: readonly number[];
-}
+};
+
+// What one try came to: an answer, or the error fetch rejected with.
+type Sent = { response: Response } | { error: unknown };
 
 // How a download is checked: by its exact size, or by a published SHA-256.
 type ExpectedFile = { bytes: number } | { sha256: string };
@@ -52,7 +56,9 @@ export interface HttpClient {
   getJson(url: string): Promise<unknown>;
   // Sent with `accept` as the Accept header, or */* if none is given.
   getText(url: string, accept?: string): Promise<string>;
-  getResponse(url: string, accept: string): Promise<Response>;
+  // A status in `answers` is read as the answer rather than a failure, as Scryfall's
+  // search answers a search that finds nothing with 404 and one it refuses with 400.
+  getResponse(url: string, accept: string, answers?: readonly number[]): Promise<Response>;
   // A small file held in memory, such as a card image for a browser check.
   getBytes(url: string, accept: string): Promise<Buffer>;
   // Saves the file at `url` to `path`, retrying until it matches `expected`.
@@ -61,12 +67,11 @@ export interface HttpClient {
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const fetchImpl = options.fetch ?? fetch;
+  const pace = options.fetch ? options.scryfallPace : scryfallPace;
   const sleep = options.sleep ?? ((ms: number) => delay(ms));
   const maxRetries = options.maxRetries ?? 3;
-  const minIntervalMs = options.minIntervalMs ?? 0;
-  let lastSpacedRequestAt = 0;
-  let previousSpacedRequest: Promise<unknown> = Promise.resolve();
-  const isSpaced = (url: string) => new URL(url).host === options.spacedHost;
+  // A job's requests to Scryfall take turns: each waits until the one before it is done.
+  let previousScryfallRequest: Promise<unknown> = Promise.resolve();
   // A job makes one client, so a second 429 anywhere in the job stops it: that request
   // fails, and every later one fails without being sent, so nothing reaches Scryfall in
   // its lockout. The tag import's two runs share one (decision 46).
@@ -75,37 +80,46 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
-  async function request(url: string, accept: string): Promise<Response> {
-    if (!isSpaced(url)) return send(url, accept);
-    const turn = previousSpacedRequest.then(() => send(url, accept));
-    previousSpacedRequest = turn.catch(() => undefined);
+  async function request(url: string, accept: string, answers: readonly number[] = []) {
+    if (!isScryfall(url)) return send(url, accept, answers);
+    const turn = previousScryfallRequest.then(() => send(url, accept, answers));
+    previousScryfallRequest = turn.catch(() => undefined);
     return turn;
   }
 
-  async function send(url: string, accept: string): Promise<Response> {
+  async function send(url: string, accept: string, answers: readonly number[]): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
-    for (let attempt = 0; ; attempt++) {
-      if (isSpaced(url) && minIntervalMs > 0) {
-        const wait = lastSpacedRequestAt + minIntervalMs - Date.now();
-        if (wait > 0) await sleep(wait);
-        lastSpacedRequestAt = Date.now();
-      }
-
-      let response: Response;
+    const paced = isScryfall(url) ? pace : undefined;
+    // Calls fetch at once, in the tick that checked the turn. A network error comes back
+    // as a value, so a failure of the pace itself, which nothing retries, is all that
+    // rejects.
+    const sendOnce = async (): Promise<Sent> => {
       try {
-        response = await fetchImpl(url, { headers: { "User-Agent": userAgent, Accept: accept } });
+        return {
+          response: await fetchImpl(url, { headers: { "User-Agent": userAgent, Accept: accept } }),
+        };
       } catch (error) {
-        if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(error));
+        return { error };
+      }
+    };
+    for (let attempt = 0; ; attempt++) {
+      const sent = await (paced ? paced.send(sendOnce) : sendOnce());
+      if ("error" in sent) {
+        if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(sent.error));
         await sleep(backoff(attempt));
         continue;
       }
 
-      if (response.ok || options.answerStatuses?.includes(response.status)) return response;
+      const { response } = sent;
+      if (response.ok || answers.includes(response.status)) return response;
       const limited = response.status === 429;
       const retryable = limited || response.status >= 500;
+      const asked = retryAfterMs(response);
       await response.body?.cancel();
+      // Scryfall locks out our address, not one process: every process here waits it out.
+      if (limited && paced) await paced.pause(Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS));
       if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
       // Gives up on this request; a 429 that ends it ends the job's requests too.
       const giveUp = (problem: string) => {
@@ -118,7 +132,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         limitedEarlier = true;
       }
       if (attempt >= maxRetries) throw giveUp(`HTTP ${response.status}`);
-      const asked = retryAfterMs(response);
       if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
         throw giveUp(
           `HTTP ${response.status}, asked to wait ${Math.ceil(asked / 1000)} seconds, ` +

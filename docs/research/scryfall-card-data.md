@@ -430,6 +430,8 @@ Also: "API requests are only served over HTTPS, using TLS 1.2 or better" ([api][
 >
 > The direct file origins located at `*.scryfall.io` do not have rate limits.
 
+**Our own limit** (added Nov 27, 2026): stricter than these. At most one request a second to any Scryfall host, `*.scryfall.io` included, from all our processes on the machine together ([decision 139](../adr/0139-one-scryfall-request-a-second-from-the-machine.md)).
+
 **429** ([rate limits][rate]):
 
 > Submitting excessive requests to API server may result in an HTTP 429 Too Many Requests status code. Recieving [sic] an HTTP 429 response will result in your access being limited for 30 seconds. Continuing to overload the API after this point may result in a temporary or permanent ban of your application. Applications that receive constant rate limit warnings over a longer period may also be blocked.

@@ -1,0 +1,184 @@
+import { execFileSync } from "node:child_process";
+import { lstatSync, readFileSync } from "node:fs";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+// Every request to Scryfall takes the machine's turns, at most one a second (decision
+// 139). Lint keeps the global fetch and Node's network modules in the transports; these
+// fences keep the rest: Scryfall's addresses where requests to them are built, and the
+// client's fake network and pace in the tests.
+
+const CLIENT = "src/lib/http-client/index.ts";
+const PACE = "src/lib/http-client/scryfall-pace.ts";
+
+// Where a Scryfall address may be written outside the tests, and why.
+const ADDRESSES: Record<string, string> = {
+  [PACE]: "the hosts it paces",
+  "src/lib/scryfall/api.ts": "the API's address, which its requests to the client are built on",
+  "src/lib/scryfall/search.ts": "the search's address, sent through the client",
+  "src/db/search/printing-nicknames.ts": "a printing's link on scryfall.com, compared in SQL",
+};
+
+const CODE = /\.[cm]?[jt]sx?$/;
+const TEXT = /\.(?:sh|json|jsonc|ya?ml|toml|txt)$/;
+// The tests answer from fakes, the docs and migrations send nothing.
+const UNSENT = /^(?:test|docs|drizzle)\/|\.md$/;
+
+const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
+  encoding: "utf8",
+})
+  .split("\n")
+  .filter((path) => path && lstatSync(path, { throwIfNoEntry: false })?.isFile());
+const sources = files.filter((path) => path.startsWith("src/") && CODE.test(path));
+
+// Any of Scryfall's hosts: scryfall.com, scryfall.io and every name under them.
+const SCRYFALL_HOST = /(?<![\w-])scryfall\.(?:com|io)(?![\w-])/i;
+
+function parse(path: string, source: string): ts.SourceFile {
+  return ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+}
+
+// The text of every string and template literal in a file, as TypeScript reads them.
+function literals(path: string, source: string): string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) found.push(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(parse(path, source));
+  return found;
+}
+
+// Whether a file writes a Scryfall address: in a literal, for code, or anywhere, for a
+// script or a config.
+function namesScryfall(path: string, source: string): boolean {
+  if (CODE.test(path)) return literals(path, source).some((text) => SCRYFALL_HOST.test(text));
+  return SCRYFALL_HOST.test(source);
+}
+
+const TEST_OPTIONS = new Set(["fetch", "scryfallPace"]);
+
+// Each place a file uses createHttpClient other than by calling it with none of the
+// tests' options: passing a fake network or a pace, an argument lint can't read, or the
+// function itself taken under another name.
+function untestedUses(path: string, source: string): string[] {
+  const file = parse(path, source);
+  const found: string[] = [];
+  const where = (node: ts.Node) =>
+    `${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
+  const visit = (node: ts.Node): void => {
+    const named =
+      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "createHttpClient";
+    if (named && !plainUse(node)) found.push(where(node));
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+function plainUse(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isFunctionDeclaration(parent)) return parent.name === node;
+  if (ts.isImportSpecifier(parent)) return !parent.propertyName;
+  const callee = ts.isPropertyAccessExpression(parent) && parent.name === node ? parent : node;
+  const call = callee.parent;
+  if (!ts.isCallExpression(call) || call.expression !== callee) return false;
+  const [options, ...rest] = call.arguments;
+  if (!options) return true;
+  if (rest.length > 0 || !ts.isObjectLiteralExpression(options)) return false;
+  return options.properties.every(
+    (property) =>
+      (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+      !TEST_OPTIONS.has(property.name.text),
+  );
+}
+
+// Every identifier and string in a file, as TypeScript reads them.
+function names(path: string, source: string): Set<string> {
+  const found = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) found.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(parse(path, source));
+  return found;
+}
+
+const read = (path: string) => readFileSync(path, "utf8");
+
+describe("Scryfall's fences", () => {
+  it("read the code under src, the scripts and the configs", () => {
+    expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/scryfall-search.ts"]));
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "package.json",
+        ".claude/skills/verify-localcardboard/scripts/lcb-verify.sh",
+        "oxlint-local-rules.mjs",
+      ]),
+    );
+  });
+
+  it("write a Scryfall address only where its requests are built", () => {
+    const checked = files.filter(
+      (path) => !UNSENT.test(path) && (CODE.test(path) || TEXT.test(path)),
+    );
+    const named = checked.filter((path) => namesScryfall(path, read(path)));
+    expect(named.filter((path) => !(path in ADDRESSES))).toEqual([]);
+    // Each allowed file still needs its place on the list.
+    expect(Object.keys(ADDRESSES).filter((path) => !named.includes(path))).toEqual([]);
+  });
+
+  it("leave the client's fake network and pace to the tests", () => {
+    expect(sources.flatMap((path) => untestedUses(path, read(path)))).toEqual([]);
+  });
+
+  it("reach the machine's pace only through the client", () => {
+    const outside = (name: string) =>
+      sources.filter(
+        (path) => path !== CLIENT && path !== PACE && names(path, read(path)).has(name),
+      );
+    expect(outside("scryfallPace")).toEqual([]);
+    expect(outside("createScryfallPace")).toEqual([]);
+  });
+
+  it.each([
+    ['export const get = () => execFile("curl", ["https://api.scryfall.com/sets"]);'],
+    ["export const base = `https://${'api'}.scryfall.com/cards/${id}`;"],
+    ['const host = "data.scryfall.io";'],
+    ['export const site = "https://SCRYFALL.com/docs/api";'],
+  ])("find a Scryfall address in code: %s", (code) => {
+    expect(namesScryfall("src/tools/new-tool.ts", code)).toBe(true);
+  });
+
+  it("find a Scryfall address in a script, and not one in a comment or in another host", () => {
+    expect(namesScryfall("scripts/fetch.sh", "curl -s https://api.scryfall.com/sets\n")).toBe(true);
+    expect(namesScryfall("src/tools/x.ts", "// https://api.scryfall.com/sets\nconst a = 1;")).toBe(
+      false,
+    );
+    expect(namesScryfall("src/tools/x.ts", 'const a = "https://notscryfall.community/";')).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    "createHttpClient({ fetch: myFetch });",
+    "createHttpClient({ fetch });",
+    'createHttpClient({ "scryfallPace": pace });',
+    "createHttpClient({ ...options });",
+    "createHttpClient(options);",
+    'import * as http from "@/lib/http-client";\nhttp.createHttpClient({ fetch: f });',
+    'import { createHttpClient as make } from "@/lib/http-client";\nmake({});',
+    "const make = createHttpClient;",
+    'import * as http from "@/lib/http-client";\nhttp["createHttpClient"]();',
+  ])("find a use of the client's test options: %s", (code) => {
+    expect(untestedUses("src/tools/new-tool.ts", code)).not.toEqual([]);
+  });
+
+  it("let code under src make a client with its other options", () => {
+    const code =
+      'import { createHttpClient } from "@/lib/http-client";\n' +
+      "const a = createHttpClient();\nconst b = createHttpClient({ maxRetries: 0, sleep });";
+    expect(untestedUses("src/tools/new-tool.ts", code)).toEqual([]);
+  });
+});

@@ -2,7 +2,7 @@ import { asc, inArray } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { importRun } from "@/db/schema";
 import { search } from "@/db/search/engine";
-import { createScryfallClient } from "@/lib/scryfall/client";
+import { createHttpClient } from "@/lib/http-client";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TAG_FILES } from "@/lib/scryfall/tags";
@@ -368,7 +368,7 @@ async function importArtTags(fake: ReturnType<typeof fakeScryfallTags>) {
   const result = await importTagFile({
     kind: "art",
     db: database.db,
-    client: createScryfallClient({ fetch: fake.fetch, sleep: async () => {}, minApiIntervalMs: 0 }),
+    client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
   });
   expect(result.status).toBe("succeeded");
 }
