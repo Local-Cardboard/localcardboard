@@ -9,12 +9,15 @@ import { readSearch } from "@/lib/search/reader";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { placeAfter } from "./search-data";
 import {
+  cardShapeLines,
   criteriaLines,
   editedLine,
   extrasLines,
+  layoutLines,
   loadPrintings,
   markMissing,
   printingId,
+  printingNicknameLines,
   searchLine,
   searchLines,
   tulsaArea,
@@ -44,6 +47,22 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
 }
 
 const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+
+interface NamedPrinting {
+  id: string;
+  name: string;
+  flavor_name?: string;
+  card_faces?: { name: string; flavor_name?: string }[];
+  content_warning?: boolean;
+}
+
+// A printing's names as Scryfall gives them: its own, each face's, and its flavour name,
+// which for a printing with faces is theirs, joined as its name joins them.
+function namesOf({ name, flavor_name, card_faces: faces = [] }: NamedPrinting): Set<string> {
+  const faceFlavorNames = faces.flatMap((face) => (face.flavor_name ? [face.flavor_name] : []));
+  const flavorName = flavor_name ?? (faceFlavorNames.join(" // ") || undefined);
+  return new Set([name, ...faces.map((face) => face.name), ...(flavorName ? [flavorName] : [])]);
+}
 
 const BOLTS = [
   "Boltwing Marauder",
@@ -668,6 +687,28 @@ describe("searching names", () => {
     expect(await names(`!"+2 Mace"`)).toEqual(["+2 Mace"]);
     expect(await names(`!"2 Mace"`)).toEqual([]);
   });
+
+  // PR #664's check found each of the full card database's 40,366 names, face names and
+  // flavour names with !"<name>" (LOC-158). This keeps it for the fixtures' printings:
+  // faces of many layouts, tokens, accents and apostrophes.
+  it("finds each printing with ! and its name, each face's name and its flavour name", async () => {
+    const lines = [...searchLines, ...layoutLines, ...cardShapeLines, ...printingNicknameLines];
+    await loadPrintings(database, lines.slice(searchLines.length));
+    // Search leaves out every printing with a content warning (decision 49).
+    const printings = lines
+      .map((line) => JSON.parse(line) as NamedPrinting)
+      .filter((printing) => !printing.content_warning);
+    const missed: string[] = [];
+    for (const printing of printings) {
+      for (const name of namesOf(printing)) {
+        const quoted = name.replace(/[\\"]/g, "\\$&");
+        const found = await find(`!"${quoted}" include:extras unique:prints`);
+        const ids = found.cards.map((card) => card.printing.scryfallId);
+        if (!ids.includes(printing.id)) missed.push(`${name} (${printing.id})`);
+      }
+    }
+    expect(missed).toEqual([]);
+  }, 30_000);
 
   // Scryfall matches a quoted phrase inside the name with its marks and accents as
   // written, capitals aside: "lim-dûl" and "LIM-DÛL" find the 8 Lim-Dûl cards, and
