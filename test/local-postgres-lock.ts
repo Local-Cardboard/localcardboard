@@ -45,10 +45,10 @@ export function needsLocalPostgresLock(
   return rawHosts.some((host) => normalizeSocketHost(host) === target);
 }
 
-type LockHandle = { release: () => Promise<void> };
+type LockHandle = { held: boolean; release: () => Promise<void> };
 
 // Without flock (macOS has none) a run goes ahead unlocked.
-const NO_LOCK: LockHandle = { release: async () => {} };
+const NO_LOCK: LockHandle = { held: false, release: async () => {} };
 
 export function acquireLocalPostgresLock({
   lockPath = DEFAULT_LOCK_PATH,
@@ -97,5 +97,5 @@ function heldBy(holder: ChildProcessWithoutNullStreams): LockHandle {
       });
       holder.stdin.end();
     });
-  return { release: () => (released ??= release()) };
+  return { held: true, release: () => (released ??= release()) };
 }

@@ -127,6 +127,7 @@ describe("acquireLocalPostgresLock", () => {
       const path = lockPath();
       const firstWaited = vi.fn();
       const first = await acquire({ lockPath: path, notifyAfterMs: 200, onWait: firstWaited });
+      expect(first.held).toBe(true);
       const order: string[] = [];
       const secondWaited = vi.fn();
       const second = acquire({ lockPath: path, notifyAfterMs: 200, onWait: secondWaited }).then(
@@ -181,6 +182,7 @@ describe("acquireLocalPostgresLock", () => {
       lockPath: lockPath(),
       flockBin: "definitely-missing-flock-binary",
     });
+    expect(lock.held).toBe(false);
     await expect(lock.release()).resolves.toBeUndefined();
   });
 
