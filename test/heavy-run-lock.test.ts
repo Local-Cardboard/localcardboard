@@ -72,7 +72,10 @@ describe.skipIf(!hasFlock)("holdHeavyRunLock", slow, () => {
     first.child.kill("SIGKILL");
     expect(await first.exited).toBe("SIGKILL");
     await expect.poll(() => second.out.stdout, poll).toBe("started\n");
-    expect(second.out.stderr).toMatch(/\nsecond run starts, after \d+\.\d min waiting\n$/);
+    // stderr is a pipe of its own, so its last line can come after stdout's.
+    await expect
+      .poll(() => second.out.stderr, poll)
+      .toMatch(/\nsecond run starts, after \d+\.\d min waiting\n$/);
     expect(readFileSync(lockFile, "utf8")).toMatch(/^second run in \//);
   });
 
@@ -111,7 +114,10 @@ describe.skipIf(!hasFlock)("prove:search-text and the heavy-run lock", slow, () 
     await expect
       .poll(() => readFileSync(lockFile, "utf8"), poll)
       .toMatch(/^prove:search-text --deep in \//);
-    expect(proof.out.stderr).toMatch(/\nprove:search-text --deep starts, after/);
+    // The holder writes the lock file before it says on stderr that it starts.
+    await expect
+      .poll(() => proof.out.stderr, poll)
+      .toMatch(/\nprove:search-text --deep starts, after/);
     proof.child.kill("SIGINT");
     expect(await proof.exited).toBe("SIGINT");
   });
