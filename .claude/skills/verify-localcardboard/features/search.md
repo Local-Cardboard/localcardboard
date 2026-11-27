@@ -17,6 +17,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - `search-replaced` ignores a display option that a later one of the same word replaces, and says which.
 - `search-hidden-tag` tries hiding a tag before adding it to the hidden list.
 - `search-autocomplete` suggests card names for a typed name, best first, and says whether the first is surely the card meant; search syntax gets none.
+- `search-autocomplete-endpoint` gives the site those names as JSON at `/api/suggest?q=<text>`, for a search bar to show. No page calls it yet.
 - `search-autocomplete-eval` scores the card-name autocomplete on the golden list of typed names (`test/fixtures/suggest-golden.json`), and checks the list's names against the cards.
 - `search-vs-scryfall` shows what Scryfall's own search answers, and our count beside Scryfall's on the listed test searches.
 
@@ -26,6 +27,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - Run `npm run search -- --each '<search>' '<search>' …` for one line a search.
 - Run `npm run search -- --hide <tag-id> '<search>'` to use a temporary hidden list. Repeat `--hide` to hide more than one tag.
 - Run `npm run suggest -- '<text>'` for the names autocomplete suggests for a typed text.
+- Open `/api/suggest?q=<text>` on the site for the same names as JSON.
 - Run `npm run eval:suggest` for the autocomplete scores, and `npm run eval:suggest -- --check-names` to check the golden list's names on the card database.
 - Run `npm run scryfall:search -- '<search>'` for Scryfall's answer, and `npm run side-by-side -- --only <labels>` for our counts beside Scryfall's on the test searches in `src/tools/side-by-side.txt`.
 
@@ -54,6 +56,7 @@ Preconditions:
 - **Too long.** Run `$V search "$(printf 'a%.0s' $(seq 1001))"`. Exit code 1 and a `Refused:` line that names the 1,000-character limit.
 - **Wrong flag.** Run `$V search --help bolt`, then `$V search --hide zzz 'art:squirrel'`. Each exits 1 with one `search:` line naming the flag (`Unknown option '--help'`, `--hide takes a Scryfall tag ID, not zzz`), and no card lines.
 - **Autocomplete.** Run `$V sql card-names 'SELECT count(*) FROM card_name'`: above 30,000 rows, the names the migration built and each Scryfall import refreshes. Then run `$V run suggest-lightn -- npm run -s suggest -- lightn`. Exit code 0, `"lightn": 10 names, none confident`, and Lightning Bolt among the first five lines, each marked `(prefix)`. Run `$V run suggest-typo -- npm run -s suggest -- 'lightnig bolt'`: `the first confident`, and line 1 is `Lightning Bolt (fuzzy)`. Run `$V run suggest-syntax -- npm run -s suggest -- t:goblin`: `"t:goblin" is search syntax: no names`. Run `$V run suggest-back-face -- npm run -s suggest -- insectile`: line 1 is `Delver of Secrets // Insectile Aberration (prefix, by Insectile Aberration)`.
+- **Autocomplete endpoint.** Run `$V launch --web`, and read the dev site's port from the `dev site` line. Run `$V run suggest-endpoint-typo -- curl -s -i 'http://127.0.0.1:<port>/api/suggest?q=lightnig%20bolt'`. Exit code 0, `HTTP/1.1 200 OK`, `cache-control: public, max-age=3600`, `content-type: application/json`, and a body that starts `{"mode":"name","query":"lightnig bolt","names":[{"name":"Lightning Bolt","face":"Lightning Bolt",` and ends `"confident":true}`. Run `$V run suggest-endpoint-syntax -- curl -s -i 'http://127.0.0.1:<port>/api/suggest?q=t:goblin'`: `HTTP/1.1 200 OK` and the body `{"mode":"syntax"}`.
 - **Autocomplete scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Exit code 0, then the entry and held-out counts, a `tuning` row, a `held out` row, and a row for each group. Each score is at least its floor in `test/suggest-eval.test.ts`: on Nov 27, 2026 the tuning row read top-1 93.5%, recall@5 99.1%, MRR 0.962, 82 confident, precision 100.0% and coverage 87.8%, and the held-out row 100.0% (MRR 1.000) on each, 27 confident.
 - **The golden list's names.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names`. Exit code 0 and `<n> names checked, 0 problems`. Each problem line gives the typed text and the name that search doesn't show as a card, or shows though it is never to be suggested.
 - **Scryfall's answer.** Run `$V run scryfall-search -- npm run -s scryfall:search -- 't:pest'`. Exit code 0, the search as sent, `(t:pest) game:paper`, then Scryfall's count and its first five names. It is the count `$V search 't:pest include:unstocked'` gives (8 on Nov 27, 2026), unless `docs/research/search-vs-scryfall.md` records a difference.
@@ -68,4 +71,5 @@ Preconditions:
 - `scryfall:search` and `side-by-side` without `--ours` ask Scryfall one search a second, so 100 labels take about two minutes. Keep `--only` to the labels the proof needs. A count can also differ because the run's database holds an older day's cards than Scryfall's search: compare on a database loaded the same day before calling a difference a search bug.
 - A change to what every search runs, the modules that step 6 of `docs/agents/search-words.md` lists, also needs `$V run every-word -- npm run -s search -- --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
 - `eval:suggest` scores the database it is pointed at: its scores mean something only on the full card database, such as this copy. Card names follow Scryfall's data, so a `--check-names` problem after a rename is the list's to fix, not the scorer's. `--write-cards` rewrites the test cards in `test/fixtures/`: run it only to refresh them, after changing the list or the ranking.
+- The dev site builds `/api/suggest` on its first call, which can take seconds. Time the endpoint only on a production build, with `npm run bench:suggest` ([Change checks](./tools.md)).
 - Term checks, kept warnings and results share five seconds. A suggestion can use up to one second of the time left. Run a timed-out search again on its own before reporting it.
