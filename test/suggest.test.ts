@@ -57,7 +57,7 @@ describe("a name or search syntax", () => {
     "and",
     "show or",
   ])("reads %s as search syntax, with no names", async (text) => {
-    expect(await suggested(text)).toEqual({ mode: "syntax" });
+    expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });
 
   it.each([

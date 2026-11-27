@@ -1,9 +1,14 @@
 // What card-name autocomplete answers for a typed text. The server's suggest builds it
 // and its endpoint sends it, so the browser reads this same shape. It covers plain
 // name searches only: a text holding any search syntax gets { mode: "syntax" } and
-// no names.
+// no names. Each answer echoes its text in `query`, so a search bar can drop an answer
+// that comes back after one for a later text (LOC-120).
 export type SuggestResponse =
-  | { mode: "syntax" }
+  | {
+      mode: "syntax";
+      // The text read as search syntax.
+      query: string;
+    }
   | {
       mode: "name";
       // The text the names were found for.

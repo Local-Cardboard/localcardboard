@@ -63,7 +63,7 @@ const CONFIDENT_LETTERS = 3;
 // player means. Search syntax gets no names (readsAsName).
 export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
   const reading = readSearch(text);
-  if (reading.ok && !readsAsName(reading)) return { mode: "syntax" };
+  if (reading.ok && !readsAsName(reading)) return { mode: "syntax", query: text };
   const ranking = reading.ok ? await rankNames(db, text) : NO_NAMES;
   return {
     mode: "name",
