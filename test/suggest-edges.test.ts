@@ -6,8 +6,9 @@ import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from ".
 import { syntheticId } from "./scryfall-fixtures";
 
 // Made-up cards at the edges of how suggest finds names (LOC-127): ten names starting a
-// text, and nine; ten starting a text but for a mark only another name holds; and a typo
-// match between suggest's bar, 0.5, and pg_trgm's own, 0.6.
+// text, and nine; more than ten, one of them exact and one a back face; ten starting a
+// text but for a mark only another name holds; and a typo match between suggest's bar,
+// 0.5, and pg_trgm's own, 0.6.
 let database: TestDatabase;
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
@@ -34,6 +35,9 @@ beforeAll(async () => {
       card("Aqx Favourite", 1),
       ...named("Zv", 9),
       card("Azv Favourite", 1),
+      card("Zyxal", 1),
+      card("Front Card // Zyxal Back", 50),
+      ...named("Zyxal", 10),
       ...named("Plusher", 10),
       card("Plus+Card", 200),
       card("Dragon 000", 300),
@@ -62,6 +66,17 @@ it("lists a name holding the text after nine starting it", async () => {
   ]);
 });
 
+it("marks an exact first name confident, and lists a card by its back face, among names starting the text", async () => {
+  const answer = await suggest(database.db, "zyxal");
+  if (answer.mode !== "name") throw new Error("zyxal reads as search syntax");
+  expect(answer.confident).toBe(true);
+  expect(answer.names.map(({ name, face, tier }) => `${name}, by ${face}, ${tier}`)).toEqual([
+    "Zyxal, by Zyxal, exact",
+    "Front Card // Zyxal Back, by Zyxal Back, prefix",
+    ...Array.from({ length: 8 }, (_, n) => `Zyxal ${n}, by Zyxal ${n}, prefix`),
+  ]);
+});
+
 it("lists names starting the text without its mark as typos only", async () => {
   expect(await listed("plus+")).toEqual([
     "Plus+Card prefix",
@@ -79,4 +94,24 @@ it("leaves pg_trgm's bar as it was for the connection's next statement", async (
     sql`SELECT current_setting('pg_trgm.word_similarity_threshold') AS bar`,
   );
   expect(setting?.bar).toBe("0.6");
+});
+
+// The endpoint's time limit is a statement timeout, which Postgres starts again for each
+// statement (TimedRead in src/db/query.ts): a second one would get the whole limit again.
+it("reads each answer in one statement, whether ten names start the text or not", async () => {
+  let statements = 0;
+  const counted = new Proxy(database.db, {
+    get(target, key, receiver) {
+      if (key !== "execute") return Reflect.get(target, key, receiver);
+      return (...args: Parameters<typeof target.execute>) => {
+        statements++;
+        return target.execute(...args);
+      };
+    },
+  });
+  for (const text of ["qx", "zv", "plus+", "dragon wxyz"]) {
+    statements = 0;
+    await suggest(counted, text);
+    expect(statements, text).toBe(1);
+  }
 });
