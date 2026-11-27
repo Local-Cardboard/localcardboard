@@ -8,14 +8,17 @@
 //   node src/tools/memory-search.ts --stamp <file>   the hook: writes it into a commit message
 // The record is ${T3CODE_HOME:-~/.t3}/userdata/statev2.sqlite, opened read-only. A thread's
 // family is every thread with its root, so a parent's search covers the delegates it
-// briefed. The first edit is the family's earliest file change inside the checkout; T3
-// records no edit made through the shell, so with none recorded the commit is the first.
-// The verdict is "searched" when a memory search started before the first edit, "skipped"
-// when none did, and "unknown" when no thread works in the checkout or the record can't be
-// read. The hook never stops a commit.
+// briefed. The family judged is the committing thread's, which T3CODE_THREAD_ID names; when
+// it names no thread in the checkout, the one family working there. The first edit is the
+// family's earliest file change inside the checkout; T3 records no edit made through the
+// shell, so with none recorded the commit is the first. The verdict is "searched" when a
+// memory search started before the first edit, "skipped" when none did, and "unknown" when
+// no thread works in the checkout, threads of several families do and none is named, or the
+// record can't be read. A commit keeps a skipped trailer when amended or rebased, and keeps
+// one trailer. The hook never stops a commit.
 // Only Node's own modules: the hook runs in checkouts that have no node_modules.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
@@ -25,9 +28,11 @@ type MemorySearch =
   | { kind: "skipped"; thread: string; editedAt: string; file?: string }
   | { kind: "unknown"; reason: string };
 
-// What T3's record holds for one checkout: the threads working in it, and the completed
-// memory searches and file changes of every thread in their families.
+// What T3's record holds for one checkout: how many families have threads working in it,
+// and for the family judged, its threads working there and the completed memory searches
+// and file changes of all its threads.
 type CheckoutRecord = {
+  families: number;
   threads: { id: string; createdAt: string }[];
   searches: { thread: string; at: string }[];
   edits: { thread: string; at: string; path: string }[];
@@ -57,15 +62,24 @@ function text(value: SQLOutputValue | undefined): string {
   return value;
 }
 
-function readRecord(file: string, checkout: string): CheckoutRecord {
+function readRecord(file: string, checkout: string, caller: string | undefined): CheckoutRecord {
   const db = new DatabaseSync(file, { readOnly: true, timeout: 2000 });
   try {
-    const rows = db
+    const here = db
       .prepare(
         `SELECT thread_id, created_at, ${ROOT} AS root FROM orchestration_v2_projection_threads WHERE ${WORKTREE} = ?`,
       )
-      .all(checkout);
-    const roots = JSON.stringify(rows.map((row) => text(row.root)));
+      .all(checkout)
+      .map((row) => ({
+        id: text(row.thread_id),
+        createdAt: text(row.created_at),
+        root: text(row.root),
+      }));
+    const callerRoot = here.find((thread) => thread.id === caller)?.root;
+    const families = new Set(here.map((thread) => thread.root));
+    const family = callerRoot ?? (families.size === 1 ? [...families][0] : undefined);
+    const rows = here.filter((thread) => thread.root === family);
+    const roots = JSON.stringify(family === undefined ? [] : [family]);
     const searches = db
       .prepare(
         `SELECT thread_id, ${STARTED} AS at FROM orchestration_v2_projection_turn_items
@@ -83,7 +97,8 @@ function readRecord(file: string, checkout: string): CheckoutRecord {
       )
       .all({ roots });
     return {
-      threads: rows.map((row) => ({ id: text(row.thread_id), createdAt: text(row.created_at) })),
+      families: callerRoot === undefined ? families.size : 1,
+      threads: rows.map(({ id, createdAt }) => ({ id, createdAt })),
       searches: searches.map((row) => ({ thread: text(row.thread_id), at: text(row.at) })),
       edits: edits.flatMap((row) => {
         const changes = row.changes === null ? [] : (JSON.parse(text(row.changes)) as unknown[]);
@@ -106,6 +121,10 @@ function earliest<T>(rows: T[], time: (row: T) => string): T | undefined {
 }
 
 function judge(record: CheckoutRecord, checkout: string, now: Date): MemorySearch {
+  if (record.families > 1) {
+    const reason = `threads of ${record.families} families work in this checkout, and T3CODE_THREAD_ID names none of them`;
+    return { kind: "unknown", reason };
+  }
   const first = earliest(record.threads, (thread) => thread.createdAt);
   if (!first) return { kind: "unknown", reason: "no T3 thread works in this checkout" };
   const inside = record.edits.filter((edit) => edit.path.startsWith(`${checkout}/`));
@@ -123,10 +142,15 @@ function firstLine(error: unknown): string {
   return String(error instanceof Error ? error.message : error).split("\n")[0] ?? "";
 }
 
-/** The verdict for `checkout`, an absolute path, from the T3 record at `recordFile`. */
-export function memorySearch(checkout: string, recordFile: string, now = new Date()): MemorySearch {
+/** The verdict for `checkout`, an absolute path, from the T3 record at `recordFile`.
+ * `caller` is the committing thread's id, as T3CODE_THREAD_ID gives it. */
+export function memorySearch(
+  checkout: string,
+  recordFile: string,
+  { now = new Date(), caller }: { now?: Date; caller?: string } = {},
+): MemorySearch {
   try {
-    return judge(readRecord(recordFile, checkout), checkout, now);
+    return judge(readRecord(recordFile, checkout, caller), checkout, now);
   } catch (error) {
     return { kind: "unknown", reason: `T3's record could not be read: ${firstLine(error)}` };
   }
@@ -145,7 +169,7 @@ function trailer(verdict: MemorySearch): string {
   }
 }
 
-/** The PR's commits from `base` to `head` whose Memory-search trailer says skipped. */
+/** The PR's commits from `base` to `head`, merges included, whose Memory-search trailer says skipped. */
 export function checkPullRequest({
   base,
   head,
@@ -160,7 +184,7 @@ export function checkPullRequest({
   env?: NodeJS.ProcessEnv;
 }): PullRequestCheck {
   const format = "--format=%h%x1f%(trailers:key=Memory-search,valueonly,unfold,separator=%x1f)";
-  const log = execFileSync("git", ["log", "--no-merges", "-z", format, `${base}..${head}`], {
+  const log = execFileSync("git", ["log", "-z", format, `${base}..${head}`], {
     cwd,
     env,
     encoding: "utf8",
@@ -193,28 +217,33 @@ function hasText(message: string): boolean {
   return written.split("\n").some((line) => !line.startsWith("#") && line.trim() !== "");
 }
 
-function stamp(messageFile: string): void {
-  if (!hasText(readFileSync(messageFile, "utf8"))) return;
-  let verdict: MemorySearch;
+const TRAILER_LINE = /^Memory-search:.*(?:\n|$)/gm;
+const SKIPPED_TRAILER = /^Memory-search:[ \t]*skipped\b.*$/m;
+
+function freshTrailer(): string {
   try {
-    verdict = memorySearch(toplevel(), recordFile(process.env));
+    const caller = process.env.T3CODE_THREAD_ID;
+    return trailer(memorySearch(toplevel(), recordFile(process.env), { caller }));
   } catch (error) {
-    verdict = { kind: "unknown", reason: `T3's record could not be read: ${firstLine(error)}` };
+    return trailer({
+      kind: "unknown",
+      reason: `T3's record could not be read: ${firstLine(error)}`,
+    });
   }
-  execFileSync("git", [
-    "interpret-trailers",
-    "--in-place",
-    "--if-exists",
-    "replace",
-    "--trailer",
-    trailer(verdict),
-    messageFile,
-  ]);
-  if (verdict.kind === "skipped") {
-    const what = verdict.file ? `edited ${verdict.file}` : "made this commit";
+}
+
+// An amend or a rebase brings the commit's old message: a skip it records stays, since a
+// later search would otherwise turn a shell-only edit's skip into a pass.
+function stamp(messageFile: string): void {
+  const message = readFileSync(messageFile, "utf8");
+  if (!hasText(message)) return;
+  const line = SKIPPED_TRAILER.exec(message)?.[0] ?? freshTrailer();
+  writeFileSync(messageFile, message.replace(TRAILER_LINE, ""));
+  execFileSync("git", ["interpret-trailers", "--in-place", "--trailer", line, messageFile]);
+  if (line.startsWith("Memory-search: skipped")) {
     console.error(
-      `memory-search: ${verdict.thread} ${what} at ${verdict.editedAt} with no search of the shared memory before it. ` +
-        `CI fails the PR unless its body has a line starting "${DECLARATION}" that says why (docs/agents/memory.md).`,
+      `memory-search: ${line.slice("Memory-search: ".length)}. CI fails the PR unless its body ` +
+        `has a line starting "${DECLARATION}" that says why (docs/agents/memory.md).`,
     );
   }
 }
@@ -229,8 +258,8 @@ if (import.meta.main) {
       console.error(`memory-search: no trailer written: ${firstLine(error)}`);
     }
   } else {
-    console.log(
-      trailer(memorySearch(first ? resolve(first) : toplevel(), recordFile(process.env))),
-    );
+    const checkout = first ? resolve(first) : toplevel();
+    const caller = process.env.T3CODE_THREAD_ID;
+    console.log(trailer(memorySearch(checkout, recordFile(process.env), { caller })));
   }
 }

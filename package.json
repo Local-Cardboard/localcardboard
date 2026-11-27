@@ -86,7 +86,7 @@
       "post-merge",
       "post-rewrite"
     ],
-    "prepare-commit-msg": "if [ -f src/tools/memory-search.ts ]; then node src/tools/memory-search.ts --stamp \"$1\"; fi",
+    "prepare-commit-msg": "if [ -f src/tools/memory-search.ts ]; then node src/tools/memory-search.ts --stamp \"$1\" || echo \"memory-search: the hook failed, so this commit has no Memory-search trailer\" >&2; fi",
     "pre-push": "if [ -f src/tools/pre-push.ts ]; then node src/tools/pre-push.ts \"$@\"; else echo 'pre-push: this checkout has no src/tools/pre-push.ts, so nothing is checked.'; fi",
     "pre-commit": "npx next typegen && npx lint-staged && if [ -n \"$(git diff --cached --no-renames --name-only --diff-filter=D)\" ]; then npx vitest run test/decision-references.test.ts test/doc-names.test.ts; fi"
   },
