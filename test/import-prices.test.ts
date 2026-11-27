@@ -6,7 +6,8 @@ import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { runCommand, steadyOutput } from "./command";
+import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   cardIdentifierLines,
   EXPECTED_PRICES,
@@ -639,5 +640,70 @@ describe("checkPrices (--check)", () => {
     ]);
     expect(fake.requests.every((r) => r.userAgent === userAgent)).toBe(true);
     expect(fake.requests.map((r) => r.accept)).toEqual(Array.from({ length: 8 }, () => "*/*"));
+  });
+});
+
+// The command itself, its downloads answered by the fake MTGJSON (test/fake-downloads.ts)
+// and its run on the worker's database: what it prints and its exit code.
+// Each command takes 1 to 3 seconds to start and run, more on a loaded machine.
+describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, () => {
+  const importPricesCommand = async (args: string[], mtgjson = {}) => {
+    const ran = await runCommand("src/imports/prices.ts", args, { downloads: { mtgjson } });
+    return { ...ran, stdout: steadyOutput(ran.stdout) };
+  };
+  const prices = () => database.db.select().from(cardPrice);
+
+  it("with --check, reports what it read and writes nothing", async () => {
+    expect(await importPricesCommand(["--check"])).toEqual({
+      status: 0,
+      stdout: [
+        "import:prices --check (nothing written)",
+        `  MTGJSON build    ${FIXTURE_DATE} (5.3.0+20261028)`,
+        `  ID rows          ${IDENTIFIER_ROWS} (0 without a Scryfall ID)`,
+        `  price rows       ${PRICE_ROWS}`,
+        `  TCGplayer rows   ${TCGPLAYER_ROWS}: 21 nonfoil, 15 foil, 1 etched`,
+        "  odd records     0",
+        "  peak memory      N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+    expect(await prices()).toEqual([]);
+  });
+
+  it("prints what a run loaded, then a night MTGJSON hasn't rebuilt, then that night with --force", async () => {
+    const loaded = (counts: string) => ({
+      status: 0,
+      stdout: [
+        `import:prices: succeeded, MTGJSON build ${FIXTURE_DATE}`,
+        `  prices     ${counts}`,
+        "  skipped    0 not in our catalogue, 0 for a finish the printing doesn't have",
+        "  odd        0",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+    expect(await importPricesCommand([])).toEqual(
+      loaded(`${EXPECTED_PRICES} added, 0 changed, 0 re-dated, 0 kept from before`),
+    );
+    expect(await importPricesCommand([])).toEqual({
+      status: 0,
+      stdout: `import:prices: unchanged, MTGJSON build ${FIXTURE_DATE}\n  peak memory N MB\n`,
+      stderr: "",
+    });
+    expect(await importPricesCommand(["--force"])).toEqual(
+      loaded("0 added, 0 changed, 0 re-dated, 0 kept from before"),
+    );
+  });
+
+  it("exits with 1 in one line when the run fails, and changes nothing", async () => {
+    expect(await importPricesCommand([], { prices: [priceLines[0]!] })).toEqual({
+      status: 1,
+      stdout: "",
+      stderr:
+        "import:prices: MTGJSON's price file has no TCGplayer prices, so nothing was changed\n",
+    });
+    expect(await prices()).toEqual([]);
   });
 });

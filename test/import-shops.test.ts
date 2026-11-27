@@ -7,7 +7,8 @@ import { importRun, shop, shopWeeklyEvent } from "@/db/schema";
 import { listCountedShops, loadShops, shopSchedule } from "@/db/shops";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { describeShopLosses, importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
-import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { runCommand, steadyOutput } from "./command";
+import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
 
 let database: TestDatabase;
@@ -418,5 +419,65 @@ describe("describeShopLosses", () => {
       "2 shops lost weekly events: board-wipe-owasso, card-vault-owasso",
       "1 shop lost its listing: dice-addiction-tulsa",
     ]);
+  });
+});
+
+// The command itself, on the worker's database: what it prints and its exit code.
+// Each command takes 1 to 3 seconds to start and run, more on a loaded machine.
+describe.runIf(hasRealPostgres)("npm run import:shops", { timeout: 30_000 }, () => {
+  const importShops = async (...args: string[]) => {
+    const ran = await runCommand("src/imports/shops.ts", args);
+    return { ...ran, stdout: steadyOutput(ran.stdout) };
+  };
+
+  it("prints what it added, then on the next file what changed and each shop that lost something", async () => {
+    const first = join(folder, "first.json");
+    await writeFile(first, JSON.stringify([testShop("plain"), withEvents]));
+    expect(await importShops(first)).toEqual({
+      status: 0,
+      stdout: [
+        "import:shops: 2 added, 0 updated, 0 unchanged, 2 weekly events written",
+        "  added plain",
+        "  added game-night",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+
+    const next = join(folder, "next.json");
+    await writeFile(next, JSON.stringify([withoutSchedule]));
+    expect(await importShops(next)).toEqual({
+      status: 0,
+      stdout: [
+        "import:shops: 0 added, 1 updated, 0 unchanged, 0 weekly events written",
+        "  updated game-night",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: [
+        "  warning: 1 shop lost hours: game-night",
+        "  warning: 1 shop lost weekly events: game-night",
+        `  warning: plain is in the database but not in ${next}; left as it is`,
+        "",
+      ].join("\n"),
+    });
+  });
+
+  it("exits with 1, saying why, on a file that fails its check or on two files", async () => {
+    const bad = join(folder, "bad.json");
+    await writeFile(bad, JSON.stringify([testShop("plain", { slug: "Not A Slug" })]));
+    expect(await importShops(bad)).toEqual({
+      status: 1,
+      stdout: "",
+      stderr:
+        "import:shops: the shop file is invalid:\nshop 1 (Not A Slug): slug must be lowercase words joined by hyphens\n",
+    });
+    expect(await shops()).toEqual([]);
+    expect(await importShops(bad, bad)).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: "import:shops: takes one file, not 2\n",
+    });
   });
 });

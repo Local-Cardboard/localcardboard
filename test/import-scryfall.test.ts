@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -12,7 +13,8 @@ import { userAgent } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { createScryfallClient } from "@/lib/scryfall/client";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { runCommand, steadyOutput } from "./command";
+import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   fakeScryfall,
   type FakeScryfallState,
@@ -930,5 +932,91 @@ describe("--check", () => {
       withoutTcgplayerProductId: report.withoutTcgplayerProductId,
       oddRecords: report.oddRecords,
     });
+  });
+});
+
+// The command itself, its downloads answered by the fake Scryfall (test/fake-downloads.ts)
+// and its run on the worker's database: what it prints and its exit code.
+// Each command takes 1 to 3 seconds to start and run, more on a loaded machine.
+describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, () => {
+  const importScryfallCommand = async (args: string[], scryfall = {}) => {
+    const ran = await runCommand("src/imports/scryfall.ts", args, { downloads: { scryfall } });
+    return { ...ran, stdout: steadyOutput(ran.stdout) };
+  };
+  const fileUri = "https://data.scryfall.io/default-cards/default-cards-2026-10-28.jsonl.gz";
+  const types =
+    "561 known to t: (card-types 19, supertypes 7, artifact-types 21, battle-types 1, creature-types 377, enchantment-types 13, land-types 18, planeswalker-types 99, spell-types 6)";
+  const none = "0 added, 0 changed, 0 marked missing, 0 came back";
+  // A printing whose rarity isn't text: an odd record.
+  const oddLine = (n: number) => syntheticPrinting(n, { rarity: 7 });
+  const badRarity = "rarity: Invalid input: expected string, received number";
+
+  it("with --check, reports what it read and writes nothing", async () => {
+    const bytes = gzipSync(fixtureLines.join("\n") + "\n").length;
+    expect(await importScryfallCommand(["--check"])).toEqual({
+      status: 0,
+      stdout: [
+        "import:scryfall --check (nothing written)",
+        `  file           ${fileUri} (${bytes} bytes)`,
+        "  lines read     18",
+        `  kept           ${PAPER_PRINTINGS}`,
+        "  digital-only   2 skipped",
+        "  no TCGplayer   2",
+        "  odd records    0",
+        `  sets           ${PAPER_SETS} (digital-only left out)`,
+        `  symbols        ${SYMBOLS}`,
+        `  types          ${types}`,
+        "  sets not listed 0",
+        "  peak memory    N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+    expect(await printings()).toEqual([]);
+  });
+
+  it("prints what a run loaded, each odd record as a warning, then a night with no newer file", async () => {
+    expect(await importScryfallCommand([], { lines: [oddLine(1), ...fixtureLines] })).toEqual({
+      status: 0,
+      stdout: [
+        `import:scryfall: succeeded, ${fileUri}`,
+        `  printings  ${PAPER_PRINTINGS} added, 0 changed, 0 marked missing, 0 came back`,
+        `  sets       ${PAPER_SETS} added, 0 changed, 0 marked missing, 0 came back`,
+        `  symbols    ${SYMBOLS} added, 0 changed, 0 marked missing, 0 came back`,
+        `  types      ${types}`,
+        "  keywords   5 known to kw:",
+        "  digital    2 digital-only kept for the print counts",
+        "  19 lines, 2 digital-only skipped, 1 odd records skipped",
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: `  warning: default-cards.jsonl line 1 (${syntheticId(1)}): ${badRarity}\n`,
+    });
+    expect(await importScryfallCommand([])).toEqual({
+      status: 0,
+      stdout: [
+        `import:scryfall: unchanged, ${fileUri}`,
+        "  printings  card file unchanged; left alone",
+        `  sets       ${none}`,
+        `  symbols    ${none}`,
+        `  types      ${types}`,
+        "  peak memory N MB",
+        "",
+      ].join("\n"),
+      stderr: "",
+    });
+  });
+
+  it("exits with 1 in one line when the run fails, and changes nothing", async () => {
+    const odd = Array.from({ length: 11 }, (_, i) => oddLine(i + 1));
+    const first = [1, 2, 3].map(
+      (n) => `default-cards.jsonl line ${n} (${syntheticId(n)}): ${badRarity}`,
+    );
+    expect(await importScryfallCommand([], { lines: [...odd, ...fixtureLines] })).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: `import:scryfall: more than 10 odd records, so the format may have changed; nothing was changed. First problems: ${first.join("; ")}\n`,
+    });
+    expect(await printings()).toEqual([]);
   });
 });
