@@ -1,7 +1,12 @@
+import { spawnSync } from "node:child_process";
 import postgres from "postgres";
 import type { TestProject } from "vitest/node";
 import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock.js";
-import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database.js";
+import {
+  LOCAL_SOCKET_DIRECTORY,
+  staleTestDatabases,
+  type TestDatabaseChoice,
+} from "./test-database.js";
 
 // On Postgres, each vitest worker runs its test files on a database of its own, named for
 // the base database and the worker's VITEST_POOL_ID (ci becomes ci_w1), so files run in
@@ -93,6 +98,40 @@ async function dropLocalBase(base: string): Promise<void> {
   await onBase(maintenanceUrl(base), (sql) => dropDatabase(sql, databaseName(base)));
 }
 
+// The folder of every checkout of the repository at root, or undefined when git can't say.
+export function listedCheckouts(root: string): string[] | undefined {
+  const listed = spawnSync("git", ["worktree", "list", "--porcelain"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (listed.status !== 0) return undefined;
+  return listed.stdout
+    .split("\n")
+    .flatMap((line) => (line.startsWith("worktree ") ? [line.slice("worktree ".length)] : []));
+}
+
+// A run killed before its teardown leaves its databases, and only a later run in the same
+// folder drops them, so a removed worktree's stay for good (LOC-133). The run holding the
+// local Postgres lock drops those, as no other run is going.
+export async function dropStaleTestDatabases(base: string, root: string): Promise<void> {
+  const checkouts = listedCheckouts(root);
+  if (!checkouts) {
+    process.stderr.write(
+      `git worktree list failed in ${root}, so this run drops no removed checkout's test databases\n`,
+    );
+    return;
+  }
+  await onBase(maintenanceUrl(base), async (sql) => {
+    const owned = await sql<{ datname: string }[]>`
+      SELECT datname FROM pg_database WHERE pg_get_userbyid(datdba) = current_user`;
+    const names = owned.map(({ datname }) => datname);
+    const stale = staleTestDatabases(names, checkouts, databaseName(base));
+    if (stale.length === 0) return;
+    process.stderr.write(`Dropping test databases of removed checkouts: ${stale.join(", ")}\n`);
+    for (const name of stale) await dropDatabase(sql, name);
+  });
+}
+
 // Vitest's globalSetup: runs once before the workers start, and its return after they end.
 export default async function setup(project: TestProject) {
   const testDatabase = project.getProvidedContext().testDatabase;
@@ -104,6 +143,7 @@ export default async function setup(project: TestProject) {
   try {
     if (testDatabase.kind === "local") await createLocalBase(base);
     await dropWorkerDatabases(base);
+    if (lock?.held) await dropStaleTestDatabases(base, project.config.root);
   } catch (error) {
     await lock?.release();
     throw error;

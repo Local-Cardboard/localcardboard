@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 // Which database a test run uses, decided once in vitest.config.ts:
 // - "given": DATABASE_URL is set (CI, or a run pointed at a database), used unchanged.
 // - "local": this machine's Postgres socket is there, so the run makes its own base
@@ -13,10 +15,36 @@ export const LOCAL_SOCKET = `${LOCAL_SOCKET_DIRECTORY}/.s.PGSQL.5432`;
 
 // Postgres cuts names at 63 bytes; leave room for a worker's _w<n>.
 const MAX_BASE_NAME = 59;
+const PREFIX = "lcb_test_";
 
 export function localBaseDatabaseName(checkoutFolder: string): string {
   const safe = checkoutFolder.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
-  return `lcb_test_${safe}`.slice(0, MAX_BASE_NAME);
+  return `${PREFIX}${safe}`.slice(0, MAX_BASE_NAME);
+}
+
+// A base localBaseDatabaseName could make, or one of its workers' (worker-databases.ts).
+const LOCAL_RUN_DATABASE = new RegExp(
+  `^${PREFIX}[a-z0-9_]{1,${MAX_BASE_NAME - PREFIX.length}}(_w\\d+)?$`,
+);
+const WORKER_SUFFIX = /_w\d+$/;
+
+// The databases named as a local run names them, but for no folder in checkouts and not
+// for the running base.
+export function staleTestDatabases(
+  databases: string[],
+  checkouts: string[],
+  runningBase: string,
+): string[] {
+  const kept = new Set([
+    runningBase,
+    ...checkouts.map((path) => localBaseDatabaseName(basename(path))),
+  ]);
+  return databases.filter(
+    (name) =>
+      LOCAL_RUN_DATABASE.test(name) &&
+      !kept.has(name) &&
+      !kept.has(name.replace(WORKER_SUFFIX, "")),
+  );
 }
 
 export function chooseTestDatabase(
