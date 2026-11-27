@@ -865,19 +865,20 @@ function checkSet(
     const gives = JSON.stringify(result);
     report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
   }
-  if (changed) {
-    checkKept(
-      "set-keeps-the-search",
-      before,
-      beforeOptions,
-      after,
-      afterOptions,
-      "set",
-      word,
-      value,
-      isSwitch,
-    );
-  }
+  // Left unchanged, the text is the result, and setting it again is the call just made:
+  // setDisplayOption keeps nothing between calls, so it would give the text again.
+  if (!changed) return;
+  checkKept(
+    "set-keeps-the-search",
+    before,
+    beforeOptions,
+    after,
+    afterOptions,
+    "set",
+    word,
+    value,
+    isSwitch,
+  );
   const twice = setDisplayOption(result, word, value);
   if (twice !== result) {
     reportEditTwice("set-twice-is-once", text, "set", word, value, result, twice);
@@ -893,30 +894,34 @@ function checkClear(
   const { word, value, isSwitch, bit } = entry;
   const { text } = before;
   const result = clearDisplayOption(text, word, value);
-  const changed = result !== text;
-  if (changed || (presentMask & bit) !== 0) {
-    const after = changed ? readAnyLength(result) : before;
-    const left = countFor(after.terms, word, value, isSwitch);
+  if (result === text) {
+    // Clearing it again is the call just made, which keeps nothing between calls.
+    const left = (presentMask & bit) === 0 ? 0 : countFor(before.terms, word, value, isSwitch);
     if (left > 0) {
       const did = describeEdit("clear", word, value);
       const gives = JSON.stringify(result);
       report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
     }
-    if (changed) {
-      const afterOptions = displayOptionsOf(after);
-      checkKept(
-        "clear-keeps-the-search",
-        before,
-        beforeOptions,
-        after,
-        afterOptions,
-        "clear",
-        word,
-        value,
-        isSwitch,
-      );
-    }
+    return;
   }
+  const after = readAnyLength(result);
+  const left = countFor(after.terms, word, value, isSwitch);
+  if (left > 0) {
+    const did = describeEdit("clear", word, value);
+    const gives = JSON.stringify(result);
+    report("clear-removes", text, `${did} gives ${gives}: ${left} terms are left`);
+  }
+  checkKept(
+    "clear-keeps-the-search",
+    before,
+    beforeOptions,
+    after,
+    displayOptionsOf(after),
+    "clear",
+    word,
+    value,
+    isSwitch,
+  );
   const twice = clearDisplayOption(result, word, value);
   if (twice !== result) {
     reportEditTwice("clear-twice-is-once", text, "clear", word, value, result, twice);
