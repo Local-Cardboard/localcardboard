@@ -782,7 +782,7 @@ describe("search words", () => {
   });
 
   it("ignores a comparison the word doesn't take", () => {
-    for (const text of ["s>roe", "a<avon", "is!=contentwarning", "t>/goblin/"]) {
+    for (const text of ["s>roe", "a<avon", "is!=contentwarning", "s>/roe/"]) {
       const { treatment } = only(text);
       expect(treatment.kind, text).toBe("unknown");
       expect(treatment.kind !== "searched" && treatment.reason, text).toMatch(/only ":"/);
@@ -794,8 +794,8 @@ describe("search words", () => {
   // t:creature date<2026-11-01, t>goblin, T>goblin, t>'goblin' and t>"gob lin" give the 6
   // cards of tgoblin, t>"" and t<"" the 12,053 of t, type>"" 9, o>ath 14, fo>g 12, kw>""
   // 85, ft>"" 881 and name>"" 21, and t>="", t!=goblin and name<bolt nothing, where t:""
-  // and o:"" are ignored, "Unknown keyword “t”" (Nov 27, 2026; LOC-138). A pattern isn't
-  // read so here: there t>/goblin/ is the name word t and then /goblin/ (above).
+  // and o:"" are ignored, "Unknown keyword “t”" (Nov 27, 2026; LOC-138). A pattern after
+  // such a comparison is a name word of its own (below).
   it("reads a text or name word with a comparison it doesn't take as a name word", () => {
     for (const typed of ["t", "T", "type", "o", "oracle", "fo", "kw", "ft", "flavor", "name"]) {
       for (const comparison of ["!=", "<", "<=", ">", ">="]) {
@@ -812,6 +812,47 @@ describe("search words", () => {
         ]);
       }
     }
+  });
+
+  // Scryfall reads such a word and comparison with no value as their name word, and a
+  // pattern after them as a name word of its own: after t:creature date<2026-11-01, t>
+  // gives the 12,053 cards of t, -t> the 6,281 of -t, name> 21 and pow> 19; t>/goblin/
+  // the 97 of t /goblin/, -t>/goblin/ the 113 of -t /goblin/, (t>/goblin/ or
+  // t:legendary) 3,646, o>/ath/ 301 and pow>/er/ 19; and t>=/goblin/ and kw>/fly/
+  // nothing, as no name holds t= (Nov 27, 2026; LOC-167). goblin t= and goblin s> find
+  // nothing there, which ours ignores with a warning.
+  it("reads such a word and comparison with no value as a name word, and a pattern after them as a name word of its own", () => {
+    for (const text of ["t>", "T>", "-t>", "name>", "o<", "kw!=", "t>=", "pow>", "pow>=", "cn>"]) {
+      expect(read(text).skipped, text).toEqual([]);
+      expect(only(text), text).toMatchObject({
+        comparison: text.replace(/^-?[a-zA-Z]+/, ""),
+        value: "",
+        form: "plain",
+        negated: text.startsWith("-"),
+        treatment: { kind: "searched" },
+      });
+      expect(writeSearch(read(text).root), text).toBe(text);
+    }
+    for (const [text, reading] of [
+      ["t>/goblin/", "and(t>, name:/goblin/)"],
+      ["-t>/goblin/", "and(-t>, name:/goblin/)"],
+      ["t>=/goblin/", "and(t>=, name:/goblin/)"],
+      ["pow>/er/", "and(pow>, name:/er/)"],
+      ["(t>/goblin/ or t:legendary)", "or(and(t>, name:/goblin/), t:legendary)"],
+    ] as const) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(read(text).skipped, text).toEqual([]);
+      const kinds = read(text).terms.map((term) => term.treatment.kind);
+      expect(new Set(kinds), text).toEqual(new Set(["searched"]));
+    }
+    for (const text of ["t=", "s>", "is>"]) {
+      expect(
+        read(text).skipped.map(({ text, reason }) => [text, reason]),
+        text,
+      ).toEqual([[text, "has no value"]]);
+    }
+    expect(only("t:/goblin/")).toMatchObject({ comparison: ":", value: "goblin", form: "regex" });
+    expect(only("s>/roe/")).toMatchObject({ comparison: ">", value: "roe", form: "regex" });
   });
 
   // Scryfall reads no number word's quoted value as a number: with : or = it ignores the

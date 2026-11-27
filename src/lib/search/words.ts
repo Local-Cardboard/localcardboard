@@ -74,9 +74,9 @@ interface WordSpec extends ValueSpec {
   // Whether a comparison it doesn't take makes the term a name word of its whole text
   // (asNameWord), a plain or quoted value and all, as Scryfall reads it: t:creature
   // date<2026-11-01 t>goblin gives the 6 cards of tgoblin, t>"" the 12,053 of t and
-  // name>"" 21, and t>="" nothing, as no name holds t= (Nov 27, 2026; LOC-138). Scryfall
-  // reads t>/goblin/ as the name word t, then /goblin/; ours still ignores a pattern so
-  // (We differ, LOC-167).
+  // name>"" 21, and t>="" nothing, as no name holds t= (Nov 27, 2026; LOC-138). With no
+  // value, t> is the name word t, and t>/goblin/ the name word t, then /goblin/, as the
+  // reader reads them (keyedSlow; LOC-167).
   readsOtherComparisonsAsName?: true;
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.

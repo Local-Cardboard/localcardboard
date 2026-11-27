@@ -166,9 +166,6 @@ describe("t: (type line)", () => {
 
   it("ignores what it can't search, with a warning, and searches the rest", async () => {
     for (const [text, kind, reason] of [
-      // Scryfall reads t>/land/ as the name word t, then /land/ (Nov 27, 2026; research
-      // note §2, "Numbers in quotes", LOC-138); ours keeps ignoring a pattern so.
-      ["t>/land/", "unknown", 't: takes only ":", "="'],
       // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
       ["t:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       ["type:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
@@ -180,6 +177,35 @@ describe("t: (type line)", () => {
       ).toEqual(["Sprouting Thrinax"]);
       const span = { start: 0, end: text.length };
       expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
+    }
+  });
+});
+
+// Scryfall reads a type line or text word with a comparison it doesn't take and no
+// value as the name word of the two, and a pattern after them as a name word of its own:
+// after t:creature date<2026-11-01, t> gives the 12,053 cards of t and -t> the 6,281 of
+// -t; t>/goblin/ the 97 of t /goblin/, -t>/goblin/ the 113 of -t /goblin/ and o>/ath/
+// the 301 of o /ath/; and t>=/goblin/ and kw>/fly/ nothing, as no name holds t= or kw
+// and fly (Nov 27, 2026; LOC-167).
+describe("a type line or text word with a comparison it doesn't take, then no value or a pattern", () => {
+  it("is the name word of the word and comparison, and the pattern a name word of its own", async () => {
+    for (const [text, split, expected] of [
+      ["t> t:lizard", "t t:lizard", ["Sprouting Thrinax"]],
+      ["-t> t:lizard", "-t t:lizard", []],
+      ["t>/thrinax/ t:lizard", "t /thrinax/ t:lizard", ["Sprouting Thrinax"]],
+      ["-t>/thrinax/ t:lizard", "-t /thrinax/ t:lizard", []],
+      ["o>/thrinax/ t:lizard", "o /thrinax/ t:lizard", ["Sprouting Thrinax"]],
+      ["(t>/thrinax/ or !shock)", "(t /thrinax/ or !shock)", ["Shock", "Sprouting Thrinax"]],
+      ["t>=/thrinax/ t:lizard", "t>= /thrinax/ t:lizard", []],
+      ["kw</thrinax/ t:lizard", "kw /thrinax/ t:lizard", []],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+      expect(await names(split), split).toEqual(expected);
     }
   });
 });
@@ -907,13 +933,9 @@ describe("ft: patterns", () => {
 describe("rules text, keyword and flavour text words", () => {
   it("ignores what they can't search, with a warning, and search the rest", async () => {
     for (const [text, kind, reason] of [
-      ["o>/flying/", "unknown", 'o: takes only ":", "="'],
-      ["fo!=/flying/", "unknown", 'fo: takes only ":", "="'],
-      ["kw</fly/", "unknown", 'kw: takes only ":", "="'],
       // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
       ["o:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       ["fulloracle:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
-      ["ft>/rice/", "unknown", 'ft: takes only ":", "="'],
       ["flavor:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
       // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
       ["kw:/fly/", "unknown", "kw: takes no pattern"],

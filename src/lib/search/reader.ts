@@ -1111,17 +1111,55 @@ class Reader {
     const rawValue = this.value(!spec?.plainValue);
     const form = this.valueForm;
     const quote = this.valueQuote;
+    // A pattern after a comparison that makes the term a name word (compiledReadsAsName)
+    // is a name word of its own, after the word and comparison with no value: on Scryfall
+    // t:creature date<2026-11-01 t>/goblin/ gives the 97 cards of t /goblin/, -t>/goblin/
+    // the 113 of -t /goblin/, o>/ath/ 301 and pow>/er/ 19, and t>=/goblin/ and
+    // kw>/fly/ nothing (Nov 27, 2026; LOC-167).
+    if (form === "regex" && spec && compiledReadsAsName(spec, "", "plain", comparison)) {
+      this.pos = opEnd;
+      return this.makeTerm(
+        start,
+        word,
+        typed,
+        comparison,
+        "",
+        "plain",
+        quote,
+        false,
+        negated,
+        SEARCHED,
+      );
+    }
     // A word and a colon with nothing after them is a name word, as on Scryfall:
     // `protection: red` is `protection red`, `goblin t:` is `goblin t` (measured
-    // Nov 4, 2026, #184). With another comparison it is skipped, as goblin t= and goblin
-    // pow>= find nothing there, though t> and pow> are the name words t and pow there
-    // (Nov 27, 2026; We differ, LOC-167). Either runs on through a bracket right after
-    // it, as a name word does:
+    // Nov 4, 2026, #184). With a comparison that makes the term a name word
+    // (compiledReadsAsName) it is the name word of the word and comparison: t:creature
+    // date<2026-11-01 t> gives the 12,053 cards of t there, -t> 6,281, name> 21 and pow>
+    // 19 (Nov 27, 2026; LOC-167). With another it is skipped, as goblin t= finds nothing
+    // there. Each runs on through a bracket right after it, as a name word does:
     // t:dragon date<2026-11-01 t:( gives the 289 cards of t, and t:(t:legendary) and
     // t=(t:legendary) are refused there, the ) closing nothing (Nov 27, 2026; LOC-32).
     if (rawValue === "" && form === "plain") {
       if (this.text.charCodeAt(this.pos) === 40) this.pos = nameWordEnd(this.text, this.pos);
-      if (comparison !== ":") return this.skip(start, this.pos, "has no value");
+      if (comparison !== ":") {
+        const runOn = this.text.slice(opEnd, this.pos);
+        if (!spec || !compiledReadsAsName(spec, runOn, "plain", comparison)) {
+          return this.skip(start, this.pos, "has no value");
+        }
+        return this.makeTerm(
+          start,
+          word,
+          typed,
+          comparison,
+          runOn,
+          "plain",
+          quote,
+          false,
+          negated,
+          SEARCHED,
+        );
+      }
       return this.makeTerm(
         start,
         "name",

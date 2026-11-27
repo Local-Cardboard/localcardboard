@@ -846,6 +846,15 @@ describe("a number in quotes", () => {
       ['!"Abrupt Decay" -pt>""', []],
       ['!tarmogoyf -pt>""', ["Tarmogoyf"]],
       ['!tarmogoyf pow>""', []],
+      // No value at all, and a pattern after it, which is a name word of its own: after
+      // t:creature date<2026-11-01, pow> gives pow's 19 cards, -pow> 18,270 and pow>/er/
+      // 19 (Nov 27, 2026; LOC-167).
+      ["pt>", ["Abrupt Decay", ulvenwald]],
+      ["pt> /decay/", ["Abrupt Decay"]],
+      ["pt>/decay/", ["Abrupt Decay"]],
+      ["pt>=/decay/", []],
+      ["!tarmogoyf -pt>", ["Tarmogoyf"]],
+      ["!tarmogoyf pow>", []],
     ] as const) {
       const result = await find(text);
       expect(
