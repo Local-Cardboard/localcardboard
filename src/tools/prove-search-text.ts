@@ -66,6 +66,12 @@ export const PIECES = [
   "--",
   "\u2011", // a non-breaking hyphen, which the reader reads as a hyphen
   "t-:b", // a search word with a hyphen in its name
+  // A word search doesn't know, then < or >: a name word up to the next space or bracket
+  // (LOC-28), as `x<a`, `x<"a"` and `x<(a` read.
+  "x<",
+  // A colon after a word's own: a word then two colons is a name word (LOC-29), as `o::`
+  // and `c::` read.
+  ":",
   '"',
   // Quote marks of both kinds, straight and curly: a value opened with one closes at the
   // next of its kind and holds the other kind's, and one with none of its kind after it
@@ -84,6 +90,9 @@ export const PIECES = [
   "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
   "pow>tou", // a stat's name, which ends a stat's value where no number comes first
   "usd>tou", // and every other number word's (#628)
+  // A quote right after a number word's comparison: a quoted value, kept when empty too
+  // (#641, LOC-70), as `pow>""`, `pow>"a"` and the unclosed `pow>"a` read.
+  'pow>"',
   // A word that negates its own term, over an is: value, which ends at any mark but `_`
   // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
   "not:x",

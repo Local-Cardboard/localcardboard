@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 37 pieces (1,926,221 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat and after another number word (`pow>tou`, `usd>tou`), which ends its value too, `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 40 pieces (2,625,641 generated texts). The pieces cover reader syntax and display options, including a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat and after another number word (`pow>tou`, `usd>tou`), which ends its value too, a quote right after a number word's comparison (`pow>"`), a quoted value it keeps even when empty, a word search doesn't know before `<` (`x<`), a name word up to the next space or bracket, a colon (`:`), which after a word's own makes a name word of two colons (`o::`), `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -43,13 +43,13 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 - `--check-record` runs no proof: it compares the files as they are with the usual entry (with `--deep`, the deep entry), and exits 1, listing the files the hash covers, when they differ or there is no entry. `npm test` checks the usual entry, so a change to any of those files fails it until the PR commits a new usual entry.
 - `--inputs-hash` prints the hash alone, in about a tenth of a second. A run of a whole scope prints it too, as `inputs:`.
 
-`coverage.json` holds both a `usual` entry (1,926,221 texts of up to 4 of 37 pieces) and a `deep` entry (71,270,178 texts of up to 5 of 37 pieces).
+`coverage.json` holds both a `usual` entry (2,625,641 texts of up to 4 of 40 pieces) and a `deep` entry (105,025,641 texts of up to 5 of 40 pieces).
 
 ## Run it
 
 ```sh
-npm run prove:search-text                      # up to 4 pieces, 1,926,221 generated texts
-npm run prove:search-text -- --deep            # up to 5 pieces, 71,270,178 generated texts
+npm run prove:search-text                      # up to 4 pieces, 2,625,641 generated texts
+npm run prove:search-text -- --deep            # up to 5 pieces, 105,025,641 generated texts
 npm run prove:search-text -- --text '-(-or)'   # one text, every property
 npm run prove:search-text -- --workers 4       # on 4 worker threads
 npm run prove:search-text -- --deep --part 2/4 # the second of four parts of the deep scope
