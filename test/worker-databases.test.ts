@@ -73,24 +73,20 @@ describe("listedCheckouts", () => {
   });
 });
 
-describe.runIf(hasRealPostgres)("dropStaleTestDatabases", { timeout: 60_000 }, () => {
+describe("dropStaleTestDatabases", () => {
+  // Its base names a socket folder no server listens in, so any database the call tried
+  // to drop would fail it. A database of the test's own needed a DROP DATABASE to clean
+  // up, which ran past 60 s on a busy server (LOC-195).
   it("drops nothing, and says why, when git can't list the checkouts", async () => {
-    const base = process.env.DATABASE_URL!;
-    const sql = connect(base);
-    const name = `lcb_test_gone_${process.pid}`;
-    const url = new URL(base);
-    url.pathname = `/${name}`;
-    await createDatabase(base, url.href);
-    cleanups.push(() => dropDatabase(sql, name));
     const said = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     cleanups.push(() => said.mockRestore());
     const root = folder();
+    const base = `postgresql:///lcb_test_gone?host=${encodeURIComponent(folder())}`;
 
     await dropStaleTestDatabases(base, root);
 
     expect(said).toHaveBeenCalledWith(
       `git worktree list failed in ${root}, so this run drops no removed checkout's test databases\n`,
     );
-    expect(await sql`SELECT datname FROM pg_database WHERE datname = ${name}`).toHaveLength(1);
   });
 });

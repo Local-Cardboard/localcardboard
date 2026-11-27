@@ -175,6 +175,15 @@ describe("the message", () => {
     );
   });
 
+  // 2^60 of 2^140 first reads as more than 0 at 22 places, past the 20 the brake once
+  // stopped at, and 1 of 2^400 past toFixed's 100, so it gets an exponent (LOC-161).
+  it("shows a share of counts too big to hold exactly as more than 0", () => {
+    const percentOf = (wouldGo: number, outOf: number) =>
+      /\((.+)%\)/.exec(describeLetThrough({ what: "rows", wouldGo, outOf }))?.[1];
+    expect(percentOf(2 ** 60, 2 ** 140)).toBe("0.0000000000000000000001");
+    expect(percentOf(1, 2 ** 400)).toBe("3.9e-119");
+  });
+
   const rowCounts = {
     testPriceFile: 37,
     thousand: 1000,

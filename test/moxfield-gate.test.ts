@@ -223,10 +223,12 @@ describe("the gate", () => {
   });
 
   it("waits out the lease of a process that died mid-call", async () => {
+    // Before the INSERT, which starts the lease on the database's clock: a slow round trip
+    // after it would shorten the wait this sees (LOC-193).
+    const started = performance.now();
     await database.rows(
       sql`INSERT INTO moxfield_pace (id, in_flight_until) VALUES (1, clock_timestamp() + interval '600 milliseconds')`,
     );
-    const started = performance.now();
     const { runs, send } = timed();
     expect(await call("deck-a", send)).toEqual(notFound);
     expect(runs[0]!.start - started).toBeGreaterThanOrEqual(590);

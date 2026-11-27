@@ -1,13 +1,16 @@
 import postgres from "postgres";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hasRealPostgres } from "./db";
-import { countConnections, workersFor } from "./local-postgres-workers";
+import { countConnections, maxWorkersFor, workersFor } from "./local-postgres-workers";
 import { createDatabase, dropDatabase, maintenanceUrl } from "./worker-databases";
 
+// A cleanup drops a database, and DROP DATABASE waits for a checkpoint (LOC-128). In one
+// full run beside a deep search text proof, this file's drop and another file's ran past
+// the 60 s every hook has (LOC-195), so this hook has three times that.
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+}, 180_000);
 
 describe("workersFor", () => {
   // The development server's Postgres gives non-superusers 57 connections.
@@ -53,5 +56,19 @@ describe.runIf(hasRealPostgres)("countConnections", () => {
     const mine = holders.filter(({ application }) => [elsewhere, inTestRuns].includes(application));
     expect(mine).toEqual([{ database: "postgres", application: elsewhere, sessions: 3 }]);
     expect(holders.filter(({ database }) => database.startsWith("lcb_test_"))).toEqual([]);
+  });
+});
+
+describe.runIf(hasRealPostgres)("maxWorkersFor", () => {
+  // At its cap too, which it starts unless other sessions hold most of the connections.
+  it("says how many workers a counted run starts", async () => {
+    const said = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    cleanups.push(async () => said.mockRestore());
+    const local = { kind: "local", url: process.env.DATABASE_URL! } as const;
+
+    const workers = await maxWorkersFor(local, { VITEST: "true" });
+
+    expect(said).toHaveBeenCalledOnce();
+    expect(said.mock.calls[0]![0]).toMatch(new RegExp(`starts ${workers} of \\d workers`));
   });
 });

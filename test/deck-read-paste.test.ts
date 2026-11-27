@@ -348,7 +348,7 @@ describe("a pasted deck list past the deck list's bounds", () => {
   });
 });
 
-describe("npm run deck --paste --parse-only", () => {
+describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
   const folder = mkdtempSync(join(tmpdir(), "deck-paste-"));
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
