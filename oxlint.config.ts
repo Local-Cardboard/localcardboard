@@ -26,14 +26,10 @@ const joinedInPlace = {
 
 // The server code's HTTP goes through createHttpClient, which sends our User-Agent and
 // an Accept header and keeps to Scryfall's rate limits. Any use of the global fetch counts,
-// options.fetch ?? fetch included, the way a second client would copy http-client/index.ts.
+// options.fetch ?? fetch included, the way a second client would copy http-client/index.ts,
+// and global.fetch or window.window.fetch.
 const FETCH_MESSAGE =
-  'Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits. Browser code calls the bare fetch, in a module that starts with "use client".';
-const globalFetch = ["globalThis", "window", "self"].map((object) => ({
-  object,
-  property: "fetch",
-  message: FETCH_MESSAGE,
-}));
+  'Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits. Browser code, in a module that starts with "use client", calls the bare fetch with one of our own routes, such as fetch("/api/suggest").';
 
 const NETWORK_MESSAGE =
   "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in src/lib/http-client/moxfield.ts.";
@@ -358,14 +354,12 @@ export default defineConfig({
       rules: { "no-restricted-imports": ["error", NETWORK_IMPORTS] },
     },
     {
-      // All of src is server code but a module that starts with "use client", which
-      // local/restricted-globals leaves alone (decision 136). no-restricted-properties
-      // can't read the directive, so browser code calls the bare fetch.
+      // All of src is server code but a module that starts with "use client", where
+      // local/restricted-globals allows the bare fetch of our own routes (decision 136).
       files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {
         "local/restricted-globals": ["error", { name: "fetch", message: FETCH_MESSAGE }],
-        "no-restricted-properties": ["error", ...globalFetch],
       },
     },
     {
@@ -381,7 +375,6 @@ export default defineConfig({
       rules: {
         "no-restricted-properties": [
           "error",
-          ...globalFetch,
           ...["argv", "exit", "exitCode"].map((property) => ({
             object: "process",
             property,

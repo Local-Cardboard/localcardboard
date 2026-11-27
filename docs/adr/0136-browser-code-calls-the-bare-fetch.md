@@ -3,9 +3,9 @@ status: accepted
 date: Nov 27, 2026
 ---
 
-# Lint treats every module in src as server code unless it starts with "use client", and browser code may call the bare fetch
+# Lint treats every module in src as server code unless it starts with "use client", and browser code may call our own routes with the bare fetch
 
-The rule that sends server code's HTTP through `createHttpClient` covers every file in `src` except `createHttpClient`'s own module, `src/lib/http-client/index.ts`, and any module that starts with the `"use client"` directive. Such a module runs in the browser, where `createHttpClient` can't, and calls our own routes with the bare `fetch`. Every other module counts as server code: the imports and tools, a page, layout or route handler, a server action, a module a page imports and a server component. `local/restricted-globals` (`oxlint-local-rules.mjs`) reads the directive. Oxlint's `no-restricted-properties` can't, so `globalThis.fetch`, `window.fetch` and `self.fetch` are refused in browser code too, and lint's message tells browser code to call the bare `fetch`.
+The rule that sends server code's HTTP through `createHttpClient` covers every file in `src` except `createHttpClient`'s own module, `src/lib/http-client/index.ts`, and any module that starts with the `"use client"` directive. Such a module runs in the browser, where `createHttpClient` can't, and calls our own routes with the bare `fetch`: lint allows there a call whose address is a string or template literal that starts with one slash and a path, such as `fetch("/api/suggest")`. It refuses any other address there, so browser code can't call Scryfall's API or MTGJSON itself, and any other use of `fetch`. Every other module counts as server code: the imports and tools, a page, layout or route handler, a server action, a module a page imports and a server component. `local/restricted-globals` (`oxlint-local-rules.mjs`) reads the directive, and finds `fetch` bare or taken from a global object: `globalThis`, `window`, `self` or Node's `global`, a chain of them such as `window.window`, and destructuring.
 
 **Why:** Linear LOC-98, left open by LOC-64. In `src/app` and `src/components` a path can't tell server code from browser code, so the rule listed the folders and file names that hold only server code, and a server action, a module a page imports or a server component beside them went unchecked. The site is to give suggestions as the player types (`docs/architecture.md`, under containers). Next dispatches Server Actions one at a time per client (`node_modules/next/dist/docs/01-app/02-guides/server-actions.md`), so suggestions for each key pressed belong on a route handler the browser calls with `fetch`.
 
@@ -16,5 +16,10 @@ The rule that sends server code's HTTP through `createHttpClient` covers every f
 
 The costs:
 
-- Lint doesn't check what browser code fetches. A module that starts with `"use client"` could call Scryfall's API itself, against the hard rule in `AGENTS.md`, and only a reviewer would see it (LOC-119).
+- Browser code spells out the start of each address it fetches: `fetch(url)` is refused even when `url` is one of our own routes.
+- A global object kept in a variable of its own (`const g = globalThis; g.fetch(…)`) gets past lint, and only a reviewer would see it.
 - A module that only browser code imports, without the directive, is refused the bare `fetch` until it starts with `"use client"`.
+
+**Changes:**
+
+- Nov 27, 2026, narrowed (LOC-118, LOC-119): browser code's bare `fetch` must name one of our own routes, and `local/restricted-globals` finds `fetch` taken from any global object. Until then Oxlint's `no-restricted-properties` refused `globalThis.fetch`, `window.fetch` and `self.fetch` alone, so `global.fetch` and `window.window.fetch` got past it, and lint didn't check what browser code fetched.
