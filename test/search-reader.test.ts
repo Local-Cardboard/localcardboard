@@ -1018,8 +1018,8 @@ describe("search words", () => {
     // pow=z, pow=Y, pow=Z and power=y give the 1,029 cards pow=x does, tou=y and
     // toughness=z tou=0's 423, pt=y and powtou=Z pt=0's 398, mv=z, manavalue=y and cmc=z
     // mv=0's 37, and cn=y, cn=z, cn:Y, number=z and collector:z Viscera Seer alone, as
-    // cn=0 does; pow=w is ignored, "Unknown keyword “pow”" (research note §2, "A lone y
-    // or z").
+    // cn=0 does; pow=w is ignored, "Unknown keyword “pow”" (research note §2, "Where a
+    // number word's value ends", LOC-142).
     const typedWords = [
       ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
       ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],

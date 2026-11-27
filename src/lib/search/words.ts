@@ -1132,8 +1132,8 @@ function compiledReadsNoNumber(
 // any comparison but : and =, a text or name word's plain or quoted value (LOC-138), and
 // a number word's value in quotes (#641) or plain and no number or stat (LOC-69), unless
 // the word reads that value as text (readsAsText). A plain value with a plus sign before
-// a number, a dot, a star or an X (PLUS_SIGNED) is none: it finds nothing (readsNoNumber),
-// as pow>+1 does on Scryfall, where pow>+er is the name word pow+er.
+// a number, a dot, a star or an X, Y or Z (PLUS_SIGNED) is none: it finds nothing
+// (readsNoNumber), as pow>+1 does on Scryfall, where pow>+er is the name word pow+er.
 export function compiledReadsAsName(
   spec: CompiledWord,
   value: string,

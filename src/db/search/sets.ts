@@ -41,12 +41,13 @@ export function setNamed(typed: string): SQL {
 // `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,
 // 2026; research note §2): a collector number's number is every digit in it, joined
 // (s:unh cn=104 finds 104 and 104★, s:pjsc cn=20251 finds 2025-1), or 0 when it has
-// none (!"Viscera Seer" s:sld cn>=0 finds VS). A lone star or X is 0 (t:creature
-// date<2026-11-01 cn=x and cn=* find Viscera Seer alone; Nov 24, 2026). Any other
-// value, or one in quotes, matches the whole collector number with : or =, whatever
-// its capitals (s:unh cn:"104★" finds 104★ alone, s:pbro cn:"105S" finds 105s), with
-// its escapes read (escapesAsRead: s:pbro cn:"105\S" and cn:\105s find 105s, and s:dmu
-// cn:"1\\0" nothing; Nov 27, 2026). With any other comparison the engine searches such a
+// none (!"Viscera Seer" s:sld cn>=0 finds VS). A lone star, X, Y or Z is 0 (t:creature
+// date<2026-11-01 cn=x and cn=* find Viscera Seer alone, Nov 24, 2026, and cn=y and
+// cn=z too, Nov 27, 2026; LOC-142). Any other value, or one in quotes, matches the
+// whole collector number with : or =, whatever its capitals (s:unh cn:"104★" finds
+// 104★ alone, s:pbro cn:"105S" finds 105s), with its escapes read (escapesAsRead:
+// s:pbro cn:"105\S" and cn:\105s find 105s, and s:dmu cn:"1\\0" nothing; Nov 27,
+// 2026). With any other comparison the engine searches such a
 // value as a name word (asNameWord in the words module), in quotes or not: s:unh cn>abc
 // and cn>="104" find nothing, with no warning, as no name holds "cnabc" or "cn=104", and
 // t:creature date<2026-11-01 cn>"ish" and cn>ish find Arctic Nishoba (Nov 26 and 27,
