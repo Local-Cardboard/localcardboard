@@ -93,7 +93,8 @@ afterEach(() => {
 
 describe("memorySearch", () => {
   const checkout = "/work/lcb";
-  const verdict = (now = at(30)) => memorySearch(checkout, record.file, new Date(now));
+  const verdict = (now = at(30), caller?: string) =>
+    memorySearch(checkout, record.file, { now: new Date(now), caller });
 
   it("says searched when a memory search started before the first edit", () => {
     record.thread("A", { worktree: checkout });
@@ -149,6 +150,33 @@ describe("memorySearch", () => {
     expect(verdict()).toMatchObject({ kind: "skipped", thread: "A", file: "src/a.ts" });
   });
 
+  it("judges the committing thread's family when two families work in the checkout", () => {
+    record.thread("searcher", { worktree: checkout });
+    record.thread("delegate", { worktree: checkout, root: "searcher" });
+    record.thread("editor", { worktree: checkout });
+    record.search("searcher", at(1));
+    record.edit("editor", at(2), { fileName: `${checkout}/src/a.ts` });
+    record.edit("delegate", at(3), { fileName: `${checkout}/src/b.ts` });
+    expect(verdict(at(30), "delegate")).toEqual({
+      kind: "searched",
+      thread: "searcher",
+      searchedAt: at(1),
+    });
+    expect(verdict(at(30), "editor")).toEqual({
+      kind: "skipped",
+      thread: "editor",
+      editedAt: at(2),
+      file: "src/a.ts",
+    });
+    const unnamed = {
+      kind: "unknown",
+      reason:
+        "threads of 2 families work in this checkout, and T3CODE_THREAD_ID names none of them",
+    };
+    expect(verdict()).toEqual(unnamed);
+    expect(verdict(at(30), "a-thread-elsewhere")).toEqual(unnamed);
+  });
+
   it("leaves out edits outside the checkout, a sibling folder sharing its name included", () => {
     record.thread("A", { worktree: checkout });
     record.edit("A", at(1), { fileName: "/tmp/scratch.md" });
@@ -184,7 +212,7 @@ describe("memorySearch", () => {
   });
 
   it("takes the commit as the first edit when T3 recorded none", () => {
-    record.thread("late", { worktree: checkout, createdAt: at(5) });
+    record.thread("late", { worktree: checkout, root: "early", createdAt: at(5) });
     record.thread("early", { worktree: checkout, createdAt: at(4) });
     record.edit("early", at(1), { fileName: "/tmp/scratch.md" });
     expect(verdict(at(30))).toEqual({ kind: "skipped", thread: "early", editedAt: at(30) });
@@ -274,7 +302,7 @@ describe("the command and the hook", () => {
     expect(run().stdout).toBe(line);
   });
 
-  it("stamps one trailer, says why on a skip, and replaces the trailer when run again", () => {
+  it("stamps one trailer and says why on a skip", () => {
     record.edit("A", at(2), { fileName: `${checkout}/src/a.ts` });
     const message = join(home, "COMMIT_EDITMSG");
     writeFileSync(
@@ -288,7 +316,27 @@ describe("the command and the hook", () => {
     expect(trailers(readFileSync(message, "utf8"))).toEqual([
       `Memory-search: skipped, A edited src/a.ts at ${at(2)} with no search before it`,
     ]);
+  });
+
+  it("keeps a skip through an amend after a later search, as the only trailer", () => {
+    const skip = `Memory-search: skipped, A committed at ${at(2)} with no search before it`;
+    const message = join(home, "COMMIT_EDITMSG");
+    writeFileSync(
+      message,
+      `feat: a\n\n${skip}\nMemory-search: searched at ${at(1)} in A, before the first edit\n`,
+    );
+    record.search("A", at(3));
+    expect(run("--stamp", message).stderr).toContain(`"${DECLARATION}"`);
+    expect(trailers(readFileSync(message, "utf8"))).toEqual([skip]);
+  });
+
+  it("replaces every earlier verdict that isn't a skip with one fresh trailer", () => {
     record.search("A", at(1));
+    const message = join(home, "COMMIT_EDITMSG");
+    writeFileSync(
+      message,
+      "feat: a\n\nMemory-search: unknown, no T3 thread works in this checkout\nMemory-search: unknown, again\n",
+    );
     expect(run("--stamp", message).stderr).toBe("");
     expect(trailers(readFileSync(message, "utf8"))).toEqual([
       `Memory-search: searched at ${at(1)} in A, before the first edit`,
@@ -332,6 +380,24 @@ describe("the command and the hook", () => {
     repo.git("-c", `core.hooksPath=${hooks}`, "commit", "-q", "--no-verify", "-m", "feat: c");
     expect(repo.git("log", "-1", "--format=%(trailers:key=Memory-search,valueonly)")).toMatch(
       /^searched at /,
+    );
+    // Node failing before the script runs, as a NODE_OPTIONS that refuses node:sqlite makes it.
+    const failing = spawnSync(
+      "git",
+      [
+        ...["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"],
+        ...["-c", `core.hooksPath=${hooks}`, "commit", "-q", "--allow-empty", "-m", "feat: d"],
+      ],
+      {
+        cwd: checkout,
+        env: { ...repo.env, NODE_OPTIONS: "--no-experimental-sqlite" },
+        encoding: "utf8",
+      },
+    );
+    expect(failing.status).toBe(0);
+    expect(failing.stderr).toContain("no Memory-search trailer");
+    expect(repo.git("log", "-1", "--format=%s|%(trailers:key=Memory-search,valueonly)")).toBe(
+      "feat: d|",
     );
   });
 });
@@ -379,15 +445,27 @@ describe("checkPullRequest", () => {
       commits,
     });
   });
+
+  it("reads a merge commit the branch made", () => {
+    const branch = repo.git("branch", "--show-current");
+    repo.git("checkout", "-q", "-b", "side");
+    commit("feat: side");
+    repo.git("checkout", "-q", branch);
+    commit("feat: main");
+    repo.git("merge", "-q", "--no-ff", "side", "-m", `Merge side\n\nMemory-search: ${SKIPPED}`);
+    const sha = repo.git("rev-parse", "--short", "HEAD");
+    expect(check()).toEqual({ kind: "undeclared", commits: [{ sha, trailer: SKIPPED }] });
+  });
 });
 
-// The check on this change itself: on a PR, its commits since main as CI's merge commit
-// has it; on a checkout, the commits since it left main. A push to main is a PR already
-// checked, and a squash merge keeps no PR body to read.
+// The check on this change itself: on a PR, the commits it adds, from main to its head as
+// the parents of CI's merge commit name them, which leaves out that merge itself; on a
+// checkout, the commits since it left main. A push to main is a PR already checked, and a
+// squash merge keeps no PR body to read.
 function thisChange(): { base: string; head: string; prBody?: string } | undefined {
   const prBody = process.env.PR_BODY;
   if (process.env.GITHUB_EVENT_NAME === "pull_request")
-    return { base: "HEAD^1", head: "HEAD", prBody };
+    return { base: "HEAD^1", head: "HEAD^2", prBody };
   for (const trunk of ["origin/main", "main"]) {
     const forkPoint = spawnSync("git", ["merge-base", "HEAD", trunk], { encoding: "utf8" });
     if (forkPoint.status === 0) return { base: forkPoint.stdout.trim(), head: "HEAD", prBody };
