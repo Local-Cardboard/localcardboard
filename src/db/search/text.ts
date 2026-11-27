@@ -1,5 +1,12 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { escapesAsRead, foldName, holdsControlCharacter, marksAsRead } from "@/db/fold";
+import {
+  escapesAsRead,
+  foldAeLigature,
+  foldName,
+  holdsControlCharacter,
+  marksAsRead,
+  nameLettersAsRead,
+} from "@/db/fold";
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
 import type { Term } from "@/lib/search/reader";
@@ -31,7 +38,7 @@ export const textWords: WordGroup = {
 // `t:legend` finds Legendary: a word or quoted phrase matches inside the type line,
 // whatever its capitals, " // " and "—" included (Scryfall: t:"creature — elf" finds
 // 644 cards, t:"creature elf" none; Oct 30, 2026). Type lines hold only ASCII and
-// "—", so nothing is folded but a typed mark Scryfall reads as another (textMatches).
+// "—". A typed Æ reads as AE, and other letters stay as typed (LOC-86).
 // A run of spaces counts as one, as on Scryfall (t:"legendary  creature" finds 3,617
 // cards, as t:"legendary creature" does). A pattern runs over that same line (q12:
 // `!"Westvale Abbey" t:/land.*creature/` matches).
@@ -47,7 +54,7 @@ export const textWords: WordGroup = {
 function typeCondition(term: Term): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
-  const typed = escapesAsRead(marksAsRead(term.value));
+  const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
   if (typed === null) return sql`false`;
   // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
   const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
@@ -147,7 +154,8 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 // and o:/\u22123:/ date<2026-11-01 none (Nov 24, 2026). A word or phrase is read with its
 // escapes after its marks (escapesAsRead): o:dr\aw is o:draw, and ft:"/\" matches nothing.
 function textMatches(text: SQLWrapper, term: Term): SQL {
-  const value = marksAsRead(term.value);
+  // A literal Æ expands before pattern parsing, so [æ] reads as [ae] (LOC-86).
+  const value = foldAeLigature(marksAsRead(term.value));
   const reachesMinusSigns = term.form === "regex" || /[-−]/.test(value);
   const searched = term.word === "o" && reachesMinusSigns ? sql`replace(${text}, '−', '-')` : text;
   if (term.form === "regex") {
@@ -162,10 +170,10 @@ function textMatches(text: SQLWrapper, term: Term): SQL {
 
 // `kw:` matches a whole keyword ability, ignoring capitals, accents, spaces and
 // marks, as the folded keywords column holds them (Scryfall: kw:firststrike finds
-// First strike). The engine first drops, with a warning, a keyword no printing lists
-// (keywordCheck), so kw:first never gets here.
+// First strike). Typed letters read as in a name word (LOC-86). The engine first drops
+// a keyword no printing lists (keywordCheck), so kw:first never gets here.
 function keywordCondition(term: Term): SQL {
-  const folded = foldName(sql`${term.value}::text`);
+  const folded = typedKeywordFolded(term.value);
   return sql`(${folded} <> '' AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${folded} || '|%')`;
 }
 
@@ -173,12 +181,17 @@ function keywordCondition(term: Term): SQL {
 // file lists, digital-only printings included (research note §2). kw:specialize is
 // known though no paper card has it, so it finds nothing; kw:fly is unknown.
 function keywordCheck(term: Term): ValueCheck {
-  const folded = foldName(sql`${term.value}::text`);
+  const folded = typedKeywordFolded(term.value);
   const listed = sql`EXISTS (SELECT 1 FROM ${cardKeyword} WHERE ${cardKeyword.folded} = ${folded} AND ${folded} <> '')`;
   return {
     known: holdsControlCharacter(term.value) ? sql`FALSE` : listed,
     reason: `unknown keyword "${term.value}"`,
   };
+}
+
+function typedKeywordFolded(value: string): SQL {
+  const typed = nameLettersAsRead(value);
+  return foldName(sql`${typed}::text`);
 }
 
 // Text matched as written, with LIKE's own marks (\, % and _) taken literally, as
