@@ -134,6 +134,29 @@ describe("the order of names", () => {
     ]);
   });
 
+  it.each([
+    ["poner", "Ponder", "Weed-Pruner Poplar"],
+    ["counterpell", "Counterspell", "Spell Counter"],
+    ["counterpsell", "Counterspell", "Spell Counter"],
+  ])(
+    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s before %s (LOC-108)",
+    async (text, first, nearerByAWord) => {
+      const found = (await names(text)).map(({ name }) => name);
+      expect(found[0]).toBe(first);
+      expect(found).toContain(nearerByAWord);
+    },
+  );
+
+  it.each([
+    ["tarmogyf", "Tarmogoyf", "Tarmogoyf Nest"],
+    ["tarmogoyd", "Tarmogoyf", "Tarmogoyf Nest"],
+  ])(
+    "puts a typo match far nearer the whole text before a more popular one near a word of it: %s gives %s before %s",
+    async (text, first, popular) => {
+      expect((await names(text)).map(({ name }) => name).slice(0, 2)).toEqual([first, popular]);
+    },
+  );
+
   it("ranks a card Commander bans, which EDHREC leaves unranked, as the most popular: dockside", async () => {
     expect((await names("dockside")).slice(0, 2).map(({ name }) => name)).toEqual([
       "Dockside Extortionist",
@@ -196,8 +219,15 @@ describe("a confident first name", () => {
     ["it has two letters, though one name holds them", "zq"],
     ["three cards share it as a back face, none named by it alone", "omit variables"],
     ["six cards have that whole name, Unstable's variants", "very cryptic command"],
-    ["a typo match is near a word of a name, but another name is nearer the whole text", "poner"],
-    ["a typo match is near two words of a name, but Counterspell is nearer whole", "counterpell"],
+    ["popularity put the typo match first, ahead of one nearer a word: Ponder", "poner"],
+    [
+      "popularity put the typo match first, ahead of one nearer two words: Counterspell",
+      "counterpell",
+    ],
+    [
+      "the typo match first is nearest as a whole, but word_similarity puts another first",
+      "sheoldredd",
+    ],
     ["the one name holding the text is far from it as a whole, as Balance is not", "blance"],
     ["the one name holding three letters holds them across two words", "kci"],
     ["a name not listed, Genesis, is nearer the whole text", "geness"],

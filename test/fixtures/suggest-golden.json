@@ -385,7 +385,7 @@
     "text": "poner",
     "name": "Ponder",
     "mode": "name",
-    "confident": "either",
+    "confident": false,
     "group": "typo-missing"
   },
   {
@@ -399,7 +399,7 @@
     "text": "counterpell",
     "name": "Counterspell",
     "mode": "name",
-    "confident": "either",
+    "confident": false,
     "group": "typo-missing"
   },
   {
