@@ -1,5 +1,7 @@
+import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Db } from "@/db/query";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 import {
@@ -24,9 +26,9 @@ afterAll(async () => {
   await database.close();
 });
 
-async function get(search: string) {
+async function get(search: string, db: Db = database.db) {
   const request = new Request(`http://127.0.0.1/api/suggest${search}`);
-  const response = await answerSuggest(database.db, request);
+  const response = await answerSuggest(db, request);
   return {
     status: response.status,
     type: response.headers.get("Content-Type"),
@@ -92,6 +94,20 @@ describe("GET /api/suggest", () => {
 
   it("answers a text holding a NUL character, which search refuses, with no names", async () => {
     expect(await get(typed("bolt\0"))).toMatchObject({ status: 200, body: noNames("bolt\0") });
+  });
+
+  it.each([
+    ["over 1,000 characters", "a".repeat(1_001)],
+    ["holding a NUL character", "bolt\0"],
+  ])("answers a text %s with no names without the database", async (_, text) => {
+    const client = postgres("postgresql:///nowhere?host=/nonexistent", { max: 1 });
+    const nowhere = drizzle({ client });
+    try {
+      await expect(get(typed("lightnig bolt"), nowhere)).rejects.toThrow();
+      expect(await get(typed(text), nowhere)).toMatchObject({ status: 200, body: noNames(text) });
+    } finally {
+      await client.end();
+    }
   });
 });
 

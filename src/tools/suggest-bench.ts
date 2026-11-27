@@ -17,7 +17,7 @@
 // for each kind, beside the target, p95 under 30 ms. It checks the work was done: each
 // answer the endpoint sent in time is suggest's own, each name listed is a card's, and
 // the start of a name finds a name starting so, unless it reads as search syntax. It exits
-// with 1 on an error or a failed check; a late answer is counted, not failed.
+// with 1 on an error, a late answer or a failed check: a late answer did no work.
 //
 // Run it on the full card database with every migration applied, such as
 // verify-localcardboard's copy, on a quiet machine: busy cores well above 2 during a run
@@ -161,6 +161,16 @@ async function serve(): Promise<ChildProcess> {
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  // Ctrl+C reaches this process's group, not the server's, so stop the server first.
+  const stopFirst = (code: number) => () => void stop(server).finally(() => process.exit(code));
+  const onInterrupt = stopFirst(130);
+  const onTerminate = stopFirst(143);
+  process.once("SIGINT", onInterrupt);
+  process.once("SIGTERM", onTerminate);
+  server.once("exit", () => {
+    process.off("SIGINT", onInterrupt);
+    process.off("SIGTERM", onTerminate);
+  });
   let output = "";
   const ready = new Promise<void>((resolve, reject) => {
     const fail = (problem: string) => () => {
@@ -200,8 +210,12 @@ function sendToEndpoint(): Send {
     const url = `${SITE}/api/suggest?q=${encodeURIComponent(text)}`;
     const response = await http.getResponse(url, "application/json");
     const body = await response.text();
-    if (response.headers.get("Cache-Control") === "no-store") return { late: true };
-    return { answer: JSON.parse(body) as SuggestResponse };
+    const answer = JSON.parse(body) as SuggestResponse;
+    if (response.headers.get("Cache-Control") !== "no-store") return { answer };
+    const noNames: SuggestResponse = { mode: "name", query: text, names: [], confident: false };
+    if (!isDeepStrictEqual(answer, noNames))
+      throw new Error(`a late answer that isn't empty: ${body}`);
+    return { late: true };
   };
 }
 
@@ -424,7 +438,11 @@ async function main(): Promise<number> {
     };
     console.log(`\n${verdict("warm")}; ${verdict("cold")}`);
     const failed =
-      errors.length + checks.differing.length + checks.notCards.length + checks.badStarts.length;
+      errors.length +
+      late +
+      checks.differing.length +
+      checks.notCards.length +
+      checks.badStarts.length;
     return failed === 0 ? 0 : 1;
   } finally {
     await db.$client.end();
