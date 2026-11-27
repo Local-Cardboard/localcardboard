@@ -747,6 +747,47 @@ describe("a number in quotes", () => {
     }
   });
 
+  // Empty quotes too: after t:creature date<2026-11-01, pow>"", pow<"", pow>'', pow>“”,
+  // POW>"" and (pow>"") give the name word pow's 19 cards, pt>"" pt's 378 and power>""
+  // power's 17; pow>="", pow<="" and pow!="" find nothing, as no name holds pow=, and
+  // nor does pow>"" t:goblin; -pow>"" gives -pow's 18,270, !"Galepowder Mage" pow>""
+  // finds it and !"Galepowder Mage" -pow>"" nothing; and pow:"" and pow="" are ignored
+  // with "Unknown keyword “pow”" (Nov 27, 2026; LOC-70).
+  it("reads empty quotes as a name word too, and ignores them with : or =", async () => {
+    const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
+    for (const [text, expected] of [
+      ['pt>""', ["Abrupt Decay", ulvenwald]],
+      ["pt<''", ["Abrupt Decay", ulvenwald]],
+      ["PT>“”", ["Abrupt Decay", ulvenwald]],
+      ['(pt>"")', ["Abrupt Decay", ulvenwald]],
+      ['pt>=""', []],
+      ['pt<=""', []],
+      ['pt!=""', []],
+      ['pt>"" t:goblin', []],
+      ['!"Abrupt Decay" -pt>""', []],
+      ['!tarmogoyf -pt>""', ["Tarmogoyf"]],
+      ['!tarmogoyf pow>""', []],
+    ] as const) {
+      const result = await find(text);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(expected);
+      expect(result.warnings, text).toEqual([]);
+    }
+    for (const text of ['pt:""', 'pt=""', "pow=''"]) {
+      const result = await find(`!shock ${text}`);
+      expect(
+        result.cards.map((card) => card.name),
+        text,
+      ).toEqual(["Shock"]);
+      const span = placeAfter("!shock ", text);
+      expect(result.warnings, text).toEqual([
+        { text, kind: "skipped", reason: "has no value", span },
+      ]);
+    }
+  });
+
   // cn matches a quoted value with : or = as a whole collector number, and we load no
   // euro prices, yet Scryfall reads these as the rest: after t:creature
   // date<2026-11-01, cn>"." and cn<"." give the name word cn's 7 cards, cn>"ish" Arctic
@@ -766,6 +807,9 @@ describe("a number in quotes", () => {
       ['cn>="."', []],
       ['eur>"."', ["Amateur Auteur"]],
       ["tix<'.'", []],
+      // And with empty quotes: cn>"" gives cn's 7 and eur>"" eur's 35 (Nov 27, 2026; LOC-70).
+      ['cn>""', ["Arctic Nishoba"]],
+      ['eur>""', ["Amateur Auteur"]],
     ] as const) {
       const result = await find(text);
       expect(
