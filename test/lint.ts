@@ -8,7 +8,7 @@ import config from "../oxlint.config";
 // Lints each text as if it were that file of the repository, with oxlint.config.ts and
 // without the type-aware rules (the lint tests check where rules apply, not types).
 // Each case gets a folder of its own that links what the plugins read from the
-// repository (its packages, components.json, the Tailwind theme) and holds the config
+// repository (its packages, the Tailwind theme) and holds the config
 // as JSON, so one Oxlint run lints every case at its own path. outtrue finds the
 // primitives folder and the theme from the run's working folder, so the root links them too.
 
@@ -16,7 +16,6 @@ const repo = resolve(import.meta.dirname, "..");
 const LINKED = [
   "node_modules",
   "package.json",
-  "components.json",
   "tsconfig.json",
   "oxlint-local-rules.mjs",
   "oxlint-design-rules.mjs",
