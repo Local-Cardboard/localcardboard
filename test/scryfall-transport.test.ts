@@ -8,7 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { Socket, type AddressInfo } from "node:net";
+import { createServer as createTcpServer, Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TLSSocket } from "node:tls";
@@ -62,6 +62,37 @@ async function scryfallStandIn(answers: Answer[], tls = true) {
   });
   const standIn: ScryfallStandIn = { port: (server.address() as AddressInfo).port, ca: cert };
   return { standIn, arrivals };
+}
+
+// A server that writes `head` when a request comes, and then nothing more, keeping the
+// connection open: an answer that stops partway.
+async function stoppingStandIn(head: string): Promise<ScryfallStandIn> {
+  const sockets = new Set<Socket>();
+  const server = createTcpServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => socket.write(head));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((done) => server.close(done));
+  });
+  return { port: (server.address() as AddressInfo).port };
+}
+
+// The transport's 300 seconds to wait, 100 ms in this test.
+function shortWait() {
+  const setTimeout = Socket.prototype.setTimeout;
+  const shortened = vi.spyOn(Socket.prototype, "setTimeout").mockImplementation(function (
+    this: Socket,
+    ms: number,
+    ...rest: [(() => void)?]
+  ) {
+    return setTimeout.call(this, ms === 300_000 ? 100 : ms, ...rest);
+  });
+  onTestFinished(() => shortened.mockRestore());
 }
 
 // A pace that counts the turns taken and sends at once, and keeps the pauses asked for.
@@ -198,6 +229,45 @@ describe("Scryfall's transport", () => {
     expect(waited).toEqual([45_000]);
     expect(turns.taken).toBe(2);
     expect(scryfall.arrivals).toHaveLength(2);
+  });
+
+  it("fails a body that stops coming, even one its server would end by closing", async () => {
+    shortWait();
+    const closes = await stoppingStandIn(
+      'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{"partial":1}',
+    );
+    const chunked = await stoppingStandIn(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n",
+    );
+    const nothing = await stoppingStandIn("");
+
+    await expect(
+      createHttpClient({ scryfallStandIn: closes }).getJson("http://api.scryfall.com/sets"),
+    ).rejects.toThrow("no answer for 300 seconds");
+    await expect(
+      createHttpClient({ scryfallStandIn: chunked }).getText("http://api.scryfall.com/sets"),
+    ).rejects.toThrow("no answer for 300 seconds");
+    await expect(
+      createHttpClient({ scryfallStandIn: nothing, maxRetries: 0 }).getText(
+        "http://api.scryfall.com/sets",
+      ),
+    ).rejects.toThrow(
+      "http://api.scryfall.com/sets: gave up after 1 try (no answer for 300 seconds)",
+    );
+  });
+
+  it("fails a request that closes with no answer, as after a 101", async () => {
+    const switches = await stoppingStandIn(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n\r\n",
+    );
+    const { pace, turns } = countedPace();
+
+    await expect(
+      createHttpClient({ scryfallStandIn: switches, scryfallPace: pace, maxRetries: 0 }).getText(
+        "http://api.scryfall.com/sets",
+      ),
+    ).rejects.toThrow("http://api.scryfall.com/sets: gave up after 1 try (closed with no answer)");
+    expect(turns.taken).toBe(1);
   });
 
   it("says why a connection failed, and sends it no second time", async () => {

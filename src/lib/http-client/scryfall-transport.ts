@@ -64,12 +64,13 @@ function answerOf(message: IncomingMessage): Response {
 // (test/fake-downloads.ts) can answer in its place.
 export const scryfallTransport = {
   // Sends one GET with these headers and gives back its answer once the head is in. A
-  // connection that fails, or an answer that stops for TIMEOUT_MS, rejects or errors the
-  // body; nothing is sent again.
+  // connection that fails or closes with no answer rejects, and an answer that stops for
+  // TIMEOUT_MS rejects or errors the body; nothing is sent again.
   send(url: string, headers: Record<string, string>, standIn?: ScryfallStandIn): Promise<Response> {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
     return new Promise((resolve, reject) => {
+      let answer: IncomingMessage | undefined;
       const sent = request(
         target,
         {
@@ -79,6 +80,7 @@ export const scryfallTransport = {
           ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),
         },
         (message) => {
+          answer = message;
           try {
             resolve(answerOf(message));
           } catch (error) {
@@ -87,10 +89,16 @@ export const scryfallTransport = {
           }
         },
       );
-      sent.on("timeout", () =>
-        sent.destroy(new Error(`no answer for ${TIMEOUT_MS / 1000} seconds`)),
-      );
+      // The body fails with the stall too: one its server ends by closing the connection
+      // would otherwise end there, cut short, as if it were whole.
+      sent.on("timeout", () => {
+        const stalled = new Error(`no answer for ${TIMEOUT_MS / 1000} seconds`);
+        answer?.destroy(stalled);
+        sent.destroy(stalled);
+      });
       sent.on("error", reject);
+      // A request can close with neither an answer nor an error, as after a 101.
+      sent.on("close", () => reject(new Error("closed with no answer")));
       sent.end();
     });
   },
