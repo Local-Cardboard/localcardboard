@@ -507,7 +507,7 @@ export function setDisplayOption(text: string, word: string, value: string): str
   if (plainTerm !== undefined && alreadyBeforeEnd(text, info, switchMention, plainTerm)) {
     return text;
   }
-  const reading = readSyntax(text);
+  const reading = syntaxOf(text);
   let first: SyntaxTerm | undefined;
   let doomed: Set<SyntaxTerm> | undefined;
   for (let i = 0; i < reading.terms.length; i += 1) {
@@ -555,7 +555,7 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
     switchMention = entry.switchMention;
   }
   if (info && !mightMentionInfo(text, info, switchMention)) return text;
-  const reading = readSyntax(text);
+  const reading = syntaxOf(text);
   let doomed: Set<SyntaxTerm> | undefined;
   for (let i = 0; i < reading.terms.length; i += 1) {
     const term = reading.terms[i]!;
@@ -566,6 +566,26 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
   if (!doomed) return text;
   return edit(text, deletions(reading, doomed));
 }
+
+// readSyntax(text), keeping the last two readings, by the text read. The prover sets and
+// clears each display option on one search text in turn, and again on the text each gives
+// back, so a text found in the older place moves to the last: the search text stays kept
+// between them. Nothing here changes a reading.
+function syntaxOf(text: string): SyntaxReading {
+  if (text === lastSyntaxText) return lastSyntaxReading;
+  const reading = text === olderSyntaxText ? olderSyntaxReading : readSyntax(text);
+  olderSyntaxText = lastSyntaxText;
+  olderSyntaxReading = lastSyntaxReading;
+  lastSyntaxText = text;
+  lastSyntaxReading = reading;
+  return reading;
+}
+
+// Both places start with the empty text's reading.
+let lastSyntaxText = "";
+let lastSyntaxReading = readSyntax("");
+let olderSyntaxText = "";
+let olderSyntaxReading = lastSyntaxReading;
 
 // Whether the term is one for the display option: any term of the word, typed with any
 // comparison; for a switch option (include:), only those with the value.
