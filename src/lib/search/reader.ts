@@ -1,4 +1,4 @@
-import { codeAt, indexIn, sliceOf } from "./string-methods";
+import { codeAt, indexIn, sliceOf, startsWithOf } from "./string-methods";
 import {
   compiledReadsAsName,
   type CompiledWord,
@@ -362,7 +362,7 @@ function shorthandAt(text: string, pos: number, len = text.length): Shorthand | 
     const end = pos + shorthand.typed.length;
     if (
       end <= len &&
-      text.startsWith(shorthand.typed, pos) &&
+      startsWithOf(text, shorthand.typed, pos) &&
       (end === len || isPlainEndCode(codeAt(text, end)))
     ) {
       return shorthand;
@@ -443,7 +443,7 @@ function scanQuotedValue(text: string, start: number, first: number, len: number
   if (first === 34 || first === 8220 || first === 8221) {
     let close = start + 1;
     while (close < len) {
-      const code = text.charCodeAt(close);
+      const code = codeAt(text, close);
       if (code > 34 && code < 8220) {
         close += 1;
         continue;
@@ -456,7 +456,7 @@ function scanQuotedValue(text: string, start: number, first: number, len: number
   if (first === 39 || first === 8216 || first === 8217) {
     let close = start + 1;
     while (close < len) {
-      const code = text.charCodeAt(close);
+      const code = codeAt(text, close);
       if (code > 39 && code < 8216) {
         close += 1;
         continue;
@@ -470,7 +470,7 @@ function scanQuotedValue(text: string, start: number, first: number, len: number
 
 function scanRegexValue(text: string, start: number, len: number): number {
   for (let i = start + 1; i < len;) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if (code === 47) return i + 1;
     i += code === 92 ? 2 : 1;
   }
@@ -479,10 +479,10 @@ function scanRegexValue(text: string, start: number, len: number): number {
 
 function scanPlainOrQuotedValue(text: string, start: number, len: number): number {
   if (start >= len) return start;
-  const first = text.charCodeAt(start);
+  const first = codeAt(text, start);
   if (first > 47 && first < 128) {
     let end = start + 1;
-    while (end < len && !isPlainEndCode(text.charCodeAt(end))) end += 1;
+    while (end < len && !isPlainEndCode(codeAt(text, end))) end += 1;
     return end;
   }
   if (first === 34 || first === 39 || first >= 8216) {
@@ -491,7 +491,7 @@ function scanPlainOrQuotedValue(text: string, start: number, len: number): numbe
   }
   if (isPlainEndCode(first)) return start;
   let end = start + 1;
-  while (end < len && !isPlainEndCode(text.charCodeAt(end))) end += 1;
+  while (end < len && !isPlainEndCode(codeAt(text, end))) end += 1;
   return end;
 }
 
@@ -501,7 +501,7 @@ function scanPlainOrQuotedValue(text: string, start: number, len: number): numbe
 // search text, with whatever closed it. So the last two answers are kept, by the text they
 // read.
 export function unclosedOf(text: string, end = text.length): string {
-  const read = end === text.length ? text : text.slice(0, end);
+  const read = end === text.length ? text : sliceOf(text, 0, end);
   if (read === lastRead) return lastUnclosed;
   if (read === olderRead) return olderUnclosed;
   olderRead = lastRead;
@@ -521,16 +521,16 @@ let olderUnclosed = "";
 // the start of a term or closes outside any quoted value or pattern, and reads the text as
 // the reader does (unclosedSlow) once one may not.
 function unclosedUpTo(text: string, end: number): string {
-  const quote = text.indexOf('"');
+  const quote = indexIn(text, '"');
   if (quote !== -1 && quote < end) return unclosedSlow(text, end);
-  const bracket = text.indexOf("(");
+  const bracket = indexIn(text, "(");
   if (bracket === -1 || bracket >= end) return "";
   let openBrackets = 0;
   // Past a mark that may open a quoted value or a pattern (`'`, `/` or a curly quote), a
   // bracket may be inside one.
   let pastQuoteMark = false;
   for (let i = 0; i < end; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if (code > 47 && code < 128) continue;
     if (code === 40) {
       if (pastQuoteMark) return unclosedSlow(text, end);
@@ -552,9 +552,9 @@ function unclosedUpTo(text: string, end: number): string {
 // after a minus sign, a hyphen or a non-breaking hyphen, that does.
 function startsTermAt(text: string, i: number): boolean {
   if (i === 0) return true;
-  const before = text.charCodeAt(i - 1);
+  const before = codeAt(text, i - 1);
   if (before === 45 || before === 8209) {
-    return i === 1 || endsTermBefore(text.charCodeAt(i - 2));
+    return i === 1 || endsTermBefore(codeAt(text, i - 2));
   }
   return endsTermBefore(before);
 }
@@ -566,14 +566,14 @@ function endsTermBefore(code: number): boolean {
 // Reads only up to `len`, as if the text ended there. A non-breaking hyphen just before
 // `len` reads by what comes before it alone (textAsRead).
 function unclosedSlow(text: string, len: number): string {
-  const nonBreaking = text.indexOf("\u2011");
-  const s = nonBreaking === -1 || nonBreaking >= len ? text : textAsRead(text.slice(0, len));
+  const nonBreaking = indexIn(text, "\u2011");
+  const s = nonBreaking === -1 || nonBreaking >= len ? text : textAsRead(sliceOf(text, 0, len));
   let pos = 0;
   let openQuote = false;
   let openBrackets = 0;
 
   while (pos < len) {
-    let first = s.charCodeAt(pos);
+    let first = codeAt(s, pos);
     if (isSpaceCode(first)) {
       pos += 1;
       continue;
@@ -589,7 +589,7 @@ function unclosedSlow(text: string, len: number): string {
       negated = true;
       pos += 1;
       if (pos >= len) break;
-      first = s.charCodeAt(pos);
+      first = codeAt(s, pos);
     }
     if (first === 40) {
       openBrackets += 1;
@@ -599,7 +599,7 @@ function unclosedSlow(text: string, len: number): string {
 
     if (first === 33) {
       pos += 1;
-      if (pos < len && s.charCodeAt(pos) === 40) {
+      if (pos < len && codeAt(s, pos) === 40) {
         pos = nameWordEnd(s, pos, len);
         continue;
       }
@@ -617,7 +617,7 @@ function unclosedSlow(text: string, len: number): string {
       let spelling = pureLower ? spellingAfter(SPELLING_START, first) : NO_SPELLING;
       let wordEnd = pos + 1;
       while (wordEnd < len) {
-        const code = s.charCodeAt(wordEnd);
+        const code = codeAt(s, wordEnd);
         if (code < 128 && (CHAR_FLAGS[code]! & CHAR_WORD) !== 0) {
           if (code < 97) pureLower = false;
           else spelling = spellingAfter(spelling, code);
@@ -632,10 +632,10 @@ function unclosedSlow(text: string, len: number): string {
       let opEnd = wordEnd;
       let isColonOrEq = false;
       if (wordEnd < len) {
-        const opCode = s.charCodeAt(wordEnd);
-        const orEquals = wordEnd + 1 < len && s.charCodeAt(wordEnd + 1) === 61;
+        const opCode = codeAt(s, wordEnd);
+        const orEquals = wordEnd + 1 < len && codeAt(s, wordEnd + 1) === 61;
         if (
-          (opCode === 58 && (wordEnd + 1 === len || s.charCodeAt(wordEnd + 1) !== 58)) ||
+          (opCode === 58 && (wordEnd + 1 === len || codeAt(s, wordEnd + 1) !== 58)) ||
           opCode === 61
         ) {
           opEnd = wordEnd + 1;
@@ -651,7 +651,7 @@ function unclosedSlow(text: string, len: number): string {
       if (opEnd > wordEnd) {
         const valStart = opEnd;
         if (valStart >= len) break;
-        const valFirst = s.charCodeAt(valStart);
+        const valFirst = codeAt(s, valStart);
         if (valFirst === 40) {
           pos = nameWordEnd(s, valStart, len);
           continue;
@@ -684,7 +684,7 @@ function unclosedSlow(text: string, len: number): string {
         let end = valStart + 1;
         let hasQuoteOrSlash = false;
         while (end < len) {
-          const code = s.charCodeAt(end);
+          const code = codeAt(s, end);
           if (code > 47 && code < 128) {
             end += 1;
             continue;
@@ -697,11 +697,11 @@ function unclosedSlow(text: string, len: number): string {
         pos = end;
         // What a number word's or an is: value cuts off is read as more text, which runs on
         // as a name word through a bracket right after the value.
-        if (hasQuoteOrSlash || (end < len && s.charCodeAt(end) === 40)) {
+        if (hasQuoteOrSlash || (end < len && codeAt(s, end) === 40)) {
           const spec = searchWordAt(s, wordStart, wordEnd, pureLower, spelling);
           if (spec !== undefined) {
             if (!negated && spec.comparesNumbers) {
-              const leading = leadingValue(s.slice(valStart, end));
+              const leading = leadingValue(sliceOf(s, valStart, end));
               if (leading !== undefined) pos = valStart + leading.length;
             } else if (spec.word === "is" && isColonOrEq) {
               pos = cutIsValueEnd(s, valStart, end, len);
@@ -711,7 +711,7 @@ function unclosedSlow(text: string, len: number): string {
         continue;
       }
       pos =
-        !negated && wordEnd < len && s.charCodeAt(wordEnd) === 40 && isConnector(s, pos, wordEnd)
+        !negated && wordEnd < len && codeAt(s, wordEnd) === 40 && isConnector(s, pos, wordEnd)
           ? wordEnd
           : nameWordEnd(s, wordEnd, len);
       continue;

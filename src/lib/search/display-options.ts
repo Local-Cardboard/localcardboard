@@ -12,6 +12,7 @@ import {
   type SyntaxTerm,
   type Term,
 } from "./reader";
+import { codeAt, endsWithOf, indexIn, sliceOf, startsWithOf } from "./string-methods";
 import { canonicalValue, isDisplayOption, isSwitchOption, searchWords } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
@@ -222,7 +223,7 @@ function mightMentionBetween(
   switchMention: RegExp | undefined,
 ): boolean {
   if (end - start < info.minMentionLen) return false;
-  return mightMentionInfo(text.slice(start, end), info, switchMention);
+  return mightMentionInfo(sliceOf(text, start, end), info, switchMention);
 }
 
 // The `replaced` and `bracketed` of nearly every search, shared, and frozen so that a
@@ -431,7 +432,7 @@ function alreadyAtEnd(
   if (len === termLen) return text === plainTerm;
   const before = len - termLen - 1;
   if (!isSpaceAt(text, before)) return false;
-  if (!text.endsWith(plainTerm)) return false;
+  if (!endsWithOf(text, plainTerm)) return false;
   if (unclosedOf(text, before) !== "") return false;
   return !mightMentionBetween(text, 0, before, info, switchMention);
 }
@@ -447,7 +448,7 @@ function alreadyBeforeEnd(
   switchMention: RegExp | undefined,
   plainTerm: string,
 ): boolean {
-  const start = text.indexOf(plainTerm);
+  const start = indexIn(text, plainTerm);
   if (start === -1) return false;
   const end = start + plainTerm.length;
   if (end >= text.length || !isSpaceAt(text, end)) return false;
@@ -466,7 +467,7 @@ function alreadyBeforeEnd(
 // left open shows in unclosedOf.
 function mayOpenQuoteOrPattern(text: string, end: number): boolean {
   for (let i = 0; i < end; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if (code === 39 || code === 47 || code >= 8216) return true;
   }
   return false;
@@ -614,17 +615,17 @@ function appendText(text: string, unclosed: string, termText: string): string {
 
 function replaceOne(text: string, span: Span, replacement: string): string {
   const spaced = span.end < text.length && !endsPlainValueAt(text, span.end);
-  const apart = span.start > 0 && runsOnCode(text.charCodeAt(span.start - 1));
+  const apart = span.start > 0 && runsOnCode(codeAt(text, span.start - 1));
   if (
     !apart &&
     !spaced &&
     span.end - span.start === replacement.length &&
-    text.startsWith(replacement, span.start)
+    startsWithOf(text, replacement, span.start)
   ) {
     return text;
   }
   const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
-  return text.slice(0, span.start) + written + text.slice(span.end);
+  return sliceOf(text, 0, span.start) + written + sliceOf(text, span.end);
 }
 
 // Whether a part goes entirely: a doomed term, or a group whose parts all go.
@@ -689,13 +690,13 @@ function applyEdit(text: string, { span, text: replacement }: Edit): string {
     replacement === ""
       ? joins(text, span.start, span.end)
       : span.end < text.length && !endsPlainValueAt(text, span.end);
-  const apart = replacement !== "" && span.start > 0 && runsOnCode(text.charCodeAt(span.start - 1));
+  const apart = replacement !== "" && span.start > 0 && runsOnCode(codeAt(text, span.start - 1));
   const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
-  return text.slice(0, span.start) + written + text.slice(span.end);
+  return sliceOf(text, 0, span.start) + written + sliceOf(text, span.end);
 }
 
 function isSpaceAt(text: string, index: number): boolean {
-  const code = text.charCodeAt(index);
+  const code = codeAt(text, index);
   if (code === 32) return true;
   if (code > 32 && code < 128) return false;
   if (code >= 9 && code <= 13) return true;
@@ -714,7 +715,7 @@ function isBlank(text: string): boolean {
 }
 
 function endsPlainValueAt(text: string, index: number): boolean {
-  const code = text.charCodeAt(index);
+  const code = codeAt(text, index);
   if (code > 41 && code < 128) return false;
   if (code === 32 || code === 40 || code === 41) return true;
   if (code > 32 && code < 40) return false;
@@ -739,12 +740,12 @@ function runsOnCode(code: number): boolean {
 
 function joins(text: string, start: number, end: number): boolean {
   if (start === 0 || end >= text.length) return false;
-  if (opensBracketAt(text, start - 1) || text.charCodeAt(end) === 41) return false;
+  if (opensBracketAt(text, start - 1) || codeAt(text, end) === 41) return false;
   return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);
 }
 
 // Whether the character at `index` is a `(` that opens a bracket, not one a name word runs
 // on through (LOC-32).
 function opensBracketAt(text: string, index: number): boolean {
-  return text.charCodeAt(index) === 40 && unclosedOf(text, index + 1) !== unclosedOf(text, index);
+  return codeAt(text, index) === 40 && unclosedOf(text, index + 1) !== unclosedOf(text, index);
 }

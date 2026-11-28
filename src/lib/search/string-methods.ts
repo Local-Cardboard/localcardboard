@@ -20,3 +20,13 @@ export function sliceOf(text: string, start: number, end?: number): string {
 export function indexIn(text: string, search: string, from?: number): number {
   return String.prototype.indexOf.call(text, search, from);
 }
+
+// `text.startsWith(search, from)`.
+export function startsWithOf(text: string, search: string, from?: number): boolean {
+  return String.prototype.startsWith.call(text, search, from);
+}
+
+// `text.endsWith(search)`.
+export function endsWithOf(text: string, search: string): boolean {
+  return String.prototype.endsWith.call(text, search);
+}

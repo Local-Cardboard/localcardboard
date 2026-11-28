@@ -1,4 +1,5 @@
 import { isNegatingWord, readSyntax, SHORTHANDS, type Join, type Part, type Term } from "./reader";
+import { startsWithOf } from "./string-methods";
 
 // Writes a whole search from its parts. Changing one display option in the player's own
 // text, leaving the rest as typed, is the display options module's
@@ -26,7 +27,7 @@ function writeTerm(term: Term): string {
   // A term that starts with a hyphen with no hyphen after it was read after a
   // non-breaking hyphen's minus sign, the one that doesn't pair with it into an em dash
   // (LOC-27): `‑-blex` is the name word -blex, negated.
-  const sign = bare.startsWith("-") && !bare.startsWith("--") ? "‑" : "-";
+  const sign = startsWithOf(bare, "-") && !startsWithOf(bare, "--") ? "‑" : "-";
   const minus = term.negated !== isNegatingWord(term.typed) ? sign : "";
   const text = minus + bare;
   // After a minus sign the reader reads some text as it reads it nowhere else (`-or` is
@@ -44,13 +45,21 @@ function writeBare(term: Term): string {
   return head + writeValue(term);
 }
 
+// Whether the text reads back as the term: as a term with the same word, typed word,
+// comparison, value, form, exactness and negation. Its treatment follows from these.
 function readsBackAs(text: string, term: Term): boolean {
   const { root } = readSyntax(text);
-  return root?.type === "term" && TERM_FIELDS.every((field) => root[field] === term[field]);
+  return (
+    root?.type === "term" &&
+    root.word === term.word &&
+    root.typed === term.typed &&
+    root.comparison === term.comparison &&
+    root.value === term.value &&
+    root.form === term.form &&
+    root.exact === term.exact &&
+    root.negated === term.negated
+  );
 }
-
-// What a term reads as; its treatment follows from these.
-const TERM_FIELDS = ["word", "typed", "comparison", "value", "form", "exact", "negated"] as const;
 
 function writeValue(term: Term): string {
   if (term.form === "quoted") return `${term.quote}${term.value}${term.quote}`;
