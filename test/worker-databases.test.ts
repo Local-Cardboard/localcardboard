@@ -1,17 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TestProject } from "vitest/node";
+import { resolveConfig, type TestProject } from "vitest/node";
 import { acquireMachineLock, isFlockAvailable } from "../src/tools/machine-lock";
 import { hasRealPostgres } from "./db";
+import type { TestDatabaseChoice } from "./test-database";
 import setup, {
   createDatabase,
   dropDatabase,
   dropStaleTestDatabases,
   listedCheckouts,
+  refuseWorkersOverLimit,
 } from "./worker-databases";
 
 const cleanups: (() => unknown)[] = [];
@@ -125,5 +127,74 @@ describe.skipIf(!isFlockAvailable())("the global setup on PGlite", { timeout: 30
     await expect.poll(() => nextWaited, { timeout: 10_000 }).toBe(true);
     await teardown!();
     await (await next).release();
+  });
+});
+
+function refusal(requested: number, allowed: number): string {
+  return `--maxWorkers=${requested} exceeds the safe local Postgres limit (${allowed} workers right now). Omit --maxWorkers so vitest.config.ts sizes the run, or pass --maxWorkers=${allowed} or lower.`;
+}
+
+describe("refuseWorkersOverLimit", () => {
+  it.for([
+    ["a bare run, sized by vitest.config.ts", 6, 6],
+    ["fewer workers", 2, 6],
+    ["exactly the limit", 3, 3],
+  ] as const)("lets through %s: %i of %i", ([, requested, allowed]) => {
+    expect(() => refuseWorkersOverLimit(requested, allowed)).not.toThrow();
+  });
+
+  it.for([
+    ["more workers", 8, 6],
+    ["the limit other sessions' 46 connections leave", 6, 3],
+  ] as const)("refuses %s: %i of %i", ([, requested, allowed]) => {
+    expect(() => refuseWorkersOverLimit(requested, allowed)).toThrow(refusal(requested, allowed));
+  });
+});
+
+describe("the global setup's worker limit", () => {
+  function project(
+    testDatabase: TestDatabaseChoice,
+    allowedLocalWorkers: number,
+    maxWorkers: number,
+  ) {
+    return {
+      config: { maxWorkers },
+      getProvidedContext: () => ({ testDatabase, allowedLocalWorkers }),
+    } as unknown as TestProject;
+  }
+
+  // No server listens in the socket folder, so a setup that went past the check would fail
+  // on another error, or, in a run on this machine's Postgres, which holds the lock, wait
+  // out the timeout.
+  function local(): TestDatabaseChoice {
+    return {
+      kind: "local",
+      url: `postgresql:///lcb_test_refused?host=${encodeURIComponent(folder())}`,
+    };
+  }
+
+  it("refuses a run on this machine's Postgres in one line, before it waits for the lock", async () => {
+    await expect(setup(project(local(), 6, 8))).rejects.toMatchObject({
+      message: refusal(8, 6),
+      stack: refusal(8, 6),
+    });
+  });
+
+  it.runIf(availableParallelism() > 1)("refuses a percent once Vitest counts it", async () => {
+    // Vitest takes this over any --maxWorkers.
+    vi.stubEnv("VITEST_MAX_WORKERS", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const { test } = await resolveConfig({ config: false, maxWorkers: "100%" });
+
+    await expect(setup(project(local(), 1, test!.maxWorkers))).rejects.toThrow(
+      refusal(availableParallelism(), 1),
+    );
+  });
+
+  // CI reaches its Postgres over TCP, and no other session shares it.
+  it("goes on to the databases of a run over TCP", async () => {
+    const ci = { kind: "given", url: "postgresql://127.0.0.1:1/ci" } as const;
+
+    await expect(setup(project(ci, 2, 8))).rejects.toThrow("ECONNREFUSED");
   });
 });
