@@ -43,7 +43,6 @@ beforeAll(async () => {
 beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
-  await writes.stop();
   await database.close();
 });
 

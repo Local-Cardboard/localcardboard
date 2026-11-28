@@ -11,8 +11,9 @@ import {
 } from "./db";
 import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
-// Call searchData once per file to load its fixtures through the Scryfall import before
-// its first test, and again before a test after one that wrote to the database (#426).
+// Call searchData at the top of a test file or describe. Its fixtures load through the
+// Scryfall import (#426) before the first test and again after a test that wrote to them;
+// after a test that wrote only shops and stock, those tables are emptied instead.
 
 // The test file's database, from its beforeAll on.
 export let database: TestDatabase;
@@ -57,7 +58,6 @@ export function searchData(fixtures: {
   beforeEach(() => writes.loadUnlessHeld(load));
 
   afterAll(async () => {
-    await writes.stop();
     await database.close();
   });
 }

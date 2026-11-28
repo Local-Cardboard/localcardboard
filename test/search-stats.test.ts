@@ -41,7 +41,6 @@ beforeAll(async () => {
 beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
 
 afterAll(async () => {
-  await writes.stop();
   await database.close();
 });
 
