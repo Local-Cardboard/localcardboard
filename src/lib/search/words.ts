@@ -1038,11 +1038,6 @@ interface CompiledSpelling {
   spec: CompiledWord;
 }
 
-// The spellings made of lower-case letters alone, as states the reader steps through a
-// letter at a time while it reads a word (the reader's level), so it knows the search
-// word when the word ends without cutting it out of the text or looking it up. Each
-// state has a step for each letter, `a` to `z`. NO_SPELLING stands for letters that
-// start no spelling, and every step from it leads back to it.
 export const NO_SPELLING = 0;
 export const SPELLING_START = 1;
 const LETTERS = 26;
@@ -1070,7 +1065,6 @@ export function spellingAfter(state: number, code: number): number {
   return SPELLING_STEPS[state * LETTERS + code - 97]!;
 }
 
-// The search word the letters that led to `state` spell, if they spell one.
 export function lowerSpellingAt(state: number): CompiledSpelling | undefined {
   return lowerSpellings[state];
 }

@@ -123,7 +123,6 @@ interface FastValue {
 interface DisplayOptionInfo {
   switches: boolean;
   mention: RegExp | undefined;
-  // The length of the shortest spelling `mention` finds; 0 without one.
   minMentionLen: number;
   fastValues: Map<string, FastValue>;
 }
@@ -213,8 +212,6 @@ function mightMentionInfo(
   return true;
 }
 
-// mightMentionInfo for the text from `start` up to `end`, without slicing a stretch too
-// short to hold any of the option's spellings.
 function mightMentionBetween(
   text: string,
   start: number,
@@ -226,8 +223,6 @@ function mightMentionBetween(
   return mightMentionInfo(sliceOf(text, start, end), info, switchMention);
 }
 
-// The `replaced` and `bracketed` of nearly every search, shared, and frozen so that a
-// caller adding to it throws instead of changing every search's options.
 const NO_TERMS: readonly Term[] = [];
 Object.freeze(NO_TERMS);
 
@@ -322,8 +317,6 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
 
   let unstockedShown = false;
   if (unstocked) {
-    // A group takes a minus sign only with its brackets (the reader's unary), so without
-    // brackets no term is under one.
     const undone = hasBrackets ? termsUnderMinus(reading.root) : undefined;
     for (let i = 0; i < unstocked.length; i += 1) {
       const term = unstocked[i]!;
@@ -437,11 +430,6 @@ function alreadyAtEnd(
   return !mightMentionBetween(text, 0, before, info, switchMention);
 }
 
-// alreadyAtEnd for a plain term before the end: at the start or after a space, with a
-// space after it, outside brackets, quotes and patterns, and no other mention of the
-// option on either side. unclosedOf reads only the text before the term, so it misses a
-// quote or pattern that opens there and closes after it (mayOpenQuoteOrPattern); at the
-// end nothing comes after the term to close one.
 function alreadyBeforeEnd(
   text: string,
   info: DisplayOptionInfo,
@@ -461,10 +449,6 @@ function alreadyBeforeEnd(
   return !mightMentionBetween(text, end + 1, text.length, info, switchMention);
 }
 
-// Whether the text before `end` holds a mark that may open a quoted value or a pattern
-// that only a mark after `end` closes: a `'`, a `/`, or any mark from U+2018 up, as
-// unclosedOf counts them. A `"` closes at the next of its kind or runs to the end, so one
-// left open shows in unclosedOf.
 function mayOpenQuoteOrPattern(text: string, end: number): boolean {
   for (let i = 0; i < end; i += 1) {
     const code = codeAt(text, i);
@@ -568,10 +552,6 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
   return edit(text, deletions(reading, doomed));
 }
 
-// readSyntax(text), keeping the last two readings, by the text read. The prover sets and
-// clears each display option on one search text in turn, and again on the text each gives
-// back, so a text found in the older place moves to the last: the search text stays kept
-// between them. Nothing here changes a reading.
 function syntaxOf(text: string): SyntaxReading {
   if (text === lastSyntaxText) return lastSyntaxReading;
   const reading = text === olderSyntaxText ? olderSyntaxReading : readSyntax(text);
@@ -582,7 +562,6 @@ function syntaxOf(text: string): SyntaxReading {
   return reading;
 }
 
-// Both places start with the empty text's reading.
 let lastSyntaxText = "";
 let lastSyntaxReading = readSyntax("");
 let olderSyntaxText = "";

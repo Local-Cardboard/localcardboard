@@ -230,7 +230,7 @@ function textAsRead(text: string): string {
 }
 
 // A hyphen that doesn't pair with the next character into an em dash: a hyphen with no
-// hyphen after it, or a non-breaking hyphen that textAsRead kept. The text ends at `len`.
+// hyphen after it, or a non-breaking hyphen that textAsRead kept.
 function isLoneHyphen(text: string, i: number, len = text.length): boolean {
   const code = codeAt(text, i);
   return code === 8209 || (code === 45 && (i + 1 === len || codeAt(text, i + 1) !== 45));
@@ -268,10 +268,6 @@ for (const bucket of SHORTHANDS_BY_FIRST_CODE) {
 // #633). The display options module reads spaces with it.
 export const SPACE = /[\s\u200b]/;
 
-// What SPACE matches above ASCII, for a code from 128 up: a no-break space, the Ogham
-// space mark, U+2000 to U+200A, the zero-width space, the line and paragraph separators,
-// the narrow no-break space, the medium mathematical space, the ideographic space and
-// U+FEFF.
 function isUnicodeSpace(code: number): boolean {
   if (code < 0x2000) return code === 0xa0 || code === 0x1680;
   if (code <= 0x200b) return true;
@@ -352,7 +348,6 @@ function emDashBefore(text: string, i: number): boolean {
   return run % 2 === 0;
 }
 
-// `++` or `@@` as a word of its own at `pos`, in text that ends at `len`.
 function shorthandAt(text: string, pos: number, len = text.length): Shorthand | undefined {
   const first = codeAt(text, pos);
   const shorthands = first < 128 ? SHORTHANDS_BY_FIRST_CODE[first] : undefined;
@@ -424,8 +419,6 @@ function readsAsNameWord(comparison: Comparison, spec: CompiledWord | undefined)
   return (comparison === "<" || comparison === ">") && spec === undefined;
 }
 
-// The search word typed from `start` to `end`, if it is one. `spelling` is the state its
-// letters stepped to (spellingAfter) while they were all lower-case, as `pureLower` says.
 function searchWordAt(
   text: string,
   start: number,
@@ -438,7 +431,6 @@ function searchWordAt(
 
 const UNCLOSED_QUOTE = -1;
 
-// The scans below read the text up to `len`, where unclosedSlow's text ends.
 function scanQuotedValue(text: string, start: number, first: number, len: number): number {
   if (first === 34 || first === 8220 || first === 8221) {
     let close = start + 1;
@@ -496,10 +488,7 @@ function scanPlainOrQuotedValue(text: string, start: number, len: number): numbe
 }
 
 // What `readAnyLength(text.slice(0, end)).unclosed` returns, without building terms,
-// groups or spans. Setting a display option asks this of the search text, and setting it
-// again asks it of the text the first setting gave back, up to the term it added: the same
-// search text, with whatever closed it. So the last two answers are kept, by the text they
-// read.
+// groups or spans.
 export function unclosedOf(text: string, end = text.length): string {
   const read = end === text.length ? text : sliceOf(text, 0, end);
   if (read === lastRead) return lastUnclosed;
@@ -511,23 +500,17 @@ export function unclosedOf(text: string, end = text.length): string {
   return lastUnclosed;
 }
 
-// The empty text leaves nothing open, so both start as it.
 let lastRead = "";
 let lastUnclosed = "";
 let olderRead = "";
 let olderUnclosed = "";
 
-// What unclosedOf answers, worked out: it counts brackets itself while each one opens at
-// the start of a term or closes outside any quoted value or pattern, and reads the text as
-// the reader does (unclosedSlow) once one may not.
 function unclosedUpTo(text: string, end: number): string {
   const quote = indexIn(text, '"');
   if (quote !== -1 && quote < end) return unclosedSlow(text, end);
   const bracket = indexIn(text, "(");
   if (bracket === -1 || bracket >= end) return "";
   let openBrackets = 0;
-  // Past a mark that may open a quoted value or a pattern (`'`, `/` or a curly quote), a
-  // bracket may be inside one.
   let pastQuoteMark = false;
   for (let i = 0; i < end; i += 1) {
     const code = codeAt(text, i);
@@ -563,8 +546,6 @@ function endsTermBefore(code: number): boolean {
   return code === 40 || code === 41 || isSpaceCode(code);
 }
 
-// Reads only up to `len`, as if the text ended there. A non-breaking hyphen just before
-// `len` reads by what comes before it alone (textAsRead).
 function unclosedSlow(text: string, len: number): string {
   const nonBreaking = indexIn(text, "\u2011");
   const s = nonBreaking === -1 || nonBreaking >= len ? text : textAsRead(sliceOf(text, 0, len));
@@ -641,7 +622,6 @@ function unclosedSlow(text: string, len: number): string {
           opEnd = wordEnd + 1;
           isColonOrEq = true;
         } else if (opCode === 60 || opCode === 62) {
-          // A word it doesn't know then < or > reads on as a name word (readsAsNameWord).
           if (orEquals) opEnd = wordEnd + 2;
           else if (searchWordAt(s, pos, wordEnd, pureLower, spelling)) opEnd = wordEnd + 1;
         } else if (opCode === 33 && orEquals) {
@@ -762,9 +742,7 @@ class Reader {
     private readonly withTreatment: boolean,
   ) {}
 
-  // Parts up to the end of the text, or the `)` that closes the current bracket. A term
-  // that starts with a word, as most do, is read here, with its position in `pos`, which
-  // goes to `this.pos` only around a call.
+  // Parts up to the end of the text, or the `)` that closes the current bracket.
   level(depth: number): Part | null {
     const { text, terms } = this;
     const len = text.length;
@@ -932,7 +910,6 @@ class Reader {
           const word = spec ? spec.word : pureLower ? typed : typed.toLowerCase();
           const valFirst = opEnd < len ? codeAt(text, opEnd) : -1;
           if (valFirst > 47 && valFirst < 128) {
-            // A plain value, up to the next space or bracket.
             let end = opEnd + 1;
             while (end < len) {
               const c = codeAt(text, end);
@@ -944,7 +921,6 @@ class Reader {
               end += 1;
             }
             let value = sliceOf(text, opEnd, end);
-            // A number word's plain value ends early (keyedSlow says how).
             if (!negated && spec?.comparesNumbers) {
               const leading = leadingValue(value);
               if (leading !== undefined) {
@@ -1052,8 +1028,6 @@ class Reader {
     return group("or", alternatives);
   }
 
-  // A bracketed part, from its minus sign or opening bracket at `start`, read from just
-  // inside the bracket.
   private unary(start: number, negated: boolean, depth: number): Part | null {
     const { text } = this;
     const len = text.length;

@@ -898,8 +898,6 @@ function checkSet(
     const gives = JSON.stringify(result);
     report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
   }
-  // Left unchanged, the text is the result, and setting it again is the call just made:
-  // setDisplayOption gives the same result for the same input, so it would give the text again.
   if (!changed) return;
   checkKept(
     "set-keeps-the-search",
@@ -928,7 +926,6 @@ function checkClear(
   const { text } = before;
   const result = clearDisplayOption(text, word, value);
   if (result === text) {
-    // Clearing it again is the call just made, which gives the same result for the same input.
     const left = (presentMask & bit) === 0 ? 0 : countFor(before.terms, word, value, isSwitch);
     if (left > 0) {
       const did = describeEdit("clear", word, value);

@@ -35,12 +35,13 @@ for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling
 
 // A stat or the mana value at the start of a value, by its longest spelling, where
 // Scryfall ends a number word's value: pow>toux is pow>tou x, pow>toughnessx
-// pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026). The
-// spellings, all lower-case letters, are kept by their first letter in either case,
-// longest first.
+// pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026).
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
 const SIDES_BY_FIRST_CODE = new Array<string[] | undefined>(128).fill(undefined);
 for (const spelling of longestFirst) {
+  if (!/^[a-z]+$/.test(spelling)) {
+    throw new Error(`stat spelling ${spelling} must be lower-case ASCII letters`);
+  }
   for (const code of [spelling.charCodeAt(0), spelling.toUpperCase().charCodeAt(0)]) {
     (SIDES_BY_FIRST_CODE[code] ??= []).push(spelling);
   }
@@ -59,7 +60,6 @@ export function leadingSide(value: string): string | undefined {
   return undefined;
 }
 
-// Whether `value` starts with `lower`, a run of lower-case letters, in either case.
 function startsWithInAnyCase(value: string, lower: string): boolean {
   if (value.length < lower.length) return false;
   for (let i = 0; i < lower.length; i += 1) {

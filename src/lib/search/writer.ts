@@ -45,8 +45,6 @@ function writeBare(term: Term): string {
   return head + writeValue(term);
 }
 
-// Whether the text reads back as the term: as a term with the same word, typed word,
-// comparison, value, form, exactness and negation. Its treatment follows from these.
 function readsBackAs(text: string, term: Term): boolean {
   const { root } = readSyntax(text);
   return (
