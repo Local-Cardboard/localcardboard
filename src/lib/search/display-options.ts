@@ -122,6 +122,8 @@ interface FastValue {
 interface DisplayOptionInfo {
   switches: boolean;
   mention: RegExp | undefined;
+  // The length of the shortest spelling `mention` finds; 0 without one.
+  minMentionLen: number;
   fastValues: Map<string, FastValue>;
 }
 
@@ -131,9 +133,12 @@ for (const [word, spec] of Object.entries(searchWords)) {
   if (spec.kind !== "display-option") continue;
   if (word.length < minDisplayOptionLength) minDisplayOptionLength = word.length;
   let mention: RegExp | undefined;
+  let minMentionLen = 0;
   let canBePlain = false;
   if (!spec.dropsFromName) {
-    mention = mentionOf([word, ...(spec.aliases ?? []), ...shorthandsOf(word)]);
+    const spellings = [word, ...(spec.aliases ?? []), ...shorthandsOf(word)];
+    mention = mentionOf(spellings);
+    minMentionLen = Math.min(...spellings.map((spelling) => spelling.length));
     canBePlain = !spec.comparesNumbers && SIMPLE_WORD.test(word);
   }
   const fastValues = new Map<string, FastValue>();
@@ -161,6 +166,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
   DISPLAY_OPTION_INFO.set(word, {
     switches: spec.switches === true,
     mention,
+    minMentionLen,
     fastValues,
   });
 }
@@ -206,6 +212,24 @@ function mightMentionInfo(
   return true;
 }
 
+// mightMentionInfo for the text from `start` up to `end`, without slicing a stretch too
+// short to hold any of the option's spellings.
+function mightMentionBetween(
+  text: string,
+  start: number,
+  end: number,
+  info: DisplayOptionInfo,
+  switchMention: RegExp | undefined,
+): boolean {
+  if (end - start < info.minMentionLen) return false;
+  return mightMentionInfo(text.slice(start, end), info, switchMention);
+}
+
+// The `replaced` and `bracketed` of nearly every search, shared, and frozen so that a
+// caller adding to it throws instead of changing every search's options.
+const NO_TERMS: Term[] = [];
+Object.freeze(NO_TERMS);
+
 // The display options in a reading, for the search engine, which has read the text
 // already: its `replaced` and `bracketed` are the reading's own terms.
 export function displayOptionsOf(reading: SearchReading): DisplayOptions {
@@ -219,7 +243,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
   let uniqueArt = false;
   let extrasShown = false;
   let unstocked: Term[] | undefined;
-  const bracketed: Term[] = [];
+  let bracketed: Term[] | undefined;
   const hasBrackets = reading.brackets.length > 0;
   const { terms } = reading;
 
@@ -229,7 +253,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     const info = displayOptionInfo(term.word);
     if (!info) continue;
     if (hasBrackets && term.comparison === ":" && isBracketed(reading, term)) {
-      bracketed.push(term);
+      (bracketed ??= []).push(term);
     }
     if (term.treatment.kind !== "searched") continue;
     if (info.switches) {
@@ -297,17 +321,20 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
 
   let unstockedShown = false;
   if (unstocked) {
-    const undone = termsUnderMinus(reading.root);
+    // A group takes a minus sign only with its brackets (the reader's unary), so without
+    // brackets no term is under one.
+    const undone = hasBrackets ? termsUnderMinus(reading.root) : undefined;
     for (let i = 0; i < unstocked.length; i += 1) {
       const term = unstocked[i]!;
-      if (term.negated === undone.has(term)) {
+      if (term.negated === (undone !== undefined && undone.has(term))) {
         unstockedShown = true;
         break;
       }
     }
   }
-  const replaced: Term[] = [];
+  let replaced = NO_TERMS;
   if (hasReplaced) {
+    replaced = [];
     for (let i = 0; i < terms.length; i += 1) {
       const term = terms[i]!;
       if (!lastOneCounts(term)) continue;
@@ -341,7 +368,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     unstockedShown,
     extrasShown: extrasShown || uniqueArt,
     replaced,
-    bracketed,
+    bracketed: bracketed ?? NO_TERMS,
   };
 }
 
@@ -403,10 +430,46 @@ function alreadyAtEnd(
   if (len < termLen) return false;
   if (len === termLen) return text === plainTerm;
   const before = len - termLen - 1;
-  if (text.charCodeAt(before) !== 32) return false;
+  if (!isSpaceAt(text, before)) return false;
   if (!text.endsWith(plainTerm)) return false;
   if (unclosedOf(text, before) !== "") return false;
-  return !mightMentionInfo(text.slice(0, before), info, switchMention);
+  return !mightMentionBetween(text, 0, before, info, switchMention);
+}
+
+// alreadyAtEnd for a plain term before the end: at the start or after a space, with a
+// space after it, outside brackets, quotes and patterns, and no other mention of the
+// option on either side. unclosedOf reads only the text before the term, so it misses a
+// quote or pattern that opens there and closes after it (mayOpenQuoteOrPattern); at the
+// end nothing comes after the term to close one.
+function alreadyBeforeEnd(
+  text: string,
+  info: DisplayOptionInfo,
+  switchMention: RegExp | undefined,
+  plainTerm: string,
+): boolean {
+  const start = text.indexOf(plainTerm);
+  if (start === -1) return false;
+  const end = start + plainTerm.length;
+  if (end >= text.length || !isSpaceAt(text, end)) return false;
+  if (start > 0) {
+    const before = start - 1;
+    if (!isSpaceAt(text, before)) return false;
+    if (mightMentionBetween(text, 0, before, info, switchMention)) return false;
+    if (mayOpenQuoteOrPattern(text, before) || unclosedOf(text, before) !== "") return false;
+  }
+  return !mightMentionBetween(text, end + 1, text.length, info, switchMention);
+}
+
+// Whether the text before `end` holds a mark that may open a quoted value or a pattern
+// that only a mark after `end` closes: a `'`, a `/`, or any mark from U+2018 up, as
+// unclosedOf counts them. A `"` closes at the next of its kind or runs to the end, so one
+// left open shows in unclosedOf.
+function mayOpenQuoteOrPattern(text: string, end: number): boolean {
+  for (let i = 0; i < end; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 39 || code === 47 || code >= 8216) return true;
+  }
+  return false;
 }
 
 // Sets a display option, for M5's sort selector and "show cards no shop has" switch
@@ -440,6 +503,9 @@ export function setDisplayOption(text: string, word: string, value: string): str
   const termText = plainTerm ?? `${word}:${canonical}`;
   if (!mightMentionInfo(text, info, switchMention)) {
     return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);
+  }
+  if (plainTerm !== undefined && alreadyBeforeEnd(text, info, switchMention, plainTerm)) {
+    return text;
   }
   const reading = readSyntax(text);
   let first: SyntaxTerm | undefined;
@@ -585,6 +651,7 @@ function deletions(reading: SyntaxReading, doomed: Set<SyntaxTerm>): Edit[] {
 // apart from it, as an is: value would run on into it: `not:x++` is not:x and ++, and
 // setting unique:art there gives `not:x unique:art`, not the is: value `xunique`.
 function edit(text: string, edits: Edit[]): string {
+  if (edits.length === 1) return applyEdit(text, edits[0]!);
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
     const last = merged.at(-1);
@@ -594,16 +661,17 @@ function edit(text: string, edits: Edit[]): string {
       merged.push({ span: { ...next.span }, text: next.text });
     }
   }
-  return merged.reduceRight((result, { span, text: replacement }) => {
-    const spaced =
-      replacement === ""
-        ? joins(result, span.start, span.end)
-        : span.end < result.length && !endsPlainValueAt(result, span.end);
-    const apart =
-      replacement !== "" && span.start > 0 && runsOnCode(result.charCodeAt(span.start - 1));
-    const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
-    return result.slice(0, span.start) + written + result.slice(span.end);
-  }, text);
+  return merged.reduceRight(applyEdit, text);
+}
+
+function applyEdit(text: string, { span, text: replacement }: Edit): string {
+  const spaced =
+    replacement === ""
+      ? joins(text, span.start, span.end)
+      : span.end < text.length && !endsPlainValueAt(text, span.end);
+  const apart = replacement !== "" && span.start > 0 && runsOnCode(text.charCodeAt(span.start - 1));
+  const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
+  return text.slice(0, span.start) + written + text.slice(span.end);
 }
 
 function isSpaceAt(text: string, index: number): boolean {
