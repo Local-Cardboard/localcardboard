@@ -256,7 +256,7 @@ describe("the docs' names", () => {
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",
         "docs/agents/search-words.md: searchSetData()",
-        "docs/adr/0088-tailwind-styles-the-site.md: test/lint-design.test.ts",
+        "docs/adr/0088-tailwind-styles-the-site.md: test/lint-rules.test.ts",
         ".claude/skills/verify-localcardboard/SKILL.md: src/db/search/command.ts",
       ]),
     );
