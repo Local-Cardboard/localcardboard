@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { readRepoFile as read, repoFiles as files, scan } from "./repo-files";
 
 // Every request to Scryfall takes the machine's turns, at most one a second (decision
 // 139). Lint keeps the global fetch and Node's network modules in the transports; these
@@ -29,7 +29,6 @@ const TEST_ADDRESSES: Record<string, string> = {
   [THIS_FILE]: "the code these fences must find",
   "test/import-scryfall.test.ts": "the fake Scryfall's file and symbol addresses",
   "test/import-tags.test.ts": "the fake Scryfall's tag file addresses",
-  "test/lint-imports.test.ts": "the code the lint must refuse",
   "test/scryfall-client.test.ts": "the client's requests, answered by fakes and stand-ins",
   "test/scryfall-fixtures.ts": "the fake Scryfall's addresses",
   "test/scryfall-get.test.ts": "what npm run scryfall:get is given, answered by the fake",
@@ -44,11 +43,6 @@ const CODE = /\.[cm]?[jt]sx?$/;
 // The tests answer from fakes, the docs and migrations send nothing.
 const UNSENT = /^(?:test|docs|drizzle)\/|\.md$/;
 
-const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
-  encoding: "utf8",
-})
-  .split("\n")
-  .filter((path) => path && lstatSync(path, { throwIfNoEntry: false })?.isFile());
 const sources = files.filter((path) => path.startsWith("src/") && CODE.test(path));
 // The code outside the tests: src, the scripts, the hooks and the configs.
 const allCode = files.filter((path) => !UNSENT.test(path) && CODE.test(path));
@@ -57,20 +51,8 @@ const testCode = files.filter((path) => path.startsWith("test/") && CODE.test(pa
 // Any of Scryfall's hosts: scryfall.com, scryfall.io and every name under them.
 const SCRYFALL_HOST = /(?<![\w-])scryfall\.(?:com|io)(?![\w-])/i;
 
-function parse(path: string, source: string): ts.SourceFile {
-  return ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-}
-
 // The text of every string and template literal in a file, as TypeScript reads them.
-function literals(path: string, source: string): string[] {
-  const found: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) found.push(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(parse(path, source));
-  return found;
-}
+const literals = (path: string, source: string) => scan(path, source).literals;
 
 // Whether a file writes a Scryfall address: in a literal, for code, or anywhere, for any
 // other text, such as a script in another language or a config.
@@ -107,7 +89,8 @@ const REFUSAL_NAMED: Record<string, string> = {
 // tests' options: passing a fake network, a stand-in or a pace, an argument lint can't
 // read, or the function itself taken under another name.
 function untestedUses(path: string, source: string): string[] {
-  const file = parse(path, source);
+  if (!names(path, source).has("createHttpClient")) return [];
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   const where = (node: ts.Node) =>
     `${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
@@ -140,23 +123,13 @@ function plainUse(node: ts.Node): boolean {
 }
 
 // Every identifier and string in a file, as TypeScript reads them.
-function names(path: string, source: string): Set<string> {
-  const found = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) found.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(parse(path, source));
-  return found;
-}
+const names = (path: string, source: string) => scan(path, source).names;
 
 const THREADS = new Set(["worker_threads", "node:worker_threads"]);
 
 function startsThreads(path: string, source: string): boolean {
   return [...names(path, source)].some((name) => THREADS.has(name));
 }
-
-const read = (path: string) => readFileSync(path, "utf8");
 
 describe("Scryfall's fences", () => {
   it("read the code under src, the scripts and the configs", () => {
