@@ -19,7 +19,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const HOOK = fileURLToPath(new URL("../src/tools/pre-push.ts", import.meta.url));
 const NO_COMMIT = "0".repeat(40);
 const TOOLS = ["oxfmt", "oxlint", "tsrs", "knip", "next"];
-const LINT = ["--type-aware", "--max-warnings", "0"];
+const LINT = "oxlint --type-aware --max-warnings 0";
+const TYPECHECK = "tsrs --noEmit --incremental false";
+const LINT_STEPS = (
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+    scripts: { lint: string };
+  }
+).scripts.lint
+  .split("&&")
+  .map((step) => step.trim());
 // The files Oxlint reads besides the ones it lints: its config, its plugins and the theme
 // they read, the TypeScript settings and the packages.
 const LINT_SETTINGS = [
@@ -62,9 +70,8 @@ function commit(...paths: string[]): string {
   return git("rev-parse", "HEAD");
 }
 
-// Pushes HEAD as the branch feature, which the remote has at remoteSha, and returns the
-// arguments the hook started each tool with.
-function push(remoteSha = NO_COMMIT): Record<string, string[]> {
+// Pushes HEAD as the branch feature, which the remote has at remoteSha.
+function commandsStartedByPush(remoteSha = NO_COMMIT): string[] {
   writeFileSync(log, "");
   const head = git("rev-parse", "HEAD");
   const hook = spawnSync(process.execPath, [HOOK, "origin"], {
@@ -74,12 +81,7 @@ function push(remoteSha = NO_COMMIT): Record<string, string[]> {
     input: `refs/heads/feature ${head} refs/heads/feature ${remoteSha}\n`,
   });
   expect(hook.status, hook.stdout + hook.stderr).toBe(0);
-  const started: Record<string, string[]> = {};
-  for (const line of readFileSync(log, "utf8").split("\n").filter(Boolean)) {
-    const [tool = "", ...args] = line.split(" ");
-    started[tool] = args;
-  }
-  return started;
+  return readFileSync(log, "utf8").split("\n").filter(Boolean).sort();
 }
 
 beforeEach(() => {
@@ -118,22 +120,26 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe("the pre-push hook", () => {
   it.each(LINT_SETTINGS)("lints every file when %s changes", (path) => {
     commit(path);
-    expect(push().oxlint).toEqual(LINT);
+    expect(commandsStartedByPush()).toContain(LINT);
   });
 
   it("lints only the changed scripts when no TypeScript file or lint setting changed", () => {
     commit("scripts/tool.mjs");
-    expect(push().oxlint).toEqual([...LINT, "--no-error-on-unmatched-pattern", "scripts/tool.mjs"]);
+    expect(commandsStartedByPush()).toContain(
+      `${LINT} --no-error-on-unmatched-pattern scripts/tool.mjs`,
+    );
   });
 
   it.each(FORMAT_SETTINGS)("checks the formatting of every file when %s changes", (path) => {
     commit(path);
-    expect(push().oxfmt).toEqual(["--check", "."]);
+    expect(commandsStartedByPush()).toContain("oxfmt --check .");
   });
 
   it("checks only the formatting of a docs change", () => {
     commit("README.md");
-    expect(push()).toEqual({ oxfmt: ["--check", "--no-error-on-unmatched-pattern", "README.md"] });
+    expect(commandsStartedByPush()).toEqual([
+      "oxfmt --check --no-error-on-unmatched-pattern README.md",
+    ]);
   });
 
   it("compares a new branch with where it forked from the remote's default branch", () => {
@@ -141,29 +147,34 @@ describe("the pre-push hook", () => {
     git("checkout", "-q", "main");
     git("update-ref", "refs/remotes/origin/main", commit("src/app/page.tsx"));
     git("checkout", "-q", "feature");
-    expect(push().oxlint).toEqual([...LINT, "--no-error-on-unmatched-pattern", "scripts/tool.mjs"]);
+    expect(commandsStartedByPush()).toContain(
+      `${LINT} --no-error-on-unmatched-pattern scripts/tool.mjs`,
+    );
   });
 
   it("compares a branch the remote has with the commit the remote has for it", () => {
     const pushed = commit("src/app/page.tsx");
     commit("scripts/tool.mjs");
-    expect(push(pushed).oxlint).toEqual([
-      ...LINT,
-      "--no-error-on-unmatched-pattern",
-      "scripts/tool.mjs",
-    ]);
+    expect(commandsStartedByPush(pushed)).toContain(
+      `${LINT} --no-error-on-unmatched-pattern scripts/tool.mjs`,
+    );
   });
 
   it("checks every file when it can't find the remote's default branch", () => {
     git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
     git("update-ref", "-d", "refs/remotes/origin/main");
     commit("README.md");
-    expect(push()).toEqual({
-      next: ["typegen"],
-      oxfmt: ["--check", "."],
-      oxlint: LINT,
-      tsrs: ["--noEmit", "--incremental", "false"],
-      knip: ["--no-progress"],
-    });
+    expect(commandsStartedByPush()).toEqual([...LINT_STEPS, TYPECHECK].sort());
+  });
+
+  it("runs each step of npm run lint when TypeScript changes, formatting only the change", () => {
+    commit("src/app/page.tsx");
+    expect(commandsStartedByPush()).toEqual(
+      [
+        ...LINT_STEPS.filter((step) => !step.startsWith("oxfmt ")),
+        "oxfmt --check --no-error-on-unmatched-pattern src/app/page.tsx",
+        TYPECHECK,
+      ].sort(),
+    );
   });
 });
