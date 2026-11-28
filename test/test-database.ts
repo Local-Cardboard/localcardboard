@@ -47,12 +47,35 @@ export function staleTestDatabases(
   );
 }
 
+const CARD_DATABASE = "localcardboard";
+const VERIFY_COPY = /^lcb_verify(?:_|$)/;
+
+// Checks the name postgres.js connects to: the last database= parameter wins over the path.
+export function assertSafeTestDatabase(url: string): void {
+  const { pathname, searchParams } = new URL(url);
+  const name = searchParams.getAll("database").at(-1) ?? decodeURIComponent(pathname.slice(1));
+  if (!name) {
+    throw new Error(
+      "DATABASE_URL names no database, so Postgres would pick one: name a throwaway database, or leave DATABASE_URL unset and npm test makes one of its own",
+    );
+  }
+  const lower = name.toLowerCase();
+  if (lower === CARD_DATABASE || VERIFY_COPY.test(lower)) {
+    throw new Error(
+      `Tests reset the tables they touch: never point DATABASE_URL at ${name}. Leave it unset and npm test makes a database of its own`,
+    );
+  }
+}
+
 export function chooseTestDatabase(
   env: Record<string, string | undefined>,
   checkoutFolder: string,
   localSocketExists: boolean,
 ): TestDatabaseChoice {
-  if (env.DATABASE_URL) return { kind: "given", url: env.DATABASE_URL };
+  if (env.DATABASE_URL) {
+    assertSafeTestDatabase(env.DATABASE_URL);
+    return { kind: "given", url: env.DATABASE_URL };
+  }
   if (env.TEST_DATABASE === "pglite" || !localSocketExists) return { kind: "pglite" };
   const name = localBaseDatabaseName(checkoutFolder);
   return { kind: "local", url: `postgresql:///${name}?host=${LOCAL_SOCKET_DIRECTORY}` };

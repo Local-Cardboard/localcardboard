@@ -1,11 +1,76 @@
-import { describe, expect, it } from "vitest";
-import { chooseTestDatabase, localBaseDatabaseName, staleTestDatabases } from "./test-database";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openTestDatabase } from "./db";
+import {
+  assertSafeTestDatabase,
+  chooseTestDatabase,
+  localBaseDatabaseName,
+  staleTestDatabases,
+} from "./test-database";
+
+const refusal = (name: string) => `never point DATABASE_URL at ${name}.`;
+
+describe("assertSafeTestDatabase", () => {
+  it("refuses the card database and verify copies however the URL spells them", () => {
+    const refused: [url: string, name: string][] = [
+      ["postgresql:///localcardboard", "localcardboard"],
+      ["postgresql:///localcardboard?host=/var/run/postgresql", "localcardboard"],
+      ["postgres://lcb-claude@localhost:5432/localcardboard?sslmode=disable", "localcardboard"],
+      ["postgresql://%2Fvar%2Frun%2Fpostgresql/localcardboard", "localcardboard"],
+      ["postgresql:///%6cocalcardboard", "localcardboard"],
+      ["postgresql:///LocalCardboard", "LocalCardboard"],
+      ["postgresql:///lcb_verify", "lcb_verify"],
+      ["postgresql:///lcb_verify_demo", "lcb_verify_demo"],
+      ["postgresql:///lcb_verify_t3_demo?host=/var/run/postgresql", "lcb_verify_t3_demo"],
+      ["postgresql:///lcb_test_mine?database=localcardboard", "localcardboard"],
+      ["postgresql:///lcb_test_mine?database=lcb_test_x&database=lcb_verify_x", "lcb_verify_x"],
+    ];
+    for (const [url, name] of refused) {
+      expect.soft(() => assertSafeTestDatabase(url), url).toThrow(refusal(name));
+    }
+  });
+
+  it("refuses a URL naming no database, as Postgres would pick one itself", () => {
+    for (const url of ["postgresql://?host=/var/run/postgresql", "postgresql:///?database="]) {
+      expect.soft(() => assertSafeTestDatabase(url), url).toThrow("names no database");
+    }
+  });
+
+  it("allows throwaway databases, even ones named like the card database", () => {
+    for (const url of [
+      "postgres://ci:ci@localhost:5432/ci",
+      "postgresql:///localcardboard_test",
+      "postgresql:///my_localcardboard",
+      "postgresql:///lcb_verifying",
+      "postgresql:///lcb_test_t3_dc707d8f?host=/var/run/postgresql",
+      "postgresql:///lcb_test_t3_dc707d8f_w2?host=/var/run/postgresql",
+      "postgresql:///lcb_test_localcardboard",
+    ]) {
+      expect.soft(() => assertSafeTestDatabase(url), url).not.toThrow();
+    }
+  });
+});
+
+describe("openTestDatabase", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("refuses the card database before connecting, tried on a spelling no database has", async () => {
+    vi.stubEnv("DATABASE_URL", "postgresql:///LocalCardboard?host=/var/run/postgresql");
+    await expect(openTestDatabase()).rejects.toThrow(refusal("LocalCardboard"));
+  });
+});
 
 describe("chooseTestDatabase", () => {
   it("uses DATABASE_URL unchanged when it is set", () => {
     const url = "postgresql:///mine?host=/var/run/postgresql";
     const env = { DATABASE_URL: url, TEST_DATABASE: "pglite" };
     expect(chooseTestDatabase(env, "checkout", true)).toEqual({ kind: "given", url });
+  });
+
+  it("refuses a DATABASE_URL naming the card database", () => {
+    const env = { DATABASE_URL: "postgresql:///localcardboard?host=/var/run/postgresql" };
+    expect(() => chooseTestDatabase(env, "checkout", true)).toThrow(refusal("localcardboard"));
   });
 
   it("uses PGlite when TEST_DATABASE=pglite, though the local socket is there", () => {
