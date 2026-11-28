@@ -8,10 +8,12 @@ const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
 const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 
-const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
-  encoding: "utf8",
-})
-  .split("\n")
+const files = execFileSync(
+  "git",
+  ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+  { encoding: "utf8" },
+)
+  .split("\0")
   .filter((path) => path && path !== THIS_FILE)
   .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
 const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
