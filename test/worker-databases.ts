@@ -18,6 +18,7 @@ import {
 declare module "vitest" {
   export interface ProvidedContext {
     testDatabase: TestDatabaseChoice;
+    allowedLocalWorkers: number;
   }
 }
 
@@ -81,18 +82,29 @@ export function maintenanceUrl(base: string): string {
   return url.href;
 }
 
+// One line, and Vitest 5 crashes mapping this module's stack frames.
+function oneLineError(message: string): Error {
+  const error = new Error(message);
+  error.stack = message;
+  return error;
+}
+
 async function createLocalBase(base: string): Promise<void> {
   try {
     await createDatabase(maintenanceUrl(base), base);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const failure = new Error(
+    throw oneLineError(
       `Local Postgres at ${LOCAL_SOCKET_DIRECTORY} failed (${reason}); run with TEST_DATABASE=pglite to use PGlite`,
     );
-    // One line, and Vitest 5 crashes mapping this module's stack frames.
-    failure.stack = failure.message;
-    throw failure;
   }
+}
+
+export function refuseWorkersOverLimit(requested: number, allowed: number): void {
+  if (requested <= allowed) return;
+  throw oneLineError(
+    `--maxWorkers=${requested} exceeds the safe local Postgres limit (${allowed} workers right now). Omit --maxWorkers so vitest.config.ts sizes the run, or pass --maxWorkers=${allowed} or lower.`,
+  );
 }
 
 async function dropLocalBase(base: string): Promise<void> {
@@ -135,7 +147,7 @@ export async function dropStaleTestDatabases(base: string, root: string): Promis
 
 // Vitest's globalSetup: runs once before the workers start, and its return after they end.
 export default async function setup(project: TestProject) {
-  const testDatabase = project.getProvidedContext().testDatabase;
+  const { testDatabase, allowedLocalWorkers } = project.getProvidedContext();
   if (testDatabase.kind === "pglite") {
     // A full run on PGlite takes about 10.5 GB of memory, so it is a heavy run, and
     // waits for a deep search text proof or a benchmark as they wait for it (LOC-180).
@@ -144,9 +156,10 @@ export default async function setup(project: TestProject) {
     return () => lock.release();
   }
   const base = testDatabase.url;
-  const lock = needsLocalPostgresLock(testDatabase, process.env)
-    ? await acquireLocalPostgresLock()
-    : undefined;
+  const local = needsLocalPostgresLock(testDatabase, process.env);
+  // Before the lock, so a refused run doesn't wait for another to finish.
+  if (local) refuseWorkersOverLimit(project.config.maxWorkers, allowedLocalWorkers);
+  const lock = local ? await acquireLocalPostgresLock() : undefined;
   try {
     if (testDatabase.kind === "local") await createLocalBase(base);
     await dropWorkerDatabases(base);
