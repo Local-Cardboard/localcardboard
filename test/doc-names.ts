@@ -1,11 +1,12 @@
 import ts from "typescript";
 
-// A repository path or code name a doc writes in backticks, and where.
+// A repository path, code name or `npm run` script a doc writes in backticks, and where.
 // When prose attributes a symbol to a file ("`foo` in `src/x.ts`", "`foo` from `src/x.ts`",
 // "`foo` (`src/x.ts`)"), `inFile` pins the check to that file.
 export type DocReference =
   | { kind: "path"; file: string; line: number; raw: string; path: string }
-  | { kind: "symbol"; file: string; line: number; raw: string; name: string; inFile?: string };
+  | { kind: "symbol"; file: string; line: number; raw: string; name: string; inFile?: string }
+  | { kind: "script"; file: string; line: number; raw: string; name: string };
 
 export interface Repository {
   // A file or folder at this path, from the top of the repository.
@@ -14,6 +15,8 @@ export interface Repository {
   declares(name: string): boolean;
   // This specific code file declares the name (or reads it as an env var).
   declaresIn(path: string, name: string): boolean;
+  // package.json has a script of this name.
+  hasScript(name: string): boolean;
 }
 
 const CODE_EXTENSIONS = [".ts", ".tsx", ".mts", ".mjs", ".js"];
@@ -28,6 +31,12 @@ const CODE_NAME = /^([A-Za-z_$][\w$]*)(\(.*\)|<.*>)?$/;
 const CODE_SHAPED =
   /^(?:[a-z][a-z0-9]*[A-Z]|[A-Z][a-z0-9]+[A-Z])[A-Za-z0-9]*$|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
+// The script `npm run` runs, past npm's -s, anywhere in a span, as in
+// `$V run deck-any -- npm run -s deck`.
+const NPM_RUN = /\bnpm run (?:-s )?([^\s'"`;|&()]+)/g;
+// A script written as a pattern, as `npm run import:*` and `npm run <name>` are.
+const SCRIPT_PATTERN = /[<*]/;
+
 const CODE_SPAN = /(`+)(.+?)(?<!`)\1(?!`)/g;
 const FENCED_BLOCK = /^ *```[\s\S]*?^ *```/gm;
 const SENTENCE_END = /[.!?](?=\s)/g;
@@ -40,8 +49,9 @@ export function isCodeFile(path: string): boolean {
   return CODE_EXTENSIONS.some((extension) => path.endsWith(extension));
 }
 
-// The paths and code names a doc states as current: all of a doc outside docs/adr, and
-// of an ADR only an accepted one's decision. Fenced code blocks are left out.
+// The paths, code names and scripts a doc states as current: all of a doc outside docs/adr,
+// and of an ADR only an accepted one's decision, without its scripts. Fenced code blocks
+// are left out.
 export function docReferences(file: string, text: string): DocReference[] {
   return currentPart(file, text)
     .replace(FENCED_BLOCK, (block) => block.replace(/[^\n]/g, " "))
@@ -107,6 +117,8 @@ function lineReferences(file: string, line: number, text: string): DocReference[
     }
   }
   return spans.flatMap(({ raw, sentence }, index): DocReference[] => {
+    const scripts = scriptReferences(file, line, raw);
+    if (scripts.length > 0) return scripts;
     if (REPO_PATH.test(raw)) return [{ kind: "path", file, line, raw, path: asPath(raw) }];
     const [, name, after] = CODE_NAME.exec(raw) ?? [];
     if (!name || !CODE_SHAPED.test(name)) return [];
@@ -116,9 +128,18 @@ function lineReferences(file: string, line: number, text: string): DocReference[
   });
 }
 
+// An ADR may name a script since removed, as decision 129 names `npm run motion:frames`.
+function scriptReferences(file: string, line: number, raw: string): DocReference[] {
+  if (file.startsWith("docs/adr/")) return [];
+  return [...raw.matchAll(NPM_RUN)].flatMap(([command, name]): DocReference[] =>
+    SCRIPT_PATTERN.test(name!) ? [] : [{ kind: "script", file, line, raw: command, name: name! }],
+  );
+}
+
 // A path may leave off a code file's extension: "either `src/tools/prove-search-text`
 // file (`.mjs` or `.ts`)".
 export function isMissing(reference: DocReference, repository: Repository): boolean {
+  if (reference.kind === "script") return !repository.hasScript(reference.name);
   if (reference.kind === "symbol") {
     if (reference.inFile) {
       return !["", ...CODE_EXTENSIONS].some((extension) =>
