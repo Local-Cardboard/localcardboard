@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   appendFile,
@@ -14,12 +13,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { text } from "node:stream/consumers";
+import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { Worker } from "node:worker_threads";
-import { build, transform } from "esbuild";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   clearDisplayOption,
   displayOptionsOf,
@@ -54,86 +51,97 @@ import {
   without,
 } from "@/tools/prove-search-text.js";
 
-interface Ran {
-  code: number | null;
-  out: string;
-  err: string;
-}
-
-const launchIn = (checkout: string, ...args: string[]): Ran => {
-  const tool = join(checkout, "src/tools/prove-search-text.mjs");
-  const ran = spawnSync(process.execPath, [tool, ...args], { encoding: "utf8" });
-  return { code: ran.status, out: ran.stdout, err: ran.stderr };
-};
-const launch = (...args: string[]) => launchIn(".", ...args);
-
-async function inTemporaryDirectory<T>(body: (directory: string) => Promise<T>): Promise<T> {
+async function inTemporaryDirectory(body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "lcb-search-record-"));
   try {
-    return await body(directory);
+    await body(directory);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
-const PRINT_OPTIONS = {
-  legalComments: "none",
-  minifyWhitespace: true,
-  minifySyntax: false,
-  minifyIdentifiers: false,
-  treeShaking: false,
-  ignoreAnnotations: true,
-} as const;
+const END = "\0end of proof\0";
+const endLiteral = JSON.stringify(END);
 
-async function proveIn(checkout: string, ...args: string[]): Promise<Ran> {
-  const root = await realpath(checkout);
-  const runtimeNodeMajor = process.versions.node.split(".")[0];
-  return inTemporaryDirectory(async (directory) => {
-    const outfile = join(directory, "prove-search-text.mjs");
-    const { metafile, outputFiles } = await build({
-      ...PRINT_OPTIONS,
-      absWorkingDir: root,
-      entryPoints: [join(root, "src/tools/prove-search-text.ts")],
-      bundle: true,
-      platform: "node",
-      format: "esm",
-      target: `node${runtimeNodeMajor}`,
-      keepNames: false,
-      metafile: true,
-      write: false,
-      outfile,
-    });
-    const bundle = outputFiles[0]!.contents;
-    const launcherSource = await readFile(join(root, "src/tools/prove-search-text.mjs"), "utf8");
-    const launcher = await transform(launcherSource, PRINT_OPTIONS);
-    const configuredNodeMajor = (await readFile(join(root, ".nvmrc"), "utf8")).trim();
-    const inputsSha256 = createHash("sha256")
-      .update(bundle)
-      .update("\0")
-      .update(JSON.stringify([launcher.code, configuredNodeMajor, runtimeNodeMajor]))
-      .digest("hex");
-    const inputFiles = [
-      ...Object.keys(metafile.inputs),
-      "src/tools/prove-search-text.mjs",
-      ".nvmrc",
-    ]
-      .map((file) => file.replaceAll("\\", "/"))
-      .sort();
-    await writeFile(outfile, bundle);
-    const proof = new Worker(outfile, {
-      argv: args,
-      workerData: { mode: "main", inputsSha256, inputFiles },
-      stdout: true,
-      stderr: true,
-    });
-    const [out, err, [code]] = await Promise.all([
-      text(proof.stdout),
-      text(proof.stderr),
-      once(proof, "exit") as Promise<[number]>,
-    ]);
-    return { code, out, err };
+const EVERY_PROOF_IN_ONE_PROCESS = `
+const { pathToFileURL } = require("node:url");
+const ends = ["exit", "SIGINT", "SIGTERM"];
+let run = 0;
+process.on("message", async ({ tool, args }) => {
+  run += 1;
+  const before = new Set(ends.flatMap((event) => process.listeners(event)));
+  process.argv = [process.execPath, tool, ...args];
+  process.exitCode = 0;
+  try {
+    await import(pathToFileURL(tool).href + "?run=" + run);
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
+  for (const event of ends) {
+    for (const listener of process.listeners(event)) {
+      if (before.has(listener)) continue;
+      process.removeListener(event, listener);
+      if (event === "exit") listener();
+    }
+  }
+  process.stdout.write(${endLiteral});
+  process.stderr.write(${endLiteral});
+  process.send(process.exitCode);
+});
+`;
+
+function proofOutputs(stream: Readable): () => Promise<string> {
+  stream.setEncoding("utf8");
+  let text = "";
+  let wake = () => {};
+  stream.on("data", (chunk: string) => {
+    text += chunk;
+    wake();
   });
+  return async () => {
+    while (!text.includes(END)) await new Promise<void>((resolve) => (wake = resolve));
+    const output = text.slice(0, text.indexOf(END));
+    text = text.slice(output.length + END.length);
+    return output;
+  };
 }
+
+async function startRunner() {
+  const bundles = await mkdtemp(join(tmpdir(), "lcb-proof-bundles-"));
+  const runner = spawn(process.execPath, ["-e", EVERY_PROOF_IN_ONE_PROCESS], {
+    env: { ...process.env, TMPDIR: bundles },
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  const nextOut = proofOutputs(runner.stdout!);
+  const nextErr = proofOutputs(runner.stderr!);
+  return {
+    async prove(tool: string, args: string[]) {
+      runner.send({ tool, args });
+      const [[code], out, err] = await Promise.all([
+        once(runner, "message") as Promise<[number]>,
+        nextOut(),
+        nextErr(),
+      ]);
+      return { code, out, err };
+    },
+    async stop() {
+      const exited = once(runner, "exit");
+      runner.disconnect();
+      await exited;
+      await rm(bundles, { recursive: true, force: true });
+    },
+  };
+}
+
+let runner: Awaited<ReturnType<typeof startRunner>>;
+beforeAll(async () => {
+  runner = await startRunner();
+});
+afterAll(() => runner.stop());
+
+const proveIn = (checkout: string, ...args: string[]) =>
+  runner.prove(resolve(checkout, "src/tools/prove-search-text.mjs"), args);
 const prove = (...args: string[]) => proveIn(".", ...args);
 
 // A checkout of its own for the proof, holding the files it loads, to edit freely.
@@ -204,13 +212,18 @@ function expectSameTexts(actual: string[], expected: string[], what: string) {
   ).toBe(-1);
 }
 
-it("builds the bundle its launcher builds, and gives it the same inputs", async () => {
+it("runs the launcher here as it runs in a Node process of its own", async () => {
   await inTemporaryDirectory(async (directory) => {
     const checkNoRecord = ["--check-record", "--record-file", join(directory, "coverage.json")];
-    const launched = launch(...checkNoRecord);
-    expect(launched.out).toMatch(/^inputs: {3}[0-9a-f]{64}$/m);
-    expect(launched.out).toContain("\n  src/tools/prove-search-text.ts\n");
-    expect(await prove(...checkNoRecord)).toEqual(launched);
+    const tool = "src/tools/prove-search-text.mjs";
+    const alone = spawnSync(process.execPath, [tool, ...checkNoRecord], { encoding: "utf8" });
+    expect(alone.stdout).toMatch(/^inputs: {3}[0-9a-f]{64}$/m);
+    expect(alone.stdout).toContain("\n  src/tools/prove-search-text.ts\n");
+    expect(await prove(...checkNoRecord)).toEqual({
+      code: alone.status,
+      out: alone.stdout,
+      err: alone.stderr,
+    });
   });
 });
 
@@ -318,28 +331,28 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("keys coverage to bundled code, launcher code, and the Node major", async () => {
-  const here = launch("--inputs-hash");
+  const here = await prove("--inputs-hash");
   expect(here).toMatchObject({ code: 0, err: "", out: expect.stringMatching(/^[0-9a-f]{64}\n$/) });
 
   await inCheckoutCopy(async (checkout) => {
-    const hash = () => launchIn(checkout, "--inputs-hash");
-    expect(hash()).toEqual(here);
+    const hash = () => proveIn(checkout, "--inputs-hash");
+    expect(await hash()).toEqual(here);
 
     const ts = "src/tools/prove-search-text.ts";
     const launcher = "src/tools/prove-search-text.mjs";
     await appendFile(join(checkout, ts), "\n/*! A TypeScript comment */\n");
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
     await appendFile(join(checkout, launcher), "\n// A comment\n//# sourceURL=launcher-comment\n");
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
 
     await replaceIn(checkout, {
       file: ts,
       find: "const MAX_PIECES = 4;",
       replace: "const MAX_PIECES  =  4;",
     });
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
     await replaceIn(checkout, { file: launcher, find: "const [code]", replace: "const  [code]" });
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
 
     const nodeMajor = (await readFile(join(checkout, ".nvmrc"), "utf8")).trim();
     const edits = [
@@ -350,7 +363,7 @@ it("keys coverage to bundled code, launcher code, and the Node major", async () 
     ];
     for (const edit of edits) {
       const putBack = await replaceIn(checkout, edit);
-      const edited = hash();
+      const edited = await hash();
       expect(edited).toMatchObject({
         code: 0,
         err: "",
@@ -359,7 +372,7 @@ it("keys coverage to bundled code, launcher code, and the Node major", async () 
       expect(edited.out, edit.file).not.toBe(here.out);
       await putBack();
     }
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
   });
 }, 30_000);
 
@@ -383,7 +396,7 @@ it.each([
         find: "const MAX_PIECES = 4;",
         replace: "const MAX_PIECES = 2;",
       });
-      const before = launchIn(checkout, "--inputs-hash");
+      const before = await proveIn(checkout, "--inputs-hash");
       expect(before).toMatchObject({
         code: 0,
         err: "",
@@ -433,12 +446,12 @@ it.each([
       expect(JSON.parse(await readFile(record, "utf8"))).toMatchObject({
         usual: { inputsSha256: before.out.trim(), texts: 1723, knownBreaks: 0 },
       });
-      expect(launchIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
+      expect(await proveIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
         code: 1,
         out: expect.stringContaining("for other files"),
       });
       if (edit.file.endsWith(".ts")) {
-        expect(launchIn(checkout, "--text", "a")).toMatchObject({
+        expect(await proveIn(checkout, "--text", "a")).toMatchObject({
           code: 1,
           out: expect.stringContaining("BROKEN  set-takes-effect"),
         });
@@ -498,8 +511,8 @@ it.each([
   },
 );
 
-it("has a usual entry in the coverage record for the files as they are", () => {
-  expect(launch("--check-record")).toMatchObject({
+it("has a usual entry in the coverage record for the files as they are", async () => {
+  expect(await prove("--check-record")).toMatchObject({
     code: 0,
     err: "",
     out: expect.stringContaining("for these files"),
@@ -1086,7 +1099,7 @@ it("runs nothing in a worker thread that isn't the proof's own", async () => {
         replace: `workerData: ${payload},`,
       });
       try {
-        expect(launchIn(checkout, "--inputs-hash")).toEqual({ code: 0, out: "", err: "" });
+        expect(await proveIn(checkout, "--inputs-hash")).toEqual({ code: 0, out: "", err: "" });
       } finally {
         await putBack();
       }
