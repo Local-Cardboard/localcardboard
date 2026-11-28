@@ -13,10 +13,12 @@ export async function readCall() {
  * The simple commands of a Bash command line, each trimmed, split at `&&`, `||`,
  * `;`, `|`, `&`, newlines and brackets, without a shell word in front (`do`, `then`). What the line only carries is taken out:
  * a quoted string is left as empty quotes (`-m ""`), and heredoc bodies and
- * comments go. Commands inside a `$( )` count as commands of their own, in
- * double quotes too, where Bash runs them; the rest of the string is text.
+ * comments go. Commands inside a `$( )` or backticks count as commands of their
+ * own, in double quotes too, where Bash runs them, and each substitution is left
+ * as `$( )` naming the programs it runs, inside the quotes if it was.
  * `commandsOf("cd x && git commit -m 'gh issue view'")` is
- * `["cd x", "git commit -m ''"]`.
+ * `["cd x", "git commit -m ''"]`, and `commandsOf('kill "$(pgrep -f x)"')` is
+ * `["pgrep -f x", 'kill "$(pgrep)"']`.
  */
 export function commandsOf(line) {
   return typeof line === "string" ? scan(line, 0, false).commands : [];
@@ -54,6 +56,12 @@ export function withoutWrappers(words) {
   }
 }
 
+/** The program a command runs, without its path or the wrappers in front, and its arguments. */
+export function programOf(command) {
+  const [path = "", ...args] = withoutWrappers(command.split(/\s+/));
+  return { name: path.replace(/^.*\//, ""), args };
+}
+
 // Reads from `i` to the end of the line, or, inside `$(`, to its closing `)`;
 // returns the commands found and where it stopped.
 function scan(line, i, inSubstitution) {
@@ -81,8 +89,9 @@ function scan(line, i, inSubstitution) {
       i = close < 0 ? line.length : close + 1;
       current += "''";
     } else if (c === '"') {
-      i = skipDoubleQuoted(line, i + 1, commands);
-      current += '""';
+      const quoted = doubleQuoted(line, i + 1, commands);
+      current += quoted.text;
+      i = quoted.end;
     } else if (line.startsWith("<<<", i)) {
       current += "<<<";
       i += 3;
@@ -97,10 +106,9 @@ function scan(line, i, inSubstitution) {
     } else if (c === "#" && /(^|\s)$/.test(current)) {
       const next = line.indexOf("\n", i);
       i = next < 0 ? line.length : next;
-    } else if (c === "$" && line[i + 1] === "(") {
-      const inner = scan(line, i + 2, true);
-      commands.push(...inner.commands);
-      current += "$()";
+    } else if (c === "`" || line.startsWith("$(", i)) {
+      const inner = substitution(line, i, commands);
+      current += inner.text;
       i = inner.end;
     } else if (c === ")" && depth === 0 && inSubstitution) {
       end();
@@ -123,20 +131,34 @@ function scan(line, i, inSubstitution) {
   return { commands, end: i };
 }
 
-// From just after an opening `"`, returns the index after its closing one,
-// stepping over a `$( )` inside it whole, so its own quotes don't end the string;
-// the commands of that `$( )` are added to `commands`.
-function skipDoubleQuoted(line, i, commands) {
-  while (i < line.length) {
+// From just after an opening `"`, returns the index after its closing one and the
+// string as its substitutions in quotes (`"$(pgrep)"`), stepping over each substitution
+// whole, so its own quotes don't end the string.
+function doubleQuoted(line, i, commands) {
+  let text = "";
+  while (i < line.length && line[i] !== '"') {
     if (line[i] === "\\") i += 2;
-    else if (line[i] === '"') return i + 1;
-    else if (line.startsWith("$(", i)) {
-      const inner = scan(line, i + 2, true);
-      commands.push(...inner.commands);
+    else if (line[i] === "`" || line.startsWith("$(", i)) {
+      const inner = substitution(line, i, commands);
+      text += inner.text;
       i = inner.end;
     } else i++;
   }
-  return line.length;
+  return { text: `"${text}"`, end: i + 1 };
+}
+
+// From a `$(` or a backtick, adds the commands it runs to `commands`; returns the
+// index after its close and `$( )` naming those commands' programs (`$(cat;pgrep)`).
+function substitution(line, i, commands) {
+  let inner;
+  if (line[i] === "`") {
+    let close = i + 1;
+    while (close < line.length && line[close] !== "`") close += line[close] === "\\" ? 2 : 1;
+    inner = { commands: scan(line.slice(i + 1, close), 0, false).commands, end: close + 1 };
+  } else inner = scan(line, i + 2, true);
+  commands.push(...inner.commands);
+  const programs = inner.commands.map((command) => programOf(command).name);
+  return { text: `$(${programs.join(";")})`, end: inner.end };
 }
 
 // From the start of the line after `<<WORD`, returns the index after each body's

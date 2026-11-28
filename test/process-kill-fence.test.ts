@@ -57,8 +57,8 @@ function firstScriptKill(path: string, source: string): string[] {
 
 function packageKills(source: string): string[] {
   const manifest = JSON.parse(source);
-  const commands = { ...manifest.scripts, ...manifest["simple-git-hooks"] };
-  return Object.entries(commands)
+  return [manifest.scripts, manifest["simple-git-hooks"]]
+    .flatMap((commands) => Object.entries(commands ?? {}))
     .filter(([, command]) => isUnsafeKill(command))
     .map(([name, command]) => `package.json "${name}": ${command}`);
 }
@@ -78,11 +78,11 @@ describe("the process kill fence", () => {
 
   it("reads package.json's scripts and git hooks", () => {
     const manifest = JSON.stringify({
-      scripts: { "dev:stop": "pkill -f next", dev: "next dev" },
+      scripts: { "pre-push": "pkill -f next", dev: "next dev" },
       "simple-git-hooks": { "pre-push": "kill -STOP $PPID" },
     });
     expect(packageKills(manifest)).toEqual([
-      'package.json "dev:stop": pkill -f next',
+      'package.json "pre-push": pkill -f next',
       'package.json "pre-push": kill -STOP $PPID',
     ]);
   });
@@ -98,6 +98,7 @@ describe("the process kill fence", () => {
     "execSync(`pkill -f ${pattern}`);",
     'exec("kill -STOP " + pid);',
     'spawnSync("bash", ["-c", "kill $(pgrep -f vitest)"]);',
+    "execSync('kill \"$(pgrep -f vitest)\"');",
   ])("find an unsafe kill run from code: %s", (code) => {
     expect(unsafeKills("src/tools/new-tool.ts", `\n${code}`)).toEqual([
       expect.stringMatching(/^src\/tools\/new-tool\.ts:2: /),

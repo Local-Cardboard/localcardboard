@@ -23,6 +23,7 @@ describe("the bash-guard hook", () => {
       code: 2,
       said: rule,
     });
+    expect(bash('kill "$(pgrep node)"')).toEqual({ code: 2, said: rule });
     expect(bash("kill -TERM 12345")).toEqual(passes);
   });
 
@@ -49,6 +50,8 @@ describe("the bash-guard hook", () => {
       "nohup killall node",
       "exec pkill -f next",
       'x="$(pkill node)"',
+      "echo `pkill node`",
+      'echo "`pkill node`"',
       "do pkill node; done",
     ]) {
       expect.soft(isUnsafeKill(command), command).toBe(true);
@@ -82,6 +85,15 @@ describe("the bash-guard hook", () => {
       "kill $(pgrep -f vitest | head -1)",
       "(cd x && kill $(/usr/bin/pgrep -f vitest))",
       "kill $(pidof node)",
+      'kill "$(pgrep node)"',
+      'kill "`pgrep node`"',
+      'kill "$(pidof node)"',
+      'kill "`pidof node`"',
+      'kill -9 "$(pgrep -f foo)"',
+      'kill "prefix$(pgrep foo)"',
+      "kill ` pgrep node`",
+      'kill "` pgrep node`"',
+      "kill $(cat web.pid; pgrep -f vitest)",
     ]) {
       expect.soft(isUnsafeKill(command), command).toBe(true);
     }
@@ -93,8 +105,18 @@ describe("the bash-guard hook", () => {
       "rg pkill",
       'git commit -m "ban pkill and killall in scripts"',
       "git commit -m 'kill $(pgrep -f x)'",
+      'git commit -m "block kill $(pgrep node)"',
+      "kill '$(pgrep node)'",
+      'kill "\\$(pgrep node)"',
+      'kill "\\`pgrep node\\`"',
+      "kill \\`pgrep node\\`",
+      'echo "$(pgrep node)"',
+      "echo `pgrep node`",
+      "cat <<'EOF'\nkill \"$(pgrep node)\"\nEOF",
+      '# kill "$(pgrep node)"\necho ok',
       "kill 12345",
       "kill -12345",
+      "kill -19000",
       "kill -9 12345",
       'kill -TERM -- "-$pid"',
       "kill -- -19",
