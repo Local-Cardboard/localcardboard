@@ -46,6 +46,8 @@ function untimed(line: string): string {
 
 const eachLines = (stdout: string) => stdout.trimEnd().split("\n").map(untimed);
 
+const secondsOf = (line: string) => Number(/(\d+\.\d\d) s {2}/.exec(line)?.[1]);
+
 // A made-up card with one printing more than a page holds, so unique:prints shows it
 // over two pages.
 const PAGED_CARD = "Pagination Tester";
@@ -245,15 +247,19 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   // The test database's only connection holds the lock, so the search waits out its 5
   // seconds and is stopped (decision 71).
   it(
-    "with --each, marks a search stopped for taking too long as slow",
+    "with --each, marks a search stopped after 5 seconds as slow",
     { timeout: 20_000 },
     async () => {
       const ran = await database.db.transaction(async (tx) => {
         await tx.execute(sql`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`);
-        return search("--each", "bolt");
+        return search("--each", "bolt shop:nowhere");
       });
       expect(ran).toMatchObject({ status: 1, stderr: "" });
-      expect(eachLines(ran.stdout)).toEqual(["SLOW refused (timed-out)  bolt"]);
+      expect(eachLines(ran.stdout)).toEqual([
+        "SLOW refused (timed-out), 1 matching nothing  bolt shop:nowhere",
+      ]);
+      expect(secondsOf(ran.stdout)).toBeGreaterThanOrEqual(4.9);
+      expect(secondsOf(ran.stdout)).toBeLessThan(6.5);
     },
   );
 
