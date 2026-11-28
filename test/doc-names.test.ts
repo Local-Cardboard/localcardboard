@@ -154,6 +154,28 @@ describe("a doc's names", () => {
     ]);
   });
 
+  it("reads npm run only where npm starts a command", () => {
+    expect(cited("`foo-npm run bar`, `bin/npm run bar` and `(cd x;npm run deck)`")).toEqual([
+      "npm run deck",
+    ]);
+  });
+
+  it("reads a quoted string as an argument, unless sh -c runs it", () => {
+    expect(
+      cited(`\`git log --oneline --grep='npm run motion:frames'\` and \`grep "npm run x" docs\``),
+    ).toEqual([]);
+    expect(
+      cited(`\`sh -c 'setsid npm run -s deck & wait'\`, \`bash -c "npm run search"\``),
+    ).toEqual(["npm run -s deck", "npm run search"]);
+  });
+
+  it("reads no script from npm's flags alone", () => {
+    expect(cited("`npm run -s`, `npm run --silent` and `npm run --`")).toEqual([]);
+    expect(missing("`npm run --silent lint` and `npm run -- deck`")).toEqual([
+      "npm run --silent lint",
+    ]);
+  });
+
   it("leaves out a script written as a pattern, and npm run with none", () => {
     expect(cited("`npm run import:*`, `npm run <name>`, `npm run -s <script> -- <flags>`")).toEqual(
       [],

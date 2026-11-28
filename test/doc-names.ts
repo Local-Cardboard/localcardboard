@@ -31,9 +31,12 @@ const CODE_NAME = /^([A-Za-z_$][\w$]*)(\(.*\)|<.*>)?$/;
 const CODE_SHAPED =
   /^(?:[a-z][a-z0-9]*[A-Z]|[A-Z][a-z0-9]+[A-Z])[A-Za-z0-9]*$|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
-// The script `npm run` runs, past npm's -s, anywhere in a span, as in
-// `$V run deck-any -- npm run -s deck`.
-const NPM_RUN = /\bnpm run (?:-s )?([^\s'"`;|&()]+)/g;
+// The script `npm run` runs, past npm's flags (-s, --silent, --), where npm starts a command
+// anywhere in a span, as in `$V run deck-any -- npm run -s deck`.
+const NPM_RUN = /(?<=^|[\s;|&(])npm run (?:-[^\s;|&()]* )*([^\s'"`;|&()-][^\s'"`;|&()]*)/g;
+// A quoted string is one argument, as `git log --grep='npm run x'` searches for one, unless
+// it is the command `sh -c` runs.
+const QUOTED = /(\b(?:ba)?sh -c )?(['"])(.*?)\2/g;
 // A script written as a pattern, as `npm run import:*` and `npm run <name>` are.
 const SCRIPT_PATTERN = /[<*]/;
 
@@ -131,7 +134,10 @@ function lineReferences(file: string, line: number, text: string): DocReference[
 // An ADR may name a script since removed, as decision 129 names `npm run motion:frames`.
 function scriptReferences(file: string, line: number, raw: string): DocReference[] {
   if (file.startsWith("docs/adr/")) return [];
-  return [...raw.matchAll(NPM_RUN)].flatMap(([command, name]): DocReference[] =>
+  const commands = raw.replace(QUOTED, (_, shell: string | undefined, _quote, inner: string) =>
+    shell ? shell + inner : "",
+  );
+  return [...commands.matchAll(NPM_RUN)].flatMap(([command, name]): DocReference[] =>
     SCRIPT_PATTERN.test(name!) ? [] : [{ kind: "script", file, line, raw: command, name: name! }],
   );
 }
