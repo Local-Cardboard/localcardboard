@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  layeredLoad,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { syntheticId } from "./scryfall-fixtures";
 import { placeAfter } from "./search-data";
 import {
@@ -17,18 +25,23 @@ import {
 // data.
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const fixtures = layeredLoad(async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadPrintings(database, [...searchLines, ...statsLines]);
 });
 
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
+});
+
+beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
+
 afterAll(async () => {
+  await writes.stop();
   await database.close();
 });
 
@@ -155,7 +168,7 @@ describe("cards with two faces, one stat against another", () => {
   const AKKI = "Akki Lavarunner // Tok-Tok, Volcano Born";
   const NIGHTMARE_MOON = "Nightmare Moon // Princess Luna";
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrintings(database, [
       ...layoutLines.filter((line) => line.includes(`"name": "${AKKI}"`)),
       ...lookLines.filter((line) => line.includes(`"name": "${NIGHTMARE_MOON}"`)),
@@ -339,7 +352,7 @@ describe("values that aren't numbers", () => {
   ];
   const creature = (n: number) => `Test Creature ${n}`;
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrintings(
       database,
       oddStats.map(([power, toughness], i) =>

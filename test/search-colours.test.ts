@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { placeAfter } from "./search-data";
 import { syntheticId } from "./scryfall-fixtures";
 import {
@@ -19,18 +26,23 @@ import {
 // the fixture printings' Scryfall data.
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadPrintings(database, searchLines);
+};
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
 });
 
+beforeEach(() => writes.loadUnlessHeld(load));
+
 afterAll(async () => {
+  await writes.stop();
   await database.close();
 });
 

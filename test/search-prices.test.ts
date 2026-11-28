@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  layeredLoad,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { syntheticId } from "./scryfall-fixtures";
 import {
   copyLines,
@@ -24,19 +32,24 @@ import {
 // (measured Nov 1, 2026; Ronny, Nov 1: match Scryfall; research note §2, "Prices").
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const fixtures = layeredLoad(async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
   await loadPrintings(database, [...searchLines, ...copyLines]);
 });
 
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
+});
+
+beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
+
 afterAll(async () => {
+  await writes.stop();
   await database.close();
 });
 
@@ -243,7 +256,7 @@ describe("a card with no fitting copy", () => {
 });
 
 describe("as number words", () => {
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrices(database, [{ scryfallId: shock, finish: "nonfoil", price: "1.93" }]);
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, shopPrice: "1.93" }]);
   });
@@ -359,7 +372,7 @@ describe("against a stat", () => {
   const westvale = printingId("Westvale Abbey // Ormendahl, Profane Prince");
   const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrices(database, [
       { scryfallId: venom, finish: "nonfoil", price: "2.50" },
       { scryfallId: venom, finish: "foil", price: "4.00" },

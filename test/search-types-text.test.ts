@@ -1,7 +1,15 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  layeredLoad,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import {
   digitalKeywordLines,
   editedLine,
@@ -23,18 +31,23 @@ import {
 // the fixture printings' Scryfall data.
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const fixtures = layeredLoad(async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadPrintings(database, [...searchLines, ...textLines]);
 });
 
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
+});
+
+beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
+
 afterAll(async () => {
+  await writes.stop();
   await database.close();
 });
 
@@ -214,7 +227,7 @@ describe("a type line or text word with a comparison it doesn't take, then no va
 // that names a type Scryfall knows matches that whole type; any other word, or a
 // phrase, matches inside the type line.
 describe("t: with a type Scryfall knows (#101)", () => {
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrintings(database, typeWordLines);
   });
 
@@ -278,7 +291,7 @@ describe("t: with a type from each of Scryfall's type catalogs (#432)", () => {
   const SIEGE = "Invasion of Zendikar // Awakened Skyclave";
   const BESIEGER = "Snowman Besieger";
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrintings(database, [...typeWordLines, ...typeCatalogLines]);
   });
 
@@ -336,7 +349,7 @@ describe("t: with a type the card's rules text gives it (#102)", () => {
   const PARAGON = "Tajuru Paragon";
   const BURAKOS = "Burakos, Party Leader";
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadPrintings(database, rulesTypeLines);
   });
 
@@ -1011,7 +1024,7 @@ describe("dashes in t:, o:, fo: and ft: (#598)", () => {
   const TAMIYO = "Tamiyo, Compleated Sage";
   const GAUNTLET = "Ichormoon Gauntlet";
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
     await loadPrintings(database, [tamiyo]);
   });
@@ -1082,7 +1095,7 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
   const KRYDLE = "Krydle of Baldur's Gate";
   const TAMIYO = "Tamiyo, Compleated Sage";
 
-  beforeEach(async () => {
+  fixtures.also(async () => {
     const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
     await loadPrintings(database, [tamiyo]);
   });

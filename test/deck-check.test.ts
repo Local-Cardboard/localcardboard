@@ -6,7 +6,14 @@ import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { checkDeck, type DeckCheckOptions } from "@/lib/deck/check";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import {
   loadPrintings,
   loadStock,
@@ -17,12 +24,9 @@ import {
 } from "./search-fixtures";
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
@@ -35,9 +39,17 @@ beforeEach(async () => {
     { shop: "test-oklahoma-city", scryfallId: printingId("Firebolt") },
     { shop: "test-unlisted", scryfallId: printingId("Shock"), quantity: 9 },
   ]);
+};
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
 });
 
+beforeEach(() => writes.loadUnlessHeld(load));
+
 afterAll(async () => {
+  await writes.stop();
   await database.close();
 });
 
