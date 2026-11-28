@@ -495,10 +495,31 @@ function scanPlainOrQuotedValue(text: string, start: number, len: number): numbe
 }
 
 // What `readAnyLength(text.slice(0, end)).unclosed` returns, without building terms,
-// groups or spans. It counts brackets itself while each one opens at the start of a term
-// or closes outside any quoted value or pattern, and reads the text as the reader does
-// (unclosedSlow) once one may not.
+// groups or spans. Setting a display option asks this of the search text, and setting it
+// again asks it of the text the first setting gave back, up to the term it added: the same
+// search text, with whatever closed it. So the last two answers are kept, by the text they
+// read.
 export function unclosedOf(text: string, end = text.length): string {
+  const read = end === text.length ? text : text.slice(0, end);
+  if (read === lastRead) return lastUnclosed;
+  if (read === olderRead) return olderUnclosed;
+  olderRead = lastRead;
+  olderUnclosed = lastUnclosed;
+  lastRead = read;
+  lastUnclosed = unclosedUpTo(text, end);
+  return lastUnclosed;
+}
+
+// The empty text leaves nothing open, so both start as it.
+let lastRead = "";
+let lastUnclosed = "";
+let olderRead = "";
+let olderUnclosed = "";
+
+// What unclosedOf answers, worked out: it counts brackets itself while each one opens at
+// the start of a term or closes outside any quoted value or pattern, and reads the text as
+// the reader does (unclosedSlow) once one may not.
+function unclosedUpTo(text: string, end: number): string {
   const quote = text.indexOf('"');
   if (quote !== -1 && quote < end) return unclosedSlow(text, end);
   const bracket = text.indexOf("(");
