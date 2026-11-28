@@ -4,6 +4,7 @@
 // its reason, and the rest of the search runs (decision 56). Every other word is
 // built, and marked `built`; docs/agents/search-words.md has the steps and the pieces
 // to reuse.
+import { codeAt } from "./string-methods";
 import { readColours, readProducedMana, withoutMarks } from "./colours";
 import { readDate } from "./dates";
 import { readLanguage } from "./languages";
@@ -86,7 +87,7 @@ interface WordSpec extends ValueSpec {
   // (`flavor_text:` and `flavor-text:` are `ft:`). Any other word keeps them: `po_w=1`
   // is an unknown word (research note §2, "Underscores, hyphens and short spellings").
   // It reads two hyphens together as an em dash first, which no word's name holds (the
-  // reader's term), and a non-breaking hyphen the reader keeps as a hyphen after
+  // reader's level), and a non-breaking hyphen the reader keeps as a hyphen after
   // (`flavor‑‑text:` is `ft:`; LOC-27).
   dropsFromName?: true;
   // The marks Scryfall drops wherever they are typed in the word's value, in quotes too
@@ -126,7 +127,7 @@ function withoutUnderscoresAndHyphens(text: string): string {
   let result = "";
   let start = 0;
   for (let i = 0; i < len; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if (code === 95 || code === 45 || code === 8209) {
       if (i > start) result += text.slice(start, i);
       start = i + 1;
@@ -847,7 +848,7 @@ const COMP_COLON = 2;
 const COMP_LIST = 3;
 type ComparisonKind = typeof COMP_ANY | typeof COMP_EQUALS | typeof COMP_COLON | typeof COMP_LIST;
 
-interface CompiledWord {
+export interface CompiledWord {
   word: string;
   defaultTreatment: Treatment;
   noData: boolean;
@@ -959,7 +960,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
 
 function hasUpperOrNonAscii(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if ((code >= 65 && code <= 90) || code >= 128) return true;
   }
   return false;
@@ -967,7 +968,7 @@ function hasUpperOrNonAscii(text: string): boolean {
 
 function isLowerAsciiAlnum(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if ((code < 97 || code > 122) && (code < 48 || code > 57)) return false;
   }
   return true;
@@ -1037,56 +1038,50 @@ interface CompiledSpelling {
   spec: CompiledWord;
 }
 
-export const PACKED_WORD_BASE = 27;
-export const PACKED_WORD_MAX_LEN = 6;
-
-function packLowerAscii(text: string): number {
-  let code = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    code = code * PACKED_WORD_BASE + (text.charCodeAt(i) - 96);
+export const NO_SPELLING = 0;
+export const SPELLING_START = 1;
+const LETTERS = 26;
+const spellingSteps = new Array<number>(2 * LETTERS).fill(NO_SPELLING);
+const lowerSpellings: (CompiledSpelling | undefined)[] = [undefined, undefined];
+for (const [spelling, spec] of compiledSpellings) {
+  if (!/^[a-z]+$/.test(spelling)) continue;
+  let state = SPELLING_START;
+  for (let i = 0; i < spelling.length; i += 1) {
+    const step = state * LETTERS + spelling.charCodeAt(i) - 97;
+    if (spellingSteps[step] === NO_SPELLING) {
+      spellingSteps[step] = lowerSpellings.length;
+      lowerSpellings.push(undefined);
+      spellingSteps.push(...new Array<number>(LETTERS).fill(NO_SPELLING));
+    }
+    state = spellingSteps[step]!;
   }
-  return code;
+  lowerSpellings[state] = { typed: spelling, spec };
+}
+if (lowerSpellings.length > 0x7fff) throw new Error("Too many spelling states for an Int16Array");
+const SPELLING_STEPS = Int16Array.from(spellingSteps);
+
+// The state after `state` and the letter `code`, from `a` (97) to `z` (122).
+export function spellingAfter(state: number, code: number): number {
+  return SPELLING_STEPS[state * LETTERS + code - 97]!;
 }
 
-export const SHORT_ARRAY_SPELLINGS: (CompiledSpelling | undefined)[] = new Array<
-  CompiledSpelling | undefined
->(PACKED_WORD_BASE * PACKED_WORD_BASE);
-export const SHORT_MAP_SPELLINGS = new Map<number, CompiledSpelling>();
-
-for (const [spelling, spec] of compiledSpellings) {
-  if (spelling.length > PACKED_WORD_MAX_LEN) continue;
-  let allLower = true;
-  for (let i = 0; i < spelling.length; i += 1) {
-    const c = spelling.charCodeAt(i);
-    if (c < 97 || c > 122) {
-      allLower = false;
-      break;
-    }
-  }
-  if (!allLower) continue;
-  const entry: CompiledSpelling = { typed: spelling, spec };
-  const packed = packLowerAscii(spelling);
-  if (spelling.length <= 2) SHORT_ARRAY_SPELLINGS[packed] = entry;
-  else SHORT_MAP_SPELLINGS.set(packed, entry);
+export function lowerSpellingAt(state: number): CompiledSpelling | undefined {
+  return lowerSpellings[state];
 }
 
 // The compiled search word for a word as typed (`type` gives `t`, and `flavor_text`
 // `ft`), if there is one.
-export function resolveSearchWord(
-  typed: string,
-  asciiLettersOnly = false,
-): CompiledWord | undefined {
+export function resolveSearchWord(typed: string): CompiledWord | undefined {
   const len = typed.length;
   if (len === 0) return undefined;
   if (len <= maxWordLength) {
     const direct = compiledSpellings.get(typed);
     if (direct !== undefined) return direct;
   }
-  if (asciiLettersOnly) return undefined;
   let hasUpper = false;
   let hasMark = false;
   for (let i = 0; i < len; i += 1) {
-    const code = typed.charCodeAt(i);
+    const code = codeAt(typed, i);
     if (code === 95 || code === 45 || code === 8209) hasMark = true;
     else if ((code >= 65 && code <= 90) || code >= 128) hasUpper = true;
   }
@@ -1127,7 +1122,7 @@ function compiledReadsNoNumber(
   comparison: Comparison,
 ): boolean {
   if (!spec.comparesNumbers) return false;
-  if (form !== "quoted" && (value.charCodeAt(0) !== 43 || !PLUS_SIGNED.test(value))) return false;
+  if (form !== "quoted" && (!value.startsWith("+") || !PLUS_SIGNED.test(value))) return false;
   return !spec.readsAsText?.(value, comparison);
 }
 

@@ -582,7 +582,7 @@ export function optionsBesides(
   // Without each term's own minus sign: the reader moves one from before the brackets onto
   // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
   // option is already in the options in effect.
-  const others = (terms: Term[]) =>
+  const others = (terms: readonly Term[]) =>
     terms
       .filter((term) => !isFor(term, word, value, isSwitch))
       .map((term) => termKey({ ...term, negated: false }));
@@ -602,8 +602,8 @@ export function optionsBesides(
 }
 
 function sameOtherTerms(
-  a: Term[],
-  b: Term[],
+  a: readonly Term[],
+  b: readonly Term[],
   word: string,
   value: string | undefined,
   isSwitch: boolean,
@@ -681,7 +681,7 @@ function inEffect(options: DisplayOptions, word: string, value: string): boolean
 }
 
 function countFor(
-  terms: Term[],
+  terms: readonly Term[],
   word: string,
   value: string | undefined,
   isSwitch: boolean,
@@ -694,7 +694,7 @@ function countFor(
 }
 
 function hasFor(
-  terms: Term[],
+  terms: readonly Term[],
   word: string,
   value: string | undefined,
   isSwitch: boolean,
@@ -898,8 +898,6 @@ function checkSet(
     const gives = JSON.stringify(result);
     report("set-takes-effect", text, `${did} gives ${gives}: ${problem}`);
   }
-  // Left unchanged, the text is the result, and setting it again is the call just made:
-  // setDisplayOption keeps nothing between calls, so it would give the text again.
   if (!changed) return;
   checkKept(
     "set-keeps-the-search",
@@ -928,7 +926,6 @@ function checkClear(
   const { text } = before;
   const result = clearDisplayOption(text, word, value);
   if (result === text) {
-    // Clearing it again is the call just made, which keeps nothing between calls.
     const left = (presentMask & bit) === 0 ? 0 : countFor(before.terms, word, value, isSwitch);
     if (left > 0) {
       const did = describeEdit("clear", word, value);

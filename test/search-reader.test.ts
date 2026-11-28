@@ -10,6 +10,7 @@ import {
   readSearch,
   readSyntax,
   SHORTHANDS,
+  SPACE,
   type Part,
   type SearchReading,
   type SyntaxReading,
@@ -671,7 +672,7 @@ describe("generated search text", () => {
           term.word === word && (word !== "include" || canonicalValue(word, term.value) === value);
         const survivors = (reading: SearchReading) => {
           const { bracketed, replaced } = displayOptionsOf(reading);
-          const others = (terms: Term[]) =>
+          const others = (terms: readonly Term[]) =>
             terms
               .filter((term) => !target(term))
               .map((term) => withoutSpans({ ...term, negated: false }));
@@ -2138,5 +2139,17 @@ describe("syntax readings and shorthands", () => {
       expectTypeOf(term.quote).toEqualTypeOf<'"' | "'">();
       expect(term.quote).toBe('"');
     }
+  });
+
+  it("reads every non-ASCII UTF-16 code unit as a space if and only if SPACE matches it", () => {
+    const mismatches: string[] = [];
+    for (let code = 128; code <= 0xffff; code += 1) {
+      const ch = String.fromCharCode(code);
+      const split = readAnyLength(`a${ch}b`).terms.length === 2;
+      if (split !== SPACE.test(ch)) {
+        mismatches.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 });

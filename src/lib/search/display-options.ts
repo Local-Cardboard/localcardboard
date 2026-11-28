@@ -12,6 +12,7 @@ import {
   type SyntaxTerm,
   type Term,
 } from "./reader";
+import { codeAt, endsWithOf, indexIn, sliceOf, startsWithOf } from "./string-methods";
 import { canonicalValue, isDisplayOption, isSwitchOption, searchWords } from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
@@ -43,13 +44,13 @@ export interface DisplayOptions {
   // The display option terms a later one of the same word replaces, in the order of the
   // text: search ignores them with a warning, where Scryfall ignores them with none
   // (Nov 2, 2026; #136, #138, #140).
-  replaced: Term[];
+  replaced: readonly Term[];
   // The display option terms inside brackets, in the order of the text, which refuse
   // the whole search, as on Scryfall: at any depth, negated or not, whatever the value,
   // by an alias or shorthand too (`sort:`, `++`). Not one typed with another comparison
   // than :, which Scryfall doesn't read as one (Nov 2, 2026), nor cheapest:, a test of
   // the printing.
-  bracketed: Term[];
+  bracketed: readonly Term[];
 }
 
 // Each built order: value's direction without direction:, Scryfall's `auto` (research
@@ -122,6 +123,7 @@ interface FastValue {
 interface DisplayOptionInfo {
   switches: boolean;
   mention: RegExp | undefined;
+  minMentionLen: number;
   fastValues: Map<string, FastValue>;
 }
 
@@ -131,9 +133,12 @@ for (const [word, spec] of Object.entries(searchWords)) {
   if (spec.kind !== "display-option") continue;
   if (word.length < minDisplayOptionLength) minDisplayOptionLength = word.length;
   let mention: RegExp | undefined;
+  let minMentionLen = 0;
   let canBePlain = false;
   if (!spec.dropsFromName) {
-    mention = mentionOf([word, ...(spec.aliases ?? []), ...shorthandsOf(word)]);
+    const spellings = [word, ...(spec.aliases ?? []), ...shorthandsOf(word)];
+    mention = mentionOf(spellings);
+    minMentionLen = Math.min(...spellings.map((spelling) => spelling.length));
     canBePlain = !spec.comparesNumbers && SIMPLE_WORD.test(word);
   }
   const fastValues = new Map<string, FastValue>();
@@ -161,6 +166,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
   DISPLAY_OPTION_INFO.set(word, {
     switches: spec.switches === true,
     mention,
+    minMentionLen,
     fastValues,
   });
 }
@@ -206,6 +212,20 @@ function mightMentionInfo(
   return true;
 }
 
+function mightMentionBetween(
+  text: string,
+  start: number,
+  end: number,
+  info: DisplayOptionInfo,
+  switchMention: RegExp | undefined,
+): boolean {
+  if (end - start < info.minMentionLen) return false;
+  return mightMentionInfo(sliceOf(text, start, end), info, switchMention);
+}
+
+const NO_TERMS: readonly Term[] = [];
+Object.freeze(NO_TERMS);
+
 // The display options in a reading, for the search engine, which has read the text
 // already: its `replaced` and `bracketed` are the reading's own terms.
 export function displayOptionsOf(reading: SearchReading): DisplayOptions {
@@ -219,7 +239,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
   let uniqueArt = false;
   let extrasShown = false;
   let unstocked: Term[] | undefined;
-  const bracketed: Term[] = [];
+  let bracketed: Term[] | undefined;
   const hasBrackets = reading.brackets.length > 0;
   const { terms } = reading;
 
@@ -229,7 +249,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     const info = displayOptionInfo(term.word);
     if (!info) continue;
     if (hasBrackets && term.comparison === ":" && isBracketed(reading, term)) {
-      bracketed.push(term);
+      (bracketed ??= []).push(term);
     }
     if (term.treatment.kind !== "searched") continue;
     if (info.switches) {
@@ -297,17 +317,18 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
 
   let unstockedShown = false;
   if (unstocked) {
-    const undone = termsUnderMinus(reading.root);
+    const undone = hasBrackets ? termsUnderMinus(reading.root) : undefined;
     for (let i = 0; i < unstocked.length; i += 1) {
       const term = unstocked[i]!;
-      if (term.negated === undone.has(term)) {
+      if (term.negated === (undone !== undefined && undone.has(term))) {
         unstockedShown = true;
         break;
       }
     }
   }
-  const replaced: Term[] = [];
+  let replaced: Term[] | undefined;
   if (hasReplaced) {
+    replaced = [];
     for (let i = 0; i < terms.length; i += 1) {
       const term = terms[i]!;
       if (!lastOneCounts(term)) continue;
@@ -340,8 +361,8 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     unique,
     unstockedShown,
     extrasShown: extrasShown || uniqueArt,
-    replaced,
-    bracketed,
+    replaced: replaced ?? NO_TERMS,
+    bracketed: bracketed ?? NO_TERMS,
   };
 }
 
@@ -403,10 +424,37 @@ function alreadyAtEnd(
   if (len < termLen) return false;
   if (len === termLen) return text === plainTerm;
   const before = len - termLen - 1;
-  if (text.charCodeAt(before) !== 32) return false;
-  if (!text.endsWith(plainTerm)) return false;
+  if (!isSpaceAt(text, before)) return false;
+  if (!endsWithOf(text, plainTerm)) return false;
   if (unclosedOf(text, before) !== "") return false;
-  return !mightMentionInfo(text.slice(0, before), info, switchMention);
+  return !mightMentionBetween(text, 0, before, info, switchMention);
+}
+
+function alreadyBeforeEnd(
+  text: string,
+  info: DisplayOptionInfo,
+  switchMention: RegExp | undefined,
+  plainTerm: string,
+): boolean {
+  const start = indexIn(text, plainTerm);
+  if (start === -1) return false;
+  const end = start + plainTerm.length;
+  if (end >= text.length || !isSpaceAt(text, end)) return false;
+  if (start > 0) {
+    const before = start - 1;
+    if (!isSpaceAt(text, before)) return false;
+    if (mightMentionBetween(text, 0, before, info, switchMention)) return false;
+    if (mayOpenQuoteOrPattern(text, before) || unclosedOf(text, before) !== "") return false;
+  }
+  return !mightMentionBetween(text, end + 1, text.length, info, switchMention);
+}
+
+function mayOpenQuoteOrPattern(text: string, end: number): boolean {
+  for (let i = 0; i < end; i += 1) {
+    const code = codeAt(text, i);
+    if (code === 39 || code === 47 || code >= 8216) return true;
+  }
+  return false;
 }
 
 // Sets a display option, for M5's sort selector and "show cards no shop has" switch
@@ -441,7 +489,10 @@ export function setDisplayOption(text: string, word: string, value: string): str
   if (!mightMentionInfo(text, info, switchMention)) {
     return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);
   }
-  const reading = readSyntax(text);
+  if (plainTerm !== undefined && alreadyBeforeEnd(text, info, switchMention, plainTerm)) {
+    return text;
+  }
+  const reading = syntaxOf(text);
   let first: SyntaxTerm | undefined;
   let doomed: Set<SyntaxTerm> | undefined;
   for (let i = 0; i < reading.terms.length; i += 1) {
@@ -489,7 +540,7 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
     switchMention = entry.switchMention;
   }
   if (info && !mightMentionInfo(text, info, switchMention)) return text;
-  const reading = readSyntax(text);
+  const reading = syntaxOf(text);
   let doomed: Set<SyntaxTerm> | undefined;
   for (let i = 0; i < reading.terms.length; i += 1) {
     const term = reading.terms[i]!;
@@ -500,6 +551,21 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
   if (!doomed) return text;
   return edit(text, deletions(reading, doomed));
 }
+
+function syntaxOf(text: string): SyntaxReading {
+  if (text === lastSyntaxText) return lastSyntaxReading;
+  const reading = text === olderSyntaxText ? olderSyntaxReading : readSyntax(text);
+  olderSyntaxText = lastSyntaxText;
+  olderSyntaxReading = lastSyntaxReading;
+  lastSyntaxText = text;
+  lastSyntaxReading = reading;
+  return reading;
+}
+
+let lastSyntaxText = "";
+let lastSyntaxReading = readSyntax("");
+let olderSyntaxText = "";
+let olderSyntaxReading = lastSyntaxReading;
 
 // Whether the term is one for the display option: any term of the word, typed with any
 // comparison; for a switch option (include:), only those with the value.
@@ -528,17 +594,17 @@ function appendText(text: string, unclosed: string, termText: string): string {
 
 function replaceOne(text: string, span: Span, replacement: string): string {
   const spaced = span.end < text.length && !endsPlainValueAt(text, span.end);
-  const apart = span.start > 0 && runsOnCode(text.charCodeAt(span.start - 1));
+  const apart = span.start > 0 && runsOnCode(codeAt(text, span.start - 1));
   if (
     !apart &&
     !spaced &&
     span.end - span.start === replacement.length &&
-    text.startsWith(replacement, span.start)
+    startsWithOf(text, replacement, span.start)
   ) {
     return text;
   }
   const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
-  return text.slice(0, span.start) + written + text.slice(span.end);
+  return sliceOf(text, 0, span.start) + written + sliceOf(text, span.end);
 }
 
 // Whether a part goes entirely: a doomed term, or a group whose parts all go.
@@ -585,6 +651,7 @@ function deletions(reading: SyntaxReading, doomed: Set<SyntaxTerm>): Edit[] {
 // apart from it, as an is: value would run on into it: `not:x++` is not:x and ++, and
 // setting unique:art there gives `not:x unique:art`, not the is: value `xunique`.
 function edit(text: string, edits: Edit[]): string {
+  if (edits.length === 1) return applyEdit(text, edits[0]!);
   const merged: Edit[] = [];
   for (const next of [...edits].sort((a, b) => a.span.start - b.span.start)) {
     const last = merged.at(-1);
@@ -594,20 +661,21 @@ function edit(text: string, edits: Edit[]): string {
       merged.push({ span: { ...next.span }, text: next.text });
     }
   }
-  return merged.reduceRight((result, { span, text: replacement }) => {
-    const spaced =
-      replacement === ""
-        ? joins(result, span.start, span.end)
-        : span.end < result.length && !endsPlainValueAt(result, span.end);
-    const apart =
-      replacement !== "" && span.start > 0 && runsOnCode(result.charCodeAt(span.start - 1));
-    const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
-    return result.slice(0, span.start) + written + result.slice(span.end);
-  }, text);
+  return merged.reduceRight(applyEdit, text);
+}
+
+function applyEdit(text: string, { span, text: replacement }: Edit): string {
+  const spaced =
+    replacement === ""
+      ? joins(text, span.start, span.end)
+      : span.end < text.length && !endsPlainValueAt(text, span.end);
+  const apart = replacement !== "" && span.start > 0 && runsOnCode(codeAt(text, span.start - 1));
+  const written = (apart ? " " : "") + replacement + (spaced ? " " : "");
+  return sliceOf(text, 0, span.start) + written + sliceOf(text, span.end);
 }
 
 function isSpaceAt(text: string, index: number): boolean {
-  const code = text.charCodeAt(index);
+  const code = codeAt(text, index);
   if (code === 32) return true;
   if (code > 32 && code < 128) return false;
   if (code >= 9 && code <= 13) return true;
@@ -626,7 +694,7 @@ function isBlank(text: string): boolean {
 }
 
 function endsPlainValueAt(text: string, index: number): boolean {
-  const code = text.charCodeAt(index);
+  const code = codeAt(text, index);
   if (code > 41 && code < 128) return false;
   if (code === 32 || code === 40 || code === 41) return true;
   if (code > 32 && code < 40) return false;
@@ -651,12 +719,12 @@ function runsOnCode(code: number): boolean {
 
 function joins(text: string, start: number, end: number): boolean {
   if (start === 0 || end >= text.length) return false;
-  if (opensBracketAt(text, start - 1) || text.charCodeAt(end) === 41) return false;
+  if (opensBracketAt(text, start - 1) || codeAt(text, end) === 41) return false;
   return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);
 }
 
 // Whether the character at `index` is a `(` that opens a bracket, not one a name word runs
 // on through (LOC-32).
 function opensBracketAt(text: string, index: number): boolean {
-  return text.charCodeAt(index) === 40 && unclosedOf(text, index + 1) !== unclosedOf(text, index);
+  return codeAt(text, index) === 40 && unclosedOf(text, index + 1) !== unclosedOf(text, index);
 }

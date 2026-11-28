@@ -683,7 +683,7 @@ function restOf(part: Part | null, dropped: (term: Term) => boolean): Rest | nul
 function otherOptionsOf(options: DisplayOptions, asked: Asked) {
   const { word, value } = asked;
   const isFor = isTermFor(asked);
-  const others = (terms: Term[]) =>
+  const others = (terms: readonly Term[]) =>
     terms.filter((term) => !isFor(term)).map((term) => ({ ...meaningOf(term), negated: false }));
   return {
     order: word === "order" ? null : options.order,
