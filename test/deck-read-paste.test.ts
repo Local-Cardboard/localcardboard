@@ -1,12 +1,14 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { afterAll, describe, expect, it } from "vitest";
+import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
+import { errorMessage } from "@/lib/error-message";
 
 function read(...lines: string[]): DeckList {
   const result = readPastedDeck(lines.join("\n"));
@@ -352,17 +354,28 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
   const folder = mkdtempSync(join(tmpdir(), "deck-paste-"));
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
-  const deck = (args: string[], input?: string) => {
-    const ran = spawnSync(
-      resolve("node_modules/.bin/tsx"),
-      [resolve("src/lib/deck/command.ts"), ...args, "--parse-only"],
-      { encoding: "utf8", input },
-    );
-    return { status: ran.status, out: ran.stdout.trim().split("\n"), error: ran.stderr.trim() };
+  // Runs in this process, with `input` as standard input, a thrown error printed as the
+  // command prints it.
+  const deck = async (args: string[], input = "") => {
+    let out = "";
+    const lines = () => out.trim().split("\n");
+    try {
+      await runDeckCommand([...args, "--parse-only"], {
+        withDb: () => {
+          throw new Error("--parse-only connects to no database");
+        },
+        readStdin: async () => input,
+        print: (text) => (out += `${text}\n`),
+      });
+      return { status: 0, out: lines(), error: "" };
+    } catch (error) {
+      return { status: 1, out: lines(), error: `deck: ${errorMessage(error)}` };
+    }
   };
 
-  // Pauses after each part, once the command has taken it, as a pipe from a slow program
-  // does. A part larger than the pipe holds is still being read when the pause starts.
+  // Starts the command, and pauses after each part, once the command has taken it, as a
+  // pipe from a slow program does. A part larger than the pipe holds is still being read
+  // when the pause starts.
   const deckThroughPipe = async (parts: string[]) => {
     const child = spawn(resolve("node_modules/.bin/tsx"), [
       resolve("src/lib/deck/command.ts"),
@@ -401,7 +414,7 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
   });
 
   it("refuses a deck list from standard input past 1,000 entries", async () => {
-    expect(await deckThroughPipe(["1 Shock\n".repeat(350_000)])).toEqual({
+    expect(await deck(["--paste", "-"], "1 Shock\n".repeat(350_000))).toEqual({
       status: 1,
       out: [""],
       error:
@@ -409,8 +422,8 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
     });
   });
 
-  it("reads a deck list from standard input", () => {
-    const { status, out } = deck(["--paste", "-"], MOXFIELD_PLAIN_TEXT.join("\n"));
+  it("reads a deck list from standard input", async () => {
+    const { status, out } = await deck(["--paste", "-"], MOXFIELD_PLAIN_TEXT.join("\n"));
     expect(status).toBe(0);
     expect(out.filter((line) => !line.startsWith("  "))).toEqual([
       "Counted: 18 copies in 17 entries",
@@ -422,10 +435,10 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
     ]);
   });
 
-  it("reads a deck list from a file, printing the lines it left out", () => {
+  it("reads a deck list from a file, printing the lines it left out", async () => {
     const path = join(folder, "arena.txt");
     writeFileSync(path, ["About", "Name Burn", "", "Deck", "4 Shock", "Creatures (20)"].join("\n"));
-    expect(deck(["--paste", path])).toEqual({
+    expect(await deck(["--paste", path])).toEqual({
       status: 0,
       out: [
         "Counted: 4 copies in 1 entry",
@@ -437,13 +450,13 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
     });
   });
 
-  it("reads Cockatrice's deck list, its SB: lines into the sideboard", () => {
+  it("reads Cockatrice's deck list, its SB: lines into the sideboard", async () => {
     const path = join(folder, "cockatrice.txt");
     writeFileSync(
       path,
       ["4 Plains", "2X Path to Exile", "SB: 1 Duress", "SB: 1 Lurrus of the Dream-Den"].join("\n"),
     );
-    expect(deck(["--paste", path])).toEqual({
+    expect(await deck(["--paste", path])).toEqual({
       status: 0,
       out: [
         "Counted: 8 copies in 4 entries",
@@ -458,8 +471,8 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
     });
   });
 
-  it("refuses --saved with --paste", () => {
-    expect(deck(["--saved", "deck.json", "--paste", "-"], "4 Shock")).toEqual({
+  it("refuses --saved with --paste", async () => {
+    expect(await deck(["--saved", "deck.json", "--paste", "-"], "4 Shock")).toEqual({
       status: 1,
       out: [""],
       error: "deck: --saved and --paste each name a deck to read: give one",

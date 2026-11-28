@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runSearchCommand } from "@/db/search/command";
 import { landNamesMatchingNoCard } from "@/db/search/land-lists";
 import { loadShops } from "@/db/shops";
+import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import { runCommand, type Ran } from "./command";
@@ -27,9 +29,11 @@ import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 // npm run search itself (src/db/search/command.ts): what it prints for each flag, and
 // its exit code, on the search test cards with made-up stock. The search it runs is
 // tested through search() in the other search-*.test.ts files; its wrong flags in
-// command-flags.test.ts. The command connects by DATABASE_URL, so this needs Postgres.
+// command-flags.test.ts. Most tests run it in this process through runSearchCommand, on
+// the test database. Two start the command, which connects by DATABASE_URL, so this
+// needs Postgres.
 
-const search = (...args: string[]) => runCommand("src/db/search/command.ts", args);
+const searchCommand = (...args: string[]) => runCommand("src/db/search/command.ts", args);
 
 const tagIdOf = (kind: TagKind, slug: string) => {
   const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
@@ -57,9 +61,21 @@ const pagedPrintings = Array.from({ length: 176 }, (_, n) =>
 
 const cardLines = ({ stdout }: Ran) => stdout.split("\n").filter((line) => line.startsWith("  "));
 
-// Each search takes about half a second to start and run, --every-word a few seconds.
 describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   let database: TestDatabase;
+
+  // What the command prints for these arguments and its exit code, a thrown error
+  // printed as the command prints it.
+  const search = async (...args: string[]): Promise<Ran> => {
+    let stdout = "";
+    const print = (text: string) => (stdout += `${text}\n`);
+    try {
+      const status = await runSearchCommand(args, { withDb: (work) => work(database.db), print });
+      return { status, stdout, stderr: "" };
+    } catch (error) {
+      return { status: 1, stdout, stderr: `search: ${errorMessage(error)}\n` };
+    }
+  };
 
   beforeAll(async () => {
     database = await openTestDatabase();
@@ -93,7 +109,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   });
 
   it("prints the count, then each card's printing, release date and the shops with their lowest price", async () => {
-    expect(await search("bolt or shock")).toEqual({
+    expect(await searchCommand("bolt or shock")).toEqual({
       status: 0,
       stdout: [
         "4 cards, page 1 of 1",
@@ -244,15 +260,15 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     ]);
   });
 
-  // The test database's only connection holds the lock, so the search waits out its 5
-  // seconds and is stopped (decision 71).
+  // The test database's only connection holds the lock, so the started command's search
+  // waits out its 5 seconds and is stopped (decision 71).
   it(
     "with --each, marks a search stopped after 5 seconds as slow",
     { timeout: 20_000 },
     async () => {
       const ran = await database.db.transaction(async (tx) => {
         await tx.execute(sql`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`);
-        return search("--each", "bolt shop:nowhere");
+        return searchCommand("--each", "bolt shop:nowhere");
       });
       expect(ran).toMatchObject({ status: 1, stderr: "" });
       expect(eachLines(ran.stdout)).toEqual([
