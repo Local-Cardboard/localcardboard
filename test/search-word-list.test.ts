@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WORD_GROUPS } from "@/db/search/engine";
 import { representativeOrder } from "@/db/search/representative";
 import { readSearch } from "@/lib/search/reader";
-import { searchWords, type ValueSpec } from "@/lib/search/words";
+import { everyBuiltListedValue, searchWords, type ValueSpec } from "@/lib/search/words";
 
 // Every entry in the word list whose treatment search can reach: each word, unless
 // all its values come from its list, and each listed value.
@@ -20,6 +20,19 @@ describe("the search word list", () => {
   it("marks every word and value either built or as having no data", () => {
     const marked = entries().map(([entry, spec]) => [entry, spec.built === true, !!spec.noData]);
     expect(marked.filter(([, built, noData]) => built === noData)).toEqual([]);
+  });
+
+  it("gives each built listed value as one search, and no other value", () => {
+    const searches = everyBuiltListedValue();
+    const built = entries().filter(([entry, spec]) => entry.includes(":") && spec.built);
+    const isOption = (entry: string) =>
+      searchWords[entry.split(":")[0]!]?.kind === "display-option";
+    expect(new Set(searches).size).toBe(searches.length);
+    expect(searches.toSorted()).toEqual(
+      built
+        .map(([entry]) => (isOption(entry) ? `game:paper include:unstocked ${entry}` : entry))
+        .toSorted(),
+    );
   });
 
   // Many groups add is: words, so two could claim one value, and one group's condition
