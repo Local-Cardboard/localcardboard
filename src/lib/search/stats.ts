@@ -1,6 +1,7 @@
 // Reading the values of the mana value and stats words, `mv`, `pow`, `tou`, `pt` and
 // `loy`, and the number every number word takes, as Scryfall takes them (research note
 // §1.2, §1.4 and §2). Pure: the search conditions use these readings.
+import { codeAt } from "./string-methods";
 import type { Read } from "./read";
 import type { Comparison } from "./reader";
 
@@ -46,7 +47,7 @@ for (const spelling of longestFirst) {
 }
 
 export function leadingSide(value: string): string | undefined {
-  const first = value.charCodeAt(0);
+  const first = codeAt(value, 0);
   const spellings = first < 128 ? SIDES_BY_FIRST_CODE[first] : undefined;
   if (spellings === undefined) return undefined;
   for (let i = 0; i < spellings.length; i += 1) {
@@ -62,7 +63,7 @@ export function leadingSide(value: string): string | undefined {
 function startsWithInAnyCase(value: string, lower: string): boolean {
   if (value.length < lower.length) return false;
   for (let i = 0; i < lower.length; i += 1) {
-    if ((value.charCodeAt(i) | 32) !== lower.charCodeAt(i)) return false;
+    if ((codeAt(value, i) | 32) !== codeAt(lower, i)) return false;
   }
   return true;
 }
@@ -96,16 +97,16 @@ function isStarOrXyz(code: number): boolean {
 export function leadingNumber(value: string): string | undefined {
   const len = value.length;
   if (len === 0) return undefined;
-  const first = value.charCodeAt(0);
+  const first = codeAt(value, 0);
   if (isAsciiDigitOrDot(first)) {
     let i = 1;
-    while (i < len && isAsciiDigitOrDot(value.charCodeAt(i))) i += 1;
+    while (i < len && isAsciiDigitOrDot(codeAt(value, i))) i += 1;
     return i === len ? value : value.slice(0, i);
   }
   if (first === 45) {
-    if (len > 1 && isAsciiDigitOrDot(value.charCodeAt(1))) {
+    if (len > 1 && isAsciiDigitOrDot(codeAt(value, 1))) {
       let i = 2;
-      while (i < len && isAsciiDigitOrDot(value.charCodeAt(i))) i += 1;
+      while (i < len && isAsciiDigitOrDot(codeAt(value, i))) i += 1;
       return i === len ? value : value.slice(0, i);
     }
     return undefined;
@@ -124,26 +125,26 @@ function readNumber(typed: string): string | undefined {
   const len = typed.length;
   if (len === 0) return undefined;
   if (len === 1) {
-    const code = typed.charCodeAt(0);
+    const code = codeAt(typed, 0);
     if (isAsciiDigit(code)) return typed;
     if (isStarOrXyz(code) || code === 46) return "0";
     return undefined;
   }
-  let i = typed.charCodeAt(0) === 45 ? 1 : 0;
+  let i = codeAt(typed, 0) === 45 ? 1 : 0;
   let end = 0;
-  const first = typed.charCodeAt(i);
+  const first = codeAt(typed, i);
   if (isAsciiDigit(first)) {
     i += 1;
-    while (i < len && isAsciiDigit(typed.charCodeAt(i))) i += 1;
-    if (i < len && typed.charCodeAt(i) === 46) {
+    while (i < len && isAsciiDigit(codeAt(typed, i))) i += 1;
+    if (i < len && codeAt(typed, i) === 46) {
       i += 1;
-      while (i < len && isAsciiDigit(typed.charCodeAt(i))) i += 1;
+      while (i < len && isAsciiDigit(codeAt(typed, i))) i += 1;
     }
     end = i;
   } else if (first === 46) {
-    if (i + 1 < len && isAsciiDigit(typed.charCodeAt(i + 1))) {
+    if (i + 1 < len && isAsciiDigit(codeAt(typed, i + 1))) {
       i += 2;
-      while (i < len && isAsciiDigit(typed.charCodeAt(i))) i += 1;
+      while (i < len && isAsciiDigit(codeAt(typed, i))) i += 1;
       end = i;
     } else {
       i += 1;
@@ -153,7 +154,7 @@ function readNumber(typed: string): string | undefined {
   }
   if (i === len) return end === len ? typed : "0";
   for (; i < len; i += 1) {
-    if (!isAsciiDigitOrDot(typed.charCodeAt(i))) return undefined;
+    if (!isAsciiDigitOrDot(codeAt(typed, i))) return undefined;
   }
   return end === 0 ? "0" : typed.slice(0, end);
 }

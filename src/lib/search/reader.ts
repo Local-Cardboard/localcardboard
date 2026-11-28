@@ -1,3 +1,4 @@
+import { codeAt, indexIn, sliceOf } from "./string-methods";
 import {
   compiledReadsAsName,
   type CompiledWord,
@@ -211,28 +212,28 @@ function readInternal(text: string, withTreatment: boolean): SearchReading {
 // pairs with none (isLoneHyphen), and the words module and `marksAsRead` read it as a
 // hyphen after pairing (research note §2, "A non-breaking hyphen").
 function textAsRead(text: string): string {
-  let i = text.indexOf("\u2011");
+  let i = indexIn(text, "\u2011");
   if (i === -1) return text;
   const len = text.length;
   let out = "";
   let copied = 0;
   while (i !== -1) {
-    const prev = i > 0 ? text.charCodeAt(i - 1) : 0;
-    const next = i + 1 < len ? text.charCodeAt(i + 1) : 0;
+    const prev = i > 0 ? codeAt(text, i - 1) : 0;
+    const next = i + 1 < len ? codeAt(text, i + 1) : 0;
     if (prev !== 45 && prev !== 8209 && next !== 45 && next !== 8209) {
-      out += text.slice(copied, i) + "-";
+      out += sliceOf(text, copied, i) + "-";
       copied = i + 1;
     }
-    i = text.indexOf("\u2011", i + 1);
+    i = indexIn(text, "\u2011", i + 1);
   }
-  return copied === 0 ? text : out + text.slice(copied);
+  return copied === 0 ? text : out + sliceOf(text, copied);
 }
 
 // A hyphen that doesn't pair with the next character into an em dash: a hyphen with no
 // hyphen after it, or a non-breaking hyphen that textAsRead kept. The text ends at `len`.
 function isLoneHyphen(text: string, i: number, len = text.length): boolean {
-  const code = text.charCodeAt(i);
-  return code === 8209 || (code === 45 && (i + 1 === len || text.charCodeAt(i + 1) !== 45));
+  const code = codeAt(text, i);
+  return code === 8209 || (code === 45 && (i + 1 === len || codeAt(text, i + 1) !== 45));
 }
 
 // `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone:
@@ -333,7 +334,7 @@ function isWordChar(code: number): boolean {
 function nameWordEnd(text: string, from: number, len = text.length): number {
   let end = from;
   while (end < len) {
-    const code = text.charCodeAt(end);
+    const code = codeAt(text, end);
     if (code === 40 ? emDashBefore(text, end) : isPlainEndCode(code)) break;
     end += 1;
   }
@@ -343,17 +344,17 @@ function nameWordEnd(text: string, from: number, len = text.length): number {
 // Whether an em dash ends right before `i`: a typed one, or the second of two hyphens
 // paired from the left, as Scryfall pairs them.
 function emDashBefore(text: string, i: number): boolean {
-  const before = text.charCodeAt(i - 1);
+  const before = codeAt(text, i - 1);
   if (before === 8212) return true;
   if (before !== 45) return false;
   let run = 1;
-  while (run < i && text.charCodeAt(i - 1 - run) === 45) run += 1;
+  while (run < i && codeAt(text, i - 1 - run) === 45) run += 1;
   return run % 2 === 0;
 }
 
 // `++` or `@@` as a word of its own at `pos`, in text that ends at `len`.
 function shorthandAt(text: string, pos: number, len = text.length): Shorthand | undefined {
-  const first = text.charCodeAt(pos);
+  const first = codeAt(text, pos);
   const shorthands = first < 128 ? SHORTHANDS_BY_FIRST_CODE[first] : undefined;
   if (shorthands === undefined) return undefined;
   for (let i = 0; i < shorthands.length; i += 1) {
@@ -362,7 +363,7 @@ function shorthandAt(text: string, pos: number, len = text.length): Shorthand | 
     if (
       end <= len &&
       text.startsWith(shorthand.typed, pos) &&
-      (end === len || isPlainEndCode(text.charCodeAt(end)))
+      (end === len || isPlainEndCode(codeAt(text, end)))
     ) {
       return shorthand;
     }
@@ -375,12 +376,12 @@ function isConnector(text: string, start: number, end: number): boolean {
   const length = end - start;
   return (
     (length === 2 &&
-      (text.charCodeAt(start) | 32) === 111 &&
-      (text.charCodeAt(start + 1) | 32) === 114) ||
+      (codeAt(text, start) | 32) === 111 &&
+      (codeAt(text, start + 1) | 32) === 114) ||
     (length === 3 &&
-      (text.charCodeAt(start) | 32) === 97 &&
-      (text.charCodeAt(start + 1) | 32) === 110 &&
-      (text.charCodeAt(start + 2) | 32) === 100)
+      (codeAt(text, start) | 32) === 97 &&
+      (codeAt(text, start + 1) | 32) === 110 &&
+      (codeAt(text, start + 2) | 32) === 100)
   );
 }
 
@@ -396,7 +397,7 @@ function isConnector(text: string, start: number, end: number): boolean {
 function cutIsValueEnd(text: string, start: number, end: number, len = text.length): number {
   let i = start;
   while (i < end) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if (code < 128 && (CHAR_FLAGS[code]! & (CHAR_WORD | CHAR_DIGIT)) !== 0) {
       i += 1;
     } else if (isLoneHyphen(text, i, len)) {
@@ -412,7 +413,7 @@ function cutIsValueEnd(text: string, start: number, end: number, len = text.leng
 // it is a hyphen, as anywhere else: is:x‑-- is is:x- and the name word --, as it is on
 // Scryfall, where the two hyphens are an em dash first (LOC-27).
 function cutIsValue(value: string, end: number): string {
-  return textAsRead(value.slice(0, end));
+  return textAsRead(sliceOf(value, 0, end));
 }
 
 // Scryfall reads a word it doesn't know, then < or > with no = after it, as part of a
@@ -432,7 +433,7 @@ function searchWordAt(
   pureLower: boolean,
   spelling: number,
 ): CompiledWord | undefined {
-  return pureLower ? lowerSpellingAt(spelling)?.spec : resolveSearchWord(text.slice(start, end));
+  return pureLower ? lowerSpellingAt(spelling)?.spec : resolveSearchWord(sliceOf(text, start, end));
 }
 
 const UNCLOSED_QUOTE = -1;
@@ -738,9 +739,9 @@ function unclosedSlow(text: string, len: number): string {
 export function isNegatingWord(typed: string): boolean {
   return (
     typed.length === 3 &&
-    (typed.charCodeAt(0) | 32) === 110 &&
-    (typed.charCodeAt(1) | 32) === 111 &&
-    (typed.charCodeAt(2) | 32) === 116
+    (codeAt(typed, 0) | 32) === 110 &&
+    (codeAt(typed, 1) | 32) === 111 &&
+    (codeAt(typed, 2) | 32) === 116
   );
 }
 
@@ -774,7 +775,7 @@ class Reader {
     for (;;) {
       let first = 0;
       while (pos < len) {
-        first = text.charCodeAt(pos);
+        first = codeAt(text, pos);
         if (first > 32 && first < 128) break;
         if (
           first !== 32 &&
@@ -800,7 +801,7 @@ class Reader {
       if ((first === 45 || first === 8209) && isLoneHyphen(text, pos, len)) {
         negated = true;
         pos += 1;
-        first = pos < len ? text.charCodeAt(pos) : -1;
+        first = pos < len ? codeAt(text, pos) : -1;
       }
       let part: Part | null;
       if (first === -1) {
@@ -829,7 +830,7 @@ class Reader {
         let wordEnd = pos + 1;
         let opCode = -1;
         while (wordEnd < len) {
-          const code = text.charCodeAt(wordEnd);
+          const code = codeAt(text, wordEnd);
           if (code >= 97 && code <= 122) {
             spelling = spellingAfter(spelling, code);
             wordEnd += 1;
@@ -870,14 +871,14 @@ class Reader {
         // Two colons together are no comparison: on Scryfall t:dragon date<2026-11-01
         // name::dragon, drag::on and c::r are name words, which no name matches (Nov 27,
         // 2026; #651).
-        if (opCode === 58 && (wordEnd + 1 === len || text.charCodeAt(wordEnd + 1) !== 58)) {
+        if (opCode === 58 && (wordEnd + 1 === len || codeAt(text, wordEnd + 1) !== 58)) {
           comparison = ":";
           opEnd = wordEnd + 1;
         } else if (opCode === 61) {
           comparison = "=";
           opEnd = wordEnd + 1;
         } else if (opCode === 60) {
-          if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+          if (wordEnd + 1 < len && codeAt(text, wordEnd + 1) === 61) {
             comparison = "<=";
             opEnd = wordEnd + 2;
           } else {
@@ -885,14 +886,14 @@ class Reader {
             opEnd = wordEnd + 1;
           }
         } else if (opCode === 62) {
-          if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+          if (wordEnd + 1 < len && codeAt(text, wordEnd + 1) === 61) {
             comparison = ">=";
             opEnd = wordEnd + 2;
           } else {
             comparison = ">";
             opEnd = wordEnd + 1;
           }
-        } else if (opCode === 33 && wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+        } else if (opCode === 33 && wordEnd + 1 < len && codeAt(text, wordEnd + 1) === 61) {
           comparison = "!=";
           opEnd = wordEnd + 2;
         }
@@ -904,14 +905,14 @@ class Reader {
             known?.typed ??
             (pureLower && wordLength === 1
               ? SINGLE_LETTERS[first - 97]!
-              : text.slice(pos, wordEnd));
+              : sliceOf(text, pos, wordEnd));
           spec = pureLower ? known?.spec : resolveSearchWord(typed);
           if (readsAsNameWord(comparison, spec)) comparison = undefined;
         }
         if (comparison === undefined) {
           const end = nameWordEnd(text, wordEnd, len);
           const value =
-            end === pos + 1 && pureLower ? SINGLE_LETTERS[first - 97]! : text.slice(pos, end);
+            end === pos + 1 && pureLower ? SINGLE_LETTERS[first - 97]! : sliceOf(text, pos, end);
           const term: Term = {
             type: "term",
             word: "name",
@@ -929,12 +930,12 @@ class Reader {
           pos = end;
         } else {
           const word = spec ? spec.word : pureLower ? typed : typed.toLowerCase();
-          const valFirst = opEnd < len ? text.charCodeAt(opEnd) : -1;
+          const valFirst = opEnd < len ? codeAt(text, opEnd) : -1;
           if (valFirst > 47 && valFirst < 128) {
             // A plain value, up to the next space or bracket.
             let end = opEnd + 1;
             while (end < len) {
-              const c = text.charCodeAt(end);
+              const c = codeAt(text, end);
               if (c > 41 && c < 128) {
                 end += 1;
                 continue;
@@ -942,7 +943,7 @@ class Reader {
               if (c < 128 ? (CHAR_FLAGS[c]! & CHAR_PLAIN_END) !== 0 : isUnicodeSpace(c)) break;
               end += 1;
             }
-            let value = text.slice(opEnd, end);
+            let value = sliceOf(text, opEnd, end);
             // A number word's plain value ends early (keyedSlow says how).
             if (!negated && spec?.comparesNumbers) {
               const leading = leadingValue(value);
@@ -1057,7 +1058,7 @@ class Reader {
     const { text } = this;
     const len = text.length;
     const inner = this.level(depth + 1);
-    if (this.pos < len && text.charCodeAt(this.pos) === 41) this.pos += 1;
+    if (this.pos < len && codeAt(text, this.pos) === 41) this.pos += 1;
     else this.openBrackets += 1;
     if (!inner) {
       this.skip(start, this.pos, "has nothing inside");
@@ -1160,11 +1161,11 @@ class Reader {
     // t:dragon date<2026-11-01 t:( gives the 289 cards of t, and t:(t:legendary) and
     // t=(t:legendary) are refused there, the ) closing nothing (Nov 27, 2026; LOC-32).
     if (rawValue === "" && form === "plain") {
-      if (this.pos < this.text.length && this.text.charCodeAt(this.pos) === 40) {
+      if (this.pos < this.text.length && codeAt(this.text, this.pos) === 40) {
         this.pos = nameWordEnd(this.text, this.pos);
       }
       if (comparison !== ":") {
-        const runOn = this.text.slice(opEnd, this.pos);
+        const runOn = sliceOf(this.text, opEnd, this.pos);
         if (!spec || !compiledReadsAsName(spec, runOn, "plain", comparison)) {
           return this.skip(start, this.pos, "has no value");
         }
@@ -1186,7 +1187,7 @@ class Reader {
         "name",
         "",
         ":",
-        this.text.slice(pos, this.pos),
+        sliceOf(this.text, pos, this.pos),
         "plain",
         '"',
         false,
@@ -1255,9 +1256,9 @@ class Reader {
     // !(t:legendary) is refused (Nov 27, 2026; LOC-32).
     if (first === 33) {
       this.pos = pos + 1;
-      if (this.pos < text.length && text.charCodeAt(this.pos) === 40) {
+      if (this.pos < text.length && codeAt(text, this.pos) === 40) {
         this.pos = nameWordEnd(text, this.pos);
-        const value = text.slice(pos, this.pos);
+        const value = sliceOf(text, pos, this.pos);
         return this.makeTerm(start, "name", "", ":", value, "plain", '"', false, negated, SEARCHED);
       }
       const value = this.value(false);
@@ -1299,9 +1300,9 @@ class Reader {
     // nothing, negated, which matches no name.
     let value = this.value(false);
     if (value === "" && this.valueForm === "quoted") return this.skip(start, this.pos, "is empty");
-    if (this.valueForm === "plain" && this.pos < text.length && text.charCodeAt(this.pos) === 40) {
+    if (this.valueForm === "plain" && this.pos < text.length && codeAt(text, this.pos) === 40) {
       this.pos = nameWordEnd(text, this.pos);
-      value = text.slice(pos, this.pos);
+      value = sliceOf(text, pos, this.pos);
     }
     return this.makeTerm(
       start,
@@ -1327,11 +1328,11 @@ class Reader {
       this.valueForm = "plain";
       return "";
     }
-    const first = text.charCodeAt(start);
+    const first = codeAt(text, start);
     if (first > 47 && first < 128) {
       let end = start + 1;
       while (end < len) {
-        const c = text.charCodeAt(end);
+        const c = codeAt(text, end);
         if (c > 41 && c < 128) {
           end += 1;
           continue;
@@ -1341,7 +1342,7 @@ class Reader {
       }
       this.pos = end;
       this.valueForm = "plain";
-      return text.slice(start, end);
+      return sliceOf(text, start, end);
     }
     // The two kinds of quote mark, as Scryfall reads them (measured Nov 23, 2026,
     // research note §2, "Quote marks"): a value opened with any mark of a kind closes at
@@ -1353,7 +1354,7 @@ class Reader {
       if (first === 34 || first === 8220 || first === 8221) {
         let close = start + 1;
         while (close < len) {
-          const code = text.charCodeAt(close);
+          const code = codeAt(text, close);
           if (code > 34 && code < 8220) {
             close += 1;
             continue;
@@ -1368,12 +1369,12 @@ class Reader {
           this.pos = close < len ? close + 1 : len;
           this.valueForm = "quoted";
           this.valueQuote = '"';
-          return text.slice(start + 1, close);
+          return sliceOf(text, start + 1, close);
         }
       } else if (first === 39 || first === 8216 || first === 8217) {
         let close = start + 1;
         while (close < len) {
-          const code = text.charCodeAt(close);
+          const code = codeAt(text, close);
           if (code > 39 && code < 8216) {
             close += 1;
             continue;
@@ -1385,18 +1386,18 @@ class Reader {
           this.pos = close + 1;
           this.valueForm = "quoted";
           this.valueQuote = "'";
-          return text.slice(start + 1, close);
+          return sliceOf(text, start + 1, close);
         }
       }
     }
     if (patterns && first === 47) {
       // `\` escapes the next character, so `\/` doesn't end the pattern.
       for (let i = start + 1; i < len;) {
-        const code = text.charCodeAt(i);
+        const code = codeAt(text, i);
         if (code === 47) {
           this.pos = i + 1;
           this.valueForm = "regex";
-          return text.slice(start + 1, i);
+          return sliceOf(text, start + 1, i);
         }
         i += code === 92 ? 2 : 1;
       }
@@ -1406,14 +1407,14 @@ class Reader {
       return "";
     }
     let end = start + 1;
-    while (end < len && !isPlainEndCode(text.charCodeAt(end))) end += 1;
+    while (end < len && !isPlainEndCode(codeAt(text, end))) end += 1;
     this.pos = end;
     this.valueForm = "plain";
-    return text.slice(start, end);
+    return sliceOf(text, start, end);
   }
 
   private skip(start: number, end: number, reason: string): null {
-    const entry: Skipped = { text: this.text.slice(start, end), span: { start, end }, reason };
+    const entry: Skipped = { text: sliceOf(this.text, start, end), span: { start, end }, reason };
     if (this.skipped === null) this.skipped = [entry];
     else this.skipped.push(entry);
     return null;

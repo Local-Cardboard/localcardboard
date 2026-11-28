@@ -4,6 +4,7 @@
 // its reason, and the rest of the search runs (decision 56). Every other word is
 // built, and marked `built`; docs/agents/search-words.md has the steps and the pieces
 // to reuse.
+import { codeAt } from "./string-methods";
 import { readColours, readProducedMana, withoutMarks } from "./colours";
 import { readDate } from "./dates";
 import { readLanguage } from "./languages";
@@ -126,7 +127,7 @@ function withoutUnderscoresAndHyphens(text: string): string {
   let result = "";
   let start = 0;
   for (let i = 0; i < len; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if (code === 95 || code === 45 || code === 8209) {
       if (i > start) result += text.slice(start, i);
       start = i + 1;
@@ -959,7 +960,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
 
 function hasUpperOrNonAscii(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if ((code >= 65 && code <= 90) || code >= 128) return true;
   }
   return false;
@@ -967,7 +968,7 @@ function hasUpperOrNonAscii(text: string): boolean {
 
 function isLowerAsciiAlnum(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
+    const code = codeAt(text, i);
     if ((code < 97 || code > 122) && (code < 48 || code > 57)) return false;
   }
   return true;
@@ -1086,7 +1087,7 @@ export function resolveSearchWord(typed: string): CompiledWord | undefined {
   let hasUpper = false;
   let hasMark = false;
   for (let i = 0; i < len; i += 1) {
-    const code = typed.charCodeAt(i);
+    const code = codeAt(typed, i);
     if (code === 95 || code === 45 || code === 8209) hasMark = true;
     else if ((code >= 65 && code <= 90) || code >= 128) hasUpper = true;
   }
