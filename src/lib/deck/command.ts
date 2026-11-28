@@ -21,6 +21,7 @@ import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { getDb } from "@/db/client";
+import type { Db } from "@/db/query";
 import type { FoundShop } from "@/db/shops";
 import type { WrittenCard } from "@/db/written-cards";
 import { readArea } from "@/lib/command-args";
@@ -61,7 +62,11 @@ function readMode(flag = "any") {
   return parsed.data;
 }
 
-async function readDeck(saved: string | undefined, paste: string | undefined): Promise<DeckList> {
+async function readDeck(
+  saved: string | undefined,
+  paste: string | undefined,
+  readStdin: () => Promise<string>,
+): Promise<DeckList> {
   if (saved !== undefined && paste !== undefined) {
     throw new Error("--saved and --paste each name a deck to read: give one");
   }
@@ -71,7 +76,7 @@ async function readDeck(saved: string | undefined, paste: string | undefined): P
   const result =
     paste === undefined
       ? readMoxfieldDeck(JSON.parse(readFileSync(saved!, "utf8")))
-      : readPastedDeck(paste === "-" ? await text(process.stdin) : readFileSync(paste, "utf8"));
+      : readPastedDeck(paste === "-" ? await readStdin() : readFileSync(paste, "utf8"));
   if (!result.ok) throw new Error(result.message);
   return result.deck;
 }
@@ -180,8 +185,19 @@ function dollars(cents: number): string {
   return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
-try {
+// What npm run deck reads and writes besides its arguments: the database, which only a
+// check connects to, standard input for --paste -, and the lines it prints.
+interface DeckIo {
+  withDb<T>(work: (db: Db) => Promise<T>): Promise<T>;
+  readStdin(): Promise<string>;
+  print(text: string): void;
+}
+
+// Runs npm run deck on its arguments. A wrong flag or flag value, a deck it can't read
+// or a check past its time limit throws.
+export async function runDeckCommand(args: string[], { withDb, readStdin, print }: DeckIo) {
   const { values } = parseArgs({
+    args,
     options: {
       saved: { type: "string" },
       paste: { type: "string" },
@@ -196,42 +212,56 @@ try {
   const sections = includedSections(include);
   const mode = readMode(values.mode);
   const area = readArea(values.place, values.miles);
-  const deck = await readDeck(values.saved, values.paste);
+  const deck = await readDeck(values.saved, values.paste, readStdin);
   if (values["parse-only"]) {
-    console.log(describe(deck, sections).join("\n"));
-  } else {
-    const db = getDb();
-    try {
-      const check = await checkDeck(db, deck, { include, mode, area });
-      if (!check.ok) throw new Error("the check took longer than its time limit");
-      const found = new Map(check.entries.map(({ entry, card }) => [entry, card]));
-      const lines = describe(deck, sections, (entry) => describeFound(found.get(entry)!, entry));
-      const counted = check.entries.reduce((sum, { entry }) => sum + entry.quantity, 0);
-      const missed = check.entries.filter(({ card }) => card.found !== "card");
-      const missedCopies = missed.reduce((sum, { entry }) => sum + entry.quantity, 0);
-      lines.push(`Found: ${counted - missedCopies} of ${copyCount(counted)}`);
-      lines.push(
-        mode === "any"
-          ? "Any printing counts, cheapest copies first."
-          : `Exact printings only: ${copyCount(check.cover.exactShortfall)} name no printing we hold.`,
-      );
-      const covering = check.cover.shops.filter(({ covered }) => covered > 0);
-      lines.push(`Shops, most copies covered first:`);
-      for (const cover of covering) lines.push(...describeShop(cover, counted));
-      const none = check.cover.shops.length - covering.length;
-      if (none === 1) lines.push("  1 more counted shop covers none");
-      if (none > 1) lines.push(`  ${none} more counted shops cover none`);
-      if (check.shopsLeftOut > 0) {
-        const leftOut =
-          check.shopsLeftOut === 1 ? "1 counted shop" : `${check.shopsLeftOut} counted shops`;
-        lines.push(`Stock read stopped at its most lines: ${leftOut} left out`);
-      }
-      console.log(lines.join("\n"));
-    } finally {
-      await db.$client.end();
-    }
+    print(describe(deck, sections).join("\n"));
+    return;
   }
-} catch (error) {
-  console.error(`deck: ${errorMessage(error)}`);
-  process.exit(1);
+  await withDb(async (db) => {
+    const check = await checkDeck(db, deck, { include, mode, area });
+    if (!check.ok) throw new Error("the check took longer than its time limit");
+    const found = new Map(check.entries.map(({ entry, card }) => [entry, card]));
+    const lines = describe(deck, sections, (entry) => describeFound(found.get(entry)!, entry));
+    const counted = check.entries.reduce((sum, { entry }) => sum + entry.quantity, 0);
+    const missed = check.entries.filter(({ card }) => card.found !== "card");
+    const missedCopies = missed.reduce((sum, { entry }) => sum + entry.quantity, 0);
+    lines.push(`Found: ${counted - missedCopies} of ${copyCount(counted)}`);
+    lines.push(
+      mode === "any"
+        ? "Any printing counts, cheapest copies first."
+        : `Exact printings only: ${copyCount(check.cover.exactShortfall)} name no printing we hold.`,
+    );
+    const covering = check.cover.shops.filter(({ covered }) => covered > 0);
+    lines.push(`Shops, most copies covered first:`);
+    for (const cover of covering) lines.push(...describeShop(cover, counted));
+    const none = check.cover.shops.length - covering.length;
+    if (none === 1) lines.push("  1 more counted shop covers none");
+    if (none > 1) lines.push(`  ${none} more counted shops cover none`);
+    if (check.shopsLeftOut > 0) {
+      const leftOut =
+        check.shopsLeftOut === 1 ? "1 counted shop" : `${check.shopsLeftOut} counted shops`;
+      lines.push(`Stock read stopped at its most lines: ${leftOut} left out`);
+    }
+    print(lines.join("\n"));
+  });
+}
+
+if (import.meta.main) {
+  try {
+    await runDeckCommand(process.argv.slice(2), {
+      async withDb(work) {
+        const db = getDb();
+        try {
+          return await work(db);
+        } finally {
+          await db.$client.end();
+        }
+      },
+      readStdin: () => text(process.stdin),
+      print: (lines) => console.log(lines),
+    });
+  } catch (error) {
+    console.error(`deck: ${errorMessage(error)}`);
+    process.exit(1);
+  }
 }

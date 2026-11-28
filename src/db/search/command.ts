@@ -154,9 +154,18 @@ function describeBriefly(text: string, result: SearchResult, ms: number): string
   return `${isSlow(result, ms) ? "SLOW " : "     "}${seconds.padStart(7)}  ${answer}${notes}  ${text}`;
 }
 
-try {
+// What npm run search reads and writes besides its arguments: the database, which it
+// connects to once its flags are read, and the lines it prints.
+interface SearchIo {
+  withDb<T>(work: (db: Db) => Promise<T>): Promise<T>;
+  print(text: string): void;
+}
+
+// Runs npm run search on its arguments and gives back its exit code. A wrong flag or
+// flag value, or a page past the last, throws.
+export async function runSearchCommand(args: string[], { withDb, print }: SearchIo) {
   const { values, positionals } = parseArgs({
-    args: commandArgs(),
+    args: commandArgs(args),
     allowPositionals: true,
     options: {
       page: { type: "string", default: "1" },
@@ -179,8 +188,7 @@ try {
   const area = readArea(values.place, values.miles);
   // --each and --every-word print only counts, the same on every page.
   const page = allPages ? 1 : Number(values.page);
-  const db = getDb();
-  try {
+  return withDb(async (db) => {
     if (values.each || values["every-word"]) {
       const searches = values["every-word"] ? everyBuiltListedValue() : texts;
       let slow = 0;
@@ -189,36 +197,48 @@ try {
         const started = performance.now();
         const result = await search(db, { text, area, page, hiddenTags });
         const ms = performance.now() - started;
-        console.log(describeBriefly(text, result, ms));
+        print(describeBriefly(text, result, ms));
         if (isSlow(result, ms)) slow += 1;
         if (!result.ok) refused += 1;
       }
       let unmatched = 0;
       if (values["every-word"]) {
-        console.log(`${searches.length} searches: ${slow} slow, ${refused} refused`);
+        print(`${searches.length} searches: ${slow} slow, ${refused} refused`);
         const missing = await landNamesMatchingNoCard(db);
         for (const { nickname, name } of missing) {
-          console.log(`is:${nickname} lists "${name}", which matches no card`);
+          print(`is:${nickname} lists "${name}", which matches no card`);
         }
         unmatched = missing.length;
-        console.log(`land lists: ${unmatched} names matching no card`);
+        print(`land lists: ${unmatched} names matching no card`);
       }
-      if (refused > 0 || (values["every-word"] && slow + unmatched > 0)) process.exitCode = 1;
-    } else {
-      const request = { text: texts.join(" "), area, page, hiddenTags };
-      const result = allPages ? await everyPage(db, request) : await search(db, request);
-      if (result.ok) {
-        const last = lastPage(result);
-        if (page > last)
-          throw new RangeError(`page ${page} isn't a page; the last is page ${last}`);
-      }
-      console.log(describe(result, { allPages, ids: values.ids }).join("\n"));
-      if (!result.ok) process.exitCode = 1;
+      return refused > 0 || (values["every-word"] && slow + unmatched > 0) ? 1 : 0;
     }
-  } finally {
-    await db.$client.end();
+    const request = { text: texts.join(" "), area, page, hiddenTags };
+    const result = allPages ? await everyPage(db, request) : await search(db, request);
+    if (result.ok) {
+      const last = lastPage(result);
+      if (page > last) throw new RangeError(`page ${page} isn't a page; the last is page ${last}`);
+    }
+    print(describe(result, { allPages, ids: values.ids }).join("\n"));
+    return result.ok ? 0 : 1;
+  });
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = await runSearchCommand(process.argv.slice(2), {
+      async withDb(work) {
+        const db = getDb();
+        try {
+          return await work(db);
+        } finally {
+          await db.$client.end();
+        }
+      },
+      print: (lines) => console.log(lines),
+    });
+  } catch (error) {
+    console.error(`search: ${errorMessage(error)}`);
+    process.exit(1);
   }
-} catch (error) {
-  console.error(`search: ${errorMessage(error)}`);
-  process.exit(1);
 }
