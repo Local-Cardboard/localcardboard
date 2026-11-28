@@ -13,7 +13,7 @@ const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclud
 })
   .split("\n")
   .filter((path) => path && path !== THIS_FILE)
-  .filter((path) => lstatSync(path).isFile());
+  .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
 const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
 const sources = underSrcOrTest.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
 const text = new Map(files.map((path) => [path, readFileSync(path, "utf8")]));
