@@ -12,6 +12,7 @@ import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
 import { insertRows, type ImportDb } from "@/db/staging";
 import { TAG_FILES } from "@/lib/scryfall/tags";
+import { assertSafeTestDatabase } from "./test-database";
 
 const migrationsFolder = "./drizzle";
 
@@ -29,6 +30,7 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
   if (url) {
+    assertSafeTestDatabase(url);
     const client = postgres(url, { max: 1, max_lifetime: 0, onnotice: () => {} });
     const db = drizzlePostgres({ client });
     await migratePostgres(db, { migrationsFolder });
