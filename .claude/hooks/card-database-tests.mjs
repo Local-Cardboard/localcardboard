@@ -1,10 +1,5 @@
-import { commandsOf } from "./call.mjs";
+import { withoutWrappers } from "./call.mjs";
 
-export const CARD_DATABASE_RULE =
-  "Tests reset the tables they touch: never point DATABASE_URL at localcardboard. Leave it unset and `npm test` makes a database of its own\n";
-
-const ENV_VALUE_FLAGS = new Set(["-u", "-C", "--unset", "--chdir", "-S", "--split-string"]);
-const TIMEOUT_VALUE_FLAGS = new Set(["-k", "-s", "--kill-after", "--signal"]);
 const PM_VALUE_FLAGS = new Set([
   "-C",
   "-w",
@@ -175,37 +170,6 @@ function extractSubstitution(line, start) {
   return { text: line.slice(start, depth === 0 ? i - 1 : i), end: i };
 }
 
-// The words after any leading VAR=x settings, env (with its options and settings),
-// and timeout (with its options and duration).
-function withoutWrappers(argv) {
-  let i = 0;
-  for (;;) {
-    while (/^\w+=/.test(argv[i] ?? "")) i++;
-    const cmd = commandName(argv[i]);
-    if (cmd === "env") {
-      for (i++; argv[i]?.startsWith("-"); i++) {
-        if (argv[i] === "--") {
-          i++;
-          break;
-        }
-        if (ENV_VALUE_FLAGS.has(argv[i])) i++;
-      }
-      while (/^\w+=/.test(argv[i] ?? "")) i++;
-    } else if (cmd === "timeout") {
-      for (i++; argv[i]?.startsWith("-"); i++) {
-        if (argv[i] === "--") {
-          i++;
-          break;
-        }
-        if (TIMEOUT_VALUE_FLAGS.has(argv[i])) i++;
-      }
-      i++;
-    } else {
-      return argv.slice(i);
-    }
-  }
-}
-
 // The line a shell runs with -c, read past its other options (`-euo pipefail -c`).
 function shellLine([shell, ...args]) {
   if (!/^(\S*\/)?(ba|da|z)?sh$/.test(shell ?? "")) return undefined;
@@ -279,39 +243,23 @@ function isDirectTestInvocation(words) {
   return false;
 }
 
-/** Whether one simple command, as `commandsOf` gives it, runs the tests. */
+/** Whether one simple command, as a shell line holds it, runs the tests. */
 export function isTestCommand(command) {
   return isTestArgv(splitShellWords(command));
 }
 
 /**
  * Whether a command given as its words, as `lcb-verify.sh run` gets it, runs the
- * tests: the command behind any env or timeout in front of it, or each command of
- * the line a shell runs with -c (`bash -c "npm test"`).
+ * tests: the command behind any settings and wrappers in front of it, or each command
+ * of the line a shell runs with -c (`bash -c "npm test"`).
  */
 export function isTestArgv(argv) {
   const words = withoutWrappers(argv);
   const line = shellLine(words);
   if (line !== undefined) {
-    return shellSimpleCommands(line).some((cmd) => isTestArgv(splitShellWords(cmd)));
+    return shellSimpleCommands(line).some(isTestCommand);
   }
   return isDirectTestInvocation(words);
-}
-
-export function runsTestsOnCardDatabase(line) {
-  const commands = commandsOf(line, { preserveAssignments: ["DATABASE_URL"] });
-  const cardDatabase = /\bDATABASE_URL=postgres(ql)?:\/\/[^\s/]*\/localcardboard(?=[?\s]|$)/;
-  let setAhead = false;
-  for (const command of commands) {
-    // A value set in front of the test command is the one it gets.
-    const own = /\bDATABASE_URL=/.test(command);
-    if (isTestCommand(command) && (own ? cardDatabase.test(command) : setAhead)) return true;
-    if (/^unset\s+(\S+\s+)*DATABASE_URL\b/.test(command)) setAhead = false;
-    // `DATABASE_URL=x` or `export DATABASE_URL=x` alone, for the commands after it.
-    const setting = /^(export\s+)?(\w+=\S*\s*)+$/.test(command);
-    if (setting && /\bDATABASE_URL=/.test(command)) setAhead = cardDatabase.test(command);
-  }
-  return false;
 }
 
 // Run as a script, as `lcb-verify.sh run` runs it: exit 1 when its arguments run the tests.

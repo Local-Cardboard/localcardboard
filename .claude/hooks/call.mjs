@@ -17,16 +17,46 @@ export async function readCall() {
  * double quotes too, where Bash runs them; the rest of the string is text.
  * `commandsOf("cd x && git commit -m 'gh issue view'")` is
  * `["cd x", "git commit -m ''"]`.
- * `preserveAssignments` names assignments whose quoted values must be kept;
- * quoted arguments still become empty quotes, as they do for every hook that reads a command.
  */
-export function commandsOf(line, { preserveAssignments = [] } = {}) {
-  return typeof line === "string" ? scan(line, 0, false, preserveAssignments).commands : [];
+export function commandsOf(line) {
+  return typeof line === "string" ? scan(line, 0, false).commands : [];
+}
+
+const WRAPPERS = new Map([
+  ["command", { runsNothingWith: ["-v", "-V"] }],
+  ["env", { valueFlags: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"] }],
+  ["exec", { valueFlags: ["-a"] }],
+  ["nohup", {}],
+  ["timeout", { valueFlags: ["-k", "--kill-after", "-s", "--signal"], operands: 1 }],
+]);
+
+/**
+ * The words of the command that a command's words run: past its VAR=x settings and
+ * each wrapper in front of it, with the wrapper's options, their values and its
+ * operands (timeout's duration). None for a wrapper that runs nothing (`command -v`).
+ */
+export function withoutWrappers(words) {
+  let i = 0;
+  for (;;) {
+    while (/^\w+=/.test(words[i] ?? "")) i++;
+    const wrapper = WRAPPERS.get((words[i] ?? "").replace(/^.*\//, ""));
+    if (!wrapper) return words.slice(i);
+    const { valueFlags = [], operands = 0, runsNothingWith = [] } = wrapper;
+    for (i++; words[i]?.startsWith("-"); i++) {
+      if (words[i] === "--") {
+        i++;
+        break;
+      }
+      if (runsNothingWith.includes(words[i])) return [];
+      if (valueFlags.includes(words[i])) i++;
+    }
+    i += operands;
+  }
 }
 
 // Reads from `i` to the end of the line, or, inside `$(`, to its closing `)`;
 // returns the commands found and where it stopped.
-function scan(line, i, inSubstitution, preserveAssignments) {
+function scan(line, i, inSubstitution) {
   const commands = [];
   let current = "";
   let heredocs = [];
@@ -48,15 +78,11 @@ function scan(line, i, inSubstitution, preserveAssignments) {
       i += 2;
     } else if (c === "'") {
       const close = line.indexOf("'", i + 1);
-      const value = line.slice(i + 1, close < 0 ? line.length : close);
       i = close < 0 ? line.length : close + 1;
-      current += preserveAssignments.includes(/(?:^|\s)(\w+)=$/.exec(current)?.[1]) ? value : "''";
+      current += "''";
     } else if (c === '"') {
-      const start = i + 1;
-      i = skipDoubleQuoted(line, start, commands, preserveAssignments);
-      current += preserveAssignments.includes(/(?:^|\s)(\w+)=$/.exec(current)?.[1])
-        ? line.slice(start, i - 1)
-        : '""';
+      i = skipDoubleQuoted(line, i + 1, commands);
+      current += '""';
     } else if (line.startsWith("<<<", i)) {
       current += "<<<";
       i += 3;
@@ -72,7 +98,7 @@ function scan(line, i, inSubstitution, preserveAssignments) {
       const next = line.indexOf("\n", i);
       i = next < 0 ? line.length : next;
     } else if (c === "$" && line[i + 1] === "(") {
-      const inner = scan(line, i + 2, true, preserveAssignments);
+      const inner = scan(line, i + 2, true);
       commands.push(...inner.commands);
       current += "$()";
       i = inner.end;
@@ -100,12 +126,12 @@ function scan(line, i, inSubstitution, preserveAssignments) {
 // From just after an opening `"`, returns the index after its closing one,
 // stepping over a `$( )` inside it whole, so its own quotes don't end the string;
 // the commands of that `$( )` are added to `commands`.
-function skipDoubleQuoted(line, i, commands, preserveAssignments) {
+function skipDoubleQuoted(line, i, commands) {
   while (i < line.length) {
     if (line[i] === "\\") i += 2;
     else if (line[i] === '"') return i + 1;
     else if (line.startsWith("$(", i)) {
-      const inner = scan(line, i + 2, true, preserveAssignments);
+      const inner = scan(line, i + 2, true);
       commands.push(...inner.commands);
       i = inner.end;
     } else i++;
