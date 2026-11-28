@@ -34,18 +34,37 @@ for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling
 
 // A stat or the mana value at the start of a value, by its longest spelling, where
 // Scryfall ends a number word's value: pow>toux is pow>tou x, pow>toughnessx
-// pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026).
+// pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026). The
+// spellings, all lower-case letters, are kept by their first letter in either case,
+// longest first.
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
-const LEADING_SIDE = new RegExp(`^(${longestFirst.join("|")})`, "i");
-const STARTS_A_SIDE = new Uint8Array(128);
+const SIDES_BY_FIRST_CODE = new Array<string[] | undefined>(128).fill(undefined);
 for (const spelling of longestFirst) {
-  STARTS_A_SIDE[spelling.toLowerCase().charCodeAt(0)] = 1;
-  STARTS_A_SIDE[spelling.toUpperCase().charCodeAt(0)] = 1;
+  for (const code of [spelling.charCodeAt(0), spelling.toUpperCase().charCodeAt(0)]) {
+    (SIDES_BY_FIRST_CODE[code] ??= []).push(spelling);
+  }
 }
 
 export function leadingSide(value: string): string | undefined {
   const first = value.charCodeAt(0);
-  return first < 128 && STARTS_A_SIDE[first] === 1 ? LEADING_SIDE.exec(value)?.[0] : undefined;
+  const spellings = first < 128 ? SIDES_BY_FIRST_CODE[first] : undefined;
+  if (spellings === undefined) return undefined;
+  for (let i = 0; i < spellings.length; i += 1) {
+    const spelling = spellings[i]!;
+    if (startsWithInAnyCase(value, spelling)) {
+      return spelling.length === value.length ? value : value.slice(0, spelling.length);
+    }
+  }
+  return undefined;
+}
+
+// Whether `value` starts with `lower`, a run of lower-case letters, in either case.
+function startsWithInAnyCase(value: string, lower: string): boolean {
+  if (value.length < lower.length) return false;
+  for (let i = 0; i < lower.length; i += 1) {
+    if ((value.charCodeAt(i) | 32) !== lower.charCodeAt(i)) return false;
+  }
+  return true;
 }
 
 // A number as typed: a run of digits and dots, with an optional minus sign. Scryfall

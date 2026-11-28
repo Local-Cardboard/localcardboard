@@ -761,15 +761,17 @@ class Reader {
     private readonly withTreatment: boolean,
   ) {}
 
-  // Parts up to the end of the text, or the `)` that closes the current bracket.
+  // Parts up to the end of the text, or the `)` that closes the current bracket. A term
+  // that starts with a word, as most do, is read here, with its position in `pos`, which
+  // goes to `this.pos` only around a call.
   level(depth: number): Part | null {
-    const { text } = this;
+    const { text, terms } = this;
     const len = text.length;
+    let pos = this.pos;
     let firstPart: Part | null = null;
     let parts: Part[] | null = null;
     let items: Item[] | null = null;
     for (;;) {
-      let pos = this.pos;
       let first = 0;
       while (pos < len) {
         first = text.charCodeAt(pos);
@@ -782,51 +784,214 @@ class Reader {
         }
         pos += 1;
       }
-      this.pos = pos;
       if (pos >= len) break;
       if (first === 41) {
         if (depth > 0) break;
         this.skip(pos, pos + 1, NO_OPENING_BRACKET);
+        pos += 1;
+        continue;
+      }
+      const start = pos;
+      // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
+      // `--blex` is a name word, as `—blex` is (Nov 24, 2026). A non-breaking hyphen pairs
+      // with none, so it is a minus sign, and a hyphen before one too: `‑‑blex` and
+      // `-‑blex` are `-blex` (Nov 27, 2026).
+      let negated = false;
+      if ((first === 45 || first === 8209) && isLoneHyphen(text, pos, len)) {
+        negated = true;
+        pos += 1;
+        first = pos < len ? text.charCodeAt(pos) : -1;
+      }
+      let part: Part | null;
+      if (first === -1) {
+        // Nothing after a lone minus sign is a name word of nothing, negated, which matches
+        // no name, as on Scryfall: t:dragon date<2026-11-01 `- dragon` and `(dragon -)` find
+        // nothing (Nov 24, 2026; #620).
+        this.pos = pos;
+        part = this.makeTerm(start, "name", "", ":", "", "plain", '"', false, true, SEARCHED);
+      } else if (first === 40) {
         this.pos = pos + 1;
-        continue;
-      }
-      // "or" and "and" as words of their own, not the start of a longer word.
-      const lower = first | 32;
-      if (
-        lower === 111 &&
-        pos + 2 <= len &&
-        (text.charCodeAt(pos + 1) | 32) === 114 &&
-        (pos + 2 === len || isPlainEndCode(text.charCodeAt(pos + 2)))
+        part = this.unary(start, negated, depth);
+        pos = this.pos;
+      } else if (
+        isWordChar(first) ||
+        ((first === 45 || first === 8209) && isLoneHyphen(text, pos, len))
       ) {
-        const span = { start: pos, end: pos + 2 };
-        if (!items) {
-          items = parts ?? (firstPart ? [firstPart] : []);
-          parts = null;
+        // A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
+        // character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b`
+        // an unknown word (Nov 23, 2026; the words module says which words drop it). Two
+        // together aren't: Scryfall reads `--` as an em dash, so `flavor--text:x` is a name
+        // (Nov 24). A lone hyphen can start a term only after a minus sign that pairs with
+        // none, a non-breaking hyphen, and starts the word there: `‑‑t:legendary` is
+        // `-t:legendary`, and `‑‑c:r` the unknown word `-c` (Nov 27, 2026; LOC-27).
+        let pureLower = first >= 97 && first <= 122;
+        let spelling = pureLower ? spellingAfter(SPELLING_START, first) : NO_SPELLING;
+        let wordEnd = pos + 1;
+        let opCode = -1;
+        while (wordEnd < len) {
+          const code = text.charCodeAt(wordEnd);
+          if (code >= 97 && code <= 122) {
+            spelling = spellingAfter(spelling, code);
+            wordEnd += 1;
+            continue;
+          }
+          if (code < 128 && (CHAR_FLAGS[code]! & CHAR_WORD) !== 0) {
+            pureLower = false;
+            wordEnd += 1;
+            continue;
+          }
+          if ((code === 45 || code === 8209) && isLoneHyphen(text, wordEnd, len)) {
+            pureLower = false;
+            wordEnd += 1;
+            continue;
+          }
+          opCode = code;
+          break;
         }
-        items.push({ type: "connector", connector: "or", span });
-        this.pos = pos + 2;
-        continue;
-      }
-      if (
-        lower === 97 &&
-        pos + 3 <= len &&
-        (text.charCodeAt(pos + 1) | 32) === 110 &&
-        (text.charCodeAt(pos + 2) | 32) === 100 &&
-        (pos + 3 === len || isPlainEndCode(text.charCodeAt(pos + 3)))
-      ) {
-        const span = { start: pos, end: pos + 3 };
-        if (!items) {
-          items = parts ?? (firstPart ? [firstPart] : []);
-          parts = null;
+        // "or" and "and" as words of their own, not the start of a longer word.
+        const wordLength = wordEnd - pos;
+        if (
+          !negated &&
+          (wordLength === 2 || wordLength === 3) &&
+          (opCode === -1 || isPlainEndCode(opCode)) &&
+          isConnector(text, pos, wordEnd)
+        ) {
+          if (!items) {
+            items = parts ?? (firstPart ? [firstPart] : []);
+            parts = null;
+          }
+          const span = { start: pos, end: wordEnd };
+          items.push({ type: "connector", connector: wordLength === 2 ? "or" : "and", span });
+          pos = wordEnd;
+          continue;
         }
-        items.push({ type: "connector", connector: "and", span });
-        this.pos = pos + 3;
-        continue;
+        let comparison: Comparison | undefined;
+        let opEnd = wordEnd;
+        // Two colons together are no comparison: on Scryfall t:dragon date<2026-11-01
+        // name::dragon, drag::on and c::r are name words, which no name matches (Nov 27,
+        // 2026; #651).
+        if (opCode === 58 && (wordEnd + 1 === len || text.charCodeAt(wordEnd + 1) !== 58)) {
+          comparison = ":";
+          opEnd = wordEnd + 1;
+        } else if (opCode === 61) {
+          comparison = "=";
+          opEnd = wordEnd + 1;
+        } else if (opCode === 60) {
+          if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+            comparison = "<=";
+            opEnd = wordEnd + 2;
+          } else {
+            comparison = "<";
+            opEnd = wordEnd + 1;
+          }
+        } else if (opCode === 62) {
+          if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+            comparison = ">=";
+            opEnd = wordEnd + 2;
+          } else {
+            comparison = ">";
+            opEnd = wordEnd + 1;
+          }
+        } else if (opCode === 33 && wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
+          comparison = "!=";
+          opEnd = wordEnd + 2;
+        }
+        let typed = "";
+        let spec: CompiledWord | undefined;
+        if (comparison !== undefined) {
+          const known = pureLower ? lowerSpellingAt(spelling) : undefined;
+          typed =
+            known?.typed ??
+            (pureLower && wordLength === 1
+              ? SINGLE_LETTERS[first - 97]!
+              : text.slice(pos, wordEnd));
+          spec = pureLower ? known?.spec : resolveSearchWord(typed);
+          if (readsAsNameWord(comparison, spec)) comparison = undefined;
+        }
+        if (comparison === undefined) {
+          const end = nameWordEnd(text, wordEnd, len);
+          const value =
+            end === pos + 1 && pureLower ? SINGLE_LETTERS[first - 97]! : text.slice(pos, end);
+          const term: Term = {
+            type: "term",
+            word: "name",
+            typed: "",
+            comparison: ":",
+            value,
+            exact: false,
+            negated,
+            form: "plain",
+            span: { start, end },
+            treatment: SEARCHED,
+          };
+          terms.push(term);
+          part = term;
+          pos = end;
+        } else {
+          const word = spec ? spec.word : pureLower ? typed : typed.toLowerCase();
+          const valFirst = opEnd < len ? text.charCodeAt(opEnd) : -1;
+          if (valFirst > 47 && valFirst < 128) {
+            // A plain value, up to the next space or bracket.
+            let end = opEnd + 1;
+            while (end < len) {
+              const c = text.charCodeAt(end);
+              if (c > 41 && c < 128) {
+                end += 1;
+                continue;
+              }
+              if (c < 128 ? (CHAR_FLAGS[c]! & CHAR_PLAIN_END) !== 0 : isUnicodeSpace(c)) break;
+              end += 1;
+            }
+            let value = text.slice(opEnd, end);
+            // A number word's plain value ends early (keyedSlow says how).
+            if (!negated && spec?.comparesNumbers) {
+              const leading = leadingValue(value);
+              if (leading !== undefined) {
+                end -= value.length - leading.length;
+                value = leading;
+              }
+            }
+            let flipped = negated;
+            if (word === "is") {
+              if (isNegatingWord(typed)) flipped = !negated;
+              if (comparison === ":" || comparison === "=") {
+                const cutEnd = cutIsValueEnd(value, 0, value.length);
+                if (cutEnd !== value.length) {
+                  end -= value.length - cutEnd;
+                  value = cutIsValue(value, cutEnd);
+                }
+              }
+            }
+            const treatment =
+              !this.withTreatment ||
+              (spec?.alwaysSearchedOnEquals && (comparison === ":" || comparison === "="))
+                ? SEARCHED
+                : treatTerm(word, spec, comparison, value, "plain");
+            const term: Term = {
+              type: "term",
+              word,
+              typed,
+              comparison,
+              value,
+              exact: false,
+              negated: flipped,
+              form: "plain",
+              span: { start, end },
+              treatment,
+            };
+            terms.push(term);
+            part = term;
+            pos = end;
+          } else {
+            part = this.keyedSlow(start, pos, opEnd, negated, typed, spec, word, comparison);
+            pos = this.pos;
+          }
+        }
+      } else {
+        this.pos = pos;
+        part = this.nonWordTerm(start, negated, first);
+        pos = this.pos;
       }
-      const part =
-        first === 45 || first === 40 || first === 8209
-          ? this.unary(depth)
-          : this.term(pos, false, first);
       if (part) {
         if (items) items.push(part);
         else if (parts) parts.push(part);
@@ -834,6 +999,7 @@ class Reader {
         else firstPart = part;
       }
     }
+    this.pos = pos;
     if (items) return this.combine(items);
     if (parts) return group("and", parts);
     return firstPart;
@@ -885,29 +1051,11 @@ class Reader {
     return group("or", alternatives);
   }
 
-  private unary(depth: number): Part | null {
+  // A bracketed part, from its minus sign or opening bracket at `start`, read from just
+  // inside the bracket.
+  private unary(start: number, negated: boolean, depth: number): Part | null {
     const { text } = this;
     const len = text.length;
-    const start = this.pos;
-    let negated = false;
-    // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
-    // `--blex` is a name word, as `—blex` is (Nov 24, 2026). A non-breaking hyphen pairs
-    // with none, so it is a minus sign, and a hyphen before one too: `‑‑blex` and
-    // `-‑blex` are `-blex` (Nov 27, 2026).
-    if (isLoneHyphen(text, start)) {
-      negated = true;
-      this.pos = start + 1;
-    }
-    // Nothing after a lone minus sign is a name word of nothing, negated, which matches
-    // no name, as on Scryfall: t:dragon date<2026-11-01 `- dragon` and `(dragon -)` find
-    // nothing (Nov 24, 2026; #620).
-    if (this.pos >= len) {
-      return this.makeTerm(start, "name", "", ":", "", "plain", '"', false, negated, SEARCHED);
-    }
-    const next = text.charCodeAt(this.pos);
-    if (next !== 40) return this.term(start, negated, next);
-
-    this.pos += 1;
     const inner = this.level(depth + 1);
     if (this.pos < len && text.charCodeAt(this.pos) === 41) this.pos += 1;
     else this.openBrackets += 1;
@@ -964,166 +1112,6 @@ class Reader {
             span,
             treatment,
           };
-    this.terms.push(term);
-    return term;
-  }
-
-  private term(start: number, negated: boolean, first: number): Term | null {
-    const { text } = this;
-    const pos = this.pos;
-    if (!isWordChar(first) && !isLoneHyphen(text, pos)) {
-      return this.nonWordTerm(start, negated, first);
-    }
-    const len = text.length;
-
-    // A search word and its comparison, e.g. `usd>=`. A hyphen after the word's first
-    // character is part of it, as on Scryfall: `flavor-text:x` is `ft:x`, and `colo-r:b`
-    // an unknown word (Nov 23, 2026; the words module says which words drop it). Two
-    // together aren't: Scryfall reads `--` as an em dash, so `flavor--text:x` is a name
-    // (Nov 24). A lone hyphen can start a term only after a minus sign that pairs with
-    // none, a non-breaking hyphen, and starts the word there: `‑‑t:legendary` is
-    // `-t:legendary`, and `‑‑c:r` the unknown word `-c` (Nov 27, 2026; LOC-27).
-    let pureLower = first >= 97 && first <= 122;
-    let spelling = pureLower ? spellingAfter(SPELLING_START, first) : NO_SPELLING;
-    let wordEnd = pos + 1;
-    let opCode = -1;
-    while (wordEnd < len) {
-      const code = text.charCodeAt(wordEnd);
-      if (code >= 97 && code <= 122) {
-        spelling = spellingAfter(spelling, code);
-        wordEnd += 1;
-        continue;
-      }
-      if (code < 128 && (CHAR_FLAGS[code]! & CHAR_WORD) !== 0) {
-        pureLower = false;
-        wordEnd += 1;
-        continue;
-      }
-      if (isLoneHyphen(text, wordEnd)) {
-        pureLower = false;
-        wordEnd += 1;
-        continue;
-      }
-      opCode = code;
-      break;
-    }
-    let comparison: Comparison | undefined;
-    let opEnd = wordEnd;
-    // Two colons together are no comparison: on Scryfall t:dragon date<2026-11-01
-    // name::dragon, drag::on and c::r are name words, which no name matches (Nov 27,
-    // 2026; #651).
-    if (opCode === 58 && (wordEnd + 1 === len || text.charCodeAt(wordEnd + 1) !== 58)) {
-      comparison = ":";
-      opEnd = wordEnd + 1;
-    } else if (opCode === 61) {
-      comparison = "=";
-      opEnd = wordEnd + 1;
-    } else if (opCode === 60) {
-      if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
-        comparison = "<=";
-        opEnd = wordEnd + 2;
-      } else {
-        comparison = "<";
-        opEnd = wordEnd + 1;
-      }
-    } else if (opCode === 62) {
-      if (wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
-        comparison = ">=";
-        opEnd = wordEnd + 2;
-      } else {
-        comparison = ">";
-        opEnd = wordEnd + 1;
-      }
-    } else if (opCode === 33 && wordEnd + 1 < len && text.charCodeAt(wordEnd + 1) === 61) {
-      comparison = "!=";
-      opEnd = wordEnd + 2;
-    }
-    let typed = "";
-    let spec: CompiledWord | undefined;
-    if (comparison !== undefined) {
-      const known = pureLower ? lowerSpellingAt(spelling) : undefined;
-      typed =
-        known?.typed ??
-        (pureLower && wordEnd === pos + 1 ? SINGLE_LETTERS[first - 97]! : text.slice(pos, wordEnd));
-      spec = pureLower ? known?.spec : resolveSearchWord(typed);
-      if (readsAsNameWord(comparison, spec)) comparison = undefined;
-    }
-    if (comparison !== undefined) {
-      const word = spec ? spec.word : pureLower ? typed : typed.toLowerCase();
-      if (opEnd < len) {
-        const valFirst = text.charCodeAt(opEnd);
-        if (valFirst > 47 && valFirst < 128) {
-          let valEnd = opEnd + 1;
-          while (valEnd < len) {
-            const c = text.charCodeAt(valEnd);
-            if (c > 41 && c < 128) {
-              valEnd += 1;
-              continue;
-            }
-            if (c < 128 ? (CHAR_FLAGS[c]! & CHAR_PLAIN_END) !== 0 : isUnicodeSpace(c)) {
-              break;
-            }
-            valEnd += 1;
-          }
-          this.pos = valEnd;
-          let value = text.slice(opEnd, valEnd);
-          if (!negated && spec?.comparesNumbers) {
-            const leading = leadingValue(value);
-            if (leading !== undefined) {
-              this.pos -= value.length - leading.length;
-              value = leading;
-            }
-          }
-          let flipped = negated;
-          if (word === "is") {
-            if (isNegatingWord(typed)) flipped = !negated;
-            if (comparison === ":" || comparison === "=") {
-              const cutEnd = cutIsValueEnd(value, 0, value.length);
-              if (cutEnd !== value.length) {
-                this.pos -= value.length - cutEnd;
-                value = cutIsValue(value, cutEnd);
-              }
-            }
-          }
-          const treatment =
-            !this.withTreatment ||
-            (spec?.alwaysSearchedOnEquals && (comparison === ":" || comparison === "="))
-              ? SEARCHED
-              : treatTerm(word, spec, comparison, value, "plain");
-          const term: Term = {
-            type: "term",
-            word,
-            typed,
-            comparison,
-            value,
-            exact: false,
-            negated: flipped,
-            form: "plain",
-            span: { start, end: this.pos },
-            treatment,
-          };
-          this.terms.push(term);
-          return term;
-        }
-      }
-      return this.keyedSlow(start, pos, opEnd, negated, typed, spec, word, comparison);
-    }
-    const end = nameWordEnd(text, wordEnd);
-    this.pos = end;
-    const nameValue =
-      end === pos + 1 && pureLower ? SINGLE_LETTERS[first - 97]! : text.slice(pos, end);
-    const term: Term = {
-      type: "term",
-      word: "name",
-      typed: "",
-      comparison: ":",
-      value: nameValue,
-      exact: false,
-      negated,
-      form: "plain",
-      span: { start, end },
-      treatment: SEARCHED,
-    };
     this.terms.push(term);
     return term;
   }

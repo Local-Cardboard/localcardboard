@@ -86,7 +86,7 @@ interface WordSpec extends ValueSpec {
   // (`flavor_text:` and `flavor-text:` are `ft:`). Any other word keeps them: `po_w=1`
   // is an unknown word (research note §2, "Underscores, hyphens and short spellings").
   // It reads two hyphens together as an em dash first, which no word's name holds (the
-  // reader's term), and a non-breaking hyphen the reader keeps as a hyphen after
+  // reader's level), and a non-breaking hyphen the reader keeps as a hyphen after
   // (`flavor‑‑text:` is `ft:`; LOC-27).
   dropsFromName?: true;
   // The marks Scryfall drops wherever they are typed in the word's value, in quotes too
@@ -1038,7 +1038,7 @@ interface CompiledSpelling {
 }
 
 // The spellings made of lower-case letters alone, as states the reader steps through a
-// letter at a time while it reads a word (the reader's term), so it knows the search
+// letter at a time while it reads a word (the reader's level), so it knows the search
 // word when the word ends without cutting it out of the text or looking it up. Each
 // state has a step for each letter, `a` to `z`. NO_SPELLING stands for letters that
 // start no spelling, and every step from it leads back to it.
