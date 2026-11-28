@@ -44,13 +44,13 @@ export interface DisplayOptions {
   // The display option terms a later one of the same word replaces, in the order of the
   // text: search ignores them with a warning, where Scryfall ignores them with none
   // (Nov 2, 2026; #136, #138, #140).
-  replaced: Term[];
+  replaced: readonly Term[];
   // The display option terms inside brackets, in the order of the text, which refuse
   // the whole search, as on Scryfall: at any depth, negated or not, whatever the value,
   // by an alias or shorthand too (`sort:`, `++`). Not one typed with another comparison
   // than :, which Scryfall doesn't read as one (Nov 2, 2026), nor cheapest:, a test of
   // the printing.
-  bracketed: Term[];
+  bracketed: readonly Term[];
 }
 
 // Each built order: value's direction without direction:, Scryfall's `auto` (research
@@ -228,7 +228,7 @@ function mightMentionBetween(
 
 // The `replaced` and `bracketed` of nearly every search, shared, and frozen so that a
 // caller adding to it throws instead of changing every search's options.
-const NO_TERMS: Term[] = [];
+const NO_TERMS: readonly Term[] = [];
 Object.freeze(NO_TERMS);
 
 // The display options in a reading, for the search engine, which has read the text
@@ -333,7 +333,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
       }
     }
   }
-  let replaced = NO_TERMS;
+  let replaced: Term[] | undefined;
   if (hasReplaced) {
     replaced = [];
     for (let i = 0; i < terms.length; i += 1) {
@@ -368,7 +368,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     unique,
     unstockedShown,
     extrasShown: extrasShown || uniqueArt,
-    replaced,
+    replaced: replaced ?? NO_TERMS,
     bracketed: bracketed ?? NO_TERMS,
   };
 }

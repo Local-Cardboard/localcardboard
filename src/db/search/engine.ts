@@ -297,7 +297,7 @@ async function markIgnoredTerms(
   read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
-  replaced: Term[],
+  replaced: readonly Term[],
 ): Promise<void> {
   for (const term of replaced) {
     term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };

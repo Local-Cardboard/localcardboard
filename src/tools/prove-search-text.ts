@@ -582,7 +582,7 @@ export function optionsBesides(
   // Without each term's own minus sign: the reader moves one from before the brackets onto
   // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
   // option is already in the options in effect.
-  const others = (terms: Term[]) =>
+  const others = (terms: readonly Term[]) =>
     terms
       .filter((term) => !isFor(term, word, value, isSwitch))
       .map((term) => termKey({ ...term, negated: false }));
@@ -602,8 +602,8 @@ export function optionsBesides(
 }
 
 function sameOtherTerms(
-  a: Term[],
-  b: Term[],
+  a: readonly Term[],
+  b: readonly Term[],
   word: string,
   value: string | undefined,
   isSwitch: boolean,
@@ -681,7 +681,7 @@ function inEffect(options: DisplayOptions, word: string, value: string): boolean
 }
 
 function countFor(
-  terms: Term[],
+  terms: readonly Term[],
   word: string,
   value: string | undefined,
   isSwitch: boolean,
@@ -694,7 +694,7 @@ function countFor(
 }
 
 function hasFor(
-  terms: Term[],
+  terms: readonly Term[],
   word: string,
   value: string | undefined,
   isSwitch: boolean,

@@ -672,7 +672,7 @@ describe("generated search text", () => {
           term.word === word && (word !== "include" || canonicalValue(word, term.value) === value);
         const survivors = (reading: SearchReading) => {
           const { bracketed, replaced } = displayOptionsOf(reading);
-          const others = (terms: Term[]) =>
+          const others = (terms: readonly Term[]) =>
             terms
               .filter((term) => !target(term))
               .map((term) => withoutSpans({ ...term, negated: false }));
