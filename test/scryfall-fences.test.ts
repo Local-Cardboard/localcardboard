@@ -29,7 +29,6 @@ const TEST_ADDRESSES: Record<string, string> = {
   [THIS_FILE]: "the code these fences must find",
   "test/import-scryfall.test.ts": "the fake Scryfall's file and symbol addresses",
   "test/import-tags.test.ts": "the fake Scryfall's tag file addresses",
-  "test/lint-rules.test.ts": "the code the lint must refuse",
   "test/scryfall-client.test.ts": "the client's requests, answered by fakes and stand-ins",
   "test/scryfall-fixtures.ts": "the fake Scryfall's addresses",
   "test/scryfall-get.test.ts": "what npm run scryfall:get is given, answered by the fake",

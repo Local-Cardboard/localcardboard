@@ -334,7 +334,7 @@ const COMPUTED = expect.stringContaining("Import a module by its name written ou
 const COMMAND = expect.stringContaining("Go through runImportCommand (src/imports/command.ts)");
 
 const globalFetch = [
-  'export const get = () => fetch("https://api.scryfall.com/sets");',
+  'export const get = () => fetch("https://api.example.invalid/sets");',
   // The way a second client would copy http-client/index.ts.
   "export const pick = (options: { fetch?: typeof fetch }) => options.fetch ?? fetch;",
   'export const get = () => globalThis.fetch("https://mtgjson.com/api/v5/Meta.json");',
@@ -342,45 +342,45 @@ const globalFetch = [
 // The global fetch reached through a global object: Node's global, a chain of them, a
 // TypeScript wrapper, a computed member, destructuring, a const that keeps one.
 const throughGlobalObject = [
-  'export const get = () => global.fetch("https://api.scryfall.com/sets");',
-  'export const get = () => global["fetch"]("https://api.scryfall.com/sets");',
-  'export const get = () => window.window.fetch("https://api.scryfall.com/sets");',
-  'export const get = () => globalThis.self["fetch"]("https://api.scryfall.com/sets");',
-  'export const get = () => self[`fetch`]("https://api.scryfall.com/sets");',
-  'export const get = () => (window.window as Window).fetch("https://api.scryfall.com/sets");',
-  'export const get = () => globalThis!.fetch("https://api.scryfall.com/sets");',
+  'export const get = () => global.fetch("https://api.example.invalid/sets");',
+  'export const get = () => global["fetch"]("https://api.example.invalid/sets");',
+  'export const get = () => window.window.fetch("https://api.example.invalid/sets");',
+  'export const get = () => globalThis.self["fetch"]("https://api.example.invalid/sets");',
+  'export const get = () => self[`fetch`]("https://api.example.invalid/sets");',
+  'export const get = () => (window.window as Window).fetch("https://api.example.invalid/sets");',
+  'export const get = () => globalThis!.fetch("https://api.example.invalid/sets");',
   "export const { fetch } = globalThis;",
   "export const { fetch: get } = global;",
   "export const { window: { fetch: get } } = globalThis;",
   "export const take = (to: { fetch?: unknown }) => ({ fetch: to.fetch } = window);",
   "export const pick = ({ fetch: get } = self.window) => get;",
-  'const g = globalThis;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
-  'const g = window as Window;\nexport const get = () => g["fetch"]("https://api.scryfall.com/sets");',
+  'const g = globalThis;\nexport const get = () => g.fetch("https://api.example.invalid/sets");',
+  'const g = window as Window;\nexport const get = () => g["fetch"]("https://api.example.invalid/sets");',
   "const g = globalThis;\nconst w = g.window;\nexport const { fetch } = w;",
-  'const { window: w } = globalThis;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
-  'const g = globalThis?.window;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
-  'const { window: w = window } = window;\nexport const get = () => w.fetch("https://api.scryfall.com/sets");',
+  'const { window: w } = globalThis;\nexport const get = () => w.fetch("https://api.example.invalid/sets");',
+  'const g = globalThis?.window;\nexport const get = () => g.fetch("https://api.example.invalid/sets");',
+  'const { window: w = window } = window;\nexport const get = () => w.fetch("https://api.example.invalid/sets");',
   'export const { "fetch": get } = globalThis;',
   // A choice whose every side is a global object.
-  'const root = typeof window === "undefined" ? global : window;\nexport const get = () => root.fetch("https://api.scryfall.com/sets");',
-  'const g = window ?? globalThis;\nexport const get = () => g.fetch("https://api.scryfall.com/sets");',
-  'export const get = () => (self || window).fetch("https://api.scryfall.com/sets");',
+  'const root = typeof window === "undefined" ? global : window;\nexport const get = () => root.fetch("https://api.example.invalid/sets");',
+  'const g = window ?? globalThis;\nexport const get = () => g.fetch("https://api.example.invalid/sets");',
+  'export const get = () => (self || window).fetch("https://api.example.invalid/sets");',
   'export const get = (a: boolean, b: boolean) => (a ? window : b ? self : globalThis.window).fetch("x");',
   "export const { fetch } = typeof window === 'undefined' ? global : (window as Window);",
 ];
 // Requests the browser sends without fetch could go anywhere, so lint refuses them in all
 // of src, our own routes included.
 const otherRequests = [
-  'export const get = () => {\n  const request = new XMLHttpRequest();\n  request.open("GET", "https://api.scryfall.com/sets");\n  request.send();\n};',
-  'export const events = () => new EventSource("https://api.scryfall.com/sets");',
+  'export const get = () => {\n  const request = new XMLHttpRequest();\n  request.open("GET", "https://api.example.invalid/sets");\n  request.send();\n};',
+  'export const events = () => new EventSource("https://api.example.invalid/sets");',
   'export const events = () => new EventSource("/api/suggest?q=bolt");',
-  'export const events = () => new window.EventSource("https://api.scryfall.com/sets");',
-  'export const beacon = () => navigator.sendBeacon("https://api.scryfall.com/sets");',
+  'export const events = () => new window.EventSource("https://api.example.invalid/sets");',
+  'export const beacon = () => navigator.sendBeacon("https://api.example.invalid/sets");',
   'export const beacon = () => navigator.sendBeacon("/api/suggest?q=bolt");',
   'export const beacon = () => globalThis.window.navigator["sendBeacon"]("/api/suggest");',
   "export const { sendBeacon } = navigator;",
   "export const { navigator: { sendBeacon: beacon } } = window;",
-  'const n = navigator;\nexport const beacon = () => n.sendBeacon("https://api.scryfall.com/sets");',
+  'const n = navigator;\nexport const beacon = () => n.sendBeacon("https://api.example.invalid/sets");',
   'const { navigator: n } = self;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
   'const { "navigator": n } = window;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
   'const n = typeof window === "undefined" ? globalThis.navigator : navigator;\nexport const beacon = () => n.sendBeacon("/api/suggest");',
@@ -417,7 +417,7 @@ const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
 // Next runs a page, layout, template and default, and a route handler, on the server.
 const pageFetch = ["fetch", "globalThis.fetch"].map(
   (call) =>
-    `export default async function Page() {\n  await ${call}("https://api.scryfall.com/sets");\n  return null;\n}`,
+    `export default async function Page() {\n  await ${call}("https://api.example.invalid/sets");\n  return null;\n}`,
 );
 const pages = [
   "src/app/page.tsx",
@@ -426,7 +426,7 @@ const pages = [
   "src/app/decks/default.tsx",
 ];
 const routeFetch = ["fetch", "globalThis.fetch"].map(
-  (call) => `export const GET = () => ${call}("https://api.scryfall.com/sets");`,
+  (call) => `export const GET = () => ${call}("https://api.example.invalid/sets");`,
 );
 // Server code beside a page: a server action, a module a page imports, a server component.
 const serverModules = [
@@ -445,12 +445,12 @@ const ownRoutes = [
   'export const suggest = (signal: AbortSignal) => fetch("/api/suggest?q=bolt", { signal });',
 ];
 const otherAddresses = [
-  'export const get = () => fetch("https://api.scryfall.com/sets");',
-  "export const get = (id: string) => fetch(`https://api.scryfall.com/cards/${id}`);",
+  'export const get = () => fetch("https://api.example.invalid/sets");',
+  "export const get = (id: string) => fetch(`https://api.example.invalid/cards/${id}`);",
   // A second slash or a backslash starts another host, and a tab or newline is dropped.
-  'export const get = () => fetch("//api.scryfall.com/sets");',
-  'export const get = () => fetch("/\\\\api.scryfall.com/sets");',
-  'export const get = () => fetch("/\\t/api.scryfall.com/sets");',
+  'export const get = () => fetch("//api.example.invalid/sets");',
+  'export const get = () => fetch("/\\\\api.example.invalid/sets");',
+  'export const get = () => fetch("/\\t/api.example.invalid/sets");',
   "export const get = (path: string) => fetch(`/${path}`);",
   "export const get = (url: string) => fetch(url);",
   "export const get = fetch;",
