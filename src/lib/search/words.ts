@@ -847,7 +847,7 @@ const COMP_COLON = 2;
 const COMP_LIST = 3;
 type ComparisonKind = typeof COMP_ANY | typeof COMP_EQUALS | typeof COMP_COLON | typeof COMP_LIST;
 
-interface CompiledWord {
+export interface CompiledWord {
   word: string;
   defaultTreatment: Treatment;
   noData: boolean;
@@ -1037,52 +1037,52 @@ interface CompiledSpelling {
   spec: CompiledWord;
 }
 
-export const PACKED_WORD_BASE = 27;
-export const PACKED_WORD_MAX_LEN = 6;
-
-function packLowerAscii(text: string): number {
-  let code = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    code = code * PACKED_WORD_BASE + (text.charCodeAt(i) - 96);
+// The spellings made of lower-case letters alone, as states the reader steps through a
+// letter at a time while it reads a word (the reader's term), so it knows the search
+// word when the word ends without cutting it out of the text or looking it up. Each
+// state has a step for each letter, `a` to `z`. NO_SPELLING stands for letters that
+// start no spelling, and every step from it leads back to it.
+export const NO_SPELLING = 0;
+export const SPELLING_START = 1;
+const LETTERS = 26;
+const spellingSteps = new Array<number>(2 * LETTERS).fill(NO_SPELLING);
+const lowerSpellings: (CompiledSpelling | undefined)[] = [undefined, undefined];
+for (const [spelling, spec] of compiledSpellings) {
+  if (!/^[a-z]+$/.test(spelling)) continue;
+  let state = SPELLING_START;
+  for (let i = 0; i < spelling.length; i += 1) {
+    const step = state * LETTERS + spelling.charCodeAt(i) - 97;
+    if (spellingSteps[step] === NO_SPELLING) {
+      spellingSteps[step] = lowerSpellings.length;
+      lowerSpellings.push(undefined);
+      spellingSteps.push(...new Array<number>(LETTERS).fill(NO_SPELLING));
+    }
+    state = spellingSteps[step]!;
   }
-  return code;
+  lowerSpellings[state] = { typed: spelling, spec };
+}
+if (lowerSpellings.length > 0x7fff) throw new Error("Too many spelling states for an Int16Array");
+const SPELLING_STEPS = Int16Array.from(spellingSteps);
+
+// The state after `state` and the letter `code`, from `a` (97) to `z` (122).
+export function spellingAfter(state: number, code: number): number {
+  return SPELLING_STEPS[state * LETTERS + code - 97]!;
 }
 
-export const SHORT_ARRAY_SPELLINGS: (CompiledSpelling | undefined)[] = new Array<
-  CompiledSpelling | undefined
->(PACKED_WORD_BASE * PACKED_WORD_BASE);
-export const SHORT_MAP_SPELLINGS = new Map<number, CompiledSpelling>();
-
-for (const [spelling, spec] of compiledSpellings) {
-  if (spelling.length > PACKED_WORD_MAX_LEN) continue;
-  let allLower = true;
-  for (let i = 0; i < spelling.length; i += 1) {
-    const c = spelling.charCodeAt(i);
-    if (c < 97 || c > 122) {
-      allLower = false;
-      break;
-    }
-  }
-  if (!allLower) continue;
-  const entry: CompiledSpelling = { typed: spelling, spec };
-  const packed = packLowerAscii(spelling);
-  if (spelling.length <= 2) SHORT_ARRAY_SPELLINGS[packed] = entry;
-  else SHORT_MAP_SPELLINGS.set(packed, entry);
+// The search word the letters that led to `state` spell, if they spell one.
+export function lowerSpellingAt(state: number): CompiledSpelling | undefined {
+  return lowerSpellings[state];
 }
 
 // The compiled search word for a word as typed (`type` gives `t`, and `flavor_text`
 // `ft`), if there is one.
-export function resolveSearchWord(
-  typed: string,
-  asciiLettersOnly = false,
-): CompiledWord | undefined {
+export function resolveSearchWord(typed: string): CompiledWord | undefined {
   const len = typed.length;
   if (len === 0) return undefined;
   if (len <= maxWordLength) {
     const direct = compiledSpellings.get(typed);
     if (direct !== undefined) return direct;
   }
-  if (asciiLettersOnly) return undefined;
   let hasUpper = false;
   let hasMark = false;
   for (let i = 0; i < len; i += 1) {
@@ -1127,7 +1127,7 @@ function compiledReadsNoNumber(
   comparison: Comparison,
 ): boolean {
   if (!spec.comparesNumbers) return false;
-  if (form !== "quoted" && (value.charCodeAt(0) !== 43 || !PLUS_SIGNED.test(value))) return false;
+  if (form !== "quoted" && (!value.startsWith("+") || !PLUS_SIGNED.test(value))) return false;
   return !spec.readsAsText?.(value, comparison);
 }
 
