@@ -1,5 +1,5 @@
 // The pre-push hook (package.json's simple-git-hooks): formats, lints and typechecks
-// what a push changes before it leaves: about 1.5 s on this server's 12 cores, 3 s on two.
+// what a push changes before it leaves: about 2 s on this server's 12 cores, 5 s on two.
 // It typechecks with tsrs, where CI's Typecheck step uses bun check.
 //   git push               runs it; git passes the remote's name and each pushed ref
 //   git push --no-verify   skips it
@@ -17,7 +17,8 @@
 //   type-aware rules read other files' types; otherwise the changed JavaScript files.
 //   A lint setting is a file Oxlint reads besides the ones it lints: its config, its
 //   plugins, the theme the design rules read, tsconfig.json and the packages.
-// - Typecheck (next typegen, then tsrs) and Knip: the whole project when code changed.
+// - Typecheck (next typegen, then tsrs), Knip and Knip in production mode: the whole
+//   project when code changed.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -168,6 +169,11 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
       args: ["--noEmit", "--incremental", "false"],
     });
     checks.push({ name: "knip", command: bin("knip"), args: ["--no-progress"] });
+    checks.push({
+      name: "knip:production",
+      command: bin("knip"),
+      args: ["--production", "--no-progress"],
+    });
   }
   return { typegen: code, checks };
 }
