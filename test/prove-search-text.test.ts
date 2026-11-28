@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   appendFile,
@@ -60,14 +61,11 @@ async function inTemporaryDirectory(body: (directory: string) => Promise<void>) 
   }
 }
 
-const END = "\0end of proof\0";
-const endLiteral = JSON.stringify(END);
-
 const EVERY_PROOF_IN_ONE_PROCESS = `
 const { pathToFileURL } = require("node:url");
 const ends = ["exit", "SIGINT", "SIGTERM"];
 let run = 0;
-process.on("message", async ({ tool, args }) => {
+async function prove({ tool, args, end }) {
   run += 1;
   const before = new Set(ends.flatMap((event) => process.listeners(event)));
   process.argv = [process.execPath, tool, ...args];
@@ -85,13 +83,17 @@ process.on("message", async ({ tool, args }) => {
       if (event === "exit") listener();
     }
   }
-  process.stdout.write(${endLiteral});
-  process.stderr.write(${endLiteral});
+  process.stdout.write(end);
+  process.stderr.write(end);
   process.send(process.exitCode);
+}
+let proved = Promise.resolve();
+process.on("message", (request) => {
+  proved = proved.then(() => prove(request));
 });
 `;
 
-function proofOutputs(stream: Readable): () => Promise<string> {
+function proofOutputs(stream: Readable): (end: string) => Promise<string> {
   stream.setEncoding("utf8");
   let text = "";
   let wake = () => {};
@@ -99,10 +101,10 @@ function proofOutputs(stream: Readable): () => Promise<string> {
     text += chunk;
     wake();
   });
-  return async () => {
-    while (!text.includes(END)) await new Promise<void>((resolve) => (wake = resolve));
-    const output = text.slice(0, text.indexOf(END));
-    text = text.slice(output.length + END.length);
+  return async (end) => {
+    while (!text.includes(end)) await new Promise<void>((resolve) => (wake = resolve));
+    const output = text.slice(0, text.indexOf(end));
+    text = text.slice(output.length + end.length);
     return output;
   };
 }
@@ -113,35 +115,51 @@ async function startRunner() {
     env: { ...process.env, TMPDIR: bundles },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
+  const ended = new Promise<never>((_, reject) => {
+    runner.on("error", reject);
+    runner.on("exit", (code, signal) => {
+      reject(new Error(`The proof runner exited (${signal ?? code})`));
+    });
+  });
+  ended.catch(() => {});
   const nextOut = proofOutputs(runner.stdout!);
   const nextErr = proofOutputs(runner.stderr!);
+  const proveOne = async (tool: string, args: string[]) => {
+    const end = `\0${randomUUID()}\0`;
+    runner.send({ tool, args, end });
+    const [[code], out, err] = await Promise.all([
+      once(runner, "message") as Promise<[number]>,
+      nextOut(end),
+      nextErr(end),
+    ]);
+    return { code, out, err };
+  };
+  let proved: Promise<unknown> = Promise.resolve();
   return {
-    async prove(tool: string, args: string[]) {
-      runner.send({ tool, args });
-      const [[code], out, err] = await Promise.all([
-        once(runner, "message") as Promise<[number]>,
-        nextOut(),
-        nextErr(),
-      ]);
-      return { code, out, err };
+    prove(tool: string, args: string[]) {
+      const ran = proved.then(() => Promise.race([ended, proveOne(tool, args)]));
+      proved = ran.catch(() => {});
+      return ran;
     },
     async stop() {
-      const exited = once(runner, "exit");
-      runner.disconnect();
-      await exited;
-      await rm(bundles, { recursive: true, force: true });
+      try {
+        if (runner.connected) runner.disconnect();
+        await ended.catch(() => {});
+      } finally {
+        await rm(bundles, { recursive: true, force: true });
+      }
     },
   };
 }
 
-let runner: Awaited<ReturnType<typeof startRunner>>;
+let runner: Awaited<ReturnType<typeof startRunner>> | undefined;
 beforeAll(async () => {
   runner = await startRunner();
 });
-afterAll(() => runner.stop());
+afterAll(() => runner?.stop());
 
 const proveIn = (checkout: string, ...args: string[]) =>
-  runner.prove(resolve(checkout, "src/tools/prove-search-text.mjs"), args);
+  runner!.prove(resolve(checkout, "src/tools/prove-search-text.mjs"), args);
 const prove = (...args: string[]) => proveIn(".", ...args);
 
 // A checkout of its own for the proof, holding the files it loads, to edit freely.
