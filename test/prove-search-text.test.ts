@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   appendFile,
@@ -13,9 +14,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   clearDisplayOption,
   displayOptionsOf,
@@ -50,13 +52,6 @@ import {
   without,
 } from "@/tools/prove-search-text.js";
 
-const proveIn = (checkout: string, ...args: string[]) => {
-  const tool = join(checkout, "src/tools/prove-search-text.mjs");
-  const ran = spawnSync(process.execPath, [tool, ...args], { encoding: "utf8" });
-  return { code: ran.status, out: ran.stdout, err: ran.stderr };
-};
-const prove = (...args: string[]) => proveIn(".", ...args);
-
 async function inTemporaryDirectory(body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "lcb-search-record-"));
   try {
@@ -65,6 +60,107 @@ async function inTemporaryDirectory(body: (directory: string) => Promise<void>) 
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+const EVERY_PROOF_IN_ONE_PROCESS = `
+const { pathToFileURL } = require("node:url");
+const ends = ["exit", "SIGINT", "SIGTERM"];
+let run = 0;
+async function prove({ tool, args, end }) {
+  run += 1;
+  const before = new Set(ends.flatMap((event) => process.listeners(event)));
+  process.argv = [process.execPath, tool, ...args];
+  process.exitCode = 0;
+  try {
+    await import(pathToFileURL(tool).href + "?run=" + run);
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
+  for (const event of ends) {
+    for (const listener of process.listeners(event)) {
+      if (before.has(listener)) continue;
+      process.removeListener(event, listener);
+      if (event === "exit") listener();
+    }
+  }
+  process.stdout.write(end);
+  process.stderr.write(end);
+  process.send(process.exitCode);
+}
+let proved = Promise.resolve();
+process.on("message", (request) => {
+  proved = proved.then(() => prove(request));
+});
+`;
+
+function proofOutputs(stream: Readable): (end: string) => Promise<string> {
+  stream.setEncoding("utf8");
+  let text = "";
+  let wake = () => {};
+  stream.on("data", (chunk: string) => {
+    text += chunk;
+    wake();
+  });
+  return async (end) => {
+    while (!text.includes(end)) await new Promise<void>((resolve) => (wake = resolve));
+    const output = text.slice(0, text.indexOf(end));
+    text = text.slice(output.length + end.length);
+    return output;
+  };
+}
+
+async function startRunner() {
+  const bundles = await mkdtemp(join(tmpdir(), "lcb-proof-bundles-"));
+  const runner = spawn(process.execPath, ["-e", EVERY_PROOF_IN_ONE_PROCESS], {
+    env: { ...process.env, TMPDIR: bundles },
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  const ended = new Promise<never>((_, reject) => {
+    runner.on("error", reject);
+    runner.on("exit", (code, signal) => {
+      reject(new Error(`The proof runner exited (${signal ?? code})`));
+    });
+  });
+  ended.catch(() => {});
+  const nextOut = proofOutputs(runner.stdout!);
+  const nextErr = proofOutputs(runner.stderr!);
+  const proveOne = async (tool: string, args: string[]) => {
+    const end = `\0${randomUUID()}\0`;
+    runner.send({ tool, args, end });
+    const [[code], out, err] = await Promise.all([
+      once(runner, "message") as Promise<[number]>,
+      nextOut(end),
+      nextErr(end),
+    ]);
+    return { code, out, err };
+  };
+  let proved: Promise<unknown> = Promise.resolve();
+  return {
+    prove(tool: string, args: string[]) {
+      const ran = proved.then(() => Promise.race([ended, proveOne(tool, args)]));
+      proved = ran.catch(() => {});
+      return ran;
+    },
+    async stop() {
+      try {
+        if (runner.connected) runner.disconnect();
+        await ended.catch(() => {});
+      } finally {
+        await rm(bundles, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+let runner: Awaited<ReturnType<typeof startRunner>> | undefined;
+beforeAll(async () => {
+  runner = await startRunner();
+});
+afterAll(() => runner?.stop());
+
+const proveIn = (checkout: string, ...args: string[]) =>
+  runner!.prove(resolve(checkout, "src/tools/prove-search-text.mjs"), args);
+const prove = (...args: string[]) => proveIn(".", ...args);
 
 // A checkout of its own for the proof, holding the files it loads, to edit freely.
 async function inCheckoutCopy(body: (checkout: string) => Promise<void>) {
@@ -134,6 +230,21 @@ function expectSameTexts(actual: string[], expected: string[], what: string) {
   ).toBe(-1);
 }
 
+it("runs the launcher here as it runs in a Node process of its own", async () => {
+  await inTemporaryDirectory(async (directory) => {
+    const checkNoRecord = ["--check-record", "--record-file", join(directory, "coverage.json")];
+    const tool = "src/tools/prove-search-text.mjs";
+    const alone = spawnSync(process.execPath, [tool, ...checkNoRecord], { encoding: "utf8" });
+    expect(alone.stdout).toMatch(/^inputs: {3}[0-9a-f]{64}$/m);
+    expect(alone.stdout).toContain("\n  src/tools/prove-search-text.ts\n");
+    expect(await prove(...checkNoRecord)).toEqual({
+      code: alone.status,
+      out: alone.stdout,
+      err: alone.stderr,
+    });
+  });
+});
+
 it.each([
   [["--text", " -a"], " -a"],
   [["--text= -a"], " -a"],
@@ -141,8 +252,8 @@ it.each([
   [["--text", "--a"], "--a"],
   [["--text", "-(-or)"], "-(-or)"],
   [["--text=-a"], "-a"],
-])("checks exactly the text given by %j", (args, text) => {
-  const ran = prove(...args);
+])("checks exactly the text given by %j", async (args, text) => {
+  const ran = await prove(...args);
 
   expect(ran.err).toBe("");
   expect(ran.code).toBe(0);
@@ -151,23 +262,23 @@ it.each([
   expect(properties).toEqual(Array(8).fill(expect.stringMatching(/^holds {3}/)));
 });
 
-it("refuses a misspelled option and --text with no value", () => {
-  expect(prove("--txet", "a")).toEqual({
+it("refuses a misspelled option and --text with no value", async () => {
+  expect(await prove("--txet", "a")).toEqual({
     code: 1,
     out: "",
     err: "prove:search-text: Unknown option '--txet'\n",
   });
-  expect(prove("--text")).toEqual({
+  expect(await prove("--text")).toEqual({
     code: 1,
     out: "",
     err: "prove:search-text: Option '--text <value>' argument missing\n",
   });
 });
 
-it("takes a worker count, and refuses one that isn't a whole number from 1", () => {
-  expect(prove("--workers", "2", "--text", "a")).toMatchObject({ code: 0, err: "" });
+it("takes a worker count, and refuses one that isn't a whole number from 1", async () => {
+  expect(await prove("--workers", "2", "--text", "a")).toMatchObject({ code: 0, err: "" });
   for (const count of ["0", "2.5", "x"]) {
-    expect(prove(`--workers=${count}`, "--text", "a")).toEqual({
+    expect(await prove(`--workers=${count}`, "--text", "a")).toEqual({
       code: 1,
       out: "",
       err: `prove:search-text: --workers takes a whole number from 1, not ${count}\n`,
@@ -175,38 +286,42 @@ it("takes a worker count, and refuses one that isn't a whole number from 1", () 
   }
 });
 
-it("takes a part k of n, and refuses one out of range or with --text", { timeout: 30_000 }, () => {
-  const units = unitCountFor(4);
-  for (const given of [
-    "0/2",
-    "3/2",
-    "1/0",
-    "1",
-    "a/b",
-    "-1/2",
-    "1.5/2",
-    `1/${units + 1}`,
-    "4294967296/4294967296",
-    "1/99999999999999999999",
-  ]) {
-    const most = units.toLocaleString("en-US");
-    expect(prove(`--part=${given}`)).toEqual({
+it(
+  "takes a part k of n, and refuses one out of range or with --text",
+  { timeout: 30_000 },
+  async () => {
+    const units = unitCountFor(4);
+    for (const given of [
+      "0/2",
+      "3/2",
+      "1/0",
+      "1",
+      "a/b",
+      "-1/2",
+      "1.5/2",
+      `1/${units + 1}`,
+      "4294967296/4294967296",
+      "1/99999999999999999999",
+    ]) {
+      const most = units.toLocaleString("en-US");
+      expect(await prove(`--part=${given}`)).toEqual({
+        code: 1,
+        out: "",
+        err: `prove:search-text: --part takes k/n, part k of n parts with k from 1 to n and n up to ${most}, not ${given}\n`,
+      });
+    }
+    expect(await prove(`--part=${units}/${units}`, "--workers", "1")).toMatchObject({
+      code: 0,
+      err: "",
+      out: expect.stringContaining(`, part ${units} of ${units}) in `),
+    });
+    expect(await prove("--part", "1/2", "--text", "a")).toEqual({
       code: 1,
       out: "",
-      err: `prove:search-text: --part takes k/n, part k of n parts with k from 1 to n and n up to ${most}, not ${given}\n`,
+      err: "prove:search-text: --part checks a part of a whole scope, so it takes no --text\n",
     });
-  }
-  expect(prove(`--part=${units}/${units}`, "--workers", "1")).toMatchObject({
-    code: 0,
-    err: "",
-    out: expect.stringContaining(`, part ${units} of ${units}) in `),
-  });
-  expect(prove("--part", "1/2", "--text", "a")).toEqual({
-    code: 1,
-    out: "",
-    err: "prove:search-text: --part checks a part of a whole scope, so it takes no --text\n",
-  });
-});
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "removes the temporary bundle when the proof is interrupted",
@@ -234,28 +349,28 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("keys coverage to bundled code, launcher code, and the Node major", async () => {
-  const here = prove("--inputs-hash");
+  const here = await prove("--inputs-hash");
   expect(here).toMatchObject({ code: 0, err: "", out: expect.stringMatching(/^[0-9a-f]{64}\n$/) });
 
   await inCheckoutCopy(async (checkout) => {
     const hash = () => proveIn(checkout, "--inputs-hash");
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
 
     const ts = "src/tools/prove-search-text.ts";
     const launcher = "src/tools/prove-search-text.mjs";
     await appendFile(join(checkout, ts), "\n/*! A TypeScript comment */\n");
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
     await appendFile(join(checkout, launcher), "\n// A comment\n//# sourceURL=launcher-comment\n");
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
 
     await replaceIn(checkout, {
       file: ts,
       find: "const MAX_PIECES = 4;",
       replace: "const MAX_PIECES  =  4;",
     });
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
     await replaceIn(checkout, { file: launcher, find: "const [code]", replace: "const  [code]" });
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
 
     const nodeMajor = (await readFile(join(checkout, ".nvmrc"), "utf8")).trim();
     const edits = [
@@ -266,7 +381,7 @@ it("keys coverage to bundled code, launcher code, and the Node major", async () 
     ];
     for (const edit of edits) {
       const putBack = await replaceIn(checkout, edit);
-      const edited = hash();
+      const edited = await hash();
       expect(edited).toMatchObject({
         code: 0,
         err: "",
@@ -275,7 +390,7 @@ it("keys coverage to bundled code, launcher code, and the Node major", async () 
       expect(edited.out, edit.file).not.toBe(here.out);
       await putBack();
     }
-    expect(hash()).toEqual(here);
+    expect(await hash()).toEqual(here);
   });
 }, 30_000);
 
@@ -299,7 +414,7 @@ it.each([
         find: "const MAX_PIECES = 4;",
         replace: "const MAX_PIECES = 2;",
       });
-      const before = proveIn(checkout, "--inputs-hash");
+      const before = await proveIn(checkout, "--inputs-hash");
       expect(before).toMatchObject({
         code: 0,
         err: "",
@@ -349,12 +464,12 @@ it.each([
       expect(JSON.parse(await readFile(record, "utf8"))).toMatchObject({
         usual: { inputsSha256: before.out.trim(), texts: 1723, knownBreaks: 0 },
       });
-      expect(proveIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
+      expect(await proveIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
         code: 1,
         out: expect.stringContaining("for other files"),
       });
       if (edit.file.endsWith(".ts")) {
-        expect(proveIn(checkout, "--text", "a")).toMatchObject({
+        expect(await proveIn(checkout, "--text", "a")).toMatchObject({
           code: 1,
           out: expect.stringContaining("BROKEN  set-takes-effect"),
         });
@@ -367,7 +482,7 @@ it.each([
 it("refuses --write-record with --text, and writes no record", async () => {
   await inTemporaryDirectory(async (directory) => {
     const file = join(directory, "coverage.json");
-    expect(prove("--write-record", "--record-file", file, "--text", "a")).toEqual({
+    expect(await prove("--write-record", "--record-file", file, "--text", "a")).toEqual({
       code: 1,
       out: "",
       err: "prove:search-text: --write-record records a whole scope, so it takes no --text\n",
@@ -382,7 +497,7 @@ it.each([
 ])(
   "passes --check-record only on a $scope entry for the files as they are",
   async ({ scope, other, flags }) => {
-    const inputsSha256 = prove("--inputs-hash").out.trim();
+    const inputsSha256 = (await prove("--inputs-hash")).out.trim();
     const entry = (hash: string) => ({
       date: "2026-11-24",
       inputsSha256: hash,
@@ -397,19 +512,25 @@ it.each([
       const file = join(directory, "coverage.json");
       const check = () => prove("--check-record", ...flags, "--record-file", file);
       const missing = { code: 1, out: expect.stringContaining(`${file} has no ${scope} entry.`) };
-      expect(check()).toMatchObject(missing);
+      expect(await check()).toMatchObject(missing);
       await writeFile(file, JSON.stringify({ [other]: entry(inputsSha256) }));
-      expect(check()).toMatchObject(missing);
+      expect(await check()).toMatchObject(missing);
       await writeFile(file, JSON.stringify({ [scope]: entry("0".repeat(64)) }));
-      expect(check()).toMatchObject({ code: 1, out: expect.stringContaining("for other files") });
+      expect(await check()).toMatchObject({
+        code: 1,
+        out: expect.stringContaining("for other files"),
+      });
       await writeFile(file, JSON.stringify({ [scope]: entry(inputsSha256) }));
-      expect(check()).toMatchObject({ code: 0, out: expect.stringContaining("for these files") });
+      expect(await check()).toMatchObject({
+        code: 0,
+        out: expect.stringContaining("for these files"),
+      });
     });
   },
 );
 
-it("has a usual entry in the coverage record for the files as they are", () => {
-  expect(prove("--check-record")).toMatchObject({
+it("has a usual entry in the coverage record for the files as they are", async () => {
+  expect(await prove("--check-record")).toMatchObject({
     code: 0,
     err: "",
     out: expect.stringContaining("for these files"),
@@ -431,14 +552,14 @@ it("records a scope run in parts only once every part has held on the same files
     const wrote = (given: string, left: string) =>
       `Wrote part ${given.replace("/", " of ")} of the usual scope to ${file}; still to run: ${left}.`;
 
-    expect(part("1/3")).toMatchObject({
+    expect(await part("1/3")).toMatchObject({
       code: 0,
       err: "",
       out: expect.stringContaining(wrote("1/3", "2, 3")),
     });
-    expect(part("3/3").out).toContain(wrote("3/3", "2"));
+    expect((await part("3/3")).out).toContain(wrote("3/3", "2"));
     expect(await record()).not.toHaveProperty("usual");
-    const check = proveIn(checkout, "--check-record", "--record-file", file);
+    const check = await proveIn(checkout, "--check-record", "--record-file", file);
     expect(check.code).toBe(1);
     expect(check.out).toContain(
       "Parts 1, 3 of 3 held on these files; still to run with --part:\n  2\n",
@@ -450,7 +571,7 @@ it("records a scope run in parts only once every part has held on the same files
       find: '"a", // a name word',
       replace: '"b", // a name word',
     });
-    const edited = part("2/3").out;
+    const edited = (await part("2/3")).out;
     expect(edited).toContain(
       "Dropped the usual parts held before: they were for other files or parts.",
     );
@@ -458,19 +579,19 @@ it("records a scope run in parts only once every part has held on the same files
     await putBack();
 
     // So does another count of parts.
-    expect(part("1/2").out).toContain("Dropped the usual parts held before");
-    expect(part("1/3").out).toContain(wrote("1/3", "2, 3"));
-    expect(part("2/3").out).toContain(wrote("2/3", "3"));
-    const last = part("3/3");
+    expect((await part("1/2")).out).toContain("Dropped the usual parts held before");
+    expect((await part("1/3")).out).toContain(wrote("1/3", "2, 3"));
+    expect((await part("2/3")).out).toContain(wrote("2/3", "3"));
+    const last = await part("3/3");
     expect(last).toMatchObject({ code: 0, err: "" });
     expect(last.out).toContain(`Wrote the usual entry to ${file}, from its 3 parts.`);
 
     const wholeFile = join(checkout, "whole-coverage.json");
-    expect(proveIn(checkout, "--write-record", "--record-file", wholeFile).code).toBe(0);
+    expect((await proveIn(checkout, "--write-record", "--record-file", wholeFile)).code).toBe(0);
     const whole = JSON.parse(await readFile(wholeFile, "utf8")) as Record<string, unknown>;
     expect(whole).toMatchObject({ usual: { texts: textsOfUpTo(2).length } });
     expect(await record()).toEqual(whole);
-    expect(proveIn(checkout, "--check-record", "--record-file", file).code).toBe(0);
+    expect((await proveIn(checkout, "--check-record", "--record-file", file)).code).toBe(0);
   });
 }, 60_000);
 
@@ -906,7 +1027,7 @@ it("reports BROKEN on every property when search-text code is broken", async () 
     for (const mutant of mutants) {
       const putBack = await replaceIn(checkout, mutant);
       try {
-        const ran = proveIn(checkout, "--text", mutant.text);
+        const ran = await proveIn(checkout, "--text", mutant.text);
         expect(ran.code, `mutant for ${mutant.property} should fail`).toBe(1);
         expect(ran.out).toContain(`BROKEN  ${mutant.property}:`);
       } finally {
@@ -931,8 +1052,8 @@ it("reports the same breaks across three worker threads as on one, and across pa
     });
 
     const recordFile = join(checkout, "broken-coverage.json");
-    const one = proveIn(checkout, "--workers", "1");
-    const three = proveIn(
+    const one = await proveIn(checkout, "--workers", "1");
+    const three = await proveIn(
       checkout,
       "--workers",
       "3",
@@ -966,12 +1087,20 @@ it("reports the same breaks across three worker threads as on one, and across pa
       [...out.matchAll(/^([\d,]+) texts checked|^ {8}([\d,]+) breaks/gm)].map((match) =>
         Number((match[1] ?? match[2])!.replaceAll(",", "")),
       );
-    const halves = ["1/2", "2/2"].map((part) => {
-      const ran = proveIn(checkout, "--part", part, "--write-record", "--record-file", recordFile);
+    const halves: number[][] = [];
+    for (const part of ["1/2", "2/2"]) {
+      const ran = await proveIn(
+        checkout,
+        "--part",
+        part,
+        "--write-record",
+        "--record-file",
+        recordFile,
+      );
       expect(ran.code).toBe(1);
       expect(ran.out).toContain(`Wrote no usual entry to ${recordFile}: a property is broken.`);
-      return counts(ran.out);
-    });
+      halves.push(counts(ran.out));
+    }
     const summed = halves[0]!.map((count, i) => count + halves[1]![i]!);
     expect(summed).toEqual(counts(one.out));
     expect(await readdir(checkout)).not.toContain("broken-coverage.json");
@@ -988,7 +1117,7 @@ it("runs nothing in a worker thread that isn't the proof's own", async () => {
         replace: `workerData: ${payload},`,
       });
       try {
-        expect(proveIn(checkout, "--inputs-hash")).toEqual({ code: 0, out: "", err: "" });
+        expect(await proveIn(checkout, "--inputs-hash")).toEqual({ code: 0, out: "", err: "" });
       } finally {
         await putBack();
       }
