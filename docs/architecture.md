@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) merged as version 0.5.0 in its build PR (#188). Linear team LOC tracks what comes next, in place of GitHub Issues and milestones. |
+| **Status** | Draft. Repository: [Local-Cardboard/localcardboard](https://github.com/Local-Cardboard/localcardboard). Milestones 0–3 (scaffold, shops, card data, prices) and M8 (search, spec #35) are merged, with search deepening (#173). M10 (deepening, spec #187) merged as version 0.5.0 in its build PR (#188). Linear team LCB tracks what comes next, in place of GitHub Issues and milestones. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Nov 27, 2026 (Linear team LOC tracks what comes next, in place of GitHub Issues and milestones) |
+| **Last updated** | Nov 28, 2026 (Linear's team key is LCB, renamed from LOC on Nov 27) |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) · [Outreach email doc](https://docs.google.com/document/d/1Akeqwilo0qMwb_HbbJJ8WeIVUXJuFF_-adtoXZ-eMDk/edit) |
 
