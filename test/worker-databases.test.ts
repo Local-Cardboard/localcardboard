@@ -181,6 +181,9 @@ describe("the global setup's worker limit", () => {
   });
 
   it.runIf(availableParallelism() > 1)("refuses a percent once Vitest counts it", async () => {
+    // Vitest takes this over any --maxWorkers.
+    vi.stubEnv("VITEST_MAX_WORKERS", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
     const { test } = await resolveConfig({ config: false, maxWorkers: "100%" });
 
     await expect(setup(project(local(), 1, test!.maxWorkers))).rejects.toThrow(
