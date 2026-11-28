@@ -414,7 +414,7 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
   });
 
   it("refuses a deck list from standard input past 1,000 entries", async () => {
-    expect(await deck(["--paste", "-"], "1 Shock\n".repeat(350_000))).toEqual({
+    expect(await deckThroughPipe(["1 Shock\n".repeat(350_000)])).toEqual({
       status: 1,
       out: [""],
       error:
