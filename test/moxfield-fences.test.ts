@@ -1,47 +1,23 @@
-import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { readRepoFile, repoFiles, scan } from "./repo-files";
 
 const THIS_FILE = "test/moxfield-fences.test.ts";
 const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
 const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 
-const files = execFileSync(
-  "git",
-  ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-  { encoding: "utf8" },
-)
-  .split("\0")
-  .filter((path) => path && path !== THIS_FILE)
-  .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
+const files = repoFiles.filter((path) => path !== THIS_FILE);
 const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
 const sources = underSrcOrTest.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
-const text = new Map(files.map((path) => [path, readFileSync(path, "utf8")]));
 
 function namedOutside(paths: string[], pattern: RegExp, allowed: string[]): string[] {
-  return paths.filter((path) => !allowed.includes(path) && pattern.test(text.get(path)!));
+  return paths.filter((path) => !allowed.includes(path) && pattern.test(readRepoFile(path)));
 }
 
-// Every identifier and string in a file, as TypeScript reads them: m["sendDeckRequest"],
-// import { "sendDeckRequest" as s } and "send\u0044eckRequest" too.
-function names(path: string, source: string): Set<string> {
-  const found = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) found.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
-  return found;
-}
-
-const uses = (path: string, source: string, name: string) => names(path, source).has(name);
-
-const namesIn = new Map(sources.map((path) => [path, names(path, text.get(path)!)]));
+const uses = (path: string, source: string, name: string) => scan(path, source).names.has(name);
 
 function usedOutside(name: string, allowed: string[]): string[] {
-  return sources.filter((path) => !allowed.includes(path) && namesIn.get(path)!.has(name));
+  return sources.filter((path) => !allowed.includes(path) && uses(path, readRepoFile(path), name));
 }
 
 const NETWORK = /(["'`])(?:node:)?(?:https?|http2|tls|net|undici(?:\/[^"'`]*)?)\1/;
@@ -62,7 +38,7 @@ describe("Moxfield's fences", () => {
   it("keep the user-agent's variable in the transport, which alone reads it", () => {
     const stubbed = /vi\.stubEnv\("MOXFIELD_USER_AGENT",/g;
     const named = underSrcOrTest.filter((path) => {
-      const source = text.get(path)!;
+      const source = readRepoFile(path);
       const read = path.startsWith("test/") ? source.replace(stubbed, "") : source;
       return path !== TRANSPORT && /MOXFIELD_USER_AGENT/.test(read);
     });
