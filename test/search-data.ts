@@ -1,9 +1,19 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { search, type SearchCard, type SearchWarning } from "@/db/search/engine";
-import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  resetTags,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
-// Call searchData once per file to load its fixtures through the Scryfall import before each test (#426).
+// Call searchData at the top of a test file or describe. Its fixtures load through the
+// Scryfall import (#426) before the first test and again after a test that wrote to them;
+// after a test that wrote only shops and stock, those tables are emptied instead.
 
 // The test file's database, from its beforeAll on.
 export let database: TestDatabase;
@@ -22,12 +32,9 @@ export function searchData(fixtures: {
   control: string;
 }): void {
   control = fixtures.control;
+  let writes: WatchedDatabase;
 
-  beforeAll(async () => {
-    database = await openTestDatabase();
-  });
-
-  beforeEach(async () => {
+  const load = async () => {
     await resetShops(database);
     await resetScryfall(database);
     await importSnapshot(database, {
@@ -39,7 +46,16 @@ export function searchData(fixtures: {
       await resetTags(database);
       await importTags(database, fixtures.tags, fixtures.printings);
     }
+  };
+
+  beforeAll(async () => {
+    database = await openTestDatabase();
+    writes = await watchDatabaseWrites(database, {
+      leftEmpty: ["shop", "shop_weekly_event", "stock_line"],
+    });
   });
+
+  beforeEach(() => writes.loadUnlessHeld(load));
 
   afterAll(async () => {
     await database.close();

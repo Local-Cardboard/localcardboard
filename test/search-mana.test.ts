@@ -2,7 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { placeAfter } from "./search-data";
 import { syntheticId } from "./scryfall-fixtures";
 import { editedLine, loadPrintings, manaLines, searchLines, statsLines } from "./search-fixtures";
@@ -11,16 +18,20 @@ import { editedLine, loadPrintings, manaLines, searchLines, statsLines } from ".
 // Each expected list is worked out by hand from the fixture printings' Scryfall data.
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadPrintings(database, [...searchLines, ...statsLines, ...manaLines]);
+};
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
 });
+
+beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();

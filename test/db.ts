@@ -7,6 +7,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
+import { afterAll, beforeAll } from "vitest";
 import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
 import { insertRows, type ImportDb } from "@/db/staging";
@@ -87,4 +88,128 @@ export async function resetTags(database: TestDatabase): Promise<void> {
 
 export async function resetMoxfieldPace(database: TestDatabase): Promise<void> {
   await database.rows(sql`TRUNCATE moxfield_pace`);
+}
+
+export interface WatchedDatabase {
+  loadUnlessHeld(load: () => Promise<void>): Promise<void>;
+}
+
+// Closing the database drops the watch.
+export async function watchDatabaseWrites(
+  database: TestDatabase,
+  { leftEmpty = [] }: { leftEmpty?: string[] } = {},
+): Promise<WatchedDatabase> {
+  // Not an extension's tables, such as PostGIS's spatial_ref_sys.
+  await database.rows(sql`
+    DO $$
+    DECLARE name text;
+    BEGIN
+      DROP SCHEMA IF EXISTS _test_watch CASCADE;
+      CREATE SCHEMA _test_watch;
+      CREATE FUNCTION _test_watch.count_write() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        PERFORM nextval(format('_test_watch.%I', TG_TABLE_NAME)::regclass);
+        RETURN NULL;
+      END $f$;
+      FOR name IN
+        SELECT c.relname FROM pg_class c
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+          AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
+      LOOP
+        EXECUTE format('CREATE SEQUENCE _test_watch.%I', name);
+        EXECUTE format('CREATE TRIGGER _test_watch_trig
+          AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.%I
+          FOR EACH STATEMENT EXECUTE FUNCTION _test_watch.count_write()', name);
+      END LOOP;
+    END $$`);
+  const close = database.close.bind(database);
+  database.close = async () => {
+    try {
+      await database.rows(sql`DROP SCHEMA IF EXISTS _test_watch CASCADE`);
+    } finally {
+      await close();
+    }
+  };
+
+  // A statement that fails before its trigger fires, such as an insert missing a column,
+  // still takes the next value of its table's identity sequence.
+  const sequenceOwners = new Map(
+    (
+      await database.rows<{ sequence: string; owner: string }>(sql`
+        SELECT s.relname AS sequence, t.relname AS owner
+        FROM pg_depend d
+        JOIN pg_class s ON s.oid = d.objid
+        JOIN pg_class t ON t.oid = d.refobjid
+        WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+          AND d.deptype IN ('a', 'i') AND s.relkind = 'S'
+          AND s.relnamespace = 'public'::regnamespace`)
+    ).map(({ sequence, owner }) => [sequence, owner]),
+  );
+  let sequenceValues = new Map<string, string | null>();
+  const takeWritten = async () => {
+    const sequences = await database.rows<{ schema: string; name: string; value: string | null }>(
+      sql`
+        SELECT schemaname AS schema, sequencename AS name, last_value::text AS value
+        FROM pg_sequences WHERE schemaname IN ('_test_watch', 'public')`,
+    );
+    const watched = sequences.filter(({ schema }) => schema === "_test_watch");
+    const owned = sequences.filter(({ schema }) => schema === "public");
+    const triggered = watched.filter(({ value }) => value !== null).map(({ name }) => name);
+    if (triggered.length > 0) {
+      await database.rows(sql`
+        SELECT setval(format('_test_watch.%I', sequencename)::regclass, 1, false)
+        FROM pg_sequences WHERE schemaname = '_test_watch' AND last_value IS NOT NULL`);
+    }
+    const advanced = owned
+      .filter(({ name, value }) => sequenceValues.get(name) !== value)
+      .map(({ name }) => sequenceOwners.get(name) ?? name);
+    sequenceValues = new Map(owned.map(({ name, value }) => [name, value]));
+    return [...new Set([...triggered, ...advanced])];
+  };
+  const emptied = sql.join(
+    leftEmpty.map((name) => sql.identifier(name)),
+    sql`, `,
+  );
+  let held: (() => Promise<void>) | undefined;
+
+  return {
+    async loadUnlessHeld(load) {
+      const written = await takeWritten();
+      if (load === held && written.length === 0) return;
+      const onlyEmptied = load === held && written.every((name) => leftEmpty.includes(name));
+      held = undefined;
+      if (onlyEmptied) {
+        await database.rows(sql`TRUNCATE ${emptied} RESTART IDENTITY`);
+      } else {
+        await load();
+        for (const name of leftEmpty) {
+          const table = sql.identifier(name);
+          const [row] = await database.rows(sql`SELECT FROM ${table} LIMIT 1`);
+          if (row) throw new Error(`leftEmpty names ${name}, but the load leaves rows in it`);
+        }
+      }
+      await takeWritten();
+      held = load;
+    },
+  };
+}
+
+export function layeredLoad(load: () => Promise<void>) {
+  let current = load;
+  return {
+    current: () => current,
+    also(extra: () => Promise<void>): void {
+      let outer: () => Promise<void>;
+      beforeAll(() => {
+        outer = current;
+        current = async () => {
+          await outer();
+          await extra();
+        };
+      });
+      afterAll(() => {
+        current = outer;
+      });
+    },
+  };
 }

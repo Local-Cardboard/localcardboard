@@ -13,7 +13,14 @@ import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/eng
 import { nameWords } from "@/db/search/names";
 import { readDisplayOptions } from "@/lib/search/display-options";
 import { readSearch } from "@/lib/search/reader";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { placeAfter } from "./search-data";
 import {
   cardShapeLines,
@@ -32,15 +39,19 @@ import {
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
+
+const load = async () => {
+  await resetScryfall(database);
+  await loadPrintings(database, searchLines);
+};
 
 beforeAll(async () => {
   database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
 });
 
-beforeEach(async () => {
-  await resetScryfall(database);
-  await loadPrintings(database, searchLines);
-});
+beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();

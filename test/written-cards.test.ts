@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findWrittenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { syntheticId } from "./scryfall-fixtures";
 import {
   criteriaLines,
@@ -19,6 +25,7 @@ import {
 } from "./search-fixtures";
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
 const oracleIdOf = (line: string) => (JSON.parse(line) as { oracle_id: string }).oracle_id;
 const idOf = (line: string) => (JSON.parse(line) as { id: string }).id;
@@ -75,11 +82,7 @@ const dracula = readFileSync("test/fixtures/face-flavor-name.jsonl", "utf8").tri
 
 const NOT_OURS = syntheticId(999);
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const load = async () => {
   await resetScryfall(database);
   await loadSets(database, sets);
   await loadPrintings(
@@ -103,7 +106,14 @@ beforeEach(async () => {
     ],
     { digital: [digitalShock, ...digitalKeywordLines] },
   );
+};
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
 });
+
+beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();

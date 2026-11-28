@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import {
   copyLines,
   downtownTulsa,
@@ -19,17 +26,21 @@ import {
 // when one pair passes. A card with no fitting copy is tested on the printing alone.
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
   await loadPrintings(database, [...searchLines, ...copyLines]);
+};
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database, { leftEmpty: ["stock_line"] });
 });
+
+beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();

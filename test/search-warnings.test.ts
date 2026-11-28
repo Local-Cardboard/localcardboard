@@ -2,7 +2,14 @@ import fc from "fast-check";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { expectPlaced } from "./search-data";
 import { loadPrintings, searchLines } from "./search-fixtures";
 
@@ -11,16 +18,20 @@ import { loadPrintings, searchLines } from "./search-fixtures";
 // search keeps that matches nothing (shop:).
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadPrintings(database, searchLines);
+};
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
 });
+
+beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();

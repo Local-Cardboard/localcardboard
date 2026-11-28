@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  layeredLoad,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+  watchDatabaseWrites,
+  type WatchedDatabase,
+} from "./db";
 import { placeAfter } from "./search-data";
 import {
   loadPrintings,
@@ -18,17 +26,21 @@ import {
 // the Tulsa area, Test OKC Collectibles outside it, Test Unlisted Hobby not listed.
 
 let database: TestDatabase;
+let writes: WatchedDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
+const fixtures = layeredLoad(async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
   await loadPrintings(database, searchLines);
 });
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  writes = await watchDatabaseWrites(database);
+});
+
+beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
 
 afterAll(async () => {
   await database.close();
@@ -55,7 +67,7 @@ const shock = printingId("Shock");
 const wasteland = printingId("Wasteland");
 
 describe("shop:", () => {
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: shock },
       { shop: "test-midtown", scryfallId: shock },
@@ -132,7 +144,7 @@ describe("shop:", () => {
 });
 
 describe("a shop: that matches nothing", () => {
-  beforeEach(async () => {
+  fixtures.also(async () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: shock },
       { shop: "test-oklahoma-city", scryfallId: wasteland },
