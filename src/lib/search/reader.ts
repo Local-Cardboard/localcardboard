@@ -229,10 +229,10 @@ function textAsRead(text: string): string {
 }
 
 // A hyphen that doesn't pair with the next character into an em dash: a hyphen with no
-// hyphen after it, or a non-breaking hyphen that textAsRead kept.
-function isLoneHyphen(text: string, i: number): boolean {
+// hyphen after it, or a non-breaking hyphen that textAsRead kept. The text ends at `len`.
+function isLoneHyphen(text: string, i: number, len = text.length): boolean {
   const code = text.charCodeAt(i);
-  return code === 8209 || (code === 45 && (i + 1 === text.length || text.charCodeAt(i + 1) !== 45));
+  return code === 8209 || (code === 45 && (i + 1 === len || text.charCodeAt(i + 1) !== 45));
 }
 
 // `++` and `@@`, Scryfall's old spellings of unique:prints and unique:art, typed alone:
@@ -330,8 +330,7 @@ function isWordChar(code: number): boolean {
 // 151 cards of dragon, and dragon(t:legendary) is refused, the ) after the name word
 // closing nothing (Nov 27, 2026; LOC-32). An em dash right before the bracket, typed or as
 // two hyphens, still ends it there (Ronny, Nov 24, 2026; #610, not followed).
-function nameWordEnd(text: string, from: number): number {
-  const len = text.length;
+function nameWordEnd(text: string, from: number, len = text.length): number {
   let end = from;
   while (end < len) {
     const code = text.charCodeAt(end);
@@ -352,12 +351,11 @@ function emDashBefore(text: string, i: number): boolean {
   return run % 2 === 0;
 }
 
-// `++` or `@@` as a word of its own at `pos`.
-function shorthandAt(text: string, pos: number): Shorthand | undefined {
+// `++` or `@@` as a word of its own at `pos`, in text that ends at `len`.
+function shorthandAt(text: string, pos: number, len = text.length): Shorthand | undefined {
   const first = text.charCodeAt(pos);
   const shorthands = first < 128 ? SHORTHANDS_BY_FIRST_CODE[first] : undefined;
   if (shorthands === undefined) return undefined;
-  const len = text.length;
   for (let i = 0; i < shorthands.length; i += 1) {
     const shorthand = shorthands[i]!;
     const end = pos + shorthand.typed.length;
@@ -395,13 +393,13 @@ function isConnector(text: string, start: number, end: number): boolean {
 // is ignored whole (is:.surgefoil, "Unknown keyword “is”"). A non-breaking hyphen
 // beside a hyphen is a hyphen too: is:surge‑‑foil and is:‑‑surgefoil are is:surgefoil
 // (Nov 27, 2026).
-function cutIsValueEnd(text: string, start: number, end: number): number {
+function cutIsValueEnd(text: string, start: number, end: number, len = text.length): number {
   let i = start;
   while (i < end) {
     const code = text.charCodeAt(i);
     if (code < 128 && (CHAR_FLAGS[code]! & (CHAR_WORD | CHAR_DIGIT)) !== 0) {
       i += 1;
-    } else if (isLoneHyphen(text, i)) {
+    } else if (isLoneHyphen(text, i, len)) {
       i += 1;
     } else {
       break;
@@ -439,8 +437,8 @@ function searchWordAt(
 
 const UNCLOSED_QUOTE = -1;
 
-function scanQuotedValue(text: string, start: number, first: number): number {
-  const len = text.length;
+// The scans below read the text up to `len`, where unclosedSlow's text ends.
+function scanQuotedValue(text: string, start: number, first: number, len: number): number {
   if (first === 34 || first === 8220 || first === 8221) {
     let close = start + 1;
     while (close < len) {
@@ -469,8 +467,7 @@ function scanQuotedValue(text: string, start: number, first: number): number {
   return start;
 }
 
-function scanRegexValue(text: string, start: number): number {
-  const len = text.length;
+function scanRegexValue(text: string, start: number, len: number): number {
   for (let i = start + 1; i < len;) {
     const code = text.charCodeAt(i);
     if (code === 47) return i + 1;
@@ -479,8 +476,7 @@ function scanRegexValue(text: string, start: number): number {
   return start;
 }
 
-function scanPlainOrQuotedValue(text: string, start: number): number {
-  const len = text.length;
+function scanPlainOrQuotedValue(text: string, start: number, len: number): number {
   if (start >= len) return start;
   const first = text.charCodeAt(start);
   if (first > 47 && first < 128) {
@@ -489,7 +485,7 @@ function scanPlainOrQuotedValue(text: string, start: number): number {
     return end;
   }
   if (first === 34 || first === 39 || first >= 8216) {
-    const quotedEnd = scanQuotedValue(text, start, first);
+    const quotedEnd = scanQuotedValue(text, start, first, len);
     if (quotedEnd !== start) return quotedEnd;
   }
   if (isPlainEndCode(first)) return start;
@@ -498,68 +494,68 @@ function scanPlainOrQuotedValue(text: string, start: number): number {
   return end;
 }
 
-function hasCharInRange(text: string, char: string, start: number, end: number): boolean {
-  const idx = text.indexOf(char, start);
-  return idx !== -1 && idx < end;
-}
-
 // What `readAnyLength(text.slice(0, end)).unclosed` returns, without building terms,
-// groups or spans.
+// groups or spans. It counts brackets itself while each one opens at the start of a term
+// or closes outside any quoted value or pattern, and reads the text as the reader does
+// (unclosedSlow) once one may not.
 export function unclosedOf(text: string, end = text.length): string {
-  const parenIdx = text.indexOf("(");
-  const hasParen = parenIdx !== -1 && parenIdx < end;
-  const quoteIdx = text.indexOf('"');
-  const hasQuote = quoteIdx !== -1 && quoteIdx < end;
-  if (!hasParen && !hasQuote) return "";
-  if (hasQuote) return unclosedSlow(end === text.length ? text : text.slice(0, end));
+  const quote = text.indexOf('"');
+  if (quote !== -1 && quote < end) return unclosedSlow(text, end);
+  const bracket = text.indexOf("(");
+  if (bracket === -1 || bracket >= end) return "";
   let openBrackets = 0;
+  // Past a mark that may open a quoted value or a pattern (`'`, `/` or a curly quote), a
+  // bracket may be inside one.
+  let pastQuoteMark = false;
   for (let i = 0; i < end; i += 1) {
-    const c = text.charCodeAt(i);
-    if (c > 47 && c < 128) continue;
-    if (c === 32) continue;
-    if (c === 40) {
+    const code = text.charCodeAt(i);
+    if (code > 47 && code < 128) continue;
+    if (code === 40) {
+      if (pastQuoteMark) return unclosedSlow(text, end);
       // Only a bracket that starts a term opens one here; any other may be inside a name
       // word (nameWordEnd).
-      if (!startsTermAt(text, i))
-        return unclosedSlow(end === text.length ? text : text.slice(0, end));
+      if (!startsTermAt(text, i)) return unclosedSlow(text, end);
       openBrackets += 1;
-    } else if (c === 41) {
+    } else if (code === 41) {
+      if (pastQuoteMark && openBrackets > 0) return unclosedSlow(text, end);
       if (openBrackets > 0) openBrackets -= 1;
-    } else if (c === 39 || c === 47 || c >= 8216) {
-      if (openBrackets > 0 || i < parenIdx || hasCharInRange(text, "(", i + 1, end)) {
-        return unclosedSlow(end === text.length ? text : text.slice(0, end));
-      }
-      return "";
+    } else if (code === 39 || code === 47 || code >= 8216) {
+      pastQuoteMark = true;
     }
   }
-  return openBrackets === 0 ? "" : openBrackets === 1 ? ")" : ")".repeat(openBrackets);
+  return formatUnclosed(false, openBrackets);
 }
 
 // Whether a term starts at `i` for certain: at the start, after a space or a bracket, or
-// after a minus sign that does.
+// after a minus sign, a hyphen or a non-breaking hyphen, that does.
 function startsTermAt(text: string, i: number): boolean {
   if (i === 0) return true;
   const before = text.charCodeAt(i - 1);
-  if (before === 45) return i === 1 || endsTermBefore(text.charCodeAt(i - 2));
+  if (before === 45 || before === 8209) {
+    return i === 1 || endsTermBefore(text.charCodeAt(i - 2));
+  }
   return endsTermBefore(before);
 }
 
 function endsTermBefore(code: number): boolean {
-  return code === 32 || code === 40 || code === 41 || (code >= 9 && code <= 13);
+  return code === 40 || code === 41 || isSpaceCode(code);
 }
 
-function unclosedSlow(text: string): string {
-  const s = textAsRead(text);
-  const len = s.length;
+// Reads only up to `len`, as if the text ended there. A non-breaking hyphen just before
+// `len` reads by what comes before it alone (textAsRead).
+function unclosedSlow(text: string, len: number): string {
+  const nonBreaking = text.indexOf("\u2011");
+  const s = nonBreaking === -1 || nonBreaking >= len ? text : textAsRead(text.slice(0, len));
   let pos = 0;
   let openQuote = false;
   let openBrackets = 0;
 
   while (pos < len) {
-    while (pos < len && isSpaceCode(s.charCodeAt(pos))) pos += 1;
-    if (pos >= len) break;
-
     let first = s.charCodeAt(pos);
+    if (isSpaceCode(first)) {
+      pos += 1;
+      continue;
+    }
     if (first === 41) {
       if (openBrackets > 0) openBrackets -= 1;
       pos += 1;
@@ -567,7 +563,7 @@ function unclosedSlow(text: string): string {
     }
 
     let negated = false;
-    if (isLoneHyphen(s, pos)) {
+    if (isLoneHyphen(s, pos, len)) {
       negated = true;
       pos += 1;
       if (pos >= len) break;
@@ -582,10 +578,10 @@ function unclosedSlow(text: string): string {
     if (first === 33) {
       pos += 1;
       if (pos < len && s.charCodeAt(pos) === 40) {
-        pos = nameWordEnd(s, pos);
+        pos = nameWordEnd(s, pos, len);
         continue;
       }
-      const next = scanPlainOrQuotedValue(s, pos);
+      const next = scanPlainOrQuotedValue(s, pos, len);
       if (next === UNCLOSED_QUOTE) {
         openQuote = true;
         break;
@@ -594,7 +590,7 @@ function unclosedSlow(text: string): string {
       continue;
     }
 
-    if (isWordChar(first) || isLoneHyphen(s, pos)) {
+    if (isWordChar(first) || isLoneHyphen(s, pos, len)) {
       let pureLower = first >= 97 && first <= 122;
       let spelling = pureLower ? spellingAfter(SPELLING_START, first) : NO_SPELLING;
       let wordEnd = pos + 1;
@@ -604,7 +600,7 @@ function unclosedSlow(text: string): string {
           if (code < 97) pureLower = false;
           else spelling = spellingAfter(spelling, code);
           wordEnd += 1;
-        } else if (isLoneHyphen(s, wordEnd)) {
+        } else if (isLoneHyphen(s, wordEnd, len)) {
           pureLower = false;
           wordEnd += 1;
         } else {
@@ -635,7 +631,7 @@ function unclosedSlow(text: string): string {
         if (valStart >= len) break;
         const valFirst = s.charCodeAt(valStart);
         if (valFirst === 40) {
-          pos = nameWordEnd(s, valStart);
+          pos = nameWordEnd(s, valStart, len);
           continue;
         }
         if (isPlainEndCode(valFirst)) {
@@ -643,7 +639,7 @@ function unclosedSlow(text: string): string {
           continue;
         }
         if (valFirst === 34 || valFirst === 39 || valFirst >= 8216) {
-          const quotedEnd = scanQuotedValue(s, valStart, valFirst);
+          const quotedEnd = scanQuotedValue(s, valStart, valFirst, len);
           if (quotedEnd === UNCLOSED_QUOTE) {
             openQuote = true;
             break;
@@ -656,7 +652,7 @@ function unclosedSlow(text: string): string {
         if (valFirst === 47) {
           const spec = searchWordAt(s, pos, wordEnd, pureLower, spelling);
           if (!spec?.plainValue) {
-            const regexEnd = scanRegexValue(s, valStart);
+            const regexEnd = scanRegexValue(s, valStart, len);
             if (regexEnd > valStart) {
               pos = regexEnd;
               continue;
@@ -686,7 +682,7 @@ function unclosedSlow(text: string): string {
               const leading = leadingValue(s.slice(valStart, end));
               if (leading !== undefined) pos = valStart + leading.length;
             } else if (spec.word === "is" && isColonOrEq) {
-              pos = cutIsValueEnd(s, valStart, end);
+              pos = cutIsValueEnd(s, valStart, end, len);
             }
           }
         }
@@ -695,12 +691,12 @@ function unclosedSlow(text: string): string {
       pos =
         !negated && wordEnd < len && s.charCodeAt(wordEnd) === 40 && isConnector(s, pos, wordEnd)
           ? wordEnd
-          : nameWordEnd(s, wordEnd);
+          : nameWordEnd(s, wordEnd, len);
       continue;
     }
 
     if (first === 34 || first === 39 || first >= 8216) {
-      const quotedEnd = scanQuotedValue(s, pos, first);
+      const quotedEnd = scanQuotedValue(s, pos, first, len);
       if (quotedEnd === UNCLOSED_QUOTE) {
         openQuote = true;
         break;
@@ -710,8 +706,8 @@ function unclosedSlow(text: string): string {
         continue;
       }
     }
-    const shorthand = shorthandAt(s, pos);
-    pos = shorthand === undefined ? nameWordEnd(s, pos) : pos + shorthand.typed.length;
+    const shorthand = shorthandAt(s, pos, len);
+    pos = shorthand === undefined ? nameWordEnd(s, pos, len) : pos + shorthand.typed.length;
   }
 
   return formatUnclosed(openQuote, openBrackets);
