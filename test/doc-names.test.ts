@@ -19,10 +19,13 @@ const exampleFiles: Record<string, string[]> = {
   "test/test-database.ts": ["chooseTestDatabase"],
 };
 
+const exampleScripts = ["deck", "search", "import:scryfall"];
+
 const example: Repository = {
   has: (path) => path === "src/lib" || path in exampleFiles,
   declares: (name) => Object.values(exampleFiles).some((names) => names.includes(name)),
   declaresIn: (path, name) => exampleFiles[path]?.includes(name) ?? false,
+  hasScript: (name) => exampleScripts.includes(name),
 };
 
 function cited(text: string, file = "docs/agents/example.md"): string[] {
@@ -119,6 +122,67 @@ describe("a doc's names", () => {
     ).toEqual([]);
   });
 
+  it("finds an npm script package.json lacks, with its line", () => {
+    const text = "# Example\n\nRun `npm run search`, not `npm run motion:frames`.";
+    expect(
+      docReferences("docs/agents/example.md", text).filter((reference) =>
+        isMissing(reference, example),
+      ),
+    ).toEqual([
+      {
+        kind: "script",
+        file: "docs/agents/example.md",
+        line: 3,
+        raw: "npm run motion:frames",
+        name: "motion:frames",
+      },
+    ]);
+  });
+
+  it("reads the script past npm's -s and before its arguments, anywhere in a span", () => {
+    const text =
+      "`npm run -s deck`, `npm run search -- --every-word`, `$V run x -- npm run -s import:scryfall -- --check`";
+    expect(cited(text)).toEqual([
+      "npm run -s deck",
+      "npm run search",
+      "npm run -s import:scryfall",
+    ]);
+    expect(missing(text)).toEqual([]);
+    expect(missing("`npm run -s test:docs -- --all` and `env X=1 npm run pr:ready`")).toEqual([
+      "npm run -s test:docs",
+      "npm run pr:ready",
+    ]);
+  });
+
+  it("reads npm run only where npm starts a command", () => {
+    expect(cited("`foo-npm run bar`, `bin/npm run bar` and `(cd x;npm run deck)`")).toEqual([
+      "npm run deck",
+    ]);
+  });
+
+  it("reads a quoted string as an argument, unless sh -c runs it", () => {
+    expect(
+      cited(`\`git log --oneline --grep='npm run motion:frames'\` and \`grep "npm run x" docs\``),
+    ).toEqual([]);
+    expect(
+      cited(`\`sh -c 'setsid npm run -s deck & wait'\`, \`bash -c "npm run search"\``),
+    ).toEqual(["npm run -s deck", "npm run search"]);
+  });
+
+  it("reads no script from npm's flags alone", () => {
+    expect(cited("`npm run -s`, `npm run --silent` and `npm run --`")).toEqual([]);
+    expect(missing("`npm run --silent lint` and `npm run -- deck`")).toEqual([
+      "npm run --silent lint",
+    ]);
+  });
+
+  it("leaves out a script written as a pattern, and npm run with none", () => {
+    expect(cited("`npm run import:*`, `npm run <name>`, `npm run -s <script> -- <flags>`")).toEqual(
+      [],
+    );
+    expect(cited("Scripts go through `npm run` and `npx`.")).toEqual([]);
+  });
+
   it("leaves out fenced code blocks", () => {
     const text = [
       "```sh",
@@ -143,6 +207,12 @@ describe("a doc's names", () => {
     expect(missing(adr("accepted", body), "docs/adr/0999-example.md")).toEqual(["src/lib/gone.ts"]);
     expect(cited(adr("withdrawn", body), "docs/adr/0999-example.md")).toEqual([]);
     expect(cited(adr("superseded by 0095", body), "docs/adr/0999-example.md")).toEqual([]);
+  });
+
+  it("reads no scripts in an ADR", () => {
+    const body = "`npm run motion:frames` is gone, and `src/lib/gone.ts` with it.";
+    expect(missing(adr("accepted", body), "docs/adr/0999-example.md")).toEqual(["src/lib/gone.ts"]);
+    expect(missing(body)).toEqual(["npm run motion:frames", "src/lib/gone.ts"]);
   });
 
   it("reads an ADR's decision, not the history its Why and Changes keep", () => {
@@ -233,10 +303,14 @@ describe("the docs' names", () => {
       .map((path) => [path, new Set(topLevelNames(path, readFileSync(path, "utf8")))]),
   );
   const declared = new Set([...declaredByFile.values()].flatMap((names) => [...names]));
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+    scripts: Record<string, string>;
+  };
   const repository: Repository = {
     has: existsSync,
     declares: (name) => declared.has(name),
     declaresIn: (path, name) => declaredByFile.get(path)?.has(name) ?? false,
+    hasScript: (name) => Object.hasOwn(scripts, name),
   };
   const where = ({ file, line, raw }: DocReference) => `${file}:${line}: ${raw}`;
 
@@ -246,18 +320,21 @@ describe("the docs' names", () => {
     );
   });
 
-  it("are read from each kind of doc, paths and code names both", () => {
+  it("are read from each kind of doc, paths, code names and scripts", () => {
     const read = references.map(({ file, raw }) => `${file}: ${raw}`);
     expect(read).toEqual(
       expect.arrayContaining([
         "AGENTS.md: src/lib/http-client/index.ts",
+        "AGENTS.md: npm run scryfall:get",
         "DESIGN.md: src/app/globals.css",
         "docs/architecture.md: src/db/stock.ts",
+        "docs/agents/commands.md: npm run typecheck",
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",
         "docs/agents/search-words.md: searchSetData()",
         "docs/adr/0088-tailwind-styles-the-site.md: test/lint-rules.test.ts",
         ".claude/skills/verify-localcardboard/SKILL.md: src/db/search/command.ts",
+        ".claude/skills/verify-localcardboard/features/deck.md: npm run -s deck",
       ]),
     );
   });
