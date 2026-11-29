@@ -2,35 +2,41 @@
 // one (decision 148). It reads origin/main and origin/t3/* as they are, so fetch first:
 //   git fetch origin
 //   npm run branches:prune                        sort every t3/* branch; changes nothing
-//   npm run branches:prune -- --unpushed <file>   also list the unpushed ones in <file>
+//   npm run branches:prune -- --unpushed <file>   also write the unpushed ones to <file>, a
+//                                                 new file, and print a command backing them up
 //   npm run branches:prune -- --bundle <file>     also bundle the branches it would archive
-//                                                 into <file>, then prove the bundle restores
+//                                                 into <file>, a new file, and prove it restores
 //   npm run branches:prune -- --apply --bundle <file>   bundle them, then archive them
 // Each branch takes the first class that fits it:
-//   checked-out      a worktree has it checked out                        kept
+//   checked-out      a worktree has it checked out, or is rebasing or bisecting it   kept
 //   active           a T3 thread on it was updated in the last 14 days    kept
+//   reflog-only      merged, but its reflog holds a commit that neither its tip,
+//                    origin/main nor a merged PR's head contains          kept and named
 //   merged-ancestor  origin/main contains its tip                         archived
 //   merged-squash    a merged PR's last head is its tip or contains it    archived
 //   ahead-of-merged  a PR from it merged, but its tip is past that head   kept and named
 //   pushed-open      origin/<branch> is its tip or contains it            kept and named
 //   unpushed         anything else                                        kept, always
-// When T3's state database can't be read, every branch counts as active. The bundle file
-// must be new: --apply archives only once the bundle verifies and restores whole in a
-// throwaway repository, then moves each branch to refs/lcb-archive/<date>/<branch> in one
-// transaction that a branch moved since stops. It prints the restore command, and
-// --unpushed the backup command, to run by hand.
+// When T3's state database can't be read, every branch not checked out counts as active.
+// --apply archives only once the bundle verifies and restores whole in a throwaway
+// repository. Then one transaction moves each branch to
+// refs/lcb-archive/<date>T<time>/<branch>, a namespace of the run's own, and stops if a
+// branch moved. It prints the command that restores the run's branches. When a step after
+// the bundle fails, short of an interrupted transaction, it deletes the bundle.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 
 const TRUNK = "refs/remotes/origin/main";
+const ARCHIVE = "refs/lcb-archive";
 const ACTIVE_MS = 14 * 24 * 60 * 60 * 1000;
 const PR_LIMIT = 10_000;
 const UI_PATH = /^(src\/app\/|src\/components\/|DESIGN\.md$)/;
+const IN_PROGRESS = ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"];
 const USAGE =
   "Usage: npm run branches:prune [-- [--unpushed <file>] [--bundle <file>] [--apply --bundle <file>]]";
 
@@ -45,26 +51,36 @@ type Facts = {
   remote: Map<string, string>;
 };
 
+type Rule = (branch: Branch, facts: Facts) => boolean;
+
+const mergedAncestor: Rule = ({ name }, { merged }) => merged.has(name);
+const mergedSquash: Rule = ({ name, tip }, { mergedHeads }) =>
+  (mergedHeads.get(name) ?? []).some((head) => knownToContain(head, tip));
+
 const RULES = [
   ["checked-out", ({ name }, { checkedOut }) => checkedOut.has(name)],
   ["active", ({ name }, { threads }) => !threads.read || threads.active.has(name)],
-  ["merged-ancestor", ({ name }, { merged }) => merged.has(name)],
   [
-    "merged-squash",
-    ({ name, tip }, { mergedHeads }) =>
-      (mergedHeads.get(name) ?? []).some((head) => knownToContain(head, tip)),
+    "reflog-only",
+    (branch, facts) =>
+      (mergedAncestor(branch, facts) || mergedSquash(branch, facts)) &&
+      hasReflogOnlyCommit(branch, facts),
   ],
+  ["merged-ancestor", mergedAncestor],
+  ["merged-squash", mergedSquash],
   ["ahead-of-merged", ({ name }, { mergedHeads }) => mergedHeads.has(name)],
   [
     "pushed-open",
     ({ name, tip }, { remote }) => remote.has(name) && knownToContain(remote.get(name)!, tip),
   ],
-] as const satisfies readonly (readonly [string, (branch: Branch, facts: Facts) => boolean])[];
+] as const satisfies readonly (readonly [string, Rule])[];
 type BranchClass = (typeof RULES)[number][0] | "unpushed";
 const CLASSES: readonly BranchClass[] = [...RULES.map(([name]) => name), "unpushed"];
 const ARCHIVED: readonly BranchClass[] = ["merged-ancestor", "merged-squash"];
-const NAMED: readonly BranchClass[] = ["ahead-of-merged", "pushed-open"];
+const NAMED: readonly BranchClass[] = ["reflog-only", "ahead-of-merged", "pushed-open"];
 type Sorted = Branch & { class: BranchClass };
+
+class Interrupted extends Error {}
 
 const PullRequests = z.array(
   z.object({ state: z.string(), headRefName: z.string(), headRefOid: z.string() }),
@@ -82,6 +98,17 @@ function knownToContain(commit: string, tip: string): boolean {
   return spawnSync("git", ["merge-base", "--is-ancestor", tip, commit]).status === 0;
 }
 
+function hasReflogOnlyCommit({ name, tip }: Branch, { mergedHeads }: Facts): boolean {
+  const logged = lines(git(["log", "--walk-reflogs", "--format=%H", `refs/heads/${name}`, "--"]));
+  const kept = [tip, TRUNK, ...(mergedHeads.get(name) ?? [])];
+  const input = [...logged, "--not", ...kept, ""].join("\n");
+  return git(["rev-list", "--ignore-missing", "--stdin"], input) !== "";
+}
+
+function shortBranch(ref: string): string {
+  return ref.replace(/^refs\/heads\//, "");
+}
+
 function branches(): Branch[] {
   const format = "%(refname:lstrip=2)%00%(objectname)%00%(committerdate:iso-strict)%00%(subject)";
   return lines(git(["for-each-ref", `--format=${format}`, "refs/heads/t3/"])).map((line) => {
@@ -94,13 +121,25 @@ function worktreeLines(): string[] {
   return lines(git(["worktree", "list", "--porcelain"]));
 }
 
+function rebasingOrBisecting(): string[] {
+  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+  const linked = join(common, "worktrees");
+  const gitDirs = [
+    common,
+    ...(existsSync(linked) ? readdirSync(linked).map((id) => join(linked, id)) : []),
+  ];
+  return gitDirs
+    .flatMap((dir) => IN_PROGRESS.map((file) => join(dir, file)))
+    .filter((path) => existsSync(path))
+    .map((path) => shortBranch(readFileSync(path, "utf8").trim()));
+}
+
 function checkedOut(): Set<string> {
   const prefix = "branch refs/heads/";
-  return new Set(
-    worktreeLines()
-      .filter((line) => line.startsWith(prefix))
-      .map((line) => line.slice(prefix.length)),
-  );
+  const onBranch = worktreeLines()
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => line.slice(prefix.length));
+  return new Set([...onBranch, ...rebasingOrBisecting()]);
 }
 
 function readThreads(now: number): Threads {
@@ -115,9 +154,10 @@ function readThreads(now: number): Threads {
     try {
       rows = db
         .prepare(
-          `SELECT json_extract(payload_json, '$.branch') AS branch, updated_at AS updatedAt
+          `SELECT json_type(payload_json, '$.branch') AS type,
+             json_extract(payload_json, '$.branch') AS branch, updated_at AS updatedAt
            FROM orchestration_v2_projection_threads
-           WHERE json_extract(payload_json, '$.branch') IS NOT NULL`,
+           WHERE json_type(payload_json, '$.branch') <> 'null'`,
         )
         .all();
     } finally {
@@ -127,10 +167,17 @@ function readThreads(now: number): Threads {
     return { read: false, reason: `${path}: ${(error as Error).message}` };
   }
   if (rows.length === 0) return { read: false, reason: `${path} names no thread's branch` };
+  const odd = rows.find(({ type }) => type !== "text");
+  if (odd) {
+    return {
+      read: false,
+      reason: `${path} has a thread whose branch is JSON ${String(odd.type)}, not a string`,
+    };
+  }
   const active = new Set<string>();
   for (const { branch, updatedAt } of rows) {
     const at = Date.parse(String(updatedAt));
-    if (Number.isNaN(at) || at >= now - ACTIVE_MS) active.add(String(branch));
+    if (Number.isNaN(at) || at >= now - ACTIVE_MS) active.add(shortBranch(String(branch)));
   }
   return { read: true, active };
 }
@@ -168,6 +215,7 @@ function gatherFacts(): Facts {
   if (spawnSync("git", ["rev-parse", "--verify", "-q", TRUNK]).status !== 0) {
     throw new Error("origin/main is missing: run git fetch origin first.");
   }
+  const heads = mergedHeads();
   const merged = git([
     "for-each-ref",
     `--merged=${TRUNK}`,
@@ -180,11 +228,11 @@ function gatherFacts(): Facts {
     "refs/remotes/origin/t3/",
   ]);
   return {
+    mergedHeads: heads,
+    merged: new Set(lines(merged)),
+    remote: new Map(lines(remote).map((line) => line.split(" ") as [string, string])),
     checkedOut: checkedOut(),
     threads: readThreads(Date.now()),
-    merged: new Set(lines(merged)),
-    mergedHeads: mergedHeads(),
-    remote: new Map(lines(remote).map((line) => line.split(" ") as [string, string])),
   };
 }
 
@@ -210,7 +258,8 @@ function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
   }
   const rows = unpushed.map(({ name, tip, date, subject }) => {
     const commits = git(["rev-list", "--count", `${TRUNK}..${tip}`]).trim();
-    const paths = lines(git(["log", "--format=", "--name-only", `${TRUNK}..${tip}`]));
+    const log = ["-c", "core.quotePath=false", "log", "--format=", "--name-only"];
+    const paths = lines(git([...log, `${TRUNK}..${tip}`]));
     const ui = paths.some((path) => UI_PATH.test(path)) ? "yes" : "no";
     return [name, tip, date, commits, ui, subject.replaceAll("\t", " ")].join("\t");
   });
@@ -220,11 +269,11 @@ function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
     `Listed the ${unpushed.length} unpushed branches in ${file}. To back them up to origin under backup/:`,
   );
   console.log(
-    `  tail -n +2 ${quote(file)} | cut -f1 | sed 's|.*|refs/heads/&:refs/heads/backup/&|' | xargs git -C ${quote(repo)} push --no-verify origin`,
+    `  tail -n +2 ${quote(file)} | cut -f1 | sed 's|.*|refs/heads/&:refs/heads/backup/&|' | xargs -d '\\n' git -C ${quote(repo)} push --no-verify origin`,
   );
 }
 
-function writeVerifiedBundle(file: string, branches: Sorted[]): void {
+function createBundle(file: string, branches: Sorted[]): void {
   if (existsSync(file)) throw new Error(`${file} exists already: give a new file.`);
   const refs = branches.map(({ name }) => `refs/heads/${name}\n`).join("");
   const umask = process.umask(0o077);
@@ -233,6 +282,9 @@ function writeVerifiedBundle(file: string, branches: Sorted[]): void {
   } finally {
     process.umask(umask);
   }
+}
+
+function proveBundle(file: string, branches: Sorted[]): void {
   git(["bundle", "verify", "-q", file]);
   const scratch = mkdtempSync(join(tmpdir(), "branch-prune-"));
   try {
@@ -255,32 +307,69 @@ function writeVerifiedBundle(file: string, branches: Sorted[]): void {
   );
 }
 
-function today(): string {
-  const now = new Date();
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+function stopIfChanged(candidates: Sorted[]): void {
+  const key = (branches: Sorted[]) => branches.map(({ name, tip }) => `${name} ${tip}`).join("\n");
+  if (key(toArchive(sortBranches(gatherFacts()))) !== key(candidates)) {
+    throw new Error(
+      "Branches changed while the bundle was made, so nothing was archived: run it again.",
+    );
+  }
 }
 
-function archive(branches: Sorted[], repo: string): void {
-  const date = today();
+function stamp(): string {
+  const now = new Date();
+  const pad = (part: number, width = 2) => String(part).padStart(width, "0");
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${date}T${time}.${pad(now.getMilliseconds(), 3)}`;
+}
+
+function archive(branches: Sorted[], repo: string, bundle: string): void {
+  const space = `${ARCHIVE}/${stamp()}`;
   const commands = branches.flatMap(({ name, tip }) => [
-    `create refs/lcb-archive/${date}/${name} ${tip}`,
+    `create ${space}/${name} ${tip}`,
     `delete refs/heads/${name} ${tip}`,
   ]);
   const input = ["start", ...commands, "prepare", "commit", ""].join("\n");
   const result = spawnSync("git", ["update-ref", "--stdin"], { input, encoding: "utf8" });
-  if (result.status !== 0) {
+  const inRepo = `git -C ${quote(repo)}`;
+  const restore = `  ${inRepo} for-each-ref ${space}/ --format='create refs/heads/%(refname:lstrip=3) %(objectname)' | ${inRepo} update-ref --stdin`;
+  if (result.status === 0 && result.stdout.includes("commit: ok")) {
+    console.log(`Archived ${branches.length} branches under ${space}/. To restore them:`);
+    console.log(restore);
+    return;
+  }
+  if (result.signal === null && result.status !== 0 && !result.stdout.includes("prepare: ok")) {
     throw new Error(
       `git update-ref refused the transaction, so no ref changed: ${result.stderr.trim()}`,
     );
   }
-  const inRepo = `git -C ${quote(repo)}`;
-  console.log(
-    `Archived ${branches.length} branches under refs/lcb-archive/${date}/. To restore them:`,
+  const how = result.signal
+    ? `killed by ${result.signal}`
+    : `exit ${result.status} with no "commit: ok"`;
+  throw new Interrupted(
+    [
+      `git update-ref was interrupted (${how}), so any of the ${branches.length} branches may have moved to ${space}/; ${bundle} holds them all. To see which moved:`,
+      `  ${inRepo} for-each-ref ${space}/`,
+      "To restore them:",
+      restore,
+    ].join("\n"),
   );
-  console.log(
-    `  ${inRepo} for-each-ref refs/lcb-archive/${date} --format='create refs/heads/%(refname:lstrip=3) %(objectname)' | ${inRepo} update-ref --stdin`,
-  );
+}
+
+function bundleThenArchive(file: string, candidates: Sorted[], repo: string, apply: boolean): void {
+  createBundle(file, candidates);
+  try {
+    proveBundle(file, candidates);
+    if (apply) {
+      stopIfChanged(candidates);
+      archive(candidates, repo, file);
+    }
+  } catch (error) {
+    if (error instanceof Interrupted) throw error;
+    rmSync(file, { force: true });
+    throw new Error(`${(error as Error).message}\nDeleted ${file}, so the same path works again.`);
+  }
 }
 
 function report(sorted: Sorted[], threads: Threads): void {
@@ -295,9 +384,14 @@ function report(sorted: Sorted[], threads: Threads): void {
       console.log(`${name}: ${branch.name}`);
     }
   }
+  if (sorted.some((branch) => branch.class === "reflog-only")) {
+    console.log(
+      "A reflog-only branch is merged, but only its reflog keeps one of its commits, and archiving drops the reflog: see git reflog <branch>.",
+    );
+  }
   if (!threads.read) {
     console.log(
-      `T3's threads couldn't be read (${threads.reason}), so every branch counts as active.`,
+      `T3's threads couldn't be read (${threads.reason}), so every branch not checked out counts as active.`,
     );
   }
 }
@@ -323,36 +417,28 @@ function prune(argv: string[]): number {
     );
     return 2;
   }
+  const bundle = options.bundle && resolve(options.bundle);
+  const unpushedFile = options.unpushed && resolve(options.unpushed);
   try {
     const repo = worktreeLines()[0]!.slice("worktree ".length);
     const facts = gatherFacts();
     const sorted = sortBranches(facts);
     report(sorted, facts.threads);
-    if (options.unpushed) {
+    if (unpushedFile) {
       const unpushed = sorted.filter((branch) => branch.class === "unpushed");
-      listUnpushed(options.unpushed, unpushed, repo);
+      listUnpushed(unpushedFile, unpushed, repo);
     }
     const candidates = toArchive(sorted);
     if (candidates.length === 0) {
       console.log("Nothing to archive.");
       return 0;
     }
-    if (options.bundle) writeVerifiedBundle(options.bundle, candidates);
+    if (bundle) bundleThenArchive(bundle, candidates, repo, options.apply === true);
     if (!options.apply) {
       console.log(
         `Dry run: nothing changed. --apply --bundle <file> archives the ${candidates.length} branches.`,
       );
-      return 0;
     }
-    const again = toArchive(sortBranches(gatherFacts()));
-    const key = (branches: Sorted[]) =>
-      branches.map(({ name, tip }) => `${name} ${tip}`).join("\n");
-    if (key(again) !== key(candidates)) {
-      throw new Error(
-        "Branches changed while the bundle was made, so nothing was archived: run it again.",
-      );
-    }
-    archive(candidates, repo);
     return 0;
   } catch (error) {
     console.error((error as Error).message);

@@ -29,12 +29,16 @@ const GIT_ENV = {
 };
 const ARCHIVED = ["t3/merged", "t3/squashed", "t3/squashed-behind"];
 
+type PullRequest = { number: number; state: string; headRefName: string; headRefOid: string };
+type Thread = { branch: unknown; daysAgo?: number; updatedAt?: string };
+
 let root: string;
 let host: string;
 let origin: string;
 let bin: string;
 let state: string;
 let prs: string;
+let pullRequests: PullRequest[];
 let tips: Record<string, string>;
 
 function git(...args: string[]): string {
@@ -43,6 +47,18 @@ function git(...args: string[]): string {
     env: { ...process.env, ...GIT_ENV },
     encoding: "utf8",
   }).trim();
+}
+
+function gitIn(dir: string, ...args: string[]) {
+  return spawnSync(REAL_GIT, args, {
+    cwd: dir,
+    env: { ...process.env, ...GIT_ENV },
+    encoding: "utf8",
+  });
+}
+
+function sh(command: string, cwd = root): void {
+  execFileSync("sh", ["-c", command], { cwd, env: { ...process.env, ...GIT_ENV }, stdio: "pipe" });
 }
 
 function commit(...paths: string[]): string {
@@ -55,15 +71,19 @@ function commit(...paths: string[]): string {
   return git("rev-parse", "HEAD");
 }
 
-function writeThreads(threads: { branch: string; daysAgo: number }[]): void {
+function writePullRequests(list: PullRequest[]): void {
+  writeFileSync(prs, JSON.stringify(list));
+}
+
+function writeThreads(threads: Thread[]): void {
   rmSync(state, { force: true });
   const db = new DatabaseSync(state);
   db.exec(`CREATE TABLE orchestration_v2_projection_threads (
     thread_id TEXT PRIMARY KEY, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL)`);
   const insert = db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?)");
-  threads.forEach(({ branch, daysAgo }, index) => {
-    const updatedAt = new Date(Date.now() - daysAgo * DAY).toISOString();
-    insert.run(`thread-${index}`, updatedAt, JSON.stringify({ branch, updatedAt }));
+  threads.forEach(({ branch, daysAgo = 0, updatedAt }, index) => {
+    const at = updatedAt ?? new Date(Date.now() - daysAgo * DAY).toISOString();
+    insert.run(`thread-${index}`, at, JSON.stringify({ branch, updatedAt: at }));
   });
   db.close();
 }
@@ -116,29 +136,39 @@ beforeEach(() => {
   git("checkout", "-qb", "t3/unpushed", "main");
   const unpushedHead = commit("notes.md");
   git("checkout", "-qb", "t3/unpushed-ui", "main");
-  commit("src/app/page.tsx");
+  commit("src/app/café/page.tsx");
   commit("notes.md");
   git("checkout", "-q", "main");
 
-  writeFileSync(
-    prs,
-    JSON.stringify([
-      { number: 1, state: "MERGED", headRefName: "t3/squashed", headRefOid: squashedHead },
-      { number: 2, state: "MERGED", headRefName: "t3/squashed-behind", headRefOid: behindHead },
-      { number: 3, state: "MERGED", headRefName: "t3/ahead", headRefOid: aheadHead },
-      { number: 4, state: "OPEN", headRefName: "t3/open", headRefOid: openHead },
-      { number: 5, state: "CLOSED", headRefName: "t3/unpushed", headRefOid: unpushedHead },
-    ]),
+  pullRequests = [
+    { number: 1, state: "MERGED", headRefName: "t3/squashed", headRefOid: squashedHead },
+    { number: 2, state: "MERGED", headRefName: "t3/squashed-behind", headRefOid: behindHead },
+    { number: 3, state: "MERGED", headRefName: "t3/ahead", headRefOid: aheadHead },
+    { number: 4, state: "OPEN", headRefName: "t3/open", headRefOid: openHead },
+    { number: 5, state: "CLOSED", headRefName: "t3/unpushed", headRefOid: unpushedHead },
+  ];
+  writePullRequests(pullRequests);
+  writeScript(
+    "gh",
+    `[ "$1 $2" = "pr list" ] || exit 1\n[ -z "$GH_THEN" ] || sh -c "$GH_THEN"\nexec cat '${prs}'`,
   );
-  writeScript("gh", `[ "$1 $2" = "pr list" ] || exit 1\nexec cat '${prs}'`);
   writeScript(
     "git",
     [
       'if [ -n "$FAIL_GIT" ]; then',
       `  case " $* " in *" $FAIL_GIT "*) echo "stand-in git: $FAIL_GIT failed" >&2; exit 1 ;; esac`,
       "fi",
-      'if [ -n "$MOVE_REF" ] && [ "$1 $2" = "update-ref --stdin" ]; then',
-      `  '${REAL_GIT}' update-ref "$MOVE_REF" "$MOVE_TO" || exit 1`,
+      'if [ -n "$BEFORE" ]; then',
+      `  case " $* " in *" $BEFORE "*) sh -c "$THEN" || exit 1 ;; esac`,
+      "fi",
+      'if [ -n "$BUNDLE_DROP" ] && [ "$1 $2" = "bundle create" ]; then',
+      `  grep -vxF "$BUNDLE_DROP" | '${REAL_GIT}' "$@"; exit`,
+      "fi",
+      'if [ "$1 $2" = "update-ref --stdin" ]; then',
+      '  case "$UPDATE_REF" in',
+      "    killed) kill -TERM $$ ;;",
+      `    quiet) '${REAL_GIT}' "$@" | grep -v '^commit: ok$'; exit ;;`,
+      "  esac",
       "fi",
       `exec '${REAL_GIT}' "$@"`,
     ].join("\n"),
@@ -147,6 +177,7 @@ beforeEach(() => {
     { branch: "t3/active", daysAgo: 1 },
     { branch: "t3/checked-out", daysAgo: 1 },
     { branch: "t3/merged", daysAgo: 20 },
+    { branch: null, daysAgo: 1 },
   ]);
   tips = Object.fromEntries(
     git("for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads")
@@ -172,18 +203,41 @@ function prune(args: string[], env: Record<string, string> = {}) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
+function moveBefore(step: string, ref: string, to: string): Record<string, string> {
+  return { BEFORE: step, THEN: `'${REAL_GIT}' update-ref ${ref} ${to}` };
+}
+
 function counts(stdout: string): Record<string, number> {
   const rows = stdout.matchAll(/^ {2}([a-z-]+) +(\d+)$/gm);
   return Object.fromEntries([...rows].map(([, name, count]) => [name, Number(count)]));
 }
 
-function commandAfter(stdout: string, marker: string): string {
-  const lines = stdout.split("\n");
+function commandAfter(output: string, marker: string): string {
+  const lines = output.split("\n");
   return lines[lines.findIndex((line) => line.endsWith(marker)) + 1]!.trim();
+}
+
+function namespace(stdout: string): string {
+  return /under (refs\/lcb-archive\/[^/\s]+)\/\./.exec(stdout)![1]!;
 }
 
 function refs(...prefixes: string[]): string {
   return git("for-each-ref", "--format=%(refname) %(objectname)", ...prefixes);
+}
+
+function archivedUnder(space: string): string {
+  return ARCHIVED.map((name) => `${space}/${name} ${tips[name]}`).join("\n");
+}
+
+function backups(): string {
+  const format = "--format=%(refname:lstrip=2) %(objectname)";
+  return execFileSync(
+    REAL_GIT,
+    ["--git-dir", origin, "for-each-ref", format, "refs/heads/backup/"],
+    {
+      encoding: "utf8",
+    },
+  );
 }
 
 function today(): string {
@@ -200,6 +254,7 @@ describe("npm run branches:prune", () => {
     expect(counts(stdout)).toEqual({
       "checked-out": 1,
       active: 1,
+      "reflog-only": 0,
       "merged-ancestor": 1,
       "merged-squash": 2,
       "ahead-of-merged": 1,
@@ -211,7 +266,37 @@ describe("npm run branches:prune", () => {
     expect(refs()).toBe(before);
   });
 
+  it.each([
+    ["its tip", () => tips["t3/merged"]!],
+    ["a commit behind its tip", () => git("rev-parse", "main~1")],
+  ])(
+    "sorts a branch origin/main contains as merged-ancestor when a merged PR's head is %s",
+    (_, head) => {
+      writePullRequests([
+        ...pullRequests,
+        { number: 6, state: "MERGED", headRefName: "t3/merged", headRefOid: head() },
+      ]);
+
+      expect(counts(prune([]).stdout)).toMatchObject({
+        "merged-ancestor": 1,
+        "merged-squash": 2,
+        "ahead-of-merged": 1,
+      });
+    },
+  );
+
+  it("counts a pushed branch with later local commits as unpushed", () => {
+    git("checkout", "-q", "t3/open");
+    commit("open.txt");
+    git("checkout", "-q", "main");
+
+    expect(counts(prune([]).stdout)).toMatchObject({ "pushed-open": 0, unpushed: 3 });
+  });
+
   it("lists the unpushed branches in a private file, with a command that backs them up", () => {
+    git("checkout", "-qb", `t3/it's-"quoted"`, "main");
+    const quotedTip = commit("quoted.md");
+    git("checkout", "-q", "main");
     const file = join(root, "unpushed.tsv");
 
     const { status, stdout } = prune(["--unpushed", file]);
@@ -226,22 +311,16 @@ describe("npm run branches:prune", () => {
         .map((line) => line.split("\t")),
     ).toEqual([
       ["branch", "tip", "tip_date", "commits", "ui", "subject"],
+      [`t3/it's-"quoted"`, quotedTip, date, "1", "no", "change quoted.md"],
       ["t3/unpushed", tips["t3/unpushed"], date, "1", "no", "change notes.md"],
       ["t3/unpushed-ui", tips["t3/unpushed-ui"], date, "2", "yes", "change notes.md"],
     ]);
 
-    const backup = commandAfter(stdout, "under backup/:");
-    execFileSync("sh", ["-c", backup], {
-      env: { ...process.env, ...GIT_ENV },
-      stdio: "ignore",
-    });
-    expect(
-      execFileSync(REAL_GIT, ["--git-dir", origin, "for-each-ref", "refs/heads/backup"], {
-        encoding: "utf8",
-      }),
-    ).toBe(
-      `${tips["t3/unpushed"]} commit\trefs/heads/backup/t3/unpushed\n` +
-        `${tips["t3/unpushed-ui"]} commit\trefs/heads/backup/t3/unpushed-ui\n`,
+    sh(commandAfter(stdout, "under backup/:"));
+    expect(backups()).toBe(
+      `backup/t3/it's-"quoted" ${quotedTip}\n` +
+        `backup/t3/unpushed ${tips["t3/unpushed"]}\n` +
+        `backup/t3/unpushed-ui ${tips["t3/unpushed-ui"]}\n`,
     );
   });
 
@@ -253,9 +332,9 @@ describe("npm run branches:prune", () => {
     const { status, stdout } = prune(["--apply", "--bundle", file]);
 
     expect(status).toBe(0);
-    expect(refs("refs/lcb-archive")).toBe(
-      ARCHIVED.map((name) => `refs/lcb-archive/${today()}/${name} ${tips[name]}`).join("\n"),
-    );
+    const space = namespace(stdout);
+    expect(space).toMatch(new RegExp(`^refs/lcb-archive/${today()}T\\d{6}\\.\\d{3}$`));
+    expect(refs("refs/lcb-archive")).toBe(archivedUnder(space));
     const kept = heads
       .split("\n")
       .filter((line) => !ARCHIVED.some((name) => line.startsWith(`refs/heads/${name} `)));
@@ -266,19 +345,109 @@ describe("npm run branches:prune", () => {
       ARCHIVED.map((name) => `${tips[name]} refs/heads/${name}`).join("\n"),
     );
 
-    execFileSync("sh", ["-c", commandAfter(stdout, "To restore them:")], {
-      env: { ...process.env, ...GIT_ENV },
-    });
+    sh(commandAfter(stdout, "To restore them:"));
     expect(refs("refs/heads")).toBe(heads);
+  });
+
+  it("takes relative paths, and prints commands that work from any folder", () => {
+    const heads = refs("refs/heads");
+
+    const { status, stdout } = prune([
+      "--apply",
+      "--bundle",
+      "branches.bundle",
+      "--unpushed",
+      "unpushed.tsv",
+    ]);
+
+    expect(status).toBe(0);
+    expect(stdout).toContain(`branches into ${join(host, "branches.bundle")}, verified`);
+    expect(stdout).toContain(`branches in ${join(host, "unpushed.tsv")}.`);
+    sh(commandAfter(stdout, "under backup/:"));
+    expect(backups()).toContain(`backup/t3/unpushed ${tips["t3/unpushed"]}\n`);
+    sh(commandAfter(stdout, "To restore them:"));
+    expect(refs("refs/heads")).toBe(heads);
+  });
+
+  it("gives each run its own namespace, so a rerun the same day restores only its own", () => {
+    const heads = refs("refs/heads");
+    const first = prune(["--apply", "--bundle", join(root, "first.bundle")]);
+    sh(commandAfter(first.stdout, "To restore them:"));
+
+    const second = prune(["--apply", "--bundle", join(root, "second.bundle")]);
+
+    expect(second.status).toBe(0);
+    const [earlier, later] = [namespace(first.stdout), namespace(second.stdout)];
+    expect(later).not.toBe(earlier);
+    expect(refs("refs/lcb-archive")).toBe(`${archivedUnder(earlier)}\n${archivedUnder(later)}`);
+    sh(commandAfter(second.stdout, "To restore them:"));
+    expect(refs("refs/heads")).toBe(heads);
+  });
+
+  it("keeps a merged branch whose reflog holds a commit nothing else does", () => {
+    git("checkout", "-qb", "t3/rewound", "main");
+    commit("lost.txt");
+    git("reset", "-q", "--hard", "main");
+    git("checkout", "-q", "main");
+
+    const { status, stdout } = prune(["--apply", "--bundle", join(root, "branches.bundle")]);
+
+    expect(status).toBe(0);
+    expect(counts(stdout)).toMatchObject({ "reflog-only": 1, "merged-ancestor": 1 });
+    expect(stdout).toContain("\nreflog-only: t3/rewound\n");
+    expect(git("rev-parse", "refs/heads/t3/rewound")).toBe(tips.main);
+  });
+
+  it.each([
+    [
+      "rebasing it",
+      (busy: string) => gitIn(busy, "rebase", "-q", "--force-rebase", "-x", "false", "main~1"),
+    ],
+    [
+      "rebasing it with the apply backend",
+      (busy: string) => {
+        gitIn(busy, "checkout", "-q", "--detach", "main~1");
+        writeFileSync(join(busy, "main.txt"), "other\n");
+        gitIn(busy, "add", "main.txt");
+        gitIn(busy, "commit", "-qm", "conflict");
+        const conflict = gitIn(busy, "rev-parse", "HEAD").stdout.trim();
+        gitIn(busy, "checkout", "-q", "t3/merged");
+        return gitIn(busy, "rebase", "-q", "--apply", "--onto", conflict, "main~1");
+      },
+    ],
+    [
+      "bisecting it",
+      (busy: string) => gitIn(busy, "bisect", "start", tips["t3/unpushed-ui"]!, "main"),
+    ],
+  ])("counts a branch as checked out while a worktree is %s", (_, start) => {
+    const busy = join(root, "busy");
+    git("worktree", "add", "-q", busy, "t3/merged");
+    start(busy);
+    expect(gitIn(busy, "symbolic-ref", "-q", "HEAD").status).toBe(1);
+
+    const { status, stdout } = prune(["--apply", "--bundle", join(root, "branches.bundle")]);
+
+    expect(status).toBe(0);
+    expect(counts(stdout)).toMatchObject({ "checked-out": 2, "merged-ancestor": 0 });
+    expect(git("rev-parse", "refs/heads/t3/merged")).toBe(tips["t3/merged"]);
+  });
+
+  it("reads the worktrees after listing the PRs, so a checkout meanwhile keeps its branch", () => {
+    const late = join(root, "late");
+
+    const { stdout } = prune([], { GH_THEN: `'${REAL_GIT}' worktree add -q '${late}' t3/merged` });
+
+    expect(counts(stdout)).toMatchObject({ "checked-out": 2, "merged-ancestor": 0 });
   });
 
   it("changes nothing when a branch moves just before the archive transaction", () => {
     const before = refs();
+    const file = join(root, "branches.bundle");
 
-    const { status, stderr } = prune(["--apply", "--bundle", join(root, "branches.bundle")], {
-      MOVE_REF: "refs/heads/t3/squashed",
-      MOVE_TO: tips["t3/open"]!,
-    });
+    const { status, stderr } = prune(
+      ["--apply", "--bundle", file],
+      moveBefore("update-ref --stdin", "refs/heads/t3/squashed", tips["t3/open"]!),
+    );
 
     expect(status).toBe(1);
     expect(stderr).toContain("git update-ref refused the transaction, so no ref changed");
@@ -288,7 +457,62 @@ describe("npm run branches:prune", () => {
         `refs/heads/t3/squashed ${tips["t3/open"]}`,
       ),
     );
+    expect(existsSync(file)).toBe(false);
   });
+
+  it("archives nothing when a branch is checked out after the bundle is proven", () => {
+    const file = join(root, "branches.bundle");
+
+    const { status, stderr } = prune(["--apply", "--bundle", file], {
+      BEFORE: "clone",
+      THEN: `'${REAL_GIT}' worktree add -q '${join(root, "late")}' t3/merged`,
+    });
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("Branches changed while the bundle was made, so nothing was archived");
+    expect(refs("refs/lcb-archive")).toBe("");
+    expect(git("rev-parse", "refs/heads/t3/merged")).toBe(tips["t3/merged"]);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it.each([
+    ["leaves a branch out", () => ({ BUNDLE_DROP: "refs/heads/t3/squashed" })],
+    [
+      "holds a branch at another tip",
+      () => moveBefore("bundle create", "refs/heads/t3/squashed", tips["t3/open"]!),
+    ],
+  ])("archives nothing and deletes the bundle when it %s", (_, env) => {
+    const file = join(root, "branches.bundle");
+
+    const { status, stderr } = prune(["--apply", "--bundle", file], env());
+
+    expect(status).toBe(1);
+    expect(stderr).toContain(`${file} didn't restore every branch at its tip.`);
+    expect(refs("refs/lcb-archive")).toBe("");
+    expect(git("rev-parse", "refs/heads/t3/merged")).toBe(tips["t3/merged"]);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it.each([
+    ["killed", "killed by SIGTERM"],
+    ["quiet", 'exit 0 with no "commit: ok"'],
+  ])(
+    "says the transaction was interrupted when update-ref is %s, and keeps the bundle",
+    (mode, how) => {
+      const heads = refs("refs/heads");
+      const file = join(root, "branches.bundle");
+
+      const { status, stderr } = prune(["--apply", "--bundle", file], { UPDATE_REF: mode });
+
+      expect(status).toBe(1);
+      expect(stderr).toContain(`git update-ref was interrupted (${how})`);
+      expect(stderr).not.toContain("no ref changed");
+      expect(existsSync(file)).toBe(true);
+      sh(commandAfter(stderr, "To see which moved:"));
+      sh(commandAfter(stderr, "To restore them:"));
+      expect(refs("refs/heads")).toBe(heads);
+    },
+  );
 
   it.each([
     ["--apply with no bundle", ["--apply"]],
@@ -301,17 +525,22 @@ describe("npm run branches:prune", () => {
     expect(existsSync(join(host, "branches.bundle"))).toBe(false);
   });
 
-  it.each(["bundle verify", "clone"])("archives nothing when the bundle's %s fails", (step) => {
-    const before = refs();
+  it.each(["bundle verify", "clone"])(
+    "archives nothing when the bundle's %s fails, and deletes the bundle for a retry",
+    (step) => {
+      const before = refs();
+      const file = join(root, "branches.bundle");
 
-    const { status, stderr } = prune(["--apply", "--bundle", join(root, "branches.bundle")], {
-      FAIL_GIT: step,
-    });
+      const { status, stderr } = prune(["--apply", "--bundle", file], { FAIL_GIT: step });
 
-    expect(status).toBe(1);
-    expect(stderr).toContain(`stand-in git: ${step} failed`);
-    expect(refs()).toBe(before);
-  });
+      expect(status).toBe(1);
+      expect(stderr).toContain(`stand-in git: ${step} failed`);
+      expect(stderr).toContain(`Deleted ${file}, so the same path works again.`);
+      expect(refs()).toBe(before);
+      expect(existsSync(file)).toBe(false);
+      expect(prune(["--apply", "--bundle", file]).status).toBe(0);
+    },
+  );
 
   it("won't write over a file already at the bundle's path", () => {
     const before = refs();
@@ -328,6 +557,18 @@ describe("npm run branches:prune", () => {
     ["isn't a database", () => writeFileSync(state, "not a database")],
     ["has no threads table", dropThreads],
     ["names no thread's branch", () => writeThreads([])],
+    [
+      "names a branch that isn't a string",
+      () =>
+        writeThreads([
+          { branch: "t3/active", daysAgo: 1 },
+          { branch: 42, daysAgo: 1 },
+        ]),
+    ],
+    [
+      "names a branch that is an object",
+      () => writeThreads([{ branch: "t3/active", daysAgo: 1 }, { branch: { name: "t3/merged" } }]),
+    ],
   ])("keeps every branch when T3's state database %s", (_, spoil) => {
     spoil();
     const before = refs();
@@ -337,10 +578,19 @@ describe("npm run branches:prune", () => {
 
     expect(status).toBe(0);
     expect(counts(stdout)).toMatchObject({ "checked-out": 1, active: 8 });
-    expect(stdout).toContain("so every branch counts as active");
+    expect(stdout).toContain("so every branch not checked out counts as active");
     expect(stdout).toContain("Nothing to archive.");
     expect(refs()).toBe(before);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it.each([
+    ["an updated_at it can't read", { branch: "t3/merged", updatedAt: "not a date" }],
+    ["a refs/heads/ prefix on its branch", { branch: "refs/heads/t3/merged", daysAgo: 1 }],
+  ])("counts a branch as active when its thread has %s", (_, thread) => {
+    writeThreads([{ branch: "t3/active", daysAgo: 1 }, thread]);
+
+    expect(counts(prune([]).stdout)).toMatchObject({ active: 2, "merged-ancestor": 0 });
   });
 
   it("stops when gh can't list the PRs", () => {
