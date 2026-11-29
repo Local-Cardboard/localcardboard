@@ -220,6 +220,14 @@ describe("the search area (decision 74)", () => {
         offEarth({ ...downtownTulsa, lat: Number.POSITIVE_INFINITY }),
         // PostGIS would find no shop in it.
         offEarth({ ...downtownTulsa, lng: Number.NaN }),
+        // @ts-expect-error JavaScript callers can supply numeric strings.
+        offEarth({ ...downtownTulsa, lat: "36" }),
+        // @ts-expect-error A boolean longitude would coerce to zero.
+        offEarth({ ...downtownTulsa, lng: false }),
+        // @ts-expect-error JavaScript callers can supply numeric strings.
+        notDistance("10"),
+        // @ts-expect-error A boolean distance would coerce to one mile.
+        notDistance(true),
         notDistance(0),
         notDistance(-1),
         notDistance(Number.NaN),

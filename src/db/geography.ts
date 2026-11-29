@@ -33,13 +33,15 @@ export function inArea(column: unknown, { place, miles }: Area): SQL {
 // A latitude from -90 to 90 and a longitude from -180 to 180. PostGIS moves a place off
 // the earth into range with only a notice, and finds nothing near a NaN one.
 export function isOnEarth({ lat, lng }: LatLng): boolean {
-  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  return (
+    Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180
+  );
 }
 
 // Above 0, and few enough miles that its metres are a number: PostGIS reads an
 // overflow to Infinity as everywhere.
 export function isDistance(miles: number): boolean {
-  return miles > 0 && Number.isFinite(metres(miles));
+  return Number.isFinite(miles) && miles > 0 && Number.isFinite(metres(miles));
 }
 
 function metres(miles: number): number {
