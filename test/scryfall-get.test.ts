@@ -1,15 +1,47 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { runCommand } from "./command";
 
-// The command itself, its request answered by the fake Scryfall (test/fake-downloads.ts).
-// Each takes a second or two to start.
+// The command itself, its request answered by the fake Scryfall (test/fake-downloads.ts),
+// or refused, with no fake, by the tests' refusal. Each takes a second or two to start.
 describe("npm run scryfall:get", { timeout: 30_000 }, () => {
-  const get = (args: string[]) => runCommand("src/tools/scryfall-get.ts", args, { downloads: {} });
+  const script = "src/tools/scryfall-get.ts";
+  const get = (args: string[]) => runCommand(script, args, { downloads: {} });
 
-  it("prints Scryfall's answer as it came", async () => {
-    const ran = await get(["https://api.scryfall.com/symbology"]);
+  // Run with the fake, its turns taken in a folder of the test's own, where the last turn
+  // a run took is left, and each request the fake gets logged.
+  async function getCounted(args: string[]) {
+    const folder = await mkdtemp(join(tmpdir(), "scryfall-get-"));
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    const pace = join(folder, "pace");
+    const requestLog = join(folder, "requests.jsonl");
+    const ran = await runCommand(script, args, {
+      downloads: {},
+      env: { FAKE_SCRYFALL_PACE: pace, FAKE_REQUEST_LOG: requestLog },
+    });
+    const logged = await readFile(requestLog, "utf8").catch(() => "");
+    const turnsLeft = await readdir(pace).catch(() => []);
+    return {
+      ran,
+      requests: logged.split("\n").filter(Boolean).length,
+      tookATurn: turnsLeft.some((name) => name.startsWith("turn-")),
+    };
+  }
+
+  it.each([
+    [[]],
+    [["--accept", "text/html, application/json;q=0.9, */*;q=0.8"]],
+    [["--accept", "text/html;\tq=0.9"]],
+  ])("prints Scryfall's answer as it came, sent with %j in one turn", async (accept) => {
+    const { ran, requests, tookATurn } = await getCounted([
+      ...accept,
+      "https://api.scryfall.com/symbology",
+    ]);
     expect(ran).toMatchObject({ status: 0, stderr: "" });
     expect(JSON.parse(ran.stdout)).toMatchObject({ object: "list" });
+    expect({ requests, tookATurn }).toEqual({ requests: 1, tookATurn: true });
   });
 
   it.each([
@@ -27,6 +59,29 @@ describe("npm run scryfall:get", { timeout: 30_000 }, () => {
       status: 1,
       stdout: "",
       stderr: `scryfall:get: ${problem}\n`,
+    });
+  });
+
+  // node:http refuses these in a header, and the client would wait and try each again.
+  it.each([
+    ["text/html\r\nX-Test: 1", "U+000D"],
+    ["text/html\u007f", "U+007F"],
+    ["text/✓", "U+2713"],
+  ])("refuses --accept %j before its turn", async (accept, character) => {
+    const args = ["--accept", accept, "https://api.scryfall.com/symbology"];
+    const refused = {
+      status: 1,
+      stdout: "",
+      stderr:
+        `scryfall:get: --accept ${JSON.stringify(accept)} can't be sent as an Accept header: ` +
+        `it holds ${character}\n`,
+    };
+    expect({
+      underRefusal: await runCommand(script, args),
+      withFake: await getCounted(args),
+    }).toEqual({
+      underRefusal: refused,
+      withFake: { ran: refused, requests: 0, tookATurn: false },
     });
   });
 });

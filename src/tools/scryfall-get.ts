@@ -6,11 +6,17 @@
 //   npm run scryfall:get -- https://scryfall.com/docs/api/rate-limits
 //   npm run scryfall:get -- --accept text/html https://scryfall.com/docs/syntax
 // The Accept header asks for JSON first, as the API wants, unless --accept names another.
+// One that no header can hold, such as one with a line break, is refused before its turn.
 // What a search answers comes from npm run scryfall:search, which reads it for you.
 import { parseArgs } from "node:util";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
+
+// node:http, which sends the request, refuses a header holding anything but tab,
+// printable ASCII and U+0080 to U+00FF, such as a line break. The client would count
+// that a failed try, and wait and try again three times.
+const UNSENDABLE = /[^\t\x20-\x7e\x80-\xff]/;
 
 try {
   const { values, positionals } = parseArgs({
@@ -20,6 +26,14 @@ try {
   const [url, ...more] = positionals;
   if (!url || more.length > 0) throw new Error("give one Scryfall address");
   if (!isScryfall(url)) throw new Error(`${url} isn't one of Scryfall's addresses`);
+  const unsendable = UNSENDABLE.exec(values.accept);
+  if (unsendable) {
+    const code = values.accept.codePointAt(unsendable.index)!.toString(16).toUpperCase();
+    throw new Error(
+      `--accept ${JSON.stringify(values.accept)} can't be sent as an Accept header: ` +
+        `it holds U+${code.padStart(4, "0")}`,
+    );
+  }
   process.stdout.write(await createHttpClient().getText(url, values.accept));
 } catch (error) {
   console.error(`scryfall:get: ${errorMessage(error)}`);
