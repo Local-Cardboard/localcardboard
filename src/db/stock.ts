@@ -137,6 +137,9 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
     if (!SCRYFALL_LANGUAGES.has(line.lang)) {
       throw refuse(line, `a stock line's language must be a Scryfall code, not ${line.lang}`);
     }
+    if (!("quantity" in line) && typeof line.inStock !== "boolean") {
+      throw refuse(line, "a stock line's in-stock flag must be true or false");
+    }
     if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
       throw refuse(line, `a stock line's count must be a whole number, not ${line.quantity}`);
     }

@@ -474,6 +474,27 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     expect(await shockAtShops()).toEqual([["test-downtown", 4, "2026-11-01T06:00:00.000Z"]]);
   });
 
+  it.each(["later", "stale"])(
+    "refuses a null stock flag in a %s delivery before it can remove stock",
+    async (when) => {
+      await write([shock({ quantity: 3 })], { source: "b", ...day("2026-11-01") });
+      await write([firebolt()], { source: "a", ...day("2026-11-03") });
+      if (when === "stale") {
+        await write([shock({ quantity: 3 })], { source: "b", ...day("2026-11-05") });
+      }
+      const before = await summary();
+      const date = when === "later" ? "2026-11-02" : "2026-11-04";
+      await expect(
+        write([firebolt({ inStock: null as never })], { source: "b", ...day(date) }),
+      ).rejects.toThrow("a stock line's in-stock flag must be true or false");
+      expect(await summary()).toEqual(before);
+      const replay = when === "later" ? "2026-11-01" : "2026-11-05";
+      expect(await write([shock({ quantity: 3 })], { source: "b", ...day(replay) })).toEqual({
+        kind: "unchanged",
+      });
+    },
+  );
+
   it("refuses a line another source's later stock holds, keeping the source's stock", async () => {
     await write([shock({ quantity: 3 })], { source: "b", ...day("2026-11-01") });
     await write([firebolt()], { source: "a", ...day("2026-11-03") });

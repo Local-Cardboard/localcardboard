@@ -12,7 +12,7 @@ import {
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
-import { runCommand, steadyOutput } from "./command";
+import { runCommand, runDamagedImport, steadyOutput } from "./command";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   fakeScryfall,
@@ -1445,4 +1445,43 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
     });
     expect(await printings()).toEqual([]);
   });
+});
+
+// A card file deleted or cut short after it was downloaded, before it is read, in a process
+// of its own: a stream error nothing listens for stops the process, where the run must
+// fail and be logged (test/damaged-download.ts).
+describe.runIf(hasRealPostgres)("a card file that can't be read", { timeout: 30_000 }, () => {
+  const next = {
+    updatedAt: "2026-10-29T09:05:49.381+00:00",
+    lines: [...fixtureLines, syntheticPrinting(1)],
+  };
+
+  it.each([
+    [
+      "deleted",
+      "missing",
+      /^ENOENT: no such file or directory, open '.*default-cards\.jsonl\.gz'$/,
+    ],
+    ["cut short", "truncated", /^unexpected end of file$/],
+  ] as const)(
+    "%s, fails the run and logs it, changing nothing and leaving no download behind; a retry loads it",
+    async (_, damage, error) => {
+      await load(fakeScryfall());
+      const stored = async () => ({ printings: await printings(), sets: await sets() });
+      const before = await stored();
+
+      const failed = await runDamagedImport("scryfall", damage, { scryfall: next });
+      expect(failed.outcome).toMatchObject({
+        status: "failed",
+        error: expect.stringMatching(error),
+      });
+      expect(failed.leftovers).toEqual([]);
+      expect(await stored()).toEqual(before);
+      expect((await runs()).map((run) => run.status)).toEqual(["succeeded", "failed"]);
+
+      const retried = await runDamagedImport("scryfall", undefined, { scryfall: next });
+      expect(retried.outcome.status).toBe("succeeded");
+      expect(await printing(syntheticId(1))).toBeDefined();
+    },
+  );
 });
