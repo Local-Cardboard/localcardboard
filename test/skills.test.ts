@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const skillsRoot = ".claude/skills";
 const skillNames = readdirSync(skillsRoot);
@@ -20,11 +21,12 @@ describe("the repository's skills", () => {
     const file = join(skillsRoot, skillName, "SKILL.md");
     const [, frontMatter = "", body = ""] =
       /^---\n([\s\S]+?)\n---\n([\s\S]*)$/.exec(readFileSync(file, "utf8")) ?? [];
-    const description = /^description: (.*)$/m.exec(frontMatter)?.[1] ?? "";
+    const description: unknown = parse(frontMatter)?.description;
 
     expect(lstatSync(file).isFile()).toBe(true);
-    expect(description.length).toBeLessThanOrEqual(1024);
-    expect(body.trimEnd().split("\n").length).toBeLessThan(500);
+    expect(typeof description).toBe("string");
+    expect(String(description).length).toBeLessThanOrEqual(1024);
+    expect(body.split("\n").length - (body.endsWith("\n") ? 1 : 0)).toBeLessThan(500);
   });
 
   // Codex and Antigravity look in .agents/skills; Claude Code in .claude/skills.

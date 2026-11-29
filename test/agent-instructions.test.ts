@@ -17,9 +17,10 @@ describe("the agents' instructions", () => {
   // Claude's guidance keeps a memory file under 200 lines; Antigravity cuts its rules at
   // about 24,000 characters and Codex its project docs at 32 KiB.
   it("keep AGENTS.md under 200 lines and 16,000 bytes", () => {
-    const text = readFileSync("AGENTS.md");
-    expect(text.toString("utf8").trimEnd().split("\n").length).toBeLessThanOrEqual(200);
-    expect(text.length).toBeLessThanOrEqual(16_000);
+    const bytes = readFileSync("AGENTS.md");
+    const text = bytes.toString("utf8");
+    expect(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toBeLessThanOrEqual(200);
+    expect(bytes.length).toBeLessThanOrEqual(16_000);
   });
 
   // Codex reads AGENTS.override.md in place of AGENTS.md, and reads an AGENTS.md in each
@@ -31,9 +32,11 @@ describe("the agents' instructions", () => {
     expect(instructionFiles.sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
   });
 
-  // A carriage return makes a pattern match nothing, so what it names gets committed.
-  it("ignore files through a .gitignore with no carriage return or blank-looking line", () => {
+  // Git reads a CRLF ending, but a lone carriage return joins two patterns into one, and a
+  // trailing tab stays in the pattern, so either line matches nothing and what it names gets
+  // committed.
+  it("ignore files through a .gitignore with no carriage return or trailing whitespace", () => {
     const lines = readFileSync(".gitignore", "utf8").split("\n");
-    expect(lines.filter((line) => line.includes("\r") || /^\s+$/.test(line))).toEqual([]);
+    expect(lines.filter((line) => line.includes("\r") || /\s$/.test(line))).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { checkHost } from "../src/tools/host-check";
@@ -38,6 +38,7 @@ const KEYS = [
   ".codex/plugins/data/mem0-mem0-plugins/api-key",
   ".transitions-dev.json",
   ".codex/auth.json",
+  ".codex/.credentials.json",
   ".claude/.credentials.json",
   ".claude.json",
   ".gemini/antigravity-cli/mcp_oauth_tokens.json",
@@ -46,19 +47,63 @@ const KEYS = [
   ".mem0/mem0-plugin/api-key",
   ".mem0/antigravity-plugin/api-key",
 ];
+const STARTED = "2026-11-29T22:20:39.178Z";
 const POLICY = `Managed by Local Cardboard homelab (/etc/t3code/policy.json, fingerprint 1fb491265521).
+
+No managed settings.
 
 Limits:
 {
   "connect": false,
   "webhookTasks": false,
-  "telemetry": false
+  "telemetry": false,
+  "providers": {
+    "allowedDrivers": [
+      "claudeAgent",
+      "codex",
+      "antigravity"
+    ]
+  }
 }
 
-The running server (pid 50150, started 2026-11-29T22:20:39.178Z) loaded this policy.
+The running server (pid 50150, started ${STARTED}) loaded this policy.
 `;
-const START = "[16:20:39.106] INFO (#598): Listening on http://127.0.0.1:3773";
-const DROP = "[16:21:00.000] WARN (#12): Dropped telemetry batch";
+const clock = (seconds: number) =>
+  new Date(Date.parse(STARTED) + seconds * 1000).toTimeString().slice(0, 8);
+const START = `[${clock(0)}.106] INFO (#598): Listening on http://127.0.0.1:3773`;
+const DROP = `[${clock(21)}.000] WARN (#12): Dropped telemetry batch`;
+const BOOT_LOG = ".t3/userdata/logs/boot-service.log";
+const NOTION_APP = "asdk_app_test";
+const CODEX_TOML = `[plugins."mem0@mem0-plugins"]
+enabled = true
+
+[mcp_servers.linear]
+url = "https://mcp.linear.app/mcp"
+
+[apps.${NOTION_APP}]
+enabled = false
+
+[[skills.config]]
+name = "notion:notion-setup"
+enabled = false
+
+[[skills.config]]
+name = "notion:notion-meeting-prep"
+enabled = false
+`;
+const CODEX_LIST = `Name  Command  Args  Env  Cwd  Status   Auth
+knip  npx      -     -    -    enabled  Unsupported
+mem0  python3  -     -    -    enabled  Unsupported
+
+Name    Url                         Bearer Token Env Var  Status   Auth
+linear  https://mcp.linear.app/mcp  -                     enabled  OAuth
+`;
+const SERVERS = Object.fromEntries(
+  ["context7", "knip", "linear", "paper", "transitions-ui"].map((name) => [
+    name,
+    { serverUrl: `https://${name}.example/mcp` },
+  ]),
+);
 
 let root: string;
 let home: string;
@@ -74,6 +119,12 @@ const inHome = (path: string, content: string, mode?: number) =>
 const inInstance = (path: string, content: string, mode?: number) =>
   write(join(instance, path), content, mode);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+const codexCache = (plugin: string, version: string) =>
+  inHome(
+    `.codex/plugins/cache/${plugin}/${version}/.codex-plugin/plugin.json`,
+    json({ name: plugin, version }),
+  );
 
 async function reply(call: string, output: string, status = 0): Promise<void> {
   await write(join(root, "replies", call), output);
@@ -125,6 +176,8 @@ beforeEach(async () => {
   const swarmOff = json({ plugins: { swarm: { enabled: false } } });
   await inHome(".gemini/config/config.json", swarmOff, 0o600);
   await inInstance("config/config.json", swarmOff, 0o600);
+  await inHome(".gemini/config/plugins/mobbin/plugin.json", json({ name: "mobbin" }));
+  await inInstance("config/plugins/mobbin/plugin.json", json({ name: "mobbin" }));
   await settings();
 
   await inHome(
@@ -136,8 +189,16 @@ beforeEach(async () => {
       },
     }),
   );
-  await mkdir(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.1"), { recursive: true });
-  await mkdir(join(home, ".codex/plugins/cache/mem0-plugins/mem0/0.3.3"), { recursive: true });
+  await codexCache("t3-pstack/t3-pstack", "2.8.1");
+  await codexCache("mem0-plugins/mem0", "0.3.3");
+  const notion = ".codex/plugins/cache/openai-curated-remote/notion";
+  await inHome(`${notion}/.codex-remote-plugin-install.json`, "{}");
+  await inHome(`${notion}/3.0.9/.app.json`, json({ apps: { notion: { id: NOTION_APP } } }));
+  await inHome(`${notion}/3.0.9/skills/notion-setup/SKILL.md`, "---\nname: notion-setup\n---\n");
+  await inHome(
+    `${notion}/3.0.9/skills/notion-meeting-prep/SKILL.md`,
+    "---\nname: notion-meeting-prep\n---\n",
+  );
   await inInstance(
     "config/plugins/t3-pstack/.antigravity-plugin/plugin.json",
     json({ name: "t3-pstack", version: "2.8.1" }),
@@ -149,14 +210,10 @@ beforeEach(async () => {
     ".gemini/config/skills/graphify/SKILL.md",
     "---\ndisable-model-invocation: true\nname: graphify\n---\n\n# /graphify\n",
   );
-  await inHome(".t3/userdata/logs/boot-service.log", `${START}\nT3 Code server is ready.\n`);
-  await inHome(
-    ".codex/config.toml",
-    '[plugins."mem0@mem0-plugins"]\nenabled = true\n\n[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n',
-  );
-  const servers = json({ mcpServers: { linear: { serverUrl: "https://mcp.linear.app/mcp" } } });
-  await inHome(".gemini/config/mcp_config.json", servers);
-  await inInstance("config/mcp_config.json", servers, 0o600);
+  await inHome(BOOT_LOG, `${START}\nT3 Code server is ready.\n`);
+  await inHome(".codex/config.toml", CODEX_TOML);
+  await inHome(".gemini/config/mcp_config.json", json({ mcpServers: SERVERS }));
+  await inInstance("config/mcp_config.json", json({ mcpServers: SERVERS }), 0o600);
   await mkdir(join(home, ".gemini/antigravity-cli/mcp/linear"), { recursive: true });
   await mkdir(join(instance, "antigravity-acp/mcp/linear"), { recursive: true });
 
@@ -173,10 +230,7 @@ beforeEach(async () => {
     );
   }
   await reply("t3 policy show", POLICY);
-  await reply(
-    "codex mcp list",
-    "Name  Command\nknip  npx\nmem0  python3\n\nName  Url\nlinear  https://mcp.linear.app/mcp\n",
-  );
+  await reply("codex mcp list", CODEX_LIST);
   await reply(
     "codex --no-daemon debug",
     codexPrompt(["mcp__context7", "mcp__linear", "mcp__mem0"]),
@@ -185,7 +239,13 @@ beforeEach(async () => {
     "agy plugin validate",
     json({ name: "a-plugin", findings: [{ severity: "warning" }] }),
   );
-  await reply("agy plugin list", json([{ name: "mem0", enabled: true }]));
+  await reply(
+    "agy plugin list",
+    json([
+      { name: "mem0", enabled: true },
+      { name: "mobbin", enabled: true },
+    ]),
+  );
   await reply("agy mcp list", "NAME    TYPE  STATUS\nlinear  http  enabled\n");
   await reply(
     "claude mcp list",
@@ -197,17 +257,14 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const environment = () => ({
+  ...process.env,
+  PATH: `${join(root, "bin")}:/usr/bin:/bin`,
+  REPLIES: join(root, "replies"),
+});
+
 async function check({ live = false } = {}) {
-  return checkHost({
-    home,
-    hostname: SERVER,
-    live,
-    env: {
-      ...process.env,
-      PATH: `${join(root, "bin")}:/usr/bin:/bin`,
-      REPLIES: join(root, "replies"),
-    },
-  });
+  return checkHost({ home, hostname: SERVER, live, env: environment() });
 }
 
 async function findings(options?: { live?: boolean }) {
@@ -218,6 +275,12 @@ async function findings(options?: { live?: boolean }) {
   });
   return { failed, all: parsed, problems: parsed.filter(({ verdict }) => verdict !== "ok") };
 }
+
+const fails = (id: string, text: string) => ({
+  verdict: "FAIL",
+  id,
+  text: expect.stringContaining(text),
+});
 
 describe("host:check", () => {
   it("passes a home set up as this server is, and runs every check", async () => {
@@ -244,7 +307,7 @@ describe("host:check", () => {
     expect(problems).toEqual([]);
     expect(failed).toBe(false);
     expect(
-      all.filter(({ text }) => /^(Codex's first prompt|\w+ mcp list shows)/.test(text)),
+      all.filter(({ text }) => /^(Codex's first prompt|\w+ mcp list (run in ~ )?shows)/.test(text)),
     ).toHaveLength(4);
   });
 
@@ -261,11 +324,37 @@ describe("host:check", () => {
     });
   });
 
+  describe("from the command line", () => {
+    const command = (...args: string[]) =>
+      spawnSync(process.execPath, ["src/tools/host-check.ts", ...args], {
+        env: { ...environment(), HOME: home },
+        encoding: "utf8",
+      });
+
+    it("refuses an argument it doesn't take with exit 2", () => {
+      const refused = command("--quick");
+      expect(refused.stderr).toContain("Usage: npm run host:check [-- --live]");
+      expect(refused.status).toBe(2);
+    });
+
+    it.runIf(hostname() === SERVER)("exits 0 when every check passes and 1 on a FAIL", async () => {
+      expect(command().status).toBe(0);
+      await inHome("localcardboard/SERVER.local.md", "# This server\n\ncut off\n");
+      const failing = command();
+      expect(failing.stdout).toContain("FAIL  H1");
+      expect(failing.status).toBe(1);
+    });
+
+    it.skipIf(hostname() === SERVER)("prints not this server and exits 0 elsewhere", () => {
+      const elsewhere = command("--live");
+      expect(elsewhere.stdout).toBe("host:check: not this server, so nothing to check\n");
+      expect(elsewhere.status).toBe(0);
+    });
+  });
+
   it("fails SERVER.local.md without its sentinel, and over 20,000 B, and warns over 16,000 B", async () => {
     await inHome("localcardboard/SERVER.local.md", "# This server\n\nRules, cut off here.\n");
-    expect((await findings()).problems).toMatchObject([
-      { verdict: "FAIL", id: "H1", text: expect.stringContaining("does not end with") },
-    ]);
+    expect((await findings()).problems).toMatchObject([fails("H1", "does not end with")]);
 
     await inHome("localcardboard/SERVER.local.md", `${"r".repeat(16_500)}\n${SENTINEL}\n`);
     expect((await findings()).problems).toMatchObject([{ verdict: "warn", id: "H1" }]);
@@ -281,7 +370,7 @@ describe("host:check", () => {
     await inHome(".claude/CLAUDE.md", "# graphify\n- a skill\n");
     expect((await findings()).problems).toMatchObject([
       { verdict: "FAIL", id: "H2", text: "~/.codex/AGENTS.md does not lead to SERVER.local.md" },
-      { verdict: "FAIL", id: "H2", text: expect.stringContaining("CLAUDE.md") },
+      fails("H2", "CLAUDE.md"),
     ]);
   });
 
@@ -306,6 +395,30 @@ describe("host:check", () => {
     ]);
   });
 
+  it("fails a home its group can write in", async () => {
+    await chmod(home, 0o770);
+    expect((await findings()).problems).toMatchObject([
+      { verdict: "FAIL", id: "H3", text: expect.stringMatching(/^~ is 770/) },
+    ]);
+  });
+
+  it.each([".codex/auth.json", ".ssh/id_ed25519"])(
+    "refuses to read a config that has become a link to %s",
+    async (key) => {
+      await inHome(key, "sekrit", 0o000);
+      await rm(join(home, ".claude/settings.json"));
+      await symlink(join(home, key), join(home, ".claude/settings.json"));
+      const { lines, failed } = await check();
+      const refused = "could not run: ~/.claude/settings.json leads to a key or token file";
+      expect(lines.filter((line) => line.includes(refused))).toEqual([
+        expect.stringMatching(/^FAIL\s+H6\s/),
+        expect.stringMatching(/^FAIL\s+H14\s/),
+      ]);
+      expect(lines.join("\n")).not.toMatch(/sekrit|EACCES/);
+      expect(failed).toBe(true);
+    },
+  );
+
   describe("reads the newest finished Antigravity log by the time in its name", () => {
     const cut =
       "E1129 rules.go:595] Global rule truncated from 24622 characters to 23945 characters\n";
@@ -318,7 +431,7 @@ describe("host:check", () => {
     it("and fails when that log cut a rule", async () => {
       await inInstance("antigravity-acp/log/acp-server-20261129_160000-999992.log", cut);
       expect((await findings()).problems).toMatchObject([
-        { verdict: "FAIL", id: "H4", text: expect.stringContaining("acp-server-20261129_160000") },
+        fails("H4", "acp-server-20261129_160000"),
       ]);
     });
 
@@ -337,13 +450,14 @@ describe("host:check", () => {
       expect(problems).toEqual([]);
       expect(all.find(({ id }) => id === "H4")?.text).toContain("acp-server-20261129_150000");
     });
-  });
 
-  it("fails an Antigravity config that leaves the swarm plugin on", async () => {
-    await inInstance("config/config.json", json({ plugins: { swarm: { enabled: true } } }));
-    expect((await findings()).problems).toMatchObject([
-      { verdict: "FAIL", id: "H5", text: expect.stringContaining("0f0f0f0f…/config/config.json") },
-    ]);
+    it("and fails, not passes, when that log goes away before it is read", async () => {
+      await symlink(
+        join(root, "gone.log"),
+        join(instance, "antigravity-acp/log/acp-server-20261129_160000-999992.log"),
+      );
+      expect((await findings()).problems).toMatchObject([fails("H4", "went away")]);
+    });
   });
 
   it("fails Claude's settings without a narrow deny or with a broad one back", async () => {
@@ -356,14 +470,14 @@ describe("host:check", () => {
       };
     });
     expect((await findings()).problems).toMatchObject([
-      { verdict: "FAIL", id: "H6", text: expect.stringContaining("Read(~/.mem0/*/api-key)") },
-      { verdict: "FAIL", id: "H6", text: expect.stringContaining("Read(./.env.*)") },
+      fails("H6", "Read(~/.mem0/*/api-key)"),
+      fails("H6", "Read(./.env.*)"),
     ]);
   });
 
   it("fails plugin versions that differ, and a plugin agy can't validate", async () => {
     await rm(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.1"), { recursive: true });
-    await mkdir(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.0"));
+    await codexCache("t3-pstack/t3-pstack", "2.8.0");
     await reply("agy plugin validate", json({ findings: [{ severity: "error" }] }), 1);
     expect((await findings()).problems).toMatchObject([
       {
@@ -371,8 +485,48 @@ describe("host:check", () => {
         id: "H7",
         text: "t3-pstack versions differ: Claude 2.8.1, Codex 2.8.0, Antigravity 2.8.1",
       },
-      { verdict: "FAIL", id: "H7", text: expect.stringContaining("mem0") },
-      { verdict: "FAIL", id: "H7", text: expect.stringContaining("t3-pstack") },
+      fails("H7", "mem0"),
+      fails("H7", "mobbin"),
+      fails("H7", "t3-pstack"),
+    ]);
+  });
+
+  it("fails a plugin version it can't read, without printing what the manifest holds", async () => {
+    await mkdir(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.2"));
+    await inInstance("config/plugins/mem0/plugin-build.json", json({ version: "sekrit value" }));
+    const { all, problems } = await findings();
+    expect(problems).toMatchObject([
+      {
+        verdict: "FAIL",
+        id: "H7",
+        text: "t3-pstack versions differ: Claude 2.8.1, Codex 2.8.1 and none, Antigravity 2.8.1",
+      },
+      {
+        verdict: "FAIL",
+        id: "H7",
+        text: "mem0 versions differ: Claude 0.3.3, Codex 0.3.3, Antigravity none",
+      },
+    ]);
+    expect(JSON.stringify(all)).not.toContain("sekrit");
+  });
+
+  it("fails a plugin whose versions are all unreadable", async () => {
+    await inHome(
+      ".claude/plugins/installed_plugins.json",
+      json({
+        plugins: { "t3-pstack@t3-pstack": [{}], "mem0@mem0-plugins": [{ version: "0.3.3" }] },
+      }),
+    );
+    await rm(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.1/.codex-plugin"), {
+      recursive: true,
+    });
+    await rm(join(instance, "config/plugins/t3-pstack/.antigravity-plugin"), { recursive: true });
+    expect((await findings()).problems).toMatchObject([
+      {
+        verdict: "FAIL",
+        id: "H7",
+        text: "t3-pstack versions differ: Claude none, Codex none, Antigravity none",
+      },
     ]);
   });
 
@@ -382,25 +536,30 @@ describe("host:check", () => {
   });
 
   it("warns on an index.lock line in T3's log", async () => {
-    await inHome(
-      ".t3/userdata/logs/boot-service.log",
-      `${START}\nfatal: Unable to create '.git/index.lock'\n`,
-    );
+    await inHome(BOOT_LOG, `${START}\nfatal: Unable to create '.git/index.lock'\n`);
     expect((await findings()).problems).toMatchObject([{ verdict: "warn", id: "H9" }]);
   });
 
-  it("counts dropped telemetry only since T3 last started", async () => {
-    await inHome(".t3/userdata/logs/boot-service.log", `${DROP}\n${START}\nready\n`);
-    expect((await findings()).problems).toEqual([]);
+  describe("counts dropped telemetry only since the running server started", () => {
+    const dropped = [fails("H12", '1 "Dropped telemetry batch" lines')];
 
-    await inHome(".t3/userdata/logs/boot-service.log", `${START}\n${DROP}\n`);
-    expect((await findings()).problems).toMatchObject([
-      {
-        verdict: "FAIL",
-        id: "H12",
-        text: expect.stringContaining('1 "Dropped telemetry batch" lines'),
-      },
-    ]);
+    it("from the listen line at the start t3 policy show reports", async () => {
+      await inHome(BOOT_LOG, `${DROP}\n${START}\nready\n`);
+      expect((await findings()).problems).toEqual([]);
+      await inHome(BOOT_LOG, `${START}\n${DROP}\n`);
+      expect((await findings()).problems).toMatchObject(dropped);
+    });
+
+    it("past a later listen line of something else", async () => {
+      const other = `[${clock(60)}.000] INFO: Listening on http://127.0.0.1:4000`;
+      await inHome(BOOT_LOG, `${START}\n${DROP}\n${other}\nready\n`);
+      expect((await findings()).problems).toMatchObject(dropped);
+    });
+
+    it("over the whole log when no line marks that start", async () => {
+      await inHome(BOOT_LOG, `${DROP}\nready\n`);
+      expect((await findings()).problems).toMatchObject(dropped);
+    });
   });
 
   it("fails when t3 policy show fails or shows no loaded policy", async () => {
@@ -410,33 +569,249 @@ describe("host:check", () => {
     expect((await findings()).problems).toMatchObject([{ verdict: "FAIL", id: "H12" }]);
   });
 
+  // Each row plants one drift into a healthy home and names the FAIL lines it must cause.
+  const DRIFTS: [string, () => Promise<unknown>, [string, string][]][] = [
+    [
+      "~/.gemini/AGENTS.md as a copy",
+      async () => {
+        await rm(join(home, ".gemini/AGENTS.md"));
+        await inHome(".gemini/AGENTS.md", "a copy\n");
+      },
+      [
+        ["H2", "~/.gemini/AGENTS.md does not lead"],
+        ["H2", "0f0f0f0f…/AGENTS.md does not lead"],
+      ],
+    ],
+    [
+      "the instance's AGENTS.md as a copy",
+      async () => {
+        await rm(join(instance, "AGENTS.md"));
+        await inInstance("AGENTS.md", "a copy\n");
+      },
+      [["H2", "0f0f0f0f…/AGENTS.md does not lead"]],
+    ],
+    [
+      "the swarm plugin on in ~/.gemini's config",
+      () => inHome(".gemini/config/config.json", json({ plugins: { swarm: { enabled: true } } })),
+      [["H5", "~/.gemini/config does not turn the swarm plugin off"]],
+    ],
+    [
+      "the swarm plugin on in the instance's config",
+      () => inInstance("config/config.json", json({ plugins: { swarm: { enabled: true } } })),
+      [["H5", "0f0f0f0f…/config does not turn the swarm plugin off"]],
+    ],
+    [
+      "Mobbin off in the instance's config",
+      () =>
+        inInstance(
+          "config/config.json",
+          json({ plugins: { swarm: { enabled: false }, mobbin: { enabled: false } } }),
+        ),
+      [["H5", "0f0f0f0f…/config does not load the Mobbin plugin"]],
+    ],
+    [
+      "Mobbin gone from ~/.gemini",
+      () => rm(join(home, ".gemini/config/plugins/mobbin"), { recursive: true }),
+      [["H5", "~/.gemini/config does not load the Mobbin plugin"]],
+    ],
+    [
+      "Mobbin off in agy plugin list",
+      () =>
+        reply(
+          "agy plugin list",
+          json([
+            { name: "mem0", enabled: true },
+            { name: "mobbin", enabled: false },
+          ]),
+        ),
+      [["H5", "agy plugin list does not show the Mobbin plugin on"]],
+    ],
+    [
+      "a subagent cache other than 5m",
+      () =>
+        settings((value) => {
+          value.subagentPromptCacheTtl = "1h";
+        }),
+      [["H6", "subagentPromptCacheTtl"]],
+    ],
+    [
+      "Claude's native memory on",
+      () =>
+        settings((value) => {
+          value.autoMemoryEnabled = true;
+        }),
+      [["H6", "autoMemoryEnabled"]],
+    ],
+    [
+      "an error agy plugin validate reports with exit 0",
+      () => reply("agy plugin validate", json({ name: "p", findings: [{ severity: "error" }] })),
+      [
+        ["H7", "on Antigravity's mem0 plugin"],
+        ["H7", "on Antigravity's mobbin plugin"],
+        ["H7", "on Antigravity's t3-pstack plugin"],
+      ],
+    ],
+    [
+      "a policy no running server loaded",
+      () => reply("t3 policy show", POLICY.replace(/^The running server .*$/m, "")),
+      [["H12", "t3 policy show does not show"]],
+    ],
+    [
+      "a policy from another file",
+      () => reply("t3 policy show", POLICY.replace("/etc/t3code/policy.json", "/tmp/policy.json")),
+      [["H12", "t3 policy show does not show"]],
+    ],
+    [
+      "a policy that allows another driver",
+      () =>
+        reply(
+          "t3 policy show",
+          POLICY.replace('"antigravity"', '"antigravity",\n      "opencode"'),
+        ),
+      [["H12", "t3 policy show does not show"]],
+    ],
+    [
+      "no deny for the claude.ai Notion connector",
+      () =>
+        settings((value) => {
+          value.deniedMcpServers = [{ serverName: "claude.ai Gmail" }];
+        }),
+      [["H14", "does not deny the claude.ai Notion connector"]],
+    ],
+    [
+      "ChatGPT's Notion app on in Codex",
+      () =>
+        inHome(
+          ".codex/config.toml",
+          CODEX_TOML.replace(`[apps.${NOTION_APP}]\nenabled = false\n`, ""),
+        ),
+      [["H14", "~/.codex/config.toml leaves ChatGPT's Notion app on"]],
+    ],
+    [
+      "a Notion skill on in Codex",
+      () =>
+        inHome(
+          ".codex/config.toml",
+          CODEX_TOML.replace(
+            'name = "notion:notion-setup"\nenabled = false',
+            'name = "notion:notion-setup"\nenabled = true',
+          ),
+        ),
+      [["H14", "~/.codex/config.toml leaves a Notion skill on"]],
+    ],
+    [
+      "a shipped Notion skill config.toml doesn't name, so Codex turns it on",
+      () =>
+        inHome(
+          ".codex/config.toml",
+          CODEX_TOML.replace(
+            '[[skills.config]]\nname = "notion:notion-meeting-prep"\nenabled = false\n',
+            "",
+          ),
+        ),
+      [["H14", "~/.codex/config.toml leaves a Notion skill on"]],
+    ],
+    [
+      "a Notion skill config.toml turns on though its plugin no longer ships it",
+      async () => {
+        await rm(join(home, ".codex/plugins/cache/openai-curated-remote/notion"), {
+          recursive: true,
+        });
+        await inHome(
+          ".codex/config.toml",
+          CODEX_TOML.replace(
+            'name = "notion:notion-setup"\nenabled = false',
+            'name = "notion:notion-setup"\nenabled = true',
+          ),
+        );
+      },
+      [["H14", "~/.codex/config.toml leaves a Notion skill on"]],
+    ],
+    [
+      "mem0 disabled in codex mcp list",
+      () =>
+        reply(
+          "codex mcp list",
+          CODEX_LIST.replace(
+            "python3  -     -    -    enabled",
+            "python3  -     -    -    disabled",
+          ),
+        ),
+      [["H14", "codex mcp list does not show mem0 and linear enabled"]],
+    ],
+    [
+      "a Notion server in ~/.gemini's mcp_config",
+      () =>
+        inHome(
+          ".gemini/config/mcp_config.json",
+          json({ mcpServers: { ...SERVERS, notion: { serverUrl: "https://example.com/mcp" } } }),
+        ),
+      [["H14", "~/.gemini/config/mcp_config.json configures a Notion MCP server"]],
+    ],
+    [
+      "a Notion server under another name",
+      () =>
+        inInstance(
+          "config/mcp_config.json",
+          json({ mcpServers: { ...SERVERS, notes: { serverUrl: "https://mcp.notion.com/mcp" } } }),
+        ),
+      [["H14", "0f0f0f0f…/config/mcp_config.json configures a Notion MCP server"]],
+    ],
+    [
+      "an emptied mcp_config",
+      () => inHome(".gemini/config/mcp_config.json", json({ mcpServers: {} })),
+      [
+        [
+          "H14",
+          "~/.gemini/config/mcp_config.json lacks the MCP servers context7, knip, linear, paper, transitions-ui",
+        ],
+      ],
+    ],
+    [
+      "Mem0 off in agy plugin list",
+      () =>
+        reply(
+          "agy plugin list",
+          json([
+            { name: "mem0", enabled: false },
+            { name: "mobbin", enabled: true },
+          ]),
+        ),
+      [["H14", "agy plugin list does not show the mem0 plugin on"]],
+    ],
+    [
+      "Mem0 off in the instance's config",
+      () =>
+        inInstance(
+          "config/config.json",
+          json({ plugins: { swarm: { enabled: false }, mem0: { enabled: false } } }),
+        ),
+      [["H14", "0f0f0f0f… does not load the mem0 plugin"]],
+    ],
+  ];
+
+  it.each(DRIFTS)("fails %s", async (_, drift, expected) => {
+    await drift();
+    expect((await findings()).problems).toMatchObject(
+      expected.map(([id, text]) => fails(id, text)),
+    );
+  });
+
   describe("fails a Notion MCP server", () => {
     it.each([
       ["a table", '[mcp_servers.notion]\nurl = "https://mcp.notion.com/mcp"\n'],
       ["a quoted table", '[mcp_servers."notion"]\nurl = "https://mcp.notion.com/mcp"\n'],
       ["a dotted key", 'mcp_servers.notion.url = "https://mcp.notion.com/mcp"\n'],
     ])("in Codex's config.toml as %s", async (_, server) => {
-      await inHome(
-        ".codex/config.toml",
-        `${server}\n[plugins."mem0@mem0-plugins"]\nenabled = true\n`,
-      );
+      await inHome(".codex/config.toml", `${server}\n${CODEX_TOML}`);
       expect((await findings()).problems).toMatchObject([
         { verdict: "FAIL", id: "H14", text: "~/.codex/config.toml configures a Notion MCP server" },
       ]);
     });
 
-    it("in an Antigravity config or cache", async () => {
-      await inInstance(
-        "config/mcp_config.json",
-        json({ mcpServers: { notion: { serverUrl: "x" } } }),
-      );
+    it("in an Antigravity cache", async () => {
       await mkdir(join(home, ".gemini/antigravity-cli/mcp/notion"));
       expect((await findings()).problems).toMatchObject([
-        {
-          verdict: "FAIL",
-          id: "H14",
-          text: expect.stringContaining("0f0f0f0f…/config/mcp_config.json"),
-        },
         {
           verdict: "FAIL",
           id: "H14",
@@ -446,16 +821,13 @@ describe("host:check", () => {
     });
 
     it("in a listing, and fails a listing that fails or shows nothing rather than passing its silence", async () => {
-      const listed = "Name  Url\nlinear  x\nmem0  y\n";
       for (const [output, status] of [
-        [`${listed}notion  https://mcp.notion.com/mcp\n`, 0],
-        [listed, 1],
+        [`${CODEX_LIST}notion  https://mcp.notion.com/mcp  -  enabled  OAuth\n`, 0],
+        [CODEX_LIST, 1],
         ["", 0],
       ] as const) {
         await reply("codex mcp list", output, status);
-        expect((await findings()).problems).toMatchObject([
-          { verdict: "FAIL", id: "H14", text: expect.stringContaining("codex mcp list") },
-        ]);
+        expect((await findings()).problems).toMatchObject([fails("H14", "codex mcp list")]);
       }
     });
   });
@@ -475,7 +847,7 @@ describe("host:check", () => {
     await settings((value) => {
       value.enabledPlugins = { "mem0@mem0-plugins": false };
     });
-    await inHome(".codex/config.toml", '[plugins."mem0@mem0-plugins"]\nenabled = false\n');
+    await inHome(".codex/config.toml", CODEX_TOML.replace("enabled = true", "enabled = false"));
     await rm(join(instance, "config/plugins/mem0/plugin.json"));
     expect((await findings()).problems.map(({ id, text }) => [id, text])).toEqual([
       ["H14", "Claude does not have the mem0 plugin installed and on"],
@@ -485,17 +857,37 @@ describe("host:check", () => {
   });
 
   describe("live", () => {
-    it("fails a claude mcp list that shows Notion, or that fails with nothing to show", async () => {
-      await reply(
-        "claude mcp list",
+    it.each([
+      [
+        "shows Notion",
         "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✔ Connected\nnotion: z - ✔ Connected\n",
-      );
+        0,
+      ],
+      ["fails with nothing to show", "", 1],
+      [
+        "can't reach mem0",
+        "plugin:mem0:mem0: x - ✗ Failed to connect\nlinear-server: y - ✔ Connected\n",
+        0,
+      ],
+      [
+        "shows mem0 not connected",
+        "plugin:mem0:mem0: x - ✗ Not Connected\nlinear-server: y - ✔ Connected\n",
+        0,
+      ],
+    ])("fails a claude mcp list that %s", async (_, output, status) => {
+      await reply("claude mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
-        { verdict: "FAIL", id: "H14", text: expect.stringContaining("claude mcp list") },
+        fails("H14", "claude mcp list"),
       ]);
-      await reply("claude mcp list", "", 1);
+    });
+
+    it.each([
+      ["shows Notion", "NAME    TYPE  STATUS\nlinear  http  enabled\nnotion  http  enabled\n", 0],
+      ["fails", "NAME    TYPE  STATUS\nlinear  http  enabled\n", 1],
+    ])("fails an agy mcp list that %s", async (_, output, status) => {
+      await reply("agy mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
-        { verdict: "FAIL", id: "H14", text: expect.stringContaining("claude mcp list") },
+        fails("H14", "agy mcp list"),
       ]);
     });
 
@@ -505,8 +897,18 @@ describe("host:check", () => {
         codexPrompt(["mcp__linear", "mcp__mem0", "mcp__codex_apps__notion"], "rules, cut off"),
       );
       expect((await findings({ live: true })).problems).toMatchObject([
-        { verdict: "FAIL", id: "H2", text: expect.stringContaining("sentinel") },
-        { verdict: "FAIL", id: "H14", text: expect.stringContaining("Codex's first prompt") },
+        fails("H2", "sentinel"),
+        fails("H14", "Codex's first prompt"),
+      ]);
+    });
+
+    it("fails a Codex prompt that offers a Notion skill", async () => {
+      await reply(
+        "codex --no-daemon debug",
+        codexPrompt(["mcp__linear", "mcp__mem0", "notion:notion-setup"]),
+      );
+      expect((await findings({ live: true })).problems).toMatchObject([
+        fails("H14", "Codex's first prompt"),
       ]);
     });
   });

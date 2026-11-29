@@ -1,17 +1,19 @@
-// Checks this server's agent setup without changing it: the instruction file every agent
-// loads, the modes of key and token files, Claude's settings, Antigravity's state and
-// plugins, T3's managed policy, and that Notion's MCP server stays gone while Mem0 stays on.
-// Each check prints ok, warn or FAIL, and any FAIL exits 1. Anywhere but this server it
-// prints "not this server" and exits 0.
+// Checks this server's agent setup: the instruction file every agent loads, the modes of key
+// and token files, Claude's settings, Antigravity's state and plugins, T3's managed policy,
+// and that Notion stays gone while Mem0 stays on. Each check prints ok, warn or FAIL, and any
+// FAIL exits 1. Anywhere but this server it prints "not this server" and exits 0.
 //   npm run host:check             file checks and quick CLI listings, about a second
 //   npm run host:check -- --live   also claude mcp list, Codex's first prompt and agy mcp list,
 //                                  about 5 seconds
-// It reads names, links, sizes, modes, settings keys and log lines. It never opens a key or
-// token file or ~/.claude.json, and never prints a setting's value or a CLI's output.
+// Its own process reads names, links, sizes, modes, settings keys and log lines, refuses any
+// path that leads to a key or token file or ~/.claude.json, and writes nothing. The CLIs it
+// runs read their own sign-ins and may refresh them, as claude mcp list does with
+// ~/.claude/.credentials.json. It never prints a setting's value or a CLI's output.
 import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
 
 const SERVER = "death-machine-server";
@@ -39,7 +41,13 @@ interface Ran {
   stderr: string;
 }
 
-interface Context {
+interface Reader {
+  text(path: string): Promise<string | undefined>;
+  json(path: string): Promise<unknown>;
+  toml(path: string): Promise<unknown>;
+}
+
+interface Context extends Reader {
   home: string;
   instances: string[];
   run(command: string, args: string[], seconds?: number): Promise<Ran>;
@@ -65,22 +73,36 @@ async function orMissing<T>(read: Promise<T>): Promise<T | undefined> {
   }
 }
 
-const text = (path: string) => orMissing(readFile(path, "utf8"));
 const names = async (folder: string) => (await orMissing(readdir(folder)))?.sort() ?? [];
 
-// JSON.parse's and smol-toml's errors quote the text they read, so a file that doesn't
-// parse is named alone.
-async function parsedFile(path: string, parse: (body: string) => unknown): Promise<unknown> {
-  const body = await text(path);
-  if (body === undefined) return undefined;
-  try {
-    return parse(body);
-  } catch {
-    throw new Error(`${path} does not parse`);
+// Reads a file only when its real path is none of the refused ones, so a config that has
+// become a link to a key is never opened.
+function reader(refused: string[]): Reader {
+  async function text(path: string) {
+    const real = await orMissing(realpath(path));
+    if (real === undefined) return undefined;
+    if (refused.some((secret) => real === secret || real.startsWith(`${secret}/`))) {
+      throw new Error(`${path} leads to a key or token file, so it is not read`);
+    }
+    return orMissing(readFile(real, "utf8"));
   }
+  // JSON.parse's and smol-toml's errors quote the text they read, so a file that doesn't
+  // parse is named alone.
+  async function parsedFile(path: string, parse: (body: string) => unknown) {
+    const body = await text(path);
+    if (body === undefined) return undefined;
+    try {
+      return parse(body);
+    } catch {
+      throw new Error(`${path} does not parse`);
+    }
+  }
+  return {
+    text,
+    json: (path) => parsedFile(path, JSON.parse),
+    toml: (path) => parsedFile(path, parseToml),
+  };
 }
-const json = (path: string) => parsedFile(path, JSON.parse);
-const toml = (path: string) => parsedFile(path, parseToml);
 
 function get(value: unknown, ...keys: string[]): unknown {
   let at = value;
@@ -119,6 +141,7 @@ const OWNER_ONLY = [
   ".codex/plugins/data/mem0-mem0-plugins/api-key",
   ".transitions-dev.json",
   ".codex/auth.json",
+  ".codex/.credentials.json",
   ".claude/.credentials.json",
   ".claude.json",
   ".gemini/antigravity-cli/mcp_oauth_tokens.json",
@@ -127,6 +150,35 @@ const OWNER_ONLY = [
   ".t3/userdata/secrets",
 ];
 const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
+const PRIVATE_FOLDERS = [
+  ".ssh",
+  ".aws",
+  ".config/lcb-github",
+  ".cache/lcb-github",
+  ".config/localcardboard",
+  ".t3/userdata/secrets",
+];
+
+async function privateFiles(home: string, instances: string[]) {
+  const mem0Keys = (await names(join(home, ".mem0"))).map((name) =>
+    join(home, ".mem0", name, "api-key"),
+  );
+  const files = [
+    ...OWNER_ONLY.map((path) => join(home, path)),
+    ...mem0Keys,
+    ...instances.flatMap((instance) =>
+      INSTANCE_OWNER_ONLY.map((name) => join(instance, "antigravity-acp", name)),
+    ),
+  ];
+  return { files, mem0Keys };
+}
+
+async function refusedPaths(home: string, instances: string[]): Promise<string[]> {
+  const { files } = await privateFiles(home, instances);
+  const paths = [...files, ...PRIVATE_FOLDERS.map((folder) => join(home, folder))];
+  const real = await Promise.all(paths.map((path) => orMissing(realpath(path))));
+  return real.filter((path) => path !== undefined);
+}
 
 // Claude applies a Read deny to a Bash command's path arguments too, so ~/.t3/service.env,
 // which holds no secret, has none.
@@ -158,12 +210,22 @@ const PLUGINS = [
   { name: "mem0", claude: "mem0@mem0-plugins", codexCache: "mem0-plugins/mem0" },
 ];
 
-// An Antigravity plugin's version: t3-pstack's is in its .antigravity-plugin manifest,
-// mem0's only in plugin-build.json.
-async function antigravityVersion(folder: string): Promise<string | undefined> {
-  for (const manifest of [".antigravity-plugin/plugin.json", "plugin-build.json"]) {
-    const version = get(await json(join(folder, manifest)), "version");
-    if (typeof version === "string") return version;
+const version = (value: unknown) =>
+  typeof value === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value) ? value : undefined;
+
+const CODEX_MANIFESTS = [".codex-plugin/plugin.json"];
+// t3-pstack's Antigravity version is in its .antigravity-plugin manifest, mem0's only in
+// plugin-build.json.
+const ANTIGRAVITY_MANIFESTS = [".antigravity-plugin/plugin.json", "plugin-build.json"];
+
+async function manifestVersion(
+  json: Reader["json"],
+  folder: string,
+  manifests: string[],
+): Promise<string | undefined> {
+  for (const manifest of manifests) {
+    const found = version(get(await json(join(folder, manifest)), "version"));
+    if (found) return found;
   }
   return undefined;
 }
@@ -177,16 +239,167 @@ async function acpServerRunning(pid: string, instance: string): Promise<boolean>
 const shortPath = (home: string, text: string) =>
   text.replaceAll(`${home}/`, "~/").replace(/(antigravity\/[0-9a-f]{8})[0-9a-f]{56}/g, "$1…");
 
-function sinceLastStart(bootLines: string[]): string[] {
-  return bootLines.slice(bootLines.findLastIndex((line) => line.includes("Listening on ")) + 1);
+// T3 stamps each log line with its local clock time; the running server's start is the
+// listen line within a few seconds of the start t3 policy show reports. Without one, every
+// line counts.
+function sinceStart(bootLines: string[], started: Date | undefined): string[] {
+  if (!started || Number.isNaN(started.getTime())) return bootLines;
+  const startedAt = started.getHours() * 3600 + started.getMinutes() * 60 + started.getSeconds();
+  const start = bootLines.findLastIndex((line) => {
+    const clock = /^\[(\d\d):(\d\d):(\d\d)[.\]]/.exec(line);
+    if (!clock || !line.includes("Listening on ")) return false;
+    const at = Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
+    const apart = Math.abs(at - startedAt);
+    return Math.min(apart, 86_400 - apart) <= 5;
+  });
+  return bootLines.slice(start + 1);
 }
 
 const CODEX_PROMPT = ["--no-daemon", "debug", "prompt-input", "probe"];
 
+const POLICY = {
+  connect: false,
+  webhookTasks: false,
+  telemetry: false,
+  providers: { allowedDrivers: ["antigravity", "claudeAgent", "codex"] },
+};
+
+// The Limits block t3 policy show prints as JSON, its drivers sorted.
+function limitsOf(output: string): unknown {
+  const block = /^Limits:\n(\{\n[\s\S]*?\n\})$/m.exec(output)?.[1];
+  const limits = block === undefined ? undefined : parsed(block);
+  const drivers = get(limits, "providers", "allowedDrivers");
+  if (Array.isArray(drivers)) drivers.sort();
+  return limits;
+}
+
+const ANTIGRAVITY_SERVERS = ["context7", "knip", "linear", "paper", "transitions-ui"];
+
+const isNotion = (name: string, server: unknown) =>
+  /notion/i.test(name) || /notion/i.test(JSON.stringify(server) ?? "");
+
+async function claudeNotionAndMem0({ home, json }: Context): Promise<Finding[]> {
+  const problems: Finding[] = [];
+  const settings = await json(claudeSettings(home));
+  const deniedServers = get(settings, "deniedMcpServers");
+  const denied = Array.isArray(deniedServers)
+    ? deniedServers.map((entry) => get(entry, "serverName"))
+    : [];
+  if (!denied.includes("claude.ai Notion")) {
+    problems.push(fail("~/.claude/settings.json does not deny the claude.ai Notion connector"));
+  }
+  const mem0 =
+    get(settings, "enabledPlugins", "mem0@mem0-plugins") === true &&
+    get(await json(installedPlugins(home)), "plugins", "mem0@mem0-plugins") !== undefined;
+  if (!mem0) problems.push(fail("Claude does not have the mem0 plugin installed and on"));
+  return problems;
+}
+
+// Codex's Notion plugin, once installed, names its ChatGPT app in .app.json and ships its
+// skills, so config.toml must keep that app and each skill off.
+async function codexNotionPlugin({ home, json }: Context) {
+  const cache = join(home, ".codex", "plugins", "cache");
+  const apps: string[] = [];
+  const skills: string[] = [];
+  for (const marketplace of await names(cache)) {
+    const plugin = join(cache, marketplace, "notion");
+    for (const release of await names(plugin)) {
+      const app = get(await json(join(plugin, release, ".app.json")), "apps", "notion", "id");
+      if (typeof app === "string") apps.push(app);
+      const shipped = await names(join(plugin, release, "skills"));
+      skills.push(...shipped.map((skill) => `notion:${skill}`));
+    }
+  }
+  return { apps, skills };
+}
+
+async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
+  const { home, run, toml } = context;
+  const problems: Finding[] = [];
+  const codex = await toml(join(home, ".codex", "config.toml"));
+  if (keysOf(get(codex, "mcp_servers")).some((name) => /notion/i.test(name))) {
+    problems.push(fail("~/.codex/config.toml configures a Notion MCP server"));
+  }
+  const notion = await codexNotionPlugin(context);
+  if (notion.apps.some((app) => get(codex, "apps", app, "enabled") !== false)) {
+    problems.push(fail("~/.codex/config.toml leaves ChatGPT's Notion app on"));
+  }
+  const configured = get(codex, "skills", "config");
+  const entries = Array.isArray(configured) ? configured : [];
+  const off = new Set(
+    entries.filter((entry) => get(entry, "enabled") === false).map((entry) => get(entry, "name")),
+  );
+  const named = strings(entries.map((entry) => get(entry, "name")));
+  const notionSkills = new Set([
+    ...notion.skills,
+    ...named.filter((name) => name.startsWith("notion:")),
+  ]);
+  const on = [...notionSkills].filter((skill) => !off.has(skill));
+  if (on.length > 0) {
+    const skills = on.length === 1 ? "a Notion skill" : `${on.length} Notion skills`;
+    problems.push(fail(`~/.codex/config.toml leaves ${skills} on`));
+  }
+  if (get(codex, "plugins", "mem0@mem0-plugins", "enabled") !== true) {
+    problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
+  }
+  const listing = await run("codex", ["mcp", "list"]);
+  if (!lists(listing, [/^mem0\s.*\senabled\s/m, /^linear\s.*\senabled\s/m], /notion/i)) {
+    problems.push(fail("codex mcp list does not show mem0 and linear enabled without Notion"));
+  }
+  return problems;
+}
+
+async function antigravityNotionAndMem0({
+  home,
+  instances,
+  run,
+  json,
+}: Context): Promise<Finding[]> {
+  const problems: Finding[] = [];
+  const configs = [
+    join(home, ".gemini", "config", "mcp_config.json"),
+    ...instances.map((instance) => join(instance, "config", "mcp_config.json")),
+  ];
+  for (const config of configs) {
+    const servers = get(await json(config), "mcpServers");
+    const named = keysOf(servers);
+    const missing = ANTIGRAVITY_SERVERS.filter((name) => !named.includes(name));
+    if (missing.length > 0) {
+      problems.push(fail(`${shortPath(home, config)} lacks the MCP servers ${missing.join(", ")}`));
+    }
+    if (named.some((name) => isNotion(name, get(servers, name)))) {
+      problems.push(fail(`${shortPath(home, config)} configures a Notion MCP server`));
+    }
+  }
+  const caches = [
+    join(home, ".gemini", "antigravity-cli", "mcp"),
+    ...instances.map((instance) => join(instance, "antigravity-acp", "mcp")),
+  ];
+  for (const cache of caches) {
+    if ((await names(cache)).some((name) => /notion/i.test(name))) {
+      problems.push(fail(`${shortPath(home, cache)} still holds a cached Notion server`));
+    }
+  }
+  for (const instance of instances) {
+    const manifest = await orMissing(
+      stat(join(instance, "config", "plugins", "mem0", "plugin.json")),
+    );
+    const config = await json(join(instance, "config", "config.json"));
+    if (!manifest || get(config, "plugins", "mem0", "enabled") === false) {
+      problems.push(fail(`${shortPath(home, instance)} does not load the mem0 plugin`));
+    }
+  }
+  const plugins = await run("agy", ["plugin", "list", "--json"]);
+  if (plugins.status !== 0 || !pluginOn(plugins.stdout, "mem0")) {
+    problems.push(fail("agy plugin list does not show the mem0 plugin on"));
+  }
+  return problems;
+}
+
 const CHECKS: Check[] = [
   {
     id: "H1",
-    async run({ home }) {
+    async run({ home, text }) {
       const body = await text(serverFile(home));
       if (body === undefined) return [fail("~/localcardboard/SERVER.local.md is missing")];
       const bytes = Buffer.byteLength(body);
@@ -205,7 +418,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H2",
-    async run({ home, instances }) {
+    async run({ home, instances, text }) {
       const target = await orMissing(realpath(serverFile(home)));
       if (target === undefined) return [fail("~/localcardboard/SERVER.local.md is missing")];
       const links = [
@@ -235,16 +448,7 @@ const CHECKS: Check[] = [
   {
     id: "H3",
     async run({ home, instances }) {
-      const mem0Keys = (await names(join(home, ".mem0"))).map((name) =>
-        join(home, ".mem0", name, "api-key"),
-      );
-      const files = [
-        ...OWNER_ONLY.map((path) => join(home, path)),
-        ...mem0Keys,
-        ...instances.flatMap((instance) =>
-          INSTANCE_OWNER_ONLY.map((name) => join(instance, "antigravity-acp", name)),
-        ),
-      ];
+      const { files, mem0Keys } = await privateFiles(home, instances);
       const problems: Finding[] = [];
       let checked = 0;
       for (const file of files) {
@@ -263,8 +467,10 @@ const CHECKS: Check[] = [
         }
       }
       const homeMode = (await stat(home)).mode & 0o777;
-      if ((homeMode & 0o007) !== 0) {
-        problems.push(fail(`~ is ${homeMode.toString(8)}: other accounts can enter it`));
+      if ((homeMode & 0o027) !== 0) {
+        problems.push(
+          fail(`~ is ${homeMode.toString(8)}: another account can enter it or write in it`),
+        );
       }
       return problemsOr(
         problems,
@@ -274,7 +480,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H4",
-    async run({ home, instances }) {
+    async run({ home, instances, text }) {
       if (instances.length === 0) return [fail("no T3 Antigravity instance, so no log to read")];
       const findings: Finding[] = [];
       for (const instance of instances) {
@@ -297,7 +503,11 @@ const CHECKS: Check[] = [
           );
           continue;
         }
-        const body = (await text(join(folder, newest.name))) ?? "";
+        const body = await text(join(folder, newest.name));
+        if (body === undefined) {
+          findings.push(fail(`${newest.name} went away before it could be read`));
+          continue;
+        }
         const cuts = body.split("\n").filter((line) => line.includes("Global rule truncated"));
         findings.push(
           cuts.length > 0
@@ -310,26 +520,35 @@ const CHECKS: Check[] = [
   },
   {
     id: "H5",
-    async run({ home, instances }) {
-      const configs = [
-        join(home, ".gemini", "config", "config.json"),
-        ...instances.map((instance) => join(instance, "config", "config.json")),
+    async run({ home, instances, run, json }) {
+      const folders = [
+        join(home, ".gemini", "config"),
+        ...instances.map((instance) => join(instance, "config")),
       ];
       const problems: Finding[] = [];
-      for (const config of configs) {
-        if (get(await json(config), "plugins", "swarm", "enabled") !== false) {
-          problems.push(fail(`${shortPath(home, config)} does not turn the swarm plugin off`));
+      for (const folder of folders) {
+        const config = await json(join(folder, "config.json"));
+        if (get(config, "plugins", "swarm", "enabled") !== false) {
+          problems.push(fail(`${shortPath(home, folder)} does not turn the swarm plugin off`));
         }
+        const mobbin = await orMissing(stat(join(folder, "plugins", "mobbin")));
+        if (!mobbin || get(config, "plugins", "mobbin", "enabled") === false) {
+          problems.push(fail(`${shortPath(home, folder)} does not load the Mobbin plugin`));
+        }
+      }
+      const plugins = await run("agy", ["plugin", "list", "--json"]);
+      if (plugins.status !== 0 || !pluginOn(plugins.stdout, "mobbin")) {
+        problems.push(fail("agy plugin list does not show the Mobbin plugin on"));
       }
       return problemsOr(
         problems,
-        `${configs.length} Antigravity configs turn the swarm plugin off`,
+        `${folders.length} Antigravity configs turn the swarm plugin off and keep Mobbin on`,
       );
     },
   },
   {
     id: "H6",
-    async run({ home }) {
+    async run({ home, json }) {
       const settings = await json(claudeSettings(home));
       if (settings === undefined) return [fail("~/.claude/settings.json is missing")];
       const deny = strings(get(settings, "permissions", "deny"));
@@ -360,31 +579,39 @@ const CHECKS: Check[] = [
   },
   {
     id: "H7",
-    async run({ home, instances, run }) {
+    async run({ home, instances, run, json }) {
       const findings: Finding[] = [];
       const installed = await json(installedPlugins(home));
       for (const plugin of PLUGINS) {
         const claudeEntries = get(installed, "plugins", plugin.claude);
+        const codexCache = join(home, ".codex", "plugins", "cache", plugin.codexCache);
         const versions = {
           Claude: Array.isArray(claudeEntries)
-            ? strings(claudeEntries.map((entry) => get(entry, "version")))
+            ? claudeEntries.map((entry) => version(get(entry, "version")))
             : [],
-          Codex: await names(join(home, ".codex", "plugins", "cache", plugin.codexCache)),
-          Antigravity: (
-            await Promise.all(
-              instances.map((instance) =>
-                antigravityVersion(join(instance, "config", "plugins", plugin.name)),
+          Codex: await Promise.all(
+            (await names(codexCache)).map((folder) =>
+              manifestVersion(json, join(codexCache, folder), CODEX_MANIFESTS),
+            ),
+          ),
+          Antigravity: await Promise.all(
+            instances.map((instance) =>
+              manifestVersion(
+                json,
+                join(instance, "config", "plugins", plugin.name),
+                ANTIGRAVITY_MANIFESTS,
               ),
-            )
-          ).filter((version) => version !== undefined),
+            ),
+          ),
         };
         const each = Object.entries(versions).map(
-          ([provider, found]) => `${provider} ${[...new Set(found)].join(" and ") || "none"}`,
+          ([provider, found]) =>
+            `${provider} ${[...new Set(found.map((one) => one ?? "none"))].join(" and ") || "none"}`,
         );
         const all = new Set(Object.values(versions).flat());
         const [only] = all;
         findings.push(
-          all.size === 1 && Object.values(versions).every((found) => found.length > 0)
+          all.size === 1 && only && Object.values(versions).every((found) => found.length > 0)
             ? ok(`${plugin.name} ${only} on Claude, Codex and Antigravity`)
             : fail(`${plugin.name} versions differ: ${each.join(", ")}`),
         );
@@ -407,7 +634,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H8",
-    async run({ home }) {
+    async run({ home, text }) {
       const skill = await text(join(home, ".gemini", "config", "skills", "graphify", "SKILL.md"));
       if (skill === undefined) return [warn("Antigravity has no graphify skill")];
       const frontMatter = /^---\n([\s\S]*?)\n---/.exec(skill)?.[1] ?? "";
@@ -420,7 +647,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H9",
-    async run({ home }) {
+    async run({ home, text }) {
       const log = await text(bootLog(home));
       if (log === undefined) return [warn("T3 has no boot-service.log")];
       const locks = log.split("\n").filter((line) => line.includes("index.lock")).length;
@@ -433,26 +660,30 @@ const CHECKS: Check[] = [
   },
   {
     id: "H12",
-    async run({ home, run }) {
+    async run({ home, run, text }) {
       const policy = await run("t3", ["policy", "show"]);
+      const started =
+        policy.status === 0
+          ? /The running server \(pid \d+, started ([^)]+)\) loaded this policy/.exec(
+              policy.stdout,
+            )?.[1]
+          : undefined;
       const loaded =
-        policy.status === 0 &&
+        started !== undefined &&
         policy.stdout.includes("/etc/t3code/policy.json") &&
-        /The running server \(pid \d+, started [^)]+\) loaded this policy/.test(policy.stdout) &&
-        ['"telemetry": false', '"connect": false', '"webhookTasks": false'].every((lock) =>
-          policy.stdout.includes(lock),
-        );
+        isDeepStrictEqual(limitsOf(policy.stdout), POLICY);
       const log = await text(bootLog(home));
-      const drops = sinceLastStart(log?.split("\n") ?? []).filter((line) =>
+      const startedAt = started === undefined ? undefined : new Date(started);
+      const drops = sinceStart(log?.split("\n") ?? [], startedAt).filter((line) =>
         line.includes("Dropped telemetry batch"),
       ).length;
       return [
         loaded
           ? ok(
-              "T3's running server holds the managed policy: telemetry, Connect and webhook tasks off",
+              "T3's running server holds the managed policy: telemetry, Connect and webhook tasks off, and only Claude, Codex and Antigravity",
             )
           : fail(
-              "t3 policy show does not show the running server holding the managed policy with telemetry, Connect and webhook tasks off",
+              "t3 policy show does not show the running server holding exactly the managed policy: telemetry, Connect and webhook tasks off, and only Claude, Codex and Antigravity",
             ),
         log === undefined
           ? warn("T3 has no boot-service.log")
@@ -466,70 +697,15 @@ const CHECKS: Check[] = [
   },
   {
     id: "H14",
-    async run({ home, instances, run }) {
-      const problems: Finding[] = [];
-      const settings = await json(claudeSettings(home));
-      const deniedServers = get(settings, "deniedMcpServers");
-      const denied = Array.isArray(deniedServers)
-        ? deniedServers.map((entry) => get(entry, "serverName"))
-        : [];
-      if (!denied.includes("claude.ai Notion")) {
-        problems.push(fail("~/.claude/settings.json does not deny the claude.ai Notion connector"));
-      }
-      const claudeMem0 =
-        get(settings, "enabledPlugins", "mem0@mem0-plugins") === true &&
-        get(await json(installedPlugins(home)), "plugins", "mem0@mem0-plugins") !== undefined;
-      if (!claudeMem0) problems.push(fail("Claude does not have the mem0 plugin installed and on"));
-
-      const codex = await toml(join(home, ".codex", "config.toml"));
-      if (keysOf(get(codex, "mcp_servers")).some((name) => /notion/i.test(name))) {
-        problems.push(fail("~/.codex/config.toml configures a Notion MCP server"));
-      }
-      if (get(codex, "plugins", "mem0@mem0-plugins", "enabled") !== true) {
-        problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
-      }
-      if (!lists(await run("codex", ["mcp", "list"]), [/^mem0\s/m, /^linear\s/m], /notion/i)) {
-        problems.push(fail("codex mcp list does not list mem0 and linear without Notion"));
-      }
-
-      const mcpConfigs = [
-        join(home, ".gemini", "config", "mcp_config.json"),
-        ...instances.map((instance) => join(instance, "config", "mcp_config.json")),
+    async run(context) {
+      const problems = [
+        ...(await claudeNotionAndMem0(context)),
+        ...(await codexNotionAndMem0(context)),
+        ...(await antigravityNotionAndMem0(context)),
       ];
-      for (const config of mcpConfigs) {
-        const servers = get(await json(config), "mcpServers");
-        if (typeof servers !== "object" || servers === null) {
-          problems.push(fail(`${shortPath(home, config)} lists no MCP servers`));
-        } else if (Object.keys(servers).some((name) => /notion/i.test(name))) {
-          problems.push(fail(`${shortPath(home, config)} configures a Notion MCP server`));
-        }
-      }
-      const caches = [
-        join(home, ".gemini", "antigravity-cli", "mcp"),
-        ...instances.map((instance) => join(instance, "antigravity-acp", "mcp")),
-      ];
-      for (const cache of caches) {
-        if ((await names(cache)).some((name) => /notion/i.test(name))) {
-          problems.push(fail(`${shortPath(home, cache)} still holds a cached Notion server`));
-        }
-      }
-      for (const instance of instances) {
-        const manifest = await orMissing(
-          stat(join(instance, "config", "plugins", "mem0", "plugin.json")),
-        );
-        const off =
-          get(await json(join(instance, "config", "config.json")), "plugins", "mem0", "enabled") ===
-          false;
-        if (!manifest || off)
-          problems.push(fail(`${shortPath(home, instance)} does not load the mem0 plugin`));
-      }
-      const plugins = await run("agy", ["plugin", "list", "--json"]);
-      if (plugins.status !== 0 || !mem0Enabled(plugins.stdout)) {
-        problems.push(fail("agy plugin list does not show the mem0 plugin on"));
-      }
       return problemsOr(
         problems,
-        "no Notion MCP server in Claude's, Codex's or Antigravity's configs and caches, and Mem0 on in all three",
+        "Claude denies the claude.ai Notion connector (--live reads its MCP list), Codex and Antigravity have no Notion server, app or skill on, and Mem0 is on in all three",
       );
     },
   },
@@ -552,19 +728,20 @@ const CHECKS: Check[] = [
     async run({ run }) {
       const listings = [
         {
-          shows: "claude mcp list shows linear-server and a connected mem0, and no Notion",
+          shows: "claude mcp list run in ~ shows linear-server and mem0 connected, and no Notion",
           passes: lists(
             await run("claude", ["mcp", "list"], 120),
-            [/^linear-server: /m, /^plugin:mem0:mem0: .*Connected/m],
+            [/^linear-server: .* - ✔ Connected$/m, /^plugin:mem0:mem0: .* - ✔ Connected$/m],
             /notion/i,
           ),
         },
         {
-          shows: "Codex's first prompt lists mcp__linear and mcp__mem0, and no Notion namespace",
+          shows:
+            "Codex's first prompt lists mcp__linear and mcp__mem0, and no Notion namespace or skill",
           passes: lists(
             await codexPrompt(run),
             [/^- mcp__linear\b/m, /^- mcp__mem0\b/m],
-            /^- mcp__\S*notion/im,
+            /^- (?:mcp__\S*notion|notion:)/im,
           ),
         },
         {
@@ -611,11 +788,11 @@ function validates(output: string): boolean {
   );
 }
 
-function mem0Enabled(output: string): boolean {
+function pluginOn(output: string, name: string): boolean {
   const plugins = parsed(output);
   return (
     Array.isArray(plugins) &&
-    plugins.some((plugin) => get(plugin, "name") === "mem0" && get(plugin, "enabled") === true)
+    plugins.some((plugin) => get(plugin, "name") === name && get(plugin, "enabled") === true)
   );
 }
 
@@ -660,10 +837,12 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
     return { lines: ["host:check: not this server, so nothing to check"], failed: false };
   }
   const { home } = host;
+  const instances = await antigravityInstances(home);
   const context: Context = {
     home,
-    instances: await antigravityInstances(home),
+    instances,
     run: memoizedRun(home, host.env),
+    ...reader(await refusedPaths(home, instances)),
   };
   const lines: string[] = [];
   const counts: Record<Verdict, number> = { ok: 0, warn: 0, FAIL: 0 };
