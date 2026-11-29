@@ -46,16 +46,19 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
       kind: "odd",
       odd: {
         line: lineNumber,
-        ...(isScryfallId(rawId) ? { id: rawId } : {}),
+        ...(isScryfallId(rawId) ? { id: rawId.toLowerCase() } : {}),
         problem: describeProblem(result.error),
       },
     };
   }
 
   const printing = result.data;
+  // A printing ID in one spelling, Postgres's for a UUID: lines with it in either case are
+  // one printing, staged and kept under it (decision 143).
+  const id = printing.id.toLowerCase();
   const unstorable = (problem: string): PrintingLineResult => ({
     kind: "odd",
-    odd: { line: lineNumber, id: printing.id, problem },
+    odd: { line: lineNumber, id, problem },
   });
   if (printing.digital || !printing.games.includes("paper")) {
     // Of a digital-only printing, its keywords and set are the text the import keeps.
@@ -65,8 +68,8 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
       kind: "digital",
       keywords: printing.keywords,
       printing: {
-        id: printing.id,
-        oracleId: printing.oracle_id ?? null,
+        id,
+        oracleId: printing.oracle_id?.toLowerCase() ?? null,
         set: printing.set,
         variation: printing.variation ?? false,
       },
@@ -75,7 +78,7 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
 
   // Scryfall's prices go stale within a day and ours come from MTGJSON; the
   // purchase links point at online stores. Neither is kept.
-  const kept: Record<string, unknown> = { ...printing };
+  const kept: Record<string, unknown> = { ...printing, id };
   delete kept.prices;
   delete kept.purchase_uris;
   const json = JSON.stringify(kept);
@@ -83,15 +86,33 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
   if (problem) return unstorable(problem);
   return {
     kind: "printing",
-    printing: { id: printing.id, json },
+    printing: { id, json },
     // An etched-only printing has just the etched product ID, and that counts.
     hasTcgplayerProductId: printing.tcgplayer_id != null || printing.tcgplayer_etched_id != null,
     set: printing.set,
   };
 }
 
-// What the counts take from a line that passed its checks.
-type Counted = "kept" | "keptWithoutTcgplayerProductId" | DigitalPrinting;
+// What a line that passed its checks adds to the counts and to what the save derives,
+// besides its staged printing: taken back when its printing ID turns odd (decision 143).
+type Counted =
+  | { kind: "printing"; set: string; hasTcgplayerProductId: boolean }
+  | { kind: "digital"; printing: DigitalPrinting; keywords: string[] };
+
+// Each value with how many printings gave it, so that one printing's can be taken back.
+class CountedValues {
+  private readonly counts = new Map<string, number>();
+
+  add(value: string, by: 1 | -1): void {
+    const count = (this.counts.get(value) ?? 0) + by;
+    if (count > 0) this.counts.set(value, count);
+    else this.counts.delete(value);
+  }
+
+  values(): ReadonlySet<string> {
+    return new Set(this.counts.keys());
+  }
+}
 
 export class PrintingTally {
   lines = 0;
@@ -101,11 +122,12 @@ export class PrintingTally {
   digitalSkipped = 0;
   withoutTcgplayerProductId = 0;
   readonly odd = new OddRecordList();
-  setCodes = new Set<string>();
-  // The keywords of the digital-only printings skipped; the kept ones carry their own.
-  digitalKeywords = new Set<string>();
   // The digital-only printings skipped, for the print counts.
   digitalPrintings: DigitalPrinting[] = [];
+  // The sets of the paper printings kept, and the keywords of the digital-only ones
+  // skipped (a kept one carries its own).
+  private readonly setCodeCounts = new CountedValues();
+  private readonly digitalKeywordCounts = new CountedValues();
   // Each printing ID's first line that passed its checks, and its first that failed them.
   private readonly firstLines = new Map<string, number>();
   private readonly oddLines = new Map<string, number>();
@@ -116,6 +138,14 @@ export class PrintingTally {
 
   get oddRecords() {
     return this.odd.records;
+  }
+
+  get setCodes(): ReadonlySet<string> {
+    return this.setCodeCounts.values();
+  }
+
+  get digitalKeywords(): ReadonlySet<string> {
+    return this.digitalKeywordCounts.values();
   }
 
   // A line that fails its checks (decision 39).
@@ -144,8 +174,8 @@ export class PrintingTally {
   // Reads the lines of the printing IDs that have more than one again, from `lines`, the
   // same card file. An ID with a line that failed its checks, or two lines that would
   // store different data, is one more odd record, at its first line that passed, and
-  // leaves the counts: the save keeps its stored rows (decision 143). Most nights no ID
-  // has two lines, and the file is read once.
+  // leaves the counts, its sets and its keywords: the save keeps its stored rows
+  // (decision 143). Most nights no ID has two lines, and the file is read once.
   async settle(lines: () => AsyncIterable<string>, file: string): Promise<void> {
     if (this.unsettled.size === 0) return;
     const wanted = new Set(this.repeatLines);
@@ -180,14 +210,17 @@ export class PrintingTally {
   }
 
   private count(counted: Counted, by: 1 | -1): void {
-    if (typeof counted === "object") {
+    if (counted.kind === "digital") {
+      const { printing, keywords } = counted;
       this.digitalSkipped += by;
-      if (by === 1) this.digitalPrintings.push(counted);
-      else this.digitalPrintings = this.digitalPrintings.filter((each) => each.id !== counted.id);
+      for (const keyword of keywords) this.digitalKeywordCounts.add(keyword, by);
+      if (by === 1) this.digitalPrintings.push(printing);
+      else this.digitalPrintings = this.digitalPrintings.filter((each) => each.id !== printing.id);
       return;
     }
     this.kept += by;
-    if (counted === "keptWithoutTcgplayerProductId") this.withoutTcgplayerProductId += by;
+    if (!counted.hasTcgplayerProductId) this.withoutTcgplayerProductId += by;
+    this.setCodeCounts.add(counted.set, by);
   }
 
   summary() {
@@ -233,11 +266,6 @@ async function* tallyPrintings(
       tally.addOdd({ file, ...result.odd });
       continue;
     }
-    if (result.kind === "digital") {
-      for (const keyword of result.keywords) tally.digitalKeywords.add(keyword);
-    } else {
-      tally.setCodes.add(result.set);
-    }
     const first = tally.addRead(result.printing.id, tally.lines, countedOf(result));
     if (first && result.kind === "printing") yield result.printing;
   }
@@ -245,15 +273,27 @@ async function* tallyPrintings(
 
 type PassedLine = Exclude<PrintingLineResult, { kind: "odd" }>;
 
+// A paper printing's without its JSON, which `settle` would otherwise hold for each
+// printing ID that repeats.
 function countedOf(result: PassedLine): Counted {
-  if (result.kind === "digital") return result.printing;
-  return result.hasTcgplayerProductId ? "kept" : "keptWithoutTcgplayerProductId";
+  if (result.kind === "digital") return result;
+  return { kind: "printing", set: result.set, hasTcgplayerProductId: result.hasTcgplayerProductId };
 }
 
-// What the import would store of a line, as text: two lines would store the same data
-// when it is the same.
+// What the import would store of a line, as text that is the same when what is stored
+// is: jsonb keeps no order of keys, so each object's are sorted. Of a digital-only
+// printing, its row and its keywords, a set in kw:.
 function storedOf(result: PassedLine): string {
-  return result.kind === "digital" ? JSON.stringify(result.printing) : result.printing.json;
+  if (result.kind === "printing") return sortedJson(JSON.parse(result.printing.json));
+  return sortedJson({ ...result.printing, keywords: [...new Set(result.keywords)].sort() });
+}
+
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_, each: unknown) =>
+    each !== null && typeof each === "object" && !Array.isArray(each)
+      ? Object.fromEntries(Object.entries(each).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : each,
+  );
 }
 
 function digestOf(text: string): string {

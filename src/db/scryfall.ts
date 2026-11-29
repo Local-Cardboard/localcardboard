@@ -153,7 +153,13 @@ export async function saveSnapshot(
     sets: await merge(SET_TABLE),
     symbols: await merge(SYMBOL_TABLE),
     printings: cardFile ? await merge(PRINTING_TABLE) : null,
-    ...(cardFile ? await rebuildFromPrintings(tx, { ...cardFile, oddIds }) : {}),
+    ...(cardFile
+      ? await rebuildFromPrintings(tx, {
+          digitalKeywords: cardFile.digitalKeywords,
+          digitalPrintings: cardFile.digitalPrintings,
+          oddIds,
+        })
+      : {}),
     types: await replaceTypes(tx, snapshot.typeCatalogs),
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
@@ -244,8 +250,8 @@ export async function rebuildFromPrintings(
 
 // Replaces the keywords kw: knows with those of the printings held, once the merge has
 // made them this run's card file's (a skipped odd one's stored keywords included), and
-// the digital-only ones'. A missing printing's are left out, as it isn't in the card
-// file. A keyword is no printing, and nothing points at one, so a keyword no printing
+// the digital-only ones', an odd one's left out, as its stored row keeps none (decision
+// 143). A missing printing's are left out, as it isn't in the card file. A keyword is no printing, and nothing points at one, so a keyword no printing
 // lists any more is deleted, not marked missing as decision 33 has printings.
 async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
   const digital = JSON.stringify(digitalKeywords);
@@ -274,8 +280,8 @@ async function rebuildDigitalPrintings(
 ): Promise<number> {
   const odd = JSON.stringify(oddIds);
   await db.execute(
-    sql`DELETE FROM ${digitalPrinting} WHERE ${digitalPrinting.scryfallId}::text NOT IN (
-      SELECT jsonb_array_elements_text(${odd}::text::jsonb))`,
+    sql`DELETE FROM ${digitalPrinting} WHERE ${digitalPrinting.scryfallId} NOT IN (
+      SELECT jsonb_array_elements_text(${odd}::text::jsonb)::uuid)`,
   );
   const rows = JSON.stringify(digitalPrintings);
   await db.execute(
