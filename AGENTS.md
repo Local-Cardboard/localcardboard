@@ -59,5 +59,4 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
 | A change reaches `main` only through a PR whose current head, up to date with current `main` (merged or rebased), has a green CI run (no merge queue, decision 21) | reviewer |
 | Until Greptile's free credits reset on Dec 1, 2026, comment no `@greptileai` on any PR, as its reviews of product code are paused (decision 84, LCB-129) | reviewer |
-| Search the shared memory before the first edit; a PR whose commits say the thread skipped it says why in its body (decision 133) | `src/tools/memory-search.ts` (prepare-commit-msg trailer from T3's record); `test/memory-search.test.ts` |
 | File side findings as Linear issues in team LCB of the Local Cardboard workspace through the Linear connector, never as GitHub issues. Do not fix side findings in the same thread. If a thread has no Linear tools, list each finding in the finish report for Foreman to file | reviewer |

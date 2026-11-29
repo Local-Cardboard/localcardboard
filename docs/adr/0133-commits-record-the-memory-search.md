@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0146
 date: Nov 26, 2026
 ---
 
@@ -31,3 +31,7 @@ The costs:
 - A long-lived root thread's old search covers its later delegates, even in another area.
 - The trailers land in squash-merge messages on `main`.
 - CI reads the PR body the event carried, so an edited body counts from the next push.
+
+**Changes:**
+
+- Nov 29, 2026, superseded by decision 146: Mem0's hooks search the memory at each session's first prompt, so there is no search step left to check. `src/tools/memory-search.ts`, its test and the `prepare-commit-msg` hook are removed, and commits carry no `Memory-search:` trailer.
