@@ -82,6 +82,41 @@ describe("include:extras", () => {
   });
 });
 
+describe("include: with another comparison than :", () => {
+  // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026), and
+  // reads no option word typed with another comparison than : as one (Nov 2, 2026).
+  const typedOtherwise = ["=", "!=", "<", "<=", ">", ">="].flatMap((comparison) =>
+    ["unstocked", "extras"].map((value) => `include${comparison}${value}`),
+  );
+
+  it("switches nothing on, bare, negated or inside brackets, and isn't reported there", () => {
+    for (const term of typedOtherwise) {
+      for (const text of [`t:goblin ${term}`, `t:goblin -${term}`, `(t:goblin ${term})`]) {
+        const options = readDisplayOptions(text);
+        expect(options.unstockedShown, text).toBe(false);
+        expect(options.extrasShown, text).toBe(false);
+        expect(options.bracketed, text).toEqual([]);
+      }
+    }
+  });
+
+  it("is still a term of the switch for setting and clearing it, which writes it with a colon", () => {
+    for (const value of ["unstocked", "extras"]) {
+      const shown = (text: string) =>
+        value === "unstocked"
+          ? readDisplayOptions(text).unstockedShown
+          : readDisplayOptions(text).extrasShown;
+      const typed = `t:goblin include=${value}`;
+      const set = setDisplayOption(typed, "include", value);
+      expect(set).toBe(`t:goblin include:${value}`);
+      expect(shown(set), set).toBe(true);
+      const cleared = clearDisplayOption(`${typed} include:${value}`, "include", value);
+      expect(cleared).toBe("t:goblin");
+      expect(shown(cleared), cleared).toBe(false);
+    }
+  });
+});
+
 describe("display options inside brackets", () => {
   it("are reported at any depth, negated or not, whatever the value", () => {
     // Scryfall answers each of these with no cards and "Display options may not be
