@@ -874,10 +874,10 @@ export const stockLine = pgTable(
 );
 
 // One row per shop and source: when the source's latest stock for the shop arrived, kept
-// when that stock had no lines too, so a stock from the source that arrived earlier
-// changes nothing however late it comes (decision 142). The digest is of the stock's lines
-// as stored, so the same stock written twice is told from another one that arrived at the
-// same time.
+// when that stock had no lines too, so a stock from the source that arrived earlier writes
+// none of its lines however late it comes (decision 142). The digest is of the stock's
+// lines as stored, so the same stock written twice is told from another one that arrived
+// at the same time.
 export const stockArrival = pgTable(
   "stock_arrival",
   {
@@ -891,9 +891,10 @@ export const stockArrival = pgTable(
   (table) => [primaryKey({ columns: [table.shopId, table.source] })],
 );
 
-// A stock line its source's later stock left out, and so deleted: the copies it was of, and
-// the source and arrival time of the latest stock that listed them, so a stock from another
-// source that arrived before then can't bring the line back (decision 142).
+// Copies with no stock line because the stock that listed them and arrived last is no
+// longer its source's latest: its source's later stock left them out, or it arrived after
+// that one. Each keeps that stock's source and arrival time, so a stock that arrived before
+// it can't bring the line back (decision 142).
 export const droppedStockLine = pgTable(
   "dropped_stock_line",
   {
