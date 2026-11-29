@@ -13,6 +13,8 @@
 //                                          stops it, changing nothing, when it would
 //                                          remove more than 5% of that kind's stored tags
 //                                          or taggings. Up to 10 odd tag lines per file
+//                                          (failing the shape check, or holding text
+//                                          Postgres can't store in what a tag keeps)
 //                                          are skipped and listed, each tag kept as
 //                                          stored; an 11th fails that file's run. One
 //                                          file failing leaves the other file's run as

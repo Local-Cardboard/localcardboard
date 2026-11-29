@@ -4,12 +4,16 @@ import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { connectForImport } from "@/db/client";
+import type { Db } from "@/db/query";
 import { importRun, tag, tagging } from "@/db/schema";
+import type { ImportDb, Stager } from "@/db/staging";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import {
   checkTags,
   importTagFile,
   importTagFiles,
+  type TagFileOutcome,
   type TagImportOptions,
 } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
@@ -56,6 +60,9 @@ const dayAfter = (updatedAt: string) =>
 
 // A made-up tag ID, and a made-up oracle or illustration ID.
 const madeUpId = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+
+// U+0000 and each half of 🃏's surrogate pair, alone: text Postgres can't store.
+const unstorable = { "U+0000": "\0", "a high surrogate": "\ud83c", "a low surrogate": "\udccf" };
 
 describe("readTags", () => {
   it("reads each function tag line as one tag, with its oracle IDs and none of the weights or annotations", async () => {
@@ -198,6 +205,66 @@ describe("the tag files' shape check", () => {
     ]);
   });
 
+  const unstorableKept = Object.entries(unstorable).flatMap(([name, text]) =>
+    (
+      [
+        ["slug", { slug: `sacrifice${text}` }],
+        ["label", { label: `sacrifice${text}matters` }],
+        ["aliases.1", { aliases: ["sac", `${text}sac`] }],
+        ["description", { description: `Cards that${text} sacrifice` }],
+      ] as const
+    ).map(([path, changes]) => ({ name, path, changes })),
+  );
+
+  it.each(unstorableKept)(
+    "skips a line with $name in its $path as an odd record, naming the tag and where",
+    async ({ path, changes }) => {
+      const { tags, tally } = await read("function", [
+        tagLine(tagIds.triggerOnceEachTurn),
+        changedTagLine(tagIds.sacrificeMatters, changes),
+      ]);
+      expect(tags.map((tag) => tag.id)).toEqual([tagIds.triggerOnceEachTurn]);
+      expect(tally.oddRecords).toEqual([
+        {
+          file: expect.stringMatching(/\.jsonl$/),
+          line: 2,
+          id: tagIds.sacrificeMatters,
+          problem: `${path}: has U+0000 or half of a surrogate pair, which Postgres can't store`,
+        },
+      ]);
+    },
+  );
+
+  it("reads a character written as a surrogate pair, and a backslash before u0000, as they are", async () => {
+    // 🃏 as Scryfall could write it, escaped, and as it is.
+    const line = changedTagLine(tagIds.sacrificeMatters, {
+      label: "JOKER joker",
+      aliases: ["\\u0000", "\\\\ud83c", "🃏"],
+      description: "\\u0000 is six characters",
+    }).replace("JOKER", "\\ud83c\\udccf");
+    const { tags, tally } = await read("function", [line]);
+    expect(tally.oddRecords).toEqual([]);
+    expect(tags[0]).toMatchObject({
+      label: "🃏 joker",
+      aliases: ["\\u0000", "\\\\ud83c", "🃏"],
+      description: "\\u0000 is six characters",
+    });
+  });
+
+  it("doesn't check text the import doesn't keep: a tagging's weight and annotation, its address, or a field we don't name", async () => {
+    const { taggings } = JSON.parse(tagLine(tagIds.triggerOnceEachTurn)) as {
+      taggings: { oracle_id: string }[];
+    };
+    const line = changedTagLine(tagIds.triggerOnceEachTurn, {
+      uri: "https://scryfall.com/\0",
+      taggings: taggings.map((tagging) => ({ ...tagging, weight: "\ud83c", annotation: "\0" })),
+      "note\udccf": "\0",
+    });
+    const { tags, tally } = await read("function", [line]);
+    expect(tally.oddRecords).toEqual([]);
+    expect(tags[0]?.taggings).toEqual(taggings.map((tagging) => tagging.oracle_id));
+  });
+
   it("skips up to 10 odd lines, listing each, with the tag ID when the line shows one, and reads the rest", async () => {
     const odd = [
       "{not json",
@@ -254,6 +321,30 @@ describe("the tag files' shape check", () => {
         problem: `tag ID also on line ${artTagLines.findIndex((line) => line.includes(tagIds.zircon)) + 1}`,
       },
     ]);
+  });
+
+  // opponent-sacrifice-matters (19 taggings) on an odd line and a valid one, in either
+  // order, beside synergy-sacrifice-self (15 taggings).
+  const oddOpponent = changedTagLine(tagIds.opponentSacrificeMatters, { slug: "" });
+  const opponent = tagLine(tagIds.opponentSacrificeMatters);
+  it.each([
+    ["before", [oddOpponent, opponent], 1],
+    ["after", [opponent, oddOpponent], 2],
+  ])("doesn't count a tag whose ID is on an odd line %s its valid line", async (_, lines, line) => {
+    const { tally } = await read("function", [...lines, tagLine(tagIds.synergySacrificeSelf)]);
+    expect(tally.summary()).toEqual({
+      lines: 3,
+      tags: 1,
+      taggings: 15,
+      oddRecords: [
+        {
+          file: expect.any(String),
+          line,
+          id: tagIds.opponentSacrificeMatters,
+          problem: expect.stringMatching(/^slug: /),
+        },
+      ],
+    });
   });
 
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
@@ -796,6 +887,61 @@ describe("one tag file", () => {
       expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toHaveLength(1);
     });
 
+    // opponent-sacrifice-matters on an odd line and on a valid one that would change its
+    // aliases and all 19 taggings.
+    const opponent = tagIds.opponentSacrificeMatters;
+    const oddOpponent = changedTagLine(opponent, { slug: "" });
+    const upperOddOpponent = changedTagLine(opponent, { id: opponent.toUpperCase(), slug: "" });
+    const changedOpponent = changedTagLine(opponent, {
+      aliases: ["opponent sacrifices"],
+      taggings: Array.from({ length: 19 }, (_, n) => ({ oracle_id: madeUpId(2000 + n) })),
+    });
+    it.each([
+      ["before", [oddOpponent, changedOpponent], 1, opponent],
+      ["before (uppercase ID)", [upperOddOpponent, changedOpponent], 1, opponent.toUpperCase()],
+      ["after", [changedOpponent, oddOpponent], 2, opponent],
+      ["after (uppercase ID)", [changedOpponent, upperOddOpponent], 2, opponent.toUpperCase()],
+    ])(
+      "keeps a tag as stored when a line showing its ID is odd %s its valid line, and counts only the tags applied",
+      async (_, opponentLines, line, reportedId) => {
+        const fake = fakeScryfallTags();
+        await loadNext(fake, [tagLine(opponent)]);
+        const stored = async () => ({
+          tag: await storedTag(opponent),
+          taggings: await taggingsOf(opponent),
+        });
+        const before = await stored();
+        expect(before.taggings).toHaveLength(19);
+
+        const counts = await loadNext(fake, [
+          ...opponentLines,
+          tagLine(tagIds.synergySacrificeSelf),
+        ]);
+
+        // Only synergy-sacrifice-self, new with 15 taggings, is read and applied.
+        expect(counts).toEqual({
+          lines: 3,
+          tags: 1,
+          taggings: 15,
+          oddRecords: [
+            {
+              file: functionFile(fake),
+              line,
+              id: reportedId,
+              problem: expect.stringMatching(/^slug: /),
+            },
+          ],
+          tagsAdded: 1,
+          tagsChanged: 0,
+          tagsRemoved: 0,
+          taggingsAdded: 15,
+          taggingsRemoved: 0,
+          peakMemoryMb: expect.any(Number),
+        });
+        expect(await stored()).toEqual(before);
+      },
+    );
+
     // elwing, an art tag with one tagging, as the art tag file stores it.
     const storedElwing = async () => ({
       tag: await storedTag(tagIds.elwing),
@@ -877,6 +1023,103 @@ describe("one tag file", () => {
       ]);
       expect(counts).toMatchObject({ tagsAdded: 0, taggingsAdded: 0 });
       expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
+    });
+
+    const cantStore = "has U+0000 or half of a surrogate pair, which Postgres can't store";
+
+    it("skips a line holding text Postgres can't store, keeping a stored tag as it is and adding none for a new ID, applies the other lines, and logs the odd lines", async () => {
+      const fake = fakeScryfallTags();
+      const fewer = without(functionTagLines, tagIds.triggerOnceEachTurn);
+      await loadNext(fake, fewer);
+      const tagBefore = await storedTag(tagIds.synergySacrificeSelf);
+      const taggingsBefore = await taggingsOfEach();
+
+      // Applied, synergy-sacrifice-self's line would drop all 15 of its taggings.
+      const badReplacement = changedTagLine(tagIds.synergySacrificeSelf, {
+        label: "synergy\0sacrifice-self",
+        taggings: [],
+      });
+      const badNewTag = changedTagLine(tagIds.triggerOnceEachTurn, { description: "\udccf" });
+      const goodChange = changedTagLine(tagIds.sacrificeMatters, {
+        label: "JOKER sacrifice matters",
+        aliases: ["\\u0000"],
+      }).replace("JOKER", "\\ud83c\\udccf");
+      const lines = [
+        ...withLine(
+          withLine(fewer, tagIds.synergySacrificeSelf, badReplacement),
+          tagIds.sacrificeMatters,
+          goodChange,
+        ),
+        badNewTag,
+      ];
+      const counts = await loadNext(fake, lines);
+
+      const oddRecords = [
+        {
+          file: functionFile(fake),
+          line: lines.indexOf(badReplacement) + 1,
+          id: tagIds.synergySacrificeSelf,
+          problem: `label: ${cantStore}`,
+        },
+        {
+          file: functionFile(fake),
+          line: lines.indexOf(badNewTag) + 1,
+          id: tagIds.triggerOnceEachTurn,
+          problem: `description: ${cantStore}`,
+        },
+      ];
+      expect(counts).toMatchObject({
+        oddRecords,
+        tagsAdded: 0,
+        tagsChanged: 1,
+        tagsRemoved: 0,
+        taggingsAdded: 0,
+        taggingsRemoved: 0,
+      });
+      expect(await storedTag(tagIds.synergySacrificeSelf)).toEqual(tagBefore);
+      expect(await taggingsOfEach()).toEqual(taggingsBefore);
+      expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
+      expect(await storedTag(tagIds.sacrificeMatters)).toMatchObject({
+        label: "🃏 sacrifice matters",
+        aliases: ["\\u0000"],
+      });
+      expect((await runs()).at(-1)).toMatchObject({
+        status: "succeeded",
+        counts: { oddRecords },
+      });
+    });
+
+    it("skips 10 lines holding text Postgres can't store, and fails the run at an 11th, changing nothing and logging what it read", async () => {
+      const fake = fakeScryfallTags();
+      await load(fake);
+      const bad = Object.values(unstorable).flatMap((text, k) =>
+        Array.from({ length: 4 }, (_, n) =>
+          changedTagLine(tagIds.triggerOnceEachTurn, { id: madeUpId(4 * k + n), label: text }),
+        ),
+      );
+      const changed = (aliases: string[]) =>
+        withLine(
+          functionTagLines,
+          tagIds.sacrificeMatters,
+          changedTagLine(tagIds.sacrificeMatters, { aliases }),
+        );
+
+      const ten = await loadNext(fake, [...changed(["sac"]), ...bad.slice(0, 10)]);
+      expect(ten).toMatchObject({ tagsAdded: 0, tagsChanged: 1 });
+      expect(ten.oddRecords).toHaveLength(10);
+      expect(await storedTag(tagIds.sacrificeMatters)).toMatchObject({ aliases: ["sac"] });
+      const before = await everything();
+
+      const tooMany =
+        /^more than 10 odd records, .* First problems: \S+ line 6 \(00000000-0000-4000-8000-000000000000\): label: has U\+0000 or half of a surrogate pair/;
+      expect(await failNext(fake, [...changed(["sacrifice"]), ...bad.slice(0, 11)])).toMatch(
+        tooMany,
+      );
+      expect(await everything()).toEqual(before);
+      const failed = (await runs()).at(-1);
+      expect(failed).toMatchObject({ status: "failed", counts: { lines: FUNCTION_TAGS + 11 } });
+      expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
+      expect(failed?.error).toMatch(tooMany);
     });
 
     it("can't match a line too broken to show its tag ID, so that tag is gone for the night", async () => {
@@ -1389,4 +1632,254 @@ describe.runIf(hasRealPostgres)("npm run import:tags", { timeout: 30_000 }, () =
     });
     expect(new Set((await tags()).map(({ kind }) => kind))).toEqual(new Set(["function"]));
   });
+});
+
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Both tag files loading at once, each its own run on its own physical session, as two
+// `npm run import:tags` overlapping would. Postgres only: PGlite has one session.
+describe.runIf(hasRealPostgres)("both tag files saved at once", () => {
+  let observer: TestDatabase;
+
+  beforeAll(async () => {
+    observer = await openTestDatabase();
+  });
+  beforeEach(async () => {
+    await resetTags(observer);
+  });
+  afterAll(async () => {
+    await observer.close();
+  });
+
+  // A tag ID neither kind has stored, on a line of each file: a function tag tagging
+  // one card, and an art tag tagging one artwork.
+  const sharedId = madeUpId(0x5eed);
+  const fake = fakeScryfallTags({
+    oracle_tags: [
+      ...functionTagLines,
+      changedTagLine(tagIds.triggerOnceEachTurn, { id: sharedId, slug: "shared-function" }),
+    ],
+    art_tags: [...artTagLines, changedTagLine(tagIds.elwing, { id: sharedId, slug: "shared-art" })],
+  });
+  const client = clientFor(fake);
+  const importKind = (kind: TagKind, db: ImportDb = connectForImport()) =>
+    importTagFile({ kind, db, client });
+
+  // What a run reports, and what the two runs leave stored, without the timestamps and
+  // peak memory that differ between runs.
+  const reported = ({ counts: { peakMemoryMb, ...counts }, ...outcome }: TagFileOutcome) => {
+    expect(peakMemoryMb).toEqual(expect.any(Number));
+    return { ...outcome, counts };
+  };
+  const loaded = async (outcomes: Record<TagKind, TagFileOutcome>) => {
+    const tags = await observer.rows<{ id: string }>(sql`
+      SELECT id, kind, slug, label, aliases, description, parent_ids, child_ids
+      FROM tag ORDER BY id`);
+    const taggings = await observer.rows<{ tag_id: string }>(sql`
+      SELECT tag_id, oracle_id, illustration_id FROM tagging
+      ORDER BY tag_id, oracle_id, illustration_id`);
+    return {
+      runs: { function: reported(outcomes.function), art: reported(outcomes.art) },
+      shared: {
+        tag: tags.filter(({ id }) => id === sharedId),
+        taggings: taggings.filter(({ tag_id }) => tag_id === sharedId),
+      },
+      others: {
+        tags: tags.filter(({ id }) => id !== sharedId),
+        taggings: taggings.filter(({ tag_id }) => tag_id !== sharedId),
+      },
+    };
+  };
+  // The two files loaded one after the other.
+  const oneThenOther = async (first: TagKind, second: TagKind) => {
+    await resetTags(observer);
+    const outcomes = { [first]: await importKind(first), [second]: await importKind(second) };
+    return loaded(outcomes as Record<TagKind, TagFileOutcome>);
+  };
+
+  // A handle whose save transaction stops after its `after`th statement until resumed.
+  function stopsInSave(after: number) {
+    const connection = connectForImport();
+    const stopped = signal();
+    const resume = signal();
+    let statements = 0;
+    const counted = (tx: Db) =>
+      new Proxy(tx, {
+        get(target, key) {
+          if (key !== "execute") return Reflect.get(target, key);
+          return async (...args: Parameters<Db["execute"]>) => {
+            const result = await target.execute(...args);
+            if (++statements === after) {
+              stopped.resolve();
+              await resume.promise;
+            }
+            return result;
+          };
+        },
+      });
+    const handle: ImportDb = {
+      withSession: (work) =>
+        connection.withSession((db, stage) =>
+          work(
+            new Proxy(db, {
+              get(target, key) {
+                if (key !== "transaction") return Reflect.get(target, key);
+                return (save: (tx: Db) => Promise<unknown>, config?: unknown) =>
+                  target.transaction((tx) => save(counted(tx)), config as never);
+              },
+            }),
+            stage,
+          ),
+        ),
+    };
+    return { handle, stopped: stopped.promise, resume: resume.resolve };
+  }
+
+  // Any session of this test's database waiting for a lock.
+  const lockWaits = async () =>
+    (
+      await observer.rows<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM pg_locks JOIN pg_stat_activity USING (pid)
+        WHERE NOT granted AND datname = current_database()`)
+    )[0]!.n;
+
+  it.each([
+    ["art", "function"],
+    ["function", "art"],
+  ] as const)(
+    "with the %s file's save stopped after any one of its statements, the %s file loads as if one loaded after the other: the shared ID is one kind's tag, with that kind's taggings only",
+    async (first, second) => {
+      const serial = [await oneThenOther(first, second), await oneThenOther(second, first)];
+      // In each order the shared ID is the first file's tag, with only that file's
+      // tagging, and the second file skips its line; every other tag of both kinds stays.
+      for (const [order, winner] of [
+        [serial[0]!, first],
+        [serial[1]!, second],
+      ] as const) {
+        expect(order.runs).toMatchObject({
+          function: { status: "succeeded" },
+          art: { status: "succeeded" },
+        });
+        expect(order.shared.tag).toMatchObject([{ kind: winner, slug: `shared-${winner}` }]);
+        expect(order.shared.taggings).toHaveLength(1);
+        expect(order.others.tags).toHaveLength(FUNCTION_TAGS + ART_TAGS);
+      }
+      expect(serial[0]!.others).toEqual(serial[1]!.others);
+      const legal = serial.map(({ runs, shared }) => ({ runs, shared }));
+
+      let stops = 0;
+      for (let after = 1; ; after++) {
+        await resetTags(observer);
+        const save = stopsInSave(after);
+        const firstRun = importKind(first, save.handle);
+        const stopped = await Promise.race([
+          save.stopped.then(() => true),
+          firstRun.then(() => false),
+        ]);
+        if (!stopped) break;
+        stops += 1;
+        // Reading the tag table, as search does, doesn't wait for the stopped save.
+        await observer.rows(sql`SELECT count(*) FROM tag`);
+        // The other file loads while this save is stopped. Once it has finished or waits
+        // for a lock, the stopped save goes on: neither waits on the other.
+        let secondDone = false;
+        const secondRun = importKind(second).finally(() => {
+          secondDone = true;
+        });
+        try {
+          await expect.poll(async () => secondDone || (await lockWaits()) > 0).toBe(true);
+        } finally {
+          save.resume();
+        }
+        const outcomes = { [first]: await firstRun, [second]: await secondRun };
+        const { others, ...result } = await loaded(outcomes as Record<TagKind, TagFileOutcome>);
+        expect(legal, `stopped after statement ${after}`).toContainEqual(result);
+        expect(others).toEqual(serial[0]!.others);
+      }
+      expect(stops).toBeGreaterThan(5);
+    },
+    60_000,
+  );
+
+  // The run's outcome, or a failure once the poll's timeout passes, so a run that waits
+  // on a stopped one fails the test instead of hanging it.
+  async function finished(run: Promise<TagFileOutcome>) {
+    let done = false;
+    void run.then(() => {
+      done = true;
+    });
+    await expect.poll(() => done, { timeout: 10_000 }).toBe(true);
+    return reported(await run);
+  }
+
+  // A handle whose staging stops after its first row until resumed.
+  function stopsInStaging() {
+    const connection = connectForImport();
+    const stopped = signal();
+    const resume = signal();
+    async function* firstRowThenStop(rows: Parameters<Stager>[1]) {
+      for await (const row of rows) {
+        yield row;
+        stopped.resolve();
+        await resume.promise;
+      }
+    }
+    const handle: ImportDb = {
+      withSession: (work) =>
+        connection.withSession((db, stage) =>
+          work(db, (table, rows) => stage(table, firstRowThenStop(rows))),
+        ),
+    };
+    return { handle, stopped: stopped.promise, resume: resume.resolve };
+  }
+
+  it.each([
+    ["art", "function"],
+    ["function", "art"],
+  ] as const)(
+    "the %s file stopped in its download or its staging holds up none of the %s file's run",
+    async (held, other) => {
+      // Stopped while its file downloads.
+      const downloading = signal();
+      const finishDownload = signal();
+      const heldFile = fake.fileUri(held === "art" ? "art_tags" : "oracle_tags");
+      const slowFile = clientFor({
+        ...fake,
+        fetch: async (input, init) => {
+          if (String(input) === heldFile) {
+            downloading.resolve();
+            await finishDownload.promise;
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      const heldRun = importTagFile({ kind: held, db: connectForImport(), client: slowFile });
+      await downloading.promise;
+      try {
+        expect(await finished(importKind(other))).toMatchObject({ status: "succeeded" });
+      } finally {
+        finishDownload.resolve();
+      }
+      expect(await finished(heldRun)).toMatchObject({ status: "succeeded" });
+
+      // Stopped while staging its file, loading both again from nothing stored.
+      await resetTags(observer);
+      const staging = stopsInStaging();
+      const stagedRun = importKind(held, staging.handle);
+      await staging.stopped;
+      try {
+        expect(await finished(importKind(other))).toMatchObject({ status: "succeeded" });
+      } finally {
+        staging.resume();
+      }
+      expect(await finished(stagedRun)).toMatchObject({ status: "succeeded" });
+    },
+    30_000,
+  );
 });

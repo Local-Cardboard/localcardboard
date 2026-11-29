@@ -4,8 +4,10 @@
 // and each one's set and variation flag for prints, sets and is:unique to count.
 // Every run, an unchanged card file's included, also replaces the types t: knows with
 // Scryfall's type catalogs. Each printing's shape is checked, the WebP picture links
-// (thumb, grid, display) included wherever it has pictures: up to 10 odd printings are
-// skipped and listed, each kept as stored, and an 11th fails the run (decision 39).
+// (thumb, grid, display) included wherever it has pictures, and so is the text it keeps,
+// which Postgres must be able to store (no U+0000, no half of a surrogate pair): up to
+// 10 odd printings are skipped and listed, each kept as stored, and an 11th fails the
+// run (decision 39). A set, symbol or type that fails either check fails the run.
 //   npm run import:scryfall                    one import run: all or nothing, logged in
 //                                              import_run with its counts and peak memory;
 //                                              a failed run logs what it read so far. A

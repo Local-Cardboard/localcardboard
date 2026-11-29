@@ -185,8 +185,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
       if (attempt >= maxRetries) throw giveUp(`HTTP ${response.status}`);
       if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
+        const wait = Number.isFinite(asked)
+          ? `${Math.ceil(asked / 1000)} seconds`
+          : "more seconds than we can count";
         throw giveUp(
-          `HTTP ${response.status}, asked to wait ${Math.ceil(asked / 1000)} seconds, ` +
+          `HTTP ${response.status}, asked to wait ${wait}, ` +
             `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
         );
       }
@@ -248,14 +251,61 @@ async function mismatch(path: string, expected: ExpectedFile): Promise<string | 
     : `SHA-256 ${actual} doesn't match the published ${expected.sha256}`;
 }
 
-// Retry-After is either whole seconds or an HTTP date.
+// The three HTTP-date forms of RFC 9110 section 5.6.7, all in UTC. Names are checked
+// against the lists below, so they match only with the RFC's exact case.
+const TIME = String.raw`(?<hour>\d\d):(?<minute>\d\d):(?<second>\d\d)`;
+const HTTP_DATES = [
+  new RegExp(
+    String.raw`^(?<weekday>\w{3}), (?<day>\d\d) (?<month>\w{3}) (?<year>\d{4}) ${TIME} GMT$`,
+  ),
+  new RegExp(String.raw`^(?<weekday>\w+), (?<day>\d\d)-(?<month>\w{3})-(?<yy>\d\d) ${TIME} GMT$`),
+  new RegExp(
+    String.raw`^(?<weekday>\w{3}) (?<month>\w{3}) (?<day>\d\d| \d) ${TIME} (?<year>\d{4})$`,
+  ),
+];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// The fields mean what RFC 5322 section 3.3 says: a year from 1900, a day the month has,
+// the weekday of that date, and a time up to 23:59:60, a leap second.
+function httpDateMs(header: string, now: number): number | undefined {
+  const date = HTTP_DATES.map((form) => form.exec(header)?.groups).find(Boolean);
+  if (!date) return undefined;
+  const month = MONTHS.indexOf(date.month!);
+  const day = Number(date.day);
+  const hour = Number(date.hour);
+  const minute = Number(date.minute);
+  const second = Number(date.second);
+  const at = (year: number) => Date.UTC(year, month, day, hour, minute, second);
+  let year = Number(date.year);
+  if (date.yy) {
+    // RFC 9110: a two-digit year that puts the date more than 50 years ahead means the
+    // latest past year with those digits.
+    const thisYear = new Date(now).getUTCFullYear();
+    year = thisYear + ((Number(date.yy) - (thisYear % 100) + 100) % 100);
+    if (at(year) > new Date(now).setUTCFullYear(thisYear + 50)) year -= 100;
+  }
+  const midnight = new Date(Date.UTC(year, month, day));
+  const weekday = WEEKDAYS[midnight.getUTCDay()]!;
+  const valid =
+    month >= 0 &&
+    year >= 1900 &&
+    midnight.getUTCDate() === day &&
+    date.weekday === (date.yy ? weekday : weekday.slice(0, 3)) &&
+    hour <= 23 &&
+    minute <= 59 &&
+    (second <= 59 || (second === 60 && hour === 23 && minute === 59));
+  return valid ? at(year) : undefined;
+}
+
+// Seconds too many to count come to Infinity, a wait above the cap.
 function retryAfterMs(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (!header) return undefined;
-  const seconds = Number(header);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
-  if (!Number.isFinite(ms)) return undefined;
-  return Math.max(ms, 0);
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  const now = Date.now();
+  const date = httpDateMs(header, now);
+  return date === undefined ? undefined : Math.max(date - now, 0);
 }
 
 function failure(url: string, attempt: number, problem: string): Error {
