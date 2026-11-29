@@ -9,10 +9,11 @@ import type { StagingTable } from "./staging";
 export const MTGJSON_SOURCE = "mtgjson";
 
 export const PRICE_STAGING = {
+  // Both ID lists, with no key: an MTGJSON ID listed twice, in one list or both, is
+  // staged twice, and applyPrices decides what it links to (decision 144).
   identifiers: {
     name: "mtgjson_identifier_staging",
     columns: { uuid: "uuid", scryfall_id: "uuid" },
-    primaryKey: "uuid",
   },
   prices: {
     name: "mtgjson_price_staging",
@@ -60,6 +61,7 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
   const date = sql`${options.date}::date`;
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
   const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);
+  const withheld = await withholdAmbiguous(tx, options);
   // One row per printing and finish. A multi-face printing has one MTGJSON ID
   // per face, each with the same TCGplayer price, so faces are grouped together.
   // `?` asks whether the printing's finishes, Scryfall's JSON list, include it.
@@ -128,10 +130,11 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
           AND NOT EXISTS (SELECT 1 FROM card_price t WHERE ${match})
         RETURNING 1`,
   );
-  // Prices the file had but skipped (odd, or faces disagreeing) aren't "kept":
-  // they're listed in oddRecords instead. An odd row too broken to name its
-  // printing can't be told apart from a missing one.
-  const skipped = options.skippedPrices.map(
+  // Prices the file had but skipped (odd, withheld, or faces disagreeing) aren't
+  // "kept": they're listed in oddRecords instead. A withheld price names every printing
+  // its ID was listed with. An odd row too broken to name its printing can't be told
+  // apart from a missing one.
+  const skipped = [...options.skippedPrices, ...withheld].map(
     ({ uuid, finish }) => sql`(${uuid}::uuid, ${finish}::text)`,
   );
   const skippedList = sql.join(skipped, sql`, `);
@@ -161,6 +164,46 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
     redated,
     keptFromBefore,
   };
+}
+
+// An MTGJSON ID listed twice, in one ID list or both, links once when both listings name
+// one Scryfall ID. Listed with different ones, it names no one printing, so its prices
+// are withheld: taken out of staging and listed as odd records, as the reader skips a row
+// it can't read, and each printing it names keeps its market prices as they were
+// (decision 144). Afterwards each staged price joins at most one staged ID row. Only an
+// ID listed twice costs more than one pass over the ID lists.
+async function withholdAmbiguous(tx: Db, options: ApplyPricesOptions): Promise<SkippedPrice[]> {
+  const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
+  const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);
+  const withheld = await rows<SkippedPrice & { line: number; printings: string }>(
+    tx,
+    sql`WITH listed_twice AS (
+          SELECT uuid FROM ${stagedIds} GROUP BY uuid HAVING count(*) > 1
+        ), listings AS (
+          DELETE FROM ${stagedIds} i USING listed_twice t WHERE i.uuid = t.uuid
+          RETURNING i.uuid, i.scryfall_id
+        ), each_once AS (
+          INSERT INTO ${stagedIds} (uuid, scryfall_id)
+          SELECT DISTINCT uuid, scryfall_id FROM listings
+        ), ambiguous AS (
+          SELECT uuid,
+                 string_agg(DISTINCT scryfall_id::text, ', ' ORDER BY scryfall_id::text)
+                   AS printings
+          FROM listings GROUP BY uuid HAVING count(DISTINCT scryfall_id) > 1
+        ), withheld AS (
+          DELETE FROM ${stagedPrices} p USING ambiguous a WHERE p.uuid = a.uuid
+          RETURNING p.line, p.uuid, p.finish, a.printings
+        )
+        SELECT line, uuid, finish, printings FROM withheld ORDER BY line`,
+  );
+  for (const { line, uuid, printings } of withheld) {
+    options.odd.add({
+      file: fileName(options.fileUri),
+      line: Number(line),
+      problem: `different printings for one MTGJSON ID (${uuid}): ${printings}`,
+    });
+  }
+  return withheld;
 }
 
 // MTGJSON dates its builds by day; import_run stores that as midnight UTC.
