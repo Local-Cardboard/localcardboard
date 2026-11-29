@@ -149,6 +149,154 @@ describe("Scryfall client", () => {
     expect(waited).toEqual([]);
   });
 
+  async function afterFive503s(retryAfter: string, now = "2026-11-28T12:00:00Z") {
+    const { fetch, calls } = scripted(
+      Array.from(
+        { length: 5 },
+        () => () => new Response("down", { status: 503, headers: { "Retry-After": retryAfter } }),
+      ),
+    );
+    const { waited, sleep } = sleeps();
+    const client = createHttpClient({ fetch, sleep });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    try {
+      const error = await client.getJson(url).then(
+        () => undefined,
+        (failed: Error) => failed.message,
+      );
+      return { error, sends: calls.length, waited };
+    } finally {
+      clock.mockRestore();
+    }
+  }
+
+  it.each([
+    ["61", "61", "61 seconds"],
+    ["306 digits", "1" + "0".repeat(305), "1e+305 seconds"],
+    ["307 digits", "1" + "0".repeat(306), "more seconds than we can count"],
+    ["more than Number.MAX_VALUE", "2" + "0".repeat(308), "more seconds than we can count"],
+  ])("stops at once when Retry-After asks for %s seconds", async (_case, retryAfter, wait) => {
+    expect(await afterFive503s(retryAfter)).toEqual({
+      error: `${url}: gave up after 1 try (HTTP 503, asked to wait ${wait}, more than the 60 we allow)`,
+      sends: 1,
+      waited: [],
+    });
+  });
+
+  it("waits a Retry-After of exactly the minute it allows", async () => {
+    expect(await afterFive503s("60")).toMatchObject({ sends: 4, waited: [60_000, 60_000, 60_000] });
+  });
+
+  it.each([
+    "-5",
+    "1.5",
+    "0x10",
+    "1e3",
+    "+5",
+    "5s",
+    "soon",
+    "Sun 1",
+    "Sun, 31 Feb 2025 00:00:00 GMT",
+    "Sunday 2025-01-01",
+    "Sun, 28 Nov 2026 12:00:30 GMT",
+    "Sunday, 28-Nov-26 12:00:45 GMT",
+    "Sun Nov 28 12:00:30 2026",
+    "Sat, 28-Nov-26 12:00:45 GMT",
+    "Saturday, 28 Nov 2026 12:00:30 GMT",
+    "sat, 28 Nov 2026 12:00:30 GMT",
+    "Sat, 28 nov 2026 12:00:30 GMT",
+    "Sat, 28 Nov 2026 12:00:30 gmt",
+    "SATURDAY, 28-Nov-26 12:00:45 GMT",
+    "Sat NOV 28 12:00:30 2026",
+    "Sat, 28 Nov 2026 12:00 GMT",
+    "Sat, 28 Nov 2026 12:00:30",
+    "Sat, 28 Nov 12:00:30 GMT",
+    "28 Nov 2026 12:00:30 GMT",
+    "Sat 28 Nov 2026 12:00:30 GMT",
+    "Saturday, 28-Nov 12:00:45 GMT",
+    "Sat Nov 28 12:00:30",
+    "Sat Nov 28 12:00:30 2026 GMT",
+    "Sat, 28 Nov 2026 12:00:30 UTC",
+    "Sat, 28 Nov 2026 12:00:30 +0000",
+    "Sat,  28 Nov 2026 12:00:30 GMT",
+    "Thu, 5 Nov 2026 12:00:45 GMT",
+    "Thu Nov 5 12:00:45 2026",
+    "Sat, 00 Nov 2026 12:00:30 GMT",
+    "Fri, 31 Apr 2026 00:00:00 GMT",
+    "Mon, 29 Feb 2027 00:00:00 GMT",
+    "Mon, 29 Feb 2100 00:00:00 GMT",
+    "Sun, 28 Nov 2026 24:00:00 GMT",
+    "Sat, 28 Nov 2026 12:60:00 GMT",
+    "Sat, 28 Nov 2026 12:00:60 GMT",
+    "Sat, 28 Nov 2026 23:58:60 GMT",
+    "Thu, 31 Dec 2026 23:59:61 GMT",
+    "Sun, 31 Dec 1899 23:59:59 GMT",
+    "Sat, 01 Jan 10000 00:00:00 GMT",
+    "Sunday, 28-Nov-76 12:00:00 GMT",
+    "Saturday, 28-Nov-76 12:00:01 GMT",
+    "Sunday, 01-Jan-50 00:00:45 GMT",
+  ])("retries a Retry-After of %s as if it had none", async (retryAfter) => {
+    expect(await afterFive503s(retryAfter)).toEqual({
+      error: `${url}: gave up after 4 tries (HTTP 503)`,
+      sends: 4,
+      waited: [1000, 2000, 4000],
+    });
+  });
+
+  it.each([
+    ["a past date", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 11:59:00 GMT", 0],
+    ["a date 30 seconds off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:00:30 GMT", 30_000],
+    ["a date a minute off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:01:00 GMT", 60_000],
+    ["the asctime form in UTC", "2026-11-28T12:00:00Z", "Sat Nov 28 12:00:30 2026", 30_000],
+    ["asctime with a spaced day", "2026-11-05T12:00:00Z", "Thu Nov  5 12:00:45 2026", 45_000],
+    ["asctime with a zero-padded day", "2026-11-05T12:00:00Z", "Thu Nov 05 12:00:45 2026", 45_000],
+    ["the RFC 850 form", "2026-11-28T12:00:00Z", "Saturday, 28-Nov-26 12:00:45 GMT", 45_000],
+    ["RFC 850 '50' in 2050", "2050-01-01T00:00:00Z", "Saturday, 01-Jan-50 00:00:45 GMT", 45_000],
+    [
+      "RFC 850 '76' a second past 50 years on, so 1976",
+      "2026-11-28T12:00:00Z",
+      "Sunday, 28-Nov-76 12:00:01 GMT",
+      0,
+    ],
+    ["RFC 850 '77', so 1977", "2026-11-28T12:00:00Z", "Saturday, 01-Jan-77 00:00:00 GMT", 0],
+    ["the 2016 leap second", "2026-11-28T12:00:00Z", "Sat, 31 Dec 2016 23:59:60 GMT", 0],
+    ["a leap second a minute off", "2026-12-31T23:59:00Z", "Thu, 31 Dec 2026 23:59:60 GMT", 60_000],
+    ["29 February in a leap year", "2028-02-29T12:00:00Z", "Tue, 29 Feb 2028 12:00:30 GMT", 30_000],
+    ["29 February 2000", "2026-11-28T12:00:00Z", "Tue, 29 Feb 2000 00:00:00 GMT", 0],
+    ["the first day of 1900", "2026-11-28T12:00:00Z", "Mon, 01 Jan 1900 00:00:00 GMT", 0],
+  ])("waits until a Retry-After that is %s", async (_case, now, retryAfter, wait) => {
+    expect(await afterFive503s(retryAfter, now)).toMatchObject({
+      sends: 4,
+      waited: [wait, wait, wait],
+    });
+  });
+
+  it.each([
+    ["61 seconds off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:01:01 GMT", 61],
+    ["two minutes off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:02:00 GMT", 120],
+    ["a leap second 61 seconds off", "2026-12-31T23:58:59Z", "Thu, 31 Dec 2026 23:59:60 GMT", 61],
+    ["asctime with a zero-padded day", "2026-11-05T12:00:00Z", "Thu Nov 05 12:02:00 2026", 120],
+    [
+      "RFC 850 '50', so 2050",
+      "2026-11-28T12:00:00Z",
+      "Saturday, 01-Jan-50 00:02:00 GMT",
+      728_740_920,
+    ],
+    [
+      "RFC 850 '76' exactly 50 years on",
+      "2026-11-28T12:00:00Z",
+      "Saturday, 28-Nov-76 12:00:00 GMT",
+      1_577_923_200,
+    ],
+    ["RFC 850 '50' in 2050", "2050-01-01T00:00:00Z", "Saturday, 01-Jan-50 00:02:00 GMT", 120],
+  ])("stops at once when a Retry-After date is %s", async (_case, now, retryAfter, seconds) => {
+    expect(await afterFive503s(retryAfter, now)).toEqual({
+      error: `${url}: gave up after 1 try (HTTP 503, asked to wait ${seconds} seconds, more than the 60 we allow)`,
+      sends: 1,
+      waited: [],
+    });
+  });
+
   it("retries a 503 and a network error with growing waits", async () => {
     const { fetch } = scripted([
       () => new Response("down", { status: 503 }),
@@ -474,6 +622,26 @@ describe("Scryfall requests' turns", () => {
       `${url}: more than 5 redirects`,
     );
     expect(sent).toHaveLength(6);
+  });
+
+  it("stops the job at a 429 asking for more seconds than we can count, holding every process a minute", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    const endless = "1" + "0".repeat(306);
+    const limited = timedClient(machine, dir, [
+      () => new Response("slow down", { status: 429, headers: { "Retry-After": endless } }),
+    ]);
+    const other = timedClient(machine, dir);
+
+    const stop = `${url}: gave up after 1 try (HTTP 429, asked to wait more seconds than we can count, more than the 60 we allow)`;
+    await expect(machine.run(() => limited.client.getJson(url))).rejects.toThrow(stop);
+    await expect(machine.run(() => limited.client.getJson(sets))).rejects.toThrow(
+      `${sets}: not sent, an HTTP 429 stopped the job (${stop})`,
+    );
+    await machine.run(() => other.client.getJson(sets));
+
+    expect(limited.sent).toEqual([0]);
+    expect(other.sent[0]).toBeGreaterThanOrEqual(60_000);
   });
 
   it("holds every process through a 429 whose body fails as it is let go", async () => {

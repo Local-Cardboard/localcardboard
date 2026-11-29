@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
-import { describeProblem } from "@/lib/parse";
+import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, printingShape } from "./shapes";
 
 export interface StagedPrinting {
@@ -21,8 +21,8 @@ export interface DigitalPrinting {
   variation: boolean;
 }
 
-// A printing that fails the shape check (e.g. a fresh spoiler still being entered)
-// is an odd record (decision 39).
+// A printing that fails the shape check (e.g. a fresh spoiler still being entered), or
+// whose kept text Postgres can't store, is an odd record (decision 39).
 export type PrintingLineResult =
   | { kind: "printing"; printing: StagedPrinting; hasTcgplayerProductId: boolean; set: string }
   // A digital-only printing's keywords are kept for kw: (research note §2), and what the
@@ -54,7 +54,14 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
   }
 
   const printing = result.data;
+  const unstorable = (problem: string): PrintingLineResult => ({
+    kind: "odd",
+    odd: { line: lineNumber, id: printing.id, problem },
+  });
   if (printing.digital || !printing.games.includes("paper")) {
+    // Of a digital-only printing, its keywords and set are the text the import keeps.
+    const problem = unstorableText({ keywords: printing.keywords, set: printing.set });
+    if (problem) return unstorable(problem);
     return {
       kind: "digital",
       keywords: printing.keywords,
@@ -72,9 +79,12 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
   const kept: Record<string, unknown> = { ...printing };
   delete kept.prices;
   delete kept.purchase_uris;
+  const json = JSON.stringify(kept);
+  const problem = unstorableText(kept, json);
+  if (problem) return unstorable(problem);
   return {
     kind: "printing",
-    printing: { id: printing.id, json: JSON.stringify(kept) },
+    printing: { id: printing.id, json },
     // An etched-only printing has just the etched product ID, and that counts.
     hasTcgplayerProductId: printing.tcgplayer_id != null || printing.tcgplayer_etched_id != null,
     set: printing.set,
