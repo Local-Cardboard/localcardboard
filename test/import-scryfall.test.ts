@@ -1083,6 +1083,89 @@ describe("picture links", () => {
   });
 });
 
+describe("a set list that repeats a page", () => {
+  const first = "https://api.scryfall.com/sets";
+  const second = "https://api.scryfall.com/sets?page=2";
+
+  // The fake, with its set list answered from `links`: each page holds its share of the
+  // sets and links to the page beside it, or to none. It answers three asks for a page at
+  // most and a 404 after them, so a run that keeps following the links still stops.
+  function withSetPages(
+    fake: ReturnType<typeof fakeScryfall>,
+    links: Record<string, string | null>,
+  ): ReturnType<typeof fakeScryfall> {
+    const pages = Object.keys(links);
+    const size = Math.ceil(fake.state.sets.length / pages.length);
+    let asked = 0;
+    const fetch: typeof fake.fetch = async (input, init) => {
+      const response = await fake.fetch(input, init);
+      const url = String(input);
+      if (!(url in links)) return response;
+      if (++asked > 3) return new Response("no more pages", { status: 404 });
+      const next = links[url];
+      const index = pages.indexOf(url);
+      return Response.json({
+        object: "list",
+        has_more: next !== null,
+        ...(next && { next_page: next }),
+        data: fake.state.sets.slice(index * size, (index + 1) * size),
+      });
+    };
+    return { ...fake, fetch };
+  }
+
+  it.each<{ pages: string; links: Record<string, string | null>; problem: string }>([
+    { pages: "A to A", links: { [first]: first }, problem: `page 1 links back to ${first}` },
+    {
+      pages: "A to its own empty query and fragment",
+      links: { [first]: first + "?#first" },
+      problem: `page 1 links back to ${first}`,
+    },
+    {
+      pages: "A to its own fragment containing NUL",
+      links: { [first]: first + "#bad\0fragment" },
+      problem: `page 1 links back to ${first}`,
+    },
+    {
+      pages: "A to B to A",
+      links: { [first]: second, [second]: first },
+      problem: `page 2 links back to ${first}`,
+    },
+  ])(
+    "fails at $pages, naming the list and asking for each page once, and changes nothing",
+    async ({ links, problem }) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const stored = async () => ({ printings: await printings(), sets: await sets() });
+      const before = await stored();
+      // A new card file the run would have loaded, had the set list been whole.
+      nextFile(fake, { lines: [...fixtureLines.slice(1), syntheticPrinting(1)] });
+      fake.requests.length = 0;
+
+      const outcome = await run(withSetPages(fake, links));
+      expect(fake.requests.map((request) => request.url)).toEqual([
+        "https://api.scryfall.com/bulk-data/default_cards",
+        ...Object.keys(links),
+      ]);
+      const error = `Scryfall set list: ${problem}, already read`;
+      expect(outcome).toMatchObject({ status: "failed", error });
+      expect(await stored()).toEqual(before);
+      expect((await runs()).map(({ status, error }) => ({ status, error }))).toEqual([
+        { status: "succeeded", error: null },
+        { status: "failed", error },
+      ]);
+    },
+  );
+
+  it("loads a set list over two pages, asking for each once", async () => {
+    const fake = fakeScryfall();
+    const result = await load(withSetPages(fake, { [first]: second, [second]: null }));
+    expect(result.counts.sets).toEqual({ ...nothing, added: PAPER_SETS });
+    expect(await sets()).toHaveLength(PAPER_SETS);
+    expect(fake.requests.filter((request) => request.url.startsWith(first))).toHaveLength(2);
+  });
+});
+
 describe("--check", () => {
   const check = (fake: ReturnType<typeof fakeScryfall>) =>
     checkScryfall(createHttpClient({ fetch: fake.fetch, sleep: async () => {} }));
