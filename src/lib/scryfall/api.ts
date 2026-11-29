@@ -84,14 +84,16 @@ async function fetchList(client: HttpClient, url: string, what: string): Promise
   const read = new Set<string>();
   let next: string | null | undefined = url;
   while (next) {
-    read.add(next);
-    const page: ListPage = parseOrThrow(listPageShape, await client.getJson(next), what);
+    const target = new URL(next);
+    target.hash = "";
+    if (read.has(target.href))
+      throw new Error(`${what}: page ${read.size} links back to ${target.href}, already read`);
+    read.add(target.href);
+    const page: ListPage = parseOrThrow(listPageShape, await client.getJson(target.href), what);
     items.push(...page.data);
     next = page.has_more ? page.next_page : null;
     if (page.has_more && !next)
       throw new Error(`${what}: has_more is set but next_page is missing`);
-    if (next && read.has(next))
-      throw new Error(`${what}: page ${read.size} links back to ${next}, already read`);
   }
   return items;
 }

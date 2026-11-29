@@ -893,6 +893,11 @@ describe("a set list that repeats a page", () => {
   it.each<{ pages: string; links: Record<string, string | null>; problem: string }>([
     { pages: "A to A", links: { [first]: first }, problem: `page 1 links back to ${first}` },
     {
+      pages: "A to its own fragment containing NUL",
+      links: { [first]: first + "#bad\0fragment" },
+      problem: `page 1 links back to ${first}`,
+    },
+    {
       pages: "A to B to A",
       links: { [first]: second, [second]: first },
       problem: `page 2 links back to ${first}`,
