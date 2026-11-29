@@ -4,12 +4,16 @@ import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { connectForImport } from "@/db/client";
+import type { Db } from "@/db/query";
 import { importRun, tag, tagging } from "@/db/schema";
+import type { ImportDb, Stager } from "@/db/staging";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import {
   checkTags,
   importTagFile,
   importTagFiles,
+  type TagFileOutcome,
   type TagImportOptions,
 } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
@@ -1351,4 +1355,233 @@ describe.runIf(hasRealPostgres)("npm run import:tags", { timeout: 30_000 }, () =
     });
     expect(new Set((await tags()).map(({ kind }) => kind))).toEqual(new Set(["function"]));
   });
+});
+
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Both tag files loading at once, each its own run on its own physical session, as two
+// `npm run import:tags` overlapping would. Postgres only: PGlite has one session.
+describe.runIf(hasRealPostgres)("both tag files saved at once", () => {
+  let observer: TestDatabase;
+
+  beforeAll(async () => {
+    observer = await openTestDatabase();
+  });
+  beforeEach(async () => {
+    await resetTags(observer);
+  });
+  afterAll(async () => {
+    await observer.close();
+  });
+
+  // A tag ID neither kind has stored, on a line of each file: a function tag tagging
+  // one card, and an art tag tagging one artwork.
+  const sharedId = madeUpId(0x5eed);
+  const fake = fakeScryfallTags({
+    oracle_tags: [
+      ...functionTagLines,
+      changedTagLine(tagIds.triggerOnceEachTurn, { id: sharedId, slug: "shared-function" }),
+    ],
+    art_tags: [...artTagLines, changedTagLine(tagIds.elwing, { id: sharedId, slug: "shared-art" })],
+  });
+  const client = clientFor(fake);
+  const importKind = (kind: TagKind, db: ImportDb = connectForImport()) =>
+    importTagFile({ kind, db, client });
+
+  // What a run reports, and what the two runs leave stored, without the timestamps and
+  // peak memory that differ between runs.
+  const reported = ({ counts: { peakMemoryMb, ...counts }, ...outcome }: TagFileOutcome) => {
+    expect(peakMemoryMb).toEqual(expect.any(Number));
+    return { ...outcome, counts };
+  };
+  const loaded = async (outcomes: Record<TagKind, TagFileOutcome>) => {
+    const tags = await observer.rows<{ id: string }>(sql`
+      SELECT id, kind, slug, label, aliases, description, parent_ids, child_ids
+      FROM tag ORDER BY id`);
+    const taggings = await observer.rows<{ tag_id: string }>(sql`
+      SELECT tag_id, oracle_id, illustration_id FROM tagging
+      ORDER BY tag_id, oracle_id, illustration_id`);
+    return {
+      runs: { function: reported(outcomes.function), art: reported(outcomes.art) },
+      shared: {
+        tag: tags.filter(({ id }) => id === sharedId),
+        taggings: taggings.filter(({ tag_id }) => tag_id === sharedId),
+      },
+      others: {
+        tags: tags.filter(({ id }) => id !== sharedId),
+        taggings: taggings.filter(({ tag_id }) => tag_id !== sharedId),
+      },
+    };
+  };
+  // The two files loaded one after the other.
+  const oneThenOther = async (first: TagKind, second: TagKind) => {
+    await resetTags(observer);
+    const outcomes = { [first]: await importKind(first), [second]: await importKind(second) };
+    return loaded(outcomes as Record<TagKind, TagFileOutcome>);
+  };
+
+  // A handle whose save transaction stops after its `after`th statement until resumed.
+  function stopsInSave(after: number) {
+    const connection = connectForImport();
+    const stopped = signal();
+    const resume = signal();
+    let statements = 0;
+    const counted = (tx: Db) =>
+      new Proxy(tx, {
+        get(target, key) {
+          if (key !== "execute") return Reflect.get(target, key);
+          return async (...args: Parameters<Db["execute"]>) => {
+            const result = await target.execute(...args);
+            if (++statements === after) {
+              stopped.resolve();
+              await resume.promise;
+            }
+            return result;
+          };
+        },
+      });
+    const handle: ImportDb = {
+      withSession: (work) =>
+        connection.withSession((db, stage) =>
+          work(
+            new Proxy(db, {
+              get(target, key) {
+                if (key !== "transaction") return Reflect.get(target, key);
+                return (save: (tx: Db) => Promise<unknown>, config?: unknown) =>
+                  target.transaction((tx) => save(counted(tx)), config as never);
+              },
+            }),
+            stage,
+          ),
+        ),
+    };
+    return { handle, stopped: stopped.promise, resume: resume.resolve };
+  }
+
+  // Any session of this test's database waiting for a lock.
+  const lockWaits = async () =>
+    (
+      await observer.rows<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+    )[0]!.n;
+
+  it.each([
+    ["art", "function"],
+    ["function", "art"],
+  ] as const)(
+    "with the %s file's save stopped after any one of its statements, the %s file loads as if one loaded after the other: the shared ID is one kind's tag, with that kind's taggings only",
+    async (first, second) => {
+      const serial = [await oneThenOther(first, second), await oneThenOther(second, first)];
+      // In each order the shared ID is the first file's tag, with only that file's
+      // tagging, and the second file skips its line; every other tag of both kinds stays.
+      for (const [order, winner] of [
+        [serial[0]!, first],
+        [serial[1]!, second],
+      ] as const) {
+        expect(order.runs).toMatchObject({
+          function: { status: "succeeded" },
+          art: { status: "succeeded" },
+        });
+        expect(order.shared.tag).toMatchObject([{ kind: winner, slug: `shared-${winner}` }]);
+        expect(order.shared.taggings).toHaveLength(1);
+        expect(order.others.tags).toHaveLength(FUNCTION_TAGS + ART_TAGS);
+      }
+      expect(serial[0]!.others).toEqual(serial[1]!.others);
+      const legal = serial.map(({ runs, shared }) => ({ runs, shared }));
+
+      let stops = 0;
+      for (let after = 1; ; after++) {
+        await resetTags(observer);
+        const save = stopsInSave(after);
+        const firstRun = importKind(first, save.handle);
+        const stopped = await Promise.race([
+          save.stopped.then(() => true),
+          firstRun.then(() => false),
+        ]);
+        if (!stopped) break;
+        stops += 1;
+        // Reading the tag table, as search does, doesn't wait for the stopped save.
+        await observer.rows(sql`SELECT count(*) FROM tag`);
+        // The other file loads while this save is stopped. Once it has finished or waits
+        // for a lock, the stopped save goes on: neither waits on the other.
+        let secondDone = false;
+        const secondRun = importKind(second).finally(() => {
+          secondDone = true;
+        });
+        await expect.poll(async () => secondDone || (await lockWaits()) > 0).toBe(true);
+        save.resume();
+        const outcomes = { [first]: await firstRun, [second]: await secondRun };
+        const { others, ...result } = await loaded(outcomes as Record<TagKind, TagFileOutcome>);
+        expect(legal, `stopped after statement ${after}`).toContainEqual(result);
+        expect(others).toEqual(serial[0]!.others);
+      }
+      expect(stops).toBeGreaterThan(5);
+    },
+    60_000,
+  );
+
+  // A handle whose staging stops after its first row until resumed.
+  function stopsInStaging() {
+    const connection = connectForImport();
+    const stopped = signal();
+    const resume = signal();
+    async function* firstRowThenStop(rows: Parameters<Stager>[1]) {
+      for await (const row of rows) {
+        yield row;
+        stopped.resolve();
+        await resume.promise;
+      }
+    }
+    const handle: ImportDb = {
+      withSession: (work) =>
+        connection.withSession((db, stage) =>
+          work(db, (table, rows) => stage(table, firstRowThenStop(rows))),
+        ),
+    };
+    return { handle, stopped: stopped.promise, resume: resume.resolve };
+  }
+
+  it.each([
+    ["art", "function"],
+    ["function", "art"],
+  ] as const)(
+    "the %s file stopped in its download or its staging holds up none of the %s file's run",
+    async (held, other) => {
+      // Stopped while its file downloads.
+      const downloading = signal();
+      const finishDownload = signal();
+      const heldFile = fake.fileUri(held === "art" ? "art_tags" : "oracle_tags");
+      const slowFile = clientFor({
+        ...fake,
+        fetch: async (input, init) => {
+          if (String(input) === heldFile) {
+            downloading.resolve();
+            await finishDownload.promise;
+          }
+          return fake.fetch(input, init);
+        },
+      });
+      const heldRun = importTagFile({ kind: held, db: connectForImport(), client: slowFile });
+      await downloading.promise;
+      expect(reported(await importKind(other))).toMatchObject({ status: "succeeded" });
+      finishDownload.resolve();
+      expect(reported(await heldRun)).toMatchObject({ status: "succeeded" });
+
+      // Stopped while staging its file, loading both again from nothing stored.
+      await resetTags(observer);
+      const staging = stopsInStaging();
+      const stagedRun = importKind(held, staging.handle);
+      await staging.stopped;
+      expect(reported(await importKind(other))).toMatchObject({ status: "succeeded" });
+      staging.resume();
+      expect(reported(await stagedRun)).toMatchObject({ status: "succeeded" });
+    },
+  );
 });
