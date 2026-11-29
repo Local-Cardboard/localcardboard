@@ -251,37 +251,61 @@ async function mismatch(path: string, expected: ExpectedFile): Promise<string | 
     : `SHA-256 ${actual} doesn't match the published ${expected.sha256}`;
 }
 
-// HTTP accepts the IMF-fixdate, RFC 850 and asctime spellings. Compare each to
-// the parsed UTC date so Date.parse cannot normalize malformed input into a wait.
-function httpDateMs(header: string): number | undefined {
-  const asctime = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(header);
-  const date = new Date(asctime ? header + " GMT" : header);
-  if (!Number.isFinite(date.getTime())) return undefined;
-  const canonical = date.toUTCString();
-  if (header === canonical) return date.getTime();
-  const [weekday, day, month, year, time] = canonical.split(" ");
-  if (!weekday || !day || !year) return undefined;
-  const shortDay = weekday.slice(0, 3);
-  if (asctime) {
-    const spacedDay = day.replace(/^0/, " ");
-    return header === `${shortDay} ${month} ${spacedDay} ${time} ${year}`
-      ? date.getTime()
-      : undefined;
-  }
-  const fullDay = WEEKDAYS[date.getUTCDay()];
-  const obsolete = `${fullDay}, ${day}-${month}-${year.slice(-2)} ${time} GMT`;
-  return header === obsolete ? date.getTime() : undefined;
-}
-
+// The three HTTP-date forms of RFC 9110 section 5.6.7, all in UTC. Names are checked
+// against the lists below, so they match only with the RFC's exact case.
+const TIME = String.raw`(?<hour>\d\d):(?<minute>\d\d):(?<second>\d\d)`;
+const HTTP_DATES = [
+  new RegExp(
+    String.raw`^(?<weekday>\w{3}), (?<day>\d\d) (?<month>\w{3}) (?<year>\d{4}) ${TIME} GMT$`,
+  ),
+  new RegExp(String.raw`^(?<weekday>\w+), (?<day>\d\d)-(?<month>\w{3})-(?<yy>\d\d) ${TIME} GMT$`),
+  new RegExp(
+    String.raw`^(?<weekday>\w{3}) (?<month>\w{3}) (?<day>\d\d| \d) ${TIME} (?<year>\d{4})$`,
+  ),
+];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// The fields mean what RFC 5322 section 3.3 says: a year from 1900, a day the month has,
+// the weekday of that date, and a time up to 23:59:60, a leap second.
+function httpDateMs(header: string, now: number): number | undefined {
+  const date = HTTP_DATES.map((form) => form.exec(header)?.groups).find(Boolean);
+  if (!date) return undefined;
+  const month = MONTHS.indexOf(date.month!);
+  const day = Number(date.day);
+  const hour = Number(date.hour);
+  const minute = Number(date.minute);
+  const second = Number(date.second);
+  const at = (year: number) => Date.UTC(year, month, day, hour, minute, second);
+  let year = Number(date.year);
+  if (date.yy) {
+    // RFC 9110: a two-digit year that puts the date more than 50 years ahead means the
+    // latest past year with those digits.
+    const thisYear = new Date(now).getUTCFullYear();
+    year = thisYear + ((Number(date.yy) - (thisYear % 100) + 100) % 100);
+    if (at(year) > new Date(now).setUTCFullYear(thisYear + 50)) year -= 100;
+  }
+  const midnight = new Date(Date.UTC(year, month, day));
+  const weekday = WEEKDAYS[midnight.getUTCDay()]!;
+  const valid =
+    month >= 0 &&
+    year >= 1900 &&
+    midnight.getUTCDate() === day &&
+    date.weekday === (date.yy ? weekday : weekday.slice(0, 3)) &&
+    hour <= 23 &&
+    minute <= 59 &&
+    (second <= 59 || (second === 60 && hour === 23 && minute === 59));
+  return valid ? at(year) : undefined;
+}
 
 // Seconds too many to count come to Infinity, a wait above the cap.
 function retryAfterMs(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (!header) return undefined;
   if (/^\d+$/.test(header)) return Number(header) * 1000;
-  const date = httpDateMs(header);
-  return date === undefined ? undefined : Math.max(date - Date.now(), 0);
+  const now = Date.now();
+  const date = httpDateMs(header, now);
+  return date === undefined ? undefined : Math.max(date - now, 0);
 }
 
 function failure(url: string, attempt: number, problem: string): Error {
