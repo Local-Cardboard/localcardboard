@@ -1,8 +1,7 @@
 // The pre-push hook (package.json's simple-git-hooks): formats, lints and typechecks
 // what a push changes before it leaves: about 2 s on this server's 12 cores, 5 s on two.
 // It typechecks with tsrs, where CI's Typecheck step uses bun check.
-//   git push               runs it; git passes the remote's name and each pushed ref
-//   git push --no-verify   skips it
+//   git push   runs it; git passes the remote's name and each pushed ref
 // The diff base of each pushed ref is the commit the remote already has for it, or for a
 // new branch, where it forks from the remote's default branch. Without either, such as a
 // push to a bare URL, every file is checked. A deleted ref adds nothing. A rename counts
@@ -99,7 +98,7 @@ function changedPaths(refs: PushedRef[], remote: string): Set<string> | "all" {
     if (commit !== head) {
       stop(
         `${ref.localRef} is ${commit.slice(0, 9)}, but HEAD is ${head.slice(0, 9)}. The checks read the ` +
-          "working tree, so check that ref out to push it, or push with --no-verify.",
+          "working tree, so push it from a checkout of its own (git worktree add <folder> <ref>).",
       );
     }
     const base = diffBase(ref, commit, remote);
@@ -210,7 +209,7 @@ if (dirty.length > 0) {
   const list = dirty.join("\n  ");
   stop(
     `these files differ from HEAD, so the checks wouldn't read what is pushed:\n  ${list}\n` +
-      "Commit or set them aside, or push with --no-verify.",
+      "Commit them, then push again.",
   );
 }
 
