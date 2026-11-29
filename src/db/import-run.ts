@@ -181,7 +181,10 @@ export async function runImport<
       ...source.readSoFar(),
       ...(error instanceof BrakeError ? error.counts : {}),
     });
-    const message = errorMessage(error);
+    // A parser can quote source text that PostgreSQL cannot store in the run log.
+    const message = errorMessage(error).replace(/[\0\p{Surrogate}]/gu, (char) =>
+      JSON.stringify(char).slice(1, -1),
+    );
     await connection.withSession((db) =>
       logRun(db, { ...run(), status: "failed", counts, error: message }),
     );

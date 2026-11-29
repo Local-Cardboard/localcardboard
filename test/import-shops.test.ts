@@ -381,6 +381,15 @@ describe("importShopFile", () => {
     ]);
   });
 
+  it("logs malformed JSON even when the parser quotes a raw NUL", async () => {
+    const bad = await shopFile("bad.json", []);
+    await writeFile(bad, '[{"slug": \0}]');
+    const error = expect.stringContaining("\\u0000");
+    expect(await importShopFile(database.db, bad)).toMatchObject({ status: "failed", error });
+    expect(await runs()).toMatchObject([{ status: "failed", error }]);
+    expect(await shops()).toEqual([]);
+  });
+
   it.each(["bad\0slug", "bad\ud800slug"])("logs the invalid slug %j", async (slug) => {
     const bad = await shopFile("bad.json", [{ ...withEvents, slug }]);
     const error = expect.stringContaining(`shop 1 (${JSON.stringify(slug).slice(1, -1)}): slug`);
