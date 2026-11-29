@@ -73,7 +73,7 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
         id,
         oracleId: printing.oracle_id?.toLowerCase() ?? null,
         set: printing.set,
-        setId: printing.set_id,
+        setId: printing.set_id.toLowerCase(),
         variation: printing.variation ?? false,
       },
     };

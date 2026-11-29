@@ -667,6 +667,7 @@ export const cardPrinting = pgTable(
 export const cardSet = pgTable(
   "card_set",
   {
+    formerCodes: text("former_codes").array().notNull().default([]),
     scryfallId: uuid("scryfall_id")
       .primaryKey()
       .generatedAlwaysAs(sql`(data->>'id')::uuid`),

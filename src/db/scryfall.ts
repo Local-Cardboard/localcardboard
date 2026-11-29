@@ -41,9 +41,6 @@ interface TableSpec {
   // The target's key column, matched against the staging table's key.
   key: string;
   staging: string;
-  // A field of the stored object that at most one row that isn't missing holds each
-  // value of, through a unique index.
-  heldOnce?: string;
 }
 
 const PRINTING_TABLE: TableSpec = {
@@ -58,7 +55,6 @@ const SET_TABLE: TableSpec = {
   target: "card_set",
   key: "scryfall_id",
   staging: SCRYFALL_STAGING.sets.name,
-  heldOnce: "code",
 };
 
 const SYMBOL_TABLE: TableSpec = {
@@ -204,7 +200,7 @@ const STAGED_DATA = "s.data - '{}'::text[]";
 // code first takes its own key in place of its code: two sets can then trade codes, or
 // pass one along, in one run.
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
-  const { target, key, staging, heldOnce } = spec;
+  const { target, key, staging } = spec;
   const keyMatch = `t.${key} = s.key`;
 
   // Rows present before this run: the base the brake measures against.
@@ -220,12 +216,13 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
        AND NOT EXISTS (SELECT 1 FROM ${staging} s WHERE ${keyMatch}) RETURNING 1`,
   );
 
-  if (heldOnce) {
+  if (spec === SET_TABLE) {
     await db.execute(
-      sql.raw(`UPDATE ${target} t SET data = jsonb_set(t.data, '{${heldOnce}}', to_jsonb(t.${key}::text))
+      sql.raw(`UPDATE card_set t SET former_codes = CASE WHEN t.code = ANY(t.former_codes)
+         THEN t.former_codes ELSE array_append(t.former_codes, t.code) END,
+         data = jsonb_set(t.data, '{code}', to_jsonb(t.scryfall_id::text))
        FROM ${staging} s
-       WHERE ${keyMatch} AND t.missing_since IS NULL
-         AND t.data->'${heldOnce}' IS DISTINCT FROM s.data->'${heldOnce}'`),
+       WHERE ${keyMatch} AND t.code <> s.data->>'code'`),
     );
   }
 

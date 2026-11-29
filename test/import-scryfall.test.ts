@@ -9,6 +9,8 @@ import {
   digitalPrinting,
   importRun,
 } from "@/db/schema";
+import { search } from "@/db/search/engine";
+import { findWrittenCards } from "@/db/written-cards";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
@@ -841,6 +843,55 @@ describe("a set whose code another set takes", () => {
     expect(await missingCount(cardSet)).toBe(0);
     const again = await load(nextFile(fake));
     expect(again.counts.sets).toEqual(nothing);
+  });
+
+  it("keeps alias matches by ID and retires ambiguous legacy codes across a swap and return", async () => {
+    const original: FakeScryfallState["sets"] = [
+      ...others,
+      { ...starTrek, arena_code: "arena", mtgo_code: "online" },
+    ];
+    const fake = fakeScryfall({ sets: original, lines: [...fixtureLines, inStarTrek] });
+    await load(fake);
+    const legacy = syntheticPrinting(71, { name: "Legacy Relic", set: "trk", set_id: null });
+    await database.rows(sql`INSERT INTO card_printing (data) VALUES (${legacy}::text::jsonb)`);
+    const legacyNames = async () => {
+      const result = await search(database.db, {
+        text: '!"Legacy Relic" (st:expansion OR st:promo) include:extras include:unstocked',
+      });
+      if (!result.ok) throw new Error(result.message);
+      return result.cards.map((card) => card.name);
+    };
+    expect(await legacyNames()).toEqual(["Legacy Relic"]);
+    const swapped = original.map((set) => {
+      if (set.code === "trk") return { ...set, code: "pf25" };
+      if (set.code === "pf25") return { ...set, code: "trk" };
+      return set;
+    });
+    for (const sets of [swapped, swapped, original, original]) {
+      fake.state.sets = sets;
+      expect((await load(fake)).status).toBe("unchanged");
+      expect(await legacyNames()).toEqual([]);
+      const entries = ["arena", "online", "trk"].map((setCode) => ({
+        section: "main" as const,
+        name: "Lightning Bolt",
+        setCode,
+        collectorNumber: "s1",
+      }));
+      for (const answer of await findWrittenCards(database.db, entries)) {
+        expect(answer).toMatchObject({
+          by: "set-and-number",
+          printing: { scryfallId: syntheticId(1) },
+        });
+      }
+    }
+    fake.state.sets = swapped.map((set) =>
+      set.code === "pf25" ? { ...set, mtgo_code: "pf25" } : set,
+    );
+    await load(fake);
+    const [literal] = await findWrittenCards(database.db, [
+      { section: "main", name: "Lightning Bolt", setCode: "pf25", collectorNumber: "s1" },
+    ]);
+    expect(literal).toMatchObject({ by: "name", printing: null });
   });
 
   it("stores no second set that isn't missing under a code, though a missing one may share it", async () => {

@@ -4,7 +4,7 @@ import { foldName, marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold"
 import { rows, type Db } from "./query";
 import { cardPrinting, cardSet, digitalPrinting, exactNamesOf, flavorNameOf } from "./schema";
 import { extraPrinting } from "./search/extras";
-import { isCurrent, ownSetIsOne } from "./search/set-lookup";
+import { heldAlone, isCurrent } from "./search/set-lookup";
 import { cardKey, cardKeyOf, isOfCard, isShown } from "./shown-printings";
 
 // The cards a deck list's entries are written as, found in the printings we hold
@@ -237,7 +237,7 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
 // names its own printings alone: a dropped set's printings keep the code the new set
 // took, so they are told apart by their own set (decision 145).
 const setAliases = sql`SELECT ${cardSet.code} AS code, ${cardSet.scryfallId} AS set_id,
-    ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
+    ${heldAlone(cardSet)} AS held_alone, ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
   FROM ${cardSet}
   WHERE ${isCurrent(cardSet)} AND (${cardSet.data}->>'arena_code' <> ${cardSet.code}
     OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code})`;
@@ -246,31 +246,35 @@ const setAliases = sql`SELECT ${cardSet.code} AS code, ${cardSet.scryfallId} AS 
 // own code comes first. A code as entered finds every printing that carries it, as s:
 // does; one an alias gives finds that set's own printings.
 const enteredCode = sql`lower(entry.set_code)`;
-const entrySets = sql`SELECT ARRAY[${enteredCode}]
-    || ARRAY(SELECT code FROM set_alias WHERE arena_code = ${enteredCode})
-    || ARRAY(SELECT code FROM set_alias WHERE mtgo_code = ${enteredCode}) AS codes,
-    ARRAY(SELECT set_id FROM set_alias
-      WHERE ${enteredCode} IN (arena_code, mtgo_code)) AS alias_set_ids
-  WHERE entry.set_code IS NOT NULL`;
-const inAliasSet = ownSetIsOne(
-  cardPrinting,
-  sql`${cardSet.scryfallId} = ANY(entry_set.alias_set_ids)`,
-);
-const inEntrySets = sql`(${cardPrinting.setCode} = ANY(entry_set.codes)
-  AND (${cardPrinting.setCode} = entry_set.codes[1] OR ${inAliasSet}))`;
+const aliasOrder = sql`ORDER BY (arena_code = ${enteredCode}) DESC NULLS LAST, set_id`;
+const entrySets = sql`SELECT array_agg(set_id ${aliasOrder}) AS alias_ids,
+    array_agg(CASE WHEN held_alone THEN code END ${aliasOrder}) AS legacy_codes,
+    (SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${isCurrent(cardSet)}
+      AND ${cardSet.code} = ${enteredCode}) AS literal_id
+  FROM set_alias WHERE code <> ${enteredCode} AND ${enteredCode} IN (arena_code, mtgo_code)`;
+const inAliasSet = sql`(${cardPrinting.setId} = ANY(entry_set.alias_ids)
+  OR (${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ANY(entry_set.legacy_codes)))`;
+const literalCode = sql`${cardPrinting.setCode} = ${enteredCode}`;
+const inEntrySets = sql`(${literalCode} OR ${inAliasSet})`;
 
 // The collector number as written comes before one in other capitals. An ID of a
 // Japanese printing, which we don't hold, finds the one we hold with its number here
 // (Swords to Plowshares sta 10). Then of a dropped set's printing and one of the set
 // that took its code, the one in the set the code names now.
 const sameNumber = sql`${cardPrinting.collectorNumber} = entry.collector_number`;
-const inCurrentSet = ownSetIsOne(cardPrinting, isCurrent(cardSet));
+
+// Both arrays follow aliasOrder. A legacy printing can take its set's place in that
+// order only while its code identifies a single holder.
+const aliasPosition = sql`CASE
+  WHEN ${literalCode} THEN 0
+  WHEN ${cardPrinting.setId} IS NULL THEN array_position(entry_set.legacy_codes, ${cardPrinting.setCode})
+  ELSE array_position(entry_set.alias_ids, ${cardPrinting.setId}) END`;
 const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
   WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId} AND ${inEntrySets}
     AND (${sameNumber} OR lower(${cardPrinting.collectorNumber}) = lower(entry.collector_number))
     AND ${isShown} AND (${isNamed} OR ${isFlavorNamed})
-  ORDER BY array_position(entry_set.codes, ${cardPrinting.setCode}), ${sameNumber} DESC,
-    ${inCurrentSet} DESC
+  ORDER BY ${aliasPosition},
+    ${sameNumber} DESC, (${cardPrinting.setId} = entry_set.literal_id) DESC NULLS LAST
   LIMIT 1`;
 
 // A whole name before a face's (Swords to Plowshares is a face of Emeritus of Truce too),

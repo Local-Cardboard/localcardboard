@@ -599,7 +599,7 @@ describe("readPrintings", () => {
       line(ids.bolt),
       respelled(ids.bolt, { prices: { usd: "9.99" } }),
       line(ids.digital),
-      respelled(ids.digital),
+      respelled(ids.digital, { set_id: "D34EF41F-624E-4BF2-9CEC-7A7325E474C5" }),
       // A digital-only printing and a paper one with an ID never stored.
       syntheticPrinting(1, { digital: true, keywords: ["Unseen"], set: "unlisted" }),
       syntheticPrinting(1, { id: syntheticId(1).toUpperCase() }),

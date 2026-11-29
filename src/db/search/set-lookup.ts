@@ -100,10 +100,14 @@ export function setHasPrinting(set: typeof cardSet, which: SQL): SQL {
       WHERE ${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ${set.code} AND ${which})))`;
 }
 
-const otherSet = alias(cardSet, "other_set");
+// Keep the holder lookup an equality join on code. Testing each set against every
+// other set's array visits a million pairs on the development database.
+const holders = sql`SELECT ${cardSet.scryfallId}, ${cardSet.code} FROM ${cardSet}
+  UNION ALL SELECT ${cardSet.scryfallId}, unnest(${cardSet.formerCodes}) FROM ${cardSet}
+    WHERE cardinality(${cardSet.formerCodes}) > 0`;
 
 // No other set has held this set's code.
-function heldAlone(set: typeof cardSet): SQL {
-  return sql`NOT EXISTS (SELECT FROM ${cardSet} AS other_set
-    WHERE ${otherSet.code} = ${set.code} AND ${otherSet.scryfallId} <> ${set.scryfallId})`;
+export function heldAlone(set: typeof cardSet): SQL {
+  return sql`NOT EXISTS (SELECT FROM (${holders}) AS holder
+    WHERE holder.code = ${set.code} AND holder.scryfall_id <> ${set.scryfallId})`;
 }
