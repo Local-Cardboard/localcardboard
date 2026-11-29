@@ -9,15 +9,15 @@ No agent keeps notes of its own beside it. Claude's own memory folder is switche
 - The plugin's hooks record each session: what Ronny writes, what you reply, and some tool results, such as changed files and failed commands.
 - Claude and Codex send the record to Mem0 in batches: every five exchanges, sooner after a large one, at a compaction, at the session's end, and after five idle minutes. Antigravity sends a batch at the end of each turn.
 - Mem0 extracts memories from each batch. A shared memory belongs to the repository and every agent reads it. A personal memory belongs to the account.
-- At a session's first prompt, when it has at least 20 characters, the hooks search Mem0 and add up to five memories to the prompt. Later prompts get no automatic search.
+- At a session's first prompt, when it has at least 20 characters by default, the hooks search Mem0 and add up to five memories to the prompt. Later prompts get no automatic search.
 - The plugin adds one tool, `search_memories`, and six skills. You call `search_memories` yourself and may run the `status` skill. Ronny types the other five: `search`, `remember`, `forget`, `pause` and `resume`.
 
 ## Before a task
 
 - Read the memories the hooks added to your first prompt.
 - When your first prompt carried no memories, or they don't cover the area you are about to work in, call `search_memories` with a direct question about it before the first edit. Search again when the work moves to another area.
-- When a broad question returns noise, narrow it with `category` (`project_knowledge`, `decisions_and_constraints`, `workflows`, `problems_and_fixes` or `results`). `scope: "dir"` narrows the shared memories to the folder you work in.
-- A memory says what was true when it was captured. One learnt on a branch other than `main` names that branch. Check a file, a command or a flag it names before relying on it.
+- When a broad question returns noise, narrow it with `category` (`project_knowledge`, `decisions_and_constraints`, `workflows`, `problems_and_fixes` or `results`). When you work in a subfolder of the repository, `scope: "dir"` narrows the shared memories to that subfolder.
+- A memory says what was true when it was captured, and it can name the branch it was learnt on. Check a file, a command or a flag it names before relying on it.
 - When your session has no `search_memories` tool, or a search fails, say so in your reply to Ronny and carry on. Never guess what a memory says. The `status` skill reports whether capture is on, whether the API key works, and the `repo_id`.
 
 ## Keeping a fact
@@ -57,7 +57,7 @@ The hooks capture what is said in a session, so what stays out of memory is what
 ## Removing memories
 
 - Removing a memory waits for Ronny. The plugin has no tool that edits or removes one memory. Mem0's own CLI can, and only Ronny uses it.
-- The `forget`, `pause` and `resume` skills are Ronny's to run. `forget` asks him to confirm in the conversation, then deletes the account's personal memories for this repository. It deletes the shared memories too only with `--include-project-memory`, when he asks for that as well.
+- The `forget`, `pause` and `resume` skills are Ronny's to run. `forget` asks him to confirm in the conversation, then deletes the account's personal memories for this repository. It deletes the shared memories too only with `--include-project-memory`, when he asks for that as well. Every `forget` also deletes this repository's session records on this machine. Tell him both before he confirms.
 
 ## Checking Mem0's status
 
