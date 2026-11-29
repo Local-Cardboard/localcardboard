@@ -41,6 +41,8 @@ describe("readArea", () => {
       miles: 10,
     });
     expect(readArea("-90,180", "0.5")).toEqual({ place: { lat: -90, lng: 180 }, miles: 0.5 });
+    // Still a number of metres, so still an area.
+    expect(readArea("90,-180", "1e305")).toEqual({ place: { lat: 90, lng: -180 }, miles: 1e305 });
     expect(readArea(undefined, undefined)).toBeUndefined();
   });
 
@@ -68,9 +70,13 @@ describe("readArea", () => {
     expect(() => readArea(undefined, "10")).toThrow("--miles needs --place");
   });
 
-  it.each(["0", "-5", "abc", "", "Infinity"])("refuses %j miles", (miles) => {
-    expect(() => readArea("36.154,-95.9928", miles)).toThrow(
-      `--miles takes a distance above 0, not ${miles}`,
-    );
-  });
+  // 1e308 miles is too many metres to be a number.
+  it.each(["0", "-5", "abc", "", "Infinity", "1e308", String(Number.MAX_VALUE)])(
+    "refuses %j miles",
+    (miles) => {
+      expect(() => readArea("36.154,-95.9928", miles)).toThrow(
+        `--miles takes a distance above 0, not ${miles}`,
+      );
+    },
+  );
 });
