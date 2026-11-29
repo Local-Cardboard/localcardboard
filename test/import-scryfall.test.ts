@@ -9,6 +9,8 @@ import {
   digitalPrinting,
   importRun,
 } from "@/db/schema";
+import { search } from "@/db/search/engine";
+import { findWrittenCards } from "@/db/written-cards";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
@@ -76,7 +78,7 @@ const printing = async (id: string) =>
   (await database.db.select().from(cardPrinting).where(eq(cardPrinting.scryfallId, id)))[0];
 const sets = () => database.db.select().from(cardSet).orderBy(asc(cardSet.scryfallId));
 const runs = () => database.db.select().from(importRun).orderBy(asc(importRun.id));
-const missingCount = async (table: typeof cardPrinting | typeof cardSymbol) =>
+const missingCount = async (table: typeof cardPrinting | typeof cardSet | typeof cardSymbol) =>
   (await database.db.select().from(table).where(isNotNull(table.missingSince))).length;
 
 const keywords = async () =>
@@ -335,8 +337,8 @@ describe("importScryfall", () => {
     await run(fakeScryfall());
     const orphans = await database.rows<{ set_code: string }>(sql`
       SELECT p.set_code FROM card_printing p
-      LEFT JOIN card_set s ON s.code = p.set_code
-      WHERE s.code IS NULL`);
+      LEFT JOIN card_set s ON s.scryfall_id = p.set_id
+      WHERE s.scryfall_id IS NULL`);
     expect(orphans).toEqual([]);
   });
 
@@ -467,12 +469,14 @@ describe("importScryfall", () => {
       scryfallId: ids.digital,
       oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
       setCode: "yone",
+      setId: "d34ef41f-624e-4bf2-9cec-7a7325e474c5",
       variation: false,
     };
     const saru = {
       scryfallId: ids.notInPaper,
       oracleId: "b6a21e53-6f62-4874-b9cc-84ae177a0da6",
       setCode: "trk",
+      setId: "b47039dc-da5a-448c-8feb-e77d458108a6",
       variation: false,
     };
     expect(await digitalPrintings()).toEqual([kemba, saru]);
@@ -664,6 +668,243 @@ describe("the safety brake", () => {
       status: "succeeded",
       counts: { brakeOverridden: [share] },
     });
+  });
+
+  it("measures sets replaced under their codes against the sets stored before the run", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const replaced = fixtureSetList.data.filter((set) => !set.digital).slice(0, 5);
+    const sets = fixtureSetList.data.map((set) => {
+      const at = replaced.indexOf(set);
+      return at === -1 ? set : { ...set, id: syntheticId(910 + at) };
+    });
+    const share = { what: "sets", wouldGo: 5, outOf: PAPER_SETS };
+    expect(await run(nextFile(fake, { sets }))).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^safety brake: 5 of 16 sets/),
+    });
+    expect(await missingCount(cardSet)).toBe(0);
+
+    const allowed = await load(fake, { allowMissing: true });
+    expect(allowed.counts.sets).toEqual({ ...nothing, markedMissing: 5, added: 5 });
+    expect(allowed.counts.brakeOverridden).toEqual([share]);
+  });
+});
+
+// The fixture's Star Trek set, and a made-up set Scryfall lists in its place under the
+// same code, trk (decision 145).
+describe("a set whose code another set takes", () => {
+  const starTrek = fixtureSetList.data.find((set) => set.code === "trk") as { id: string };
+  const newTrek = { ...starTrek, id: syntheticId(900), name: "Star Trek Again" };
+  const others = fixtureSetList.data.filter((set) => set !== starTrek);
+  const inStarTrek = syntheticPrinting(1, { set: "trk", set_id: starTrek.id });
+  const inNewTrek = syntheticPrinting(2, { set: "trk", set_id: newTrek.id });
+
+  // Each stored set with code trk, by ID, and whether it's missing.
+  const trekSets = async () =>
+    (await sets())
+      .filter((set) => set.code === "trk")
+      .map((set) => ({ id: set.scryfallId, missing: set.missingSince !== null }));
+  const newTrekHoldsTrk = [
+    { id: newTrek.id, missing: false },
+    { id: starTrek.id, missing: true },
+  ];
+
+  it("keeps a dropped set and its printing when a new set takes its code, and changes nothing when the file comes again", async () => {
+    const fake = fakeScryfall({ lines: [...fixtureLines, inStarTrek] });
+    await load(fake);
+    const dropped = await load(nextFile(fake, { sets: others, lines: fixtureLines }));
+    expect(dropped.counts).toMatchObject({
+      sets: { ...nothing, markedMissing: 1 },
+      printings: { ...nothing, markedMissing: 1 },
+    });
+
+    const lines = [...fixtureLines, inNewTrek];
+    const taken = await load(nextFile(fake, { sets: [...others, newTrek], lines }));
+    expect(taken.counts).toMatchObject({
+      sets: { ...nothing, added: 1 },
+      printings: { ...nothing, added: 1 },
+    });
+    expect(await trekSets()).toEqual(newTrekHoldsTrk);
+    expect(await printing(syntheticId(1))).toMatchObject({ setCode: "trk", setId: starTrek.id });
+    expect((await printing(syntheticId(1)))?.missingSince).not.toBeNull();
+    expect(await printing(syntheticId(2))).toMatchObject({ setCode: "trk", setId: newTrek.id });
+
+    const again = await load(nextFile(fake));
+    expect(again.counts).toMatchObject({ sets: nothing, printings: nothing });
+    expect(await trekSets()).toEqual(newTrekHoldsTrk);
+    expect((await runs()).map((logged) => logged.status)).toEqual([
+      "succeeded",
+      "succeeded",
+      "succeeded",
+      "succeeded",
+    ]);
+  });
+
+  it("hands a code to a new set in the run that drops the old one", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const replaced = await load(nextFile(fake, { sets: [...others, newTrek] }));
+    expect(replaced.counts.sets).toEqual({ ...nothing, markedMissing: 1, added: 1 });
+    expect(await trekSets()).toEqual(newTrekHoldsTrk);
+  });
+
+  it("gives a set that comes back its code again, marking the set that took it missing", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    await load(nextFile(fake, { sets: [...others, newTrek] }));
+    const renamed = { ...starTrek, name: "Star Trek, Back" };
+    const back = await load(nextFile(fake, { sets: [...others, renamed] }));
+    expect(back.counts.sets).toEqual({ ...nothing, markedMissing: 1, changed: 1, returned: 1 });
+    expect(await trekSets()).toEqual([
+      { id: newTrek.id, missing: true },
+      { id: starTrek.id, missing: false },
+    ]);
+  });
+
+  const upperId = starTrek.id.toUpperCase();
+  it.each([
+    [
+      "two sets have one code",
+      [newTrek],
+      `sets ${starTrek.id} and ${newTrek.id} both have code 'trk'`,
+    ],
+    [
+      "two sets have one code in other capitals",
+      [{ ...newTrek, code: "TRK" }],
+      `sets ${starTrek.id} and ${newTrek.id} both have code 'trk'`,
+    ],
+    [
+      "one set is listed twice, its ID in capitals",
+      [{ ...starTrek, id: upperId }],
+      `set ${upperId} is listed twice`,
+    ],
+  ])(
+    "fails at the set list, before the card file, when %s, changing nothing",
+    async (_, added, why) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const stored = async () => ({
+        printings: await printings(),
+        sets: await sets(),
+      });
+      const before = await stored();
+      fake.requests.length = 0;
+
+      const result = await run(nextFile(fake, { sets: [...fixtureSetList.data, ...added] }));
+      const error = `Scryfall set list: ${why}`;
+      expect(result).toMatchObject({ status: "failed", error });
+      expect(await stored()).toEqual(before);
+      expect(
+        fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
+      ).toBe(false);
+      expect((await runs())[1]).toMatchObject({ status: "failed", error });
+    },
+  );
+
+  it("fails at the set list when a code isn't in lower case, the form a typed code is read in", async () => {
+    const fake = fakeScryfall();
+    const shouted = [...others, { ...starTrek, code: "TRK" }];
+    const error = `Scryfall set list: set ${starTrek.id} has code 'TRK', not in lower case`;
+    expect(await run(nextFile(fake, { sets: shouted }))).toMatchObject({
+      status: "failed",
+      error,
+    });
+    expect(await sets()).toEqual([]);
+  });
+
+  // Paper sets from the fixture's list, and what each code becomes in the next file.
+  const paperSets = fixtureSetList.data.filter((set) => !set.digital) as {
+    id: string;
+    code: string;
+  }[];
+  const recoded = (moves: Record<string, string>) =>
+    fixtureSetList.data.map((set) =>
+      typeof set.code === "string" && Object.hasOwn(moves, set.code)
+        ? { ...set, code: moves[set.code] }
+        : set,
+    );
+  const codeOf = async (id: string) => (await sets()).find((set) => set.scryfallId === id)?.code;
+
+  it.each([
+    ["two sets trade codes", { trk: "pf25", pf25: "trk" }],
+    [
+      "each of three sets takes the code the next gives up",
+      { trk: "pf25", pf25: "altc", altc: "zzz" },
+    ],
+  ])("loads a run in which %s, every set still listed (LCB-239)", async (_, moves) => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const moved = paperSets.filter((set) => Object.hasOwn(moves, set.code));
+    const result = await load(nextFile(fake, { sets: recoded(moves) }));
+    expect(result.counts.sets).toEqual({ ...nothing, changed: moved.length });
+    for (const set of moved)
+      expect(await codeOf(set.id)).toBe(moves[set.code as keyof typeof moves]);
+    expect(await missingCount(cardSet)).toBe(0);
+    const again = await load(nextFile(fake));
+    expect(again.counts.sets).toEqual(nothing);
+  });
+
+  it("keeps alias matches by ID and retires ambiguous legacy codes across a swap and return", async () => {
+    const original: FakeScryfallState["sets"] = [
+      ...others,
+      { ...starTrek, arena_code: "arena", mtgo_code: "online" },
+    ];
+    const fake = fakeScryfall({ sets: original, lines: [...fixtureLines, inStarTrek] });
+    await load(fake);
+    const legacy = syntheticPrinting(71, { name: "Legacy Relic", set: "trk", set_id: null });
+    await database.rows(sql`INSERT INTO card_printing (data) VALUES (${legacy}::text::jsonb)`);
+    const legacyNames = async () => {
+      const result = await search(database.db, {
+        text: '!"Legacy Relic" (st:expansion OR st:promo) include:extras include:unstocked',
+      });
+      if (!result.ok) throw new Error(result.message);
+      return result.cards.map((card) => card.name);
+    };
+    expect(await legacyNames()).toEqual(["Legacy Relic"]);
+    const swapped = original.map((set) => {
+      if (set.code === "trk") return { ...set, code: "pf25" };
+      if (set.code === "pf25") return { ...set, code: "trk" };
+      return set;
+    });
+    for (const sets of [swapped, swapped, original, original]) {
+      fake.state.sets = sets;
+      expect((await load(fake)).status).toBe("unchanged");
+      expect(await legacyNames()).toEqual([]);
+      const entries = ["arena", "online", "trk"].map((setCode) => ({
+        section: "main" as const,
+        name: "Lightning Bolt",
+        setCode,
+        collectorNumber: "s1",
+      }));
+      for (const answer of await findWrittenCards(database.db, entries)) {
+        expect(answer).toMatchObject({
+          by: "set-and-number",
+          printing: { scryfallId: syntheticId(1) },
+        });
+      }
+    }
+    fake.state.sets = swapped.map((set) =>
+      set.code === "pf25" ? { ...set, mtgo_code: "pf25" } : set,
+    );
+    await load(fake);
+    const [literal] = await findWrittenCards(database.db, [
+      { section: "main", name: "Lightning Bolt", setCode: "pf25", collectorNumber: "s1" },
+    ]);
+    expect(literal).toMatchObject({ by: "name", printing: null });
+  });
+
+  it("stores no second set that isn't missing under a code, though a missing one may share it", async () => {
+    await load(fakeScryfall());
+    const insert = (missingSince: string | null) =>
+      database.rows(
+        sql`INSERT INTO card_set (data, missing_since) VALUES (${JSON.stringify(newTrek)}::text::jsonb, ${missingSince})`,
+      );
+    await expect(insert(null)).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/card_set_current_code_idx/) },
+    });
+    await insert("2026-11-01");
+    expect((await sets()).filter((set) => set.code === "trk")).toHaveLength(2);
   });
 });
 

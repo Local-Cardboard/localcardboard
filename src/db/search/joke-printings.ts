@@ -2,12 +2,12 @@ import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { hasPromoType } from "./promo-types";
+import { ownSetIsOne } from "./set-lookup";
 
 // Joke cards' printings: what is:funny (set-kinds.ts) and the extras hidden by default
 // (extras.ts) share.
 
 const joke = alias(cardPrinting, "joke");
-const jokeSet = alias(cardSet, "joke_set");
 
 // What makes a printing a joke card's, as near as Scryfall's is:funny can be measured
 // (research note §2, "Kinds of set"; Oct 30, 2026): it is legal nowhere (no card legal
@@ -15,9 +15,12 @@ const jokeSet = alias(cardSet, "joke_set");
 // without an acorn stamp, a sticker sheet or a token that isn't silver-bordered (the
 // Happy Holidays Treasure); or it is a playtest card, in any set; or it is
 // silver-bordered and not a token (the Secret Lair Ponies; Unstable's tokens aren't).
+// The set is the printing's own (decision 145).
 const playtest = hasPromoType("playtest", joke);
+const funnySet = sql`${cardSet.setType} = 'funny'`;
+const inFunnySet = ownSetIsOne(joke, funnySet);
 const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
-  (${jokeSet.setType} = 'funny'
+  (${inFunnySet}
     AND NOT (${joke.typeLine} ILIKE '%attraction%' AND ${joke.securityStamp} IS DISTINCT FROM 'acorn')
     AND ${joke.typeLine} NOT ILIKE '%stickers%'
     AND (${joke.layout} <> 'token' OR ${joke.borderColor} = 'silver'))
@@ -26,8 +29,7 @@ const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
 
 function jokeCards(which: SQL): SQL {
   return sql`SELECT ${joke.oracleId}
-  FROM ${cardPrinting} AS joke LEFT JOIN ${cardSet} AS joke_set ON ${jokeSet.code} = ${joke.setCode}
-  WHERE ${which}`;
+  FROM ${cardPrinting} AS joke WHERE ${which}`;
 }
 
 // Every printing of a card with a joke printing is funny: Scryfall's is:funny finds

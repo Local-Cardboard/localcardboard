@@ -193,6 +193,12 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
 // 150 s so, and takes 35 s this way (LOC-200). Deleting no keys hands back the same bytes.
 const STAGED_DATA = "s.data - '{}'::text[]";
 
+// Rows go missing first, and the ones that come back are cleared once every row holds
+// this run's object, so a set leaves its code before another set takes it, in this run
+// or when it comes back (card_set_current_code_idx; decision 145). The unique index
+// checks each row as it is written, so a row that isn't missing and moves to another
+// code first takes its own key in place of its code: two sets can then trade codes, or
+// pass one along, in one run.
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
   const { target, key, staging } = spec;
   const keyMatch = `t.${key} = s.key`;
@@ -203,11 +209,22 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
     `SELECT count(*) AS n FROM ${target} WHERE missing_since IS NULL`,
   );
 
-  const returned = await countChanged(
+  const markedMissing = await countChanged(
     db,
-    `UPDATE ${target} t SET missing_since = NULL FROM ${staging} s
-     WHERE ${keyMatch} AND t.missing_since IS NOT NULL RETURNING 1`,
+    `UPDATE ${target} t SET missing_since = current_date
+     WHERE t.missing_since IS NULL
+       AND NOT EXISTS (SELECT 1 FROM ${staging} s WHERE ${keyMatch}) RETURNING 1`,
   );
+
+  if (spec === SET_TABLE) {
+    await db.execute(
+      sql.raw(`UPDATE card_set t SET former_codes = CASE WHEN t.code = ANY(t.former_codes)
+         THEN t.former_codes ELSE array_append(t.former_codes, t.code) END,
+         data = jsonb_set(t.data, '{code}', to_jsonb(t.scryfall_id::text))
+       FROM ${staging} s
+       WHERE ${keyMatch} AND t.code <> s.data->>'code'`),
+    );
+  }
 
   // Only the object is written: Postgres works out the key and the other columns.
   const changed = await countChanged(
@@ -217,18 +234,17 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
      WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data RETURNING 1`,
   );
 
+  const returned = await countChanged(
+    db,
+    `UPDATE ${target} t SET missing_since = NULL FROM ${staging} s
+     WHERE ${keyMatch} AND t.missing_since IS NOT NULL RETURNING 1`,
+  );
+
   const added = await countChanged(
     db,
     `INSERT INTO ${target} (data)
      SELECT ${STAGED_DATA} FROM ${staging} s
      WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
-  );
-
-  const markedMissing = await countChanged(
-    db,
-    `UPDATE ${target} t SET missing_since = current_date
-     WHERE t.missing_since IS NULL
-       AND NOT EXISTS (SELECT 1 FROM ${staging} s WHERE ${keyMatch}) RETURNING 1`,
   );
 
   return { added, changed, markedMissing, returned, present };
@@ -285,10 +301,10 @@ async function rebuildDigitalPrintings(
   );
   const rows = JSON.stringify(digitalPrintings);
   await db.execute(
-    sql`INSERT INTO ${digitalPrinting} (scryfall_id, oracle_id, set_code, variation)
-      SELECT id, "oracleId", "set", variation
+    sql`INSERT INTO ${digitalPrinting} (scryfall_id, oracle_id, set_code, set_id, variation)
+      SELECT id, "oracleId", "set", "setId", variation
       FROM jsonb_to_recordset(${rows}::text::jsonb)
-        AS x(id uuid, "oracleId" uuid, "set" text, variation boolean)
+        AS x(id uuid, "oracleId" uuid, "set" text, "setId" uuid, variation boolean)
       ON CONFLICT (scryfall_id) DO NOTHING`,
   );
   return count(db, sql`SELECT count(*) AS n FROM ${digitalPrinting}`);

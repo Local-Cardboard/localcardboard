@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { editedLine, loadPrintings, loadSets, setListLines, setsLines } from "./search-fixtures";
+import {
+  editedLine,
+  loadPrintings,
+  loadSets,
+  setIdOf,
+  setListLines,
+  setsLines,
+} from "./search-fixtures";
 import {
   database,
   everyPrinting,
@@ -116,7 +123,7 @@ describe("b: and g: with a set's name", () => {
     await loadSets(database, [
       JSON.stringify({
         ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-        id: "00000000-0000-4000-8000-0000000000d1",
+        id: setIdOf("tdd"),
         code: "tdd",
         name: "Duel Decks: Elves vs. Goblins",
         block_code: null,

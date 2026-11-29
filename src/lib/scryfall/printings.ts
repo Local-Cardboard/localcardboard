@@ -12,11 +12,13 @@ export interface StagedPrinting {
 
 // What prints, sets and is:unique read of a printing the import skips as not in paper
 // (decision 31's note), as Scryfall counts those too (research note §2, "Print
-// counts"). The oracle ID is missing only on a reversible card.
+// counts"). The oracle ID is missing only on a reversible card. The set ID tells
+// whether its own set is a paper one, as its code may be another set's (decision 145).
 export interface DigitalPrinting {
   id: string;
   oracleId: string | null;
   set: string;
+  setId: string;
   variation: boolean;
 }
 
@@ -71,6 +73,7 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
         id,
         oracleId: printing.oracle_id?.toLowerCase() ?? null,
         set: printing.set,
+        setId: printing.set_id.toLowerCase(),
         variation: printing.variation ?? false,
       },
     };

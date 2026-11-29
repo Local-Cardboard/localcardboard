@@ -4,10 +4,12 @@ import { readDate } from "@/lib/search/dates";
 import type { Term } from "@/lib/search/reader";
 import { readNumberValue } from "@/lib/search/stats";
 import { compared, operator } from "./compare";
+import { isCurrent } from "./set-lookup";
 import type { ValueCheck, WordGroup } from "./word-group";
 
 // Dates (#74), as Scryfall matches them (research note §1.5 and §2). A set's release
-// date comes from the set table (decision 52).
+// date comes from the set table (decision 52), from the set its code names now
+// (decision 145).
 export const dateWords: WordGroup = {
   conditions: {
     year: yearCondition,
@@ -65,7 +67,7 @@ function postgresDate(day: string): SQL {
 function dateCheck(term: Term): ValueCheck | undefined {
   if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return undefined;
   return {
-    known: sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`,
+    known: sql`EXISTS (SELECT FROM ${cardSet} WHERE ${setCoded(term)})`,
     reason: `date: "${term.value}" isn't a date or a set code`,
   };
 }
@@ -73,7 +75,12 @@ function dateCheck(term: Term): ValueCheck | undefined {
 const TODAY = new Set(["now", "today"]);
 
 function setReleaseDate(term: Term): SQL {
-  return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${cardSet.code} = lower(${term.value}))`;
+  return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${setCoded(term)})`;
+}
+
+// The one set, of those Scryfall still lists, whose code the term's value is.
+function setCoded(term: Term): SQL {
+  return sql`${cardSet.code} = lower(${term.value}) AND ${isCurrent(cardSet)}`;
 }
 
 function periodCondition(first: SQL, last: SQL, term: Term): SQL {

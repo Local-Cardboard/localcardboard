@@ -21,6 +21,7 @@ import {
   printingId,
   searchLine,
   searchLines,
+  setIdOf,
   setListLines,
 } from "./search-fixtures";
 
@@ -40,11 +41,12 @@ const otherSuperlatorium = editedLine(superlatorium, 302, {
 });
 const shockInCapitals = editedLine(shock, 304, { set: "zzz", collector_number: "S304" });
 
-// dd1, evg and mmq as Scryfall lists them.
-const setLine = (n: number, code: string, codes: { arena_code?: string; mtgo_code?: string }) =>
+// dd1, evg and mmq as Scryfall lists them, each with the ID its printings name
+// (setIdOf), as an Arena or Magic Online code finds its set's own printings.
+const setLine = (code: string, codes: { arena_code?: string; mtgo_code?: string }) =>
   JSON.stringify({
     ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-    id: syntheticId(n),
+    id: setIdOf(code),
     code,
     name: code,
     arena_code: undefined,
@@ -52,11 +54,11 @@ const setLine = (n: number, code: string, codes: { arena_code?: string; mtgo_cod
     ...codes,
   });
 const sets = [
-  setLine(310, "dd1", { arena_code: "evg", mtgo_code: "evg" }),
-  setLine(311, "evg", {}),
-  setLine(312, "mmq", { arena_code: "mm", mtgo_code: "mm" }),
-  setLine(313, "zmo", { mtgo_code: "mo" }),
-  setLine(314, "zar", { arena_code: "ar" }),
+  setLine("dd1", { arena_code: "evg", mtgo_code: "evg" }),
+  setLine("evg", {}),
+  setLine("mmq", { arena_code: "mm", mtgo_code: "mm" }),
+  setLine("zmo", { mtgo_code: "mo" }),
+  setLine("zar", { arena_code: "ar" }),
 ];
 const shockIn = (n: number, set: string, collector_number: string) =>
   editedLine(shock, n, { set, collector_number });

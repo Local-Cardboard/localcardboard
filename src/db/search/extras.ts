@@ -7,7 +7,7 @@ import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
 import { layoutIn, token } from "./layout-lookup";
-import { setTypeIs } from "./set-lookup";
+import { isCurrent, setTypeIs } from "./set-lookup";
 import { collectorNumberCompared, setNamed } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
@@ -194,7 +194,7 @@ function hasExtra(matches: SQL): SQL {
 function setCodesShow(value: string): SQL[] {
   return readValue(setsNamed(value), "s").map((typed) => {
     const code = sql`lower(${typed})`;
-    const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code})
+    const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code} AND ${isCurrent(cardSet)})
       OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
     const shows = hasExtra(setNamed(typed));
     return sql`(${byCode} AND ${shows})`;

@@ -328,6 +328,7 @@ const KEPT_FIELDS = [
   "layout",
   "name",
   "set",
+  "set_id",
   "collector_number",
   "lang",
   "released_at",
@@ -424,11 +425,11 @@ async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
   // A card whose one shown printing is reversible is picked twice.
   const byId = new Map(printings.map(({ data }) => [data.id, data]));
   const lines = [...byId.values()].map(testCard).sort();
-  const codes = textList([...new Set([...byId.values()].map((data) => String(data.set)))]);
+  const setIds = textList([...new Set([...byId.values()].map((data) => String(data.set_id)))]);
   const sets = await rows<{ data: Record<string, unknown> }>(
     db,
-    sql`SELECT ${cardSet.data} AS data FROM ${cardSet} WHERE ${cardSet.code} IN (${codes})
-      ORDER BY ${cardSet.code}`,
+    sql`SELECT ${cardSet.data} AS data FROM ${cardSet} WHERE ${cardSet.scryfallId}::text IN (${setIds})
+      ORDER BY ${cardSet.code}, ${cardSet.scryfallId}`,
   );
   await writeFile(TEST_CARDS, `${lines.join("\n")}\n`);
   const setLines = sets.map(({ data }) => JSON.stringify(kept(data, KEPT_SET_FIELDS)));

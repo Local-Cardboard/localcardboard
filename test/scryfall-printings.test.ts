@@ -76,6 +76,7 @@ describe("processPrintingLine", () => {
         id: ids.digital,
         oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
         set: "yone",
+        setId: "d34ef41f-624e-4bf2-9cec-7a7325e474c5",
         variation: false,
       },
     });
@@ -86,6 +87,7 @@ describe("processPrintingLine", () => {
         id: ids.notInPaper,
         oracleId: "b6a21e53-6f62-4874-b9cc-84ae177a0da6",
         set: "trk",
+        setId: "b47039dc-da5a-448c-8feb-e77d458108a6",
         variation: false,
       },
     });
@@ -597,7 +599,7 @@ describe("readPrintings", () => {
       line(ids.bolt),
       respelled(ids.bolt, { prices: { usd: "9.99" } }),
       line(ids.digital),
-      respelled(ids.digital),
+      respelled(ids.digital, { set_id: "D34EF41F-624E-4BF2-9CEC-7A7325E474C5" }),
       // A digital-only printing and a paper one with an ID never stored.
       syntheticPrinting(1, { digital: true, keywords: ["Unseen"], set: "unlisted" }),
       syntheticPrinting(1, { id: syntheticId(1).toUpperCase() }),
@@ -612,6 +614,7 @@ describe("readPrintings", () => {
           id: ids.digital,
           oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
           set: "yone",
+          setId: "d34ef41f-624e-4bf2-9cec-7a7325e474c5",
           variation: false,
         },
       ],

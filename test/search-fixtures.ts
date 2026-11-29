@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Condition, Finish } from "@/db/schema";
 import { rebuildFromPrintings, replaceTypes } from "@/db/scryfall";
@@ -362,14 +362,34 @@ export function searchLine(name: string, set?: string): string {
 }
 
 // A made-up printing: `base` with a new Scryfall ID and collector number, and
-// `changes` on top. A key set to undefined is left out.
+// `changes` on top. A key set to undefined is left out. One moved to another set names
+// that set's ID too (setIdOf), as a printing's own set is the one its ID names
+// (decision 145).
 export function editedLine(base: string, n: number, changes: Record<string, unknown>): string {
+  const movedSet = typeof changes.set === "string" ? { set_id: setIdOf(changes.set) } : {};
   return JSON.stringify({
     ...(JSON.parse(base) as Record<string, unknown>),
     id: syntheticId(n),
     collector_number: `s${n}`,
+    ...movedSet,
     ...changes,
   });
+}
+
+let fixtureSetIds: Map<string, string> | undefined;
+
+// The ID of the fixture set with this code, or for a code no fixture set has, one made
+// from the code, which a made-up set of that code takes as its own.
+export function setIdOf(code: string): string {
+  fixtureSetIds ??= new Map(
+    readdirSync("test/fixtures", { recursive: true, encoding: "utf8" })
+      .filter((path) => path.endsWith("-sets.jsonl") || path.endsWith("set-list.jsonl"))
+      .flatMap((path) => jsonLines(`test/fixtures/${path}`))
+      .map((line) => JSON.parse(line) as { code: string; id: string })
+      .map((set) => [set.code, set.id]),
+  );
+  const hex = Buffer.from(code).toString("hex").padStart(12, "0").slice(-12);
+  return fixtureSetIds.get(code) ?? `00000000-0000-4000-a000-${hex}`;
 }
 
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
