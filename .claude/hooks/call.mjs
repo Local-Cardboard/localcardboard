@@ -10,167 +10,334 @@ export async function readCall() {
 }
 
 /**
- * The simple commands of a Bash command line, each trimmed, split at `&&`, `||`,
- * `;`, `|`, `&`, newlines and brackets, without a shell word in front (`do`, `then`). What the line only carries is taken out:
- * a quoted string is left as empty quotes (`-m ""`), and heredoc bodies and
- * comments go. Commands inside a `$( )` or backticks count as commands of their
- * own, in double quotes too, where Bash runs them, and each substitution is left
- * as `$( )` naming the programs it runs, inside the quotes if it was.
- * `commandsOf("cd x && git commit -m 'gh issue view'")` is
- * `["cd x", "git commit -m ''"]`, and `commandsOf('kill "$(pgrep -f x)"')` is
- * `["pgrep -f x", 'kill "$(pgrep)"']`.
+ * The simple commands of a shell line, in the order the shell reaches them: the commands
+ * of a substitution (`$( )`, backticks, `<( )`), in double quotes and unquoted heredocs
+ * too, come before the command they are part of. Each is
+ * `{ words, redirects, pipeline, heredoc }`: `words` before the redirections are taken out,
+ * `redirects` as `{ op, word }` (`>`, `<`, `>>`, `<<<`…), a `pipeline` number the commands
+ * joined by `|` share, and the body of a heredoc it reads. A word is its `parts`: text
+ * (`{ text, quoted }`), a variable (`{ name, quoted, fallback }`), a substitution
+ * (`{ commands, quoted }`) or a value no rule can know (`{ unknown: true, quoted }`).
+ * Shell words that only open a command (`do`, `then`, `!`, `{`) are left out.
  */
-export function commandsOf(line) {
-  return typeof line === "string" ? scan(line, 0, false).commands : [];
+export function parseShell(line) {
+  const out = [];
+  if (typeof line === "string") scan(line, 0, undefined, out, { next: 0 });
+  return out;
 }
+
+/** Each simple command of a line as its words, unquoted (`$NAME` and `$()` left as text). */
+export function commandWords(line) {
+  return parseShell(line).map((command) => command.words.map(plainWord));
+}
+
+/** A word's text with its quotes taken out, a variable as `$NAME` and a substitution as `$()`. */
+export function plainWord(word) {
+  return word.parts
+    .map((part) => ("text" in part ? part.text : "name" in part ? `$${part.name}` : "$()"))
+    .join("");
+}
+
+const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "time", "!"]);
+const GROUPING = new Set(["{", "}", "done", "fi", "esac"]);
 
 const WRAPPERS = new Map([
   ["command", { runsNothingWith: ["-v", "-V"] }],
   ["env", { valueFlags: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"] }],
   ["exec", { valueFlags: ["-a"] }],
+  [
+    "flock",
+    { valueFlags: ["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"], operands: 1 },
+  ],
+  ["ionice", { valueFlags: ["-c", "--class", "-n", "--classdata"] }],
+  ["nice", { valueFlags: ["-n", "--adjustment"] }],
   ["nohup", {}],
+  ["setsid", {}],
+  ["stdbuf", { valueFlags: ["-i", "-o", "-e"] }],
+  ["sudo", { valueFlags: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"] }],
   ["timeout", { valueFlags: ["-k", "--kill-after", "-s", "--signal"], operands: 1 }],
+  [
+    "xargs",
+    {
+      valueFlags: ["-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "-n", "-P", "-s"],
+    },
+  ],
 ]);
 
 /**
- * The words of the command that a command's words run: past its VAR=x settings and
- * each wrapper in front of it, with the wrapper's options, their values and its
- * operands (timeout's duration). None for a wrapper that runs nothing (`command -v`).
+ * The words of the command a command's words run, past its VAR=x settings and each
+ * wrapper in front of it, with the wrapper's options, their values and its operands
+ * (timeout's duration), and the wrappers passed. No words for a wrapper that runs
+ * nothing (`command -v`).
  */
-export function withoutWrappers(words) {
+export function unwrap(words) {
+  const wrappers = [];
   let i = 0;
   for (;;) {
     while (/^\w+=/.test(words[i] ?? "")) i++;
-    const wrapper = WRAPPERS.get((words[i] ?? "").replace(/^.*\//, ""));
-    if (!wrapper) return words.slice(i);
+    const name = (words[i] ?? "").replace(/^.*\//, "");
+    const wrapper = WRAPPERS.get(name);
+    if (!wrapper) return { words: words.slice(i), wrappers };
+    wrappers.push(name);
     const { valueFlags = [], operands = 0, runsNothingWith = [] } = wrapper;
     for (i++; words[i]?.startsWith("-"); i++) {
       if (words[i] === "--") {
         i++;
         break;
       }
-      if (runsNothingWith.includes(words[i])) return [];
+      if (runsNothingWith.includes(words[i])) return { words: [], wrappers };
       if (valueFlags.includes(words[i])) i++;
     }
     i += operands;
   }
 }
 
-/** The program a command runs, without its path or the wrappers in front, and its arguments. */
-export function programOf(command) {
-  const [path = "", ...args] = withoutWrappers(command.split(/\s+/));
-  return { name: path.replace(/^.*\//, ""), args };
+/** The words of the command a command's words run (`unwrap`'s words). */
+export function withoutWrappers(words) {
+  return unwrap(words).words;
 }
 
-// Reads from `i` to the end of the line, or, inside `$(`, to its closing `)`;
-// returns the commands found and where it stopped.
-function scan(line, i, inSubstitution) {
-  const commands = [];
-  let current = "";
+/** The line a shell runs with -c, read past its other options (`-euo pipefail -c`). */
+export function shellLine([shell, ...args]) {
+  if (!isShell(shell)) return undefined;
+  let readsLine = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") return readsLine ? args[i + 1] : undefined;
+    if (arg.startsWith("--")) continue;
+    if (!/^[-+]\w+$/.test(arg)) return readsLine ? arg : undefined;
+    readsLine ||= arg.startsWith("-") && arg.includes("c");
+    if (/[oO]/.test(arg)) i++;
+  }
+  return undefined;
+}
+
+/** Whether a program is a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`). */
+export function isShell(program) {
+  return /^(\S*\/)?(ba|da|z)?sh$/.test(program ?? "");
+}
+
+// Reads `src` from `i` to its end, or to the `)` that closes a `$(` when `closer` is ")".
+// Pushes each simple command to `out` as it ends; returns the index after the close.
+function scan(src, i, closer, out, pipelines) {
+  let command = newCommand();
+  let word;
+  let redirect;
   let heredocs = [];
   let depth = 0;
-  // A command after a shell word (`do gh …`, `then gh …`) is given without it.
-  const end = () => {
-    const command = current
-      .trim()
-      .replace(/^((do|then|else|elif|if|while|until|time|!|\{)\s+)+/, "");
-    if (command) commands.push(command);
-    current = "";
+  let pipeline = pipelines.next++;
+
+  const endWord = () => {
+    if (!word) return;
+    if (redirect) command.redirects.push({ op: redirect, word });
+    else command.words.push(word);
+    word = undefined;
+    redirect = undefined;
   };
-  while (i < line.length) {
-    const c = line[i];
-    const heredoc = c === "<" && /^<<(-?)\s*(['"]?)([^\s'"<>;&|()]+)\2/.exec(line.slice(i));
+  const endCommand = (separator) => {
+    endWord();
+    if (redirect) command.redirects.push({ op: redirect, word: { parts: [] } });
+    redirect = undefined;
+    while (command.words.length > 0 && isKeyword(command.words[0])) command.words.shift();
+    if (command.words.length > 0 || command.redirects.length > 0) {
+      command.pipeline = pipeline;
+      out.push(command);
+    }
+    if (separator !== "|") pipeline = pipelines.next++;
+    command = newCommand();
+  };
+  const part = (next) => {
+    word ??= { parts: [] };
+    const last = word.parts.at(-1);
+    if ("text" in next && last && "text" in last && last.quoted === next.quoted)
+      last.text += next.text;
+    else word.parts.push(next);
+  };
+
+  while (i < src.length) {
+    const c = src[i];
     if (c === "\\") {
-      // A backslash before a newline joins two lines, as Bash reads them.
-      if (line[i + 1] !== "\n") current += line.slice(i, i + 2);
+      if (src[i + 1] !== "\n" && i + 1 < src.length) part({ text: src[i + 1], quoted: true });
       i += 2;
     } else if (c === "'") {
-      const close = line.indexOf("'", i + 1);
-      i = close < 0 ? line.length : close + 1;
-      current += "''";
+      const close = src.indexOf("'", i + 1);
+      part({ text: src.slice(i + 1, close < 0 ? src.length : close), quoted: true });
+      i = close < 0 ? src.length : close + 1;
     } else if (c === '"') {
-      const quoted = doubleQuoted(line, i + 1, commands);
-      current += quoted.text;
-      i = quoted.end;
-    } else if (line.startsWith("<<<", i)) {
-      current += "<<<";
-      i += 3;
-    } else if (heredoc) {
-      heredocs.push({ tabs: heredoc[1] === "-", word: heredoc[3] });
-      current += "<<";
-      i += heredoc[0].length;
+      i = doubleQuoted(src, i + 1, part, out, pipelines);
+    } else if (c === "$" || c === "`") {
+      i = dollar(src, i, false, part, out, pipelines);
+    } else if ((c === "<" || c === ">") && src[i + 1] === "(") {
+      const from = out.length;
+      i = scan(src, i + 2, ")", out, pipelines);
+      part({ commands: out.slice(from), quoted: false });
+    } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
+      if (word && /^\d+$/.test(plainWord(word)) && word.parts.every((p) => !p.quoted))
+        word = undefined;
+      else endWord();
+      const op = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/.exec(src.slice(i))[0];
+      i += op.length;
+      if (op === "<<" || op === "<<-") {
+        const delimiter = /^[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/.exec(src.slice(i));
+        if (delimiter) {
+          heredocs.push({
+            command,
+            tabs: op === "<<-",
+            word: delimiter[1] ?? delimiter[2] ?? delimiter[3],
+            quoted: delimiter[3] === undefined || delimiter[0].trimStart().startsWith("\\"),
+          });
+          i += delimiter[0].length;
+        }
+      } else if ((op === ">&" || op === "<&") && /^\s*(\d+|-)(?![^\s;&|()<>])/.test(src.slice(i))) {
+        i += /^\s*(\d+|-)/.exec(src.slice(i))[0].length;
+      } else {
+        redirect = op;
+      }
     } else if (c === "\n") {
-      end();
-      i = skipHeredocBodies(line, i + 1, heredocs);
+      endCommand(";");
+      i = heredocBodies(src, i + 1, heredocs, out, pipelines);
       heredocs = [];
-    } else if (c === "#" && /(^|\s)$/.test(current)) {
-      const next = line.indexOf("\n", i);
-      i = next < 0 ? line.length : next;
-    } else if (c === "`" || line.startsWith("$(", i)) {
-      const inner = substitution(line, i, commands);
-      current += inner.text;
-      i = inner.end;
-    } else if (c === ")" && depth === 0 && inSubstitution) {
-      end();
-      return { commands, end: i + 1 };
-    } else if (c === "&" && (line[i - 1] === ">" || line[i + 1] === ">")) {
-      // `2>&1` and `&>file` are redirections, not the `&` that ends a command.
-      current += c;
+    } else if (c === "#" && !word) {
+      const next = src.indexOf("\n", i);
+      i = next < 0 ? src.length : next;
+    } else if (c === " " || c === "\t") {
+      endWord();
       i++;
+    } else if (c === ")" && closer === ")" && depth === 0) {
+      endCommand(";");
+      return i + 1;
     } else if (";&|()".includes(c)) {
       if (c === "(") depth++;
       if (c === ")") depth = Math.max(0, depth - 1);
-      end();
-      i++;
+      const pipe = c === "|" && src[i + 1] !== "|";
+      endCommand(pipe ? "|" : ";");
+      i += pipe && src[i + 1] === "&" ? 2 : 1;
     } else {
-      current += c;
+      part({ text: c, quoted: false });
       i++;
     }
   }
-  end();
-  return { commands, end: i };
+  endCommand(";");
+  heredocBodies(src, src.length, heredocs, out, pipelines);
+  return i;
 }
 
-// From just after an opening `"`, returns the index after its closing one and the
-// string as its substitutions in quotes (`"$(pgrep)"`), stepping over each substitution
-// whole, so its own quotes don't end the string.
-function doubleQuoted(line, i, commands) {
-  let text = "";
-  while (i < line.length && line[i] !== '"') {
-    if (line[i] === "\\") i += 2;
-    else if (line[i] === "`" || line.startsWith("$(", i)) {
-      const inner = substitution(line, i, commands);
-      text += inner.text;
-      i = inner.end;
-    } else i++;
-  }
-  return { text: `"${text}"`, end: i + 1 };
+function newCommand() {
+  return { words: [], redirects: [], pipeline: 0, heredoc: undefined };
 }
 
-// From a `$(` or a backtick, adds the commands it runs to `commands`; returns the
-// index after its close and `$( )` naming those commands' programs (`$(cat;pgrep)`).
-function substitution(line, i, commands) {
-  let inner;
-  if (line[i] === "`") {
-    let close = i + 1;
-    while (close < line.length && line[close] !== "`") close += line[close] === "\\" ? 2 : 1;
-    inner = { commands: scan(line.slice(i + 1, close), 0, false).commands, end: close + 1 };
-  } else inner = scan(line, i + 2, true);
-  commands.push(...inner.commands);
-  const programs = inner.commands.map((command) => programOf(command).name);
-  return { text: `$(${programs.join(";")})`, end: inner.end };
+function isKeyword(word) {
+  if (word.parts.length !== 1 || word.parts[0].quoted || !("text" in word.parts[0])) return false;
+  return KEYWORDS.has(word.parts[0].text) || GROUPING.has(word.parts[0].text);
 }
 
-// From the start of the line after `<<WORD`, returns the index after each body's
-// closing WORD line, in the order the heredocs were opened.
-function skipHeredocBodies(line, i, heredocs) {
-  for (const { tabs, word } of heredocs) {
-    while (i < line.length) {
-      const next = line.indexOf("\n", i);
-      const text = line.slice(i, next < 0 ? line.length : next);
-      i = next < 0 ? line.length : next + 1;
-      if ((tabs ? text.replace(/^\t+/, "") : text) === word) break;
+// From just after an opening `"`, adds the string's parts; returns the index after its
+// close. An unquoted heredoc's body is read the same way, to its end (`close` null).
+function doubleQuoted(src, i, part, out, pipelines, close = '"') {
+  while (i < src.length && src[i] !== close) {
+    if (src[i] === "\\" && `$\`${close ?? ""}\\\n`.includes(src[i + 1] ?? "")) {
+      if (src[i + 1] !== "\n") part({ text: src[i + 1], quoted: true });
+      i += 2;
+    } else if (src[i] === "$" || src[i] === "`") {
+      i = dollar(src, i, true, part, out, pipelines);
+    } else {
+      part({ text: src[i], quoted: true });
+      i++;
     }
   }
-  return Math.min(i, line.length);
+  return i + 1;
+}
+
+// A `$` or backtick at `i`: adds a variable, a substitution or ANSI-C text, or the `$`
+// itself; returns the index after it.
+function dollar(src, i, quoted, part, out, pipelines) {
+  if (src[i] === "`") {
+    let close = i + 1;
+    while (close < src.length && src[close] !== "`") close += src[close] === "\\" ? 2 : 1;
+    const inner = src.slice(i + 1, close).replace(/\\([`$\\])/g, "$1");
+    const from = out.length;
+    scan(inner, 0, undefined, out, pipelines);
+    part({ commands: out.slice(from), quoted });
+    return close + 1;
+  }
+  const next = src[i + 1];
+  if (next === "(" && src[i + 2] === "(") {
+    let depth = 0;
+    let j = i + 1;
+    for (; j < src.length; j++) {
+      if (src[j] === "(") depth++;
+      else if (src[j] === ")" && --depth === 0) break;
+    }
+    part({ unknown: true, quoted });
+    return j + 1;
+  }
+  if (next === "(") {
+    const from = out.length;
+    const end = scan(src, i + 2, ")", out, pipelines);
+    part({ commands: out.slice(from), quoted });
+    return end;
+  }
+  if (next === "{") {
+    const close = src.indexOf("}", i + 2);
+    const inside = src.slice(i + 2, close < 0 ? src.length : close);
+    const plain = /^([A-Za-z_]\w*)(?:(:?[-=?])(.*))?$/s.exec(inside);
+    if (plain && (plain[2] === undefined || !plain[3].includes("$"))) {
+      const fallback = plain[2] && !plain[2].endsWith("?") ? plain[3] : undefined;
+      part({ name: plain[1], quoted, fallback });
+    } else part({ unknown: true, quoted });
+    return close < 0 ? src.length : close + 1;
+  }
+  const name = /^[A-Za-z_]\w*/.exec(src.slice(i + 1));
+  if (name) {
+    part({ name: name[0], quoted });
+    return i + 1 + name[0].length;
+  }
+  if (next && /[0-9@*#?$!-]/.test(next)) {
+    part({ unknown: true, quoted });
+    return i + 2;
+  }
+  if (!quoted && next === "'") {
+    let j = i + 2;
+    let text = "";
+    while (j < src.length && src[j] !== "'") {
+      if (src[j] === "\\") {
+        const escaped = /^\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)/s.exec(src.slice(j))[1];
+        text += ansiC(escaped);
+        j += escaped.length + 1;
+      } else text += src[j++];
+    }
+    part({ text, quoted: true });
+    return j + 1;
+  }
+  if (!quoted && next === '"') return doubleQuoted(src, i + 2, part, out, pipelines);
+  part({ text: "$", quoted });
+  return i + 1;
+}
+
+const ANSI_C = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", f: "\f", v: "\v" };
+
+function ansiC(escaped) {
+  if (escaped[0] === "x") return String.fromCharCode(parseInt(escaped.slice(1), 16));
+  if (/^[0-7]/.test(escaped)) return String.fromCharCode(parseInt(escaped, 8));
+  return ANSI_C[escaped] ?? escaped;
+}
+
+// From the start of the line after `<<WORD`, reads each heredoc's body to its closing
+// line, in the order they were opened; an unquoted body's substitutions run as commands.
+// Returns the index after the last body.
+function heredocBodies(src, i, heredocs, out, pipelines) {
+  for (const heredoc of heredocs) {
+    const lines = [];
+    while (i < src.length) {
+      const next = src.indexOf("\n", i);
+      const text = src.slice(i, next < 0 ? src.length : next);
+      i = next < 0 ? src.length : next + 1;
+      if ((heredoc.tabs ? text.replace(/^\t+/, "") : text) === heredoc.word) break;
+      lines.push(text);
+    }
+    const body = lines.join("\n");
+    heredoc.command.heredoc ??= { body, quoted: heredoc.quoted };
+    if (!heredoc.quoted) doubleQuoted(body, 0, () => {}, out, pipelines, null);
+  }
+  return Math.min(i, src.length);
 }

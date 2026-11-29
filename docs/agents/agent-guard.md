@@ -1,0 +1,50 @@
+# The shell guard
+
+Every agent's shell call on this server goes through one guard first, `.claude/hooks/agent-guard.mjs` (decision 147). It reads the call as the shell would run it and stops one that breaks a rule, with the rule's name and what to do instead.
+
+## When it stops a call
+
+The reason names the rule (`agent-guard G2: …`) and the way to do the job without breaking it. Do that. Never work around a stop: another tool, a script that runs the same command, or a rewording that the guard can't read is the same break.
+
+A stop that is wrong, a command that breaks no rule below, is a false hit. Say so in your finish report with the command and the rule, so the rule gets fixed in a PR of its own (Changing the guard).
+
+## The rules
+
+| Rule | Stops | Lets through |
+| --- | --- | --- |
+| K1 | `pkill`, `killall`, `kill $(pgrep …)`, `pgrep … \| xargs kill`, and `kill -STOP` however the signal is written | `kill <pid>`, `fuser -k <port>/tcp`, and kill words in quotes or comments |
+| K2 | `systemctl` stop, kill, disable or mask of `t3code.service` or `lcb-share.service`, any restart of T3 Code, and `tmux kill-server` | `systemctl --user restart lcb-share.service`, `tmux kill-session -t <name>`, and a `tmux -L` or `-S` server of your own |
+| G1 | `--no-verify` on commit, push, merge, rebase or am; `git commit -n`; `SKIP_SIMPLE_GIT_HOOKS`; `core.hooksPath` set in any way; and a change to a file in `.git/hooks` | `git commit --no-gpg-sign`, `git push -n`, and reading a hook |
+| G2 | `--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `--mirror`, `--prune`, a `+refspec`, a push that deletes `main` or `master`, and `gh pr merge --auto` | Everything else. To bring a PR branch up to date, `git merge origin/main` and push (decision 21) |
+| S1 | A read, copy or write of a key, a token or a `.env` file: anything in `~/.ssh` (but `known_hosts`, `config`, `authorized_keys` and `*.pub`), `~/.aws`, `~/.config/lcb-github` and `~/.cache/lcb-github`, `~/.config/localcardboard/anthropic-api-key` and `mem0.env`, `~/.transitions-dev.json`, `~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/.t3/userdata/secrets`, any `api-key` in your home, any `mcp_oauth_tokens.json` or `antigravity-oauth-token`, `/proc/*/environ`, and `.env` or `.env.*` | `ls`, `stat`, `test`, `chmod`, `readlink`, `realpath`, `du`, `file`, `wc` and `find` without `-exec` or `-delete`; `ssh -i <key>`; `.env.example`; `~/.t3/service.env`; and the file `request_secret` hands you (`~/.t3/userdata/secrets/files/`), read in the command it was asked for |
+| R1 | `rm -r` or `find -delete` of `/`, your home or anything above it, a `.git`, the main checkout or anything in it, another worktree, `~/.t3`, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`, `~/.config`, `~/.bun` and `~/.local/bin` or a folder directly inside one, anything in `~/.ssh`, `~/.mem0`, `~/.t3/worktrees` or the guard's own folder, and a path that starts with a variable the guard can't see (`"$DIR"/`) | A delete inside your own worktree (`.next`, `node_modules`, scratch files, a worktree you made inside it), in `/tmp`, of a folder `mktemp` made earlier in the line, and deeper inside the folders above (`~/.claude/skills/<one>`) |
+| B1 | `git branch -D`, `git branch --delete --force`, `git worktree remove --force` and `git update-ref -d` | `git branch -d`, which refuses an unmerged branch, and `git worktree remove` |
+| P0 | A call the guard can't read: not the dialect's shape, more than three shells deep, a stdin still open after 1.5 s, or the guard's own error | |
+
+## How it reads a call
+
+The guard parses the line itself (`.claude/hooks/call.mjs`): quotes, `$'…'`, variables and `${NAME:-default}`, `$(…)` and backticks, `<(…)`, redirects, heredocs and comments. It looks past `env`, `timeout`, `nohup`, `command`, `exec`, `xargs`, `sudo`, `nice`, `ionice`, `stdbuf`, `setsid` and `flock` to the command they run, and into `bash -c`, `eval` and a shell's heredoc or `<<<` text, up to three shells deep. It follows what the line itself sets: `NAME=value` and `export NAME=value`, `cd`, `pushd` and `popd`, `for NAME in …` lists, `$(pwd)` and `$(mktemp …)`, brace lists and `~`. It matches globs against the disk, as the shell would, and reads a symlink to where it points.
+
+It can't see:
+
+- A value set outside the line: a variable from an earlier tool call, a path read from a file, or what a `$(…)` other than `pwd` or `mktemp` prints. R1 treats a delete of such a path as protected; S1 lets a read of one through.
+- Code an interpreter runs (`node -e`, `python3 -c`, a script file) and a command string handed to `tmux send-keys`, `watch`, `ssh` or `git -c alias.*`.
+- A force-push set in Git's configuration (`remote.<name>.push` with a `+`).
+
+## Modes
+
+Each rule is enforced, shadowed or off, as `mode.json` in the guard's folder (`~/.local/share/lcb-agent-guard`) says:
+
+```json
+{ "default": "shadow", "rules": { "K1": "enforce", "G2": "enforce" } }
+```
+
+A shadowed rule records its hits and stops nothing. With no `mode.json`, K1 is enforced and every other rule is shadowed. A `mode.json` the guard can't read, or one that isn't a mode, enforces every rule. Only Ronny changes it.
+
+Once the guard's folder exists, each call leaves `heartbeat.<dialect>` there and a line in `decisions.jsonl`: the time, the dialect, the command's SHA-256 and the rules it broke, each with its mode. For a call a rule caught, the line adds the command's shape, with quoted text and token-shaped runs left out. The log starts again past 5 MB, keeping one old file.
+
+## Changing the guard
+
+- The rules are in `.claude/hooks/guard-rules.mjs`, each agent's input and reply in `.claude/hooks/guard-dialects.mjs`, and the command and its modes in `.claude/hooks/agent-guard.mjs`.
+- `test/agent-guard.test.ts` runs each case in `test/fixtures/agent-guard/rules.json` in all three dialects, against a made-up home (`test/fixtures/agent-guard/home.json`) that holds a placeholder for every secret. A fixed false hit adds its command to `allow`, and a new rule's cases go under `deny`.
+- `test/fixtures/agent-guard/real-commands.json` holds 400 commands agents ran here, from T3's record, sanitized: no address, host, account or personal name, no ID, token or key word, and nothing over 300 characters or on more than one line. The guard must let every one through.
