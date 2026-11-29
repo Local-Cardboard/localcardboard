@@ -39,6 +39,7 @@ await runImportCommand("import:scryfall", {
       ["file", `${report.fileUri} (${report.compressedBytes} bytes)`],
       ["lines read", report.lines],
       ["kept", report.kept],
+      ["repeated", `${report.repeated} lines with a printing ID read before`],
       ["digital-only", `${report.digitalSkipped} skipped`],
       ["no TCGplayer", report.withoutTcgplayerProductId],
       [
@@ -77,7 +78,8 @@ await runImportCommand("import:scryfall", {
     }
     if (counts.printings) {
       console.log(
-        `  ${counts.lines} lines, ${counts.digitalSkipped} digital-only skipped, ` +
+        `  ${counts.lines} lines, ${counts.repeated} with a printing ID read before, ` +
+          `${counts.digitalSkipped} digital-only skipped, ` +
           `${counts.oddRecords?.length ?? 0} odd records skipped`,
       );
     }

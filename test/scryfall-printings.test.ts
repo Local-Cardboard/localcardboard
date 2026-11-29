@@ -512,10 +512,59 @@ describe("readPrintings", () => {
     expect(tally.summary()).toEqual({
       lines: 18,
       kept: PAPER_PRINTINGS,
+      repeated: 0,
       digitalSkipped: 2,
       withoutTcgplayerProductId: 2,
       oddRecords: [],
     });
+  });
+
+  // Decision 143. Each order of 6 lines: 720 readings.
+  it("reads the lines of a repeated printing ID the same in every order", async () => {
+    const changed = (id: string, changes: Record<string, unknown>) =>
+      JSON.stringify({ ...(JSON.parse(line(id)) as object), ...changes });
+    const lines = [
+      line(ids.bolt),
+      // Prices aren't stored, so this line stores what the one before does.
+      changed(ids.bolt, { prices: { usd: "1.00" } }),
+      line(ids.split),
+      // The same ID as a digital-only printing.
+      changed(ids.split, { digital: true }),
+      changed(ids.transform, { collector_number: 1 }),
+      line(ids.transform),
+    ];
+    const orders = (rest: string[]): string[][] =>
+      rest.length <= 1
+        ? [rest]
+        : rest.flatMap((first, i) =>
+            orders(rest.filter((_, j) => j !== i)).map((order) => [first, ...order]),
+          );
+    // What a reading gives the save, line numbers aside.
+    async function reading(order: string[]) {
+      const { printings, tally } = await read(order);
+      const { oddRecords, ...counts } = tally.summary();
+      const oddIds = new Set(oddRecords.map((odd) => odd.id));
+      expect(counts.lines).toBe(
+        counts.kept + counts.digitalSkipped + counts.repeated + oddRecords.length,
+      );
+      return {
+        counts,
+        oddIds: oddRecords.map((odd) => odd.id ?? "").sort(),
+        staged: printings.filter((printing) => !oddIds.has(printing.id)).map((p) => p.json),
+        digitalPrintings: tally.digitalPrintings,
+      };
+    }
+
+    const all = orders(lines);
+    expect(all).toHaveLength(720);
+    const first = await reading(lines);
+    expect(first).toEqual({
+      counts: { lines: 6, kept: 1, repeated: 2, digitalSkipped: 0, withoutTcgplayerProductId: 0 },
+      oddIds: [ids.split, ids.transform, ids.transform].sort(),
+      staged: [JSON.stringify(kept(ids.bolt))],
+      digitalPrintings: [],
+    });
+    for (const order of all) expect(await reading(order)).toEqual(first);
   });
 
   it("skips and lists up to 10 odd records, and stops at 11", async () => {

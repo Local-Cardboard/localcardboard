@@ -114,8 +114,8 @@ export interface ScryfallSnapshot {
 }
 
 // Saves a snapshot, in the run's transaction: stages its sets and symbols, keeps
-// skipped printings' stored rows (decision 39), merges each table (insert new rows,
-// update changed ones, mark missing ones, clear `missing_since` on ones that came
+// skipped printings' stored rows (decisions 39 and 143), merges each table (insert new
+// rows, update changed ones, mark missing ones, clear `missing_since` on ones that came
 // back), applies the brake (decision 33), replaces the keywords, digital-only printings
 // and types, and refreshes the card names autocomplete reads, which a set's type alone
 // can change (an extra's set). Returns what it changed and what reading found.
@@ -162,9 +162,10 @@ export async function saveSnapshot(
   return counts;
 }
 
-// A printing skipped for failing the shape check is still in the file, so it isn't
-// missing. Its stored row is staged as it is, and the merge leaves it alone. One
-// already marked missing stays missing.
+// A printing skipped as an odd record is still in the file, so it isn't missing. Its
+// stored row is staged as it is, in place of a line with its ID that was staged before
+// the ID turned odd (decision 143), and the merge leaves it alone. One already marked
+// missing stays missing, and one never stored stays absent.
 async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
   if (oddIds.length === 0) return;
   const skippedAndPresent = and(
@@ -172,11 +173,12 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
     inArray(cardPrinting.scryfallId, oddIds),
   );
   const staging = sql.identifier(SCRYFALL_STAGING.printings.name);
+  const stagedOdd = inArray(sql.raw("key"), oddIds);
+  await db.execute(sql`DELETE FROM ${staging} WHERE ${stagedOdd}`);
   await db.execute(sql`
     INSERT INTO ${staging} (key, data)
     SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
-    WHERE ${skippedAndPresent}
-    ON CONFLICT (key) DO NOTHING`);
+    WHERE ${skippedAndPresent}`);
 }
 
 // The staged object, read out of the staging table once a row. card_printing works out

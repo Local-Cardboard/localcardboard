@@ -109,6 +109,22 @@ const reversible = JSON.parse(line(ids.reversible)) as { card_faces: [object, ob
 const reversibleWith = (n: number, faces: object[]) =>
   JSON.stringify({ ...reversible, id: syntheticId(n), card_faces: faces });
 
+// A fixture printing's line with `changes` made to it.
+const changedLine = (id: string, changes: Record<string, unknown>) =>
+  JSON.stringify({ ...(JSON.parse(line(id)) as object), ...changes });
+
+// Every line of a reading counted once: kept, digital-only, repeated or odd.
+const accountedFor = (counts: {
+  kept?: number;
+  digitalSkipped?: number;
+  repeated?: number;
+  oddRecords?: readonly unknown[];
+}) =>
+  (counts.kept ?? 0) +
+  (counts.digitalSkipped ?? 0) +
+  (counts.repeated ?? 0) +
+  (counts.oddRecords?.length ?? 0);
+
 describe("importScryfall", () => {
   it("loads every paper printing, set and symbol on the first run", async () => {
     const result = await load(fakeScryfall());
@@ -634,6 +650,203 @@ describe("the safety brake", () => {
       status: "succeeded",
       counts: { brakeOverridden: [share] },
     });
+  });
+});
+
+// A printing ID on more than one line (decision 143): read once when its lines would store
+// the same data; otherwise an odd record, its stored rows kept and an unseen one left out,
+// whichever line comes first.
+describe("a printing ID on more than one line", () => {
+  // Listed at the ID's first line that passed its checks, naming one that disagrees.
+  const disagreement = (lines: string[], first: string, other: string) => ({
+    file: "default-cards.jsonl",
+    line: lines.indexOf(first) + 1,
+    problem: `line ${lines.indexOf(other) + 1} has this printing ID too, with other data`,
+  });
+  const stored = async () =>
+    (await printings()).map(({ scryfallId, data, missingSince }) => ({
+      scryfallId,
+      data,
+      missingSince,
+    }));
+
+  it("reads it once when its lines differ only in prices and purchase links, which aren't stored", async () => {
+    await load(fakeScryfall());
+    const once = await stored();
+    const digitalOnce = await digitalPrintings();
+
+    const repriced = changedLine(ids.bolt, { prices: { usd: "99.99" }, purchase_uris: {} });
+    const repeats = [repriced, line(ids.split), line(ids.digital)];
+    for (const lines of [
+      [...fixtureLines, ...repeats],
+      [...repeats, ...fixtureLines],
+    ]) {
+      await resetScryfall(database);
+      const result = await load(fakeScryfall({ lines }));
+      expect(result.counts).toMatchObject({
+        printings: { ...nothing, added: PAPER_PRINTINGS },
+        lines: 21,
+        kept: PAPER_PRINTINGS,
+        repeated: 3,
+        digitalSkipped: 2,
+        digitalKept: 2,
+        oddRecords: [],
+      });
+      expect(accountedFor(result.counts)).toBe(21);
+      expect(await stored()).toEqual(once);
+      expect(await digitalPrintings()).toEqual(digitalOnce);
+    }
+  });
+
+  it.each([
+    ["the stored line first", false],
+    ["the changed line first", true],
+  ])(
+    "keeps the stored printing and leaves an unseen one out when two lines with its ID would store different data (%s)",
+    async (_, changedFirst) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const bolt = await printing(ids.bolt);
+      const renamed = changedLine(ids.bolt, { name: "Changed" });
+      const [unseen, unseenOther] = [syntheticPrinting(1), syntheticPrinting(1, { name: "Other" })];
+      // A good change beside them still lands.
+      const split = changedLine(ids.split, { new_field: "good change" });
+      const file = fixtureLines.map((each) => (each === line(ids.split) ? split : each));
+      const lines = changedFirst
+        ? [renamed, unseenOther, ...file, unseen]
+        : [unseen, ...file, renamed, unseenOther];
+
+      const saved = (await load(nextFile(fake, { lines }))).counts;
+      expect(saved.printings).toEqual({ ...nothing, changed: 1 });
+      const [boltFirst, boltLater] = changedFirst
+        ? [renamed, line(ids.bolt)]
+        : [line(ids.bolt), renamed];
+      const [unseenFirst, unseenLater] = changedFirst
+        ? [unseenOther, unseen]
+        : [unseen, unseenOther];
+      expect([...(saved.oddRecords ?? [])].sort((a, b) => a.line - b.line)).toEqual(
+        [
+          { ...disagreement(lines, boltFirst, boltLater), id: ids.bolt },
+          { ...disagreement(lines, unseenFirst, unseenLater), id: syntheticId(1) },
+        ].sort((a, b) => a.line - b.line),
+      );
+      expect(saved).toMatchObject({ kept: PAPER_PRINTINGS - 1, repeated: 2, digitalSkipped: 2 });
+      expect(accountedFor(saved)).toBe(lines.length);
+      expect(await printing(ids.bolt)).toEqual(bolt);
+      expect(await printing(syntheticId(1))).toBeUndefined();
+      expect((await printing(ids.split))?.data.new_field).toBe("good change");
+      expect(await missingCount(cardPrinting)).toBe(0);
+    },
+  );
+
+  // A field of the wrong kind fails the shape check; a NUL is text Postgres can't store.
+  const failing = {
+    shape: { changes: { collector_number: 149 }, problem: /^collector_number: / },
+    storage: { changes: { artist: "a\u0000b" }, problem: /^artist: has U\+0000/ },
+  };
+  it.each([
+    { check: "shape", passingFirst: false },
+    { check: "shape", passingFirst: true },
+    { check: "storage", passingFirst: false },
+    { check: "storage", passingFirst: true },
+  ] as const)(
+    "keeps the stored printing when one line with its ID fails its $check check and another passes (passing line first: $passingFirst)",
+    async ({ check, passingFirst }) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const bolt = await printing(ids.bolt);
+      const broken = changedLine(ids.bolt, failing[check].changes);
+      const renamed = changedLine(ids.bolt, { name: "Changed" });
+      const others = fixtureLines.filter((each) => each !== line(ids.bolt));
+      const lines = passingFirst ? [renamed, ...others, broken] : [broken, ...others, renamed];
+
+      const saved = (await load(nextFile(fake, { lines }))).counts;
+      expect(saved.printings).toEqual(nothing);
+      expect(saved.oddRecords).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: ids.bolt,
+            line: lines.indexOf(broken) + 1,
+            problem: expect.stringMatching(failing[check].problem),
+          }),
+          { ...disagreement(lines, renamed, broken), id: ids.bolt },
+        ]),
+      );
+      expect(saved.oddRecords).toHaveLength(2);
+      expect(saved).toMatchObject({ kept: PAPER_PRINTINGS - 1, repeated: 0 });
+      expect(accountedFor(saved)).toBe(lines.length);
+      expect(await printing(ids.bolt)).toEqual(bolt);
+    },
+  );
+
+  it("keeps a digital-only printing's stored row when its lines differ, and adds no paper printing for a digital-only one's ID", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const before = await digitalPrintings();
+    const varied = changedLine(ids.digital, { variation: true });
+    const inPaper = changedLine(ids.notInPaper, { games: ["paper"] });
+    const lines = [varied, ...fixtureLines, inPaper];
+
+    const saved = (await load(nextFile(fake, { lines }))).counts;
+    expect(saved).toMatchObject({
+      printings: nothing,
+      digitalSkipped: 0,
+      digitalKept: 2,
+      oddRecords: [
+        { ...disagreement(lines, varied, line(ids.digital)), id: ids.digital },
+        { ...disagreement(lines, line(ids.notInPaper), inPaper), id: ids.notInPaper },
+      ],
+    });
+    expect(accountedFor(saved)).toBe(lines.length);
+    expect(await digitalPrintings()).toEqual(before);
+    expect(await printing(ids.notInPaper)).toBeUndefined();
+  });
+
+  it("counts a stored printing kept for its differing lines as present, so the safety brake doesn't trip", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const before = await stored();
+    // 5 of 16 printings, which the brake would stop if they went missing.
+    const paper = fixtureLines.filter(
+      (each) => !each.includes(ids.digital) && !each.includes(ids.notInPaper),
+    );
+    const renamed = paper
+      .slice(0, 5)
+      .map((each) => JSON.stringify({ ...JSON.parse(each), name: "Changed" }));
+
+    const saved = (await load(nextFile(fake, { lines: [...renamed, ...fixtureLines] }))).counts;
+    expect(saved.printings).toEqual(nothing);
+    expect(saved.oddRecords).toHaveLength(5);
+    expect(saved).not.toHaveProperty("brakeOverridden");
+    expect(await stored()).toEqual(before);
+  });
+
+  it("lists 10 printing IDs whose lines differ and loads the rest, and fails at the 11th, changing nothing", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const differing = (n: number) =>
+      Array.from({ length: n }, (_, i) => [
+        syntheticPrinting(i + 1),
+        syntheticPrinting(i + 1, { name: "Other" }),
+      ]).flat();
+    const split = changedLine(ids.split, { new_field: "good change" });
+    const file = fixtureLines.map((each) => (each === line(ids.split) ? split : each));
+
+    const ten = (await load(nextFile(fake, { lines: [...file, ...differing(10)] }))).counts;
+    expect(ten.printings).toEqual({ ...nothing, changed: 1 });
+    expect(ten.oddRecords).toHaveLength(10);
+    const before = await stored();
+
+    // The 11th is a stored printing's, read first.
+    const renamed = changedLine(ids.bolt, { name: "Changed" });
+    const eleven = [renamed, ...differing(10).reverse(), ...fixtureLines];
+    expect(await run(nextFile(fake, { lines: eleven }))).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^more than 10 odd records/),
+    });
+    expect(await stored()).toEqual(before);
+    const failed = (await runs()).at(-1);
+    expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
   });
 });
 
@@ -1223,6 +1436,41 @@ describe("--check", () => {
     expect(await printings()).toEqual([]);
   });
 
+  it("reads a printing ID on more than one line as the run does", async () => {
+    const renamed = changedLine(ids.bolt, { name: "Changed" });
+    const lines = [
+      ...fixtureLines,
+      line(ids.split),
+      renamed,
+      syntheticPrinting(1),
+      syntheticPrinting(1),
+    ];
+    const fake = fakeScryfall({ lines });
+    const report = await check(fake);
+    expect(report).toMatchObject({
+      lines: 22,
+      kept: PAPER_PRINTINGS,
+      repeated: 3,
+      digitalSkipped: 2,
+      oddRecords: [
+        {
+          file: "default-cards.jsonl",
+          line: lines.indexOf(line(ids.bolt)) + 1,
+          id: ids.bolt,
+          problem: "line 20 has this printing ID too, with other data",
+        },
+      ],
+    });
+    const { lines: read, kept, repeated, digitalSkipped, oddRecords } = (await load(fake)).counts;
+    expect({ lines: read, kept, repeated, digitalSkipped, oddRecords }).toEqual({
+      lines: report.lines,
+      kept: report.kept,
+      repeated: report.repeated,
+      digitalSkipped: report.digitalSkipped,
+      oddRecords: report.oddRecords,
+    });
+  });
+
   it("reads the card file as the run does", async () => {
     const fake = fakeScryfall({ lines: [...fixtureLines, '{"id": 1}'] });
     const report = await check(fake);
@@ -1264,6 +1512,7 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
         `  file              ${fileUri} (${bytes} bytes)`,
         "  lines read        18",
         `  kept              ${PAPER_PRINTINGS}`,
+        "  repeated          0 lines with a printing ID read before",
         "  digital-only      2 skipped",
         "  no TCGplayer      2",
         "  odd records       0",
@@ -1290,7 +1539,7 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
         `  types       ${types}`,
         "  keywords    5 known to kw:",
         "  digital     2 digital-only kept for the print counts",
-        "  19 lines, 2 digital-only skipped, 1 odd records skipped",
+        "  19 lines, 0 with a printing ID read before, 2 digital-only skipped, 1 odd records skipped",
         "  peak memory N MB",
         "",
       ].join("\n"),
