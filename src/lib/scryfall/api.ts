@@ -77,15 +77,21 @@ export function typeCounts(catalogs: TypeCatalogs): Record<string, number> {
   return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }
 
+// Every entry on a list's pages. A page whose next_page is one already read fails the
+// run, naming the list, before that page is asked for again: following it never ends.
 async function fetchList(client: HttpClient, url: string, what: string): Promise<unknown[]> {
   const items: unknown[] = [];
+  const read = new Set<string>();
   let next: string | null | undefined = url;
   while (next) {
+    read.add(next);
     const page: ListPage = parseOrThrow(listPageShape, await client.getJson(next), what);
     items.push(...page.data);
     next = page.has_more ? page.next_page : null;
     if (page.has_more && !next)
       throw new Error(`${what}: has_more is set but next_page is missing`);
+    if (next && read.has(next))
+      throw new Error(`${what}: page ${read.size} links back to ${next}, already read`);
   }
   return items;
 }
