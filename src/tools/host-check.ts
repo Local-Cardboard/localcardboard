@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { parse as parseToml } from "smol-toml";
 
 const SERVER = "death-machine-server";
 const SENTINEL = "<!-- end of SERVER.local.md -->";
@@ -29,7 +30,6 @@ export interface Host {
   home: string;
   hostname: string;
   live: boolean;
-  // The environment the checks' CLIs run in: its PATH finds them.
   env: NodeJS.ProcessEnv;
 }
 
@@ -39,12 +39,10 @@ interface Ran {
   stderr: string;
 }
 
-// What a check reads: the home folder, T3's Antigravity instances in it, and CLIs.
 interface Context {
   home: string;
   instances: string[];
   run(command: string, args: string[], seconds?: number): Promise<Ran>;
-  shown(path: string): string;
 }
 
 interface Check {
@@ -70,16 +68,19 @@ async function orMissing<T>(read: Promise<T>): Promise<T | undefined> {
 const text = (path: string) => orMissing(readFile(path, "utf8"));
 const names = async (folder: string) => (await orMissing(readdir(folder)))?.sort() ?? [];
 
-// JSON.parse's error quotes the text it read, so a file that doesn't parse is named alone.
-async function json(path: string): Promise<unknown> {
+// JSON.parse's and smol-toml's errors quote the text they read, so a file that doesn't
+// parse is named alone.
+async function parsedFile(path: string, parse: (body: string) => unknown): Promise<unknown> {
   const body = await text(path);
   if (body === undefined) return undefined;
   try {
-    return JSON.parse(body) as unknown;
+    return parse(body);
   } catch {
-    throw new Error(`${path} is not valid JSON`);
+    throw new Error(`${path} does not parse`);
   }
 }
+const json = (path: string) => parsedFile(path, JSON.parse);
+const toml = (path: string) => parsedFile(path, parseToml);
 
 function get(value: unknown, ...keys: string[]): unknown {
   let at = value;
@@ -91,44 +92,12 @@ function get(value: unknown, ...keys: string[]): unknown {
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+const keysOf = (value: unknown): string[] =>
+  typeof value === "object" && value !== null ? Object.keys(value) : [];
 
-// The findings of a check that found problems, or its one ok line.
 const problemsOr = (problems: Finding[], allRight: string) =>
   problems.length > 0 ? problems : [ok(allRight)];
 
-// The key paths a TOML file sets: each table header's path, and each key line's path under
-// the table it sits in, with its value's text. Enough for config.toml's headers and
-// `key = value` lines; a line inside a value that spans lines is read as a line of its own.
-interface TomlKey {
-  path: string[];
-  value?: string;
-}
-const KEY_PART = String.raw`(?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*')`;
-const KEY = new RegExp(String.raw`^(${KEY_PART}(?:\s*\.\s*${KEY_PART})*)\s*=\s*(.*)$`);
-const keyPath = (key: string) =>
-  [...key.matchAll(/"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+)/g)].map(
-    ([, double, single, bare]) => double ?? single ?? bare ?? "",
-  );
-
-function tomlKeys(toml: string): TomlKey[] {
-  const keys: TomlKey[] = [];
-  let table: string[] = [];
-  for (const line of toml.split("\n").map((raw) => raw.trim())) {
-    const header = /^\[\[?([^\]]+)\]\]?\s*(?:#.*)?$/.exec(line);
-    const assignment = KEY.exec(line);
-    if (header?.[1]) {
-      table = keyPath(header[1]);
-      keys.push({ path: table });
-    } else if (assignment?.[1]) {
-      const value = (assignment[2] ?? "").replace(/\s+#.*$/, "");
-      keys.push({ path: [...table, ...keyPath(assignment[1])], value });
-    }
-  }
-  return keys;
-}
-
-// A listing passes only when its CLI exits 0, shows every marker and shows nothing forbidden.
-// A CLI that fails or times out shows no marker, so it fails instead of passing an empty search.
 function lists(ran: Ran, markers: RegExp[], forbidden: RegExp): boolean {
   const output = ran.stdout + ran.stderr;
   return (
@@ -142,9 +111,7 @@ const claudeSettings = (home: string) => join(home, ".claude", "settings.json");
 const installedPlugins = (home: string) =>
   join(home, ".claude", "plugins", "installed_plugins.json");
 
-// Files only their owner may read: keys, tokens, account files and T3's service settings,
-// each Mem0 key copy and each instance's token included.
-const PRIVATE = [
+const OWNER_ONLY = [
   ".ssh/t3-device-host",
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
@@ -159,10 +126,10 @@ const PRIVATE = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
-const INSTANCE_PRIVATE = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
+const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
 
-// The narrow Read denies in ~/.claude/settings.json. Claude applies a Read deny to a Bash
-// command's path arguments too, so ~/.t3/service.env, which holds no secret, has none.
+// Claude applies a Read deny to a Bash command's path arguments too, so ~/.t3/service.env,
+// which holds no secret, has none.
 const READ_DENIES = [
   "Read(~/.config/lcb-github/**)",
   "Read(~/.cache/lcb-github/**)",
@@ -184,7 +151,6 @@ const READ_DENIES = [
   "Read(~/.t3/userdata/secrets/**)",
   "Read(./.env)",
 ];
-// Broad denies that hide .env.example and the runbooks SERVER.local.md cites.
 const BROAD_DENIES = ["Read(./.env.*)", "Read(~/.config/localcardboard/**)"];
 
 const PLUGINS = [
@@ -195,19 +161,24 @@ const PLUGINS = [
 // An Antigravity plugin's version: t3-pstack's is in its .antigravity-plugin manifest,
 // mem0's only in plugin-build.json.
 async function antigravityVersion(folder: string): Promise<string | undefined> {
-  for (const manifest of [".antigravity-plugin/plugin.json", "plugin.json", "plugin-build.json"]) {
+  for (const manifest of [".antigravity-plugin/plugin.json", "plugin-build.json"]) {
     const version = get(await json(join(folder, manifest)), "version");
     if (typeof version === "string") return version;
   }
   return undefined;
 }
 
-// The server that writes an ACP log is still running when the log's pid is an `agy acp`
-// process for the same instance. A pid reused by another process doesn't count.
 async function acpServerRunning(pid: string, instance: string): Promise<boolean> {
   const commandLine = await orMissing(readFile(`/proc/${pid}/cmdline`, "utf8"));
   const args = commandLine?.split("\0") ?? [];
   return args.includes("acp") && args.includes(instance);
+}
+
+const shortPath = (home: string, text: string) =>
+  text.replaceAll(`${home}/`, "~/").replace(/(antigravity\/[0-9a-f]{8})[0-9a-f]{56}/g, "$1…");
+
+function sinceLastStart(bootLines: string[]): string[] {
+  return bootLines.slice(bootLines.findLastIndex((line) => line.includes("Listening on ")) + 1);
 }
 
 const CODEX_PROMPT = ["--no-daemon", "debug", "prompt-input", "probe"];
@@ -234,7 +205,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H2",
-    async run({ home, instances, shown }) {
+    async run({ home, instances }) {
       const target = await orMissing(realpath(serverFile(home)));
       if (target === undefined) return [fail("~/localcardboard/SERVER.local.md is missing")];
       const links = [
@@ -248,7 +219,7 @@ const CHECKS: Check[] = [
       }
       for (const link of links) {
         if ((await orMissing(realpath(link))) !== target) {
-          problems.push(fail(`${shown(link)} does not lead to SERVER.local.md`));
+          problems.push(fail(`${shortPath(home, link)} does not lead to SERVER.local.md`));
         }
       }
       const claude = (await text(join(home, ".claude", "CLAUDE.md")))?.trimEnd().split("\n") ?? [];
@@ -263,15 +234,15 @@ const CHECKS: Check[] = [
   },
   {
     id: "H3",
-    async run({ home, instances, shown }) {
+    async run({ home, instances }) {
       const mem0Keys = (await names(join(home, ".mem0"))).map((name) =>
         join(home, ".mem0", name, "api-key"),
       );
       const files = [
-        ...PRIVATE.map((path) => join(home, path)),
+        ...OWNER_ONLY.map((path) => join(home, path)),
         ...mem0Keys,
         ...instances.flatMap((instance) =>
-          INSTANCE_PRIVATE.map((name) => join(instance, "antigravity-acp", name)),
+          INSTANCE_OWNER_ONLY.map((name) => join(instance, "antigravity-acp", name)),
         ),
       ];
       const problems: Finding[] = [];
@@ -279,13 +250,15 @@ const CHECKS: Check[] = [
       for (const file of files) {
         const mode = (await orMissing(stat(file)))?.mode;
         if (mode === undefined) {
-          if (!mem0Keys.includes(file)) problems.push(warn(`${shown(file)} is missing`));
+          if (!mem0Keys.includes(file)) problems.push(warn(`${shortPath(home, file)} is missing`));
           continue;
         }
         checked++;
         if ((mode & 0o077) !== 0) {
           problems.push(
-            fail(`${shown(file)} is ${(mode & 0o777).toString(8)}, not its owner's alone`),
+            fail(
+              `${shortPath(home, file)} is ${(mode & 0o777).toString(8)}, not its owner's alone`,
+            ),
           );
         }
       }
@@ -301,12 +274,11 @@ const CHECKS: Check[] = [
   },
   {
     id: "H4",
-    async run({ instances, shown }) {
+    async run({ home, instances }) {
       if (instances.length === 0) return [fail("no T3 Antigravity instance, so no log to read")];
       const findings: Finding[] = [];
       for (const instance of instances) {
         const folder = join(instance, "antigravity-acp", "log");
-        // By the start time in the name: a long session's old log is often the last written.
         const logs = (await names(folder))
           .flatMap((name) => {
             const parts = /^acp-server-(\d{8}_\d{6})-(\d+)\.log$/.exec(name);
@@ -320,7 +292,9 @@ const CHECKS: Check[] = [
           break;
         }
         if (!newest) {
-          findings.push(warn(`${shown(folder)} has no log of a finished Antigravity server yet`));
+          findings.push(
+            warn(`${shortPath(home, folder)} has no log of a finished Antigravity server yet`),
+          );
           continue;
         }
         const body = (await text(join(folder, newest.name))) ?? "";
@@ -336,7 +310,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H5",
-    async run({ home, instances, shown }) {
+    async run({ home, instances }) {
       const configs = [
         join(home, ".gemini", "config", "config.json"),
         ...instances.map((instance) => join(instance, "config", "config.json")),
@@ -344,7 +318,7 @@ const CHECKS: Check[] = [
       const problems: Finding[] = [];
       for (const config of configs) {
         if (get(await json(config), "plugins", "swarm", "enabled") !== false) {
-          problems.push(fail(`${shown(config)} does not turn the swarm plugin off`));
+          problems.push(fail(`${shortPath(home, config)} does not turn the swarm plugin off`));
         }
       }
       return problemsOr(
@@ -469,12 +443,9 @@ const CHECKS: Check[] = [
           policy.stdout.includes(lock),
         );
       const log = await text(bootLog(home));
-      const lines = log?.split("\n") ?? [];
-      // Lines after the last start, or the whole log when the start is in the rotated one.
-      const started = lines.findLastIndex((line) => line.includes("Listening on "));
-      const drops = lines
-        .slice(started + 1)
-        .filter((line) => line.includes("Dropped telemetry batch")).length;
+      const drops = sinceLastStart(log?.split("\n") ?? []).filter((line) =>
+        line.includes("Dropped telemetry batch"),
+      ).length;
       return [
         loaded
           ? ok(
@@ -495,7 +466,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H14",
-    async run({ home, instances, run, shown }) {
+    async run({ home, instances, run }) {
       const problems: Finding[] = [];
       const settings = await json(claudeSettings(home));
       const deniedServers = get(settings, "deniedMcpServers");
@@ -510,20 +481,13 @@ const CHECKS: Check[] = [
         get(await json(installedPlugins(home)), "plugins", "mem0@mem0-plugins") !== undefined;
       if (!claudeMem0) problems.push(fail("Claude does not have the mem0 plugin installed and on"));
 
-      const toml = tomlKeys((await text(join(home, ".codex", "config.toml"))) ?? "");
-      if (
-        toml.some(
-          ({ path: [table, name] }) => table === "mcp_servers" && /notion/i.test(name ?? ""),
-        )
-      ) {
+      const codex = await toml(join(home, ".codex", "config.toml"));
+      if (keysOf(get(codex, "mcp_servers")).some((name) => /notion/i.test(name))) {
         problems.push(fail("~/.codex/config.toml configures a Notion MCP server"));
       }
-      const codexMem0 = toml.some(
-        ({ path, value }) =>
-          path.join("\0") === ["plugins", "mem0@mem0-plugins", "enabled"].join("\0") &&
-          value === "true",
-      );
-      if (!codexMem0) problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
+      if (get(codex, "plugins", "mem0@mem0-plugins", "enabled") !== true) {
+        problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
+      }
       if (!lists(await run("codex", ["mcp", "list"]), [/^mem0\s/m, /^linear\s/m], /notion/i)) {
         problems.push(fail("codex mcp list does not list mem0 and linear without Notion"));
       }
@@ -535,9 +499,9 @@ const CHECKS: Check[] = [
       for (const config of mcpConfigs) {
         const servers = get(await json(config), "mcpServers");
         if (typeof servers !== "object" || servers === null) {
-          problems.push(fail(`${shown(config)} lists no MCP servers`));
+          problems.push(fail(`${shortPath(home, config)} lists no MCP servers`));
         } else if (Object.keys(servers).some((name) => /notion/i.test(name))) {
-          problems.push(fail(`${shown(config)} configures a Notion MCP server`));
+          problems.push(fail(`${shortPath(home, config)} configures a Notion MCP server`));
         }
       }
       const caches = [
@@ -546,7 +510,7 @@ const CHECKS: Check[] = [
       ];
       for (const cache of caches) {
         if ((await names(cache)).some((name) => /notion/i.test(name))) {
-          problems.push(fail(`${shown(cache)} still holds a cached Notion server`));
+          problems.push(fail(`${shortPath(home, cache)} still holds a cached Notion server`));
         }
       }
       for (const instance of instances) {
@@ -557,7 +521,7 @@ const CHECKS: Check[] = [
           get(await json(join(instance, "config", "config.json")), "plugins", "mem0", "enabled") ===
           false;
         if (!manifest || off)
-          problems.push(fail(`${shown(instance)} does not load the mem0 plugin`));
+          problems.push(fail(`${shortPath(home, instance)} does not load the mem0 plugin`));
       }
       const plugins = await run("agy", ["plugin", "list", "--json"]);
       if (plugins.status !== 0 || !mem0Enabled(plugins.stdout)) {
@@ -637,8 +601,6 @@ function parsed(output: string): unknown {
   }
 }
 
-// agy plugin validate --json names the plugin and lists its findings, an error among them
-// when it fails.
 function validates(output: string): boolean {
   const report = parsed(output);
   const findings = get(report, "findings");
@@ -657,9 +619,7 @@ function mem0Enabled(output: string): boolean {
   );
 }
 
-// Runs each CLI once from the home folder, its stdin closed, and gives every check that asks
-// the same answer. Its output stays in the checks: none of it is printed.
-function runner(home: string, env: NodeJS.ProcessEnv): Context["run"] {
+function memoizedRun(home: string, env: NodeJS.ProcessEnv): Context["run"] {
   const runs = new Map<string, Promise<Ran>>();
   return (command, args, seconds = 30) => {
     const key = [command, ...args].join("\0");
@@ -681,6 +641,7 @@ function runner(home: string, env: NodeJS.ProcessEnv): Context["run"] {
           resolve({ status, stdout, stderr });
         },
       );
+      // A CLI that reads stdin, as codex exec does, would otherwise wait out its timeout.
       child.stdin?.end();
     });
     runs.set(key, ran);
@@ -702,13 +663,7 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
   const context: Context = {
     home,
     instances: await antigravityInstances(home),
-    run: runner(home, host.env),
-    // ~ for the home folder, and an instance by its first 8 characters.
-    shown: (path) =>
-      (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path).replace(
-        /(antigravity\/[0-9a-f]{8})[0-9a-f]{56}/,
-        "$1…",
-      ),
+    run: memoizedRun(home, host.env),
   };
   const lines: string[] = [];
   const counts: Record<Verdict, number> = { ok: 0, warn: 0, FAIL: 0 };
@@ -718,7 +673,8 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
     try {
       findings = await check.run(context);
     } catch (error) {
-      findings = [fail(`could not run: ${error instanceof Error ? error.message : String(error)}`)];
+      const message = error instanceof Error ? error.message : String(error);
+      findings = [fail(`could not run: ${shortPath(home, message)}`)];
     }
     for (const { verdict, text: said } of findings) {
       counts[verdict]++;

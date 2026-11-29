@@ -6,10 +6,6 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { checkHost } from "../src/tools/host-check";
 
-// Each test builds a home folder that passes every check, breaks one thing in it, and runs
-// the checks there. Stand-ins for t3, codex, agy and claude answer from files the test
-// writes, so no test reads the real home or runs a real CLI.
-
 const SERVER = "death-machine-server";
 const INSTANCE_ID = "0f".repeat(32);
 const SENTINEL = "<!-- end of SERVER.local.md -->";
@@ -79,7 +75,6 @@ const inInstance = (path: string, content: string, mode?: number) =>
   write(join(instance, path), content, mode);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
-// What a stand-in prints and exits with, keyed by its name and first two arguments.
 async function reply(call: string, output: string, status = 0): Promise<void> {
   await write(join(root, "replies", call), output);
   await write(join(root, "replies", `${call}.status`), String(status));
@@ -215,7 +210,6 @@ async function check({ live = false } = {}) {
   });
 }
 
-// Each finding as its verdict, its check and what it says.
 async function findings(options?: { live?: boolean }) {
   const { lines, failed } = await check(options);
   const parsed = lines.flatMap((line) => {
@@ -464,6 +458,17 @@ describe("host:check", () => {
         ]);
       }
     });
+  });
+
+  it.each([
+    [".codex/config.toml", 'token = "sekrit-value\n'],
+    [".claude/settings.json", '{"token": sekrit-value'],
+  ])("names %s when it doesn't parse, without quoting what it holds", async (file, body) => {
+    await inHome(file, body);
+    const { lines, failed } = await check();
+    expect(lines.join("\n")).not.toContain("sekrit");
+    expect(lines).toContainEqual(expect.stringMatching(`^FAIL .*~/${file} does not parse$`));
+    expect(failed).toBe(true);
   });
 
   it("fails Mem0 off in Claude, Codex or Antigravity", async () => {

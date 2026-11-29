@@ -15,7 +15,7 @@ describe("the repository's skills", () => {
   });
 
   // The Agent Skills spec's limits: a description of at most 1,024 characters, and a body
-  // under 500 lines. SKILL.md is a file, not a link, as a loader may not follow one.
+  // under 500 lines.
   it.each(skillNames)("%s fits every loader", (skillName) => {
     const file = join(skillsRoot, skillName, "SKILL.md");
     const [, frontMatter = "", body = ""] =

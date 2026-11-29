@@ -3,10 +3,6 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// Every agent loads AGENTS.md whole, Claude through CLAUDE.md's import. An agent that cuts a
-// file too long for it, or reads a second file beside it, follows rules the others never see.
-
-// The checkout's files, untracked ones included, without what .gitignore leaves out.
 const files = execFileSync(
   "git",
   ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],

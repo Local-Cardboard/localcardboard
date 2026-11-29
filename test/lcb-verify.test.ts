@@ -675,6 +675,7 @@ describe("the feature map", () => {
     prepare: "installs the git hooks",
     "prove:search-text": "the prove-search-text skill drives it",
     "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
+    "host:check": "checks this server's agent setup, not the app",
   };
   const features = resolve(".claude/skills/verify-localcardboard/features");
   const steps = readdirSync(features)
