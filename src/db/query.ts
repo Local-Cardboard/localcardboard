@@ -3,6 +3,7 @@ import {
   PgAsyncTransaction,
   type PgAsyncDatabase,
   type PgQueryResultHKT,
+  type PgTransactionConfig,
 } from "drizzle-orm/pg-core";
 
 export type Db = PgAsyncDatabase<PgQueryResultHKT>;
@@ -43,34 +44,94 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
   return async (query, options) => {
     const until = options ? Math.min(deadline, performance.now() + options.maxMs) : deadline;
     if (performance.now() >= until) throw new DeadlineExceeded();
-    const run = async (tx: Db) => {
-      // SET LOCAL lasts through a successful savepoint. Roll our settings back on
-      // success too when the caller owns the transaction. Errors roll back via Drizzle.
-      if (nested) await tx.execute(sql`SAVEPOINT timed_read_settings`);
-      const remainingMs = Math.floor(until - performance.now());
-      if (remainingMs < 1) throw new DeadlineExceeded(); // Zero disables the timeout.
-      const callerLimit = sql`NULLIF(current_setting('statement_timeout'), '0')::interval`;
-      const callerMs = sql`(EXTRACT(epoch FROM ${callerLimit}) * 1000)::int`;
-      const limit = sql`LEAST(${remainingMs}::int, ${callerMs})::text`;
-      const setting = options?.setting;
-      const extra = setting ? sql`, set_config(${setting.name}, ${setting.value}, true)` : sql``;
-      await tx.execute(sql`SELECT set_config('statement_timeout', ${limit}, true)${extra}`);
-      const value = await query(tx);
-      if (nested) {
-        await tx.execute(sql`ROLLBACK TO SAVEPOINT timed_read_settings`);
-        await tx.execute(sql`RELEASE SAVEPOINT timed_read_settings`);
-      }
-      return value;
-    };
-    const result = nested ? await db.transaction(run) : await pooledReadBefore(db, until, run);
+    const run = (tx: Db) => readUntil(tx, until, query, options?.setting);
+    const result = nested
+      ? await db.transaction((tx) => withSettingsRestored(tx, run))
+      : await pooledReadBefore(db, until, run);
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
   };
 }
 
+// A read of readsOfOneSnapshot, which takes no setting: one would last into the reads
+// after it.
+type SnapshotRead = <T>(query: (tx: Db) => Promise<T>) => Promise<T>;
+
+// The isolation levels whose transaction keeps one snapshot for all its statements.
+// READ COMMITTED takes one per statement, as READ UNCOMMITTED does in PostgreSQL.
+const ONE_SNAPSHOT = new Set(["repeatable read", "serializable"]);
+
+// Timed reads, as readsBefore's, that all see one snapshot of the database. On the pool
+// they share one REPEATABLE READ READ ONLY transaction. In the caller's transaction they
+// share its snapshot, so one that takes a snapshot per statement is refused: a savepoint
+// can't change its isolation.
+export async function readsOfOneSnapshot<T>(
+  db: Db,
+  deadline: number,
+  reads: (read: SnapshotRead) => Promise<T>,
+): Promise<T> {
+  if (is(db, PgAsyncTransaction)) {
+    const [setting] = await rows<{ isolation: string }>(
+      db,
+      sql`SELECT current_setting('transaction_isolation') AS isolation`,
+    );
+    const isolation = setting!.isolation;
+    if (!ONE_SNAPSHOT.has(isolation)) {
+      throw new Error(
+        `reads of one snapshot need a repeatable read or serializable transaction, not ${isolation}`,
+      );
+    }
+    return reads(readsBefore(db, deadline));
+  }
+  if (performance.now() >= deadline) throw new DeadlineExceeded();
+  const run = (tx: Db) =>
+    reads(async (query) => {
+      const value = await readUntil(tx, deadline, query);
+      if (performance.now() >= deadline) throw new DeadlineExceeded();
+      return value;
+    });
+  const snapshot = { isolationLevel: "repeatable read", accessMode: "read only" } as const;
+  const result = await pooledReadBefore(db, deadline, run, snapshot);
+  if (performance.now() >= deadline) throw new DeadlineExceeded();
+  return result;
+}
+
+// Sets the transaction's statement timeout to the time left before `until`, or the
+// caller's shorter one, with an optional setting, then reads.
+async function readUntil<T>(
+  tx: Db,
+  until: number,
+  query: (tx: Db) => Promise<T>,
+  setting?: { name: string; value: string },
+): Promise<T> {
+  const remainingMs = Math.floor(until - performance.now());
+  if (remainingMs < 1) throw new DeadlineExceeded(); // Zero disables the timeout.
+  const callerLimit = sql`NULLIF(current_setting('statement_timeout'), '0')::interval`;
+  const callerMs = sql`(EXTRACT(epoch FROM ${callerLimit}) * 1000)::int`;
+  const limit = sql`LEAST(${remainingMs}::int, ${callerMs})::text`;
+  const extra = setting ? sql`, set_config(${setting.name}, ${setting.value}, true)` : sql``;
+  await tx.execute(sql`SELECT set_config('statement_timeout', ${limit}, true)${extra}`);
+  return query(tx);
+}
+
+// SET LOCAL lasts through a successful savepoint. Roll our settings back on success too
+// when the caller owns the transaction. Errors roll back via Drizzle.
+async function withSettingsRestored<T>(tx: Db, run: (tx: Db) => Promise<T>): Promise<T> {
+  await tx.execute(sql`SAVEPOINT timed_read_settings`);
+  const value = await run(tx);
+  await tx.execute(sql`ROLLBACK TO SAVEPOINT timed_read_settings`);
+  await tx.execute(sql`RELEASE SAVEPOINT timed_read_settings`);
+  return value;
+}
+
 // The pool can be busy past the deadline. This timer covers only acquisition. Once
 // acquired, wait for PostgreSQL to finish or cancel the read before returning.
-function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>): Promise<T> {
+function pooledReadBefore<T>(
+  db: Db,
+  until: number,
+  run: (tx: Db) => Promise<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new DeadlineExceeded()),
@@ -79,7 +140,7 @@ function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>)
     db.transaction((tx) => {
       clearTimeout(timer);
       return run(tx);
-    })
+    }, config)
       .finally(() => clearTimeout(timer))
       .then(resolve, reject);
   });
