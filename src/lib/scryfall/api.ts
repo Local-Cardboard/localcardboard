@@ -1,4 +1,4 @@
-import { parseOrThrow } from "@/lib/parse";
+import { isStorableText, parseOrThrow, storableOrThrow } from "@/lib/parse";
 import type { HttpClient } from "@/lib/http-client";
 import {
   bulkListingShape,
@@ -26,22 +26,24 @@ export async function fetchBulkListing(
   return parseOrThrow(bulkListingShape(type), value, what);
 }
 
-// Every set, digital-only sets left out. Any set that doesn't look as expected
-// fails the run: unlike the card file, the set list has no room for odd entries.
+// Every set, digital-only sets left out. Any set that doesn't look as expected, or a
+// paper one holding text Postgres can't store, fails the run: unlike the card file, the
+// set list has no room for odd entries.
 export async function fetchSets(client: HttpClient): Promise<ScryfallSet[]> {
   const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
-  return sets
-    .map((value, index) =>
-      parseOrThrow(setShape, value, `Scryfall set list: ${label(value, index)}`),
-    )
-    .filter((set) => !set.digital);
+  return sets.flatMap((value, index) => {
+    const what = `Scryfall set list: ${label(value, index)}`;
+    const set = parseOrThrow(setShape, value, what);
+    return set.digital ? [] : [storableOrThrow(set, what)];
+  });
 }
 
 export async function fetchSymbols(client: HttpClient): Promise<ScryfallSymbol[]> {
   const symbols = await fetchList(client, `${API}/symbology`, "Scryfall symbol list");
-  return symbols.map((value, index) =>
-    parseOrThrow(symbolShape, value, `Scryfall symbol list: ${label(value, index)}`),
-  );
+  return symbols.map((value, index) => {
+    const what = `Scryfall symbol list: ${label(value, index)}`;
+    return storableOrThrow(parseOrThrow(symbolShape, value, what), what);
+  });
 }
 
 // Scryfall's type catalogs, by name: every type it knows (its catalog docs, checked
@@ -90,10 +92,12 @@ async function fetchList(client: HttpClient, url: string, what: string): Promise
   return items;
 }
 
-// "set 'blb'" or "symbol '{T}'" when the entry says what it is, else its position.
+// "set 'blb'" or "symbol '{T}'" when the entry says what it is, else its position. A
+// code or symbol Postgres can't store is written as JSON, so the run log can store it.
 function label(value: unknown, index: number): string {
   const entry = value as { code?: unknown; symbol?: unknown } | null;
-  if (typeof entry?.code === "string") return `set '${entry.code}'`;
-  if (typeof entry?.symbol === "string") return `symbol '${entry.symbol}'`;
+  const named = (text: string) => (isStorableText(text) ? `'${text}'` : JSON.stringify(text));
+  if (typeof entry?.code === "string") return `set ${named(entry.code)}`;
+  if (typeof entry?.symbol === "string") return `symbol ${named(entry.symbol)}`;
   return `entry ${index + 1}`;
 }
