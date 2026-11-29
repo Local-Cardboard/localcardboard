@@ -4,6 +4,7 @@ import { foldName, marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold"
 import { rows, type Db } from "./query";
 import { cardPrinting, cardSet, digitalPrinting, exactNamesOf, flavorNameOf } from "./schema";
 import { extraPrinting } from "./search/extras";
+import { isCurrent } from "./search/set-lookup";
 import { cardKey, cardKeyOf, isOfCard, isShown } from "./shown-printings";
 
 // The cards a deck list's entries are written as, found in the printings we hold
@@ -232,12 +233,12 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
   LIMIT 1`;
 
 // 23 sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
-// being mm on both (Nov 25, 2026).
+// being mm on both (Nov 25, 2026). A missing set's codes name nothing (decision 145).
 const setAliases = sql`SELECT ${cardSet.code} AS code,
     ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
   FROM ${cardSet}
-  WHERE ${cardSet.data}->>'arena_code' <> ${cardSet.code}
-    OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code}`;
+  WHERE ${isCurrent(cardSet)} AND (${cardSet.data}->>'arena_code' <> ${cardSet.code}
+    OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code})`;
 
 // dd1's Arena and Magic Online codes are evg, Duel Decks Anthology's own code, so a set's
 // own code comes first.

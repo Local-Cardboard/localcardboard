@@ -115,6 +115,8 @@ export const printingShape = z
     layout: z.string().min(1),
     name: z.string().min(1),
     set: z.string().min(1),
+    // The set_id lookup column reads this as a UUID: the printing's own set (decision 145).
+    set_id: scryfallId,
     collector_number: z.string().min(1),
     lang: z.string().min(1),
     released_at: date,

@@ -12,6 +12,7 @@ import {
   representativeLines,
   searchLine,
   searchLines,
+  setIdOf,
   setListLines,
   testShops,
   tulsaArea,
@@ -41,14 +42,14 @@ const scryfallId = (n: number) => ({ id: syntheticId(n) });
 // A made-up promo set, as psos is for sos.
 const promoSet = JSON.stringify({
   ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-  id: "00000000-0000-4000-8000-0000000000ee",
+  id: setIdOf("zzp"),
   code: "zzp",
   set_type: "promo",
 });
 // A made-up set of promos whose type isn't promo, as puma is for uma.
 const masterpieceSet = JSON.stringify({
   ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-  id: "00000000-0000-4000-8000-0000000000ef",
+  id: setIdOf("zzc"),
   code: "zzc",
   set_type: "masterpiece",
 });

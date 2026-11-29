@@ -6,6 +6,7 @@ import {
   loadPrintings,
   loadSets,
   markMissing,
+  setIdOf,
   setListLines,
   setsLines,
   twoCardReversibleLine,
@@ -427,7 +428,7 @@ describe("st (set type)", () => {
     await loadSets(database, [
       JSON.stringify({
         ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-        id: "00000000-0000-4000-8000-0000000000dd",
+        id: setIdOf("tdd"),
         code: "tdd",
         set_type: "duel_deck",
       }),

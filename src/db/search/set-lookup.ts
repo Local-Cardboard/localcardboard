@@ -9,7 +9,9 @@ import { setNicknameOf, squashed } from "./set-nicknames";
 // finding the sets tied to the set a term names. And what the kinds-of-set words
 // (set-kinds.ts), is:default (default.ts), the extras hidden by default (extras.ts) and
 // the representative printing's pick (representative.ts) share: a printing's set type.
-// Set fields come from the set table (decision 52).
+// Set fields come from the set table (decision 52). A code or name a search types names
+// a set that isn't missing, as one code may also be a missing set's; a printing's own
+// set is the one its set ID names (decision 145).
 
 // The set the term names, and a set tied to it.
 export const named = alias(cardSet, "named");
@@ -19,13 +21,19 @@ export const member = alias(cardSet, "member");
 // names.
 export function setsOf(values: readonly string[], related: SQL): SQL {
   return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
-    ON ${isNamed(named, values)}
-    WHERE ${related})`;
+    ON ${isNamed(named, values)} AND ${isCurrent(named)}
+    WHERE ${isCurrent(member)} AND (${related}))`;
 }
 
 // True when the set table lists a set `value` names.
 export function aSetNamed(value: string): SQL {
-  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, [value])})`;
+  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${isNamed(cardSet, [value])} AND ${isCurrent(cardSet)})`;
+}
+
+// A set Scryfall still lists: the one a code names, as the set table holds at most one
+// for each code (card_set_current_code_idx).
+export function isCurrent(set: typeof cardSet | typeof named | typeof member): SQL {
+  return sql`${set.missingSince} IS NULL`;
 }
 
 // A set's name squashed: lower-cased, without its spaces and the marks Scryfall drops
@@ -57,18 +65,18 @@ function isNamed(set: typeof cardSet | typeof named, values: readonly string[]):
   return sql`(${byName} OR ${set.code} IN (${nicknameCodes}))`;
 }
 
-// The printings whose set has one of these set types. A printing whose set the set
-// table doesn't list has none.
+// The printings whose own set has one of these set types, missing or not. A printing
+// whose set the set table doesn't list has none.
 export function setTypeIs(...setTypes: string[]): SQL {
   const setTypeList = inList(setTypes);
-  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${cardPrinting.setCode}
+  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.scryfallId} = ${cardPrinting.setId}
     AND ${cardSet.setType} IN (${setTypeList}))`;
 }
 
-// The codes of the sets with one of these set types, as a subquery, for a set code read
-// from a column other than card_printing's: the representative printing's pick reads
+// The IDs of the sets with one of these set types, as a subquery, for a set ID read from
+// a column other than card_printing's: the representative printing's pick reads
 // `matching`'s (representative.ts).
-export function setCodesOfType(...setTypes: string[]): SQL {
+export function setIdsOfType(...setTypes: string[]): SQL {
   const setTypeList = inList(setTypes);
-  return sql`SELECT ${cardSet.code} FROM ${cardSet} WHERE ${cardSet.setType} IN (${setTypeList})`;
+  return sql`SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${cardSet.setType} IN (${setTypeList})`;
 }

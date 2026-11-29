@@ -218,7 +218,7 @@ A record in a source file that doesn't look right. It is skipped and listed; a f
 An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
 
 **Missing**:
-A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but neither search nor screens show a missing printing.
+A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but neither search nor screens show a missing printing. A missing set keeps its code, and a new set may take it: a code names the set that isn't missing.
 
 **Import run**:
 One run of one import for one source (the Scryfall card file, MTGJSON's prices, one tag file, the shop file, one shop's stock), recorded in the run log, skipped and failed runs too.

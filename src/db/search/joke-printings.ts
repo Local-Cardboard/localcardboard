@@ -15,6 +15,7 @@ const jokeSet = alias(cardSet, "joke_set");
 // without an acorn stamp, a sticker sheet or a token that isn't silver-bordered (the
 // Happy Holidays Treasure); or it is a playtest card, in any set; or it is
 // silver-bordered and not a token (the Secret Lair Ponies; Unstable's tokens aren't).
+// The set is the printing's own, by its set ID (decision 145).
 const playtest = hasPromoType("playtest", joke);
 const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
   (${jokeSet.setType} = 'funny'
@@ -26,7 +27,7 @@ const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
 
 function jokeCards(which: SQL): SQL {
   return sql`SELECT ${joke.oracleId}
-  FROM ${cardPrinting} AS joke LEFT JOIN ${cardSet} AS joke_set ON ${jokeSet.code} = ${joke.setCode}
+  FROM ${cardPrinting} AS joke LEFT JOIN ${cardSet} AS joke_set ON ${jokeSet.scryfallId} = ${joke.setId}
   WHERE ${which}`;
 }
 

@@ -28,14 +28,23 @@ export async function fetchBulkListing(
 
 // Every set, digital-only sets left out. Any set that doesn't look as expected, or a
 // paper one holding text Postgres can't store, fails the run: unlike the card file, the
-// set list has no room for odd entries.
+// set list has no room for odd entries. So do two paper sets with one code, as a code
+// names one set Scryfall lists (decision 145).
 export async function fetchSets(client: HttpClient): Promise<ScryfallSet[]> {
   const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
-  return sets.flatMap((value, index) => {
+  const paper = sets.flatMap((value, index) => {
     const what = `Scryfall set list: ${label(value, index)}`;
     const set = parseOrThrow(setShape, value, what);
     return set.digital ? [] : [storableOrThrow(set, what)];
   });
+  const idOfCode = new Map<string, string>();
+  for (const { code, id } of paper) {
+    const other = idOfCode.get(code);
+    if (other !== undefined && other !== id)
+      throw new Error(`Scryfall set list: sets ${other} and ${id} both have code '${code}'`);
+    idOfCode.set(code, id);
+  }
+  return paper;
 }
 
 export async function fetchSymbols(client: HttpClient): Promise<ScryfallSymbol[]> {

@@ -463,6 +463,11 @@ export const cardPrinting = pgTable(
     setCode: text("set_code")
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),
+    // The printing's own set (decision 145). A missing set keeps its row and its code,
+    // which a new set may take, so the code alone can name two sets.
+    setId: uuid("set_id")
+      .notNull()
+      .generatedAlwaysAs(sql`(data->>'set_id')::uuid`),
     collectorNumber: text("collector_number")
       .notNull()
       .generatedAlwaysAs(sql`data->>'collector_number'`),
@@ -608,6 +613,7 @@ export const cardPrinting = pgTable(
     index("card_printing_tcgplayer_id_idx").on(table.tcgplayerId),
     index("card_printing_tcgplayer_etched_id_idx").on(table.tcgplayerEtchedId),
     index("card_printing_set_number_idx").on(table.setCode, table.collectorNumber),
+    index("card_printing_set_id_idx").on(table.setId),
     index("card_printing_oracle_id_idx").on(table.oracleId),
     // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
@@ -635,7 +641,7 @@ export const cardPrinting = pgTable(
     index("card_printing_joke_idx")
       .on(
         table.oracleId,
-        table.setCode,
+        table.setId,
         table.typeLine,
         table.securityStamp,
         table.layout,
@@ -646,36 +652,46 @@ export const cardPrinting = pgTable(
   ],
 );
 
-// Scryfall's set list, without digital-only sets. Printings refer to sets by code,
-// without a foreign key, so a set Scryfall hasn't listed yet can't block an import.
-export const cardSet = pgTable("card_set", {
-  scryfallId: uuid("scryfall_id")
-    .primaryKey()
-    .generatedAlwaysAs(sql`(data->>'id')::uuid`),
-  code: text()
-    .notNull()
-    .unique()
-    .generatedAlwaysAs(sql`data->>'code'`),
-  name: text()
-    .notNull()
-    .generatedAlwaysAs(sql`data->>'name'`),
-  setType: text("set_type")
-    .notNull()
-    .generatedAlwaysAs(sql`data->>'set_type'`),
-  releasedAt: date("released_at", { mode: "string" }).generatedAlwaysAs(releasedAt),
-  blockCode: text("block_code").generatedAlwaysAs(sql`data->>'block_code'`),
-  block: text().generatedAlwaysAs(sql`data->>'block'`),
-  parentSetCode: text("parent_set_code").generatedAlwaysAs(sql`data->>'parent_set_code'`),
-  // TCGplayer's group ID for the set.
-  tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
-  iconSvgUri: text("icon_svg_uri")
-    .notNull()
-    .generatedAlwaysAs(sql`data->>'icon_svg_uri'`),
-  data: jsonb().$type<ScryfallObject>().notNull(),
-  missingSince: date("missing_since", { mode: "string" }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+// Scryfall's set list, without digital-only sets. Printings refer to sets by ID,
+// without a foreign key, so a set Scryfall hasn't listed yet can't block an import. A
+// set Scryfall drops stays, missing, and a new set may take its code; at most one set
+// that isn't missing holds a code, and a code typed in a search names that one
+// (decision 145).
+export const cardSet = pgTable(
+  "card_set",
+  {
+    scryfallId: uuid("scryfall_id")
+      .primaryKey()
+      .generatedAlwaysAs(sql`(data->>'id')::uuid`),
+    code: text()
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'code'`),
+    name: text()
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'name'`),
+    setType: text("set_type")
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'set_type'`),
+    releasedAt: date("released_at", { mode: "string" }).generatedAlwaysAs(releasedAt),
+    blockCode: text("block_code").generatedAlwaysAs(sql`data->>'block_code'`),
+    block: text().generatedAlwaysAs(sql`data->>'block'`),
+    parentSetCode: text("parent_set_code").generatedAlwaysAs(sql`data->>'parent_set_code'`),
+    // TCGplayer's group ID for the set.
+    tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
+    iconSvgUri: text("icon_svg_uri")
+      .notNull()
+      .generatedAlwaysAs(sql`data->>'icon_svg_uri'`),
+    data: jsonb().$type<ScryfallObject>().notNull(),
+    missingSince: date("missing_since", { mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("card_set_current_code_idx")
+      .on(table.code)
+      .where(sql`${table.missingSince} IS NULL`),
+  ],
+);
 
 // Scryfall's card symbols ({T}, {W}, {2/G}, ...), with alt text for each.
 export const cardSymbol = pgTable("card_symbol", {
