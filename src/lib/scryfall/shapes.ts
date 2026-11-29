@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isStorableText, UNSTORABLE_PROBLEM } from "@/lib/parse";
 
 // What we rely on in Scryfall's objects. Fields we don't name here pass through
 // untouched and are stored as they are, so Scryfall adding a field changes nothing.
@@ -60,12 +61,18 @@ export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind
 // The bulk files we load, by their type in Scryfall's bulk-data list.
 export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags";
 
-// One file's entry in the bulk-data list, which must be the type asked for.
+// Text Postgres can store, for a field stored as text: half of a surrogate pair would be
+// stored as U+FFFD without a word, and U+0000 refused.
+const storable = <T extends z.ZodType<string>>(text: T) =>
+  text.refine(isStorableText, UNSTORABLE_PROBLEM);
+
+// One file's entry in the bulk-data list, which must be the type asked for. The run log
+// stores its address.
 export function bulkListingShape(type: BulkFileType) {
   return z.looseObject({
     type: z.literal(type),
     updated_at: z.iso.datetime({ offset: true }),
-    jsonl_download_uri: z.url(),
+    jsonl_download_uri: storable(z.url()),
     compressed_size: z.int().positive(),
   });
 }
@@ -77,18 +84,18 @@ export const listPageShape = z.looseObject({
 });
 
 // One of Scryfall's catalogs: a list of names, never empty, each written without
-// spaces at its ends and listed once, as many as Scryfall says it holds. One that
-// isn't fails the run, with no odd records allowed (decision 39).
+// spaces at its ends, in text Postgres can store, and listed once, as many as Scryfall
+// says it holds. One that isn't fails the run, with no odd records allowed (decision 39).
 export const catalogShape = z
   .looseObject({
     object: z.literal("catalog"),
     total_values: z.int(),
     data: z
       .array(
-        z
-          .string()
-          .min(1)
-          .refine((name) => name === name.trim(), "has spaces at its ends"),
+        storable(z.string().min(1)).refine(
+          (name) => name === name.trim(),
+          "has spaces at its ends",
+        ),
       )
       .min(1, "no types")
       .superRefine((names, context) => {

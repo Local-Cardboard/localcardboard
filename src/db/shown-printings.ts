@@ -30,9 +30,9 @@ export function isOfCard(key: string | SQL): SQL {
     OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ${key}::uuid))`;
 }
 
-// Whether a printing is one of the cards with these keys, spelled out as isOfCard is.
-export function isOfCards(keys: readonly string[]): SQL {
-  const list = sql`string_to_array(${keys.join(",")}, ',')::uuid[]`;
+// Whether a printing is one of the cards whose keys the uuid[] `list` holds, spelled out
+// as isOfCard is.
+export function isOfCards(list: SQL): SQL {
   return sql`(${cardPrinting.oracleId} = ANY(${list})
     OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ANY(${list})))`;
 }

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LatLng } from "@/db/geography";
 import {
   databaseFactsProblem,
   developmentDatabaseProblem,
@@ -216,12 +217,66 @@ describe("the search area (decision 74)", () => {
     expect(shown).not.toContain(String(downtownTulsa.lng));
   });
 
-  it("must have a distance above zero", async () => {
-    for (const miles of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      await expect(
-        search(database.db, { text: "shock", area: { place: downtownTulsa, miles } }),
-      ).rejects.toThrow(RangeError);
+  it("is refused before any query when its place is off the earth or its distance isn't one", async () => {
+    const offEarth = (place: LatLng) =>
+      [
+        { place, miles: 10 },
+        `a search area around ${place.lat},${place.lng} isn't on the earth`,
+      ] as const;
+    const notDistance = (miles: number) =>
+      [{ place: downtownTulsa, miles }, `a search area of ${miles} miles isn't an area`] as const;
+    const queries = [vi.spyOn(database.db, "transaction"), vi.spyOn(database.db, "execute")];
+    try {
+      for (const [area, message] of [
+        // PostGIS would search at latitude -20 instead.
+        offEarth({ ...downtownTulsa, lat: 200 }),
+        offEarth({ ...downtownTulsa, lat: -90.5 }),
+        offEarth({ ...downtownTulsa, lng: 180.5 }),
+        offEarth({ ...downtownTulsa, lat: Number.POSITIVE_INFINITY }),
+        // PostGIS would find no shop in it.
+        offEarth({ ...downtownTulsa, lng: Number.NaN }),
+        // @ts-expect-error JavaScript callers can supply numeric strings.
+        offEarth({ ...downtownTulsa, lat: "36" }),
+        // @ts-expect-error A boolean longitude would coerce to zero.
+        offEarth({ ...downtownTulsa, lng: false }),
+        // @ts-expect-error JavaScript callers can supply numeric strings.
+        notDistance("10"),
+        // @ts-expect-error A boolean distance would coerce to one mile.
+        notDistance(true),
+        notDistance(0),
+        notDistance(-1),
+        notDistance(Number.NaN),
+        notDistance(Number.POSITIVE_INFINITY),
+        // Its metres overflow to Infinity, which PostGIS would read as everywhere.
+        notDistance(Number.MAX_VALUE),
+      ]) {
+        await expect(search(database.db, { text: "shock", area })).rejects.toThrow(
+          new RangeError(message),
+        );
+      }
+      for (const spy of queries) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of queries) spy.mockRestore();
     }
+  });
+
+  it("may be anywhere on the earth, the poles and the antimeridian too", async () => {
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
+    const milesAway = async (place: LatLng, miles = 10_000) => {
+      const [shock] = (await find("shock", { area: { place, miles } })).cards;
+      return shock?.shops.map((shop) => shop.distanceMiles);
+    };
+    const [fromDowntown] = (await milesAway(downtownTulsa, tulsa.miles)) ?? [];
+    expect(fromDowntown).toBeCloseTo(0.7, 1);
+    // Every longitude at a pole is the pole, and 180 and -180 are one meridian.
+    const [fromNorthPole] = (await milesAway({ lat: 90, lng: 180 })) ?? [];
+    expect(fromNorthPole).toBeGreaterThan(3_000);
+    expect((await milesAway({ lat: 90, lng: -180 }))?.[0]).toBeCloseTo(fromNorthPole!, 6);
+    expect((await milesAway({ lat: 90, lng: 0 }))?.[0]).toBeCloseTo(fromNorthPole!, 6);
+    const [fromSouthPole] = (await milesAway({ lat: -90, lng: -180 })) ?? [];
+    expect(fromSouthPole).toBeGreaterThan(fromNorthPole!);
+    const [fromEast] = (await milesAway({ lat: 0, lng: 180 })) ?? [];
+    expect((await milesAway({ lat: 0, lng: -180 }))?.[0]).toBeCloseTo(fromEast!, 6);
   });
 });
 
