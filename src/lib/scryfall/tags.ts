@@ -1,7 +1,5 @@
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
-import { createGunzip } from "node:zlib";
 import { z } from "zod";
+import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem } from "@/lib/parse";
 import { isScryfallId, scryfallId, type BulkFileType, type TagKind } from "./shapes";
@@ -203,10 +201,7 @@ export async function* readTags(
 ): AsyncGenerator<TagRead> {
   const file = fileName(path);
   const odd = (record: Omit<OddRecord, "file">) => tally.skip({ file, ...record });
-  const lines = createInterface({
-    input: createReadStream(path).pipe(createGunzip()),
-    crlfDelay: Infinity,
-  });
+  const lines = gzipLines(path);
   for await (const line of lines) {
     if (line.trim() === "") continue;
     tally.lines += 1;

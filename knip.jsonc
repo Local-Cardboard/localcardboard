@@ -10,7 +10,8 @@
   // Unmarked, for the tests alone: the fake downloads test/command.ts loads into an
   // import command with node --import, the tripwire test/scryfall-transport.test.ts loads
   // the same way, the process test/scryfall-pace.test.ts starts to take turns beside
-  // another, and the command test/scryfall-transport.test.ts starts to wait for a turn.
+  // another, the command test/scryfall-transport.test.ts starts to wait for a turn, and
+  // the import run test/command.ts starts with its download damaged.
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
     ".claude/hooks/{bash-guard,graph-update,card-database-tests}.mjs!",
@@ -20,6 +21,7 @@
     "src/lib/deck/command.ts!",
     "src/tools/{ci-times,memory-search,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
+    "test/damaged-download.ts",
     "test/fake-downloads.ts",
     "test/scryfall-pace-sender.ts",
     "test/scryfall-tripwire.ts",
