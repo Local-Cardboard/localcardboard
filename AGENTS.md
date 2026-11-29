@@ -21,7 +21,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - **The design, the data model and their trade-offs:** `docs/architecture.md`; each decision with its reasons is one file in `docs/adr/` (decision 49 is `docs/adr/0049-*.md`).
 - **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
 - **The product's words** (player, shop, printing, stock line, and the words to avoid): `GLOSSARY.md`. Adding a term or recording a decision: `docs/agents/domain.md`.
-- **What Ronny has told agents, and project state the repo doesn't record:** the shared memory in Notion (decision 97). Search it before starting a task, and before you finish, update any note your work made wrong. Saving and fixing a note: `docs/agents/memory.md`.
+- **What Ronny has told agents, and project state the repo doesn't record:** the shared memory in Mem0 (decision 146). Its plugin's hooks search it at a session's first prompt. Search again with `search_memories` before the first edit in an area those memories don't cover. Keeping and correcting a fact, and where a ruled-out approach goes: `docs/agents/memory.md`.
+- **What this thread did before a compaction, a handoff or a switch of provider:** T3's record of the thread. Read it with `t3_thread_read` before the next edit, as a handoff carries at most 64 KB and drops attachments, tool state and reasoning.
 - **Installing dependencies, tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
 - **Where code lives and what depends on it:** `docs/agents/code-graph.md`.
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
