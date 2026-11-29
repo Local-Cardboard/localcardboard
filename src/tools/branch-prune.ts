@@ -75,12 +75,7 @@ const PullRequests = z.array(
 );
 
 function git(args: string[], input?: string): string {
-  return execFileSync("git", args, {
-    encoding: "utf8",
-    input,
-    stdio: ["pipe", "pipe", "pipe"],
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  return execFileSync("git", args, { encoding: "utf8", input, stdio: "pipe" });
 }
 
 function lines(text: string): string[] {
@@ -226,7 +221,11 @@ function quote(text: string): string {
   return `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
-function writeUnpushed(file: string, unpushed: Sorted[]): void {
+function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
+  if (unpushed.length === 0) {
+    console.log("No unpushed branches to list.");
+    return;
+  }
   const rows = unpushed.map(({ name, tip, date, subject }) => {
     const commits = git(["rev-list", "--count", `${TRUNK}..${tip}`]).trim();
     const paths = lines(git(["log", "--format=", "--name-only", `${TRUNK}..${tip}`]));
@@ -235,6 +234,12 @@ function writeUnpushed(file: string, unpushed: Sorted[]): void {
   });
   const header = "branch\ttip\ttip_date\tcommits\tui\tsubject";
   writeFileSync(file, [header, ...rows].join("\n") + "\n", { mode: 0o600, flag: "wx" });
+  console.log(
+    `Listed the ${unpushed.length} unpushed branches in ${file}. To back them up to origin under backup/:`,
+  );
+  console.log(
+    `  tail -n +2 ${quote(file)} | cut -f1 | sed 's|.*|refs/heads/&:refs/heads/backup/&|' | xargs git -C ${quote(repo)} push --no-verify origin`,
+  );
 }
 
 // Writes the bundle, then proves it holds every branch at its tip.
@@ -343,16 +348,9 @@ function prune(argv: string[]): number {
     const facts = gatherFacts();
     const sorted = sortBranches(facts);
     report(sorted, facts.threads);
-    const unpushed = sorted.filter((branch) => branch.class === "unpushed");
-    if (options.unpushed && unpushed.length === 0) console.log("No unpushed branches to list.");
-    if (options.unpushed && unpushed.length > 0) {
-      writeUnpushed(options.unpushed, unpushed);
-      console.log(
-        `Listed the ${unpushed.length} unpushed branches in ${options.unpushed}. To back them up to origin under backup/:`,
-      );
-      console.log(
-        `  tail -n +2 ${quote(options.unpushed)} | cut -f1 | sed 's|.*|refs/heads/&:refs/heads/backup/&|' | xargs git -C ${quote(repo)} push --no-verify origin`,
-      );
+    if (options.unpushed) {
+      const unpushed = sorted.filter((branch) => branch.class === "unpushed");
+      listUnpushed(options.unpushed, unpushed, repo);
     }
     const candidates = toArchive(sorted);
     if (candidates.length === 0) {
@@ -366,10 +364,10 @@ function prune(argv: string[]): number {
       );
       return 0;
     }
-    const now = toArchive(sortBranches(gatherFacts()));
+    const again = toArchive(sortBranches(gatherFacts()));
     const key = (branches: Sorted[]) =>
       branches.map(({ name, tip }) => `${name} ${tip}`).join("\n");
-    if (key(now) !== key(candidates)) {
+    if (key(again) !== key(candidates)) {
       throw new Error(
         "Branches changed while the bundle was made, so nothing was archived: run it again.",
       );
