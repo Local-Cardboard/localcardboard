@@ -5,10 +5,9 @@
 //   npm run host:check             file checks and quick CLI listings, about a second
 //   npm run host:check -- --live   also claude mcp list, Codex's first prompt and agy mcp list,
 //                                  about 5 seconds
-// Its own process reads names, links, sizes, modes, settings keys and log lines, refuses any
-// path that leads to a key or token file or ~/.claude.json, and writes nothing. The CLIs it
-// runs read their own sign-ins and may refresh them, as claude mcp list does with
-// ~/.claude/.credentials.json. It never prints a setting's value or a CLI's output.
+// Its own process opens no key or token file or ~/.claude.json, even through a link, writes
+// nothing, and prints no setting's value or CLI output. The CLIs it runs read their own
+// sign-ins and may refresh them, as claude mcp list does with ~/.claude/.credentials.json.
 import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
@@ -75,13 +74,13 @@ async function orMissing<T>(read: Promise<T>): Promise<T | undefined> {
 
 const names = async (folder: string) => (await orMissing(readdir(folder)))?.sort() ?? [];
 
-// Reads a file only when its real path is none of the refused ones, so a config that has
-// become a link to a key is never opened.
-function reader(refused: string[]): Reader {
+function reader(secrets: string[]): Reader {
+  const leadsToSecret = (real: string) =>
+    secrets.some((secret) => real === secret || real.startsWith(`${secret}/`));
   async function text(path: string) {
     const real = await orMissing(realpath(path));
     if (real === undefined) return undefined;
-    if (refused.some((secret) => real === secret || real.startsWith(`${secret}/`))) {
+    if (leadsToSecret(real)) {
       throw new Error(`${path} leads to a key or token file, so it is not read`);
     }
     return orMissing(readFile(real, "utf8"));
@@ -173,7 +172,7 @@ async function privateFiles(home: string, instances: string[]) {
   return { files, mem0Keys };
 }
 
-async function refusedPaths(home: string, instances: string[]): Promise<string[]> {
+async function secretPaths(home: string, instances: string[]): Promise<string[]> {
   const { files } = await privateFiles(home, instances);
   const paths = [...files, ...PRIVATE_FOLDERS.map((folder) => join(home, folder))];
   const real = await Promise.all(paths.map((path) => orMissing(realpath(path))));
@@ -239,8 +238,11 @@ async function acpServerRunning(pid: string, instance: string): Promise<boolean>
 const shortPath = (home: string, text: string) =>
   text.replaceAll(`${home}/`, "~/").replace(/(antigravity\/[0-9a-f]{8})[0-9a-f]{56}/g, "$1…");
 
-// T3 stamps each log line with its local clock time; the running server's start is the
-// listen line within a few seconds of the start t3 policy show reports. Without one, every
+const SAME_START_SECONDS = 5;
+const DAY_SECONDS = 86_400;
+
+// T3's log lines carry only a local clock time, so the running server's start is the last
+// listen line near the start t3 policy show reports. With no start or no such line, every
 // line counts.
 function sinceStart(bootLines: string[], started: Date | undefined): string[] {
   if (!started || Number.isNaN(started.getTime())) return bootLines;
@@ -250,7 +252,7 @@ function sinceStart(bootLines: string[], started: Date | undefined): string[] {
     if (!clock || !line.includes("Listening on ")) return false;
     const at = Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
     const apart = Math.abs(at - startedAt);
-    return Math.min(apart, 86_400 - apart) <= 5;
+    return Math.min(apart, DAY_SECONDS - apart) <= SAME_START_SECONDS;
   });
   return bootLines.slice(start + 1);
 }
@@ -264,8 +266,7 @@ const POLICY = {
   providers: { allowedDrivers: ["antigravity", "claudeAgent", "codex"] },
 };
 
-// The Limits block t3 policy show prints as JSON, its drivers sorted.
-function limitsOf(output: string): unknown {
+function limitsWithSortedDrivers(output: string): unknown {
   const block = /^Limits:\n(\{\n[\s\S]*?\n\})$/m.exec(output)?.[1];
   const limits = block === undefined ? undefined : parsed(block);
   const drivers = get(limits, "providers", "allowedDrivers");
@@ -671,7 +672,7 @@ const CHECKS: Check[] = [
       const loaded =
         started !== undefined &&
         policy.stdout.includes("/etc/t3code/policy.json") &&
-        isDeepStrictEqual(limitsOf(policy.stdout), POLICY);
+        isDeepStrictEqual(limitsWithSortedDrivers(policy.stdout), POLICY);
       const log = await text(bootLog(home));
       const startedAt = started === undefined ? undefined : new Date(started);
       const drops = sinceStart(log?.split("\n") ?? [], startedAt).filter((line) =>
@@ -842,7 +843,7 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
     home,
     instances,
     run: memoizedRun(home, host.env),
-    ...reader(await refusedPaths(home, instances)),
+    ...reader(await secretPaths(home, instances)),
   };
   const lines: string[] = [];
   const counts: Record<Verdict, number> = { ok: 0, warn: 0, FAIL: 0 };

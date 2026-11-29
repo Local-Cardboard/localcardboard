@@ -32,9 +32,8 @@ describe("the agents' instructions", () => {
     expect(instructionFiles.sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
   });
 
-  // Git reads a CRLF ending, but a lone carriage return joins two patterns into one, and a
-  // trailing tab stays in the pattern, so either line matches nothing and what it names gets
-  // committed.
+  // A lone carriage return joins two patterns into one, and git keeps a trailing tab in the
+  // pattern, so either line matches nothing and what it names gets committed.
   it("ignore files through a .gitignore with no carriage return or trailing whitespace", () => {
     const lines = readFileSync(".gitignore", "utf8").split("\n");
     expect(lines.filter((line) => line.includes("\r") || /\s$/.test(line))).toEqual([]);

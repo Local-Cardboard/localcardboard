@@ -569,8 +569,12 @@ describe("host:check", () => {
     expect((await findings()).problems).toMatchObject([{ verdict: "FAIL", id: "H12" }]);
   });
 
-  // Each row plants one drift into a healthy home and names the FAIL lines it must cause.
-  const DRIFTS: [string, () => Promise<unknown>, [string, string][]][] = [
+  type Drift = [
+    what: string,
+    plant: () => Promise<unknown>,
+    fails: [check: string, text: string][],
+  ];
+  const DRIFTS: Drift[] = [
     [
       "~/.gemini/AGENTS.md as a copy",
       async () => {
@@ -790,8 +794,8 @@ describe("host:check", () => {
     ],
   ];
 
-  it.each(DRIFTS)("fails %s", async (_, drift, expected) => {
-    await drift();
+  it.each(DRIFTS)("fails %s", async (_, plant, expected) => {
+    await plant();
     expect((await findings()).problems).toMatchObject(
       expected.map(([id, text]) => fails(id, text)),
     );
