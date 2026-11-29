@@ -90,7 +90,7 @@ function tagLineShape(kind: TagKind) {
       taggings: z.array(file.tagging),
     })
     .transform((line): TagRead => ({
-      id: line.id,
+      id: line.id.toLowerCase(),
       kind,
       slug: line.slug,
       label: line.label,
@@ -165,9 +165,10 @@ export class TagTally {
   // is skipped with it, so it no longer counts as read, nor when read later.
   skip(odd: OddRecord): void {
     this.odd.add(odd);
-    if (odd.id === undefined || this.skipped.has(odd.id)) return;
-    this.skipped.add(odd.id);
-    const read = this.read.get(odd.id);
+    const id = odd.id?.toLowerCase();
+    if (id === undefined || this.skipped.has(id)) return;
+    this.skipped.add(id);
+    const read = this.read.get(id);
     if (!read) return;
     this.tags -= 1;
     this.taggings -= read.taggings;

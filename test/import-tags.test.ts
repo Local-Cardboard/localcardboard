@@ -824,16 +824,19 @@ describe("one tag file", () => {
     // aliases and all 19 taggings.
     const opponent = tagIds.opponentSacrificeMatters;
     const oddOpponent = changedTagLine(opponent, { slug: "" });
+    const upperOddOpponent = changedTagLine(opponent, { id: opponent.toUpperCase(), slug: "" });
     const changedOpponent = changedTagLine(opponent, {
       aliases: ["opponent sacrifices"],
       taggings: Array.from({ length: 19 }, (_, n) => ({ oracle_id: madeUpId(2000 + n) })),
     });
     it.each([
-      ["before", [oddOpponent, changedOpponent], 1],
-      ["after", [changedOpponent, oddOpponent], 2],
+      ["before", [oddOpponent, changedOpponent], 1, opponent],
+      ["before (uppercase ID)", [upperOddOpponent, changedOpponent], 1, opponent.toUpperCase()],
+      ["after", [changedOpponent, oddOpponent], 2, opponent],
+      ["after (uppercase ID)", [changedOpponent, upperOddOpponent], 2, opponent.toUpperCase()],
     ])(
       "keeps a tag as stored when a line showing its ID is odd %s its valid line, and counts only the tags applied",
-      async (_, opponentLines, line) => {
+      async (_, opponentLines, line, reportedId) => {
         const fake = fakeScryfallTags();
         await loadNext(fake, [tagLine(opponent)]);
         const stored = async () => ({
@@ -857,7 +860,7 @@ describe("one tag file", () => {
             {
               file: functionFile(fake),
               line,
-              id: opponent,
+              id: reportedId,
               problem: expect.stringMatching(/^slug: /),
             },
           ],
