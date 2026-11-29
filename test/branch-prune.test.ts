@@ -15,15 +15,10 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// Runs `npm run branches:prune` in a scratch repository with a branch of each class,
-// against a stand-in gh, a stand-in T3 state database, and a git that can be made to fail
-// a step or to move a branch just before the archive transaction.
-
 const SCRIPT = resolve("src/tools/branch-prune.ts");
 const TSX = resolve("node_modules/.bin/tsx");
 const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 const DAY = 24 * 60 * 60 * 1000;
-// No settings from this machine, and a fixed author.
 const GIT_ENV = {
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -50,7 +45,6 @@ function git(...args: string[]): string {
   }).trim();
 }
 
-// Changes each path in one commit on the branch checked out, and returns the commit.
 function commit(...paths: string[]): string {
   for (const path of paths) {
     mkdirSync(dirname(join(host, path)), { recursive: true });
@@ -183,7 +177,6 @@ function counts(stdout: string): Record<string, number> {
   return Object.fromEntries([...rows].map(([, name, count]) => [name, Number(count)]));
 }
 
-// The command printed on the line after the one ending with `marker`.
 function commandAfter(stdout: string, marker: string): string {
   const lines = stdout.split("\n");
   return lines[lines.findIndex((line) => line.endsWith(marker)) + 1]!.trim();

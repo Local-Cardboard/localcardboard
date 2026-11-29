@@ -14,18 +14,11 @@
 //   ahead-of-merged  a PR from it merged, but its tip is past that head   kept and named
 //   pushed-open      origin/<branch> is its tip or contains it            kept and named
 //   unpushed         anything else                                        kept, always
-// T3's threads come from $T3CODE_HOME/userdata/statev2.sqlite (~/.t3 without it), opened
-// read-only. When it can't be read, every branch counts as active, so none is archived.
-// The PRs come from `gh pr list`; when gh fails, the run stops.
-// The bundle file must not exist yet. It is written mode 0600, checked with
-// `git bundle verify`, and fetched whole into a throwaway repository, where every branch
-// must come back at its tip; --apply stops before changing anything otherwise.
-// --apply sorts the branches again, then moves each one from refs/heads/<branch> to
-// refs/lcb-archive/<date>/<branch> in one `git update-ref` transaction, each side
-// checked against the tip it was sorted at, so a branch that moves in between stops the
-// whole transaction and nothing changes. It never touches a worktree, fetches or pushes.
-// It prints the command that restores what it archived, and --unpushed prints the
-// command that backs the unpushed branches up to origin under backup/, to run by hand.
+// When T3's state database can't be read, every branch counts as active. The bundle file
+// must be new: --apply archives only once the bundle verifies and restores whole in a
+// throwaway repository, then moves each branch to refs/lcb-archive/<date>/<branch> in one
+// transaction that a branch moved since stops. It prints the restore command, and
+// --unpushed the backup command, to run by hand.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -36,30 +29,12 @@ import { z } from "zod";
 
 const TRUNK = "refs/remotes/origin/main";
 const ACTIVE_MS = 14 * 24 * 60 * 60 * 1000;
-// gh pages through the PRs up to this many; a list this long may have missed some.
 const PR_LIMIT = 10_000;
 const UI_PATH = /^(src\/app\/|src\/components\/|DESIGN\.md$)/;
 const USAGE =
   "Usage: npm run branches:prune [-- [--unpushed <file>] [--bundle <file>] [--apply --bundle <file>]]";
 
-// In the order a branch is tried against them.
-const CLASSES = [
-  "checked-out",
-  "active",
-  "merged-ancestor",
-  "merged-squash",
-  "ahead-of-merged",
-  "pushed-open",
-  "unpushed",
-] as const;
-type BranchClass = (typeof CLASSES)[number];
-const ARCHIVED: readonly BranchClass[] = ["merged-ancestor", "merged-squash"];
-const NAMED: readonly BranchClass[] = ["ahead-of-merged", "pushed-open"];
-
 type Branch = { name: string; tip: string; date: string; subject: string };
-type Sorted = Branch & { class: BranchClass };
-
-// Which branches T3's threads were on lately, or why they couldn't be read.
 type Threads = { read: true; active: Set<string> } | { read: false; reason: string };
 
 type Facts = {
@@ -69,6 +44,27 @@ type Facts = {
   mergedHeads: Map<string, string[]>;
   remote: Map<string, string>;
 };
+
+const RULES = [
+  ["checked-out", ({ name }, { checkedOut }) => checkedOut.has(name)],
+  ["active", ({ name }, { threads }) => !threads.read || threads.active.has(name)],
+  ["merged-ancestor", ({ name }, { merged }) => merged.has(name)],
+  [
+    "merged-squash",
+    ({ name, tip }, { mergedHeads }) =>
+      (mergedHeads.get(name) ?? []).some((head) => knownToContain(head, tip)),
+  ],
+  ["ahead-of-merged", ({ name }, { mergedHeads }) => mergedHeads.has(name)],
+  [
+    "pushed-open",
+    ({ name, tip }, { remote }) => remote.has(name) && knownToContain(remote.get(name)!, tip),
+  ],
+] as const satisfies readonly (readonly [string, (branch: Branch, facts: Facts) => boolean])[];
+type BranchClass = (typeof RULES)[number][0] | "unpushed";
+const CLASSES: readonly BranchClass[] = [...RULES.map(([name]) => name), "unpushed"];
+const ARCHIVED: readonly BranchClass[] = ["merged-ancestor", "merged-squash"];
+const NAMED: readonly BranchClass[] = ["ahead-of-merged", "pushed-open"];
+type Sorted = Branch & { class: BranchClass };
 
 const PullRequests = z.array(
   z.object({ state: z.string(), headRefName: z.string(), headRefOid: z.string() }),
@@ -82,8 +78,7 @@ function lines(text: string): string[] {
   return text.split("\n").filter(Boolean);
 }
 
-// False also when either commit is missing here, as a PR's head can be.
-function contains(commit: string, tip: string): boolean {
+function knownToContain(commit: string, tip: string): boolean {
   return spawnSync("git", ["merge-base", "--is-ancestor", tip, commit]).status === 0;
 }
 
@@ -134,8 +129,8 @@ function readThreads(now: number): Threads {
   if (rows.length === 0) return { read: false, reason: `${path} names no thread's branch` };
   const active = new Set<string>();
   for (const { branch, updatedAt } of rows) {
-    // A date that doesn't parse counts as recent.
-    if (!(Date.parse(String(updatedAt)) < now - ACTIVE_MS)) active.add(String(branch));
+    const at = Date.parse(String(updatedAt));
+    if (Number.isNaN(at) || at >= now - ACTIVE_MS) active.add(String(branch));
   }
   return { read: true, active };
 }
@@ -156,7 +151,11 @@ function mergedHeads(): Map<string, string[]> {
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 },
   );
   const prs = PullRequests.parse(JSON.parse(out));
-  if (prs.length >= PR_LIMIT) throw new Error(`gh listed ${prs.length} PRs, its limit here.`);
+  if (prs.length >= PR_LIMIT) {
+    throw new Error(
+      `gh listed ${prs.length} PRs, as many as --limit allows, so some may be missing.`,
+    );
+  }
   const heads = new Map<string, string[]>();
   for (const pr of prs) {
     if (pr.state !== "MERGED") continue;
@@ -188,23 +187,6 @@ function gatherFacts(): Facts {
     remote: new Map(lines(remote).map((line) => line.split(" ") as [string, string])),
   };
 }
-
-// Each class but unpushed, with the test a branch must pass to take it.
-const RULES: [BranchClass, (branch: Branch, facts: Facts) => boolean][] = [
-  ["checked-out", ({ name }, { checkedOut }) => checkedOut.has(name)],
-  ["active", ({ name }, { threads }) => !threads.read || threads.active.has(name)],
-  ["merged-ancestor", ({ name }, { merged }) => merged.has(name)],
-  [
-    "merged-squash",
-    ({ name, tip }, { mergedHeads }) =>
-      (mergedHeads.get(name) ?? []).some((head) => contains(head, tip)),
-  ],
-  ["ahead-of-merged", ({ name }, { mergedHeads }) => mergedHeads.has(name)],
-  [
-    "pushed-open",
-    ({ name, tip }, { remote }) => remote.has(name) && contains(remote.get(name)!, tip),
-  ],
-];
 
 function sortBranches(facts: Facts): Sorted[] {
   return branches().map((branch) => ({
@@ -242,8 +224,7 @@ function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
   );
 }
 
-// Writes the bundle, then proves it holds every branch at its tip.
-function bundle(file: string, branches: Sorted[]): void {
+function writeVerifiedBundle(file: string, branches: Sorted[]): void {
   if (existsSync(file)) throw new Error(`${file} exists already: give a new file.`);
   const refs = branches.map(({ name }) => `refs/heads/${name}\n`).join("");
   const umask = process.umask(0o077);
@@ -357,7 +338,7 @@ function prune(argv: string[]): number {
       console.log("Nothing to archive.");
       return 0;
     }
-    if (options.bundle) bundle(options.bundle, candidates);
+    if (options.bundle) writeVerifiedBundle(options.bundle, candidates);
     if (!options.apply) {
       console.log(
         `Dry run: nothing changed. --apply --bundle <file> archives the ${candidates.length} branches.`,
