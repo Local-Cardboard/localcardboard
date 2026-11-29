@@ -1,8 +1,9 @@
+import { sql } from "drizzle-orm";
 import type { Area } from "@/db/geography";
-import { isTimedOut, readsBefore, type Db } from "@/db/query";
-import { listCountedShops, type FoundShop } from "@/db/shops";
-import { cardsStock } from "@/db/stock";
-import { findWrittenCards, type WrittenCard } from "@/db/written-cards";
+import { isTimedOut, readsBefore, rows, type Db } from "@/db/query";
+import { countedShopsJson, readCountedShops, type FoundShop } from "@/db/shops";
+import { cardsStockJson } from "@/db/stock";
+import { readWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import { coverDeck, type DeckCover, type Need, type PrintingMode } from "./cover";
 import { includedSections, type DeckEntry, type DeckList, type OptionalSection } from "./deck-list";
 
@@ -46,22 +47,40 @@ export async function checkDeck(
     mostStockLines,
   }: DeckCheckOptions = {},
 ): Promise<DeckCheck> {
-  const read = readsBefore(db, performance.now() + timeLimitMs);
+  const deadline = performance.now() + timeLimitMs;
+  const read = readsBefore(db, deadline);
   const sections = includedSections(include);
   const counted = deck.entries.filter(({ section }) => sections.has(section));
+  // One statement, so the cards, the stock and the shops ranked are one committed state: a
+  // statement reads one snapshot whatever the caller's isolation, and sees its own writes.
+  const written = writtenCards(counted);
+  const cardKeys = sql`ARRAY(SELECT DISTINCT card_key::uuid FROM written
+    WHERE card_key IS NOT NULL)`;
+  const stockJson = cardsStockJson(cardKeys, { area, most: mostStockLines });
+  const shopsJson = countedShopsJson({ area });
   try {
-    const cards = await read((tx) => findWrittenCards(tx, counted));
+    const [found] = await read((tx) =>
+      rows<{ cards: string; stock: string; shops: string }>(
+        tx,
+        sql`WITH written AS MATERIALIZED (${written})
+          SELECT (SELECT COALESCE(json_agg(written ORDER BY place), '[]')::text FROM written)
+              AS cards,
+            ${stockJson.json} AS stock, ${shopsJson} AS shops`,
+      ),
+    );
+    const cards = readWrittenCards(found!.cards);
     const entries = counted.map((entry, place) => ({ entry, card: cards[place]! }));
     const needs = entries.flatMap(({ entry, card }): Need[] =>
       card.found === "card"
         ? [{ entry, cardKey: card.cardKey, printing: card.printing?.scryfallId ?? null }]
         : [],
     );
-    const cardKeys = [...new Set(needs.map(({ cardKey }) => cardKey))];
-    const stock = await read((tx) => cardsStock(tx, cardKeys, { area, most: mostStockLines }));
-    const shops = await read((tx) => listCountedShops(tx, { area }));
+    const stock = stockJson.read(found!.stock);
+    const shops = readCountedShops(found!.shops);
     const reached = shopsBefore(shops, stock.firstShopLeftOut);
     const cover = coverDeck(needs, stock.copies, reached, mode);
+    // Ranking counts against the time limit too.
+    if (performance.now() >= deadline) return { ok: false, refusal: "timed-out" };
     return { ok: true, entries, cover, shopsLeftOut: shops.length - reached.length };
   } catch (error) {
     if (isTimedOut(error)) return { ok: false, refusal: "timed-out" };

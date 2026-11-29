@@ -185,8 +185,9 @@ export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {
 
 // `--check`: the run's own reader against the real files, their rows drained instead of
 // staged, and nothing written to the database. A file with no TCGplayer prices is
-// reported, not stopped. Linking prices to printings needs the catalogue, so it isn't
-// covered.
+// reported, not stopped. Linking prices to printings happens in the save, so it isn't
+// covered: it needs the catalogue, and an MTGJSON ID listed with two Scryfall IDs has
+// its prices withheld there (decision 144).
 export async function checkPrices(client: HttpClient): Promise<PriceCheckReport> {
   const { tally, find, read } = priceReader(client);
   const file = await find();
