@@ -354,6 +354,138 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     expect(await shockAtShops()).toEqual([["test-downtown", 4, "2026-11-03T00:00:00.000Z"]]);
   });
 
+  // Each stock is named by its source and the day it arrived.
+  const stockOf = (name: string, lines: ShopStockLine[]): [string, ShopStock] => {
+    const [, source, date] = /^(\w+)@(.+)$/.exec(name)!;
+    return [name, stockAt(`2026-11-${date}`, lines, { source })];
+  };
+
+  // Every order of `items`.
+  const orders = <T>(items: readonly T[]): T[][] =>
+    items.length <= 1
+      ? [[...items]]
+      : items.flatMap((item, index) =>
+          orders(items.toSpliced(index, 1)).map((rest) => [item, ...rest]),
+        );
+
+  // What the card's page shows of Shock and which source's line it is, after writing the
+  // stocks in each order, each order from no stock at all.
+  async function shockInEveryOrder(stocks: [string, ShopStock][]) {
+    const ends: Record<string, unknown> = {};
+    for (const order of orders(stocks)) {
+      await database.rows(sql`TRUNCATE stock_line, dropped_stock_line, stock_arrival`);
+      for (const [, stock] of order) await writeShopStock(database.db, stock);
+      const sources = (await stored())
+        .filter((line) => line.name === "Shock")
+        .map((line) => line.source);
+      ends[order.map(([name]) => name).join(" ")] = { shock: await shockAtShops(), sources };
+    }
+    return ends;
+  }
+
+  const endsEveryTime = (ends: Record<string, unknown>, end: unknown) =>
+    expect(ends).toEqual(Object.fromEntries(Object.keys(ends).map((order) => [order, end])));
+
+  it.each([
+    ["stays gone once its last source drops it", [], []],
+    ["stays the later stock's though an earlier one comes last", [shock({ quantity: 2 })], [2]],
+  ])("ends the same in every order of writing: a line %s", async (_, latestLines, counts) => {
+    const ends = await shockInEveryOrder([
+      stockOf("a@01", [shock({ quantity: 1 })]),
+      stockOf("a@03", latestLines),
+    ]);
+    const shown = counts.map((count) => ["test-downtown", count, "2026-11-03T00:00:00.000Z"]);
+    endsEveryTime(ends, { shock: shown, sources: counts.map(() => "a") });
+  });
+
+  it("ends a line in every order of writing when the stock that took it over is dropped by its own source's later one", async () => {
+    // b listed Shock, a took it over, then a's later stock left it out. Written in the order
+    // they arrived, nothing hands the line back to b.
+    const ends = await shockInEveryOrder([
+      stockOf("b@01", [shock({ quantity: 1 })]),
+      stockOf("a@02", [shock({ quantity: 2 })]),
+      stockOf("a@04", [firebolt()]),
+    ]);
+    endsEveryTime(ends, { shock: [], sources: [] });
+  });
+
+  it("keeps a line taken over by another source, in every order, after the first one's empty stock", async () => {
+    const ends = await shockInEveryOrder([
+      stockOf("a@01", [shock({ quantity: 2 })]),
+      stockOf("b@02", [shock({ quantity: 5 })]),
+      stockOf("a@03", []),
+    ]);
+    endsEveryTime(ends, {
+      shock: [["test-downtown", 5, "2026-11-02T00:00:00.000Z"]],
+      sources: ["b"],
+    });
+  });
+
+  it("gives a line, in every order, to the source that listed it last, though an earlier holder dropped it after", async () => {
+    // c took the line over from a before a's later stock left it out: a's drop isn't c's.
+    const ends = await shockInEveryOrder([
+      stockOf("b@01", [shock({ quantity: 1 })]),
+      stockOf("a@02", [shock({ quantity: 2 })]),
+      stockOf("c@03", [shock({ quantity: 7 })]),
+      stockOf("a@04", []),
+    ]);
+    endsEveryTime(ends, {
+      shock: [["test-downtown", 7, "2026-11-03T00:00:00.000Z"]],
+      sources: ["c"],
+    });
+  });
+
+  it("ends a line in every order once the source that listed it last drops it, whoever listed it before", async () => {
+    const ends = await shockInEveryOrder([
+      stockOf("b@01", [shock({ quantity: 1 })]),
+      stockOf("a@02", [shock({ quantity: 2 })]),
+      stockOf("c@03", [shock({ quantity: 7 })]),
+      stockOf("c@05", [firebolt()]),
+    ]);
+    endsEveryTime(ends, { shock: [], sources: [] });
+  });
+
+  it("ends a line in every order when the source first in byte order lists it at the same time, then drops it", async () => {
+    const ends = await shockInEveryOrder([
+      stockOf("alpha@02", [shock({ quantity: 2 })]),
+      stockOf("Zeta@02", [shock({ quantity: 7 })]),
+      stockOf("Zeta@03", []),
+    ]);
+    endsEveryTime(ends, { shock: [], sources: [] });
+  });
+
+  it("refuses a line a later stock from another source dropped, keeping the source's stock and its arrival", async () => {
+    // a listed Firebolt on Nov 2, then left it out: a stock from b that arrived before then
+    // writes no Firebolt, but its line must still be one the stock table takes.
+    await write([shock({ quantity: 3 })], { source: "b", ...day("2026-11-01") });
+    await write([firebolt()], { source: "a", ...day("2026-11-02") });
+    await write([], { source: "a", ...day("2026-11-04") });
+    await expect(
+      write([firebolt({ quantity: -1 })], { source: "b", ...day("2026-11-01T12:00Z") }),
+    ).rejects.toThrow(
+      "a stock line's count must be 0 or more, not -1 (test-downtown's stock line of " +
+        `printing ${printingId("Firebolt")}: nonfoil, near_mint, en)`,
+    );
+    expect(await shockAtShops()).toEqual([["test-downtown", 3, "2026-11-01T00:00:00.000Z"]]);
+    // b's latest stock is still the one of Nov 1.
+    expect(
+      await write([shock({ quantity: 4 })], { source: "b", ...day("2026-11-01T06:00Z") }),
+    ).toEqual({ kind: "written", lines: 1 });
+    expect(await shockAtShops()).toEqual([["test-downtown", 4, "2026-11-01T06:00:00.000Z"]]);
+  });
+
+  it("refuses a line another source's later stock holds, keeping the source's stock", async () => {
+    await write([shock({ quantity: 3 })], { source: "b", ...day("2026-11-01") });
+    await write([firebolt()], { source: "a", ...day("2026-11-03") });
+    await expect(
+      write([firebolt({ quantity: -1 })], { source: "b", ...day("2026-11-02") }),
+    ).rejects.toThrow("a stock line's count must be 0 or more, not -1");
+    expect(await summary()).toEqual([
+      "test-downtown Firebolt nonfoil a",
+      "test-downtown Shock nonfoil b",
+    ]);
+  });
+
   it("takes stock written before the migration as each source's latest", async () => {
     await write([shock({ quantity: 2 }), firebolt({ shopPrice: "0.50" })], day("2026-11-02"));
     await write([shock()], { shop: "test-midtown", source: "a-file", ...day("2026-11-01") });
@@ -533,11 +665,18 @@ describe("the stock table's rules, on a write", () => {
       "a printing that isn't in Scryfall's file",
       shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
     ],
-  ])("refuse %s, and the shop's earlier stock stays", async (_, line) => {
-    await write([firebolt()]);
-    await expect(write([shock({ finish: "foil" }), line])).rejects.toThrow();
-    expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
-  });
+  ])(
+    "refuse %s, in a source's latest stock or a stale one, and the shop's earlier stock stays",
+    async (_, line) => {
+      await write([firebolt()]);
+      const stale = { arrivedAt: new Date(arrived.getTime() - 60_000) };
+      for (const changes of [{}, stale]) {
+        await expect(write([shock({ finish: "foil" }), line], changes)).rejects.toThrow();
+      }
+      expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
+      expect(await database.rows(sql`SELECT FROM dropped_stock_line`)).toEqual([]);
+    },
+  );
 
   async function refusal(
     lines: ShopStockLine[],
