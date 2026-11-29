@@ -236,8 +236,7 @@ function writeVerifiedBundle(file: string, branches: Sorted[]): void {
   git(["bundle", "verify", "-q", file]);
   const scratch = mkdtempSync(join(tmpdir(), "branch-prune-"));
   try {
-    git(["init", "-q", "--bare", scratch]);
-    git(["-C", scratch, "fetch", "-q", file, "refs/heads/*:refs/heads/*"]);
+    git(["clone", "-q", "--bare", file, scratch]);
     const restored = git([
       "-C",
       scratch,

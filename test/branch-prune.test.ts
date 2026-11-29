@@ -301,7 +301,7 @@ describe("npm run branches:prune", () => {
     expect(existsSync(join(host, "branches.bundle"))).toBe(false);
   });
 
-  it.each(["bundle verify", "fetch"])("archives nothing when the bundle's %s fails", (step) => {
+  it.each(["bundle verify", "clone"])("archives nothing when the bundle's %s fails", (step) => {
     const before = refs();
 
     const { status, stderr } = prune(["--apply", "--bundle", join(root, "branches.bundle")], {
