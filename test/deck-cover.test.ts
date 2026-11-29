@@ -49,7 +49,7 @@ describe("a shop's cover of a deck list's copies", () => {
     expect(cover).toEqual({
       covered: 3,
       mayHaveMore: false,
-      pricedSubtotalCents: 2 * 125 + 50_000,
+      pricedSubtotalCents: 2n * 125n + 50_000n,
       unpricedCopies: 0,
       needs: [{ covered: 3, mayHaveMore: false, hasExactPrinting: false }],
     });
@@ -81,7 +81,7 @@ describe("a shop's cover of a deck list's copies", () => {
     expect(coverAt([need(BOLT, 4)], lines)).toMatchObject({
       covered: 1,
       mayHaveMore: true,
-      pricedSubtotalCents: 100,
+      pricedSubtotalCents: 100n,
       needs: [{ covered: 1, mayHaveMore: true }],
     });
   });
@@ -90,8 +90,29 @@ describe("a shop's cover of a deck list's copies", () => {
     const lines = [copies("downtown", LEA, 5, null), copies("downtown", M11, 1, 9_999)];
     expect(coverAt([need(BOLT, 3)], lines)).toMatchObject({
       covered: 3,
-      pricedSubtotalCents: 9_999,
+      pricedSubtotalCents: 9_999n,
       unpricedCopies: 2,
+    });
+  });
+
+  it("keeps the subtotal exact to the cent for the largest deck list at the dearest shop price", () => {
+    // 903 entries of 999 copies at $99,999,999.99, the most a stock line's shop price
+    // holds: past 2^53 cents, where a number rounds to an even neighbour.
+    const needs = Array.from({ length: 903 }, () => need(BOLT, 999));
+    const cover = coverAt(needs, [copies("downtown", M11, 903 * 999, 9_999_999_999)]);
+    expect(cover.covered).toBe(903 * 999);
+    expect(cover.pricedSubtotalCents).toBe(9_020_969_999_097_903n);
+    // The deck list's most entries, each of its most copies.
+    const most = Array.from({ length: 1_000 }, () => need(BOLT, 999));
+    const mostCover = coverAt(most, [copies("downtown", M11, 1_000 * 999, 9_999_999_999)]);
+    expect(mostCover.pricedSubtotalCents).toBe(9_989_999_999_001_000n);
+  });
+
+  it("costs nothing when no copy it covers has a shop price", () => {
+    expect(coverAt([need(BOLT, 3)], [copies("downtown", LEA, 5, null)])).toMatchObject({
+      covered: 3,
+      pricedSubtotalCents: 0n,
+      unpricedCopies: 3,
     });
   });
 
@@ -99,7 +120,7 @@ describe("a shop's cover of a deck list's copies", () => {
     expect(coverAt([need(SHOCK, 2)], [copies("downtown", M11, 4, 100)])).toEqual({
       covered: 0,
       mayHaveMore: false,
-      pricedSubtotalCents: 0,
+      pricedSubtotalCents: 0n,
       unpricedCopies: 0,
       needs: [{ covered: 0, mayHaveMore: false, hasExactPrinting: false }],
     });
@@ -119,7 +140,7 @@ describe("exact printings", () => {
       { covered: 1, mayHaveMore: false, hasExactPrinting: true },
       { covered: 2, mayHaveMore: false, hasExactPrinting: true },
     ]);
-    expect(cover.pricedSubtotalCents).toBe(500 + 2 * 100);
+    expect(cover.pricedSubtotalCents).toBe(500n + 2n * 100n);
   });
 
   it("cover none of an entry naming no printing, which is the deck's shortfall", () => {
@@ -174,8 +195,8 @@ describe("the counted shops", () => {
         pricedSubtotalCents,
       ]),
     ).toEqual([
-      ["midtown", 2, 400],
-      ["downtown", 1, 100],
+      ["midtown", 2, 400n],
+      ["downtown", 1, 100n],
     ]);
   });
 });

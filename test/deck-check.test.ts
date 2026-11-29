@@ -10,6 +10,7 @@ import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { checkDeck, type DeckCheck, type DeckCheckOptions } from "@/lib/deck/check";
+import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
 import {
   hasRealPostgres,
@@ -372,6 +373,43 @@ describe("npm run deck", { timeout: 30_000 }, () => {
     return { status: ran.status, error: ran.stderr.trim() };
   };
   const saved = resolve("test/fixtures/moxfield-deck.json");
+
+  // Runs in this process on the test database, with `input` as standard input.
+  const deckPrints = async (args: string[], input: string) => {
+    let out = "";
+    await runDeckCommand(args, {
+      withDb: (work) => work(database.db),
+      readStdin: async () => input,
+      print: (text) => (out += `${text}\n`),
+    });
+    return out.trim().split("\n");
+  };
+
+  it("prints each shop's subtotal to the cent, past what a number holds", async () => {
+    // 903 entries of 999 copies, all at downtown's $99,999,999.99, the most a stock
+    // line's shop price holds.
+    const shock = printingId("Shock");
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: shock, quantity: 903 * 999, shopPrice: "99999999.99" },
+      { shop: "test-oklahoma-city", scryfallId: shock, quantity: 3, shopPrice: "1.35" },
+      {
+        shop: "test-oklahoma-city",
+        scryfallId: shock,
+        finish: "foil",
+        quantity: 2,
+        shopPrice: null,
+      },
+      { shop: "test-midtown", scryfallId: shock, quantity: 1, shopPrice: null },
+    ]);
+    const paste = Array.from({ length: 903 }, () => "999 Shock").join("\n");
+    const printed = await deckPrints(["--paste", "-"], paste);
+    // Each shop's line, without the entries it is short of.
+    expect(printed.filter((line) => line.startsWith("  test-"))).toEqual([
+      "  test-downtown: 902097 of 902097 copies, $90209699990979.03",
+      "  test-oklahoma-city: 5 of 902097 copies, $4.05, 2 copies with no shop price",
+      "  test-midtown: 1 of 902097 copies, 1 copy with no shop price",
+    ]);
+  });
 
   it("exits with 1 on a mode it doesn't know, or a search area that isn't one", () => {
     expect(deckCommand("--saved", saved, "--mode", "both")).toEqual({
