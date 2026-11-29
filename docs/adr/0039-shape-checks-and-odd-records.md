@@ -19,3 +19,4 @@ Imports check the shape of what they receive and fail loudly on a format change;
 
 - Oct 30, 2026, narrowed (Ronny, [PR #62](https://github.com/healingpro/localcardboard/pull/62)): added the two exceptions, which the M2 spec and [issue #26](https://github.com/healingpro/localcardboard/issues/26) already recorded and the import already follows
 - Nov 1, 2026, widened (Ronny, [issue #106](https://github.com/healingpro/localcardboard/issues/106)): Scryfall's type catalogs joined the exception, now that each run stores them
+- Nov 29, 2026, widened (decision 143): a printing ID the card file has on two lines that would store different data, or on a line that fails its checks and one that passes, is an odd record too, and its stored row is left as it was
