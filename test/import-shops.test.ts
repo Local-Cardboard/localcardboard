@@ -380,6 +380,77 @@ describe("importShopFile", () => {
       { status: "failed", fileUri: bad, counts: { peakMemoryMb }, error },
     ]);
   });
+
+  it("logs malformed JSON even when the parser quotes a raw NUL", async () => {
+    const bad = await shopFile("bad.json", []);
+    await writeFile(bad, '[{"slug": \0}]');
+    const error = expect.stringContaining("\\u0000");
+    expect(await importShopFile(database.db, bad)).toMatchObject({ status: "failed", error });
+    expect(await runs()).toMatchObject([{ status: "failed", error }]);
+    expect(await shops()).toEqual([]);
+  });
+
+  it.each(["bad\0slug", "bad\ud800slug"])("logs the invalid slug %j", async (slug) => {
+    const bad = await shopFile("bad.json", [{ ...withEvents, slug }]);
+    const error = expect.stringContaining(`shop 1 (${JSON.stringify(slug).slice(1, -1)}): slug`);
+    expect(await importShopFile(database.db, bad)).toMatchObject({ status: "failed", error });
+    expect(await runs()).toMatchObject([{ status: "failed", error }]);
+    expect(await shops()).toEqual([]);
+  });
+
+  // Each reached PostgreSQL before, which refused the first three mid-save and stored
+  // U+FFFD for the last two.
+  it.each([
+    ["weeklyEvents.1.feeCents must be at most", { feeCents: 2147483648 }],
+    ["scheduleCheckedOn must be in year 1 or later", {}, "0000-01-01"],
+    ["weeklyEvents.1.name has a NUL character", { name: "Friday\u0000Night" }],
+    ["weeklyEvents.1.name has half of a surrogate pair", { name: "Friday \ud83d" }],
+    ["weeklyEvents.1.note has half of a surrogate pair", { note: "\ude00 dice" }],
+  ] as const)(
+    "logs a failed row naming %s and leaves the stored shops",
+    async (field, event, date?: string) => {
+      await importShopFile(database.db, await shopFile("shops.json", [withEvents]));
+      const before = { shops: await shops(), events: await events() };
+      const scheduleCheckedOn = date ?? withEvents.scheduleCheckedOn;
+      const [thursday, friday] = withEvents.weeklyEvents!;
+      const bad = await shopFile("bad.json", [
+        { ...withEvents, scheduleCheckedOn, weeklyEvents: [thursday, { ...friday, ...event }] },
+      ]);
+
+      const error = `the shop file is invalid:\nshop 1 (game-night): ${field}`;
+      expect(await importShopFile(database.db, bad)).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining(error),
+      });
+      expect({ shops: await shops(), events: await events() }).toEqual(before);
+      expect(await runs()).toMatchObject([{ status: "succeeded" }, { status: "failed" }]);
+    },
+  );
+
+  it("stores the largest fee, a leap day and a supplementary character as given, then changes nothing", async () => {
+    const [thursday, friday] = withEvents.weeklyEvents!;
+    const boundary = {
+      ...withEvents,
+      scheduleCheckedOn: "2028-02-29",
+      weeklyEvents: [
+        thursday!,
+        { ...friday!, name: "Dragon Night \u{1F409}", feeCents: 2147483647 },
+      ],
+    };
+    const path = await shopFile("boundary.json", [boundary]);
+
+    await importShopFile(database.db, path);
+    const [stored] = await shops();
+    expect(stored?.scheduleCheckedOn).toBe("2028-02-29");
+    expect((await events())[1]).toMatchObject({
+      name: "Dragon Night \u{1F409}",
+      feeCents: 2147483647,
+    });
+    expect(await importShopFile(database.db, path)).toMatchObject({
+      status: "succeeded",
+      counts: { added: [], updated: [], unchanged: 1, eventsWritten: 0 },
+    });
+  });
 });
 
 describe("describeShopLosses", () => {
