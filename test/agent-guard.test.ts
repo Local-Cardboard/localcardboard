@@ -7,45 +7,31 @@ import {
   openSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decide, DEFAULT_MODE, guardHome, readMode } from "../.claude/hooks/agent-guard.mjs";
 import { DIALECTS } from "../.claude/hooks/guard-dialects.mjs";
 import { RULES } from "../.claude/hooks/guard-rules.mjs";
+import {
+  denies,
+  ENFORCE,
+  makeHome,
+  passes,
+  payload as callIn,
+  readTable,
+  tableFailures,
+} from "../.claude/hooks/guard-self-test.mjs";
 
 // The shell guard (decision 147) against a made-up home that holds every secret it keeps,
 // each a placeholder (test/fixtures/agent-guard/home.json), with the calls run in one of
 // its worktrees. rules.json holds each rule's cases and near misses; real-commands.json
 // holds real commands agents ran here, sanitized, that the guard must let through.
 
-interface Layout {
-  worktree: string;
-  files: string[];
-  folders: string[];
-  links: Record<string, string>;
-}
-
-const FIXTURES = "test/fixtures/agent-guard";
-const layout = JSON.parse(readFileSync(`${FIXTURES}/home.json`, "utf8")) as Layout;
-const rules = JSON.parse(readFileSync(`${FIXTURES}/rules.json`, "utf8")) as {
-  deny: Record<string, string[]>;
-  allow: string[];
-};
-const realCommands = JSON.parse(readFileSync(`${FIXTURES}/real-commands.json`, "utf8")) as Record<
-  string,
-  string[]
->;
+const table = readTable("test/fixtures/agent-guard");
 const GUARD = resolve(".claude/hooks/agent-guard.mjs");
-const ENFORCE = { default: "enforce", rules: {} };
-const DIALECT_OF: Record<string, string> = {
-  claudeAgent: "claude",
-  codex: "codex",
-  antigravity: "antigravity",
-};
 
 let root: string;
 let home: string;
@@ -53,85 +39,17 @@ let worktree: string;
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "agent-guard-"));
-  home = join(root, "home");
-  for (const file of layout.files) {
-    mkdirSync(dirname(join(home, file)), { recursive: true });
-    writeFileSync(join(home, file), "placeholder, not a secret\n");
-  }
-  for (const folder of layout.folders) mkdirSync(join(home, folder), { recursive: true });
-  for (const [link, target] of Object.entries(layout.links)) {
-    symlinkSync(join(home, target), join(home, link));
-  }
-  worktree = join(home, layout.worktree);
+  ({ home, worktree } = makeHome(root, table.layout));
 });
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// A shell call as each agent's hook hands it to the guard.
-function payload(dialect: string, command: string, cwd = worktree): string {
-  if (dialect === "antigravity") {
-    return JSON.stringify({
-      toolCall: { name: "run_command", args: { CommandLine: command } },
-      cwd,
-    });
-  }
-  return JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd });
-}
-
-function denies(dialect: string, reply: { code: number; stdout: string; stderr: string }) {
-  if (dialect === "antigravity") {
-    return reply.code === 0 && JSON.parse(reply.stdout).decision === "deny";
-  }
-  return reply.code === 2 && reply.stdout === "" && reply.stderr.startsWith("agent-guard ");
-}
-
-function passes(dialect: string, reply: { code: number; stdout: string; stderr: string }) {
-  const stdout = dialect === "antigravity" ? "{}" : "";
-  return reply.code === 0 && reply.stdout === stdout && reply.stderr === "";
-}
+const payload = (dialect: string, command: string, cwd = worktree) => callIn(dialect, command, cwd);
 
 describe("the shell guard's rules", () => {
-  it("stops each rule's cases in every agent's dialect, naming the rule", () => {
-    for (const [rule, commands] of Object.entries(rules.deny)) {
-      for (const command of commands) {
-        for (const dialect of DIALECTS) {
-          const { hits, reply } = decide(dialect, payload(dialect, command), {
-            mode: ENFORCE,
-            home,
-          });
-          expect
-            .soft(
-              hits.map((hit) => hit.rule),
-              `${dialect}: ${command}`,
-            )
-            .toContain(rule);
-          expect.soft(denies(dialect, reply), `${dialect}: ${command}`).toBe(true);
-          expect.soft(reply.stdout + reply.stderr).toContain(`agent-guard ${rule}: `);
-        }
-      }
-    }
-  });
-
-  it("lets each near miss through in every dialect", () => {
-    for (const command of rules.allow) {
-      for (const dialect of DIALECTS) {
-        const { hits, reply } = decide(dialect, payload(dialect, command), { mode: ENFORCE, home });
-        expect.soft(hits, `${dialect}: ${command}`).toEqual([]);
-        expect.soft(passes(dialect, reply), `${dialect}: ${command}`).toBe(true);
-      }
-    }
-  });
-
-  it("lets through the real commands each agent ran here", () => {
-    const total = Object.values(realCommands).flat().length;
-    expect(total).toBeGreaterThanOrEqual(300);
-    for (const [driver, commands] of Object.entries(realCommands)) {
-      const dialect = DIALECT_OF[driver] ?? driver;
-      for (const command of commands) {
-        const { hits } = decide(dialect, payload(dialect, command), { mode: ENFORCE, home });
-        expect.soft(hits, `${dialect}: ${command}`).toEqual([]);
-      }
-    }
+  it("stops each rule's cases and lets each near miss and real command through, in every dialect", () => {
+    expect(Object.values(table.realCommands).flat().length).toBeGreaterThanOrEqual(300);
+    expect(tableFailures(table, home)).toEqual([]);
   });
 
   it("tells a force-push to merge origin/main instead", () => {

@@ -33,6 +33,9 @@
     "stock-reads": "tsx src/tools/stock-reads.ts",
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
+    "guard:install": "tsx src/tools/agent-guard-install.ts install",
+    "guard:status": "tsx src/tools/agent-guard-install.ts status",
+    "guard:review-shadow": "tsx src/tools/agent-guard-install.ts review-shadow",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",
     "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"
   },

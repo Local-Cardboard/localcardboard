@@ -46,5 +46,16 @@ Once the guard's folder exists, each call leaves `heartbeat.<dialect>` there and
 ## Changing the guard
 
 - The rules are in `.claude/hooks/guard-rules.mjs`, each agent's input and reply in `.claude/hooks/guard-dialects.mjs`, and the command and its modes in `.claude/hooks/agent-guard.mjs`.
-- `test/agent-guard.test.ts` runs each case in `test/fixtures/agent-guard/rules.json` in all three dialects, against a made-up home (`test/fixtures/agent-guard/home.json`) that holds a placeholder for every secret. A fixed false hit adds its command to `allow`, and a new rule's cases go under `deny`.
+- `test/agent-guard.test.ts` runs each case in `test/fixtures/agent-guard/rules.json` in all three dialects, against a made-up home (`test/fixtures/agent-guard/home.json`) that holds a placeholder for every secret, through `.claude/hooks/guard-self-test.mjs`, which each install also runs on its copy. A fixed false hit adds its command to `allow`, and a new rule's cases go under `deny`.
 - `test/fixtures/agent-guard/real-commands.json` holds 400 commands agents ran here, from T3's record, sanitized: no address, host, account or personal name, no ID, token or key word, and nothing over 300 characters or on more than one line. The guard must let every one through.
+
+## Installing it
+
+Claude runs the checkout's own guard. Codex and Antigravity run the copy in `~/.local/share/lcb-agent-guard/current`, which only `npm run guard:install` changes, so a branch's guard reaches them only once it merges. Run it from the main checkout after a guard change merges:
+
+- `npm run guard:install` fetches `origin/main`, copies the guard and its test table from that commit into `releases/<sha12>/`, runs the table on the copy and each hook command once, and only then points `current` at it. It registers `current` in `~/.codex/hooks.json`, writes `~/.codex/rules/lcb.rules` (Codex's own ban on `pkill` and `killall`, checked before any hook runs) and adds the `lcb-agent-guard` group to `~/.gemini/config/hooks.json`, linked into each T3 Antigravity provider's config. It keeps every other hook in those files, copies each file it changes to `backups/<time>/` first, and keeps the newest three releases.
+- `npm run guard:install -- --rollback` points `current` at the release before it, after the same test; `-- --self-test` reruns the test on `current`.
+- `npm run guard:status` shows the release, whether `origin/main` as last fetched holds a different guard, the mode, each registration and heartbeat, and the last day's calls. It exits 1 when something needs fixing.
+- `npm run guard:review-shadow` lists each shadowed rule's hits over the last week (`-- --days <n>` for another span), with their commonest shapes. Read it before a rule moves to enforced.
+
+`test/agent-guard-install.test.ts` installs into a made-up home from a stand-in origin, never into yours.

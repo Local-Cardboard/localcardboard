@@ -1,0 +1,491 @@
+// Installs the shell guard (decision 147) for Codex and Antigravity, whose hooks live on
+// the host and run an installed copy of it; Claude's run the checkout's own copy
+// (.claude/settings.json). Each command takes --home <folder> to work on another home:
+//   npm run guard:install                 copy the guard from origin/main, just fetched,
+//                                          into ~/.local/share/lcb-agent-guard/releases/
+//                                          <sha12>/, run the test table on the copy, point
+//                                          current at it, register it, keep 3 releases
+//   npm run guard:install -- --rollback   point current back at the release before it
+//   npm run guard:install -- --self-test  run the test table on current, changing nothing
+//   npm run guard:status                  the release, how it compares to origin/main as
+//                                          last fetched, the mode, each registration, each
+//                                          dialect's heartbeat and the last 24 h of calls;
+//                                          exits 1 when something needs fixing
+//   npm run guard:review-shadow [-- --days <n>]   each shadowed rule's hits over the last
+//                                          n days (7 by default), with their commonest shapes
+// The registrations: Codex's PreToolUse group in ~/.codex/hooks.json and its kill rules in
+// ~/.codex/rules/lcb.rules, and the "lcb-agent-guard" group in Antigravity's
+// ~/.gemini/config/hooks.json, linked into each T3 Antigravity provider's config that has
+// no hooks.json and merged into each that has one. Other hooks in those files are kept,
+// and a file is copied to the guard folder's backups/<time>/ before it is changed.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import { readMode } from "../../.claude/hooks/agent-guard.mjs";
+import { DIALECTS } from "../../.claude/hooks/guard-dialects.mjs";
+import { denies, passes, payload } from "../../.claude/hooks/guard-self-test.mjs";
+import { errorMessage } from "@/lib/error-message";
+
+type Paths = { home: string; guard: string; repo: string };
+type Hook = { type: string; command: string; timeout?: number };
+type HookGroup = { matcher?: string; hooks?: Hook[] };
+type CodexHooks = { hooks?: Record<string, HookGroup[] | undefined> };
+type AntigravityHooks = Record<string, Record<string, HookGroup[]> | undefined>;
+type Write = { file: string; text: string } | { file: string; linkTo: string };
+type Release = { sha: string; installedAt: string; files: Record<string, string> };
+type Decision = { ts: string; hits?: { rule: string; mode: string }[]; shape?: string };
+
+/** Each file of a release, by its path in the release, from its path in the repository. */
+export const RELEASE_FILES: Record<string, string> = {
+  "agent-guard.mjs": ".claude/hooks/agent-guard.mjs",
+  "guard-dialects.mjs": ".claude/hooks/guard-dialects.mjs",
+  "guard-rules.mjs": ".claude/hooks/guard-rules.mjs",
+  "call.mjs": ".claude/hooks/call.mjs",
+  "guard-self-test.mjs": ".claude/hooks/guard-self-test.mjs",
+  "self-test/home.json": "test/fixtures/agent-guard/home.json",
+  "self-test/rules.json": "test/fixtures/agent-guard/rules.json",
+  "self-test/real-commands.json": "test/fixtures/agent-guard/real-commands.json",
+  "host/codex-hooks.json": "src/tools/agent-guard/codex-hooks.json",
+  "host/antigravity-hooks.json": "src/tools/agent-guard/antigravity-hooks.json",
+  "host/lcb.rules": "src/tools/agent-guard/lcb.rules",
+};
+const KEPT_RELEASES = 3;
+const GROUP = "lcb-agent-guard";
+const DAY_MS = 24 * 60 * 60 * 1000;
+// The guard's path goes into a shell command in double quotes.
+const PLAIN_PATH = /^[\w./-]+$/;
+
+export function pathsFor(home: string, repo: string): Paths {
+  return { home, guard: join(home, ".local/share/lcb-agent-guard"), repo };
+}
+
+function git(repo: string, args: string[]): string {
+  return execFileSync("git", ["-C", repo, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const readJson = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
+const jsonText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+const releaseOf = (folder: string) => readJson(join(folder, "release.json")) as Release;
+
+function currentName(paths: Paths): string | undefined {
+  try {
+    return basename(readlinkSync(join(paths.guard, "current")));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The installed releases, newest first. */
+function releases(paths: Paths): { name: string; installedAt: string }[] {
+  const folder = join(paths.guard, "releases");
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder)
+    .filter((name) => !name.startsWith("."))
+    .map((name) => {
+      try {
+        return { name, installedAt: releaseOf(join(folder, name)).installedAt };
+      } catch {
+        return { name, installedAt: "" };
+      }
+    })
+    .sort((a, b) => b.installedAt.localeCompare(a.installedAt));
+}
+
+/** The host files a release registers, with its guard at `guardFile`. */
+function hostTemplates(release: string, guardFile: string) {
+  if (!PLAIN_PATH.test(guardFile))
+    throw new Error(`the guard's path holds a shell character: ${guardFile}`);
+  const fill = (name: string): unknown =>
+    JSON.parse(readFileSync(join(release, "host", name), "utf8"), (_key, value) =>
+      typeof value === "string" ? value.replaceAll("@GUARD@", guardFile) : value,
+    );
+  const codex = fill("codex-hooks.json") as CodexHooks;
+  const antigravity = fill("antigravity-hooks.json") as AntigravityHooks;
+  return {
+    codex: codex.hooks?.PreToolUse ?? [],
+    antigravity: antigravity[GROUP] ?? {},
+    rules: readFileSync(join(release, "host", "lcb.rules"), "utf8"),
+  };
+}
+
+const isOurs = (group: HookGroup) =>
+  group.hooks?.some((hook) => String(hook.command).includes("agent-guard.mjs")) ?? false;
+
+/** `file` read as JSON, or {} when there is none. */
+function hostJson(file: string): Record<string, unknown> {
+  if (!existsSync(file)) return {};
+  try {
+    return readJson(file) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`${file} isn't JSON, so nothing was changed: ${errorMessage(error)}`);
+  }
+}
+
+/** The host files a release's registrations need, as they should be. */
+function registrations(paths: Paths, release: string): Write[] {
+  const templates = hostTemplates(release, join(paths.guard, "current", "agent-guard.mjs"));
+  const codexFile = join(paths.home, ".codex/hooks.json");
+  const codex = hostJson(codexFile) as CodexHooks;
+  const groups = codex.hooks?.PreToolUse ?? [];
+  const at = groups.findIndex(isOurs);
+  const kept = groups.filter((group) => !isOurs(group));
+  kept.splice(at === -1 ? kept.length : at, 0, ...templates.codex);
+  const writes: Write[] = [
+    { file: codexFile, text: jsonText({ ...codex, hooks: { ...codex.hooks, PreToolUse: kept } }) },
+    { file: join(paths.home, ".codex/rules/lcb.rules"), text: templates.rules },
+  ];
+  const geminiFile = join(paths.home, ".gemini/config/hooks.json");
+  const merged = (file: string) => jsonText({ ...hostJson(file), [GROUP]: templates.antigravity });
+  writes.push({ file: geminiFile, text: merged(geminiFile) });
+  const gemini = existsSync(geminiFile) ? realpathSync(geminiFile) : geminiFile;
+  const providers = join(paths.home, ".t3/userdata/providers/antigravity");
+  for (const provider of existsSync(providers) ? readdirSync(providers) : []) {
+    const config = join(providers, provider, "config");
+    if (!existsSync(config)) continue;
+    const file = join(config, "hooks.json");
+    if (!lstatSync(file, { throwIfNoEntry: false })) {
+      writes.push({ file, linkTo: geminiFile });
+    } else if (realpathSync(file) !== gemini) {
+      writes.push({ file: realpathSync(file), text: merged(file) });
+    }
+  }
+  return writes;
+}
+
+/** Whether `write` changes nothing; JSON is compared as data, whatever its layout. */
+function inPlace(write: Write): boolean {
+  if ("linkTo" in write || !existsSync(write.file)) return false;
+  const old = readFileSync(write.file, "utf8");
+  if (old === write.text) return true;
+  try {
+    return isDeepStrictEqual(JSON.parse(old), JSON.parse(write.text));
+  } catch {
+    return false;
+  }
+}
+
+/** Makes each write that changes something, copying the old file to backups first. */
+function applyWrites(paths: Paths, writes: Write[]): string[] {
+  const backups = join(paths.guard, "backups", new Date().toISOString().replaceAll(":", "-"));
+  const changed: string[] = [];
+  for (const write of writes.filter((each) => !inPlace(each))) {
+    const where = relative(paths.home, write.file);
+    if (where.startsWith("..")) throw new Error(`${write.file} is outside ${paths.home}`);
+    mkdirSync(dirname(write.file), { recursive: true });
+    if ("linkTo" in write) {
+      symlinkSync(write.linkTo, write.file);
+    } else {
+      const old = existsSync(write.file) ? statSync(write.file) : undefined;
+      if (old) {
+        mkdirSync(dirname(join(backups, where)), { recursive: true });
+        writeFileSync(join(backups, where), readFileSync(write.file));
+      }
+      const next = `${write.file}.${process.pid}`;
+      writeFileSync(next, write.text);
+      if (old) chmodSync(next, old.mode);
+      renameSync(next, write.file);
+    }
+    changed.push(where);
+  }
+  return changed;
+}
+
+/**
+ * Runs the test table with the guard in `release`, in a process of its own, then each
+ * hook command the release registers once on a K1 case and once on a plain call.
+ */
+function selfTest(release: string) {
+  const failures: string[] = [];
+  const table = spawnSync(
+    process.execPath,
+    [join(release, "guard-self-test.mjs"), join(release, "self-test")],
+    { encoding: "utf8", timeout: 120_000 },
+  );
+  if (table.status !== 0) {
+    const found = table.stdout?.trim();
+    failures.push(
+      ...(found ? found.split("\n") : [`the table didn't run: ${table.stderr || table.error}`]),
+    );
+  }
+  const root = mkdtempSync(join(tmpdir(), "guard-hooks-"));
+  try {
+    const { deny } = readJson(join(release, "self-test", "rules.json")) as {
+      deny: Record<string, string[]>;
+    };
+    const killCase = deny.K1?.[0] ?? "";
+    const templates = hostTemplates(release, join(release, "agent-guard.mjs"));
+    const commands = {
+      codex: templates.codex[0]?.hooks?.[0]?.command,
+      antigravity: templates.antigravity.PreToolUse?.[0]?.hooks?.[0]?.command,
+    };
+    // With no guard folder, the guard runs in its default mode, which enforces K1.
+    const env = { ...process.env, HOME: root, LCB_AGENT_GUARD_HOME: join(root, "no-folder") };
+    for (const [dialect, command] of Object.entries(commands)) {
+      if (!command) {
+        failures.push(`${dialect}: the release registers no hook command`);
+        continue;
+      }
+      const run = (call: string) => {
+        const input = payload(dialect, call, root);
+        const done = spawnSync("sh", ["-c", command], {
+          input,
+          env,
+          encoding: "utf8",
+          timeout: 10_000,
+        });
+        return { code: done.status ?? -1, stdout: done.stdout, stderr: done.stderr };
+      };
+      if (!denies(dialect, run(killCase)))
+        failures.push(`${dialect}: its hook let through ${killCase}`);
+      if (!passes(dialect, run("git status")))
+        failures.push(`${dialect}: its hook stopped git status`);
+    }
+  } catch (error) {
+    failures.push(`its hooks couldn't run: ${errorMessage(error)}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  if (failures.length) {
+    const shown = failures.slice(0, 20).join("\n");
+    throw new Error(`the self-test failed ${failures.length} times, so nothing changed:\n${shown}`);
+  }
+}
+
+/** Points current at release `name`, which passed its self-test, then registers it and prunes. */
+function activate(paths: Paths, name: string): string[] {
+  const writes = registrations(paths, join(paths.guard, "releases", name));
+  const link = join(paths.guard, "current");
+  const next = `${link}.${process.pid}`;
+  rmSync(next, { force: true });
+  symlinkSync(join("releases", name), next);
+  renameSync(next, link);
+  const changed = applyWrites(paths, writes);
+  const pruned = releases(paths)
+    .slice(KEPT_RELEASES)
+    .map((release) => release.name)
+    .filter((old) => old !== name);
+  for (const old of pruned)
+    rmSync(join(paths.guard, "releases", old), { recursive: true, force: true });
+  const changes = changed.length
+    ? `changed ${changed.join(", ")}`
+    : "every registration was in place";
+  const removed = pruned.length ? [`removed ${pruned.join(", ")}`] : [];
+  return [`current is ${name}, which passed its self-test`, changes, ...removed];
+}
+
+export function install(paths: Paths): string[] {
+  git(paths.repo, ["fetch", "--quiet", "origin", "main"]);
+  const sha = git(paths.repo, ["rev-parse", "--verify", "origin/main^{commit}"]).trim();
+  const name = sha.slice(0, 12);
+  const folder = join(paths.guard, "releases");
+  mkdirSync(folder, { recursive: true });
+  const building = mkdtempSync(join(folder, `.${name}-`));
+  try {
+    const files: Record<string, string> = {};
+    for (const [path, source] of Object.entries(RELEASE_FILES)) {
+      const text = git(paths.repo, ["show", `${sha}:${source}`]);
+      mkdirSync(dirname(join(building, path)), { recursive: true });
+      writeFileSync(join(building, path), text);
+      files[path] = sha256(text);
+    }
+    const release: Release = { sha, installedAt: new Date().toISOString(), files };
+    writeFileSync(join(building, "release.json"), jsonText(release));
+    selfTest(building);
+    const target = join(folder, name);
+    if (existsSync(target)) renameSync(target, `${building}.old`);
+    renameSync(building, target);
+  } finally {
+    rmSync(building, { recursive: true, force: true });
+    rmSync(`${building}.old`, { recursive: true, force: true });
+  }
+  return [`installed ${sha} from origin/main`, ...activate(paths, name)];
+}
+
+export function rollback(paths: Paths): string[] {
+  const current = currentName(paths);
+  const installed = releases(paths);
+  const at = installed.findIndex((release) => release.name === current);
+  const before = at === -1 ? undefined : installed[at + 1];
+  if (!before) throw new Error(`no release was installed before ${current ?? "current"}`);
+  selfTest(join(paths.guard, "releases", before.name));
+  return activate(paths, before.name);
+}
+
+export function selfTestCurrent(paths: Paths): string[] {
+  const current = currentName(paths);
+  if (!current) throw new Error("no release is installed: run npm run guard:install");
+  selfTest(join(paths.guard, "releases", current));
+  return [`${current} passed its self-test`];
+}
+
+function decisions(guard: string, since: number): Decision[] {
+  const lines = ["decisions.jsonl.1", "decisions.jsonl"].flatMap((name) => {
+    const file = join(guard, name);
+    return existsSync(file) ? readFileSync(file, "utf8").split("\n") : [];
+  });
+  return lines.flatMap((line) => {
+    try {
+      const decision = JSON.parse(line) as Decision;
+      return Date.parse(decision.ts) >= since ? [decision] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** The release's state against what it should be, a problem a line. */
+function releaseProblems(paths: Paths, release: string, lines: string[]): string[] {
+  const problems: string[] = [];
+  const { sha, installedAt, files } = releaseOf(release);
+  lines.push(`release: ${basename(release)}, installed ${installedAt}`);
+  for (const [path, hash] of Object.entries(files)) {
+    const text = existsSync(join(release, path)) ? readFileSync(join(release, path), "utf8") : "";
+    if (sha256(text) !== hash)
+      problems.push(`${path} in the release changed after it was installed`);
+  }
+  try {
+    const main = git(paths.repo, ["rev-parse", "--verify", "origin/main^{commit}"]).trim();
+    const changed = Object.entries(RELEASE_FILES)
+      .filter(
+        ([path, source]) => sha256(git(paths.repo, ["show", `${main}:${source}`])) !== files[path],
+      )
+      .map(([, source]) => source);
+    const list = changed.join(", ");
+    if (changed.length)
+      problems.push(`origin/main ${main.slice(0, 12)} changed ${list}: run npm run guard:install`);
+    else lines.push(`origin/main ${main.slice(0, 12)} holds the same guard as ${sha.slice(0, 12)}`);
+  } catch (error) {
+    problems.push(`origin/main couldn't be read: ${errorMessage(error)}`);
+  }
+  try {
+    const missing = registrations(paths, release).filter((write) => !inPlace(write));
+    for (const write of missing)
+      problems.push(`${relative(paths.home, write.file)} doesn't register the guard`);
+    if (!missing.length) lines.push("registrations: all in place");
+  } catch (error) {
+    problems.push(errorMessage(error));
+  }
+  return problems;
+}
+
+/** What guard:status prints, and how many of those lines are problems. */
+export function status(paths: Paths, now = Date.now()): { lines: string[]; problems: number } {
+  const lines: string[] = [];
+  const problems: string[] = [];
+  const current = currentName(paths);
+  const release = current ? join(paths.guard, "releases", current) : undefined;
+  if (release && existsSync(join(release, "release.json"))) {
+    problems.push(...releaseProblems(paths, release, lines));
+  } else {
+    problems.push("no release is installed: run npm run guard:install");
+  }
+  const { mode, error } = readMode(paths.guard);
+  if (error) problems.push(`mode.json: ${error}, so every rule is enforced`);
+  const ruleModes = Object.entries(mode.rules).map(([rule, value]) => `${rule} ${value}`);
+  const modes = [`every rule ${mode.default}`, ...ruleModes].join(", ");
+  lines.push(`mode: ${modes}`);
+  for (const dialect of DIALECTS) {
+    const file = join(paths.guard, `heartbeat.${dialect}`);
+    const last = existsSync(file) ? Date.parse(readFileSync(file, "utf8").trim()) : Number.NaN;
+    const ago = Number.isNaN(last) ? "never" : `${Math.round((now - last) / 60_000)} min ago`;
+    lines.push(`heartbeat ${dialect}: ${ago}`);
+  }
+  const day = decisions(paths.guard, now - DAY_MS);
+  const counts = new Map<string, number>();
+  for (const hit of day.flatMap((decision) => decision.hits ?? [])) {
+    const key = `${hit.rule} ${hit.mode}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const hits = [...counts].map(([key, count]) => `${key} ${count}`);
+  const caught = hits.length ? `; hits: ${hits.join(", ")}` : "";
+  lines.push(`last 24 h: ${day.length} calls${caught}`);
+  lines.push(...problems.map((problem) => `problem: ${problem}`));
+  return { lines, problems: problems.length };
+}
+
+/** Each shadowed rule's hits since `days` ago, most first, with its five commonest shapes. */
+export function reviewShadow(paths: Paths, days: number, now = Date.now()): string[] {
+  const byRule = new Map<string, Map<string, number>>();
+  for (const decision of decisions(paths.guard, now - days * DAY_MS)) {
+    for (const hit of decision.hits ?? []) {
+      if (hit.mode !== "shadow") continue;
+      const shapes = byRule.get(hit.rule) ?? new Map<string, number>();
+      const shape = decision.shape ?? "(no shape)";
+      shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
+      byRule.set(hit.rule, shapes);
+    }
+  }
+  if (!byRule.size) return [`no shadowed hits in the last ${days} days`];
+  const total = (shapes: Map<string, number>) => [...shapes.values()].reduce((a, b) => a + b, 0);
+  return [...byRule]
+    .sort(([, a], [, b]) => total(b) - total(a))
+    .flatMap(([rule, shapes]) => [
+      `${rule}: ${total(shapes)} hits`,
+      ...[...shapes]
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, 5)
+        .map(([shape, count]) => `  ${count}× ${shape}`),
+    ]);
+}
+
+function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      home: { type: "string" },
+      repo: { type: "string" },
+      rollback: { type: "boolean" },
+      "self-test": { type: "boolean" },
+      days: { type: "string", default: "7" },
+    },
+  });
+  const repo = resolve(values.repo ?? join(import.meta.dirname, "../.."));
+  const paths = pathsFor(resolve(values.home ?? homedir()), repo);
+  const command = positionals[0];
+  if (command === "status") {
+    const { lines, problems } = status(paths);
+    console.log(lines.join("\n"));
+    process.exitCode = problems ? 1 : 0;
+  } else if (command === "review-shadow") {
+    const days = Number(values.days);
+    if (!(days > 0)) throw new Error(`--days takes a number of days, not ${values.days}`);
+    console.log(reviewShadow(paths, days).join("\n"));
+  } else if (command === "install") {
+    const run = values.rollback ? rollback : values["self-test"] ? selfTestCurrent : install;
+    console.log(run(paths).join("\n"));
+  } else {
+    throw new Error("give install, status or review-shadow");
+  }
+}
+
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    console.error(`guard: ${errorMessage(error)}`);
+    process.exitCode = 1;
+  }
+}
