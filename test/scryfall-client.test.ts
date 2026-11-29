@@ -182,20 +182,29 @@ describe("Scryfall client", () => {
     expect(await afterFive503s("60")).toMatchObject({ sends: 4, waited: [60_000, 60_000, 60_000] });
   });
 
-  it.each(["-5", "1.5", "0x10", "1e3", "+5", "5s", "soon"])(
-    "retries a Retry-After of %s as if it had none",
-    async (retryAfter) => {
-      expect(await afterFive503s(retryAfter)).toEqual({
-        error: `${url}: gave up after 4 tries (HTTP 503)`,
-        sends: 4,
-        waited: [1000, 2000, 4000],
-      });
-    },
-  );
+  it.each([
+    "-5",
+    "1.5",
+    "0x10",
+    "1e3",
+    "+5",
+    "5s",
+    "soon",
+    "Sun 1",
+    "Sun, 31 Feb 2025 00:00:00 GMT",
+    "Sunday 2025-01-01",
+  ])("retries a Retry-After of %s as if it had none", async (retryAfter) => {
+    expect(await afterFive503s(retryAfter)).toEqual({
+      error: `${url}: gave up after 4 tries (HTTP 503)`,
+      sends: 4,
+      waited: [1000, 2000, 4000],
+    });
+  });
 
   it.each([
     ["a past date", "Sat, 28 Nov 2026 11:59:00 GMT", [0, 0, 0]],
     ["a date 30 seconds off", "Sat, 28 Nov 2026 12:00:30 GMT", [30_000, 30_000, 30_000]],
+    ["the asctime form in UTC", "Sat Nov 28 12:00:30 2026", [30_000, 30_000, 30_000]],
     ["the obsolete RFC 850 form", "Saturday, 28-Nov-26 12:00:45 GMT", [45_000, 45_000, 45_000]],
   ])("waits until a Retry-After that is %s", async (_case, retryAfter, waits) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-28T12:00:00Z"));

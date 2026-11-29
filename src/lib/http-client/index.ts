@@ -251,16 +251,37 @@ async function mismatch(path: string, expected: ExpectedFile): Promise<string | 
     : `SHA-256 ${actual} doesn't match the published ${expected.sha256}`;
 }
 
-// Retry-After is either whole seconds or an HTTP date, which starts with the day's name
-// (RFC 9110). Anything else counts as no Retry-After, as Date.parse would read "1.5" or
-// "-5" as a day in 2001. Seconds too many to count come to Infinity, a wait too long.
+// HTTP accepts the IMF-fixdate, RFC 850 and asctime spellings. Compare each to
+// the parsed UTC date so Date.parse cannot normalize malformed input into a wait.
+function httpDateMs(header: string): number | undefined {
+  const asctime = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(header);
+  const date = new Date(asctime ? header + " GMT" : header);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  const canonical = date.toUTCString();
+  if (header === canonical) return date.getTime();
+  const [weekday, day, month, year, time] = canonical.split(" ");
+  if (!weekday || !day || !year) return undefined;
+  const shortDay = weekday.slice(0, 3);
+  if (asctime) {
+    const spacedDay = day.replace(/^0/, " ");
+    return header === `${shortDay} ${month} ${spacedDay} ${time} ${year}`
+      ? date.getTime()
+      : undefined;
+  }
+  const fullDay = WEEKDAYS[date.getUTCDay()];
+  const obsolete = `${fullDay}, ${day}-${month}-${year.slice(-2)} ${time} GMT`;
+  return header === obsolete ? date.getTime() : undefined;
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// Seconds too many to count come to Infinity, a wait above the cap.
 function retryAfterMs(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (!header) return undefined;
   if (/^\d+$/.test(header)) return Number(header) * 1000;
-  if (!/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(header)) return undefined;
-  const ms = Date.parse(header) - Date.now();
-  return Number.isNaN(ms) ? undefined : Math.max(ms, 0);
+  const date = httpDateMs(header);
+  return date === undefined ? undefined : Math.max(date - Date.now(), 0);
 }
 
 function failure(url: string, attempt: number, problem: string): Error {
