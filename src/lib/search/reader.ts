@@ -488,7 +488,9 @@ function scanPlainOrQuotedValue(text: string, start: number, len: number): numbe
 }
 
 // What `readAnyLength(text.slice(0, end)).unclosed` returns, without building terms,
-// groups or spans.
+// groups or spans. The scan stops at the end of that slice, the text the answer is kept
+// by, so an end that slice rounds, counts from the back or clamps (1.5, -1, NaN,
+// Infinity) reads the same text as the answer kept for it.
 export function unclosedOf(text: string, end = text.length): string {
   const read = end === text.length ? text : sliceOf(text, 0, end);
   if (read === lastRead) return lastUnclosed;
@@ -496,7 +498,7 @@ export function unclosedOf(text: string, end = text.length): string {
   olderRead = lastRead;
   olderUnclosed = lastUnclosed;
   lastRead = read;
-  lastUnclosed = unclosedUpTo(text, end);
+  lastUnclosed = unclosedUpTo(text, read.length);
   return lastUnclosed;
 }
 
