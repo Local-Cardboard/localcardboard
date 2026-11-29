@@ -185,8 +185,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
       if (attempt >= maxRetries) throw giveUp(`HTTP ${response.status}`);
       if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
+        const wait = Number.isFinite(asked)
+          ? `${Math.ceil(asked / 1000)} seconds`
+          : "more seconds than we can count";
         throw giveUp(
-          `HTTP ${response.status}, asked to wait ${Math.ceil(asked / 1000)} seconds, ` +
+          `HTTP ${response.status}, asked to wait ${wait}, ` +
             `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
         );
       }
@@ -248,14 +251,16 @@ async function mismatch(path: string, expected: ExpectedFile): Promise<string | 
     : `SHA-256 ${actual} doesn't match the published ${expected.sha256}`;
 }
 
-// Retry-After is either whole seconds or an HTTP date.
+// Retry-After is either whole seconds or an HTTP date, which starts with the day's name
+// (RFC 9110). Anything else counts as no Retry-After, as Date.parse would read "1.5" or
+// "-5" as a day in 2001. Seconds too many to count come to Infinity, a wait too long.
 function retryAfterMs(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (!header) return undefined;
-  const seconds = Number(header);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
-  if (!Number.isFinite(ms)) return undefined;
-  return Math.max(ms, 0);
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  if (!/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(header)) return undefined;
+  const ms = Date.parse(header) - Date.now();
+  return Number.isNaN(ms) ? undefined : Math.max(ms, 0);
 }
 
 function failure(url: string, attempt: number, problem: string): Error {

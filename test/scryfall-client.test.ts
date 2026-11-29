@@ -41,9 +41,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.5.5");
+    expect(appVersion).toBe("0.5.6");
     expect(userAgent).toBe(
-      "LocalCardboard/0.5.5 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.5.6 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
@@ -147,6 +147,75 @@ describe("Scryfall client", () => {
     );
     expect(calls).toHaveLength(1);
     expect(waited).toEqual([]);
+  });
+
+  async function afterFive503s(retryAfter: string) {
+    const { fetch, calls } = scripted(
+      Array.from(
+        { length: 5 },
+        () => () => new Response("down", { status: 503, headers: { "Retry-After": retryAfter } }),
+      ),
+    );
+    const { waited, sleep } = sleeps();
+    const client = createHttpClient({ fetch, sleep });
+    const error = await client.getJson(url).then(
+      () => undefined,
+      (failed: Error) => failed.message,
+    );
+    return { error, sends: calls.length, waited };
+  }
+
+  it.each([
+    ["61", "61", "61 seconds"],
+    ["306 digits", "1" + "0".repeat(305), "1e+305 seconds"],
+    ["307 digits", "1" + "0".repeat(306), "more seconds than we can count"],
+    ["more than Number.MAX_VALUE", "2" + "0".repeat(308), "more seconds than we can count"],
+  ])("stops at once when Retry-After asks for %s seconds", async (_case, retryAfter, wait) => {
+    expect(await afterFive503s(retryAfter)).toEqual({
+      error: `${url}: gave up after 1 try (HTTP 503, asked to wait ${wait}, more than the 60 we allow)`,
+      sends: 1,
+      waited: [],
+    });
+  });
+
+  it("waits a Retry-After of exactly the minute it allows", async () => {
+    expect(await afterFive503s("60")).toMatchObject({ sends: 4, waited: [60_000, 60_000, 60_000] });
+  });
+
+  it.each(["-5", "1.5", "0x10", "1e3", "+5", "5s", "soon"])(
+    "retries a Retry-After of %s as if it had none",
+    async (retryAfter) => {
+      expect(await afterFive503s(retryAfter)).toEqual({
+        error: `${url}: gave up after 4 tries (HTTP 503)`,
+        sends: 4,
+        waited: [1000, 2000, 4000],
+      });
+    },
+  );
+
+  it.each([
+    ["a past date", "Sat, 28 Nov 2026 11:59:00 GMT", [0, 0, 0]],
+    ["a date 30 seconds off", "Sat, 28 Nov 2026 12:00:30 GMT", [30_000, 30_000, 30_000]],
+    ["the obsolete RFC 850 form", "Saturday, 28-Nov-26 12:00:45 GMT", [45_000, 45_000, 45_000]],
+  ])("waits until a Retry-After that is %s", async (_case, retryAfter, waits) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-28T12:00:00Z"));
+    try {
+      expect(await afterFive503s(retryAfter)).toMatchObject({ sends: 4, waited: waits });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("stops at once when a Retry-After date is more than a minute off", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-28T12:00:00Z"));
+    try {
+      expect(await afterFive503s("Sat, 28 Nov 2026 12:02:00 GMT")).toMatchObject({
+        error: expect.stringContaining("asked to wait 120 seconds, more than the 60 we allow"),
+        sends: 1,
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("retries a 503 and a network error with growing waits", async () => {
@@ -474,6 +543,26 @@ describe("Scryfall requests' turns", () => {
       `${url}: more than 5 redirects`,
     );
     expect(sent).toHaveLength(6);
+  });
+
+  it("stops the job at a 429 asking for more seconds than we can count, holding every process a minute", async () => {
+    const machine = fakeMachine();
+    const dir = await paceFolder();
+    const endless = "1" + "0".repeat(306);
+    const limited = timedClient(machine, dir, [
+      () => new Response("slow down", { status: 429, headers: { "Retry-After": endless } }),
+    ]);
+    const other = timedClient(machine, dir);
+
+    const stop = `${url}: gave up after 1 try (HTTP 429, asked to wait more seconds than we can count, more than the 60 we allow)`;
+    await expect(machine.run(() => limited.client.getJson(url))).rejects.toThrow(stop);
+    await expect(machine.run(() => limited.client.getJson(sets))).rejects.toThrow(
+      `${sets}: not sent, an HTTP 429 stopped the job (${stop})`,
+    );
+    await machine.run(() => other.client.getJson(sets));
+
+    expect(limited.sent).toEqual([0]);
+    expect(other.sent[0]).toBeGreaterThanOrEqual(60_000);
   });
 
   it("holds every process through a 429 whose body fails as it is let go", async () => {
