@@ -86,6 +86,8 @@ async function fetchList(client: HttpClient, url: string, what: string): Promise
   while (next) {
     const target = new URL(next);
     target.hash = "";
+    // Node sends the same request path with or without a trailing empty query.
+    if (!target.search) target.search = "";
     if (read.has(target.href))
       throw new Error(`${what}: page ${read.size} links back to ${target.href}, already read`);
     read.add(target.href);
