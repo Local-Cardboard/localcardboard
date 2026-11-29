@@ -2101,6 +2101,53 @@ describe("a bracket after a name word (#656, LOC-32)", () => {
   });
 });
 
+// unclosedOf keeps its last two answers by text.slice(0, end), so each case checks the
+// call with that end, then the slice alone and the slice's own length as the end, both
+// ordinary calls that find the answer kept for the slice.
+describe("unclosedOf at an end slice rounds, counts from the back or clamps", () => {
+  const wrong = (cases: [string, number][]) =>
+    cases.flatMap(([text, end]) => {
+      // Two calls on other texts push out both kept answers.
+      unclosedOf("a (");
+      unclosedOf("b (");
+      const slice = text.slice(0, end);
+      const fresh = readAnyLength(slice).unclosed;
+      const got = [unclosedOf(text, end), unclosedOf(slice), unclosedOf(text, slice.length)];
+      return got.every((answer) => answer === fresh)
+        ? []
+        : [`${JSON.stringify(text)} ${end}: ${JSON.stringify(got)}, not ${JSON.stringify(fresh)}`];
+    });
+
+  it("answers for the slice at a fractional, negative or NaN end, and so do the calls after it", () => {
+    const cases: [string, number][] = [
+      ["((", 1.5],
+      ["(x", -1],
+      ["((", -0.5],
+      ["((", NaN],
+      ["t:dragon(t:legendary", 8.5],
+      ["t:dragon(t:legendary", -10],
+      // A non-breaking hyphen, which the scan reads through textAsRead, a curly quote, an
+      // ideographic space, and a surrogate pair cut in half.
+      ["(\u2011(", -1],
+      ["(‘a (", -1],
+      ["\u3000((", 2.5],
+      ["(😀(", 2.5],
+      ["(😀(", -1],
+    ];
+    expect(wrong(cases)).toEqual([]);
+  });
+
+  it("stops at the end of the text at an end past it, Infinity included", () => {
+    const cases: [string, number][] = [
+      ["((", Infinity],
+      ["((", 5],
+      ['("a (', Infinity],
+      ["(x", -Infinity],
+    ];
+    expect(wrong(cases)).toEqual([]);
+  });
+});
+
 describe("the length limit", () => {
   it("refuses text over 1,000 characters (decision 71)", () => {
     expect(readSearch("a".repeat(1000)).ok).toBe(true);
