@@ -256,6 +256,30 @@ describe("the tag files' shape check", () => {
     ]);
   });
 
+  // opponent-sacrifice-matters (19 taggings) on an odd line and a valid one, in either
+  // order, beside synergy-sacrifice-self (15 taggings).
+  const oddOpponent = changedTagLine(tagIds.opponentSacrificeMatters, { slug: "" });
+  const opponent = tagLine(tagIds.opponentSacrificeMatters);
+  it.each([
+    ["before", [oddOpponent, opponent], 1],
+    ["after", [opponent, oddOpponent], 2],
+  ])("doesn't count a tag whose ID is on an odd line %s its valid line", async (_, lines, line) => {
+    const { tally } = await read("function", [...lines, tagLine(tagIds.synergySacrificeSelf)]);
+    expect(tally.summary()).toEqual({
+      lines: 3,
+      tags: 1,
+      taggings: 15,
+      oddRecords: [
+        {
+          file: expect.any(String),
+          line,
+          id: tagIds.opponentSacrificeMatters,
+          problem: expect.stringMatching(/^slug: /),
+        },
+      ],
+    });
+  });
+
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
     const formatChanged = /JSON array, not one tag per line: Scryfall has changed the format/;
     await expect(readText("function", `[${functionTagLines.join(",")}]`)).rejects.toThrow(
@@ -795,6 +819,58 @@ describe("one tag file", () => {
       expect(await storedTag(tagIds.triggerOnceEachTurn)).toEqual(tagBefore);
       expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toHaveLength(1);
     });
+
+    // opponent-sacrifice-matters on an odd line and on a valid one that would change its
+    // aliases and all 19 taggings.
+    const opponent = tagIds.opponentSacrificeMatters;
+    const oddOpponent = changedTagLine(opponent, { slug: "" });
+    const changedOpponent = changedTagLine(opponent, {
+      aliases: ["opponent sacrifices"],
+      taggings: Array.from({ length: 19 }, (_, n) => ({ oracle_id: madeUpId(2000 + n) })),
+    });
+    it.each([
+      ["before", [oddOpponent, changedOpponent], 1],
+      ["after", [changedOpponent, oddOpponent], 2],
+    ])(
+      "keeps a tag as stored when a line showing its ID is odd %s its valid line, and counts only the tags applied",
+      async (_, opponentLines, line) => {
+        const fake = fakeScryfallTags();
+        await loadNext(fake, [tagLine(opponent)]);
+        const stored = async () => ({
+          tag: await storedTag(opponent),
+          taggings: await taggingsOf(opponent),
+        });
+        const before = await stored();
+        expect(before.taggings).toHaveLength(19);
+
+        const counts = await loadNext(fake, [
+          ...opponentLines,
+          tagLine(tagIds.synergySacrificeSelf),
+        ]);
+
+        // Only synergy-sacrifice-self, new with 15 taggings, is read and applied.
+        expect(counts).toEqual({
+          lines: 3,
+          tags: 1,
+          taggings: 15,
+          oddRecords: [
+            {
+              file: functionFile(fake),
+              line,
+              id: opponent,
+              problem: expect.stringMatching(/^slug: /),
+            },
+          ],
+          tagsAdded: 1,
+          tagsChanged: 0,
+          tagsRemoved: 0,
+          taggingsAdded: 15,
+          taggingsRemoved: 0,
+          peakMemoryMb: expect.any(Number),
+        });
+        expect(await stored()).toEqual(before);
+      },
+    );
 
     // elwing, an art tag with one tagging, as the art tag file stores it.
     const storedElwing = async () => ({

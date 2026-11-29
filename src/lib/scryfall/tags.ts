@@ -129,20 +129,20 @@ function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLin
 }
 
 // What a run read from one tag file. Its tags and taggings are those the run applies:
-// a tag skipped as an odd record after it was read isn't counted.
+// a tag whose ID an odd record shows isn't counted, whichever line comes first.
 export class TagTally {
   lines = 0;
   tags = 0;
   taggings = 0;
   readonly odd = new OddRecordList();
   // Each tag ID read, with where and how many taggings: a few thousand IDs.
-  private readonly read = new Map<
-    string,
-    { file: string; line: number; taggings: number; skipped: boolean }
-  >();
+  private readonly read = new Map<string, { file: string; line: number; taggings: number }>();
+  // The tag IDs odd records show, read or not.
+  private readonly skipped = new Set<string>();
 
   count(tag: TagRead, file: string, line: number): void {
-    this.read.set(tag.id, { file, line, taggings: tag.taggings.length, skipped: false });
+    this.read.set(tag.id, { file, line, taggings: tag.taggings.length });
+    if (this.skipped.has(tag.id)) return;
     this.tags += 1;
     this.taggings += tag.taggings.length;
   }
@@ -161,13 +161,14 @@ export class TagTally {
     return this.read.size > 0;
   }
 
-  // Lists an odd record; more than 10 fail the run (decision 39). A tag already read
-  // under its ID is skipped with it, so it no longer counts as read.
+  // Lists an odd record; more than 10 fail the run (decision 39). The tag under its ID
+  // is skipped with it, so it no longer counts as read, nor when read later.
   skip(odd: OddRecord): void {
     this.odd.add(odd);
-    const read = odd.id === undefined ? undefined : this.read.get(odd.id);
-    if (!read || read.skipped) return;
-    read.skipped = true;
+    if (odd.id === undefined || this.skipped.has(odd.id)) return;
+    this.skipped.add(odd.id);
+    const read = this.read.get(odd.id);
+    if (!read) return;
     this.tags -= 1;
     this.taggings -= read.taggings;
   }
