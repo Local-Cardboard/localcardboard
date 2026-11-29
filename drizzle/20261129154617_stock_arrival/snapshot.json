@@ -1,0 +1,405 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "ec747802-a6e4-4e74-9585-f49d9aaa45a1",
+  "prevIds": [
+    "c9e73a72-ad20-49b5-8dca-dd437fe86842"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "dropped_stock_line"
+      ],
+      "writes": [
+        "s|tbl|public.dropped_stock_line",
+        "n|tbl|public.dropped_stock_line",
+        "e|tbl|public.dropped_stock_line",
+        "n|rel|public.dropped_stock_line",
+        "n|type|public.dropped_stock_line",
+        "n|rel|public.dropped_stock_line_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "stock_arrival"
+      ],
+      "writes": [
+        "s|tbl|public.stock_arrival",
+        "n|tbl|public.stock_arrival",
+        "e|tbl|public.stock_arrival",
+        "n|rel|public.stock_arrival",
+        "n|type|public.stock_arrival",
+        "n|rel|public.stock_arrival_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "dropped_stock_line"
+      ],
+      "writes": [
+        "s|fk|public.dropped_stock_line.dropped_stock_line_shop_id_shop_id_fkey",
+        "n|fk|public.dropped_stock_line.dropped_stock_line_shop_id_shop_id_fkey",
+        "e|fk|public.dropped_stock_line.dropped_stock_line_shop_id_shop_id_fkey",
+        "n|con|public.dropped_stock_line.dropped_stock_line_shop_id_shop_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.dropped_stock_line",
+        "n|sch|public",
+        "n|tbl|public.shop",
+        "n|sch|public",
+        "n|col|public.dropped_stock_line.shop_id",
+        "n|col|public.shop.id",
+        "e|uniqueness|public.shop.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "dropped_stock_line"
+      ],
+      "writes": [
+        "s|fk|public.dropped_stock_line.dropped_stock_line_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|fk|public.dropped_stock_line.dropped_stock_line_scryfall_id_card_printing_scryfall_id_fkey",
+        "e|fk|public.dropped_stock_line.dropped_stock_line_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|con|public.dropped_stock_line.dropped_stock_line_scryfall_id_card_printing_scryfall_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.dropped_stock_line",
+        "n|sch|public",
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.dropped_stock_line.scryfall_id",
+        "n|col|public.card_printing.scryfall_id",
+        "e|uniqueness|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "stock_arrival"
+      ],
+      "writes": [
+        "s|fk|public.stock_arrival.stock_arrival_shop_id_shop_id_fkey",
+        "n|fk|public.stock_arrival.stock_arrival_shop_id_shop_id_fkey",
+        "e|fk|public.stock_arrival.stock_arrival_shop_id_shop_id_fkey",
+        "n|con|public.stock_arrival.stock_arrival_shop_id_shop_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.stock_arrival",
+        "n|sch|public",
+        "n|tbl|public.shop",
+        "n|sch|public",
+        "n|col|public.stock_arrival.shop_id",
+        "n|col|public.shop.id",
+        "e|uniqueness|public.shop.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "dropped_stock_line",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "stock_arrival",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "shop_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "scryfall_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "finish",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "condition",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "lang",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "source",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "listed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_arrival",
+        "name": "shop_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_arrival",
+        "name": "source",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_arrival",
+        "name": "arrived_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_arrival",
+        "name": "lines_digest",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "dropped_stock_line_shop_id_shop_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "shop_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "shop",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "dropped_stock_line_scryfall_id_card_printing_scryfall_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "scryfall_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "card_printing",
+        "columnsTo": [
+          "scryfall_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_arrival",
+        "name": "stock_arrival_shop_id_shop_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "shop_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "shop",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "dropped_stock_line",
+        "name": "dropped_stock_line_pkey",
+        "columns": [
+          "shop_id",
+          "scryfall_id",
+          "finish",
+          "condition",
+          "lang"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_arrival",
+        "name": "stock_arrival_pkey",
+        "columns": [
+          "shop_id",
+          "source"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

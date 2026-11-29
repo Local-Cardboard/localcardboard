@@ -1,13 +1,15 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { Area } from "./geography";
-import { countChanged, type Db, rows } from "./query";
+import { type Db, rows } from "./query";
 import {
   cardPrinting,
   type Condition,
   conditions,
+  droppedStockLine,
   type Finish,
   finishes,
   shop,
+  stockArrival,
   stockLine,
   takesShopPrice,
 } from "./schema";
@@ -46,25 +48,47 @@ export interface ShopStock {
   shop: string;
   source: string;
   // When the stock reached us: every line written takes it as its last updated, whether
-  // or not it changed (decision 80).
+  // or not it changed (decision 80), and it decides which of the source's stocks is the
+  // latest (decision 142).
   arrivedAt: Date;
   lines: ShopStockLine[];
 }
 
-// Writes a shop's whole stock from one source, replacing that shop's earlier lines from
+// What writing a shop's stock from one source did (decision 142).
+export type StockWrite =
+  // The stock is the source's latest now. Of its lines, this many were written; any other
+  // belongs to a stock from another source that wins it.
+  | { kind: "written"; lines: number }
+  // The source's latest stock arrived at the same time with the same lines: nothing changed.
+  | { kind: "unchanged" }
+  // The source's latest stock arrived later, at `latestArrivedAt`: nothing changed.
+  | { kind: "stale"; latestArrivedAt: Date };
+
+// Writes a shop's whole stock from one source when it arrived after the source's latest
+// stock for the shop (decision 142), an empty one too. It replaces the shop's lines from
 // the source: a line the new stock no longer lists is deleted, and the shop's lines from
-// other sources are untouched, except a line for the same copies (shop, printing,
-// finish, condition and language: the table's key), which the newer stock takes over.
-// Returns how many lines were written. A line the stock table refuses (its checks:
-// condition, finish, language, a count of 0 or more, a shop price that is a number above
-// 0), a count that isn't a whole number, a shop price that isn't text, a printing that
-// isn't stored, one line listed twice, or U+0000 or half of a surrogate pair in the shop's
-// slug, the source or a line's text fails the whole write, and nothing changes. A count
-// that isn't a whole number, any refused shop price and a line's text with either
-// character are named with their line and value, the slug or source with its value. Of
-// several refused lines, the first in the stock's order is named, and a refused shop
-// price is shown up to its first 40 characters.
-export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> {
+// other sources are untouched, except a line for the same copies (shop, printing, finish,
+// condition and language: the table's key). That line belongs to the stock that listed it
+// and arrived last, at the same time the one whose source's name comes first in byte
+// order: so a stock takes it over from one that arrived before, leaves it to one that
+// arrived after, and once its source's later stock has dropped it, doesn't bring it back
+// if it arrived before the stock that last listed it.
+//
+// A stock that arrived before the source's latest one changes nothing, new lines and all,
+// and comes back stale. One that arrived at the same time changes nothing when its lines
+// are the same as stored (in any order, its shop prices rounded to the cent), and fails
+// otherwise.
+//
+// A line the stock table refuses (its checks: condition, finish, language, a count of 0 or
+// more, a shop price that is a number above 0), a count that isn't a whole number, a shop
+// price that isn't text, a printing that isn't stored, one line listed twice, or U+0000 or
+// half of a surrogate pair in the shop's slug, the source or a line's text fails the whole
+// write, and nothing changes. A count that isn't a whole number, any refused shop price, a
+// line listed twice and a line's text with either character are named with their line and
+// value, the slug or source with its value. Of several refused lines, the first in the
+// stock's order is named, and a refused shop price is shown up to its first 40 characters.
+// A stale stock isn't checked against the stored printings or the table's checks.
+export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWrite> {
   const unstorableStock =
     unstorableTextRefusal("a shop's slug", stock.shop) ??
     unstorableTextRefusal("a stock source", stock.source);
@@ -123,42 +147,169 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<number> 
       shop_price: line.shopPrice,
     };
   });
+  // One JSON parameter, as text, however many lines: PGlite and postgres.js both send
+  // text unchanged (a jsonb parameter differs between them).
+  const stockLines = stockLinesOf(JSON.stringify(lines));
+  const arrival = sql`${stock.arrivedAt.toISOString()}::timestamptz`;
+  const source = sql`${stock.source}::text`;
   return db.transaction(async (tx) => {
     // The shop's row stays locked until this write commits, so an overlapping write of
-    // the same shop's stock waits, then replaces it whole: the batches never mix.
+    // the same shop's stock waits, then replaces it whole: the batches never mix. Another
+    // shop's write locks that shop's rows, so it never waits for this one.
     const [found] = await rows<{ id: number }>(
       tx,
       sql`SELECT ${shop.id} AS id FROM ${shop} WHERE ${shop.slug} = ${stock.shop} FOR UPDATE`,
     );
     if (!found) throw new Error(`no shop with the slug ${stock.shop}`);
-    await tx.execute(
-      sql`DELETE FROM ${stockLine}
-        WHERE ${stockLine.shopId} = ${found.id} AND ${stockLine.source} = ${stock.source}`,
-    );
-    if (lines.length === 0) return 0;
-    // One JSON parameter, as text, however many lines: PGlite and postgres.js both send
-    // text unchanged (a jsonb parameter differs between them).
-    const arrivedAt = stock.arrivedAt.toISOString();
-    const linesJson = JSON.stringify(lines);
-    return countChanged(
+    // One row: the stock's digest, beside the source's latest stock when there is one.
+    const [row] = await rows<{
+      arrival: "first" | "later" | "same" | "earlier";
+      latest_arrived_at: string | null;
+      digest: string;
+      same_lines: boolean;
+      listed_again: number | null;
+    }>(
       tx,
-      sql`INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
-          in_stock, shop_price, source, updated_at)
-        SELECT ${found.id}, line.scryfall_id, line.finish, line.condition, line.lang,
-          line.quantity, line.in_stock, line.shop_price, ${stock.source},
-          ${arrivedAt}::timestamptz
-        FROM jsonb_to_recordset(${linesJson}::text::jsonb) AS line (
-          scryfall_id uuid, finish text, condition text, lang text, quantity integer,
-          in_stock boolean, shop_price numeric
-        )
-        ON CONFLICT (shop_id, scryfall_id, finish, condition, lang) DO UPDATE SET
-          quantity = excluded.quantity, in_stock = excluded.in_stock,
-          shop_price = excluded.shop_price, source = excluded.source,
-          updated_at = excluded.updated_at
-        RETURNING 1`,
+      sql`WITH ${stockLines}
+        SELECT CASE WHEN latest.arrived_at IS NULL THEN 'first'
+            WHEN ${arrival} > latest.arrived_at THEN 'later'
+            WHEN ${arrival} = latest.arrived_at THEN 'same'
+            ELSE 'earlier' END AS arrival,
+          to_char(latest.arrived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+            AS latest_arrived_at,
+          stock.digest, stock.digest = latest.lines_digest AS same_lines, stock.listed_again
+        FROM (
+          SELECT ${stockLinesDigest} AS digest,
+            (SELECT min(again.place)::int - 1 FROM (
+              SELECT place, row_number() OVER (
+                PARTITION BY scryfall_id, finish, condition, lang ORDER BY place) AS nth
+              FROM line) AS again
+            WHERE again.nth > 1) AS listed_again
+          FROM line
+        ) AS stock
+        LEFT JOIN ${stockArrival} AS latest
+          ON latest.shop_id = ${found.id} AND latest.source = ${source}`,
     );
+    const latest = row!;
+    const listedAgain = latest.listed_again === null ? undefined : stock.lines[latest.listed_again];
+    if (listedAgain) {
+      throw refuse(listedAgain, "a stock line lists the same copies as an earlier line");
+    }
+    if (latest.arrival === "earlier") {
+      return { kind: "stale", latestArrivedAt: new Date(latest.latest_arrived_at!) };
+    }
+    if (latest.arrival === "same") {
+      if (latest.same_lines) return { kind: "unchanged" };
+      throw new Error(
+        `${stock.shop}'s stock from ${stock.source} that arrived at ` +
+          `${stock.arrivedAt.toISOString()} was written before with other lines`,
+      );
+    }
+    // The source's lines this stock leaves out are deleted, each kept as dropped with the
+    // arrival time of the stock that last listed it.
+    await tx.execute(
+      sql`WITH ${stockLines}, dropped AS (
+          DELETE FROM ${stockLine}
+          WHERE ${stockLine.shopId} = ${found.id} AND ${stockLine.source} = ${source}
+            AND NOT EXISTS (SELECT FROM line WHERE ${isLineOf(stockLine)})
+          RETURNING shop_id, scryfall_id, finish, condition, lang, source, updated_at
+        )
+        INSERT INTO ${droppedStockLine}
+          (shop_id, scryfall_id, finish, condition, lang, source, listed_at)
+        SELECT * FROM dropped`,
+    );
+    const takesHeld = takesOver(
+      sql`excluded.updated_at`,
+      sql`excluded.source`,
+      stockLine.updatedAt,
+      stockLine.source,
+    );
+    const takesDropped = takesOver(
+      arrival,
+      source,
+      droppedStockLine.listedAt,
+      droppedStockLine.source,
+    );
+    const [written] = await rows<{ lines: number }>(
+      tx,
+      sql`WITH ${stockLines}, written AS (
+          INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
+            in_stock, shop_price, source, updated_at)
+          SELECT ${found.id}, line.scryfall_id, line.finish, line.condition, line.lang,
+            line.quantity, line.in_stock, line.shop_price, ${source}, ${arrival}
+          FROM line
+          WHERE NOT EXISTS (
+            SELECT FROM ${droppedStockLine}
+            WHERE ${droppedStockLine.shopId} = ${found.id} AND ${isLineOf(droppedStockLine)}
+              AND NOT ${takesDropped}
+          )
+          ON CONFLICT (shop_id, scryfall_id, finish, condition, lang) DO UPDATE SET
+            quantity = excluded.quantity, in_stock = excluded.in_stock,
+            shop_price = excluded.shop_price, source = excluded.source,
+            updated_at = excluded.updated_at
+          WHERE ${takesHeld}
+          RETURNING scryfall_id, finish, condition, lang
+        ), relisted AS (
+          DELETE FROM ${droppedStockLine} USING written
+          WHERE ${droppedStockLine.shopId} = ${found.id}
+            AND ${droppedStockLine.scryfallId} = written.scryfall_id
+            AND ${droppedStockLine.finish} = written.finish
+            AND ${droppedStockLine.condition} = written.condition
+            AND ${droppedStockLine.lang} = written.lang
+        )
+        SELECT count(*)::int AS lines FROM written`,
+    );
+    await tx.execute(
+      sql`INSERT INTO ${stockArrival} (shop_id, source, arrived_at, lines_digest)
+        VALUES (${found.id}, ${source}, ${arrival}, ${latest.digest})
+        ON CONFLICT (shop_id, source) DO UPDATE SET
+          arrived_at = excluded.arrived_at, lines_digest = excluded.lines_digest`,
+    );
+    return { kind: "written", lines: written!.lines };
   });
 }
+
+// A stock's lines (writeShopStock's JSON) as `line`, for a statement's WITH: each with its
+// place in the stock, from 1.
+const stockLinesOf = (linesJson: string): SQL =>
+  sql`line AS (
+    SELECT * FROM ROWS FROM (jsonb_to_recordset(${linesJson}::text::jsonb) AS (
+      scryfall_id uuid, finish text, condition text, lang text, quantity integer,
+      in_stock boolean, shop_price numeric
+    )) WITH ORDINALITY AS line (scryfall_id, finish, condition, lang, quantity, in_stock,
+      shop_price, place)
+  )`;
+
+// The digest of a stock's lines as the stock table stores them, over `line`'s columns:
+// the same lines give the same digest in any order, however the stock writes a printing
+// ID or a shop price. The backfill migration (drizzle/20261129154618_stock_arrival_backfill)
+// works out its stocks' digests the same way.
+const storedShopPrice = sql.raw(`line.shop_price::${stockLine.shopPrice.getSQLType()}`);
+const stockLinesDigest = sql`encode(sha256(convert_to(coalesce(jsonb_agg(
+    jsonb_build_array(line.scryfall_id, line.finish, line.condition, line.lang,
+      line.quantity, line.in_stock, ${storedShopPrice})
+    ORDER BY line.scryfall_id, line.finish COLLATE "C", line.condition COLLATE "C",
+      line.lang COLLATE "C"
+  )::text, '[]'), 'UTF8')), 'hex')`;
+
+// Whether `line` is of the same copies as a row of `table` (the stock table or its dropped
+// lines): the same printing, finish, condition and language.
+const isLineOf = (table: typeof stockLine | typeof droppedStockLine): SQL =>
+  sql`line.scryfall_id = ${table.scryfallId} AND line.finish = ${table.finish}
+    AND line.condition = ${table.condition} AND line.lang = ${table.lang}`;
+
+// Whether the stock that arrived at `arrivedAt` from `source` takes the copies of a line
+// from the stock that listed them at `listedAt` from `listedBy` (decision 142): the one
+// that arrived later does, and at the same time the one whose source's name comes first in
+// byte order.
+const takesOver = (
+  arrivedAt: SQLWrapper,
+  source: SQLWrapper,
+  listedAt: SQLWrapper,
+  listedBy: SQLWrapper,
+): SQL =>
+  sql`(${arrivedAt} > ${listedAt}
+    OR (${arrivedAt} = ${listedAt} AND ${source} COLLATE "C" < ${listedBy}))`;
 
 // Postgres's text and jsonb refuse U+0000, its jsonb refuses half of a surrogate pair,
 // and Node's UTF-8 encoding turns half a pair sent as text into U+FFFD.

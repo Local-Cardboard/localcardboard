@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { type Db, rows } from "@/db/query";
@@ -51,10 +52,20 @@ const load = async () => {
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database, { leftEmpty: ["stock_line"] });
+  writes = await watchDatabaseWrites(database, {
+    leftEmpty: ["stock_line", "dropped_stock_line", "stock_arrival"],
+  });
 });
 
 beforeEach(() => writes.loadUnlessHeld(load));
+
+// Each write's stock arrives a minute after the test's last one, the first at `arrived`,
+// unless the write says when: a source's stock replaces its earlier one only when it
+// arrived later (decision 142).
+let writesInTest = 0;
+beforeEach(() => {
+  writesInTest = 0;
+});
 
 afterAll(async () => {
   await database.close();
@@ -89,7 +100,7 @@ const write = (lines: ShopStockLine[], changes: Partial<ShopStock> = {}) =>
   writeShopStock(database.db, {
     shop: "test-downtown",
     source: "test",
-    arrivedAt: arrived,
+    arrivedAt: new Date(arrived.getTime() + writesInTest++ * 60_000),
     lines,
     ...changes,
   });
@@ -156,52 +167,269 @@ describe("a shop's stock from one source", () => {
   });
 
   // Two connections, so real Postgres only (Greptile on PR #188): without the shop's row
-  // locked, the later write deletes nothing it can't yet see and both batches stay. The
-  // first write commits only once the later one has either finished or is waiting on a
-  // lock, so the test decides the same way however slowly the second connection starts.
+  // locked, the later write deletes nothing it can't yet see and both batches stay.
   it.runIf(hasRealPostgres)(
     "waits for an overlapping write of the same shop and source, so the later one is the whole stock",
     { timeout: 15_000 },
     async () => {
-      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
-      try {
-        const [backend] = await other<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-        const pid = backend!.pid;
-        let later: Promise<number> | undefined;
-        await database.db.transaction(async (tx) => {
-          await writeShopStock(tx, {
-            shop: "test-downtown",
-            source: "test",
-            arrivedAt: arrived,
-            lines: [shock(), firebolt()],
-          });
-          let settled = false;
-          later = writeShopStock(drizzle({ client: other }), {
-            shop: "test-downtown",
-            source: "test",
-            arrivedAt: arrived,
-            lines: [shock({ finish: "foil" })],
-          }).finally(() => {
-            settled = true;
-          });
-          const giveUp = Date.now() + 10_000;
-          for (;;) {
-            if (settled) break;
-            // Asked inside the open transaction: its connection is the test's only one.
-            const waiting = await rows<{ pid: number }>(
-              tx,
-              sql`SELECT pid FROM pg_locks WHERE pid = ${pid} AND NOT granted`,
-            );
-            if (waiting.length > 0) break;
-            if (Date.now() > giveUp) throw new Error("the later write neither finished nor waited");
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
-        });
-        await later;
-      } finally {
-        await other.end();
-      }
+      const { waited } = await overlapping(
+        (db) => writeShopStock(db, stockAt("2026-11-03", [shock(), firebolt()])),
+        (db) => writeShopStock(db, stockAt("2026-11-04", [shock({ finish: "foil" })])),
+      );
+      expect(waited).toBe(true);
       expect(await summary()).toEqual(["test-downtown Shock foil test"]);
+    },
+  );
+});
+
+// A stock of `lines` from the source "test" at test-downtown that arrived on `day`.
+const stockAt = (
+  day: string,
+  lines: ShopStockLine[],
+  changes: Partial<ShopStock> = {},
+): ShopStock => ({
+  shop: "test-downtown",
+  source: "test",
+  arrivedAt: new Date(day),
+  lines,
+  ...changes,
+});
+
+// Runs `first` in a transaction on the test's connection and, while it is open, `second`
+// on a connection of its own. The transaction commits once `second` has finished or is
+// waiting on a lock, so a test decides the same way however slowly that connection starts.
+// Gives what `second` gave, and whether it waited.
+async function overlapping<T>(
+  first: (db: Db) => Promise<unknown>,
+  second: (db: Db) => Promise<T>,
+): Promise<{ result: T; waited: boolean }> {
+  const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+  try {
+    const [backend] = await other<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    const pid = backend!.pid;
+    let later: Promise<T> | undefined;
+    let waited = false;
+    await database.db.transaction(async (tx) => {
+      await first(tx);
+      let settled = false;
+      later = second(drizzle({ client: other })).finally(() => {
+        settled = true;
+      });
+      const giveUp = Date.now() + 10_000;
+      while (!settled) {
+        // Asked inside the open transaction: its connection is the test's only one.
+        const waiting = await rows<{ pid: number }>(
+          tx,
+          sql`SELECT pid FROM pg_locks WHERE pid = ${pid} AND NOT granted`,
+        );
+        if (waiting.length > 0) {
+          waited = true;
+          break;
+        }
+        if (Date.now() > giveUp) throw new Error("the later write neither finished nor waited");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    });
+    return { result: await later!, waited };
+  } finally {
+    await other.end();
+  }
+}
+
+describe("which of a source's stocks is its latest (decision 142)", () => {
+  const shockAtShops = async () =>
+    (await cardStock(database.db, cardKey("Shock"))).map((line) => [
+      line.shop.slug,
+      line.quantity,
+      line.lastUpdated.toISOString(),
+    ]);
+  const day = (date: string) => ({ arrivedAt: new Date(date) });
+
+  it("keeps two copies that arrived Nov 2 when one copy that arrived Nov 1 is written after them", async () => {
+    expect(await write([shock({ quantity: 2 })], day("2026-11-02"))).toEqual({
+      kind: "written",
+      lines: 1,
+    });
+    expect(await write([shock({ quantity: 1 })], day("2026-11-01"))).toEqual({
+      kind: "stale",
+      latestArrivedAt: new Date("2026-11-02"),
+    });
+    // The other order of writing, at another shop, ends the same.
+    const midtown = { shop: "test-midtown" };
+    await write([shock({ quantity: 1 })], { ...midtown, ...day("2026-11-01") });
+    await write([shock({ quantity: 2 })], { ...midtown, ...day("2026-11-02") });
+    expect(await shockAtShops()).toEqual([
+      ["test-downtown", 2, "2026-11-02T00:00:00.000Z"],
+      ["test-midtown", 2, "2026-11-02T00:00:00.000Z"],
+    ]);
+  });
+
+  it("keeps an empty stock's arrival, so an older stock brings back nothing, new lines included", async () => {
+    await write([shock()], day("2026-11-01"));
+    expect(await write([], day("2026-11-03"))).toEqual({ kind: "written", lines: 0 });
+    expect(await write([shock({ quantity: 3 }), firebolt()], day("2026-11-02"))).toEqual({
+      kind: "stale",
+      latestArrivedAt: new Date("2026-11-03"),
+    });
+    expect(await summary()).toEqual([]);
+  });
+
+  it("changes nothing for the same lines arriving again at the same time, and refuses others", async () => {
+    await write([shock({ quantity: 2 }), firebolt()], day("2026-11-02"));
+    // The same lines as stored: in another order, a printing ID in capitals, a shop price
+    // that rounds to the same cent.
+    const sameLines = [
+      firebolt({ shopPrice: "1.004" }),
+      shock({ quantity: 2, scryfallId: printingId("Shock").toUpperCase() }),
+    ];
+    expect(await write(sameLines, day("2026-11-02"))).toEqual({ kind: "unchanged" });
+    for (const otherLines of [[shock({ quantity: 3 }), firebolt()], [shock({ quantity: 2 })], []]) {
+      await expect(write(otherLines, day("2026-11-02"))).rejects.toThrow(
+        "test-downtown's stock from test that arrived at 2026-11-02T00:00:00.000Z was written " +
+          "before with other lines",
+      );
+    }
+    expect((await stored()).map((line) => [line.name, line.quantity])).toEqual([
+      ["Firebolt", 1],
+      ["Shock", 2],
+    ]);
+    const midtown = { shop: "test-midtown", ...day("2026-11-02") };
+    expect(await write([], midtown)).toEqual({ kind: "written", lines: 0 });
+    expect(await write([], midtown)).toEqual({ kind: "unchanged" });
+  });
+
+  it("gives a line another source also lists to the stock that arrived later, in either order of writing", async () => {
+    const older = { source: "a-file", ...day("2026-11-01") };
+    const newer = day("2026-11-02");
+    await write([shock({ quantity: 2 })], older);
+    expect(await write([shock({ quantity: 5 })], newer)).toEqual({ kind: "written", lines: 1 });
+    const midtown = { shop: "test-midtown" };
+    await write([shock({ quantity: 5 })], { ...midtown, ...newer });
+    // The older stock is its source's latest, but the line stays the newer one's.
+    expect(await write([shock({ quantity: 2 })], { ...midtown, ...older })).toEqual({
+      kind: "written",
+      lines: 0,
+    });
+    expect((await stored()).map((line) => [line.shop, line.source, line.quantity])).toEqual([
+      ["test-downtown", "test", 5],
+      ["test-midtown", "test", 5],
+    ]);
+  });
+
+  it("gives a line two sources list at the same arrival time to the source first in byte order", async () => {
+    // "Zeta" comes before "alpha" in byte order, after it in an English dictionary's.
+    const at = day("2026-11-02");
+    await write([shock({ quantity: 2 })], { source: "alpha", ...at });
+    await write([shock({ quantity: 7 })], { source: "Zeta", ...at });
+    const midtown = { shop: "test-midtown", ...at };
+    await write([shock({ quantity: 7 })], { source: "Zeta", ...midtown });
+    await write([shock({ quantity: 2 })], { source: "alpha", ...midtown });
+    expect((await stored()).map((line) => [line.shop, line.source, line.quantity])).toEqual([
+      ["test-downtown", "Zeta", 7],
+      ["test-midtown", "Zeta", 7],
+    ]);
+  });
+
+  it("doesn't let an older stock bring back a line its newer owner dropped; a later one can", async () => {
+    await write([shock({ quantity: 2 })], { source: "a-file", ...day("2026-11-01") });
+    await write([shock({ quantity: 5 })], day("2026-11-02"));
+    await write([firebolt()], day("2026-11-04"));
+    // Arrived after a-file's latest, but before the stock that took the line over.
+    expect(
+      await write([shock({ quantity: 2 })], { source: "a-file", ...day("2026-11-01T12:00Z") }),
+    ).toEqual({ kind: "written", lines: 0 });
+    expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
+    // Arrived after the stock that last listed the line, before the one that dropped it:
+    // the line is a-file's again, as it would be had this stock been written before that drop.
+    expect(
+      await write([shock({ quantity: 3 })], { source: "a-file", ...day("2026-11-03") }),
+    ).toEqual({ kind: "written", lines: 1 });
+    expect(await shockAtShops()).toEqual([["test-downtown", 3, "2026-11-03T00:00:00.000Z"]]);
+  });
+
+  it("brings back a line its own source dropped once a later stock from it lists it again", async () => {
+    await write([shock(), firebolt()], day("2026-11-01"));
+    await write([firebolt()], day("2026-11-02"));
+    await write([shock({ quantity: 4 }), firebolt()], day("2026-11-03"));
+    expect(await shockAtShops()).toEqual([["test-downtown", 4, "2026-11-03T00:00:00.000Z"]]);
+  });
+
+  it("takes stock written before the migration as each source's latest", async () => {
+    await write([shock({ quantity: 2 }), firebolt({ shopPrice: "0.50" })], day("2026-11-02"));
+    await write([shock()], { shop: "test-midtown", source: "a-file", ...day("2026-11-01") });
+    // As stock stood before decision 142: lines, with no arrival time kept beside them.
+    await database.rows(sql`TRUNCATE stock_arrival`);
+    const backfill = readFileSync(
+      "drizzle/20261129154618_stock_arrival_backfill/migration.sql",
+      "utf8",
+    );
+    await database.rows(sql.raw(backfill));
+    expect(
+      await write([firebolt({ shopPrice: "0.5" }), shock({ quantity: 2 })], day("2026-11-02")),
+    ).toEqual({ kind: "unchanged" });
+    expect(await write([shock()], day("2026-11-01"))).toEqual({
+      kind: "stale",
+      latestArrivedAt: new Date("2026-11-02"),
+    });
+    await expect(write([shock()], day("2026-11-02"))).rejects.toThrow("with other lines");
+    expect(
+      await write([shock()], { shop: "test-midtown", source: "a-file", ...day("2026-11-01") }),
+    ).toEqual({ kind: "unchanged" });
+    expect(await write([shock()], day("2026-11-03"))).toEqual({ kind: "written", lines: 1 });
+  });
+
+  it.runIf(hasRealPostgres)(
+    "keeps the stock that arrived last when two from one source are written at once, in either order",
+    { timeout: 30_000 },
+    async () => {
+      const midtown = { shop: "test-midtown" };
+      expect(
+        await overlapping(
+          (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 2 })])),
+          (db) => writeShopStock(db, stockAt("2026-11-01", [shock({ quantity: 1 }), firebolt()])),
+        ),
+      ).toEqual({
+        result: { kind: "stale", latestArrivedAt: new Date("2026-11-02") },
+        waited: true,
+      });
+      expect(
+        await overlapping(
+          (db) =>
+            writeShopStock(
+              db,
+              stockAt("2026-11-01", [shock({ quantity: 1 }), firebolt()], midtown),
+            ),
+          (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 2 })], midtown)),
+        ),
+      ).toEqual({ result: { kind: "written", lines: 1 }, waited: true });
+      expect(await summary()).toEqual([
+        "test-downtown Shock nonfoil test",
+        "test-midtown Shock nonfoil test",
+      ]);
+      expect(await shockAtShops()).toEqual([
+        ["test-downtown", 2, "2026-11-02T00:00:00.000Z"],
+        ["test-midtown", 2, "2026-11-02T00:00:00.000Z"],
+      ]);
+    },
+  );
+
+  // A shop's write locks its own shop's row and lines only: another shop's write of the
+  // same printings, dropping a line and taking one over, goes ahead without waiting.
+  it.runIf(hasRealPostgres)(
+    "never makes one shop's write wait for another shop's",
+    { timeout: 15_000 },
+    async () => {
+      const midtown = { shop: "test-midtown" };
+      await writeShopStock(database.db, stockAt("2026-11-01", [shock(), firebolt()], midtown));
+      await writeShopStock(
+        database.db,
+        stockAt("2026-11-01", [shock()], { ...midtown, source: "a-file" }),
+      );
+      const { result, waited } = await overlapping(
+        (db) => writeShopStock(db, stockAt("2026-11-02", [shock(), firebolt()])),
+        (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 3 })], midtown)),
+      );
+      expect({ result, waited }).toEqual({ result: { kind: "written", lines: 1 }, waited: false });
     },
   );
 });
@@ -267,7 +495,10 @@ describe("the stock table's rules, on a write", () => {
     ]);
     await write([shock()], { shop: "test-midtown" });
     expect(await stored()).toHaveLength(5);
-    await expect(write([shock(), shock({ quantity: 3 })])).rejects.toThrow();
+    expect(await refusal([shock(), shock({ quantity: 3 })])).toBe(
+      "a stock line lists the same copies as an earlier line (test-downtown's stock line " +
+        `of printing ${printingId("Shock")}: nonfoil, near_mint, en)`,
+    );
   });
 
   it("take each of the five conditions", async () => {
@@ -278,7 +509,10 @@ describe("the stock table's rules, on a write", () => {
       "heavily_played",
       "damaged",
     ] as const;
-    expect(await write(conditions.map((condition) => shock({ condition })))).toBe(5);
+    expect(await write(conditions.map((condition) => shock({ condition })))).toEqual({
+      kind: "written",
+      lines: 5,
+    });
   });
 
   it.each([
@@ -488,7 +722,10 @@ describe("the stock table's rules, on a write", () => {
   );
 
   it("write a source with a surrogate pair intact, and look up a shop's slug with one", async () => {
-    expect(await write([shock()], { source: "test\u{1F600}" })).toBe(1);
+    expect(await write([shock()], { source: "test\u{1F600}" })).toEqual({
+      kind: "written",
+      lines: 1,
+    });
     expect((await stored()).map((line) => line.source)).toEqual(["test\u{1F600}"]);
     expect(await refusal([shock()], { shop: "test-downtown\u{1F600}" })).toBe(
       "no shop with the slug test-downtown\u{1F600}",

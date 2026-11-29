@@ -37,6 +37,10 @@ const stockBypass = [
   'export { stockLine } from "@/db/schema";',
   "export const q = (db: { query: { stockLine: unknown } }) => db.query.stockLine;",
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`DELETE FROM stock_line`;",
+  'import { stockArrival } from "@/db/schema";\nexport const table = stockArrival;',
+  'import { droppedStockLine } from "@/db/schema";\nexport const table = droppedStockLine;',
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`TRUNCATE stock_arrival`;",
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`DELETE FROM dropped_stock_line`;",
 ];
 const paceBypass = [
   'import { moxfieldPace } from "@/db/schema";\nexport const table = moxfieldPace;',
@@ -142,7 +146,7 @@ describe("single-owner database boundaries", () => {
     expect(errors("src/db/search/prices.ts", code)).toEqual([PRICES]);
   });
 
-  it.each(stockBypass)("refuses direct stock_line use outside src/db/stock.ts: %s", (code) => {
+  it.each(stockBypass)("refuses direct stock table use outside src/db/stock.ts: %s", (code) => {
     expect(errors("src/db/search/stock.ts", code)).toEqual([STOCK]);
   });
 

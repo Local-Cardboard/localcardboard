@@ -68,13 +68,15 @@ export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
 
 // Empties the shop tables, for tests that load their own shops.
 export async function resetShops(database: TestDatabase): Promise<void> {
-  await database.rows(sql`TRUNCATE stock_line, shop_weekly_event, shop RESTART IDENTITY`);
+  await database.rows(
+    sql`TRUNCATE stock_line, dropped_stock_line, stock_arrival, shop_weekly_event, shop RESTART IDENTITY`,
+  );
 }
 
 // Empties the Scryfall tables, the prices and stock that point at them, and the run log.
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
-    sql`TRUNCATE stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, digital_printing, card_type, import_run RESTART IDENTITY`,
+    sql`TRUNCATE stock_line, dropped_stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, digital_printing, card_type, import_run RESTART IDENTITY`,
   );
 }
 

@@ -873,6 +873,49 @@ export const stockLine = pgTable(
   ],
 );
 
+// One row per shop and source: when the source's latest stock for the shop arrived, kept
+// when that stock had no lines too, so a stock from the source that arrived earlier
+// changes nothing however late it comes (decision 142). The digest is of the stock's lines
+// as stored, so the same stock written twice is told from another one that arrived at the
+// same time.
+export const stockArrival = pgTable(
+  "stock_arrival",
+  {
+    shopId: integer("shop_id")
+      .notNull()
+      .references(() => shop.id),
+    source: text().notNull(),
+    arrivedAt: timestamp("arrived_at", { withTimezone: true }).notNull(),
+    linesDigest: text("lines_digest").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.shopId, table.source] })],
+);
+
+// A stock line its source's later stock left out, and so deleted: the copies it was of, and
+// the source and arrival time of the latest stock that listed them, so a stock from another
+// source that arrived before then can't bring the line back (decision 142).
+export const droppedStockLine = pgTable(
+  "dropped_stock_line",
+  {
+    shopId: integer("shop_id")
+      .notNull()
+      .references(() => shop.id),
+    scryfallId: uuid("scryfall_id")
+      .notNull()
+      .references(() => cardPrinting.scryfallId),
+    finish: text().$type<Finish>().notNull(),
+    condition: text().$type<Condition>().notNull(),
+    lang: text().notNull(),
+    source: text().notNull(),
+    listedAt: timestamp("listed_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
+    }),
+  ],
+);
+
 const tagKindList = quoted(TAG_KINDS);
 
 // Scryfall's function tags and art tags, from its two tag files, keyed by Scryfall's
