@@ -181,8 +181,8 @@ function describeShort({ need, covered, mayHaveMore }: NeedCover): string {
   return `${of}${describeEntry(need.entry)}${mayHaveMore ? " (may have more)" : ""}`;
 }
 
-function dollars(cents: number): string {
-  return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+function dollars(cents: bigint): string {
+  return `$${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
 // What npm run deck reads and writes besides its arguments: the database, which only a

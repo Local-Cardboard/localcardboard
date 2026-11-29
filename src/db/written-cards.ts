@@ -78,6 +78,19 @@ export async function findWrittenCards(
   entries: readonly WrittenEntry[],
 ): Promise<WrittenCard[]> {
   if (entries.length === 0) return [];
+  const found = await rows<WrittenCardRow>(db, writtenCards(entries));
+  return found.map(readWrittenCard);
+}
+
+// One of writtenCards' rows: the entry's place, the key (as text) of the card it counts as,
+// and its answers as JSON text.
+type WrittenCardRow = { place: number; card_key: string | null } & {
+  [K in keyof Answers]: string | null;
+};
+
+// findWrittenCards' statement, to read alone or as a part of one that reads more: a row per
+// entry (WrittenCardRow), in the entries' order.
+export function writtenCards(entries: readonly WrittenEntry[]): SQL {
   const written = JSON.stringify(
     entries.map((entry, place) => ({
       place,
@@ -89,38 +102,50 @@ export async function findWrittenCards(
       extras: SECTIONS_WITH_EXTRAS.has(entry.section),
     })),
   );
-  const found = await rows<{ [K in keyof Answers]: string | null }>(
-    db,
-    sql`WITH set_alias AS MATERIALIZED (${setAliases})
-      SELECT to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
-        shown_card.name AS shown_name, to_jsonb(by_number)::text AS by_number,
-        by_name.cards::text AS by_name, by_flavor_name.cards::text AS by_flavor_name,
-        by_rebalanced_name.cards::text AS by_rebalanced_name
-      FROM jsonb_to_recordset(${written}::text::jsonb) AS entry (
-        place integer, scryfall_id uuid, set_code text, collector_number text, name text,
-        unrebalanced text, extras boolean
-      )
-      LEFT JOIN LATERAL (${byId}) AS by_id ON true
-      LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON true
-      LEFT JOIN LATERAL (${shownCard}) AS shown_card ON true
-      LEFT JOIN LATERAL (${entrySets}) AS entry_set ON true
-      LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
-      LEFT JOIN LATERAL (${byName}) AS by_name ON true
-      LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
-      LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true
-      ORDER BY entry.place`,
-  );
-  return found.map((row) =>
-    writtenCard({
-      by_id: parsed(row.by_id),
-      by_digital: parsed(row.by_digital),
-      shown_name: row.shown_name,
-      by_number: parsed(row.by_number),
-      by_name: parsed(row.by_name),
-      by_flavor_name: parsed(row.by_flavor_name),
-      by_rebalanced_name: parsed(row.by_rebalanced_name),
-    }),
-  );
+  return sql`WITH set_alias AS MATERIALIZED (${setAliases})
+    SELECT entry.place, ${countedCardKey} AS card_key, to_jsonb(by_id)::text AS by_id,
+      to_jsonb(by_digital)::text AS by_digital, shown_card.name AS shown_name,
+      to_jsonb(by_number)::text AS by_number, by_name.cards::text AS by_name,
+      by_flavor_name.cards::text AS by_flavor_name,
+      by_rebalanced_name.cards::text AS by_rebalanced_name
+    FROM jsonb_to_recordset(${written}::text::jsonb) AS entry (
+      place integer, scryfall_id uuid, set_code text, collector_number text, name text,
+      unrebalanced text, extras boolean
+    )
+    LEFT JOIN LATERAL (${byId}) AS by_id ON true
+    LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON true
+    LEFT JOIN LATERAL (${shownCard}) AS shown_card ON true
+    LEFT JOIN LATERAL (${entrySets}) AS entry_set ON true
+    LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
+    LEFT JOIN LATERAL (${byName}) AS by_name ON true
+    LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
+    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true
+    ORDER BY entry.place`;
+}
+
+// writtenCards' rows as one JSON array, in place order, as text.
+export function readWrittenCards(json: string): WrittenCard[] {
+  return (JSON.parse(json) as WrittenCardRow[]).map(readWrittenCard);
+}
+
+// The deck check reads the stock of the cards its entries count as by card_key, in the
+// statement that finds them, so the statement keys each entry's card as writtenCard does. A
+// key that disagrees is a bug in one of the two, refused before it counts another card.
+function readWrittenCard(row: WrittenCardRow): WrittenCard {
+  const card = writtenCard({
+    by_id: parsed(row.by_id),
+    by_digital: parsed(row.by_digital),
+    shown_name: row.shown_name,
+    by_number: parsed(row.by_number),
+    by_name: parsed(row.by_name),
+    by_flavor_name: parsed(row.by_flavor_name),
+    by_rebalanced_name: parsed(row.by_rebalanced_name),
+  });
+  const cardKey = card.found === "card" ? card.cardKey : null;
+  if (row.card_key !== cardKey) {
+    throw new Error(`entry ${row.place} counts as card ${row.card_key}, not ${cardKey}`);
+  }
+  return card;
 }
 
 function asMatched(name: string): string | null {
@@ -269,3 +294,16 @@ const byRebalancedName = cardsNamed(
   sql`${unanswered} AND by_name.cards IS NULL AND by_flavor_name.cards IS NULL
     AND entry.unrebalanced IS NOT NULL`,
 );
+
+// The key of the card an entry counts as, as writtenCard finds it: null for every answer
+// but a card's.
+const namedCards = sql`COALESCE(by_name.cards, by_flavor_name.cards, by_rebalanced_name.cards)`;
+const countedCardKey = sql`CASE
+    WHEN ${answeredById} THEN CASE
+      WHEN NOT by_id.content_warning AND (by_id.shown OR shown_card.name IS NOT NULL)
+      THEN by_id.card_key END
+    WHEN ${answeredByDigitalId} THEN CASE
+      WHEN shown_card.name IS NOT NULL THEN by_digital.card_key END
+    WHEN by_number.card_key IS NOT NULL THEN by_number.card_key
+    WHEN jsonb_array_length(${namedCards}) = 1 THEN ${namedCards}->0->>'cardKey'
+  END`;

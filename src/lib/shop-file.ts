@@ -27,6 +27,21 @@ export const eventFormats = [
 export const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof weekdays)[number];
 
+// PostgreSQL text can't hold NUL, and UTF-8 has no form for half of a surrogate pair:
+// postgres.js would write U+FFFD in its place and the load would still succeed.
+const unpairedSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function storable<T extends z.ZodType<string>>(schema: T): T {
+  return schema
+    .refine((value) => !value.includes("\0"), "has a NUL character (\\u0000)")
+    .refine(
+      (value) => !unpairedSurrogate.test(value),
+      "has half of a surrogate pair (\\uD800 to \\uDFFF) without the other half",
+    );
+}
+
+const text = storable(z.string().min(1));
+
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be a 24-hour time like 18:00");
 
 // A closing time earlier than the opening time means after midnight.
@@ -51,9 +66,10 @@ const weeklyEvent = z.strictObject({
   day: z.enum(weekdays),
   startsAt: time,
   format: z.enum(eventFormats),
-  name: z.string().min(1).optional(),
-  feeCents: z.int().nonnegative().optional(),
-  note: z.string().min(1).max(200).optional(),
+  name: text.optional(),
+  // The most a PostgreSQL integer holds.
+  feeCents: z.int().nonnegative().max(2147483647, "must be at most 2147483647").optional(),
+  note: storable(z.string().min(1).max(200)).optional(),
 });
 
 // IANA names a place's zone Area/Location, and it follows that place's daylight saving
@@ -74,16 +90,16 @@ function isPlaceTimeZone(name: string): boolean {
 const shop = z
   .strictObject({
     slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be lowercase words joined by hyphens"),
-    name: z.string().min(1),
-    street: z.string().min(1),
-    city: z.string().min(1),
+    name: text,
+    street: text,
+    city: text,
     state: z.string().regex(/^[A-Z]{2}$/, "must be a two-letter state code"),
     postalCode: z.string().regex(/^\d{5}(-\d{4})?$/, "must be a 5-digit or ZIP+4 code"),
     phone: z
       .string()
       .regex(/^\(\d{3}\) \d{3}-\d{4}$/, "must look like (918) 555-0123")
       .optional(),
-    website: z.url({ protocol: /^https?$/ }),
+    website: storable(z.url({ protocol: /^https?$/ })),
     location: z.strictObject({
       // A box around the 50 states; enough to catch swapped or mistyped coordinates.
       lat: z.number().min(18).max(72),
@@ -95,7 +111,11 @@ const shop = z
     listed: z.boolean(),
     hours: hours.optional(),
     weeklyEvents: z.array(weeklyEvent).optional(),
-    scheduleCheckedOn: z.iso.date().optional(),
+    // PostgreSQL dates have no year 0: the year before 1 AD is 1 BC.
+    scheduleCheckedOn: z.iso
+      .date()
+      .refine((date) => !date.startsWith("0000"), "must be in year 1 or later")
+      .optional(),
   })
   .refine(
     (shop) =>

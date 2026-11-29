@@ -1314,6 +1314,24 @@ describe("did you mean", () => {
       expect(result.ok && result.cards.map((card) => card.name)).toEqual(["All in Good Time"]);
     });
 
+    // The correction can be longer than the typo, and the reader refuses a search over
+    // 1,000 characters (decision 71).
+    it("offers no search over the length limit, and one at it", async () => {
+      const typed = (zs: number) => `lightnig bolt -o:"${"z".repeat(zs)}"`;
+      expect(typed(981)).toHaveLength(1000);
+      expect(await corrected(typed(981))).toBeUndefined();
+
+      const atLimit = await corrected(typed(980));
+      expect(atLimit?.search).toBe(`lightning bolt -o:"${"z".repeat(980)}"`);
+      expect(atLimit?.search).toHaveLength(1000);
+      expect((await corrected("lightnig bolt"))?.search).toBe("lightning bolt");
+      // No shop has a copy here, so each finds its two cards as left out.
+      for (const link of [atLimit!.search, "lightning bolt"]) {
+        const result = await search(database.db, { text: link });
+        expect(result, link).toMatchObject({ ok: true, total: 0, leftOut: 2 });
+      }
+    });
+
     it("offers none for name words in brackets, as Scryfall offers none", async () => {
       expect(await corrected("(lightening bolt) -t:creature")).toBeUndefined();
       expect(await corrected("t:instant (lightening bolt)")).toBeUndefined();

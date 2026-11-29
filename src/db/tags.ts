@@ -83,14 +83,20 @@ export interface ApplyTagsOptions {
   tally: TagTally;
 }
 
-// Applies the staged tags of one file, in the run's transaction. First it skips as odd
-// records the tags whose IDs are stored as the other kind, and stages the stored rows of
-// every tag skipped, so the merge leaves them as they are (decisions 39, 72); an 11th odd
-// record stops the run here. Then it deletes the tags and taggings the file no longer
-// holds, stops at the safety brake, adds new ones and updates changed tags. Any error
-// rolls all of it back (decision 34).
+// Applies the staged tags of one file, in the run's transaction. First it waits for a
+// save of the other file under way to commit. Then it skips as odd records the tags whose
+// IDs are stored as the other kind, and stages the stored rows of every tag skipped, so
+// the merge leaves them as they are (decisions 39, 72); an 11th odd record stops the run
+// here. Then it deletes the tags and taggings the file no longer holds, stops at the
+// safety brake, adds new ones and updates changed tags. Any error rolls all of it back
+// (decision 34).
 export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagCounts> {
   const { kind, tally } = options;
+  // Both files write the tag table, and each skips the IDs the other holds. One save at a
+  // time, from that check to its commit, keeps a tag ID one kind's, as if the files loaded
+  // one after the other. Readers of the tag table and each file's download and staging
+  // don't wait.
+  await tx.execute(sql`LOCK TABLE tag IN SHARE ROW EXCLUSIVE MODE`);
   for (const other of await tagsStoredAsOtherKind(tx, kind)) {
     tally.skipRead(other.id, `tag ID stored as ${TAG_FILES[other.kind].oneTag}`);
   }

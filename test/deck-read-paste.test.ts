@@ -348,6 +348,22 @@ describe("a pasted deck list past the deck list's bounds", () => {
     expect(why(`4 Shock\nNotes ${"x".repeat(300)}\0`)).toBe("shape");
     expect(why(`1 ${"x".repeat(201)}`)).toBe("shape");
   });
+
+  it("is refused for an unpaired surrogate in a card line, and reads a pair", () => {
+    for (const half of ["\ud800", "\udc00"]) {
+      expect(readPastedDeck(`1 Plains (abc) ${half}`)).toEqual({
+        ok: false,
+        why: "shape",
+        message:
+          "The pasted deck list can't be read: entries.0.collectorNumber: holds an unpaired surrogate",
+      });
+      expect(why(`1 Pla${half}ins`)).toBe("shape");
+    }
+    expect(entries(read("1 Plains (abc) \u{1d7d9}"))).toEqual(["main 1 Plains abc \u{1d7d9}"]);
+    expect(read("4 Shock", "Notes \ud800").leftOut).toEqual([
+      { kind: "unparsed-line", label: "line 2", detail: "Notes \ud800" },
+    ]);
+  });
 });
 
 describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
