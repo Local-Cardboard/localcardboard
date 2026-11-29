@@ -526,9 +526,12 @@ export interface TestStockLine {
 // Writes made-up stock lines through the stock module, from the source "test", one
 // shop's whole stock at a time (decision 66: only tests and the dev seeder write made-up
 // stock). Each shop is named by slug; by default a line is one Near Mint English
-// nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock.
+// nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock: it
+// arrives after the last call's, even in the same millisecond (decision 142).
+let lastArrival = 0;
 export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<void> {
-  const arrivedAt = new Date();
+  lastArrival = Math.max(Date.now(), lastArrival + 1);
+  const arrivedAt = new Date(lastArrival);
   for (const shop of new Set(lines.map((line) => line.shop))) {
     const shopLines = lines.filter((line) => line.shop === shop);
     await writeShopStock(database.db, {

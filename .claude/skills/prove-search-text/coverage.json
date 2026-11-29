@@ -1,7 +1,7 @@
 {
   "usual": {
-    "date": "2026-11-28",
-    "inputsSha256": "e11e4ab15b00a86f35d5e71424bd6dd27c51ae9bfaa8bdc2348806533ace4bfe",
+    "date": "2026-11-29",
+    "inputsSha256": "19ad4e8f9fef2d51ef149b645505a2b4a6aa0c6aa0eb2d0c606147fe7b050313",
     "pieces": 41,
     "maxPieces": 4,
     "texts": 2896405,
@@ -9,8 +9,8 @@
     "knownBreaks": 0
   },
   "deep": {
-    "date": "2026-11-28",
-    "inputsSha256": "ff99e3571389c46385693e300bdafd7c0ca43275d72e887ff74a289a68115bf8",
+    "date": "2026-11-29",
+    "inputsSha256": "19ad4e8f9fef2d51ef149b645505a2b4a6aa0c6aa0eb2d0c606147fe7b050313",
     "pieces": 41,
     "maxPieces": 5,
     "texts": 118752606,

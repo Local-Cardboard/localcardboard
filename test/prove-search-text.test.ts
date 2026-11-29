@@ -890,7 +890,7 @@ const CUT_SHORT = [
   "(a) ’b) (c",
 ];
 
-it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of two pieces and on values cut short", () => {
+it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of two pieces and on values cut short, at every end slice takes", () => {
   const withoutTreatment = (reading: object) =>
     JSON.stringify(reading, (key, value: unknown) => (key === "treatment" ? undefined : value));
 
@@ -901,7 +901,13 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
       wrong.push(`readSyntax(${JSON.stringify(text)})`);
     }
     if (unclosedOf(text) !== full.unclosed) wrong.push(`unclosedOf(${JSON.stringify(text)})`);
-    for (let end = 0; end <= text.length; end += 1) {
+    // unclosedOf keeps its last two answers by the slice, so each end slice rounds,
+    // counts from the back or clamps comes just before an integer one.
+    const ends = [NaN, Infinity, -Infinity];
+    for (let end = -text.length - 1; end <= text.length + 1; end += 1) {
+      ends.push(end - 0.5, end + 0.5, end);
+    }
+    for (const end of ends) {
       if (unclosedOf(text, end) !== readAnyLength(text.slice(0, end)).unclosed) {
         wrong.push(`unclosedOf(${JSON.stringify(text)}, ${end})`);
       }
