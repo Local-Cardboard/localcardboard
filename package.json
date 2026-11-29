@@ -34,7 +34,8 @@
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",
-    "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"
+    "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance",
+    "host:check": "node src/tools/host-check.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
