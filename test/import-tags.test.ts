@@ -18,7 +18,7 @@ import {
 } from "@/lib/scryfall/tag-import";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
-import { runCommand, steadyOutput } from "./command";
+import { runCommand, runDamagedImport, steadyOutput } from "./command";
 import { hasRealPostgres, openTestDatabase, resetTags, type TestDatabase } from "./db";
 import {
   ART_TAGGINGS,
@@ -1240,6 +1240,44 @@ describe("one tag file", () => {
       expect((await storedTags()).filter((stored) => stored.kind === "art")).toHaveLength(ART_TAGS);
       expect(await taggingCount()).toBe(FUNCTION_TAGGINGS - 1 + ART_TAGGINGS);
     });
+  });
+  // The function tag file deleted or cut short after it was downloaded, before it is
+  // read, in a process of its own: a stream error nothing listens for stops the process,
+  // where the run must fail and be logged (test/damaged-download.ts).
+  describe.runIf(hasRealPostgres)("that can't be read", { timeout: 30_000 }, () => {
+    const relabelled = changedTagLine(tagIds.sacrificeMatters, { label: "sacrifice payoffs" });
+    const next = {
+      oracle_tags: functionTagLines.map((line) =>
+        line === tagLine(tagIds.sacrificeMatters) ? relabelled : line,
+      ),
+      updatedAtOf: { oracle_tags: dayAfter(fakeScryfallTags().state.updatedAt) },
+    };
+
+    it.each([
+      ["deleted", "missing", /^ENOENT: no such file or directory, open '.*\.jsonl\.gz'$/],
+      ["cut short", "truncated", /^unexpected end of file$/],
+    ] as const)(
+      "%s, fails the run and logs it, changing nothing and leaving no download behind; a retry loads it",
+      async (_, damage, error) => {
+        await load(fakeScryfallTags());
+        const before = await everything();
+
+        const failed = await runDamagedImport("function tags", damage, { tags: next });
+        expect(failed.outcome).toMatchObject({
+          status: "failed",
+          error: expect.stringMatching(error),
+        });
+        expect(failed.leftovers).toEqual([]);
+        expect(await everything()).toEqual(before);
+        expect((await runs()).map((run) => run.status)).toEqual(["succeeded", "failed"]);
+
+        const retried = await runDamagedImport("function tags", undefined, { tags: next });
+        expect(retried.outcome.status).toBe("succeeded");
+        expect(await storedTag(tagIds.sacrificeMatters)).toMatchObject({
+          label: "sacrifice payoffs",
+        });
+      },
+    );
   });
 });
 
