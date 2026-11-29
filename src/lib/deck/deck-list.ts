@@ -27,15 +27,20 @@ const text = z
   .string()
   .max(MAX_TEXT_LENGTH)
   .refine((value) => !value.includes("\0"), "holds a NUL character");
+// The text a lookup sends to PostgreSQL, which can't store half of a surrogate pair.
+const lookupText = text.refine(
+  (value) => !/\p{Surrogate}/u.test(value),
+  "holds an unpaired surrogate",
+);
 const name = text.trim().min(1);
 
 const deckEntry = z.strictObject({
   section: deckSection,
   quantity: z.int().min(1).max(MAX_COPIES),
-  name,
+  name: lookupText.trim().min(1),
   scryfallId: scryfallId.optional(),
-  setCode: text.optional(),
-  collectorNumber: text.optional(),
+  setCode: lookupText.optional(),
+  collectorNumber: lookupText.optional(),
   lang: text.optional(),
   finish: z.enum(["nonfoil", "foil", "etched"] satisfies Finish[]).optional(),
   isAlter: z.boolean().optional(),

@@ -2,7 +2,8 @@ import type { DeckEntry } from "./deck-list";
 
 // Which counted shops cover a deck list's copies, and how well (decision 127): code with
 // no database, given the deck's found cards and their stock lines that count. Shop prices
-// are whole cents.
+// are whole cents, and a subtotal is a bigint: the largest deck list at the dearest shop
+// price a stock line holds costs more cents than a number keeps exact.
 
 // "any": any printing of a card counts, the cheapest copies first. "exact": only the
 // printing the deck list names counts.
@@ -49,7 +50,7 @@ export interface ShopCover<S extends Shop> {
   covered: number;
   mayHaveMore: boolean;
   // What the covered copies with a shop price cost, and how many have none.
-  pricedSubtotalCents: number;
+  pricedSubtotalCents: bigint;
   unpricedCopies: number;
   // In the needs' order.
   needs: NeedCover[];
@@ -108,7 +109,7 @@ function coverAtShop<S extends Shop>(
     return pool;
   };
   const covers: NeedCover[] = Array.from({ length: needs.length });
-  let pricedSubtotalCents = 0;
+  let pricedSubtotalCents = 0n;
   let unpricedCopies = 0;
   for (const place of needsNamingAPrintingFirst(needs)) {
     const need = needs[place]!;
@@ -121,7 +122,7 @@ function coverAtShop<S extends Shop>(
       copies.left -= taken;
       covered += taken;
       if (copies.line.shopPriceCents === null) unpricedCopies += taken;
-      else pricedSubtotalCents += taken * copies.line.shopPriceCents;
+      else pricedSubtotalCents += BigInt(taken) * BigInt(copies.line.shopPriceCents);
     }
     covers[place] = {
       need,
