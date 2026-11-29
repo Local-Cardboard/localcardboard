@@ -27,7 +27,23 @@ export function milesBetween(column: unknown, point: LatLng): SQL<number> {
 }
 
 export function inArea(column: unknown, { place, miles }: Area): SQL {
-  return sql`ST_DWithin(${column}, ${pointSql(place)}, ${miles * METRES_PER_MILE}::double precision)`;
+  return sql`ST_DWithin(${column}, ${pointSql(place)}, ${metres(miles)}::double precision)`;
+}
+
+// A latitude from -90 to 90 and a longitude from -180 to 180. PostGIS moves a place off
+// the earth into range with only a notice, and finds nothing near a NaN one.
+export function isOnEarth({ lat, lng }: LatLng): boolean {
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+}
+
+// Above 0, and few enough miles that its metres are a number: PostGIS reads an
+// overflow to Infinity as everywhere.
+export function isDistance(miles: number): boolean {
+  return miles > 0 && Number.isFinite(metres(miles));
+}
+
+function metres(miles: number): number {
+  return miles * METRES_PER_MILE;
 }
 
 function pointSql({ lat, lng }: LatLng) {

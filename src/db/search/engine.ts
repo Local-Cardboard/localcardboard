@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { marksAsRead } from "@/db/fold";
-import type { Area } from "@/db/geography";
+import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { causeWithCode, isTimedOut, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import {
@@ -185,7 +185,11 @@ export async function searchWithTimeLimit(
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
-  if (area && !(Number.isFinite(area.miles) && area.miles > 0)) {
+  if (area && !isOnEarth(area.place)) {
+    const { lat, lng } = area.place;
+    throw new RangeError(`a search area around ${lat},${lng} isn't on the earth`);
+  }
+  if (area && !isDistance(area.miles)) {
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
 
