@@ -257,7 +257,7 @@ const CHECKS: Check[] = [
       }
       return problemsOr(
         problems,
-        `Codex, Antigravity (${links.length - 1} links) and Claude all load SERVER.local.md`,
+        `${links.length} AGENTS.md links lead to SERVER.local.md, and ~/.claude/CLAUDE.md imports it`,
       );
     },
   },
@@ -498,8 +498,9 @@ const CHECKS: Check[] = [
     async run({ home, instances, run, shown }) {
       const problems: Finding[] = [];
       const settings = await json(claudeSettings(home));
-      const denied = Array.isArray(get(settings, "deniedMcpServers"))
-        ? (get(settings, "deniedMcpServers") as unknown[]).map((entry) => get(entry, "serverName"))
+      const deniedServers = get(settings, "deniedMcpServers");
+      const denied = Array.isArray(deniedServers)
+        ? deniedServers.map((entry) => get(entry, "serverName"))
         : [];
       if (!denied.includes("claude.ai Notion")) {
         problems.push(fail("~/.claude/settings.json does not deny the claude.ai Notion connector"));
