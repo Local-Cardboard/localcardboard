@@ -785,6 +785,11 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     kind: "display-option",
     switches: true,
     takesQuotes: false,
+    // Scryfall ignores include=extras ("Unknown keyword “include”"; Oct 30, 2026), and
+    // reads an option word with any comparison but : as no option (Nov 2, 2026; research
+    // note §2, "Display options inside brackets"), so each is ignored with a warning and
+    // switches nothing on.
+    comparisons: [":"],
     // include:extras (#99) can't be negated: -include:extras is include:extras, as on
     // Scryfall.
     values: { extras: { built: true, aliases: ["extra"] }, unstocked: { built: true } },

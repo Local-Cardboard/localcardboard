@@ -14,7 +14,7 @@ import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
-import { readAnyLength, type Part, type Term } from "@/lib/search/reader";
+import { readAnyLength, readSearch, type Part, type Term } from "@/lib/search/reader";
 import { asNameWord } from "@/lib/search/words";
 import type { WordGroup } from "./word-group";
 
@@ -182,9 +182,11 @@ export interface DidYouMean {
 // and `text`, the search `search` was read from, corrected to it. `search` has every
 // term, the display options and the ignored terms too. Undefined without name
 // words, when no name comes close enough, or when the words alone match such a
-// printing, as then the rest of the search found nothing, which no spelling fixes. A
-// card's faces are each a name, so `emeritus of conflct` gets Emeritus of Conflict.
-// Stopped past SUGGESTION_TIME_LIMIT_MS.
+// printing, as then the rest of the search found nothing, which no spelling fixes. Also
+// undefined when the corrected search is longer than the reader takes (decision 71): a
+// name longer than its typo can push a search at the limit past it. A card's faces are
+// each a name, so `emeritus of conflct` gets Emeritus of Conflict. Stopped past
+// SUGGESTION_TIME_LIMIT_MS.
 export async function suggestCorrection(
   read: TimedRead,
   search: Part,
@@ -196,7 +198,8 @@ export async function suggestCorrection(
   const name = await suggestedName(read, words, extras);
   if (name === undefined) return undefined;
   const rest = topParts(search).filter((part) => !words.includes(part as Term) && !leftOut(part));
-  return { name, search: correctedSearch(text, rest, name) };
+  const corrected = correctedSearch(text, rest, name);
+  return readSearch(corrected).ok ? { name, search: corrected } : undefined;
 }
 
 // Whether the link leaves the part out: a term the search ignored, but for one a later

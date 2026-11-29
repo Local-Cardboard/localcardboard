@@ -65,6 +65,18 @@ export function listCountedShops(db: Db, filter: CountedShopFilter = {}): Promis
   return listShops(db, countedShops(filter));
 }
 
+// The counted shops as JSON text, for readCountedShops, in the counted shops' order: for a
+// statement that reads them with more.
+export function countedShopsJson(filter: CountedShopFilter = {}): SQL {
+  const counted = countedShops(filter);
+  return sql`(SELECT COALESCE(json_agg(found ORDER BY ${countedShopOrder}), '[]')::text
+    FROM ${counted} AS listed)`;
+}
+
+export function readCountedShops(json: string): FoundShop[] {
+  return (JSON.parse(json) as FoundShopJson[]).map(readFoundShop);
+}
+
 // The listed shops the name names outside the search area, nearest first: why a shop:
 // term matches nothing (decision 74).
 export function shopsOutside(db: Db, name: string, area: Area): Promise<FoundShop[]> {

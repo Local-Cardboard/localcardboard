@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { onTestFinished } from "vitest";
@@ -44,6 +44,35 @@ export async function runCommand(
     });
   } finally {
     await rm(folder, { recursive: true, force: true });
+  }
+}
+
+// How test/damaged-download.ts spoils a downloaded file: deleted, or cut to half its
+// bytes, a gzip with no end.
+export type Damage = "missing" | "truncated";
+export type DamagedImport = "scryfall" | "function tags" | "prices";
+
+// One run of `importName` in its own process (test/damaged-download.ts), its downloads
+// answered by the fakes as `downloads` says and, with `damage`, each .gz file spoiled
+// before it is read. Gives back the run's outcome and the download folders it left in
+// its temporary folder, which it shares only with tsx's cache.
+export async function runDamagedImport(
+  importName: DamagedImport,
+  damage: Damage | undefined,
+  downloads: FakeDownloads,
+): Promise<{ outcome: { status: string; error?: string }; leftovers: string[] }> {
+  const temporary = await mkdtemp(join(tmpdir(), "lcb-damaged-"));
+  try {
+    const env = { IMPORT: importName, DAMAGE: damage ?? "", TMPDIR: temporary };
+    const ran = await runCommand("test/damaged-download.ts", [], { downloads, env });
+    if (ran.status !== 0) throw new Error(`exited ${ran.status}: ${ran.stderr}`);
+    const left = await readdir(temporary);
+    return {
+      outcome: JSON.parse(ran.stdout),
+      leftovers: left.filter((name) => name.startsWith("localcardboard-")),
+    };
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
   }
 }
 

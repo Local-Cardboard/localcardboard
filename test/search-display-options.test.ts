@@ -21,6 +21,29 @@ describe("display options alone", () => {
   });
 });
 
+describe("include: with another comparison than :", () => {
+  it("is ignored with a warning, inside brackets too, and shows what the search does without it", async () => {
+    // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026). These
+    // fixtures have no stock, so with include:unstocked off the Wizards are left out.
+    const without = await search(database.db, { text: "t:wizard" });
+    expect(without).toMatchObject({ ok: true, total: 0 });
+    for (const comparison of ["=", "!=", "<", "<=", ">", ">="]) {
+      for (const value of ["unstocked", "extras"]) {
+        const term = `include${comparison}${value}`;
+        for (const text of [`t:wizard ${term}`, `(t:wizard ${term})`]) {
+          const result = await search(database.db, { text });
+          expect(result, text).toMatchObject({
+            ok: true,
+            total: 0,
+            leftOut: without.ok ? without.leftOut : -1,
+            warnings: [{ text: term, kind: "unknown" }],
+          });
+        }
+      }
+    }
+  });
+});
+
 describe("display options inside brackets", () => {
   it("refuse the whole search, naming the word as typed, as on Scryfall", async () => {
     // Scryfall answers each with no cards and "Display options may not be specified

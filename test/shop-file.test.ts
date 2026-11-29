@@ -116,6 +116,43 @@ describe("parseShopFile", () => {
     }
   });
 
+  describe("refuses what PostgreSQL can't store as given, naming the field", () => {
+    const scheduled = (event: Record<string, unknown>, scheduleCheckedOn = "2026-10-28") =>
+      testShop("game-night", {
+        weeklyEvents: [{ day: "fri", startsAt: "19:00", format: "commander", ...event }],
+        scheduleCheckedOn,
+      });
+
+    it.each([
+      ["weeklyEvents.0.feeCents must be at most 2147483647", scheduled({ feeCents: 2147483648 })],
+      ["scheduleCheckedOn must be in year 1 or later", scheduled({}, "0000-01-01")],
+      ["scheduleCheckedOn must be in year 1 or later", scheduled({}, "0000-02-29")],
+      ["name has a NUL character", testShop("game-night", { name: "Game\u0000Night" })],
+      [
+        "weeklyEvents.0.note has half of a surrogate pair",
+        scheduled({ note: "Bring \ud83d dice" }),
+      ],
+      ["weeklyEvents.0.name has half of a surrogate pair", scheduled({ name: "Friday \ude00" })],
+      ["street has half of a surrogate", testShop("game-night", { street: "\udc00\ud800 Main" })],
+      ["website has a NUL", testShop("game-night", { website: "https://a.example/x\u0000y" })],
+    ])("%s", (message, entry) => {
+      expect(() => parseShopFile([entry])).toThrow(`shop 1 (game-night): ${message}`);
+    });
+
+    it("keeps the largest fee, a leap day, year 1 and a supplementary character", () => {
+      for (const scheduleCheckedOn of ["2024-02-29", "0001-01-01"]) {
+        const [shop] = parseShopFile([
+          scheduled({ name: "Dragon Night \u{1F409}", feeCents: 2147483647 }, scheduleCheckedOn),
+        ]);
+        expect(shop?.scheduleCheckedOn).toBe(scheduleCheckedOn);
+        expect(shop?.weeklyEvents?.[0]).toMatchObject({
+          name: "Dragon Night \u{1F409}",
+          feeCents: 2147483647,
+        });
+      }
+    });
+  });
+
   it("accepts a place's time zone, with or without daylight saving", () => {
     for (const timeZone of [
       "America/Phoenix",
