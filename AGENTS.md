@@ -42,7 +42,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | Staging tables and `COPY` live in `src/db/staging.ts` | lint |
 | Migrated columns (types, defaults, `NOT NULL`, `STORAGE MAIN`, generated expressions), enums, indexes, constraints and `numeric` `CHECK` constraints refusing `'NaN'` match `src/db/schema.ts` | `test/schema.test.ts` |
 | Search conditions never evaluate to SQL `NULL` (except `NEEDS_A_COPY` on unstocked printings) | `test/search-negation.test.ts` |
-| Single-owner database tables (`import_run` -> `src/db/import-run.ts`, `card_price` -> `src/db/prices.ts`, `stock_line` -> `src/db/stock.ts`, `moxfield_pace` -> `src/lib/moxfield/pace.ts`) and `src/db/search/` filters (`isShown` -> `src/db/shown-printings.ts`, `countedShops` -> `src/db/shops.ts`) go through their owning module | lint |
+| Single-owner database tables (`import_run` -> `src/db/import-run.ts`, `card_price` -> `src/db/prices.ts`, `stock_line`, `stock_arrival` and `dropped_stock_line` -> `src/db/stock.ts`, `moxfield_pace` -> `src/lib/moxfield/pace.ts`) and `src/db/search/` filters (`isShown` -> `src/db/shown-printings.ts`, `countedShops` -> `src/db/shops.ts`) go through their owning module | lint |
 | Imports follow decisions 33, 34, 35, 36, 39 and 46 (`docs/adr/`); code that departs from one cites it | reviewer; `test/version-bump.test.ts` for decision 36's version bump |
 | Each import's usage comment names its script and every flag it takes | `test/import-command.test.ts` |
 | That comment is accurate about what the import loads, when it runs and when each flag is used | reviewer |

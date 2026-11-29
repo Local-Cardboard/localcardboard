@@ -117,7 +117,11 @@ async function main() {
       // Every shop, so one no longer listed loses its earlier made-up stock.
       for (const { slug } of shops) {
         const lines = picks.get(slug) ?? [];
-        total += await writeShopStock(tx, { shop: slug, source: SOURCE, arrivedAt, lines });
+        const written = await writeShopStock(tx, { shop: slug, source: SOURCE, arrivedAt, lines });
+        if (written.kind !== "written") {
+          throw new Error(`${slug}'s made-up stock wasn't written: it is ${written.kind}`);
+        }
+        total += written.lines;
       }
       return total;
     });
