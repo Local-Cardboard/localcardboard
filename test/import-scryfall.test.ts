@@ -113,6 +113,20 @@ const reversibleWith = (n: number, faces: object[]) =>
 const changedLine = (id: string, changes: Record<string, unknown>) =>
   JSON.stringify({ ...(JSON.parse(line(id)) as object), ...changes });
 
+// A printing's line, a fixture's unless given, with its keys written in the opposite
+// order, its ID in capitals and new prices: the same printing, stored the same, as
+// jsonb keeps no key order, Postgres reads a UUID in either case and prices aren't kept.
+const respelledLine = (id: string, from = line(id)) =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.entries({
+        ...JSON.parse(from),
+        id: id.toUpperCase(),
+        prices: { usd: "99.99" },
+      }).reverse(),
+    ),
+  );
+
 // Every line of a reading counted once: kept, digital-only, repeated or odd.
 const accountedFor = (counts: {
   kept?: number;
@@ -848,6 +862,116 @@ describe("a printing ID on more than one line", () => {
     const failed = (await runs()).at(-1);
     expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
   });
+
+  it.each([
+    ["the respelled lines first", true],
+    ["the respelled lines last", false],
+  ])(
+    "reads a printing ID in either letter case, its keys in another order, as one (%s)",
+    async (_, respelledFirst) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const before = {
+        stored: await stored(),
+        digital: await digitalPrintings(),
+        keywords: await keywords(),
+      };
+      const unseen = syntheticPrinting(1);
+      const again = [
+        respelledLine(ids.bolt),
+        respelledLine(ids.transform),
+        respelledLine(ids.digital),
+        respelledLine(ids.notInPaper),
+        respelledLine(syntheticId(1), unseen),
+      ];
+      const file = [...fixtureLines, unseen];
+      const lines = respelledFirst ? [...again, ...file] : [...file, ...again];
+
+      const saved = (await load(nextFile(fake, { lines }))).counts;
+      expect(saved).toMatchObject({
+        printings: { ...nothing, added: 1 },
+        kept: PAPER_PRINTINGS + 1,
+        repeated: 5,
+        digitalSkipped: 2,
+        digitalKept: 2,
+        oddRecords: [],
+      });
+      expect(accountedFor(saved)).toBe(lines.length);
+      expect((await printing(syntheticId(1)))?.data.id).toBe(syntheticId(1));
+      expect((await stored()).filter((row) => row.scryfallId !== syntheticId(1))).toEqual(
+        before.stored,
+      );
+      expect(await digitalPrintings()).toEqual(before.digital);
+      expect(await keywords()).toEqual(before.keywords);
+    },
+  );
+
+  const upper = ids.digital.toUpperCase();
+  const varied = changedLine(ids.digital, { id: upper, variation: true });
+  const asStored = changedLine(ids.digital, { id: upper });
+  const others = fixtureLines.filter((each) => each !== line(ids.digital));
+  it.each([
+    ["on one line, before its stored line", [varied, ...fixtureLines]],
+    ["on one line, after its stored line", [...fixtureLines, varied]],
+    ["on both its lines", [varied, ...others, asStored]],
+    ["on both its lines, the other first", [asStored, ...others, varied]],
+  ])(
+    "keeps a digital-only printing's stored row when its lines differ and its ID is in capitals %s",
+    async (_, lines) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const before = await digitalPrintings();
+
+      const saved = (await load(nextFile(fake, { lines }))).counts;
+      expect(saved).toMatchObject({
+        printings: nothing,
+        repeated: 1,
+        digitalSkipped: 1,
+        digitalKept: 2,
+        oddRecords: [
+          { id: ids.digital, problem: expect.stringMatching(/ has this printing ID too/) },
+        ],
+      });
+      expect(accountedFor(saved)).toBe(lines.length);
+      expect(await digitalPrintings()).toEqual(before);
+    },
+  );
+
+  // kw: reads a stored paper printing's keywords from its row, kept as it was. A
+  // digital-only printing's row keeps no keywords, so one only it had goes until its lines
+  // agree: Flash is Saru's alone.
+  it.each([
+    ["the stored lines first", false],
+    ["the changed lines first", true],
+  ])(
+    "adds no keyword from the lines of a printing ID kept as stored, and keeps a stored paper printing's own (%s)",
+    async (_, changedFirst) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform", "Vigilance"]);
+      const changed = [
+        // Vigilance is the Knight token's alone.
+        changedLine(ids.token, { keywords: ["Paper phantom"], set: "unlisted" }),
+        changedLine(ids.notInPaper, { keywords: ["Flash", "Digital phantom"] }),
+        syntheticPrinting(1, { digital: true, keywords: ["Unseen phantom"] }),
+      ];
+      const file = [...fixtureLines, syntheticPrinting(1)];
+      const lines = changedFirst ? [...changed, ...file] : [...file, ...changed];
+
+      const report = await checkScryfall(
+        createHttpClient({ fetch: nextFile(fake, { lines }).fetch, sleep: async () => {} }),
+      );
+      expect(report).toMatchObject({ repeated: 3, setsNotListed: [] });
+      expect(report.oddRecords.map((odd) => odd.id).sort()).toEqual(
+        [ids.notInPaper, ids.token, syntheticId(1)].sort(),
+      );
+      const saved = (await load(fake)).counts;
+      expect(saved).toMatchObject({ printings: nothing, digitalKept: 2 });
+      for (const count of ["lines", "kept", "repeated", "digitalSkipped", "oddRecords"] as const)
+        expect(saved[count]).toEqual(report[count]);
+      expect(await keywords()).toEqual(["Flying", "Storm", "Transform", "Vigilance"]);
+    },
+  );
 });
 
 describe("failures", () => {
@@ -1577,27 +1701,29 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
 // A card file deleted or cut short after it was downloaded, before it is read, in a process
 // of its own: a stream error nothing listens for stops the process, where the run must
 // fail and be logged (test/damaged-download.ts).
+// It is read again for its repeated printing ID (decision 143), and fails the same when
+// spoiled after its first reading.
 describe.runIf(hasRealPostgres)("a card file that can't be read", { timeout: 30_000 }, () => {
   const next = {
     updatedAt: "2026-10-29T09:05:49.381+00:00",
-    lines: [...fixtureLines, syntheticPrinting(1)],
+    lines: [...fixtureLines, syntheticPrinting(1), syntheticPrinting(1)],
   };
+  const missing = /^ENOENT: no such file or directory, open '.*default-cards\.jsonl\.gz'$/;
+  const cutShort = /^unexpected end of file$/;
 
   it.each([
-    [
-      "deleted",
-      "missing",
-      /^ENOENT: no such file or directory, open '.*default-cards\.jsonl\.gz'$/,
-    ],
-    ["cut short", "truncated", /^unexpected end of file$/],
+    ["deleted", "missing", "saved", missing],
+    ["cut short", "truncated", "saved", cutShort],
+    ["deleted before it is read again", "missing", "read once", missing],
+    ["cut short before it is read again", "truncated", "read once", cutShort],
   ] as const)(
     "%s, fails the run and logs it, changing nothing and leaving no download behind; a retry loads it",
-    async (_, damage, error) => {
+    async (_, damage, when, error) => {
       await load(fakeScryfall());
       const stored = async () => ({ printings: await printings(), sets: await sets() });
       const before = await stored();
 
-      const failed = await runDamagedImport("scryfall", damage, { scryfall: next });
+      const failed = await runDamagedImport("scryfall", damage, { scryfall: next }, when);
       expect(failed.outcome).toMatchObject({
         status: "failed",
         error: expect.stringMatching(error),
@@ -1607,7 +1733,7 @@ describe.runIf(hasRealPostgres)("a card file that can't be read", { timeout: 30_
       expect((await runs()).map((run) => run.status)).toEqual(["succeeded", "failed"]);
 
       const retried = await runDamagedImport("scryfall", undefined, { scryfall: next });
-      expect(retried.outcome.status).toBe("succeeded");
+      expect(retried.outcome).toMatchObject({ status: "succeeded", counts: { repeated: 1 } });
       expect(await printing(syntheticId(1))).toBeDefined();
     },
   );

@@ -1,10 +1,17 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrintingTally, processPrintingLine, readPrintings } from "@/lib/scryfall/printings";
-import { fixtureLines, ids, line, PAPER_PRINTINGS } from "./scryfall-fixtures";
+import {
+  fixtureLines,
+  ids,
+  line,
+  PAPER_PRINTINGS,
+  syntheticId,
+  syntheticPrinting,
+} from "./scryfall-fixtures";
 
 function kept(id: string) {
   const result = processPrintingLine(line(id), 1);
@@ -519,10 +526,47 @@ describe("readPrintings", () => {
     });
   });
 
+  const changed = (id: string, changes: Record<string, unknown>) =>
+    JSON.stringify({ ...(JSON.parse(line(id)) as object), ...changes });
+  // A fixture printing's line with its keys written in the opposite order, its ID in
+  // capitals and `changes` made: the same printing, stored the same, as jsonb keeps no
+  // key order and Postgres reads a UUID in either case.
+  const respelled = (id: string, changes: Record<string, unknown> = {}) =>
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries({ ...JSON.parse(line(id)), id: id.toUpperCase(), ...changes }).reverse(),
+      ),
+    );
+  const orders = (rest: string[]): string[][] =>
+    rest.length <= 1
+      ? [rest]
+      : rest.flatMap((first, i) =>
+          orders(rest.filter((_, j) => j !== i)).map((order) => [first, ...order]),
+        );
+
+  // What a reading gives the save and --check, line numbers aside: each line counted
+  // once, and what an odd printing ID's lines would store left out.
+  async function settled(order: string[]) {
+    const { printings, tally } = await read(order);
+    const { oddRecords, ...counts } = tally.summary();
+    const oddIds = new Set(oddRecords.map((odd) => odd.id));
+    expect(counts.lines).toBe(
+      counts.kept + counts.digitalSkipped + counts.repeated + oddRecords.length,
+    );
+    return {
+      counts,
+      oddIds: oddRecords.map((odd) => odd.id ?? "").sort(),
+      staged: printings
+        .filter((printing) => !oddIds.has(printing.id))
+        .map((printing) => ({ id: printing.id, data: JSON.parse(printing.json) as unknown })),
+      digitalPrintings: tally.digitalPrintings,
+      digitalKeywords: [...tally.digitalKeywords].sort(),
+      setCodes: [...tally.setCodes].sort(),
+    };
+  }
+
   // Decision 143. Each order of 6 lines: 720 readings.
   it("reads the lines of a repeated printing ID the same in every order", async () => {
-    const changed = (id: string, changes: Record<string, unknown>) =>
-      JSON.stringify({ ...(JSON.parse(line(id)) as object), ...changes });
     const lines = [
       line(ids.bolt),
       // Prices aren't stored, so this line stores what the one before does.
@@ -533,39 +577,110 @@ describe("readPrintings", () => {
       changed(ids.transform, { collector_number: 1 }),
       line(ids.transform),
     ];
-    const orders = (rest: string[]): string[][] =>
-      rest.length <= 1
-        ? [rest]
-        : rest.flatMap((first, i) =>
-            orders(rest.filter((_, j) => j !== i)).map((order) => [first, ...order]),
-          );
-    // What a reading gives the save, line numbers aside.
-    async function reading(order: string[]) {
-      const { printings, tally } = await read(order);
-      const { oddRecords, ...counts } = tally.summary();
-      const oddIds = new Set(oddRecords.map((odd) => odd.id));
-      expect(counts.lines).toBe(
-        counts.kept + counts.digitalSkipped + counts.repeated + oddRecords.length,
-      );
-      return {
-        counts,
-        oddIds: oddRecords.map((odd) => odd.id ?? "").sort(),
-        staged: printings.filter((printing) => !oddIds.has(printing.id)).map((p) => p.json),
-        digitalPrintings: tally.digitalPrintings,
-      };
-    }
-
     const all = orders(lines);
     expect(all).toHaveLength(720);
-    const first = await reading(lines);
+    const first = await settled(lines);
     expect(first).toEqual({
       counts: { lines: 6, kept: 1, repeated: 2, digitalSkipped: 0, withoutTcgplayerProductId: 0 },
       oddIds: [ids.split, ids.transform, ids.transform].sort(),
-      staged: [JSON.stringify(kept(ids.bolt))],
+      staged: [{ id: ids.bolt, data: kept(ids.bolt) }],
       digitalPrintings: [],
+      digitalKeywords: [],
+      setCodes: ["m11"],
     });
-    for (const order of all) expect(await reading(order)).toEqual(first);
+    for (const order of all) expect(await settled(order)).toEqual(first);
   });
+
+  // Each order of 6 lines: 720 readings.
+  it("reads one printing ID in either letter case, with its keys in any order, as one", async () => {
+    const lines = [
+      line(ids.bolt),
+      respelled(ids.bolt, { prices: { usd: "9.99" } }),
+      line(ids.digital),
+      respelled(ids.digital),
+      // A digital-only printing and a paper one with an ID never stored.
+      syntheticPrinting(1, { digital: true, keywords: ["Unseen"], set: "unlisted" }),
+      syntheticPrinting(1, { id: syntheticId(1).toUpperCase() }),
+    ];
+    const first = await settled(lines);
+    expect(first).toEqual({
+      counts: { lines: 6, kept: 1, repeated: 3, digitalSkipped: 1, withoutTcgplayerProductId: 0 },
+      oddIds: [syntheticId(1)],
+      staged: [{ id: ids.bolt, data: kept(ids.bolt) }],
+      digitalPrintings: [
+        {
+          id: ids.digital,
+          oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
+          set: "yone",
+          variation: false,
+        },
+      ],
+      digitalKeywords: [],
+      setCodes: ["m11"],
+    });
+    for (const order of orders(lines)) expect(await settled(order)).toEqual(first);
+  });
+
+  // Each order of 6 lines: 720 readings.
+  it("counts nothing from the lines of a printing ID that turns odd, however many it has", async () => {
+    const lines = [
+      line(ids.transform),
+      respelled(ids.transform),
+      changed(ids.transform, { keywords: ["Phantom"], set: "unlisted" }),
+      line(ids.notInPaper),
+      respelled(ids.notInPaper, { variation: true }),
+      changed(ids.notInPaper, { keywords: ["Flash", "Phantom"] }),
+    ];
+    const first = await settled(lines);
+    expect(first).toEqual({
+      counts: { lines: 6, kept: 0, repeated: 4, digitalSkipped: 0, withoutTcgplayerProductId: 0 },
+      oddIds: [ids.notInPaper, ids.transform].sort(),
+      staged: [],
+      digitalPrintings: [],
+      digitalKeywords: [],
+      setCodes: [],
+    });
+    for (const order of orders(lines)) expect(await settled(order)).toEqual(first);
+  });
+
+  // A digital-only printing's keywords are what it stores for kw:, a set of them.
+  it("reads a digital-only printing's lines as one when they list its keywords in another order", async () => {
+    const keywords = (list: string[]) => changed(ids.notInPaper, { keywords: list });
+    const same = await settled([keywords(["Flash", "Ward"]), keywords(["Ward", "Flash", "Ward"])]);
+    expect(same).toMatchObject({
+      counts: { kept: 0, repeated: 1, digitalSkipped: 1 },
+      oddIds: [],
+      digitalKeywords: ["Flash", "Ward"],
+    });
+    const other = await settled([keywords(["Flash", "Ward"]), keywords(["Flash"])]);
+    expect(other).toMatchObject({ oddIds: [ids.notInPaper], digitalKeywords: [] });
+  });
+
+  // The file deleted or cut short once its first reading is done, before the reading again
+  // that a repeated printing ID asks for. With no ID repeated it isn't read again.
+  it.each([
+    ["deleted", (path: string) => rm(path), /^ENOENT: no such file or directory, open /],
+    [
+      "cut short",
+      async (path: string) => truncate(path, Math.floor((await stat(path)).size / 2)),
+      /^unexpected end of file$/,
+    ],
+  ] as const)(
+    "fails the reading when the file is %s before it is read again, and reads it once with no repeated ID",
+    async (_, damage, error) => {
+      async function readDamaged(lines: string[]) {
+        const path = join(dir, `${Math.random()}.jsonl.gz`);
+        await writeFile(path, gzipSync(lines.join("\n") + "\n"));
+        const reading = readPrintings(path, new PrintingTally());
+        const last = JSON.parse(lines.at(-1)!).id as string;
+        for await (const printing of reading) if (printing.id === last) await damage(path);
+      }
+      const unique = [syntheticPrinting(1), line(ids.bolt)];
+      await expect(readDamaged(unique)).resolves.toBeUndefined();
+      const repeated = [syntheticPrinting(1), syntheticPrinting(1), line(ids.bolt)];
+      await expect(readDamaged(repeated)).rejects.toThrow(error);
+    },
+  );
 
   it("skips and lists up to 10 odd records, and stops at 11", async () => {
     const bad = (n: number) => Array.from({ length: n }, () => '{"id": 1}');

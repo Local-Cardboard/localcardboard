@@ -48,22 +48,30 @@ export async function runCommand(
 }
 
 // How test/damaged-download.ts spoils a downloaded file: deleted, or cut to half its
-// bytes, a gzip with no end.
+// bytes, a gzip with no end. And when: once saved, before it is read, or once read,
+// before it is read again.
 export type Damage = "missing" | "truncated";
+export type DamageWhen = "saved" | "read once";
 export type DamagedImport = "scryfall" | "function tags" | "prices";
 
 // One run of `importName` in its own process (test/damaged-download.ts), its downloads
 // answered by the fakes as `downloads` says and, with `damage`, each .gz file spoiled
-// before it is read. Gives back the run's outcome and the download folders it left in
-// its temporary folder, which it shares only with tsx's cache.
+// as `when` says. Gives back the run's outcome and the download folders it left in its
+// temporary folder, which it shares only with tsx's cache.
 export async function runDamagedImport(
   importName: DamagedImport,
   damage: Damage | undefined,
   downloads: FakeDownloads,
+  when: DamageWhen = "saved",
 ): Promise<{ outcome: { status: string; error?: string }; leftovers: string[] }> {
   const temporary = await mkdtemp(join(tmpdir(), "lcb-damaged-"));
   try {
-    const env = { IMPORT: importName, DAMAGE: damage ?? "", TMPDIR: temporary };
+    const env = {
+      IMPORT: importName,
+      DAMAGE: damage ?? "",
+      DAMAGE_WHEN: when,
+      TMPDIR: temporary,
+    };
     const ran = await runCommand("test/damaged-download.ts", [], { downloads, env });
     if (ran.status !== 0) throw new Error(`exited ${ran.status}: ${ran.stderr}`);
     const left = await readdir(temporary);
