@@ -2,15 +2,21 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { sql } from "drizzle-orm";
+import { setTimeout as delay } from "node:timers/promises";
+import { sql, type SQL } from "drizzle-orm";
+import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
-import { checkDeck, type DeckCheckOptions } from "@/lib/deck/check";
+import { writeShopStock } from "@/db/stock";
+import { checkDeck, type DeckCheck, type DeckCheckOptions } from "@/lib/deck/check";
 import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
 import { errorMessage } from "@/lib/error-message";
 import {
+  hasRealPostgres,
   openTestDatabase,
   resetScryfall,
   resetShops,
@@ -18,6 +24,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import { testShop } from "./fixtures";
 import {
   loadPrintings,
   loadStock,
@@ -158,7 +165,7 @@ describe("checking a deck", () => {
         sql`SELECT current_setting('statement_timeout') AS timeout`,
       );
       expect(setting).toEqual({ timeout: "9s" });
-      // With no card found, the stock read sends no statement.
+      // With no card found, every counted shop is ranked covering none.
       const none = await checkDeck(tx, deckOf([notACard]));
       if (!none.ok) throw new Error(none.refusal);
       expect(none.cover.shops.map(({ covered }) => covered)).toEqual([0, 0, 0]);
@@ -169,6 +176,192 @@ describe("checking a deck", () => {
     expect(await checkDeck(database.db, deck, { timeLimitMs: 0 })).toEqual({
       ok: false,
       refusal: "timed-out",
+    });
+  });
+
+  it("is refused when ranking ends past its time limit", async () => {
+    const timeLimitMs = 1_000;
+    let ranking = false;
+    const start = performance.now();
+    // Only ranking reads an entry's quantity: it takes until past the time limit.
+    const slowShock = {
+      ...twoShock,
+      get quantity() {
+        ranking = true;
+        while (performance.now() < start + timeLimitMs + 50);
+        return 2;
+      },
+    };
+    expect(await checkDeck(database.db, deckOf([slowShock]), { timeLimitMs })).toEqual({
+      ok: false,
+      refusal: "timed-out",
+    });
+    expect(ranking).toBe(true);
+  });
+});
+
+// An advisory lock the check's statement that reads stock lines takes once it has its
+// snapshot, before reading anything: holding it holds that statement there.
+const GATE = 788_127;
+
+// The database as a check reaches it, its statement that reads stock lines waiting at GATE.
+function gatedAtStockRead(db: Db): Db {
+  const dialect = new PgDialect();
+  const gating = (target: Db): Db =>
+    new Proxy(target, {
+      get(on, key, receiver) {
+        if (key === "transaction") {
+          return (work: (tx: Db) => Promise<unknown>, config?: PgTransactionConfig) =>
+            on.transaction((tx) => work(gating(tx)), config);
+        }
+        if (key === "execute") {
+          return (query: SQL) => {
+            if (!dialect.sqlToQuery(query).sql.includes('"stock_line"')) return on.execute(query);
+            const gate = sql`(SELECT pg_advisory_xact_lock(${GATE}::bigint)) IS NOT NULL`;
+            return on.execute(sql`SELECT gated.* FROM (${query}) AS gated WHERE ${gate}`);
+          };
+        }
+        return Reflect.get(on, key, receiver);
+      },
+    });
+  return gating(db);
+}
+
+describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arrive", () => {
+  let other: Sql;
+  const oneShock = deckOf([{ ...twoShock, quantity: 1 }]);
+
+  // Lists the shop and stocks one Shock there, in one commit.
+  const deliver = (db: Db, slug: string) =>
+    db.transaction(async (tx) => {
+      await loadShops(tx, [testShop(slug)]);
+      await writeShopStock(tx, {
+        shop: slug,
+        source: "test",
+        arrivedAt: new Date(),
+        lines: [
+          {
+            scryfallId: printingId("Shock"),
+            finish: "nonfoil",
+            condition: "near_mint",
+            lang: "en",
+            quantity: 1,
+            shopPrice: "1.00",
+          },
+        ],
+      });
+    });
+
+  // Waits, from another session, for the check's stock read to wait for GATE.
+  async function waitingAtGate(db: Db, checking: Promise<DeckCheck>) {
+    let ended = false;
+    void checking.then(
+      () => (ended = true),
+      () => (ended = true),
+    );
+    for (;;) {
+      const [lock] = await rows<{ waiting: boolean }>(
+        db,
+        sql`SELECT EXISTS (
+          SELECT FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted AND objid::bigint = ${GATE}
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        ) AS waiting`,
+      );
+      if (lock!.waiting) return;
+      if (ended) {
+        const check = JSON.stringify(await checking);
+        throw new Error(`the check ended before its stock read reached the gate: ${check}`);
+      }
+      await delay(10);
+    }
+  }
+
+  // Checks the deck on `db` while a second session holds GATE: once the check's stock read
+  // waits there, the session lists test-new with one Shock and commits, `holdMs` later.
+  async function checkWhileDelivering(db: Db, options: DeckCheckOptions = {}, holdMs = 0) {
+    let checking!: Promise<DeckCheck>;
+    await drizzle({ client: other }).transaction(async (holder) => {
+      await holder.execute(sql`SELECT pg_advisory_xact_lock(${GATE}::bigint)`);
+      checking = checkDeck(gatedAtStockRead(db), oneShock, options);
+      await waitingAtGate(holder, checking);
+      await deliver(holder, "test-new");
+      await delay(holdMs);
+    });
+    return checking;
+  }
+
+  // The copies the shop covers, or undefined when the check didn't rank it.
+  const covers = (check: DeckCheck, slug: string) => {
+    if (!check.ok) throw new Error(check.refusal);
+    return check.cover.shops.find(({ shop }) => shop.slug === slug)?.covered;
+  };
+
+  beforeAll(() => {
+    other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+  });
+
+  afterAll(async () => {
+    await other.end();
+  });
+
+  for (const mode of ["any", "exact"] as const) {
+    it(`never ranks a shop without the stock that arrived with it, with ${mode} printings`, async () => {
+      const racing = await checkWhileDelivering(database.db, { mode });
+      expect(covers(racing, "test-new")).toBeOneOf([undefined, 1]);
+      expect(covers(await checkDeck(database.db, oneShock, { mode }), "test-new")).toBe(1);
+    });
+  }
+
+  it("is refused once the delivery outlasts its time limit", async () => {
+    const racing = await checkWhileDelivering(database.db, { timeLimitMs: 1_000 }, 1_100);
+    expect(racing).toEqual({ ok: false, refusal: "timed-out" });
+    expect(covers(await checkDeck(database.db, oneShock), "test-new")).toBe(1);
+  });
+
+  const rollBack = new Error("rolls back the caller's transaction");
+  for (const isolationLevel of [
+    "read uncommitted",
+    "read committed",
+    "repeatable read",
+    "serializable",
+  ] as const) {
+    it(`in the caller's ${isolationLevel} transaction, ranks its own writes, never half a delivery`, async () => {
+      const settings = sql`SELECT current_setting('statement_timeout') AS timeout,
+        current_setting('lock_timeout') AS lock`;
+      let racing!: DeckCheck;
+      let before: unknown;
+      let after: unknown;
+      const caller = database.db.transaction(
+        async (tx) => {
+          await tx.execute(sql`SET LOCAL statement_timeout = '9s'`);
+          await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+          await rows(tx, sql`SELECT count(*) FROM shop`);
+          await deliver(tx, "test-own");
+          before = await rows(tx, settings);
+          racing = await checkWhileDelivering(tx);
+          after = await rows(tx, settings);
+          throw rollBack;
+        },
+        { isolationLevel },
+      );
+      await expect(caller).rejects.toBe(rollBack);
+      expect(covers(racing, "test-own")).toBe(1);
+      expect(covers(racing, "test-new")).toBeOneOf([undefined, 1]);
+      expect(after).toEqual(before);
+      const next = await checkDeck(database.db, oneShock);
+      expect(covers(next, "test-own")).toBeUndefined();
+      expect(covers(next, "test-new")).toBe(1);
+    });
+  }
+
+  it("is refused while the pool's only connection is in use", async () => {
+    await database.db.transaction(async () => {
+      const start = performance.now();
+      const waiting = checkDeck(database.db, oneShock, { timeLimitMs: 1_500 });
+      const result = await Promise.race([waiting, delay(3_000, "still waiting", { ref: false })]);
+      expect(result).toEqual({ ok: false, refusal: "timed-out" });
+      expect(performance.now() - start).toBeGreaterThanOrEqual(1_200);
     });
   });
 });
@@ -183,6 +376,43 @@ describe("npm run deck", { timeout: 30_000 }, () => {
     return { status: ran.status, error: ran.stderr.trim() };
   };
   const saved = resolve("test/fixtures/moxfield-deck.json");
+
+  // Runs in this process on the test database, with `input` as standard input.
+  const deckPrints = async (args: string[], input: string) => {
+    let out = "";
+    await runDeckCommand(args, {
+      withDb: (work) => work(database.db),
+      readStdin: async () => input,
+      print: (text) => (out += `${text}\n`),
+    });
+    return out.trim().split("\n");
+  };
+
+  it("prints each shop's subtotal to the cent, past what a number holds", async () => {
+    // 903 entries of 999 copies, all at downtown's $99,999,999.99, the most a stock
+    // line's shop price holds.
+    const shock = printingId("Shock");
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: shock, quantity: 903 * 999, shopPrice: "99999999.99" },
+      { shop: "test-oklahoma-city", scryfallId: shock, quantity: 3, shopPrice: "1.35" },
+      {
+        shop: "test-oklahoma-city",
+        scryfallId: shock,
+        finish: "foil",
+        quantity: 2,
+        shopPrice: null,
+      },
+      { shop: "test-midtown", scryfallId: shock, quantity: 1, shopPrice: null },
+    ]);
+    const paste = Array.from({ length: 903 }, () => "999 Shock").join("\n");
+    const printed = await deckPrints(["--paste", "-"], paste);
+    // Each shop's line, without the entries it is short of.
+    expect(printed.filter((line) => line.startsWith("  test-"))).toEqual([
+      "  test-downtown: 902097 of 902097 copies, $90209699990979.03",
+      "  test-oklahoma-city: 5 of 902097 copies, $4.05, 2 copies with no shop price",
+      "  test-midtown: 1 of 902097 copies, 1 copy with no shop price",
+    ]);
+  });
 
   it("exits with 1 on a mode it doesn't know, or a search area that isn't one", () => {
     expect(deckCommand("--saved", saved, "--mode", "both")).toEqual({
