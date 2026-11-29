@@ -381,6 +381,14 @@ describe("importShopFile", () => {
     ]);
   });
 
+  it.each(["bad\0slug", "bad\ud800slug"])("logs the invalid slug %j", async (slug) => {
+    const bad = await shopFile("bad.json", [{ ...withEvents, slug }]);
+    const error = expect.stringContaining(`shop 1 (${JSON.stringify(slug).slice(1, -1)}): slug`);
+    expect(await importShopFile(database.db, bad)).toMatchObject({ status: "failed", error });
+    expect(await runs()).toMatchObject([{ status: "failed", error }]);
+    expect(await shops()).toEqual([]);
+  });
+
   // Each reached PostgreSQL before, which refused the first three mid-save and stored
   // U+FFFD for the last two.
   it.each([

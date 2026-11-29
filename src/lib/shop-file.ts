@@ -149,5 +149,9 @@ export function parseShopFile(data: unknown): ShopEntry[] {
     const where = typeof slug === "string" ? `shop ${index + 1} (${slug})` : `shop ${index + 1}`;
     return `${where}: ${field.join(".") || "entry"} ${issue.message}`;
   });
-  throw new Error(`the shop file is invalid:\n${lines.join("\n")}`);
+  // A diagnostic can quote an invalid slug or key. Escape characters the run log cannot store.
+  const details = lines
+    .join("\n")
+    .replace(/[\0\p{Surrogate}]/gu, (char) => JSON.stringify(char).slice(1, -1));
+  throw new Error(`the shop file is invalid:\n${details}`);
 }
