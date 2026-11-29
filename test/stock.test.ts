@@ -786,6 +786,35 @@ describe("the stock table's rules, on a write", () => {
     );
   });
 
+  it.each([
+    [
+      "finish",
+      shock({ finish: "gilded" as "foil" }),
+      "a stock line's finish must be nonfoil, foil or etched, not gilded",
+    ],
+    [
+      "condition",
+      shock({ condition: "mint" as "damaged" }),
+      "a stock line's condition must be near_mint, lightly_played, moderately_played, " +
+        "heavily_played or damaged, not mint",
+    ],
+    ["language", shock({ lang: "xx" }), "a stock line's language must be a Scryfall code, not xx"],
+    ["count", shock({ quantity: -1 }), "a stock line's count must be 0 or more, not -1"],
+    [
+      "printing",
+      shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
+      "a stock line's printing isn't stored",
+    ],
+  ])(
+    "name the stock line and its %s, which a check of the stock table refuses",
+    async (_, line, problem) => {
+      expect(await refusal([shock({ finish: "foil" }), line])).toBe(
+        `${problem} (test-downtown's stock line of printing ${line.scryfallId}: ` +
+          `${line.finish}, ${line.condition}, ${line.lang})`,
+      );
+    },
+  );
+
   it("refuse a shop that isn't stored", async () => {
     await expect(write([shock()], { shop: "no-such-shop" })).rejects.toThrow(/no-such-shop/);
   });
