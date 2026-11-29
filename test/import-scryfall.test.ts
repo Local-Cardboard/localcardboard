@@ -437,12 +437,14 @@ describe("importScryfall", () => {
       scryfallId: ids.digital,
       oracleId: "cbf8d277-35b7-4047-b17e-677a73c874f2",
       setCode: "yone",
+      setId: "d34ef41f-624e-4bf2-9cec-7a7325e474c5",
       variation: false,
     };
     const saru = {
       scryfallId: ids.notInPaper,
       oracleId: "b6a21e53-6f62-4874-b9cc-84ae177a0da6",
       setCode: "trk",
+      setId: "b47039dc-da5a-448c-8feb-e77d458108a6",
       variation: false,
     };
     expect(await digitalPrintings()).toEqual([kemba, saru]);
@@ -728,21 +730,87 @@ describe("a set whose code another set takes", () => {
     ]);
   });
 
-  it("fails at the set list, before the card file, when two sets have one code, changing nothing", async () => {
+  const upperId = starTrek.id.toUpperCase();
+  it.each([
+    [
+      "two sets have one code",
+      [newTrek],
+      `sets ${starTrek.id} and ${newTrek.id} both have code 'trk'`,
+    ],
+    [
+      "two sets have one code in other capitals",
+      [{ ...newTrek, code: "TRK" }],
+      `sets ${starTrek.id} and ${newTrek.id} both have code 'trk'`,
+    ],
+    [
+      "one set is listed twice, its ID in capitals",
+      [{ ...starTrek, id: upperId }],
+      `set ${upperId} is listed twice`,
+    ],
+  ])(
+    "fails at the set list, before the card file, when %s, changing nothing",
+    async (_, added, why) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const stored = async () => ({
+        printings: await printings(),
+        sets: await sets(),
+      });
+      const before = await stored();
+      fake.requests.length = 0;
+
+      const result = await run(nextFile(fake, { sets: [...fixtureSetList.data, ...added] }));
+      const error = `Scryfall set list: ${why}`;
+      expect(result).toMatchObject({ status: "failed", error });
+      expect(await stored()).toEqual(before);
+      expect(
+        fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
+      ).toBe(false);
+      expect((await runs())[1]).toMatchObject({ status: "failed", error });
+    },
+  );
+
+  it("fails at the set list when a code isn't in lower case, the form a typed code is read in", async () => {
+    const fake = fakeScryfall();
+    const shouted = [...others, { ...starTrek, code: "TRK" }];
+    const error = `Scryfall set list: set ${starTrek.id} has code 'TRK', not in lower case`;
+    expect(await run(nextFile(fake, { sets: shouted }))).toMatchObject({
+      status: "failed",
+      error,
+    });
+    expect(await sets()).toEqual([]);
+  });
+
+  // Paper sets from the fixture's list, and what each code becomes in the next file.
+  const paperSets = fixtureSetList.data.filter((set) => !set.digital) as {
+    id: string;
+    code: string;
+  }[];
+  const recoded = (moves: Record<string, string>) =>
+    fixtureSetList.data.map((set) =>
+      typeof set.code === "string" && Object.hasOwn(moves, set.code)
+        ? { ...set, code: moves[set.code] }
+        : set,
+    );
+  const codeOf = async (id: string) => (await sets()).find((set) => set.scryfallId === id)?.code;
+
+  it.each([
+    ["two sets trade codes", { trk: "pf25", pf25: "trk" }],
+    [
+      "each of three sets takes the code the next gives up",
+      { trk: "pf25", pf25: "altc", altc: "zzz" },
+    ],
+  ])("loads a run in which %s, every set still listed (LCB-239)", async (_, moves) => {
     const fake = fakeScryfall();
     await load(fake);
-    const stored = async () => ({ printings: await printings(), sets: await sets() });
-    const before = await stored();
-    fake.requests.length = 0;
-
-    const result = await run(nextFile(fake, { sets: [...fixtureSetList.data, newTrek] }));
-    const error = `Scryfall set list: sets ${starTrek.id} and ${newTrek.id} both have code 'trk'`;
-    expect(result).toMatchObject({ status: "failed", error });
-    expect(await stored()).toEqual(before);
-    expect(
-      fake.requests.some((request) => request.url.startsWith("https://data.scryfall.io/")),
-    ).toBe(false);
-    expect((await runs())[1]).toMatchObject({ status: "failed", error });
+    const moved = paperSets.filter((set) => Object.hasOwn(moves, set.code));
+    const result = await load(nextFile(fake, { sets: recoded(moves) }));
+    expect(result.counts.sets).toEqual({ ...nothing, changed: moved.length });
+    for (const set of moved)
+      expect(await codeOf(set.id)).toBe(moves[set.code as keyof typeof moves]);
+    expect(await missingCount(cardSet)).toBe(0);
+    const again = await load(nextFile(fake));
+    expect(again.counts.sets).toEqual(nothing);
   });
 
   it("stores no second set that isn't missing under a code, though a missing one may share it", async () => {

@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { straightQuoteMarks } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { inList } from "./compare";
@@ -11,7 +11,7 @@ import { setNicknameOf, squashed } from "./set-nicknames";
 // the representative printing's pick (representative.ts) share: a printing's set type.
 // Set fields come from the set table (decision 52). A code or name a search types names
 // a set that isn't missing, as one code may also be a missing set's; a printing's own
-// set is the one its set ID names (decision 145).
+// set is the one its set ID names (decision 145, ownSetIsOne).
 
 // The set the term names, and a set tied to it.
 export const named = alias(cardSet, "named");
@@ -69,14 +69,41 @@ function isNamed(set: typeof cardSet | typeof named, values: readonly string[]):
 // whose set the set table doesn't list has none.
 export function setTypeIs(...setTypes: string[]): SQL {
   const setTypeList = inList(setTypes);
-  return sql`EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.scryfallId} = ${cardPrinting.setId}
-    AND ${cardSet.setType} IN (${setTypeList}))`;
+  return ownSetIsOne(cardPrinting, sql`${cardSet.setType} IN (${setTypeList})`);
 }
 
-// The IDs of the sets with one of these set types, as a subquery, for a set ID read from
-// a column other than card_printing's: the representative printing's pick reads
-// `matching`'s (representative.ts).
-export function setIdsOfType(...setTypes: string[]): SQL {
-  const setTypeList = inList(setTypes);
-  return sql`SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${cardSet.setType} IN (${setTypeList})`;
+// A printing's own set is the one its set ID names, missing or not (decision 145). An
+// import from before decision 145 didn't check the set ID, so a printing it stored may
+// have none that reads as one: its object is kept as stored, and its set_id is null. So
+// has a digital-only printing until a run rebuilds them. Such a printing's own set is
+// the set its code names while no other set has held that code, and none once one has,
+// as which of the two it was is stored nowhere.
+interface PrintingSet {
+  setId: SQL | AnyPgColumn;
+  setCode: SQL | AnyPgColumn;
+}
+
+// True when the printing's own set is one `which`, a condition on card_set, picks.
+// Never null. Each list is looked up once a search, not once a printing.
+export function ownSetIsOne(printing: PrintingSet, which: SQL): SQL {
+  return sql`((${printing.setId} IS NOT NULL AND ${printing.setId} IN (
+      SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${which}))
+    OR (${printing.setId} IS NULL AND ${printing.setCode} IN (
+      SELECT ${cardSet.code} FROM ${cardSet} WHERE ${which} AND ${heldAlone(cardSet)})))`;
+}
+
+// True when `set` (card_set) is the own set of a printing `which`, a condition on
+// card_printing, picks. Never null.
+export function setHasPrinting(set: typeof cardSet, which: SQL): SQL {
+  return sql`(EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setId} = ${set.scryfallId} AND ${which})
+    OR (${heldAlone(set)} AND EXISTS (SELECT FROM ${cardPrinting}
+      WHERE ${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ${set.code} AND ${which})))`;
+}
+
+const otherSet = alias(cardSet, "other_set");
+
+// No other set has held this set's code.
+function heldAlone(set: typeof cardSet): SQL {
+  return sql`NOT EXISTS (SELECT FROM ${cardSet} AS other_set
+    WHERE ${otherSet.code} = ${set.code} AND ${otherSet.scryfallId} <> ${set.scryfallId})`;
 }

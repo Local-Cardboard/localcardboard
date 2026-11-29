@@ -1,16 +1,21 @@
 -- A set Scryfall drops keeps its row and its code, and a new set may take the code
 -- (decision 145): at most one set that isn't missing holds a code, through a partial
 -- unique index in place of the code's unique constraint. A printing names its own set
--- by set_id, so the set-type rules card_name reads (extras, joke cards) and the joke
--- index use it in place of the code. drizzle-kit leaves NOT NULL off a generated column
--- it adds; card_name's indexes, which it can't declare on a view, are made again as
--- their own migrations made them.
+-- by set_id, null when its stored object has no set ID that reads as one, which an
+-- import from before decision 145 could store: the object stays as it is, and the
+-- printing has the set its code names while no other set has held that code. A
+-- digital-only printing gets a set_id too, null on the rows already stored until the
+-- next run rebuilds them, read the same way; as every code names one set until a new
+-- set takes one, those rows read as before. The set-type rules card_name reads (extras,
+-- joke cards) and the joke index use the printing's own set. card_name's indexes,
+-- which drizzle-kit can't declare on a view, are made again as their own migrations
+-- made them.
 DROP MATERIALIZED VIEW "card_name";--> statement-breakpoint
 ALTER TABLE "card_set" DROP CONSTRAINT "card_set_code_key";--> statement-breakpoint
-ALTER TABLE "card_printing" ADD COLUMN "set_id" uuid GENERATED ALWAYS AS ((data->>'set_id')::uuid) STORED;--> statement-breakpoint
-ALTER TABLE "card_printing" ALTER COLUMN "set_id" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "card_printing" ADD COLUMN "set_id" uuid GENERATED ALWAYS AS (CASE WHEN data->>'set_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN (data->>'set_id')::uuid END) STORED;--> statement-breakpoint
+ALTER TABLE "digital_printing" ADD COLUMN "set_id" uuid;--> statement-breakpoint
 DROP INDEX "card_printing_joke_idx";--> statement-breakpoint
-CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_id","type_line","security_stamp","layout","border_color","promo_types") WHERE ("legalities"->>'vintage') = 'not_legal';--> statement-breakpoint
+CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_id","set_code","type_line","security_stamp","layout","border_color","promo_types") WHERE ("legalities"->>'vintage') = 'not_legal';--> statement-breakpoint
 CREATE INDEX "card_printing_set_id_idx" ON "card_printing" ("set_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "card_set_current_code_idx" ON "card_set" ("code") WHERE "missing_since" IS NULL;--> statement-breakpoint
 CREATE MATERIALIZED VIEW "card_name" AS (
@@ -29,13 +34,22 @@ CREATE MATERIALIZED VIEW "card_name" AS (
   OR "card_printing"."layout" IN ('emblem', 'art_series', 'planar', 'scheme', 'vanguard')
   OR ("card_printing"."type_line" LIKE '%Card%'
     AND "card_printing"."type_line" ~ '(^|// )Card( |$)')
-  OR EXISTS (SELECT FROM "card_set" WHERE "card_set"."scryfall_id" = "card_printing"."set_id"
-    AND "card_set"."set_type" IN ('memorabilia', 'token', 'minigame'))
-  OR ("card_printing"."set_code" NOT IN ('ugl', 'unh', 'ust', 'und', 'unf', 'sunf', 'ptg') AND (EXISTS (SELECT FROM "card_set" WHERE "card_set"."scryfall_id" = "card_printing"."set_id"
-    AND "card_set"."set_type" IN ('funny')) OR "card_printing"."oracle_id" IN (SELECT "joke"."oracle_id"
-  FROM "card_printing" AS joke LEFT JOIN "card_set" AS joke_set ON "joke_set"."scryfall_id" = "joke"."set_id"
-  WHERE "joke"."legalities"->>'vintage' = 'not_legal' AND (
-  ("joke_set"."set_type" = 'funny'
+  OR (("card_printing"."set_id" IS NOT NULL AND "card_printing"."set_id" IN (
+      SELECT "card_set"."scryfall_id" FROM "card_set" WHERE "card_set"."set_type" IN ('memorabilia', 'token', 'minigame')))
+    OR ("card_printing"."set_id" IS NULL AND "card_printing"."set_code" IN (
+      SELECT "card_set"."code" FROM "card_set" WHERE "card_set"."set_type" IN ('memorabilia', 'token', 'minigame') AND NOT EXISTS (SELECT FROM "card_set" AS other_set
+    WHERE "other_set"."code" = "card_set"."code" AND "other_set"."scryfall_id" <> "card_set"."scryfall_id"))))
+  OR ("card_printing"."set_code" NOT IN ('ugl', 'unh', 'ust', 'und', 'unf', 'sunf', 'ptg') AND ((("card_printing"."set_id" IS NOT NULL AND "card_printing"."set_id" IN (
+      SELECT "card_set"."scryfall_id" FROM "card_set" WHERE "card_set"."set_type" IN ('funny')))
+    OR ("card_printing"."set_id" IS NULL AND "card_printing"."set_code" IN (
+      SELECT "card_set"."code" FROM "card_set" WHERE "card_set"."set_type" IN ('funny') AND NOT EXISTS (SELECT FROM "card_set" AS other_set
+    WHERE "other_set"."code" = "card_set"."code" AND "other_set"."scryfall_id" <> "card_set"."scryfall_id")))) OR "card_printing"."oracle_id" IN (SELECT "joke"."oracle_id"
+  FROM "card_printing" AS joke WHERE "joke"."legalities"->>'vintage' = 'not_legal' AND (
+  ((("joke"."set_id" IS NOT NULL AND "joke"."set_id" IN (
+      SELECT "card_set"."scryfall_id" FROM "card_set" WHERE "card_set"."set_type" = 'funny'))
+    OR ("joke"."set_id" IS NULL AND "joke"."set_code" IN (
+      SELECT "card_set"."code" FROM "card_set" WHERE "card_set"."set_type" = 'funny' AND NOT EXISTS (SELECT FROM "card_set" AS other_set
+    WHERE "other_set"."code" = "card_set"."code" AND "other_set"."scryfall_id" <> "card_set"."scryfall_id"))))
     AND NOT ("joke"."type_line" ILIKE '%attraction%' AND "joke"."security_stamp" IS DISTINCT FROM 'acorn')
     AND "joke"."type_line" NOT ILIKE '%stickers%'
     AND ("joke"."layout" <> 'token' OR "joke"."border_color" = 'silver'))

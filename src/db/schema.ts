@@ -99,6 +99,10 @@ function isoDate(field: string): SQL {
 }
 const releasedAt = isoDate("data->>'released_at'");
 
+// A Scryfall ID as the import's shape check takes one (z.guid), in either case, which
+// Postgres reads as a uuid.
+const UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+
 // A true-or-false field of the stored object; false when Scryfall leaves it out.
 function flag(field: string): SQL {
   const value = sql.raw(`data->>'${field}'`);
@@ -464,10 +468,12 @@ export const cardPrinting = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),
     // The printing's own set (decision 145). A missing set keeps its row and its code,
-    // which a new set may take, so the code alone can name two sets.
-    setId: uuid("set_id")
-      .notNull()
-      .generatedAlwaysAs(sql`(data->>'set_id')::uuid`),
+    // which a new set may take, so the code alone can name two sets. Null when the stored
+    // object has no set ID that reads as one, which only an import from before decision
+    // 145 could store (ownSetIsOne in src/db/search/set-lookup.ts).
+    setId: uuid("set_id").generatedAlwaysAs(
+      sql`CASE WHEN data->>'set_id' ~* ${sql.raw(`'${UUID_PATTERN}'`)} THEN (data->>'set_id')::uuid END`,
+    ),
     collectorNumber: text("collector_number")
       .notNull()
       .generatedAlwaysAs(sql`data->>'collector_number'`),
@@ -642,6 +648,7 @@ export const cardPrinting = pgTable(
       .on(
         table.oracleId,
         table.setId,
+        table.setCode,
         table.typeLine,
         table.securityStamp,
         table.layout,
@@ -740,6 +747,8 @@ export const digitalPrinting = pgTable(
     // Missing only on a reversible card, which then stands for itself, as in card_printing.
     oracleId: uuid("oracle_id"),
     setCode: text("set_code").notNull(),
+    // Its own set (decision 145); null on a row stored before decision 145.
+    setId: uuid("set_id"),
     variation: boolean().notNull(),
   },
   (table) => [index("digital_printing_oracle_id_idx").on(table.oracleId)],

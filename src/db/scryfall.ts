@@ -41,6 +41,9 @@ interface TableSpec {
   // The target's key column, matched against the staging table's key.
   key: string;
   staging: string;
+  // A field of the stored object that at most one row that isn't missing holds each
+  // value of, through a unique index.
+  heldOnce?: string;
 }
 
 const PRINTING_TABLE: TableSpec = {
@@ -55,6 +58,7 @@ const SET_TABLE: TableSpec = {
   target: "card_set",
   key: "scryfall_id",
   staging: SCRYFALL_STAGING.sets.name,
+  heldOnce: "code",
 };
 
 const SYMBOL_TABLE: TableSpec = {
@@ -187,9 +191,12 @@ const STAGED_DATA = "s.data - '{}'::text[]";
 
 // Rows go missing first, and the ones that come back are cleared once every row holds
 // this run's object, so a set leaves its code before another set takes it, in this run
-// or when it comes back (card_set_current_code_idx; decision 145).
+// or when it comes back (card_set_current_code_idx; decision 145). The unique index
+// checks each row as it is written, so a row that isn't missing and moves to another
+// code first takes its own key in place of its code: two sets can then trade codes, or
+// pass one along, in one run.
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
-  const { target, key, staging } = spec;
+  const { target, key, staging, heldOnce } = spec;
   const keyMatch = `t.${key} = s.key`;
 
   // Rows present before this run: the base the brake measures against.
@@ -204,6 +211,15 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
      WHERE t.missing_since IS NULL
        AND NOT EXISTS (SELECT 1 FROM ${staging} s WHERE ${keyMatch}) RETURNING 1`,
   );
+
+  if (heldOnce) {
+    await db.execute(
+      sql.raw(`UPDATE ${target} t SET data = jsonb_set(t.data, '{${heldOnce}}', to_jsonb(t.${key}::text))
+       FROM ${staging} s
+       WHERE ${keyMatch} AND t.missing_since IS NULL
+         AND t.data->'${heldOnce}' IS DISTINCT FROM s.data->'${heldOnce}'`),
+    );
+  }
 
   // Only the object is written: Postgres works out the key and the other columns.
   const changed = await countChanged(
@@ -280,10 +296,10 @@ async function rebuildDigitalPrintings(
   );
   const rows = JSON.stringify(digitalPrintings);
   await db.execute(
-    sql`INSERT INTO ${digitalPrinting} (scryfall_id, oracle_id, set_code, variation)
-      SELECT id, "oracleId", "set", variation
+    sql`INSERT INTO ${digitalPrinting} (scryfall_id, oracle_id, set_code, set_id, variation)
+      SELECT id, "oracleId", "set", "setId", variation
       FROM jsonb_to_recordset(${rows}::text::jsonb)
-        AS x(id uuid, "oracleId" uuid, "set" text, variation boolean)
+        AS x(id uuid, "oracleId" uuid, "set" text, "setId" uuid, variation boolean)
       ON CONFLICT (scryfall_id) DO NOTHING`,
   );
   return count(db, sql`SELECT count(*) AS n FROM ${digitalPrinting}`);

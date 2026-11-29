@@ -28,8 +28,9 @@ export async function fetchBulkListing(
 
 // Every set, digital-only sets left out. Any set that doesn't look as expected, or a
 // paper one holding text Postgres can't store, fails the run: unlike the card file, the
-// set list has no room for odd entries. So do two paper sets with one code, as a code
-// names one set Scryfall lists (decision 145).
+// set list has no room for odd entries. So do a paper set listed twice, two with one
+// code, and a code not in lower case, the form a code typed in a search is read in, as
+// a code names one set Scryfall lists (decision 145).
 export async function fetchSets(client: HttpClient): Promise<ScryfallSet[]> {
   const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
   const paper = sets.flatMap((value, index) => {
@@ -37,14 +38,29 @@ export async function fetchSets(client: HttpClient): Promise<ScryfallSet[]> {
     const set = parseOrThrow(setShape, value, what);
     return set.digital ? [] : [storableOrThrow(set, what)];
   });
-  const idOfCode = new Map<string, string>();
-  for (const { code, id } of paper) {
-    const other = idOfCode.get(code);
-    if (other !== undefined && other !== id)
-      throw new Error(`Scryfall set list: sets ${other} and ${id} both have code '${code}'`);
-    idOfCode.set(code, id);
-  }
+  checkCodes(paper);
   return paper;
+}
+
+// Postgres reads a set ID in either case as the same one.
+function checkCodes(sets: readonly ScryfallSet[]): void {
+  const listed = new Set<string>();
+  const idOfCode = new Map<string, string>();
+  for (const { code, id } of sets) {
+    const key = id.toLowerCase();
+    if (listed.has(key)) throw new Error(`Scryfall set list: set ${id} is listed twice`);
+    listed.add(key);
+    const folded = code.toLowerCase();
+    const other = idOfCode.get(folded);
+    if (other !== undefined)
+      throw new Error(`Scryfall set list: sets ${other} and ${id} both have code '${folded}'`);
+    idOfCode.set(folded, id);
+  }
+  const notLower = sets.find(({ code }) => code !== code.toLowerCase());
+  if (notLower)
+    throw new Error(
+      `Scryfall set list: set ${notLower.id} has code '${notLower.code}', not in lower case`,
+    );
 }
 
 export async function fetchSymbols(client: HttpClient): Promise<ScryfallSymbol[]> {

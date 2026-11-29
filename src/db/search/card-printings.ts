@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
 import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
+import { isCurrent, ownSetIsOne } from "./set-lookup";
 
 // Printing history covers the whole card. `prints>20 s:lea` counts printings across
 // all sets, then requires a matching printing in lea (#42, #123).
@@ -23,9 +24,10 @@ export function cardsWhose(test: SQL): SQL {
 // (decision 31's note). A printing is `paper` for paperprints and papersets when it is
 // one of ours or in a paper set, as card_set holds every set Scryfall lists but its
 // digital ones: Scryfall's !"Mardu Hateblade" paperprints=2 counts ktk 16y, on Arena
-// alone but in Khans of Tarkir (Nov 2, 2026).
-const paperSetCodes = sql`SELECT ${cardSet.code} FROM ${cardSet} WHERE ${cardSet.missingSince} IS NULL`;
-const inPaperSet = sql`${digitalPrinting.setCode} IN (${paperSetCodes})`;
+// alone but in Khans of Tarkir (Nov 2, 2026). A paper set that isn't missing, and the
+// printing's own: one that took a dropped set's code leaves the dropped set's digital-only
+// printings digital (decision 145).
+const inPaperSet = ownSetIsOne(digitalPrinting, isCurrent(cardSet));
 const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
 const everyGame = sql`(
   SELECT ${cardKey} AS card, ${cardPrinting.setCode} AS set_code,

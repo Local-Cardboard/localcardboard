@@ -4,7 +4,7 @@ import { cardPrinting, cardSet } from "@/db/schema";
 import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
-import { setIdsOfType } from "./set-lookup";
+import { ownSetIsOne, setHasPrinting } from "./set-lookup";
 
 // Which printing stands for each card (decision 69; #133, #134): from the card's
 // printings that match the search (copies.ts's `matching`), narrowed to those a counted
@@ -17,8 +17,9 @@ import { setIdsOfType } from "./set-lookup";
 
 // What the pick reads of each matching printing, worked out once as `matching` is built:
 // its date, set and number, which the orders read too (order.ts), and its own set's ID
-// (decision 145); whether it is:default (null counts as not, as in a search), whether
-// it's English, and the kinds prefer: can put first (#137): is:promo and is:ub.
+// (decision 145), which ownSetIsOne reads with the code; whether it is:default (null
+// counts as not, as in a search), whether it's English, and the kinds prefer: can put
+// first (#137): is:promo and is:ub.
 export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
   ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id, ${collectorNumberColumns},
   (${defaultPrinting}) IS TRUE AS is_default,
@@ -62,18 +63,18 @@ export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
 // frame or collector number. The promo sets are looked up only for these and for promo
 // and atypical (below), not worked out in `matching` for every search, as the prices
 // below are.
-const promoSetIds = setIdsOfType("promo");
-const IN_PROMO_SET = sql`set_id IN (${promoSetIds})`;
+const matchingSet = { setId: sql`matching.set_id`, setCode: sql`matching.set_code` };
+const promoSet = sql`${cardSet.setType} = 'promo'`;
+const IN_PROMO_SET = ownSetIsOne(matchingSet, promoSet);
 // For oldest and newest a set whose printings are all promos counts as a promo set too,
 // whatever its type: Scryfall shows each of the 40 cards of in:puma in:uma
 // date=2018-12-07 by its puma printing with newest and its uma one with oldest, though
 // puma's type is masterpiece (Nov 27, 2026; LOC-145). Looked up once a search, a
 // printing a set, as the promo sets are.
-const noPrintingButPromos = sql`NOT EXISTS (SELECT FROM ${cardPrinting}
-  WHERE ${cardPrinting.setId} = ${cardSet.scryfallId} AND NOT ${cardPrinting.promo})`;
-const promoLikeSetIds = sql`SELECT ${cardSet.scryfallId} FROM ${cardSet}
-  WHERE ${cardSet.scryfallId} IN (${promoSetIds}) OR ${noPrintingButPromos}`;
-const IN_PROMO_LIKE_SET = sql`set_id IN (${promoLikeSetIds})`;
+const notPromo = sql`NOT ${cardPrinting.promo}`;
+const somePrintingNotPromo = setHasPrinting(cardSet, notPromo);
+const promoLikeSet = sql`(${promoSet} OR NOT ${somePrintingNotPromo})`;
+const IN_PROMO_LIKE_SET = ownSetIsOne(matchingSet, promoLikeSet);
 const OLDEST = [sql`released_at`, IN_PROMO_LIKE_SET, sql`scryfall_id`];
 const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_LIKE_SET} DESC`, sql`scryfall_id`];
 
