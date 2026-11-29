@@ -10,6 +10,7 @@ import {
 } from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { listCountedShops, loadShops } from "@/db/shops";
+import { setDisplayOption } from "@/lib/search/display-options";
 import {
   openTestDatabase,
   resetScryfall,
@@ -105,6 +106,20 @@ describe("include:unstocked", () => {
   it("is off when negated", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     expect(await names("shock or firebolt -include:unstocked")).toEqual(["Shock"]);
+  });
+
+  it("typed with another comparison than : is ignored with a warning, and the switch rewrites it", async () => {
+    // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026).
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
+    const typed = "shock or firebolt include=unstocked";
+    expect(await find(typed)).toMatchObject({
+      total: 1,
+      leftOut: 1,
+      warnings: [{ text: "include=unstocked", kind: "unknown" }],
+    });
+    const on = setDisplayOption(typed, "include", "unstocked");
+    expect(on).toBe("shock or firebolt include:unstocked");
+    expect(await names(on)).toEqual(["Firebolt", "Shock"]);
   });
 
   it("on its own, is refused like an empty search", async () => {
