@@ -21,7 +21,8 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - **The design, the data model and their trade-offs:** `docs/architecture.md`; each decision with its reasons is one file in `docs/adr/` (decision 49 is `docs/adr/0049-*.md`).
 - **Anything a player or shop sees** (a colour, a type size, a gap, a component, a Paper board): `DESIGN.md` for what is decided and what is not; `docs/agents/design.md` for working in Paper. A three-vendor review with scores: the `council` skill (`.claude/skills/council/SKILL.md`).
 - **The product's words** (player, shop, printing, stock line, and the words to avoid): `GLOSSARY.md`. Adding a term or recording a decision: `docs/agents/domain.md`.
-- **What Ronny has told agents, and project state the repo doesn't record:** the shared memory in Notion (decision 97). Search it before starting a task, and before you finish, update any note your work made wrong. Saving and fixing a note: `docs/agents/memory.md`.
+- **What Ronny has told agents, and project state the repo doesn't record:** the shared memory in Mem0 (decision 146). Its plugin's hooks search it at a session's first prompt of 20 characters or more. Before the first edit in an area those memories don't cover, or when there are none, search it with `search_memories`. Keeping and correcting a fact, and where a ruled-out approach goes: `docs/agents/memory.md`.
+- **What this thread did before a compaction, a handoff or a switch of provider:** T3's record of the thread. Read it with `t3_thread_read` before the next edit, as a handoff carries at most 64 KB and drops attachments, tool state and reasoning.
 - **Installing dependencies, tests, migrations, imports, one-off scripts and CI:** `docs/agents/commands.md`.
 - **Where code lives and what depends on it:** `docs/agents/code-graph.md`.
 - **Scryfall** (its docs, a fact on scryfall.com, what its search answers): `docs/agents/scryfall.md`. Building a search word: `docs/agents/search-words.md`.
@@ -59,5 +60,4 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
 | A change reaches `main` only through a PR whose current head, up to date with current `main` (merged or rebased), has a green CI run (no merge queue, decision 21) | reviewer |
 | Until Greptile's free credits reset on Dec 1, 2026, comment no `@greptileai` on any PR, as its reviews of product code are paused (decision 84, LCB-129) | reviewer |
-| Search the shared memory before the first edit; a PR whose commits say the thread skipped it says why in its body (decision 133) | `src/tools/memory-search.ts` (prepare-commit-msg trailer from T3's record); `test/memory-search.test.ts` |
 | File side findings as Linear issues in team LCB of the Local Cardboard workspace through the Linear connector, never as GitHub issues. Do not fix side findings in the same thread. If a thread has no Linear tools, list each finding in the finish report for Foreman to file | reviewer |

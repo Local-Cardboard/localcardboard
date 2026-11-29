@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0146
 date: Nov 23, 2026
 ---
 
@@ -24,3 +24,7 @@ The costs:
 - Three browser sign-ins on a server with no browser (Claude, Codex, and one that both Antigravity accounts share), each repeated when it lapses. Notion's docs do not say how long one lasts.
 - Notion fixes the kinds of note: Profile, Preference, Work, People and Notes.
 - Ronny took Notion's Business plan, $20 a member a month on Notion's pricing page on Nov 23, 2026. The Memories work on every plan; the fallback's token needs Business.
+
+**Changes:**
+
+- Nov 29, 2026, superseded by decision 146: Mem0 keeps the shared memory, recalled by its plugin's hooks in Claude, Codex and Antigravity. Notion's MCP servers come off every agent once that lands.
