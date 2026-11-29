@@ -1,7 +1,5 @@
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
-import { createGunzip } from "node:zlib";
 import type { Finish } from "@/db/schema";
+import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList } from "@/lib/odd-records";
 
 // The only provider loaded (decision 40), in MTGJSON's word, and its currency.
@@ -180,10 +178,7 @@ async function* readCsv<C extends string>(
   path: string,
   columns: readonly C[],
 ): AsyncGenerator<CsvLine<C>> {
-  const lines = createInterface({
-    input: createReadStream(path).pipe(createGunzip()),
-    crlfDelay: Infinity,
-  });
+  const lines = gzipLines(path);
   let header: string[] | undefined;
   let positions: number[] = [];
   let lineNumber = 0;

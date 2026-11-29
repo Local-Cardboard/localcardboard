@@ -7,7 +7,7 @@ import { createHttpClient, userAgent } from "@/lib/http-client";
 import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { importScryfall } from "@/lib/scryfall/import";
-import { runCommand, steadyOutput } from "./command";
+import { runCommand, runDamagedImport, steadyOutput } from "./command";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   cardIdentifierLines,
@@ -1022,4 +1022,36 @@ describe.runIf(hasRealPostgres)("npm run import:prices", { timeout: 30_000 }, ()
     });
     expect(await prices()).toEqual([]);
   });
+});
+
+// MTGJSON's files deleted or cut short after they were downloaded, before they are read,
+// in a process of their own: a stream error nothing listens for stops the process, where
+// the run must fail and be logged (test/damaged-download.ts).
+describe.runIf(hasRealPostgres)("price files that can't be read", { timeout: 30_000 }, () => {
+  const date = "2026-10-29";
+  const next = { date, version: `5.3.0+${date.replaceAll("-", "")}`, prices: pricesOn(date) };
+
+  it.each([
+    ["deleted", "missing", /^ENOENT: no such file or directory, open '.*\.csv\.gz'$/],
+    ["cut short", "truncated", /^unexpected end of file$/],
+  ] as const)(
+    "%s, fail the run and log it, changing nothing and leaving no download behind; a retry loads them",
+    async (_, damage, error) => {
+      await load(fakeMtgjson());
+      const before = await storedPrices();
+
+      const failed = await runDamagedImport("prices", damage, { mtgjson: next });
+      expect(failed.outcome).toMatchObject({
+        status: "failed",
+        error: expect.stringMatching(error),
+      });
+      expect(failed.leftovers).toEqual([]);
+      expect(await storedPrices()).toEqual(before);
+      expect((await runs()).map((run) => run.status)).toEqual(["succeeded", "failed"]);
+
+      const retried = await runDamagedImport("prices", undefined, { mtgjson: next });
+      expect(retried.outcome.status).toBe("succeeded");
+      expect(new Set((await storedPrices()).map((row) => row.priceDate))).toEqual(new Set([date]));
+    },
+  );
 });
