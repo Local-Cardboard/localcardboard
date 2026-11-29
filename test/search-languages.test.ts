@@ -42,7 +42,9 @@ const load = async () => {
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database, { leftEmpty: ["stock_line"] });
+  writes = await watchDatabaseWrites(database, {
+    leftEmpty: ["stock_line", "dropped_stock_line", "stock_arrival"],
+  });
 });
 
 beforeEach(() => writes.loadUnlessHeld(load));

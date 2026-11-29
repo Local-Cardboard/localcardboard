@@ -91,8 +91,8 @@ const dbBoundaries = [
   },
   {
     allowed: ["src/db/schema.ts", "src/db/stock.ts"],
-    symbols: ["stockLine"],
-    sqlPattern: String.raw`\bstock_line\b`,
+    symbols: ["stockLine", "stockArrival", "droppedStockLine"],
+    sqlPattern: String.raw`\b(?:dropped_)?stock_line\b|\bstock_arrival\b`,
     message:
       "Read and write stock through src/db/stock.ts (writeShopStock, stockSummaryOfShown, cardStock).",
   },
