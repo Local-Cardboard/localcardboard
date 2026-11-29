@@ -1468,8 +1468,8 @@ describe.runIf(hasRealPostgres)("both tag files saved at once", () => {
   const lockWaits = async () =>
     (
       await observer.rows<{ n: number }>(sql`
-        SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+        SELECT count(*)::int AS n FROM pg_locks JOIN pg_stat_activity USING (pid)
+        WHERE NOT granted AND datname = current_database()`)
     )[0]!.n;
 
   it.each([
@@ -1515,8 +1515,11 @@ describe.runIf(hasRealPostgres)("both tag files saved at once", () => {
         const secondRun = importKind(second).finally(() => {
           secondDone = true;
         });
-        await expect.poll(async () => secondDone || (await lockWaits()) > 0).toBe(true);
-        save.resume();
+        try {
+          await expect.poll(async () => secondDone || (await lockWaits()) > 0).toBe(true);
+        } finally {
+          save.resume();
+        }
         const outcomes = { [first]: await firstRun, [second]: await secondRun };
         const { others, ...result } = await loaded(outcomes as Record<TagKind, TagFileOutcome>);
         expect(legal, `stopped after statement ${after}`).toContainEqual(result);
@@ -1526,6 +1529,17 @@ describe.runIf(hasRealPostgres)("both tag files saved at once", () => {
     },
     60_000,
   );
+
+  // The run's outcome, or a failure once the poll's timeout passes, so a run that waits
+  // on a stopped one fails the test instead of hanging it.
+  async function finished(run: Promise<TagFileOutcome>) {
+    let done = false;
+    void run.then(() => {
+      done = true;
+    });
+    await expect.poll(() => done, { timeout: 10_000 }).toBe(true);
+    return reported(await run);
+  }
 
   // A handle whose staging stops after its first row until resumed.
   function stopsInStaging() {
@@ -1570,18 +1584,25 @@ describe.runIf(hasRealPostgres)("both tag files saved at once", () => {
       });
       const heldRun = importTagFile({ kind: held, db: connectForImport(), client: slowFile });
       await downloading.promise;
-      expect(reported(await importKind(other))).toMatchObject({ status: "succeeded" });
-      finishDownload.resolve();
-      expect(reported(await heldRun)).toMatchObject({ status: "succeeded" });
+      try {
+        expect(await finished(importKind(other))).toMatchObject({ status: "succeeded" });
+      } finally {
+        finishDownload.resolve();
+      }
+      expect(await finished(heldRun)).toMatchObject({ status: "succeeded" });
 
       // Stopped while staging its file, loading both again from nothing stored.
       await resetTags(observer);
       const staging = stopsInStaging();
       const stagedRun = importKind(held, staging.handle);
       await staging.stopped;
-      expect(reported(await importKind(other))).toMatchObject({ status: "succeeded" });
-      staging.resume();
-      expect(reported(await stagedRun)).toMatchObject({ status: "succeeded" });
+      try {
+        expect(await finished(importKind(other))).toMatchObject({ status: "succeeded" });
+      } finally {
+        staging.resume();
+      }
+      expect(await finished(stagedRun)).toMatchObject({ status: "succeeded" });
     },
+    30_000,
   );
 });
