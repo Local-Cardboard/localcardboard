@@ -273,8 +273,8 @@ async function* tallyPrintings(
 
 type PassedLine = Exclude<PrintingLineResult, { kind: "odd" }>;
 
-// A paper printing's without its JSON, which `settle` would otherwise hold for each
-// printing ID that repeats.
+// What a line adds to the counts: a paper printing's leaves out its JSON, which `settle`
+// would otherwise hold for each printing ID that repeats.
 function countedOf(result: PassedLine): Counted {
   if (result.kind === "digital") return result;
   return { kind: "printing", set: result.set, hasTcgplayerProductId: result.hasTcgplayerProductId };
