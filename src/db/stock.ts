@@ -27,7 +27,7 @@ import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
 // one source at a time, and read here: search reads stock only through its summary
 // (stockSummaryOfShown), and a card's page through cardStock, so a later change to the
 // table touches only this module, and the two never disagree about which lines count. A
-// deck check reads a set of cards' lines through cardsStock.
+// deck check reads a set of cards' lines through cardsStockJson, in its one statement.
 
 // One stock line as a source gives it: what the shop has of one printing in one finish,
 // condition and language. A count, or when the source says only whether the shop has
@@ -496,6 +496,13 @@ export interface CopiesAtShop {
 // has 833 printings (Nov 25, 2026).
 const MOST_CARDS_STOCK_LINES = 20_000;
 
+// What cardsStock reads of a set of cards: their stock lines that count, and the first
+// shop left out past the most lines.
+interface CardsStock {
+  copies: CopiesAtShop[];
+  firstShopLeftOut: string | null;
+}
+
 // The stock lines that count of the cards with these keys, shop by shop in the counted
 // shops' order, then in cardStockOrder. Past `most` lines, the shop the read stopped in is
 // left out whole, as are the shops after it, so no shop's copies are half counted: the
@@ -503,39 +510,58 @@ const MOST_CARDS_STOCK_LINES = 20_000;
 export async function cardsStock(
   db: Db,
   cardKeys: readonly string[],
-  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
-): Promise<{ copies: CopiesAtShop[]; firstShopLeftOut: string | null }> {
+  options: { area?: Area; most?: number } = {},
+): Promise<CardsStock> {
   if (cardKeys.length === 0) return { copies: [], firstShopLeftOut: null };
+  const list = sql`string_to_array(${cardKeys.join(",")}, ',')::uuid[]`;
+  const stock = cardsStockJson(list, options);
+  const [found] = await rows<{ stock: string }>(db, sql`SELECT ${stock.json} AS stock`);
+  return stock.read(found!.stock);
+}
+
+// cardsStock's read, of the cards whose keys the uuid[] `cardKeys` holds, as a part of a
+// statement that reads more: `json`, their lines as JSON text, and `read`, which takes that
+// text to cardsStock's answer.
+export function cardsStockJson(
+  cardKeys: SQL,
+  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
   const columns = sql`counted.slug AS shop, line.card_key::text AS card_key,
     line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
     line.condition, line.lang, line.quantity,
-    (line.shop_price * 100)::float8 AS shop_price_cents`;
+    (line.shop_price * 100)::float8 AS shop_price_cents,
+    row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
   const lines = countingLines(isOfCards(cardKeys), area, columns);
-  const found = await rows<{
-    shop: string;
-    card_key: string;
-    scryfall_id: string;
-    set_code: string;
-    collector_number: string;
-    finish: Finish;
-    condition: Condition;
-    lang: string;
-    quantity: number | null;
-    shop_price_cents: number | null;
-  }>(db, sql`${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}`);
-  const cut = found[most]?.shop;
-  const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
-  const copies = kept.map((line) => ({
-    shop: line.shop,
-    cardKey: line.card_key,
-    scryfallId: line.scryfall_id,
-    setCode: line.set_code,
-    collectorNumber: line.collector_number,
-    finish: line.finish,
-    condition: line.condition,
-    lang: line.lang,
-    quantity: line.quantity,
-    shopPriceCents: line.shop_price_cents,
-  }));
-  return { copies, firstShopLeftOut: cut ?? null };
+  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
+    FROM (${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}) AS found)`;
+  const read = (text: string): CardsStock => {
+    const found = JSON.parse(text) as {
+      shop: string;
+      card_key: string;
+      scryfall_id: string;
+      set_code: string;
+      collector_number: string;
+      finish: Finish;
+      condition: Condition;
+      lang: string;
+      quantity: number | null;
+      shop_price_cents: number | null;
+    }[];
+    const cut = found[most]?.shop;
+    const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
+    const copies = kept.map((line) => ({
+      shop: line.shop,
+      cardKey: line.card_key,
+      scryfallId: line.scryfall_id,
+      setCode: line.set_code,
+      collectorNumber: line.collector_number,
+      finish: line.finish,
+      condition: line.condition,
+      lang: line.lang,
+      quantity: line.quantity,
+      shopPriceCents: line.shop_price_cents,
+    }));
+    return { copies, firstShopLeftOut: cut ?? null };
+  };
+  return { json, read };
 }
