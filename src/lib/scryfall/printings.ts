@@ -1,7 +1,5 @@
 import { hash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
-import { createGunzip } from "node:zlib";
+import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, printingShape } from "./shapes";
@@ -216,10 +214,8 @@ export async function* readPrintings(
   path: string,
   tally: PrintingTally,
 ): AsyncGenerator<StagedPrinting> {
-  const lines = () =>
-    createInterface({ input: createReadStream(path).pipe(createGunzip()), crlfDelay: Infinity });
-  yield* tallyPrintings(lines(), fileName(path), tally);
-  await tally.settle(lines, fileName(path));
+  yield* tallyPrintings(gzipLines(path), fileName(path), tally);
+  await tally.settle(() => gzipLines(path), fileName(path));
 }
 
 // Each line of the card file `file` through the shape check and the tally, yielding the
