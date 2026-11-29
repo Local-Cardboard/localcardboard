@@ -772,6 +772,230 @@ describe("failures", () => {
   });
 });
 
+// Postgres's jsonb refuses U+0000 and half of a surrogate pair wherever they are, in a
+// key as in a string. A printing holding one is an odd record; a set, symbol, type or
+// listing holding one fails the run, as those lists have no odd records (decision 39).
+describe("text Postgres can't store", () => {
+  const refused = "has U+0000 or half of a surrogate pair, which Postgres can't store";
+  const unstorable = [
+    ["U+0000", "\u0000"],
+    ["half of a pair, high", "\ud800"],
+    ["half of a pair, low", "\udfff"],
+  ] as const;
+  const transform = JSON.parse(line(ids.transform)) as { card_faces: object[] };
+  const lastRun = async () => (await runs()).at(-1);
+
+  it.each(unstorable)(
+    "skips a printing with %s in any key or text it stores, and logs each problem",
+    async (_, bad) => {
+      const key = `k${bad}`;
+      const shownKey = JSON.stringify(key);
+      const [front, back] = transform.card_faces;
+      const faces = [{ ...front, artist: `a${bad}b` }, back];
+      const lines = [
+        syntheticPrinting(1, { artist: `a${bad}b` }),
+        JSON.stringify({ ...transform, id: syntheticId(2), card_faces: faces }),
+        syntheticPrinting(3, { new_field: `a${bad}b` }),
+        syntheticPrinting(4, { new_field: { inner: [{ [key]: 1 }] } }),
+        syntheticPrinting(5, { keywords: [`Fly${bad}ing`] }),
+        syntheticPrinting(6, { legalities: { standard: "legal", [key]: "legal" } }),
+        // A digital-only printing keeps its keywords and set for kw: and the print counts.
+        syntheticPrinting(7, { digital: true, keywords: [`Fly${bad}ing`] }),
+        syntheticPrinting(8, { digital: true, set: `m${bad}11` }),
+        // Failing the shape check under such a key: the problem names the key as JSON.
+        syntheticPrinting(9, { legalities: { [key]: 5 } }),
+        // Scryfall's prices aren't kept, so they may hold anything.
+        syntheticPrinting(10, { prices: { usd: `1${bad}` } }),
+      ];
+      const result = await load(fakeScryfall({ lines: [...fixtureLines, ...lines] }));
+
+      expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS + 1);
+      expect(result.counts.oddRecords?.map(({ id, problem }) => ({ id, problem }))).toEqual([
+        { id: syntheticId(1), problem: `artist: ${refused}` },
+        { id: syntheticId(2), problem: `card_faces.0.artist: ${refused}` },
+        { id: syntheticId(3), problem: `new_field: ${refused}` },
+        { id: syntheticId(4), problem: `new_field.inner.0.${shownKey}: ${refused}` },
+        { id: syntheticId(5), problem: `keywords.0: ${refused}` },
+        { id: syntheticId(6), problem: `legalities.${shownKey}: ${refused}` },
+        { id: syntheticId(7), problem: `keywords.0: ${refused}` },
+        { id: syntheticId(8), problem: `set: ${refused}` },
+        {
+          id: syntheticId(9),
+          problem: `legalities.${shownKey}: Invalid input: expected string, received number`,
+        },
+      ]);
+      expect(await printing(syntheticId(10))).toBeDefined();
+      expect(await keywords()).not.toContain(`Fly${bad}ing`);
+      const [logged] = await runs();
+      expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
+    },
+  );
+
+  it("stores escaped backslashes and characters outside the Basic Multilingual Plane as they are", async () => {
+    const artist = '\\u0000 \\ud800 \\\\ \\"';
+    const bolt = { ...JSON.parse(line(ids.bolt)), artist, flavor_text: "\u{1F600} \u{1F600}" };
+    // The first as an escaped pair, the second written out, as JSON.stringify writes it.
+    const escaped = JSON.stringify(bolt).replace("\u{1F600}", "\\ud83d\\ude00");
+    expect(escaped).toContain("\\ud83d\\ude00 \u{1F600}");
+    const result = await load(fakeScryfall({ lines: [escaped] }));
+    expect(result.counts.oddRecords).toEqual([]);
+    expect((await printing(ids.bolt))?.data).toMatchObject({
+      artist,
+      flavor_text: bolt.flavor_text,
+    });
+  });
+
+  it.each(unstorable)(
+    "keeps a stored printing as it was when it comes back with %s, and applies the file's other changes",
+    async (_, bad) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const bolt = await printing(ids.bolt);
+      const lines = fixtureLines.map((text) => {
+        const changes =
+          text === line(ids.bolt)
+            ? { name: "Changed", artist: `a${bad}b` }
+            : text === line(ids.split)
+              ? { new_field: 1 }
+              : undefined;
+        return changes ? JSON.stringify({ ...JSON.parse(text), ...changes }) : text;
+      });
+      const saved = (await load(nextFile(fake, { lines }))).counts;
+      expect(saved.printings).toEqual({ ...nothing, changed: 1 });
+      expect(saved.oddRecords).toMatchObject([{ id: ids.bolt, problem: `artist: ${refused}` }]);
+      expect(await printing(ids.bolt)).toEqual(bolt);
+      expect((await printing(ids.split))?.data.new_field).toBe(1);
+    },
+  );
+
+  const badArtists = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      syntheticPrinting(i + 1, { artist: `a${unstorable[i % 3]![1]}b` }),
+    );
+
+  it("skips 10 such printings and loads the rest", async () => {
+    const result = await load(fakeScryfall({ lines: [...fixtureLines, ...badArtists(10)] }));
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
+    expect(result.counts.oddRecords).toHaveLength(10);
+  });
+
+  it("fails at the 11th, changing nothing, and logs what it read", async () => {
+    const fake = fakeScryfall();
+    await load(fake);
+    const before = await printings();
+    fake.state.lines = [...fixtureLines.slice(1), ...badArtists(11)];
+    fake.state.symbols = fixtureSymbolList.data.slice(1);
+
+    const outcome = await run(fake, { force: true });
+    if (outcome.status !== "failed") throw new Error(`the run ${outcome.status}`);
+    expect(outcome.error).toMatch(/^more than 10 odd records.*\): artist: has U\+0000/);
+    expect(await printings()).toEqual(before);
+    expect(await missingCount(cardSymbol)).toBe(0);
+    const failed = await lastRun();
+    expect(failed).toMatchObject({ status: "failed", error: outcome.error });
+    expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
+    expect(failed?.counts.oddRecords).toEqual(
+      JSON.parse(JSON.stringify(outcome.counts.oddRecords)),
+    );
+  });
+
+  const setWith = (code: string, changes: Record<string, unknown>) =>
+    fixtureSetList.data.map((set) => (set.code === code ? { ...set, ...changes } : set));
+  const symbolWith = (symbol: string, changes: Record<string, unknown>) =>
+    fixtureSymbolList.data.map((entry) =>
+      entry.symbol === symbol ? { ...entry, ...changes } : entry,
+    );
+  const landTypes = (data: string[]) => {
+    const catalog = { ...fixtureTypeCatalogs["land-types"], total_values: data.length, data };
+    return { ...fixtureTypeCatalogs, "land-types": catalog };
+  };
+  const listCases: [string, Partial<FakeScryfallState>, string][] = [
+    [
+      "a set's name",
+      { sets: setWith("m11", { name: "Magic\u00002011" }) },
+      `Scryfall set list: set 'm11': name: ${refused}`,
+    ],
+    [
+      "a key inside a set",
+      { sets: setWith("m11", { new_field: { "k\ud800": 1 } }) },
+      `Scryfall set list: set 'm11': new_field."k\\ud800": ${refused}`,
+    ],
+    [
+      "a set's code",
+      { sets: setWith("m11", { code: "m\udc0011" }) },
+      `Scryfall set list: set "m\\udc0011": code: ${refused}`,
+    ],
+    [
+      "a symbol's text",
+      { symbols: symbolWith("{T}", { english: "tap\udfff" }) },
+      `Scryfall symbol list: symbol '{T}': english: ${refused}`,
+    ],
+    [
+      "a symbol itself",
+      { symbols: symbolWith("{T}", { symbol: "{T\u0000}" }) },
+      `Scryfall symbol list: symbol "{T\\u0000}": symbol: ${refused}`,
+    ],
+    [
+      "a type with U+0000",
+      { catalogs: landTypes(["Desert", "For\u0000est"]) },
+      `Scryfall type catalog land-types: data.1: ${refused}`,
+    ],
+    // Sent as text, which jsonb doesn't check, half of a pair would be stored as U+FFFD.
+    [
+      "a type with half of a pair",
+      { catalogs: landTypes(["Desert", "Is\udfffland"]) },
+      `Scryfall type catalog land-types: data.1: ${refused}`,
+    ],
+    [
+      "a type listed twice",
+      { catalogs: landTypes(["Desert", "\ud800", "\ud800"]) },
+      `Scryfall type catalog land-types: data.1: ${refused}; data.2: ${refused}; data: "lists \\ud800 twice"`,
+    ],
+  ];
+
+  it.each(listCases)(
+    "fails the run at %s, changing nothing and logging why",
+    async (_, change, error) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const stored = async () => ({
+        printings: await printings(),
+        sets: await sets(),
+        types: await storedTypeCounts(),
+      });
+      const before = await stored();
+      Object.assign(fake.state, change);
+
+      expect(await run(fake, { force: true })).toMatchObject({ status: "failed", error });
+      expect(await stored()).toEqual(before);
+      expect(await lastRun()).toMatchObject({ status: "failed", error });
+    },
+  );
+
+  it("fails the run when the card file's address can't be stored, logging why", async () => {
+    const fake = fakeScryfall();
+    const fetch: typeof fake.fetch = async (input, init) => {
+      const response = await fake.fetch(input, init);
+      if (!String(input).endsWith("/bulk-data/default_cards")) return response;
+      const listing = (await response.json()) as { jsonl_download_uri: string };
+      return Response.json({
+        ...listing,
+        jsonl_download_uri: `${listing.jsonl_download_uri}\u0000`,
+      });
+    };
+    const error = `Scryfall bulk listing: jsonl_download_uri: ${refused}`;
+    expect(await run({ ...fake, fetch })).toMatchObject({ status: "failed", error });
+    expect(await lastRun()).toMatchObject({ status: "failed", fileUri: null, error });
+    expect(await printings()).toEqual([]);
+  });
+
+  it("leaves out a digital-only set whatever its text, as it stores none of it", async () => {
+    const sets = fixtureSetList.data.map((set) => (set.digital ? { ...set, name: "\u0000" } : set));
+    const result = await load(fakeScryfall({ sets }));
+    expect(result.counts.sets).toEqual({ ...nothing, added: PAPER_SETS });
+  });
+});
+
 // Scryfall's January 2027 image change (research note §6): pictures are shown from the
 // WebP links, so a printing that loses one is an odd record (decision 39).
 describe("picture links", () => {
@@ -856,6 +1080,89 @@ describe("picture links", () => {
       error: expect.stringMatching(/more than 10 odd records.*image_uris\.thumb: /),
     });
     expect(await missingCount(cardPrinting)).toBe(0);
+  });
+});
+
+describe("a set list that repeats a page", () => {
+  const first = "https://api.scryfall.com/sets";
+  const second = "https://api.scryfall.com/sets?page=2";
+
+  // The fake, with its set list answered from `links`: each page holds its share of the
+  // sets and links to the page beside it, or to none. It answers three asks for a page at
+  // most and a 404 after them, so a run that keeps following the links still stops.
+  function withSetPages(
+    fake: ReturnType<typeof fakeScryfall>,
+    links: Record<string, string | null>,
+  ): ReturnType<typeof fakeScryfall> {
+    const pages = Object.keys(links);
+    const size = Math.ceil(fake.state.sets.length / pages.length);
+    let asked = 0;
+    const fetch: typeof fake.fetch = async (input, init) => {
+      const response = await fake.fetch(input, init);
+      const url = String(input);
+      if (!(url in links)) return response;
+      if (++asked > 3) return new Response("no more pages", { status: 404 });
+      const next = links[url];
+      const index = pages.indexOf(url);
+      return Response.json({
+        object: "list",
+        has_more: next !== null,
+        ...(next && { next_page: next }),
+        data: fake.state.sets.slice(index * size, (index + 1) * size),
+      });
+    };
+    return { ...fake, fetch };
+  }
+
+  it.each<{ pages: string; links: Record<string, string | null>; problem: string }>([
+    { pages: "A to A", links: { [first]: first }, problem: `page 1 links back to ${first}` },
+    {
+      pages: "A to its own empty query and fragment",
+      links: { [first]: first + "?#first" },
+      problem: `page 1 links back to ${first}`,
+    },
+    {
+      pages: "A to its own fragment containing NUL",
+      links: { [first]: first + "#bad\0fragment" },
+      problem: `page 1 links back to ${first}`,
+    },
+    {
+      pages: "A to B to A",
+      links: { [first]: second, [second]: first },
+      problem: `page 2 links back to ${first}`,
+    },
+  ])(
+    "fails at $pages, naming the list and asking for each page once, and changes nothing",
+    async ({ links, problem }) => {
+      const fake = fakeScryfall();
+      await load(fake);
+      const stored = async () => ({ printings: await printings(), sets: await sets() });
+      const before = await stored();
+      // A new card file the run would have loaded, had the set list been whole.
+      nextFile(fake, { lines: [...fixtureLines.slice(1), syntheticPrinting(1)] });
+      fake.requests.length = 0;
+
+      const outcome = await run(withSetPages(fake, links));
+      expect(fake.requests.map((request) => request.url)).toEqual([
+        "https://api.scryfall.com/bulk-data/default_cards",
+        ...Object.keys(links),
+      ]);
+      const error = `Scryfall set list: ${problem}, already read`;
+      expect(outcome).toMatchObject({ status: "failed", error });
+      expect(await stored()).toEqual(before);
+      expect((await runs()).map(({ status, error }) => ({ status, error }))).toEqual([
+        { status: "succeeded", error: null },
+        { status: "failed", error },
+      ]);
+    },
+  );
+
+  it("loads a set list over two pages, asking for each once", async () => {
+    const fake = fakeScryfall();
+    const result = await load(withSetPages(fake, { [first]: second, [second]: null }));
+    expect(result.counts.sets).toEqual({ ...nothing, added: PAPER_SETS });
+    expect(await sets()).toHaveLength(PAPER_SETS);
+    expect(fake.requests.filter((request) => request.url.startsWith(first))).toHaveLength(2);
   });
 });
 
