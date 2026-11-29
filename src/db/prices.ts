@@ -63,24 +63,26 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
   // One row per printing and finish. A multi-face printing has one MTGJSON ID
   // per face, each with the same TCGplayer price, so faces are grouped together.
   // `?` asks whether the printing's finishes, Scryfall's JSON list, include it.
+  // Prices linked to no printing group under a null printing, so one statement's view
+  // of the catalogue decides both: a printing that commits during the run is either
+  // grouped or counted as not in the catalogue, never neither.
   await tx.execute(sql`
     CREATE TEMPORARY TABLE mtgjson_price_grouped ON COMMIT DROP AS
     SELECT c.scryfall_id, p.finish, c.finishes ? p.finish AS on_printing,
            min(p.price) AS price, count(DISTINCT p.price) AS variants,
            string_agg(DISTINCT p.price::text, ', ' ORDER BY p.price::text) AS prices,
-           min(p.line) AS line
+           min(p.line) AS line, count(*) AS price_rows
     FROM ${stagedPrices} p
-    JOIN ${stagedIds} i ON i.uuid = p.uuid
-    JOIN card_printing c ON c.scryfall_id = i.scryfall_id
+    LEFT JOIN (${stagedIds} i JOIN card_printing c ON c.scryfall_id = i.scryfall_id)
+      ON i.uuid = p.uuid
     GROUP BY c.scryfall_id, p.finish`);
 
+  // Counted in price rows, not groups, and removed, so every row left names a printing.
   const notInCatalogue = await count(
     tx,
-    sql`SELECT count(*) AS n FROM ${stagedPrices} p
-        WHERE NOT EXISTS (
-          SELECT 1 FROM ${stagedIds} i
-          JOIN card_printing c ON c.scryfall_id = i.scryfall_id
-          WHERE i.uuid = p.uuid)`,
+    sql`WITH unlinked AS (
+          DELETE FROM mtgjson_price_grouped WHERE scryfall_id IS NULL RETURNING price_rows)
+        SELECT coalesce(sum(price_rows), 0) AS n FROM unlinked`,
   );
   const finishNotOnPrinting = await count(
     tx,
