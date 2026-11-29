@@ -219,6 +219,29 @@ describe("readMoxfieldDeck refuses", () => {
   });
 });
 
+describe("readMoxfieldDeck on a collector number with an unpaired surrogate", () => {
+  const withNumber = (cn: string) => {
+    const deck = body();
+    deck.boards.mainboard.cards.EbPg6.printingData[0]!.card.cn = cn;
+    return deck;
+  };
+
+  it("refuses the deck, naming the entry, whichever half it holds", () => {
+    for (const half of ["\ud800", "\udc00"]) {
+      expect(readMoxfieldDeck(withNumber(half))).toEqual({
+        ok: false,
+        why: "shape",
+        message:
+          "Moxfield's deck is not in the shape we read: entries.0.collectorNumber: holds an unpaired surrogate",
+      });
+    }
+  });
+
+  it("keeps a pair whole", () => {
+    expect(read(withNumber("\u{1d7d9}")).entries[0]?.collectorNumber).toBe("\u{1d7d9}");
+  });
+});
+
 describe("readMoxfieldDeck's finishes", () => {
   const finishOf = (change: Record<string, unknown>) => {
     const deck = body();
@@ -298,6 +321,18 @@ describe("deckListShape", () => {
   it("refuses a NUL character in any text", () => {
     expect(fits([{ ...entry, name: "Pla\0ins" }])).toBe(false);
     expect(fits([{ ...entry, setCode: "m2\0" }])).toBe(false);
+  });
+
+  it("refuses an unpaired surrogate in the text a lookup sends, and takes a pair", () => {
+    const [high, low, pair] = ["\ud800", "\udc00", "\u{1d7d9}"];
+    const lookupFields = ["name", "setCode", "collectorNumber"];
+    for (const field of lookupFields) {
+      expect([high, low, pair].map((text) => fits([{ ...entry, [field]: `a${text}` }]))).toEqual([
+        false,
+        false,
+        true,
+      ]);
+    }
   });
 
   it("takes a Scryfall id only in its UUID shape", () => {

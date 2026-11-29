@@ -1,11 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { rows } from "@/db/query";
+import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { checkDeck, type DeckCheckOptions } from "@/lib/deck/check";
+import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
+import { errorMessage } from "@/lib/error-message";
 import {
   openTestDatabase,
   resetScryfall,
@@ -193,5 +197,62 @@ describe("npm run deck", { timeout: 30_000 }, () => {
       status: 1,
       error: "deck: --miles takes a distance above 0, not 0",
     });
+  });
+});
+
+describe("npm run deck on a saved deck's collector number", { timeout: 30_000 }, () => {
+  const folder = mkdtempSync(join(tmpdir(), "deck-saved-"));
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  // The test deck with its first printing's collector number replaced, saved to a file.
+  const savedWithNumber = (cn: string) => {
+    const deck = JSON.parse(readFileSync("test/fixtures/moxfield-deck.json", "utf8"));
+    deck.boards.mainboard.cards.EbPg6.printingData[0].card.cn = cn;
+    const file = join(folder, `${cn.codePointAt(0)}.json`);
+    writeFileSync(file, JSON.stringify(deck));
+    return file;
+  };
+
+  // Runs in this process on the test database, counting each time it connects.
+  const deckCommand = async (args: string[]) => {
+    let connects = 0;
+    let out = "";
+    try {
+      await runDeckCommand(args, {
+        withDb: <T>(work: (db: Db) => Promise<T>) => {
+          connects += 1;
+          return work(database.db);
+        },
+        readStdin: async () => "",
+        print: (text) => (out += text),
+      });
+      return { connects, out, error: "" };
+    } catch (error) {
+      return { connects, out, error: errorMessage(error) };
+    }
+  };
+
+  it("refuses an unpaired surrogate with or without --parse-only, before any lookup", async () => {
+    const refused = {
+      connects: 0,
+      out: "",
+      error:
+        "Moxfield's deck is not in the shape we read: entries.0.collectorNumber: holds an unpaired surrogate",
+    };
+    for (const half of ["\ud800", "\udc00"]) {
+      const file = savedWithNumber(half);
+      expect(await deckCommand(["--saved", file, "--parse-only"])).toEqual(refused);
+      expect(await deckCommand(["--saved", file])).toEqual(refused);
+    }
+  });
+
+  it("looks a pair up as any other collector number", async () => {
+    const asSaved = await deckCommand(["--saved", savedWithNumber("309")]);
+    const paired = await deckCommand(["--saved", savedWithNumber("\u{1d7d9}")]);
+    expect(paired).toEqual({
+      ...asSaved,
+      out: asSaved.out.replace("(m21 309)", "(m21 \u{1d7d9})"),
+    });
+    expect(paired).toMatchObject({ connects: 1, error: "" });
   });
 });
