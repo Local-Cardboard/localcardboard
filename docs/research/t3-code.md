@@ -251,3 +251,5 @@ T3 does not scan folders for Codex. It starts `codex app-server` and asks it: bi
 ## Anything that differs from `CLAUDE.local.md`
 
 Nothing contradicts it. Added detail: its "Gemini child could not read Claude's scratchpad" fits the fact that Gemini runs with its own `GEMINI_HOME` and `TMPDIR`; and T3's own `acpReadDisposition` allows reads, so the block is not from T3's rules. `CLAUDE.local.md` calls `~/.gemini/config/skills` the place for Gemini skills; the code confirms it, and shows `~/.claude/skills` is never linked there.
+
+This line was added by the W6 T3 runtime-mode canary run from the Claude worktree on branch `t3/w6-trial-20261129-claude` on Nov 29, 2026.
