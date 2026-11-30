@@ -61,5 +61,5 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | CI considers both paths of a renamed file when choosing checks | `test/ci-change-detection.test.ts` |
 | CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
 | A change reaches `main` only through a PR whose current head, up to date with current `main` (merged or rebased), has a green CI run (no merge queue, decision 21) | reviewer |
-| Until Greptile's free credits reset on Dec 1, 2026, comment no `@greptileai` on any PR, as its reviews of product code are paused (decision 84, LCB-129) | reviewer |
+| Greptile reviews ready product-code PRs once at Plus within the [Decision 84 budget](docs/adr/0084-greptile-reviews-product-code-once-when-asked.md#december-review-procedure). Read the decision before requesting a review or handling a cap, silence, or a credit refusal. | reviewer |
 | File side findings that meet the bar in `docs/agents/linear.md` (decision 150) as Linear issues in team LCB of the Local Cardboard workspace through the Linear connector, never as GitHub issues. Do not fix side findings in the same thread. If a thread has no Linear tools, list each finding in the finish report | reviewer |
