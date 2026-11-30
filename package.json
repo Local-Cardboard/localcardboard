@@ -30,6 +30,7 @@
     "scryfall:get": "tsx src/tools/scryfall-get.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
+    "branches:prune": "tsx src/tools/branch-prune.ts",
     "stock-reads": "tsx src/tools/stock-reads.ts",
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
