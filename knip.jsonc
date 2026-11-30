@@ -19,7 +19,7 @@
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{agent-guard-install,ci-times,graph-extract,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/{agent-guard-install,branch-prune,ci-times,graph-extract,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",

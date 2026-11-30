@@ -30,6 +30,7 @@
     "scryfall:get": "tsx src/tools/scryfall-get.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "ci:times": "tsx src/tools/ci-times.ts",
+    "branches:prune": "tsx src/tools/branch-prune.ts",
     "stock-reads": "tsx src/tools/stock-reads.ts",
     "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
@@ -38,7 +39,8 @@
     "guard:status": "tsx src/tools/agent-guard-install.ts status",
     "guard:review-shadow": "tsx src/tools/agent-guard-install.ts review-shadow",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",
-    "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"
+    "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance",
+    "host:check": "node src/tools/host-check.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -82,11 +84,13 @@
     "oxlint": "1.94.0",
     "postcss": "8.5.32",
     "simple-git-hooks": "2.14.0",
+    "smol-toml": "1.9.1",
     "tailwindcss": "4.3.5",
     "tsrs": "7.1.0-beta.tsrs4",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.0.5",
+    "yaml": "2.9.1"
   },
   "trustedDependencies": [],
   "simple-git-hooks": {

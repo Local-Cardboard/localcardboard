@@ -679,6 +679,8 @@ describe("the feature map", () => {
     "guard:install": "installs the shell guard for the agents on the host, not the app",
     "guard:status": "reads the installed shell guard's state on the host, not the app",
     "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",
+    "branches:prune": "sorts and archives git branches, not the app",
+    "host:check": "checks this server's agent setup, not the app",
   };
   const features = resolve(".claude/skills/verify-localcardboard/features");
   const steps = readdirSync(features)
