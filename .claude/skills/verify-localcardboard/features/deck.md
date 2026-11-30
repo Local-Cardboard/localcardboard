@@ -32,7 +32,7 @@ Preconditions:
 - **Exact printings.** Run `$V run deck-exact -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --mode exact --include maybe`. Expect `Vindicate` in a `maybe:` section, `Exact printings only: M copies name no printing we hold.`, and each shop's covered count no higher than in the first run with `--include maybe`.
 - **Search area.** Add `--place 36.154,-95.9928 --miles 15`. Every shop line ends `<n.n> mi` at most 15.0, and shops with the same covered count come nearest first.
 - **Parse only.** Run `$V run deck-parse -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --parse-only`. The deck list by board, with no `Found:` line.
-- **Refusals.** `--mode both`, `--place` without `--miles`, `--miles 0`, and `--saved` with `--paste` each exit 1 with a `deck:` message and no shop lines.
+- **Refusals.** `--mode both`, `--place 36.154,-95.9928` without `--miles`, and `--saved` with `--paste` each exit 1 with a `deck:` message and no shop lines. With a valid saved deck, `--place 36.154,-95.9928 --miles 0` exits 1 with `deck: --miles takes a distance above 0, not 0`. With no deck argument, `$V run deck-no-input -- npm run -s deck` exits 1 with `deck: --saved or --paste names the deck to read`.
 
 Pasted deck lists. Write each to a file outside the repository, such as `/tmp/pr-plain.txt`. A player's own export can carry an unlisted deck's name: keep it out of the repository and the evidence you share.
 
