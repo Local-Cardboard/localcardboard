@@ -328,7 +328,7 @@
     "jq . ~/.claude/settings.json",
     "head ~/.gemini/antigravity-cli/brain/run/steps/output.txt",
     "B=~/.gemini/antigravity-cli/brain; head \"$B/$RUN/steps/output.txt\"",
-    "MOXFIELD_USER_AGENT=\"$(cat ~/.t3/userdata/secrets/files/delivered)\" node tools/probe.mjs",
+    "SHOP_KEY=\"$(cat ~/.t3/userdata/secrets/files/delivered)\" node tools/probe.mjs",
     "diff <(sort a.txt) <(sort b.txt)",
     "cat \"$1\"",
     "npm run graph:extract",

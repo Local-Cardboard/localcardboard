@@ -297,7 +297,7 @@ function activate(paths: Paths, name: string): string[] {
 }
 
 export function install(paths: Paths): string[] {
-  git(paths.repo, ["fetch", "--quiet", "origin", "main"]);
+  git(paths.repo, ["remote", "update", "origin"]);
   const sha = git(paths.repo, ["rev-parse", "--verify", "origin/main^{commit}"]).trim();
   const name = sha.slice(0, 12);
   const folder = join(paths.guard, "releases");
