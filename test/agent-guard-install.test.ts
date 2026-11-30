@@ -23,9 +23,6 @@ import {
   status,
 } from "../src/tools/agent-guard-install";
 
-// guard:install (decision 147) into a made-up home, from a repository whose origin is a
-// bare one beside it that holds this checkout's guard: never the real home or origin.
-
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -51,7 +48,6 @@ const writeJson = (file: string, value: unknown) => {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(value));
 };
-// The first K1 case in the table, so no kill is written out here.
 const KILL_CASE: string = readJson("test/fixtures/agent-guard/rules.json").deny.K1[0];
 
 function commit(repo: string, message: string): string {
@@ -73,7 +69,6 @@ function commit(repo: string, message: string): string {
   return git(repo, "rev-parse", "HEAD").trim();
 }
 
-// The hooks a home already has before the guard is installed.
 const CODEX_HOOKS = {
   hooks: {
     Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
@@ -121,7 +116,6 @@ function hook(home: string, dialect: string, input: string) {
       ? readJson(join(home, ".codex/hooks.json")).hooks.PreToolUse[0].hooks[0].command
       : readJson(join(home, ".gemini/config/hooks.json"))["lcb-agent-guard"].PreToolUse[0].hooks[0]
           .command;
-  // The guard reads its folder from HOME, as an installed hook's does.
   const env = { ...process.env, HOME: home, LCB_AGENT_GUARD_HOME: undefined };
   const done = spawnSync("sh", ["-c", command], { input, env, encoding: "utf8" });
   return { code: done.status, stdout: done.stdout, stderr: done.stderr };
@@ -178,17 +172,26 @@ describe("guard:install", () => {
     ).toEqual(PROVIDER_HOOKS);
   });
 
-  it("changes nothing when origin/main's guard is already installed", () => {
-    const { home, paths, sha } = setUp();
+  it("changes nothing when origin/main's guard is already installed, and mends a changed copy", () => {
+    const { home, paths, sha, current } = setUp();
     install(paths);
     const codex = readFileSync(join(home, ".codex/hooks.json"), "utf8");
+    const release = readFileSync(join(current, "release.json"), "utf8");
     expect(install(paths).slice(1, 3)).toEqual([
       `current is ${sha.slice(0, 12)}, which passed its self-test`,
       "every registration was in place",
     ]);
+    expect(readFileSync(join(current, "release.json"), "utf8")).toBe(release);
     expect(readdirSync(join(paths.guard, "releases"))).toEqual([sha.slice(0, 12)]);
     expect(readdirSync(join(paths.guard, "backups"))).toHaveLength(1);
     expect(readFileSync(join(home, ".codex/hooks.json"), "utf8")).toBe(codex);
+
+    appendFileSync(join(current, "guard-rules.mjs"), "\n");
+    install(paths);
+    expect(readFileSync(join(current, "guard-rules.mjs"), "utf8")).toBe(
+      readFileSync(".claude/hooks/guard-rules.mjs", "utf8"),
+    );
+    expect(readdirSync(join(paths.guard, "releases"))).toEqual([sha.slice(0, 12)]);
   });
 
   it("registers hooks that stop a K1 case, and stop every call when the guard can't run", () => {
@@ -247,7 +250,6 @@ describe("guard:install", () => {
     );
     expect(rollback(paths)[0]).toBe(`current is ${sha.slice(0, 12)}, which passed its self-test`);
     expect(readlinkSync(current)).toBe(`releases/${sha.slice(0, 12)}`);
-    // The release before that holds no guard, so its self-test fails and current stays.
     expect(() => rollback(paths)).toThrow(/self-test failed/);
     expect(readlinkSync(current)).toBe(`releases/${sha.slice(0, 12)}`);
     expect(selfTestCurrent(paths)).toEqual([`${sha.slice(0, 12)} passed its self-test`]);

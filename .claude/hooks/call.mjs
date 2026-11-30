@@ -117,8 +117,6 @@ export function isShell(program) {
   return /^(\S*\/)?(ba|da|z)?sh$/.test(program ?? "");
 }
 
-// Reads `src` from `i` to its end, or to the `)` that closes a `$(` when `closer` is ")".
-// Pushes each simple command to `out` as it ends; returns the index after the close.
 function scan(src, i, closer, out, pipelines) {
   let command = newCommand();
   let word;
@@ -231,8 +229,6 @@ function isKeyword(word) {
   return KEYWORDS.has(word.parts[0].text) || GROUPING.has(word.parts[0].text);
 }
 
-// From just after an opening `"`, adds the string's parts; returns the index after its
-// close. An unquoted heredoc's body is read the same way, to its end (`close` null).
 function doubleQuoted(src, i, part, out, pipelines, close = '"') {
   while (i < src.length && src[i] !== close) {
     if (src[i] === "\\" && `$\`${close ?? ""}\\\n`.includes(src[i + 1] ?? "")) {
@@ -248,8 +244,6 @@ function doubleQuoted(src, i, part, out, pipelines, close = '"') {
   return i + 1;
 }
 
-// A `$` or backtick at `i`: adds a variable, a substitution or ANSI-C text, or the `$`
-// itself; returns the index after it.
 function dollar(src, i, quoted, part, out, pipelines) {
   if (src[i] === "`") {
     let close = i + 1;
@@ -322,9 +316,6 @@ function ansiC(escaped) {
   return ANSI_C[escaped] ?? escaped;
 }
 
-// From the start of the line after `<<WORD`, reads each heredoc's body to its closing
-// line, in the order they were opened; an unquoted body's substitutions run as commands.
-// Returns the index after the last body.
 function heredocBodies(src, i, heredocs, out, pipelines) {
   for (const heredoc of heredocs) {
     const lines = [];

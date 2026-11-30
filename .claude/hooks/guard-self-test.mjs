@@ -13,8 +13,7 @@ import { decide } from "./agent-guard.mjs";
 import { DIALECTS } from "./guard-dialects.mjs";
 
 export const ENFORCE = { default: "enforce", rules: {} };
-// real-commands.json is keyed by T3's name for each agent.
-const DIALECT_OF = { claudeAgent: "claude" };
+const DIALECT_OF_DRIVER = { claudeAgent: "claude" };
 
 export function readTable(folder) {
   const read = (name) => JSON.parse(readFileSync(join(folder, name), "utf8"));
@@ -89,7 +88,7 @@ export function tableFailures(table, home) {
     }
   }
   for (const [driver, commands] of Object.entries(table.realCommands)) {
-    const dialect = DIALECT_OF[driver] ?? driver;
+    const dialect = DIALECT_OF_DRIVER[driver] ?? driver;
     for (const command of commands) {
       const { hits } = run(dialect, command);
       if (hits.length)

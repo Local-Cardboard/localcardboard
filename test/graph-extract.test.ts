@@ -13,10 +13,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// npm run graph:extract run as Ronny runs it, in a repository of its own, with a fake key
-// in a temporary file and a stand-in for graphify that records what it was given.
-// No test reads the real key.
-
 const TOOL = resolve("src/tools/graph-extract.ts");
 const TSX = resolve("node_modules/.bin/tsx");
 // The tool runs from the fixture, where tsx would find no tsconfig for the @/ paths.
@@ -57,13 +53,22 @@ describe("npm run graph:extract", () => {
     const done = spawnSync(TSX, ["--tsconfig", TSCONFIG, TOOL, ...args], {
       cwd,
       encoding: "utf8",
-      env: { ...env, LCB_GRAPHIFY: graphify, ...extra },
+      env: { ...env, HOME: root, LCB_GRAPHIFY: graphify, ...extra },
     });
     const given = existsSync(log) ? readFileSync(log, "utf8").split("\n") : [];
     return { code: done.status, said: done.stdout + done.stderr, given };
   };
   const EXTRACT =
     "extract . --backend claude --model claude-sonnet-5-5 --token-budget 6000 --allow-dedup-shrink";
+
+  it("reads no key from the real home in a test", () => {
+    const { code, said, given } = run(repo);
+    expect(code).toBe(1);
+    expect(said).toBe(
+      `graph:extract: ENOENT: no such file or directory, open '${root}/.config/localcardboard/anthropic-api-key'\n`,
+    );
+    expect(given).toEqual([]);
+  });
 
   it("prints how to use it and exits 0, without reading the key", () => {
     const { code, said, given } = run(repo, ["--help", "--key-file", join(root, "missing")]);

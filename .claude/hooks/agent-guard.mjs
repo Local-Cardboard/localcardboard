@@ -78,11 +78,11 @@ export function decide(dialect, stdin, { mode, home }) {
   return { command, hits: ruled, reply: answer(dialect, reason) };
 }
 
-// The command with its quoted text and anything shaped like a token left out.
-function shapeOf(command) {
+function redactedShape(command) {
   return command
     .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
     .replace(/[A-Za-z0-9_+/=-]{24,}/g, "…")
+    .replace(/=[^\s'"]+/g, "=…")
     .slice(0, 300);
 }
 
@@ -108,7 +108,9 @@ function record(folder, dialect, decision, modeError) {
           : createHash("sha256").update(decision.command).digest("hex"),
       hits: caught.map(({ rule, mode }) => ({ rule, mode })),
       shape:
-        caught.length && decision.command !== undefined ? shapeOf(decision.command) : undefined,
+        caught.length && decision.command !== undefined
+          ? redactedShape(decision.command)
+          : undefined,
       modeError,
     };
     appendFileSync(log, `${JSON.stringify(line)}\n`);

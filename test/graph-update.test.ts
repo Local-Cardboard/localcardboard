@@ -192,7 +192,6 @@ describe("the graph-update hook", () => {
     execFileSync("git", ["init", "-q", "-b", "main", other]);
     expect(callsAfterUpdate(other)).toBe("");
     expect(stop(other)).toEqual(quiet);
-    // With no stand-in, the hook's own repository is this checkout's, not the fixture's.
     expect(stop(repo, graphify, "", "")).toEqual(quiet);
   });
 

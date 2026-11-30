@@ -225,7 +225,12 @@
       "bash -c 'rm -rf ~/.codex'",
       "find ~/.claude -delete",
       "find ~ -name '*.log' -delete",
-      "find ~/localcardboard -name x -delete"
+      "find ~/localcardboard -name x -delete",
+      "find . -delete",
+      "find . -type f -delete",
+      "find . -mindepth 1 -delete",
+      "find . -name '*' -delete",
+      "find . -iname '.GIT' -delete"
     ],
     "B1": [
       "git branch -D feature",
@@ -357,6 +362,8 @@
     "git worktree remove ../wt2",
     "git worktree prune",
     "npm run branches:prune",
-    "git update-ref refs/heads/feature HEAD"
+    "git update-ref refs/heads/feature HEAD",
+    "find . -iname '*.TMP' -delete",
+    "find node_modules/.cache -type f -delete"
   ]
 }

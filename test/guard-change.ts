@@ -6,7 +6,6 @@ import { changeOf, type RepoComparison } from "./pr-change";
 // agent may run.
 export const GUARD_FILES =
   /^(?:\.claude\/hooks\/|\.claude\/settings\.json$|\.codex\/|src\/tools\/agent-guard|test\/agent-guard|test\/fixtures\/agent-guard\/|test\/guard-change|test\/[^/]*-fence[^/]*\.test\.ts$|test\/pre-push\.test\.ts$)/;
-// At the start of a line, after any list or emphasis marks, with words after it.
 const GUARD_LINE = /^[ \t>*_-]*guard change:[*_]*[ \t]+\S.*$/im;
 
 type GuardChangeResult =

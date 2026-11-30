@@ -4,7 +4,7 @@
 // into a shell, printed or passed as an argument.
 //   npm run graph:extract                      read the changed docs again (step 1)
 //   npm run graph:extract -- --allow-partial   the second run after a refusal (step 3)
-//   npm run graph:extract -- --help            this text, without reading the key
+//   npm run graph:extract -- --help            prints its usage, without reading the key
 // --key-file <file> reads the key from another file, the tests' fake one. LCB_GRAPHIFY
 // names the graphify to run, as for the graph-update hook. It exits with graphify's code.
 import { execFileSync, spawnSync } from "node:child_process";

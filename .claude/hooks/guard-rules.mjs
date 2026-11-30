@@ -54,8 +54,6 @@ function checkLine(line, state, depth, hits) {
 }
 
 function checkSimple(command, commands, state, depth, hits) {
-  // argv as fields (globs kept, quoted characters escaped), each with every choice a
-  // brace list or a `for` variable gives it, and as plain words.
   const fields = [];
   const choices = [];
   for (const word of command.words) {
@@ -106,7 +104,7 @@ function checkSimple(command, commands, state, depth, hits) {
   if (breaksK2(program, args)) hits.add("K2");
   if (program === "git") checkGit(args, hits);
   if (program === "gh" && breaksAutoMerge(args)) hits.add("G2");
-  if (!readsNothing(program, args)) {
+  if (!showsNoContents(program, args)) {
     args.forEach((arg, index) => {
       const skipped = KEY_USERS.has(program) && args[index - 1] === "-i";
       if (!skipped && argChoices[index].some((field) => namesSecret(field, state, true)))
@@ -124,8 +122,6 @@ function checkSimple(command, commands, state, depth, hits) {
 const DECLARES = new Set(["export", "declare", "typeset", "local", "readonly"]);
 // Programs whose -i names a key they use without showing it.
 const KEY_USERS = new Set(["ssh", "scp", "sftp"]);
-
-// ---- K1 and K2: processes and services other sessions share
 
 const KILLS_BY_NAME = new Set(["pkill", "killall"]);
 const FINDS_BY_NAME = new Set(["pgrep", "pidof", "ps"]);
@@ -187,8 +183,6 @@ function breaksK2(program, args) {
   }
   return false;
 }
-
-// ---- G1, G2 and B1: Git and GitHub
 
 const GIT_VALUE_OPTIONS = new Set([
   "-C",
@@ -300,11 +294,7 @@ function breaksAutoMerge(args) {
   return args[0] === "api" && args.some((arg) => /enablePullRequestAutoMerge/.test(arg));
 }
 
-// ---- S1: secrets
-
-// Programs that show no file's contents: `chmod` and `stat` only touch an entry, `du`,
-// `file` and `wc` print a size or a kind, and `for` only lists its words.
-const READS_NOTHING = new Set([
+const SHOWS_NO_CONTENTS = new Set([
   "ls",
   "stat",
   "test",
@@ -328,12 +318,12 @@ const READS_NOTHING = new Set([
   "wc",
   "for",
 ]);
-// The find actions that open, write or delete what it finds.
-const FIND_OPENS = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/;
+const FIND_ACTIONS = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/;
 
-function readsNothing(program, args) {
+function showsNoContents(program, args) {
   return (
-    READS_NOTHING.has(program) || (program === "find" && !args.some((arg) => FIND_OPENS.test(arg)))
+    SHOWS_NO_CONTENTS.has(program) ||
+    (program === "find" && !args.some((arg) => FIND_ACTIONS.test(arg)))
   );
 }
 
@@ -342,8 +332,6 @@ export function isSecret(path, home) {
   return secretKind(path, home) !== undefined;
 }
 
-// "name" when `path` is a secret by its name alone (a .env, an api-key), "path" when by
-// where it is, or undefined.
 function secretKind(path, home) {
   const name = basename(path);
   if (/^\/proc\/[^/]+\/(task\/[^/]+\/)?environ$/.test(path)) return "path";
@@ -379,7 +367,6 @@ const SECRET_FILES = [
   ".codex/auth.json",
   ".claude/.credentials.json",
 ];
-// Folders inside home that hold a secret somewhere below them.
 const HOLDS_SECRETS = [
   ...SECRET_FOLDERS,
   ...SECRET_FILES,
@@ -390,12 +377,10 @@ const HOLDS_SECRETS = [
   ".t3/userdata/providers",
 ];
 
-// Whether a field names a secret. An `argument` names one by its name alone only when it
-// exists, since a word like `.env` or `api-key` is often no path at all.
 function namesSecret(field, state, argument) {
   const option = /^-[^=]*=(.+)$/s.exec(field);
   if (option && namesSecret(tildeText(option[1], state.home), state, argument)) return true;
-  if (field.includes(UNKNOWN)) return unknownNamesSecret(field, state);
+  if (field.includes(UNKNOWN)) return partlySeenNamesSecret(field, state);
   if (hasGlob(field))
     return (globPaths(field, state.cwd) ?? []).some((path) => secretPath(path, state, false));
   const text = unescape(field);
@@ -414,11 +399,7 @@ function secretPath(path, state, argument) {
   }
 }
 
-// A path with parts the guard can't see after a part it can: whether any path on disk it
-// could be is a secret, each unseen part read as `*`. Past MOST_GLOB_ENTRIES, whether what
-// it can see points into a folder that holds one. A path that starts unseen, such as
-// "$1" or <(…), counts as none.
-function unknownNamesSecret(field, state) {
+function partlySeenNamesSecret(field, state) {
   if (field.startsWith(UNKNOWN)) return false;
   const paths = globPaths(field.replaceAll(UNKNOWN, "*"), state.cwd);
   if (paths) return paths.some((path) => secretPath(path, state, false));
@@ -431,10 +412,6 @@ function unknownNamesSecret(field, state) {
   );
 }
 
-// ---- G1: files in .git/hooks
-
-// Programs that change the files they name: for cp, ln, install and rsync only the one
-// they write, and for sed and perl only with -i.
 const CHANGES_FILES = new Set([
   "rm",
   "mv",
@@ -449,7 +426,6 @@ const CHANGES_FILES = new Set([
 const WRITES_LAST = new Set(["cp", "ln", "install", "rsync"]);
 const EDITS_IN_PLACE = new Set(["sed", "perl"]);
 
-// The indexes of the arguments that name a file `program` would change.
 function changedArgs(program, args) {
   const all = args.map((_, index) => index);
   if (CHANGES_FILES.has(program)) return all;
@@ -469,30 +445,41 @@ function inHooks(field, state) {
   return /\/\.git\/hooks(\/|$)/.test(path);
 }
 
-// ---- R1: recursive deletes
-
-// Whether a recursive delete takes a protected folder. `find -delete` deletes what it
-// finds inside its start folders, not the folders themselves.
 function deletes(program, args, fields, state) {
-  let targets;
-  let within = false;
   if (program === "rm") {
     const end = endOfOptions(args);
     const options = args.slice(0, end).filter((arg) => arg.startsWith("-"));
     if (!options.some((arg) => arg === "--recursive" || /^-[a-zA-Z]*[rR]/.test(arg))) return false;
-    targets = [
+    const targets = [
       ...fields.slice(0, end).filter((_, index) => !args[index].startsWith("-")),
       ...fields.slice(end + 1),
     ];
-  } else if (program === "find" && args.includes("-delete")) {
+    return targets.some((target) => deletesProtected(target, state, false));
+  }
+  if (program === "find" && args.includes("-delete")) {
     let i = 0;
     while (/^-(H|L|P|O\d?)$/.test(args[i] ?? "") || args[i] === "-D") i += args[i] === "-D" ? 2 : 1;
     const start = args.slice(i).findIndex((arg) => /^[-(!,]/.test(arg));
-    targets = fields.slice(i, start < 0 ? args.length : i + start);
-    if (targets.length === 0) targets = ["."];
-    within = true;
-  } else return false;
-  return targets.some((target) => deletesProtected(target, state, within));
+    const targets = fields.slice(i, start < 0 ? args.length : i + start);
+    return (targets.length ? targets : ["."]).some((target) =>
+      deletesProtected(target, state, findKeeps(args, target)),
+    );
+  }
+  return false;
+}
+
+// find -delete removes its start folder too, and a .git below it, unless a -name or
+// -iname test keeps them: every such pattern misses both names, matched as find does.
+function findKeeps(args, start) {
+  const patterns = args.flatMap((arg, index) =>
+    arg === "-name" || arg === "-iname"
+      ? [globRegex(args[index + 1] ?? "*", { dots: true, fold: arg === "-iname" })]
+      : [],
+  );
+  const names = [basename(unescape(start)), ".git"];
+  return (
+    patterns.length > 0 && patterns.every((pattern) => !names.some((name) => pattern.test(name)))
+  );
 }
 
 function deletesProtected(field, state, within) {
@@ -504,7 +491,7 @@ function deletesProtected(field, state, within) {
   if (hasGlob(field)) {
     const paths = globPaths(field, state.cwd);
     if (paths === undefined)
-      return isProtected(resolve(state.cwd ?? "/", globFolder(field)), state, true);
+      return isProtected(resolve(state.cwd ?? "/", textBeforeGlob(field)), state, true);
     return paths.some((path) => isProtected(path, state, within));
   }
   const text = unescape(field);
@@ -512,27 +499,27 @@ function deletesProtected(field, state, within) {
   return isProtected(resolve(state.cwd ?? "/", text), state, within);
 }
 
-/** Whether deleting `path` (or, `within`, something inside it) harms what the server needs. */
 function isProtected(path, state, within = false) {
   const target = normalize(path).replace(/(.)\/$/, "$1");
   if (target.split("/").includes(".git")) return true;
   const { worktree, home } = state;
-  // The main checkout's .claude/worktrees holds other sessions' worktrees.
-  const others =
+  const inOtherSessionsWorktree =
     worktree === state.main && isInside(target, join(worktree, ".claude/worktrees"), true);
-  if (worktree && isInside(target, worktree, within) && !others) return false;
+  if (worktree && isInside(target, worktree, within) && !inOtherSessionsWorktree) return false;
   if (worktree && isInside(worktree, target, true)) return true;
-  const kept = [...KEPT, ...KEPT_WHOLE].map((folder) => join(home, folder));
+  const kept = [...KEPT_WITH_THEIR_CHILDREN, ...KEPT_WITH_EVERYTHING_IN_THEM].map((folder) =>
+    join(home, folder),
+  );
   if (isInside(home, target, true) || kept.some((folder) => isInside(folder, target, true)))
     return true;
-  if (KEPT.some((folder) => dirname(target) === join(home, folder))) return true;
-  return [state.main, ...KEPT_WHOLE.map((folder) => join(home, folder))].some((folder) =>
-    isInside(target, folder, true),
+  if (KEPT_WITH_THEIR_CHILDREN.some((folder) => dirname(target) === join(home, folder)))
+    return true;
+  return [state.main, ...KEPT_WITH_EVERYTHING_IN_THEM.map((folder) => join(home, folder))].some(
+    (folder) => isInside(target, folder, true),
   );
 }
 
-// Folders in home R1 keeps, with each folder one level inside them (~/.claude/skills).
-const KEPT = [
+const KEPT_WITH_THEIR_CHILDREN = [
   ".t3",
   ".t3/userdata",
   ".claude",
@@ -543,22 +530,22 @@ const KEPT = [
   ".bun",
   ".local/bin",
 ];
-// Folders in home R1 keeps with everything inside them; the main checkout is one too.
-const KEPT_WHOLE = [".ssh", ".mem0", ".local/share/lcb-agent-guard", ".t3/worktrees"];
+const KEPT_WITH_EVERYTHING_IN_THEM = [
+  ".ssh",
+  ".mem0",
+  ".local/share/lcb-agent-guard",
+  ".t3/worktrees",
+];
 
-// Whether `path` is inside `folder`, or is `folder` itself when `orSame`.
 function isInside(path, folder, orSame) {
   return path.startsWith(`${folder}/`) || (orSame && path === folder) || folder === "/";
 }
-
-// ---- Words, as the shell expands them
 
 function isAssignment(word) {
   const first = word.parts[0];
   return first && "text" in first && !first.quoted && /^[A-Za-z_]\w*=/.test(first.text);
 }
 
-// Sets a variable from a NAME=value word, as later commands of the line see it.
 function assign(word, state, hits) {
   const [first, ...rest] = word.parts;
   const name = /^[A-Za-z_]\w*/.exec(first.text)[0];
@@ -570,7 +557,6 @@ function assign(word, state, hits) {
   state.vars.set(name, values);
 }
 
-// A `for NAME in words` list: each word as the shell expands it, its globs matched.
 function forList([, name, , ...list], state) {
   const values = [];
   for (const word of list) {
@@ -592,18 +578,15 @@ function changedDirectory(fields, state) {
   return resolve(state.cwd ?? "/", text);
 }
 
-// The folder a path names before its first part the guard can't see, or undefined when
-// that comes first.
 function knownFolder(field, state) {
-  const text = globFolder(field.slice(0, field.indexOf(UNKNOWN)));
+  const text = textBeforeGlob(field.slice(0, field.indexOf(UNKNOWN)));
   if (!text.includes("/")) return undefined;
   const folder = text.endsWith("/") ? text : dirname(text);
   if (!state.cwd && !folder.startsWith("/")) return undefined;
   return resolve(state.cwd ?? "/", folder);
 }
 
-// A field's text before its first glob character.
-function globFolder(field) {
+function textBeforeGlob(field) {
   const glob = field.search(/(?<!\\)[*?[]/);
   return unescape(glob < 0 ? field : field.slice(0, glob));
 }
@@ -626,9 +609,6 @@ function allFields(word, state) {
   return expand(word, state).flat();
 }
 
-// A word's expansions: each choice (a brace list, a `for` variable's values) as the fields
-// it splits into. A field keeps glob characters the shell would match, escapes quoted
-// ones with `\`, and holds UNKNOWN where a value can't be seen.
 function expand(word, state) {
   let choices = [[""]];
   word.parts.forEach((part, index) => {
@@ -679,8 +659,6 @@ function valuesOf(parts, state) {
   return values;
 }
 
-// The path $(pwd) or $(mktemp …) prints, a temp path with its Xs kept, or undefined for
-// another command.
 function printedPath(command, state) {
   const words = command.words.map((word) => unescape(firstFields(word, state)[0] ?? UNKNOWN));
   if (words.length === 1 && words[0] === "pwd") return state.cwd ?? UNKNOWN;
@@ -726,8 +704,6 @@ function hasGlob(field) {
   return /(?<!\\)[*?[]/.test(field);
 }
 
-// The paths a glob matches, as the shell matches them (no `**`), or undefined when it
-// would read more than MOST_GLOB_ENTRIES entries.
 function globPaths(field, cwd) {
   if (!field.startsWith("/") && !cwd) return [];
   const absolute = field.startsWith("/") ? field : `${cwd}/${field}`;
@@ -765,8 +741,8 @@ function exists(path) {
   }
 }
 
-function globRegex(segment) {
-  let source = segment.startsWith(".") ? "" : "(?!\\.)";
+function globRegex(segment, { dots = false, fold = false } = {}) {
+  let source = dots || segment.startsWith(".") ? "" : "(?!\\.)";
   for (let i = 0; i < segment.length; i++) {
     const c = segment[i];
     if (c === "\\") source += escapeRegex(segment[++i] ?? "");
@@ -786,10 +762,10 @@ function globRegex(segment) {
     } else source += escapeRegex(c);
   }
   try {
-    return new RegExp(`^${source}$`, "s");
+    return new RegExp(`^${source}$`, fold ? "si" : "s");
   } catch {
     // A bracket the shell can't read as a set, such as [z-a], matches only itself.
-    return new RegExp(`^${escapeRegex(unescape(segment))}$`, "s");
+    return new RegExp(`^${escapeRegex(unescape(segment))}$`, fold ? "si" : "s");
   }
 }
 
@@ -797,7 +773,6 @@ function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
 
-// The checkout that holds `cwd`: the nearest folder up from it with a `.git` in it.
 function worktreeOf(cwd) {
   for (let folder = cwd; ; folder = dirname(folder)) {
     if (exists(join(folder, ".git"))) return folder;

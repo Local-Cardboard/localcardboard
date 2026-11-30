@@ -1,8 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
 
-// What a change holds, for the checks that read a PR's files and words:
-// test/version-bump.test.ts (decision 36) and test/guard-change.test.ts (decision 147).
-
 export interface RepoComparison {
   base: string;
   /** The working tree when left out. */

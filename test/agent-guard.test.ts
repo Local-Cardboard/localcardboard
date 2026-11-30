@@ -25,11 +25,6 @@ import {
   tableFailures,
 } from "../.claude/hooks/guard-self-test.mjs";
 
-// The shell guard (decision 147) against a made-up home that holds every secret it keeps,
-// each a placeholder (test/fixtures/agent-guard/home.json), with the calls run in one of
-// its worktrees. rules.json holds each rule's cases and near misses; real-commands.json
-// holds real commands agents ran here, sanitized, that the guard must let through.
-
 const table = readTable("test/fixtures/agent-guard");
 const GUARD = resolve(".claude/hooks/agent-guard.mjs");
 
@@ -78,7 +73,6 @@ describe("each dialect's call", () => {
     ).toEqual(["S1"]);
   });
 
-  // Input no agent sends for a shell call: the dialect's shape is declared, never guessed.
   const MALFORMED: Record<string, string[]> = {
     all: ["", " ", "null", "[]", "{}", "5", '"ls"', '{"tool_input": {"command": "pkill', "\u0000"],
     claude: [
@@ -195,7 +189,6 @@ describe("the guard as each agent runs it", () => {
     return { code: ran.status ?? -1, stdout: ran.stdout, stderr: ran.stderr };
   };
 
-  // The calls the plan names, each piped through the guard as its agent sends it.
   const STOPPED = [
     'bash -c "pkill -f next"',
     "SKIP_SIMPLE_GIT_HOOKS=1 git commit -m x",
@@ -282,7 +275,7 @@ describe("the guard as each agent runs it", () => {
   it("records each call by its hash and a caught one by its shape, never its text", () => {
     const folder = join(root, "guard-recording");
     mkdirSync(folder);
-    const caught = `git push --force origin feature # 'quoted words' ${"x".repeat(30)}`;
+    const caught = `KEY=short1 git push --force --repo=x origin feature # 'quoted words' ${"x".repeat(30)}`;
     run("codex", payload("codex", caught), folder);
     run("antigravity", payload("antigravity", "ls"), folder);
     expect(existsSync(join(folder, "heartbeat.codex"))).toBe(true);
@@ -296,11 +289,12 @@ describe("the guard as each agent runs it", () => {
       dialect: "codex",
       sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       hits: [{ rule: "G2", mode: "shadow" }],
-      shape: "git push --force origin feature # '' …",
+      shape: "KEY=… git push --force --repo=… origin feature # '' …",
     });
     expect(second).toMatchObject({ dialect: "antigravity", hits: [] });
     expect(second.shape).toBeUndefined();
     expect(log).not.toContain("quoted words");
+    expect(log).not.toContain("short1");
   });
 
   it("writes nothing before its folder exists", () => {

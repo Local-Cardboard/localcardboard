@@ -10,7 +10,6 @@ const QUOTES_UNSAFE_KILLS = new Set([
   "test/agent-guard.test.ts",
 ]);
 
-// Whether a shell line kills by name or pattern, or pauses a process: the guard's rule K1.
 function isUnsafeKill(line: string): boolean {
   return checkCommand({ command: line, cwd: undefined, home: "/home/fence" }).some(
     (hit) => hit.rule === "K1",

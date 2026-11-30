@@ -46,7 +46,6 @@ function stale(top, now, state) {
   return false;
 }
 
-/** The repository holding `folder`: its git folder, the same for each of its worktrees. */
 function repositoryOf(folder) {
   const git = ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"];
   return realpathSync(execFileSync("git", git, quietly).trim());

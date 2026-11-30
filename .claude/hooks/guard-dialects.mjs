@@ -1,7 +1,3 @@
-// How each agent hands the shell guard a shell call, and how it takes the guard's answer
-// (decision 147). The dialect is declared, never guessed from the input: a call that
-// doesn't fit the declared one is refused.
-
 /** The agents the guard speaks to, by the `--dialect` each one's registration passes. */
 export const DIALECTS = ["claude", "codex", "antigravity"];
 
@@ -60,7 +56,6 @@ function commandText(command) {
   return command;
 }
 
-// An argv word as the shell would read it back.
 function quote(word) {
   return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }

@@ -70,7 +70,6 @@ export const RELEASE_FILES: Record<string, string> = {
 const KEPT_RELEASES = 3;
 const GROUP = "lcb-agent-guard";
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The guard's path goes into a shell command in double quotes.
 const PLAIN_PATH = /^[\w./-]+$/;
 
 export function pathsFor(home: string, repo: string): Paths {
@@ -90,6 +89,15 @@ const readJson = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"
 const jsonText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const releaseOf = (folder: string) => readJson(join(folder, "release.json")) as Release;
 
+// A release already installed with these files is kept as it is, so the hooks that run
+// it never see its folder go.
+function intact(release: string, files: Record<string, string>): boolean {
+  return Object.entries(files).every(([path, hash]) => {
+    const file = join(release, path);
+    return existsSync(file) && sha256(readFileSync(file, "utf8")) === hash;
+  });
+}
+
 function currentName(paths: Paths): string | undefined {
   try {
     return basename(readlinkSync(join(paths.guard, "current")));
@@ -98,7 +106,6 @@ function currentName(paths: Paths): string | undefined {
   }
 }
 
-/** The installed releases, newest first. */
 function releases(paths: Paths): { name: string; installedAt: string }[] {
   const folder = join(paths.guard, "releases");
   if (!existsSync(folder)) return [];
@@ -114,7 +121,6 @@ function releases(paths: Paths): { name: string; installedAt: string }[] {
     .sort((a, b) => b.installedAt.localeCompare(a.installedAt));
 }
 
-/** The host files a release registers, with its guard at `guardFile`. */
 function hostTemplates(release: string, guardFile: string) {
   if (!PLAIN_PATH.test(guardFile))
     throw new Error(`the guard's path holds a shell character: ${guardFile}`);
@@ -134,7 +140,6 @@ function hostTemplates(release: string, guardFile: string) {
 const isOurs = (group: HookGroup) =>
   group.hooks?.some((hook) => String(hook.command).includes("agent-guard.mjs")) ?? false;
 
-/** `file` read as JSON, or {} when there is none. */
 function hostJson(file: string): Record<string, unknown> {
   if (!existsSync(file)) return {};
   try {
@@ -144,7 +149,6 @@ function hostJson(file: string): Record<string, unknown> {
   }
 }
 
-/** The host files a release's registrations need, as they should be. */
 function registrations(paths: Paths, release: string): Write[] {
   const templates = hostTemplates(release, join(paths.guard, "current", "agent-guard.mjs"));
   const codexFile = join(paths.home, ".codex/hooks.json");
@@ -175,8 +179,7 @@ function registrations(paths: Paths, release: string): Write[] {
   return writes;
 }
 
-/** Whether `write` changes nothing; JSON is compared as data, whatever its layout. */
-function inPlace(write: Write): boolean {
+function changesNothing(write: Write): boolean {
   if ("linkTo" in write || !existsSync(write.file)) return false;
   const old = readFileSync(write.file, "utf8");
   if (old === write.text) return true;
@@ -187,11 +190,10 @@ function inPlace(write: Write): boolean {
   }
 }
 
-/** Makes each write that changes something, copying the old file to backups first. */
 function applyWrites(paths: Paths, writes: Write[]): string[] {
   const backups = join(paths.guard, "backups", new Date().toISOString().replaceAll(":", "-"));
   const changed: string[] = [];
-  for (const write of writes.filter((each) => !inPlace(each))) {
+  for (const write of writes.filter((each) => !changesNothing(each))) {
     const where = relative(paths.home, write.file);
     if (where.startsWith("..")) throw new Error(`${write.file} is outside ${paths.home}`);
     mkdirSync(dirname(write.file), { recursive: true });
@@ -213,10 +215,6 @@ function applyWrites(paths: Paths, writes: Write[]): string[] {
   return changed;
 }
 
-/**
- * Runs the test table with the guard in `release`, in a process of its own, then each
- * hook command the release registers once on a K1 case and once on a plain call.
- */
 function selfTest(release: string) {
   const failures: string[] = [];
   const table = spawnSync(
@@ -241,8 +239,13 @@ function selfTest(release: string) {
       codex: templates.codex[0]?.hooks?.[0]?.command,
       antigravity: templates.antigravity.PreToolUse?.[0]?.hooks?.[0]?.command,
     };
-    // With no guard folder, the guard runs in its default mode, which enforces K1.
-    const env = { ...process.env, HOME: root, LCB_AGENT_GUARD_HOME: join(root, "no-folder") };
+    const guardFolder = join(root, "guard");
+    mkdirSync(guardFolder);
+    writeFileSync(
+      join(guardFolder, "mode.json"),
+      JSON.stringify({ default: "enforce", rules: {} }),
+    );
+    const env = { ...process.env, HOME: root, LCB_AGENT_GUARD_HOME: guardFolder };
     for (const [dialect, command] of Object.entries(commands)) {
       if (!command) {
         failures.push(`${dialect}: the release registers no hook command`);
@@ -274,7 +277,6 @@ function selfTest(release: string) {
   }
 }
 
-/** Points current at release `name`, which passed its self-test, then registers it and prunes. */
 function activate(paths: Paths, name: string): string[] {
   const writes = registrations(paths, join(paths.guard, "releases", name));
   const link = join(paths.guard, "current");
@@ -315,8 +317,10 @@ export function install(paths: Paths): string[] {
     writeFileSync(join(building, "release.json"), jsonText(release));
     selfTest(building);
     const target = join(folder, name);
-    if (existsSync(target)) renameSync(target, `${building}.old`);
-    renameSync(building, target);
+    if (!intact(target, files)) {
+      if (existsSync(target)) renameSync(target, `${building}.old`);
+      renameSync(building, target);
+    }
   } finally {
     rmSync(building, { recursive: true, force: true });
     rmSync(`${building}.old`, { recursive: true, force: true });
@@ -356,7 +360,6 @@ function decisions(guard: string, since: number): Decision[] {
   });
 }
 
-/** The release's state against what it should be, a problem a line. */
 function releaseProblems(paths: Paths, release: string, lines: string[]): string[] {
   const problems: string[] = [];
   const { sha, installedAt, files } = releaseOf(release);
@@ -381,7 +384,7 @@ function releaseProblems(paths: Paths, release: string, lines: string[]): string
     problems.push(`origin/main couldn't be read: ${errorMessage(error)}`);
   }
   try {
-    const missing = registrations(paths, release).filter((write) => !inPlace(write));
+    const missing = registrations(paths, release).filter((write) => !changesNothing(write));
     for (const write of missing)
       problems.push(`${relative(paths.home, write.file)} doesn't register the guard`);
     if (!missing.length) lines.push("registrations: all in place");
