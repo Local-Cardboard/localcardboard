@@ -6,14 +6,20 @@ Cleared again on Nov 19, 2026, for the second fresh start (`DESIGN.md`, "The sec
 
 ## The file
 
-Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP44JT`, page "Design System" (`p-1-0`). Its boards, so nobody calls `get_basic_info` to find one:
+Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP44JT`. Its boards, so nobody calls `get_basic_info` to find one:
 
-| Board | Node  |
-| ----- | ----- |
-| Fonts | `1-0` |
-| Search bar | `G-1` |
+| Page | Board | Node  |
+| ---- | ----- | ----- |
+| Design System (`p-1-0`) | Fonts | `1-0` |
+| Design System (`p-1-0`) | Search bar | `G-1` |
+| Home screen (`p-5-0`) | Landing · resting | `SY-1` |
+| Home screen (`p-5-0`) | Landing · search open | `WX-1` |
+
+The home screen boards on page `p-5-0` are the `/prototypes/landing` prototype at 1440 px wide, measured in Chromium on Nov 30, 2026: the resting screen, and the screen with the search palette open over the scrim. Desktop only; no phone board. Page `p-5-0` also holds the search palette's preview-pane exploration boards (the sketch board and the printing-picker, stock, set-picker, rows, and "Grouped picker" rounds).
 
 Its tokens mirror shadcn's theme names from `src/app/globals.css` (`--font-sans`, `--font-heading`, `--background`, `--primary`, `--radius`, and the spacing, radius, and typography tokens as they are added), so sketches stay aligned with code (decision 131; issue #495).
+
+The type, spacing and container tokens (`--text-*`, `--text-*-line-height`, `--font-weight-*`, `--spacing-*`, `--container-6xl`) copy Tailwind's defaults, which the code uses without declaring them in `src/app/globals.css`. A spacing step with a dot is written with an underscore (`--spacing-1_5` is Tailwind's `1.5`). They are placeholders: sizes and spacing are still **Not decided** (`DESIGN.md`).
 
 The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3XRDTZ9DZA0SN`), is left as it was. Take nothing from it but the fonts.
 
@@ -49,6 +55,10 @@ What Paper does differently from a browser.
 - **Hiding and re-showing a layer can unpin its children.** Absolutely placed children lose their fixed positions and slide. After toggling a layer, re-measure its children and set them back.
 - **Two paddings set to a token in one call can stay raw px.** Set the left and the right padding in separate calls, then read them back.
 - **`find_nodes` doesn't see a colour set on an SVG's paths,** and the path's colour wins over any style on the `<svg>`. To recolour or reshape an icon, replace the `<svg>` with `write_html` in `replace` mode; its `viewBox` and `width` are kept as written, which is how an icon's box is cropped to its drawing.
+- **A text node doesn't inherit its font.** Without its own `font-family` it falls back to Inter, whatever its frame sets. Give every text node `var(--font-sans)` or `var(--font-heading)`.
+- **`color-mix()` takes one token and `transparent`.** `color-mix(in oklab, var(--foreground) 6%, var(--background))` is dropped; draw it as `color-mix(var(--foreground) 6%, transparent)` on a `--background` surface, which lands within about 1% of the code's colour.
+- **A radius token can't multiply.** `calc(var(--radius) * 1.4)` draws as a pill, so `--radius-sm`, `--radius-md` and `--radius-xl` hold the worked px value, and each token's description gives the code's formula. Change them with `--radius`.
+- **A double hyphen inside a token name collapses.** Tailwind's `--text-sm--line-height` is stored as `--text-sm-line-height`.
 - **`set_tokens` deletes a token** as well as changing one. Deleting a token leaves any style bound to it holding the raw value, so search for uses first.
 
 ## Changing a board

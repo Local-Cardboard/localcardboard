@@ -2,8 +2,8 @@
 version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
-description: "Second fresh start (Nov 19, 2026). Components come from shadcn/ui, with ui-sdk for what shadcn doesn't ship. Texturina carries card names and headings; Commissioner carries everything else. Colour (In Paper, decision 128) comes from Radix Colors (sand, green, amber, red, black-alpha) and a custom Broadwater Blue scale. Everything else is Not decided."
-lastUpdated: "2026-11-25"
+description: "Second fresh start (Nov 19, 2026). Components come from shadcn/ui, with ui-sdk for what shadcn doesn't ship. Texturina carries card names and headings; Commissioner carries everything else. Colour (In Paper, decision 128) comes from Radix Colors (sand, green, amber, red, black-alpha) and a custom Broadwater Blue scale. The search palette is Decided (preview pane printing picker and stock row In Paper). Everything else is Not decided."
+lastUpdated: "2026-11-30"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
 # leave it empty until Ronny decides it, and never fill it from a habit or from
@@ -37,6 +37,8 @@ The look of Local Cardboard, as far as it is decided. This file records status a
 **Decided (Ronny, Nov 19, 2026; decision 89).** A page takes a component from shadcn/ui first (`npx shadcn add <name>`, copied into `src/components/ui/`), and from ui-sdk (`@ui-sdk/react`) only for one shadcn doesn't ship. One shadcn theme in `src/app/globals.css` styles both kits. ui-sdk's own default look is not loaded, because it restyled shadcn's components; a ui-sdk component is styled from its board.
 
 **In Paper, not yet restyled:** the Search bar board holds shadcn's default search bar (`combobox` in an `input-group`, the list anchored to the whole bar) in three states: idle, typing with the list open, and no results. Card names in the list are in Texturina. The file's colour tokens are synced to the Radix + Broadwater set (`## Colour`); its `--radius` token (`10px`) is still shadcn's default placeholder.
+
+**Decided (Ronny, Nov 30, 2026): the search palette.** The 720 px palette that opens over the screen from the search pill in `/prototypes/landing` is set in stone. Paper's "Landing · search open" board draws it at 1440 px: the search text with a clear button and advanced search at its right, the Cards, Sets and Shops scope, the result list with the highlighted row, the card preview pane and the keyboard hints. Inside the card preview pane, the printing picker and stock row are still being refined **In Paper** on page `p-5-0` (carousel with dots, artist credit, grouped printing picker with search, and single-row stock count; three "Grouped picker" open-state directions await Ronny's pick). Everything else on the home screen (nav bar, card row, shop cards, footer) is drawn on "Landing · resting" as a starting point and is **Not decided**.
 
 **Not decided:** component restyling, radius, sizes and spacing. `src/app/globals.css` carries the colour tokens (`## Colour`); every radius, size and gap in it and in `src/components/ui/` is still a placeholder, not a design.
 
@@ -151,4 +153,4 @@ Every screen obeys these:
 
 ## Known gaps
 
-Colour (Radix Colors with the Broadwater Blue scale: light, dark and increased-contrast tokens; decision 128) is **In Paper** and wired into `src/app/globals.css`, not **Decided**. Everything else is **Not decided**: dark-mode illustrated logo marks, type sizes and weights, spacing, layout, corners (`--radius`), elevation, icons, motion, component restyling and every screen.
+Colour (Radix Colors with the Broadwater Blue scale: light, dark and increased-contrast tokens; decision 128) is **In Paper** and wired into `src/app/globals.css`, not **Decided**. The search palette is **Decided** (`## Components`), with its preview pane's printing picker and stock row still **In Paper**. Everything else is **Not decided**: dark-mode illustrated logo marks, type sizes and weights, spacing, layout, corners (`--radius`), elevation, icons, motion, component restyling, the rest of the home screen and every other screen.
