@@ -14,12 +14,12 @@
   // the import run test/command.ts starts with its download damaged.
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
-    ".claude/hooks/{bash-guard,graph-update,card-database-tests}.mjs!",
+    ".claude/hooks/{agent-guard,guard-self-test,graph-update,card-database-tests}.mjs!",
     "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{branch-prune,ci-times,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/{agent-guard-install,branch-prune,ci-times,graph-extract,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
@@ -39,8 +39,16 @@
   // @internal beside it with the reason, which production mode skips.
   "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
-  // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
-  "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
+  // system's: the stand-ins' certificates are made with it (test/self-signed.ts). codex is
+  // Codex's own command, which test/agent-guard-install.test.ts runs only where it is.
+  "ignoreBinaries": [
+    "post-commit",
+    "post-checkout",
+    "post-merge",
+    "post-rewrite",
+    "openssl",
+    "codex",
+  ],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
   "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],

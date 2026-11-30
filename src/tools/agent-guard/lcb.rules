@@ -1,0 +1,12 @@
+# The kill ban as Codex's own rule, a second line under the shell guard (decision 147).
+# Codex refuses these before any hook runs. Kill only a pid you started.
+prefix_rule(
+    pattern = ["pkill"],
+    decision = "forbidden",
+    justification = "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern.",
+)
+prefix_rule(
+    pattern = ["killall"],
+    decision = "forbidden",
+    justification = "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern.",
+)

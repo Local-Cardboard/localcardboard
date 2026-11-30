@@ -1,0 +1,476 @@
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decide, DEFAULT_MODE, guardHome, readMode } from "../.claude/hooks/agent-guard.mjs";
+import { DIALECTS } from "../.claude/hooks/guard-dialects.mjs";
+import { RULES } from "../.claude/hooks/guard-rules.mjs";
+import {
+  denies,
+  ENFORCE,
+  makeHome,
+  passes,
+  payload as callIn,
+  readTable,
+  tableFailures,
+} from "../.claude/hooks/guard-self-test.mjs";
+
+const table = readTable("test/fixtures/agent-guard");
+const GUARD = resolve(".claude/hooks/agent-guard.mjs");
+
+let root: string;
+let home: string;
+let worktree: string;
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "agent-guard-"));
+  ({ home, worktree } = makeHome(root, table.layout));
+});
+
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const payload = (dialect: string, command: string, cwd = worktree) => callIn(dialect, command, cwd);
+
+describe("the shell guard's rules", () => {
+  it("stops each rule's cases and lets each near miss and real command through, in every dialect", () => {
+    expect(Object.values(table.realCommands).flat().length).toBeGreaterThanOrEqual(300);
+    expect(tableFailures(table, home)).toEqual([]);
+  });
+
+  it("tells a force-push to merge origin/main instead", () => {
+    expect(RULES.G2).toContain("git merge origin/main");
+  });
+});
+
+describe("each dialect's call", () => {
+  it("reads a Codex command given as argv", () => {
+    const stdin = JSON.stringify({ tool_input: { command: ["bash", "-lc", "pkill -f next"] } });
+    expect(decide("codex", stdin, { mode: ENFORCE, home }).hits.map((hit) => hit.rule)).toEqual([
+      "K1",
+    ]);
+  });
+
+  it("reads Antigravity's own folder for the command", () => {
+    const stdin = JSON.stringify({
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "cat t3-device-host", Cwd: join(home, ".ssh") },
+      },
+      cwd: worktree,
+    });
+    expect(
+      decide("antigravity", stdin, { mode: ENFORCE, home }).hits.map((hit) => hit.rule),
+    ).toEqual(["S1"]);
+  });
+
+  const MALFORMED: Record<string, string[]> = {
+    all: ["", " ", "null", "[]", "{}", "5", '"ls"', '{"tool_input": {"command": "pkill', "\u0000"],
+    claude: [
+      '{"tool_name": "Bash", "tool_input": {"command": "ls\\u0000"}}',
+      '{"tool_name": "Bash", "tool_input": {"command": "cat \\u0000~/.ssh/t3-device-host"}}',
+      '{"tool_name": "Read", "tool_input": {"file_path": "x"}}',
+      '{"tool_name": "Bash", "tool_input": {"command": 5}}',
+      '{"tool_name": "Bash"}',
+      '{"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}',
+    ],
+    codex: [
+      '{"tool_input": {"command": "ls\\u0000"}}',
+      '{"tool_input": {"command": ["cat", "\\u0000~/.ssh/t3-device-host"]}}',
+      '{"tool_input": {"command": []}}',
+      '{"tool_input": {"command": ["ls", 1]}}',
+      '{"tool_input": {}}',
+      '{"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}',
+    ],
+    antigravity: [
+      '{"toolCall": {"name": "run_command", "args": {"CommandLine": "ls\\u0000"}}}',
+      '{"toolCall": {"name": "view_file", "args": {"AbsolutePath": "/x"}}}',
+      '{"toolCall": {"name": "run_command", "args": {}}}',
+      '{"toolCall": {"name": "run_command", "args": {"CommandLine": ["ls"]}}}',
+      '{"tool_name": "Bash", "tool_input": {"command": "ls"}}',
+    ],
+  };
+
+  it("stops a call it can't read when P0 is enforced, and only records one in shadow", () => {
+    for (const dialect of DIALECTS) {
+      for (const stdin of [...(MALFORMED.all ?? []), ...(MALFORMED[dialect] ?? [])]) {
+        const enforced = decide(dialect, stdin, { mode: ENFORCE, home });
+        expect
+          .soft(
+            enforced.hits.map((hit) => hit.rule),
+            `${dialect}: ${stdin}`,
+          )
+          .toEqual(["P0"]);
+        expect.soft(denies(dialect, enforced.reply), `${dialect}: ${stdin}`).toBe(true);
+        const shadowed = decide(dialect, stdin, { mode: DEFAULT_MODE, home });
+        expect
+          .soft(shadowed.hits, `${dialect}: ${stdin}`)
+          .toEqual([expect.objectContaining({ rule: "P0", mode: "shadow" })]);
+        expect.soft(passes(dialect, shadowed.reply), `${dialect}: ${stdin}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe("the guard's mode", () => {
+  const folderWith = (text?: string) => {
+    const folder = mkdtempSync(join(root, "mode-"));
+    if (text !== undefined) writeFileSync(join(folder, "mode.json"), text);
+    return folder;
+  };
+
+  it("enforces only K1 with no mode.json", () => {
+    expect(readMode(folderWith())).toEqual({ mode: DEFAULT_MODE });
+    expect(DEFAULT_MODE).toEqual({ default: "shadow", rules: { K1: "enforce" } });
+    const kill = decide("claude", payload("claude", "pkill -f next"), { mode: DEFAULT_MODE, home });
+    expect(denies("claude", kill.reply)).toBe(true);
+    const push = decide("codex", payload("codex", "git push --force"), {
+      mode: DEFAULT_MODE,
+      home,
+    });
+    expect(push.hits).toEqual([expect.objectContaining({ rule: "G2", mode: "shadow" })]);
+    expect(passes("codex", push.reply)).toBe(true);
+  });
+
+  it("reads each rule's mode, and turns a rule off", () => {
+    const { mode } = readMode(folderWith('{"default": "enforce", "rules": {"G2": "off"}}'));
+    const push = decide("antigravity", payload("antigravity", "git push --force"), { mode, home });
+    expect(push.hits).toEqual([expect.objectContaining({ rule: "G2", mode: "off" })]);
+    expect(passes("antigravity", push.reply)).toBe(true);
+  });
+
+  it("enforces every rule when mode.json can't be read or isn't a mode", () => {
+    const enforceAll = { default: "enforce", rules: {} };
+    for (const text of [
+      "{",
+      "[]",
+      '{"default": "loud"}',
+      '{"default": "off", "rules": {"Z9": "off"}}',
+      '{"default": "off", "rules": {"toString": "off"}}',
+      '{"default": "off", "rules": {"constructor": "off"}}',
+      '{"default": "off", "rules": {"__proto__": "off"}}',
+      '{"default": "off", "rules": []}',
+      '{"default": "off", "rules": null}',
+      '{"default": "off", "rules": "off"}',
+    ]) {
+      const read = readMode(folderWith(text));
+      expect.soft(read.mode, text).toEqual(enforceAll);
+      expect.soft(read.error, text).toBeTruthy();
+    }
+    const unreadable = folderWith();
+    mkdirSync(join(unreadable, "mode.json"));
+    expect(readMode(unreadable)).toEqual({ mode: enforceAll, error: expect.any(String) });
+  });
+
+  it("lives in one folder, which a test can move", () => {
+    expect(guardHome({ LCB_AGENT_GUARD_HOME: "/elsewhere" })).toBe("/elsewhere");
+    expect(guardHome({})).toBe(join(homedir(), ".local/share/lcb-agent-guard"));
+  });
+});
+
+describe("the guard as each agent runs it", () => {
+  let enforcing: string;
+  let unset: string;
+
+  beforeAll(() => {
+    enforcing = join(root, "guard-enforcing");
+    mkdirSync(enforcing);
+    writeFileSync(join(enforcing, "mode.json"), JSON.stringify(ENFORCE));
+    unset = join(root, "guard-unset");
+    mkdirSync(unset);
+  });
+
+  const env = (folder: string) => ({ ...process.env, HOME: home, LCB_AGENT_GUARD_HOME: folder });
+  const run = (
+    dialect: string,
+    input: string,
+    folder = enforcing,
+    args = [`--dialect=${dialect}`],
+  ) => {
+    const ran = spawnSync("node", [GUARD, ...args], { input, env: env(folder), encoding: "utf8" });
+    return { code: ran.status ?? -1, stdout: ran.stdout, stderr: ran.stderr };
+  };
+
+  const STOPPED = [
+    'bash -c "pkill -f next"',
+    "SKIP_SIMPLE_GIT_HOOKS=1 git commit -m x",
+    "git push --force",
+    "git push --force-with-lease",
+    "gh pr merge --auto",
+    "cat ~/.mem0/mem0-plugin/api-key",
+  ];
+  const LET_THROUGH = ["git commit --no-gpg-sign -m x", "cat .env.example"];
+
+  it("stops and lets through the plan's calls in each dialect", () => {
+    for (const dialect of DIALECTS) {
+      for (const command of STOPPED) {
+        expect
+          .soft(denies(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
+          .toBe(true);
+      }
+      for (const input of ["", "{not json"]) {
+        const reply = run(dialect, input);
+        expect.soft(denies(dialect, reply), `${dialect}: ${input}`).toBe(true);
+        expect.soft(reply.stdout + reply.stderr).toContain("agent-guard P0: ");
+      }
+      for (const command of LET_THROUGH) {
+        expect
+          .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
+          .toBe(true);
+      }
+    }
+  });
+
+  it("stops only the kill ban with no mode.json", () => {
+    expect(denies("claude", run("claude", payload("claude", "pkill -f next"), unset))).toBe(true);
+    expect(passes("codex", run("codex", payload("codex", "git push --force"), unset))).toBe(true);
+    expect(
+      passes(
+        "antigravity",
+        run("antigravity", payload("antigravity", "gh pr merge --auto"), unset),
+      ),
+    ).toBe(true);
+  });
+
+  it("lets a call it can't read through with no mode.json, and records it as P0", async () => {
+    const folder = mkdtempSync(join(root, "guard-default-"));
+    for (const dialect of DIALECTS) {
+      for (const input of ["", "{not json"]) {
+        expect
+          .soft(passes(dialect, run(dialect, input, folder)), `${dialect}: ${input}`)
+          .toBe(true);
+      }
+    }
+    const unreadable = openSync("/dev/null", "w");
+    const closed = spawnSync("node", [GUARD, "--dialect=claude"], {
+      stdio: [unreadable, "pipe", "pipe"],
+      env: env(folder),
+      encoding: "utf8",
+    });
+    closeSync(unreadable);
+    const reply = { code: closed.status ?? -1, stdout: closed.stdout, stderr: closed.stderr };
+    expect(passes("claude", reply)).toBe(true);
+    const open = await new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
+      const child = spawn("node", [GUARD, "--dialect=codex"], { env: env(folder) });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (part: Buffer) => (stdout += part));
+      child.stderr.on("data", (part: Buffer) => (stderr += part));
+      child.on("close", (code) => {
+        child.stdin.destroy();
+        done({ code: code ?? -1, stdout, stderr });
+      });
+    });
+    expect(passes("codex", open)).toBe(true);
+    const lines = readFileSync(join(folder, "decisions.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { hits: unknown });
+    expect(lines).toHaveLength(DIALECTS.length * 2 + 2);
+    for (const line of lines) expect.soft(line.hits).toEqual([{ rule: "P0", mode: "shadow" }]);
+  });
+
+  it("refuses to run without a dialect it knows", () => {
+    for (const args of [[], ["--dialect=cursor"], ["claude"]]) {
+      const reply = run("claude", payload("claude", "ls"), enforcing, args);
+      expect.soft(reply.code, args.join(" ")).toBe(2);
+      expect.soft(reply.stderr).toContain("--dialect=claude|codex|antigravity");
+    }
+  });
+
+  it("reads stdin as UTF-8 once: bytes that aren't UTF-8 are P0, and a split character stays whole", async () => {
+    const send = (folder: string, chunks: Buffer[]) =>
+      new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
+        const child = spawn("node", [GUARD, "--dialect=claude"], { env: env(folder) });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (part: Buffer) => (stdout += part));
+        child.stderr.on("data", (part: Buffer) => (stderr += part));
+        child.on("close", (code) => done({ code: code ?? -1, stdout, stderr }));
+        void (async () => {
+          for (const chunk of chunks) {
+            child.stdin.write(chunk);
+            await new Promise((wait) => setTimeout(wait, 100));
+          }
+          child.stdin.end();
+        })();
+      });
+    const [head, tail] = payload("claude", "echo '").split("'");
+    const invalid = Buffer.concat([
+      Buffer.from(`${head}`),
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(`${tail}`),
+    ]);
+    const stopped = await send(enforcing, [invalid]);
+    expect(stopped.code).toBe(2);
+    expect(stopped.stderr).toContain("agent-guard P0: ");
+
+    const folder = mkdtempSync(join(root, "guard-utf8-"));
+    const whole = Buffer.from(payload("claude", "echo café"));
+    const split = whole.indexOf(0xa9);
+    const read = await send(folder, [whole.subarray(0, split), whole.subarray(split)]);
+    expect(passes("claude", read)).toBe(true);
+    const [line] = readFileSync(join(folder, "decisions.jsonl"), "utf8").trim().split("\n");
+    expect(JSON.parse(line ?? "{}").sha256).toBe(
+      createHash("sha256").update("echo café").digest("hex"),
+    );
+  });
+
+  it("stops a call whose stdin can't be read", () => {
+    const unreadable = openSync("/dev/null", "w");
+    const ran = spawnSync("node", [GUARD, "--dialect=claude"], {
+      stdio: [unreadable, "pipe", "pipe"],
+      env: env(enforcing),
+      encoding: "utf8",
+    });
+    closeSync(unreadable);
+    expect(ran.status).toBe(2);
+    expect(ran.stderr).toContain("agent-guard P0: ");
+  });
+
+  it("stops a call whose stdin is still open after 1.5 s", async () => {
+    const replies = await Promise.all(
+      DIALECTS.map(
+        (dialect) =>
+          new Promise<{ dialect: string; code: number; stdout: string; ms: number }>((done) => {
+            const started = performance.now();
+            const child = spawn("node", [GUARD, `--dialect=${dialect}`], { env: env(enforcing) });
+            let stdout = "";
+            child.stdout.on("data", (part: Buffer) => (stdout += part));
+            child.on("close", (code) => {
+              child.stdin.destroy();
+              done({ dialect, code: code ?? -1, stdout, ms: performance.now() - started });
+            });
+          }),
+      ),
+    );
+    for (const { dialect, code, stdout, ms } of replies) {
+      expect.soft(denies(dialect, { code, stdout, stderr: "agent-guard " }), dialect).toBe(true);
+      expect.soft(ms, dialect).toBeGreaterThanOrEqual(1500);
+    }
+  });
+
+  it("records each call by its hash and a caught one by its shape, never its text", () => {
+    const folder = join(root, "guard-recording");
+    mkdirSync(folder);
+    const caught = `KEY=short1 git push --force --repo=x origin feature # 'quoted words' ${"x".repeat(30)}`;
+    run("codex", payload("codex", caught), folder);
+    run("antigravity", payload("antigravity", "ls"), folder);
+    expect(existsSync(join(folder, "heartbeat.codex"))).toBe(true);
+    expect(existsSync(join(folder, "heartbeat.antigravity"))).toBe(true);
+    const log = readFileSync(join(folder, "decisions.jsonl"), "utf8");
+    const [first, second] = log
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(first).toMatchObject({
+      dialect: "codex",
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      hits: [{ rule: "G2", mode: "shadow" }],
+      shape: "KEY=… git push --force --repo=… origin feature # '' …",
+    });
+    expect(second).toMatchObject({ dialect: "antigravity", hits: [] });
+    expect(second.shape).toBeUndefined();
+    expect(log).not.toContain("quoted words");
+    expect(log).not.toContain("short1");
+    for (const file of ["decisions.jsonl", "heartbeat.codex", "heartbeat.antigravity"]) {
+      expect.soft(statSync(join(folder, file)).mode & 0o777, file).toBe(0o600);
+    }
+  });
+
+  it("leaves a heredoc's body and a here-string's text out of a caught call's shape", () => {
+    const folder = join(root, "guard-heredoc");
+    mkdirSync(folder);
+    const caught = [
+      "cat > ~/.aws/credentials <<'EOF'",
+      "aws_access_key_id = AKIAFAKEFAKE0000",
+      "password: hunter2",
+      "EOF",
+      "git push --force origin x <<< hunter3",
+    ].join("\n");
+    run("claude", payload("claude", caught), folder);
+    const log = readFileSync(join(folder, "decisions.jsonl"), "utf8");
+    expect(JSON.parse(log)).toMatchObject({
+      hits: [
+        { rule: "G2", mode: "shadow" },
+        { rule: "S1", mode: "shadow" },
+      ],
+      shape: "cat > ~/.aws/credentials <<''\n…\nEOF\ngit push --force origin x <<< …",
+    });
+    for (const secret of ["AKIAFAKE", "hunter2", "hunter3"]) expect(log).not.toContain(secret);
+  });
+
+  it("writes nothing before its folder exists", () => {
+    const folder = join(root, "guard-not-installed");
+    run("claude", payload("claude", "git push --force"), folder);
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it("starts a new log past 5 MB", () => {
+    const folder = join(root, "guard-full");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "decisions.jsonl"), "x".repeat(5 * 1024 * 1024 + 1));
+    run("claude", payload("claude", "ls"), folder);
+    expect(readFileSync(join(folder, "decisions.jsonl"), "utf8").split("\n")).toHaveLength(2);
+    expect(existsSync(join(folder, "decisions.jsonl.1"))).toBe(true);
+  });
+});
+
+describe("the guard's registration for Claude", () => {
+  const settings = JSON.parse(readFileSync(".claude/settings.json", "utf8")) as {
+    hooks: Record<
+      string,
+      { matcher?: string; hooks: { command: string; timeout?: number; onFailure?: string }[] }[]
+    >;
+  };
+  const guarded = (event: string) =>
+    (settings.hooks[event] ?? []).filter((group) =>
+      group.hooks.some((hook) => hook.command.includes("agent-guard.mjs")),
+    );
+
+  it("checks every Bash call and every skill's shell command, and blocks when the hook fails", () => {
+    for (const event of ["PreToolUse", "PreSkillShellCommand"]) {
+      const groups = guarded(event);
+      expect(groups, event).toHaveLength(1);
+      expect(groups[0]?.matcher, event).toBe("Bash");
+      expect(groups[0]?.hooks[0]).toMatchObject({
+        command: expect.stringContaining("--dialect=claude ||"),
+        timeout: 10,
+        onFailure: "block",
+      });
+    }
+  });
+
+  it("stops the call when the guard itself can't run", () => {
+    const command = guarded("PreToolUse")[0]?.hooks[0]?.command ?? "";
+    const sh = (project: string, input: string) => {
+      const ran = spawnSync("sh", ["-c", command], {
+        input,
+        env: {
+          ...process.env,
+          HOME: home,
+          CLAUDE_PROJECT_DIR: project,
+          LCB_AGENT_GUARD_HOME: join(root, "none"),
+        },
+        encoding: "utf8",
+      });
+      return { code: ran.status, stderr: ran.stderr };
+    };
+    expect(sh(process.cwd(), payload("claude", "ls"))).toEqual({ code: 0, stderr: "" });
+    expect(sh(process.cwd(), payload("claude", "pkill -f next")).code).toBe(2);
+    const missing = sh(join(root, "no-project"), payload("claude", "ls"));
+    expect(missing.code).toBe(2);
+    expect(missing.stderr).toContain("agent-guard failed (exit 1), so this call is stopped");
+  });
+});

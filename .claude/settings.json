@@ -7,7 +7,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bash-guard.mjs"
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agent-guard.mjs --dialect=claude || { s=$?; [ \"$s\" = 2 ] || echo \"agent-guard failed (exit $s), so this call is stopped\" >&2; exit 2; }",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/agent-guard.mjs --dialect=claude || { s=$?; [ \"$s\" = 2 ] || echo \"agent-guard failed (exit $s), so this call is stopped\" >&2; exit 2; }",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }

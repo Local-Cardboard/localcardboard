@@ -1,14 +1,20 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { isUnsafeKill } from "../.claude/hooks/bash-guard.mjs";
+import { checkCommand } from "../.claude/hooks/guard-rules.mjs";
 import { readRepoFile as read, repoFiles as files } from "./repo-files";
 
 const THIS_FILE = "test/process-kill-fence.test.ts";
 const QUOTES_UNSAFE_KILLS = new Set([
   THIS_FILE,
-  ".claude/hooks/bash-guard.mjs",
-  "test/bash-guard.test.ts",
+  ".claude/hooks/guard-rules.mjs",
+  "test/agent-guard.test.ts",
 ]);
+
+function isUnsafeKill(line: string): boolean {
+  return checkCommand({ command: line, cwd: undefined, home: "/home/fence" }).some(
+    (hit) => hit.rule === "K1",
+  );
+}
 
 const CODE = /\.[cm]?[jt]sx?$/;
 const SCRIPT = /\.(?:ba)?sh$/;
@@ -59,7 +65,7 @@ function packageKills(source: string): string[] {
   const manifest = JSON.parse(source);
   return [manifest.scripts, manifest["simple-git-hooks"]]
     .flatMap((commands) => Object.entries(commands ?? {}))
-    .filter(([, command]) => isUnsafeKill(command))
+    .filter(([, command]) => typeof command === "string" && isUnsafeKill(command))
     .map(([name, command]) => `package.json "${name}": ${command}`);
 }
 
