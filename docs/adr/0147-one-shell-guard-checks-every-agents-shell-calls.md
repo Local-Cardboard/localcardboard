@@ -34,4 +34,4 @@ The costs:
 
 **Changes:**
 
-- Nov 29, 2026, Antigravity pass reply: changed from `{}` to empty stdout with exit 0 (LCB-262). In `agy` 1.5.19 ACP, `{}` has an empty `decision` field that deprecated-field migration turns into a deny with an empty reason. Empty stdout gives no opinion so Antigravity's own permission flow runs in every mode, and `auto_approve` (not `allow`) is what skips permission prompts.
+- Nov 29, 2026, Antigravity pass reply: changed from `{}` to empty stdout with exit 0 (LCB-262). In `agy` 1.5.19 ACP, `{}` omits `decision`, which deprecated-field migration treats as `allowTool: false` and turns into a deny with an empty reason. Empty stdout gives no opinion so Antigravity's own permission flow runs in every mode, and `auto_approve` (not `allow`) is what skips permission prompts.

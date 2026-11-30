@@ -322,8 +322,11 @@ function selfTest(release: string) {
       };
       if (!denies(dialect, run(killCase)))
         failures.push(`${dialect}: its hook let through ${killCase}`);
-      if (!passes(dialect, run("git status")))
-        failures.push(`${dialect}: its hook stopped git status`);
+      const pass = run("git status");
+      if (!passes(dialect, pass)) {
+        const reply = `exit ${pass.code}, stdout ${JSON.stringify(pass.stdout)}`;
+        failures.push(`${dialect}: its hook stopped git status (${reply})`);
+      }
     }
   } catch (error) {
     failures.push(`its hooks couldn't run: ${messageOf(error)}`);

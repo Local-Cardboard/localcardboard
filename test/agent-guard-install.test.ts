@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   install,
@@ -210,6 +210,44 @@ describe("guard:install", () => {
     expect(() => rollback(paths)).toThrow(/self-test failed/);
     expect(readlinkSync(current)).toBe(`releases/${sha.slice(0, 12)}`);
     expect(selfTestCurrent(paths)).toEqual([`${sha.slice(0, 12)} passed its self-test`]);
+  });
+
+  it("refuses to self-test or roll back to a pre-LCB-262 release whose Antigravity hook returns {}", () => {
+    const { repo, paths, sha, current } = setUp({ smallTable: true });
+    const legacyName = "0000000000a1";
+    const legacy = join(paths.guard, "releases", legacyName);
+    for (const [path, source] of Object.entries(RELEASE_FILES)) {
+      let text = readFileSync(join(repo, source), "utf8");
+      if (path === "guard-dialects.mjs") {
+        text = text.replace(
+          'return { code: 0, stdout: "", stderr: "" };',
+          'return { code: 0, stdout: dialect === "antigravity" ? "{}" : "", stderr: "" };',
+        );
+      } else if (path === "guard-self-test.mjs") {
+        text = text.replace(
+          'return reply.code === 0 && reply.stdout === "" && reply.stderr === "";',
+          'return reply.code === 0 && reply.stdout === (_dialect === "antigravity" ? "{}" : "") && reply.stderr === "";',
+        );
+      }
+      mkdirSync(dirname(join(legacy, path)), { recursive: true });
+      writeFileSync(join(legacy, path), text);
+    }
+    writeJson(join(legacy, "release.json"), {
+      sha: legacyName,
+      installedAt: "2020-01-01T00:00:00.000Z",
+      files: {},
+    });
+    symlinkSync(join("releases", legacyName), current);
+
+    expect(() => selfTestCurrent(paths)).toThrow(
+      /self-test failed 1 times[^]*antigravity: its hook stopped git status \(exit 0, stdout "\{\}"\)/,
+    );
+    expect(install(paths)[1]).toBe(`current is ${sha.slice(0, 12)}, which passed its self-test`);
+    expect(readlinkSync(current)).toBe(`releases/${sha.slice(0, 12)}`);
+    expect(() => rollback(paths)).toThrow(
+      /self-test failed 1 times[^]*antigravity: its hook stopped git status \(exit 0, stdout "\{\}"\)/,
+    );
+    expect(readlinkSync(current)).toBe(`releases/${sha.slice(0, 12)}`);
   });
 
   it("refuses a guard that fails its own table, and changes nothing", () => {
