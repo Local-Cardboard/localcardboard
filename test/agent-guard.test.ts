@@ -230,6 +230,44 @@ describe("the guard as each agent runs it", () => {
     ).toBe(true);
   });
 
+  it("lets a call it can't read through with no mode.json, and records it as P0", async () => {
+    const folder = mkdtempSync(join(root, "guard-default-"));
+    for (const dialect of DIALECTS) {
+      for (const input of ["", "{not json"]) {
+        expect
+          .soft(passes(dialect, run(dialect, input, folder)), `${dialect}: ${input}`)
+          .toBe(true);
+      }
+    }
+    const unreadable = openSync("/dev/null", "w");
+    const closed = spawnSync("node", [GUARD, "--dialect=claude"], {
+      stdio: [unreadable, "pipe", "pipe"],
+      env: env(folder),
+      encoding: "utf8",
+    });
+    closeSync(unreadable);
+    const reply = { code: closed.status ?? -1, stdout: closed.stdout, stderr: closed.stderr };
+    expect(passes("claude", reply)).toBe(true);
+    const open = await new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
+      const child = spawn("node", [GUARD, "--dialect=codex"], { env: env(folder) });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (part: Buffer) => (stdout += part));
+      child.stderr.on("data", (part: Buffer) => (stderr += part));
+      child.on("close", (code) => {
+        child.stdin.destroy();
+        done({ code: code ?? -1, stdout, stderr });
+      });
+    });
+    expect(passes("codex", open)).toBe(true);
+    const lines = readFileSync(join(folder, "decisions.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { hits: unknown });
+    expect(lines).toHaveLength(DIALECTS.length * 2 + 2);
+    for (const line of lines) expect.soft(line.hits).toEqual([{ rule: "P0", mode: "shadow" }]);
+  });
+
   it("refuses to run without a dialect it knows", () => {
     for (const args of [[], ["--dialect=cursor"], ["claude"]]) {
       const reply = run("claude", payload("claude", "ls"), enforcing, args);
