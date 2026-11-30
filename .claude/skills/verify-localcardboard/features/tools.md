@@ -4,14 +4,14 @@ Ronny or an agent runs these on a change, not a player. `db:generate` writes the
 
 ## Sub-features
 
-- `tool-db-generate` writes a migration for a change to `src/db/schema.ts`, or says there is nothing to migrate.
+- `tool-db-generate` writes a migration for a change to the tables in `src/db/schema.ts` or the card names view in `src/db/card-names.ts`. When both match the migrations, it says there is nothing to migrate.
 - `tool-stock-reads` times the stock reads, with a search area and without, and shows how Postgres read the stock for each.
 - `tool-bench-suggest` times `/api/suggest` on a production build, cold and warm, beside `suggest` in the same process, and checks the answers are real.
 - `tool-ci-times` lists how long CI's Test step took on recent successful runs, newest first, then the median.
 
 ## How to get to it (user POV)
 
-- Run `npm run db:generate` after changing `src/db/schema.ts`, with `-- --name <what changed>` to name the migration.
+- Run `npm run db:generate` after changing either schema file. Add `-- --name <what changed>` to name the migration.
 - Run `npm run stock-reads` on a copy of the development database, or `npm run stock-reads -- --runs <n>` for more timed runs.
 - Run `npm run bench:suggest` on a copy of the development database, or `npm run bench:suggest -- --runs 1` for a dry run.
 - Run `npm run ci:times`, or `npm run ci:times -- <n>` for the last n runs.
@@ -34,4 +34,5 @@ Preconditions:
 - `db:generate` writes into `drizzle/` in the checkout. A column it adds is named as the schema names it, so look for that spelling in `information_schema.columns`.
 - `stock-reads` timings bend on this server: a line whose CPU share is past about 10% is worth little. Compare two runs only on the same database, on an idle machine, with `--runs 5` or more.
 - `bench:suggest` needs port 3170 free, and fails when another server holds it. Its times bend like `stock-reads`': a run whose busy cores are well above 2 shared the machine. Read the load average and busy cores before trusting a p95. A late answer, one past the endpoint's 200 ms, fails the run with exit code 1: on a busy machine, run it again when it is quiet. Ctrl+C stops the server it started.
+- `bench:suggest` waits for any other heavy run on the machine before starting its build. The recipe times exclude that wait.
 - `ci:times` asks GitHub through `gh` and counts only successful runs that ran the tests. CI skips a draft PR, so a branch has no CI time until its PR is ready for review.
