@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
-import { checkHost } from "../src/tools/host-check";
+import { checkHost, runCommand } from "../src/tools/host-check";
 
 const SERVER = "death-machine-server";
 const INSTANCE_ID = "0f".repeat(32);
@@ -73,16 +74,15 @@ const clock = (seconds: number) =>
 const START = `[${clock(0)}.106] INFO (#598): Listening on http://127.0.0.1:3773`;
 const DROP = `[${clock(21)}.000] WARN (#12): Dropped telemetry batch`;
 const BOOT_LOG = ".t3/userdata/logs/boot-service.log";
-const NOTION_APP = "asdk_app_test";
+const NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
+const NOTION_APP_OFF = `[apps.${NOTION_APP}]\nenabled = false\n`;
 const CODEX_TOML = `[plugins."mem0@mem0-plugins"]
 enabled = true
 
 [mcp_servers.linear]
 url = "https://mcp.linear.app/mcp"
 
-[apps.${NOTION_APP}]
-enabled = false
-
+${NOTION_APP_OFF}
 [[skills.config]]
 name = "notion:notion-setup"
 enabled = false
@@ -98,12 +98,17 @@ mem0  python3  -     -    -    enabled  Unsupported
 Name    Url                         Bearer Token Env Var  Status   Auth
 linear  https://mcp.linear.app/mcp  -                     enabled  OAuth
 `;
+const SERVER_NAMES = ["context7", "knip", "linear", "paper", "transitions-ui"];
 const SERVERS = Object.fromEntries(
-  ["context7", "knip", "linear", "paper", "transitions-ui"].map((name) => [
-    name,
-    { serverUrl: `https://${name}.example/mcp` },
-  ]),
+  SERVER_NAMES.map((name) => [name, { serverUrl: `https://${name}.example/mcp` }]),
 );
+const AGY_MCP_LIST = `NAME            TYPE   STATUS   COMMAND/URL
+context7        http   enabled  https://context7.example/mcp
+knip            stdio  enabled  npx -y @knip/mcp
+linear          http   enabled  https://linear.example/mcp
+paper           http   enabled  https://paper.example/mcp
+transitions-ui  http   enabled  https://transitions-ui.example/mcp
+`;
 
 let root: string;
 let home: string;
@@ -246,7 +251,7 @@ beforeEach(async () => {
       { name: "mobbin", enabled: true },
     ]),
   );
-  await reply("agy mcp list", "NAME    TYPE  STATUS\nlinear  http  enabled\n");
+  await reply("agy mcp list", AGY_MCP_LIST);
   await reply(
     "claude mcp list",
     "Checking MCP server health…\n\nplugin:mem0:mem0: python3 mcp_server.py - ✔ Connected\nlinear-server: https://mcp.linear.app/mcp (HTTP) - ✔ Connected\n",
@@ -530,14 +535,52 @@ describe("host:check", () => {
     ]);
   });
 
+  it("fails when there is no Antigravity plugin to validate", async () => {
+    await rm(join(instance, "config/plugins"), { recursive: true });
+    const { all } = await findings();
+    expect(all.filter(({ id }) => id === "H7")).toMatchObject([
+      fails("H7", "t3-pstack versions differ"),
+      fails("H7", "mem0 versions differ"),
+      fails("H7", "no Antigravity plugin to validate"),
+    ]);
+  });
+
   it("fails a graphify skill any model may start", async () => {
     await inHome(".gemini/config/skills/graphify/SKILL.md", "---\nname: graphify\n---\n");
     expect((await findings()).problems).toMatchObject([{ verdict: "FAIL", id: "H8" }]);
   });
 
+  it("passes a graphify skill whose switch carries a comment", async () => {
+    await inHome(
+      ".gemini/config/skills/graphify/SKILL.md",
+      "---\ndisable-model-invocation: true # typed only\nname: graphify\n---\n",
+    );
+    expect((await findings()).problems).toEqual([]);
+  });
+
+  it.each([
+    ["names a key twice", "disable-model-invocation: true\ndisable-model-invocation: false"],
+    ["doesn't parse", "disable-model-invocation: [true"],
+  ])("fails a graphify skill whose front matter %s, without quoting it", async (_, flags) => {
+    await inHome(".gemini/config/skills/graphify/SKILL.md", `---\n${flags}\nname: sekrit\n---\n`);
+    const { all, problems } = await findings();
+    expect(problems).toMatchObject([
+      fails("H8", "could not run: ~/.gemini/config/skills/graphify/SKILL.md does not parse"),
+    ]);
+    expect(JSON.stringify(all)).not.toContain("sekrit");
+  });
+
   it("warns on an index.lock line in T3's log", async () => {
     await inHome(BOOT_LOG, `${START}\nfatal: Unable to create '.git/index.lock'\n`);
     expect((await findings()).problems).toMatchObject([{ verdict: "warn", id: "H9" }]);
+  });
+
+  it("fails dropped telemetry it can't count, with no boot-service.log", async () => {
+    await rm(join(home, BOOT_LOG));
+    expect((await findings()).problems).toMatchObject([
+      { verdict: "warn", id: "H9", text: "T3 has no boot-service.log" },
+      fails("H12", "T3 has no boot-service.log, so dropped telemetry can't be counted"),
+    ]);
   });
 
   describe("counts dropped telemetry only since the running server started", () => {
@@ -631,6 +674,22 @@ describe("host:check", () => {
       [["H5", "agy plugin list does not show the Mobbin plugin on"]],
     ],
     [
+      "an agy plugin list that fails after printing both plugins on",
+      () =>
+        reply(
+          "agy plugin list",
+          json([
+            { name: "mem0", enabled: true },
+            { name: "mobbin", enabled: true },
+          ]),
+          1,
+        ),
+      [
+        ["H5", "agy plugin list does not show the Mobbin plugin on"],
+        ["H14", "agy plugin list does not show the mem0 plugin on"],
+      ],
+    ],
+    [
       "a subagent cache other than 5m",
       () =>
         settings((value) => {
@@ -684,11 +743,7 @@ describe("host:check", () => {
     ],
     [
       "ChatGPT's Notion app on in Codex",
-      () =>
-        inHome(
-          ".codex/config.toml",
-          CODEX_TOML.replace(`[apps.${NOTION_APP}]\nenabled = false\n`, ""),
-        ),
+      () => inHome(".codex/config.toml", CODEX_TOML.replace(NOTION_APP_OFF, "")),
       [["H14", "~/.codex/config.toml leaves ChatGPT's Notion app on"]],
     ],
     [
@@ -744,6 +799,15 @@ describe("host:check", () => {
       [["H14", "codex mcp list does not show mem0 and linear enabled"]],
     ],
     [
+      "linear disabled in codex mcp list",
+      () =>
+        reply(
+          "codex mcp list",
+          CODEX_LIST.replace("-                     enabled", "-                     disabled"),
+        ),
+      [["H14", "codex mcp list does not show mem0 and linear enabled"]],
+    ],
+    [
       "a Notion server in ~/.gemini's mcp_config",
       () =>
         inHome(
@@ -767,9 +831,36 @@ describe("host:check", () => {
       [
         [
           "H14",
-          "~/.gemini/config/mcp_config.json lacks the MCP servers context7, knip, linear, paper, transitions-ui",
+          "~/.gemini/config/mcp_config.json lacks or turns off the MCP servers context7, knip, linear, paper, transitions-ui",
         ],
       ],
+    ],
+    [
+      "the expected servers each turned off",
+      () =>
+        inHome(
+          ".gemini/config/mcp_config.json",
+          json({
+            mcpServers: Object.fromEntries(
+              Object.entries(SERVERS).map(([name, server]) => [
+                name,
+                { ...server, disabled: true },
+              ]),
+            ),
+          }),
+        ),
+      [
+        [
+          "H14",
+          "~/.gemini/config/mcp_config.json lacks or turns off the MCP servers context7, knip, linear, paper, transitions-ui",
+        ],
+      ],
+    ],
+    [
+      "an expected server set to null",
+      () =>
+        inInstance("config/mcp_config.json", json({ mcpServers: { ...SERVERS, linear: null } })),
+      [["H14", "0f0f0f0f…/config/mcp_config.json lacks or turns off the MCP servers linear"]],
     ],
     [
       "Mem0 off in agy plugin list",
@@ -799,6 +890,76 @@ describe("host:check", () => {
     expect((await findings()).problems).toMatchObject(
       expected.map(([id, text]) => fails(id, text)),
     );
+  });
+
+  describe("ChatGPT's Notion app in Codex", () => {
+    const notion = ".codex/plugins/cache/openai-curated-remote/notion";
+    const NEWER = "asdk_app_newer";
+    const OLDER = "asdk_app_older";
+    const noCache = () => rm(join(home, notion), { recursive: true });
+    const release = (version: string, app: string) =>
+      inHome(`${notion}/${version}/.app.json`, json({ apps: { notion: { id: app } } }));
+    const apps = (enabled: Record<string, boolean>) => {
+      const tables = Object.entries(enabled).map(([app, on]) => `[apps.${app}]\nenabled = ${on}\n`);
+      return inHome(".codex/config.toml", CODEX_TOML.replace(NOTION_APP_OFF, tables.join("\n")));
+    };
+    const appOn = [fails("H14", "~/.codex/config.toml leaves ChatGPT's Notion app on")];
+
+    it.each<[string, () => Promise<unknown>, unknown[]]>([
+      [
+        "fails it on under the known ID, with no plugin cache",
+        async () => {
+          await noCache();
+          await apps({ [NOTION_APP]: true });
+        },
+        appOn,
+      ],
+      [
+        "fails it unnamed, with no plugin cache",
+        async () => {
+          await noCache();
+          await apps({});
+        },
+        appOn,
+      ],
+      ["passes it off under the known ID, with no plugin cache", noCache, []],
+      [
+        "fails it on under the known ID, though no cached release has that ID",
+        async () => {
+          await noCache();
+          await release("3.1.0", NEWER);
+          await apps({ [NEWER]: false, [NOTION_APP]: true });
+        },
+        appOn,
+      ],
+      [
+        "fails it on under an older release's ID",
+        async () => {
+          await release("3.0.8", OLDER);
+          await apps({ [NOTION_APP]: false, [OLDER]: true });
+        },
+        appOn,
+      ],
+      [
+        "fails it unnamed under the newest release's ID",
+        async () => {
+          await release("3.0.10", NEWER);
+          await apps({ [NOTION_APP]: false });
+        },
+        appOn,
+      ],
+      [
+        "passes it off under the newest release's ID, with an older release's ID unnamed",
+        async () => {
+          await release("3.0.10", NEWER);
+          await apps({ [NEWER]: false });
+        },
+        [],
+      ],
+    ])("%s", async (_, plant, expected) => {
+      await plant();
+      expect((await findings()).problems).toMatchObject(expected);
+    });
   });
 
   describe("fails a Notion MCP server", () => {
@@ -878,6 +1039,12 @@ describe("host:check", () => {
         "plugin:mem0:mem0: x - ✗ Not Connected\nlinear-server: y - ✔ Connected\n",
         0,
       ],
+      [
+        "can't reach linear-server",
+        "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✗ Failed to connect\n",
+        0,
+      ],
+      ["lacks linear-server", "plugin:mem0:mem0: x - ✔ Connected\n", 0],
     ])("fails a claude mcp list that %s", async (_, output, status) => {
       await reply("claude mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
@@ -886,12 +1053,45 @@ describe("host:check", () => {
     });
 
     it.each([
-      ["shows Notion", "NAME    TYPE  STATUS\nlinear  http  enabled\nnotion  http  enabled\n", 0],
-      ["fails", "NAME    TYPE  STATUS\nlinear  http  enabled\n", 1],
+      [
+        "shows Notion",
+        `${AGY_MCP_LIST}notion          http   enabled  https://mcp.notion.com/mcp\n`,
+        0,
+      ],
+      ["fails", AGY_MCP_LIST, 1],
+      ["lacks linear", AGY_MCP_LIST.replace(/^linear .*\n/m, ""), 0],
+      [
+        "shows linear disabled",
+        AGY_MCP_LIST.replace("linear          http   enabled ", "linear          http   disabled"),
+        0,
+      ],
+      [
+        "shows the servers disabled, as agy does for a config that turns them off",
+        `NAME            TYPE   STATUS    COMMAND/URL
+context7        http   disabled  https://context7.example/mcp
+knip            stdio  disabled  npx x
+linear          http   disabled  https://linear.example/mcp
+paper           http   enabled   https://paper.example/mcp
+transitions-ui  http   disabled  https://transitions-ui.example/mcp
+`,
+        0,
+      ],
     ])("fails an agy mcp list that %s", async (_, output, status) => {
       await reply("agy mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "agy mcp list"),
+      ]);
+    });
+
+    it.each(["mcp__linear", "mcp__mem0"])("fails a Codex prompt without %s", async (missing) => {
+      await reply(
+        "codex --no-daemon debug",
+        codexPrompt(
+          ["mcp__context7", "mcp__linear", "mcp__mem0"].filter((name) => name !== missing),
+        ),
+      );
+      expect((await findings({ live: true })).problems).toMatchObject([
+        fails("H14", "Codex's first prompt"),
       ]);
     });
 
@@ -914,6 +1114,24 @@ describe("host:check", () => {
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "Codex's first prompt"),
       ]);
+    });
+  });
+
+  describe("runs each CLI to its deadline", () => {
+    const options = () => ({ cwd: root, env: process.env, seconds: 1 });
+
+    it("and kills one that ignores SIGTERM", async () => {
+      const outlived = join(root, "outlived");
+      const stubborn = `process.on("SIGTERM", () => {});
+        setTimeout(() => require("fs").writeFileSync(process.argv[1], ""), 2000);`;
+      const ran = await runCommand(process.execPath, ["-e", stubborn, outlived], options());
+      expect(ran.status).toBe(-1);
+      expect(existsSync(outlived)).toBe(false);
+    });
+
+    it("and fails one that exits 0 but holds its output open past it", async () => {
+      const ran = await runCommand("sh", ["-c", "(sleep 2; echo ok) & exit 0"], options());
+      expect(ran).toEqual({ status: -1, stdout: "", stderr: "" });
     });
   });
 });

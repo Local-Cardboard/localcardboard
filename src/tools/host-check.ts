@@ -5,15 +5,17 @@
 //   npm run host:check             file checks and quick CLI listings, about a second
 //   npm run host:check -- --live   also claude mcp list, Codex's first prompt and agy mcp list,
 //                                  about 5 seconds
-// Its own process opens no key or token file or ~/.claude.json, even through a link, writes
-// nothing, and prints no setting's value or CLI output. The CLIs it runs read their own
-// sign-ins and may refresh them, as claude mcp list does with ~/.claude/.credentials.json.
+// Its own process opens no key or token file or ~/.claude.json, by its path or through a
+// symlink, writes nothing, and prints no setting's value or CLI output. The CLIs it runs read
+// their own sign-ins and may refresh them, as claude mcp list does with
+// ~/.claude/.credentials.json.
 import { execFile } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
+import { parse as parseYaml } from "yaml";
 
 const SERVER = "death-machine-server";
 const SENTINEL = "<!-- end of SERVER.local.md -->";
@@ -44,6 +46,7 @@ interface Reader {
   text(path: string): Promise<string | undefined>;
   json(path: string): Promise<unknown>;
   toml(path: string): Promise<unknown>;
+  frontMatter(path: string): Promise<unknown>;
 }
 
 interface Context extends Reader {
@@ -85,8 +88,8 @@ function reader(secrets: string[]): Reader {
     }
     return orMissing(readFile(real, "utf8"));
   }
-  // JSON.parse's and smol-toml's errors quote the text they read, so a file that doesn't
-  // parse is named alone.
+  // JSON.parse's, smol-toml's and yaml's errors quote the text they read, so a file that
+  // doesn't parse is named alone. yaml would also print its warnings, which quote it too.
   async function parsedFile(path: string, parse: (body: string) => unknown) {
     const body = await text(path);
     if (body === undefined) return undefined;
@@ -100,6 +103,10 @@ function reader(secrets: string[]): Reader {
     text,
     json: (path) => parsedFile(path, JSON.parse),
     toml: (path) => parsedFile(path, parseToml),
+    frontMatter: (path) =>
+      parsedFile(path, (body) =>
+        parseYaml(/^---\n([\s\S]*?)\n---/.exec(body)?.[1] ?? "", { logLevel: "error" }),
+      ),
   };
 }
 
@@ -296,22 +303,28 @@ async function claudeNotionAndMem0({ home, json }: Context): Promise<Finding[]> 
   return problems;
 }
 
+// The ID ChatGPT's Notion app had when Codex's config turned it off on Nov 29, 2026, for a
+// home whose plugin cache is gone.
+const KNOWN_NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
+
 // Codex's Notion plugin, once installed, names its ChatGPT app in .app.json and ships its
 // skills, so config.toml must keep that app and each skill off.
 async function codexNotionPlugin({ home, json }: Context) {
   const cache = join(home, ".codex", "plugins", "cache");
-  const apps: string[] = [];
+  const releases: { release: string; app: unknown }[] = [];
   const skills: string[] = [];
   for (const marketplace of await names(cache)) {
     const plugin = join(cache, marketplace, "notion");
     for (const release of await names(plugin)) {
       const app = get(await json(join(plugin, release, ".app.json")), "apps", "notion", "id");
-      if (typeof app === "string") apps.push(app);
+      releases.push({ release, app });
       const shipped = await names(join(plugin, release, "skills"));
       skills.push(...shipped.map((skill) => `notion:${skill}`));
     }
   }
-  return { apps, skills };
+  releases.sort((a, b) => a.release.localeCompare(b.release, "en", { numeric: true }));
+  const apps = strings(releases.map(({ app }) => app));
+  return { apps, current: apps.at(-1) ?? KNOWN_NOTION_APP, skills };
 }
 
 async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
@@ -322,7 +335,11 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
     problems.push(fail("~/.codex/config.toml configures a Notion MCP server"));
   }
   const notion = await codexNotionPlugin(context);
-  if (notion.apps.some((app) => get(codex, "apps", app, "enabled") !== false)) {
+  const appEnabled = (app: string) => get(codex, "apps", app, "enabled");
+  if (
+    [KNOWN_NOTION_APP, ...notion.apps].some((app) => appEnabled(app) === true) ||
+    appEnabled(notion.current) !== false
+  ) {
     problems.push(fail("~/.codex/config.toml leaves ChatGPT's Notion app on"));
   }
   const configured = get(codex, "skills", "config");
@@ -363,12 +380,16 @@ async function antigravityNotionAndMem0({
   ];
   for (const config of configs) {
     const servers = get(await json(config), "mcpServers");
-    const named = keysOf(servers);
-    const missing = ANTIGRAVITY_SERVERS.filter((name) => !named.includes(name));
-    if (missing.length > 0) {
-      problems.push(fail(`${shortPath(home, config)} lacks the MCP servers ${missing.join(", ")}`));
+    const off = ANTIGRAVITY_SERVERS.filter((name) => {
+      const server = get(servers, name);
+      return typeof server !== "object" || server === null || get(server, "disabled") === true;
+    });
+    if (off.length > 0) {
+      problems.push(
+        fail(`${shortPath(home, config)} lacks or turns off the MCP servers ${off.join(", ")}`),
+      );
     }
-    if (named.some((name) => isNotion(name, get(servers, name)))) {
+    if (keysOf(servers).some((name) => isNotion(name, get(servers, name)))) {
       problems.push(fail(`${shortPath(home, config)} configures a Notion MCP server`));
     }
   }
@@ -617,15 +638,18 @@ const CHECKS: Check[] = [
             : fail(`${plugin.name} versions differ: ${each.join(", ")}`),
         );
       }
-      const problems: Finding[] = [];
-      const valid: string[] = [];
+      const plugins: { name: string; path: string }[] = [];
       for (const instance of instances) {
         const folder = join(instance, "config", "plugins");
-        for (const name of await names(folder)) {
-          const ran = await run("agy", ["plugin", "validate", join(folder, name), "--json"]);
-          if (ran.status === 0 && validates(ran.stdout)) valid.push(name);
-          else problems.push(fail(`agy plugin validate fails on Antigravity's ${name} plugin`));
-        }
+        for (const name of await names(folder)) plugins.push({ name, path: join(folder, name) });
+      }
+      if (plugins.length === 0) return [...findings, fail("no Antigravity plugin to validate")];
+      const problems: Finding[] = [];
+      const valid: string[] = [];
+      for (const { name, path } of plugins) {
+        const ran = await run("agy", ["plugin", "validate", path, "--json"]);
+        if (ran.status === 0 && validates(ran.stdout)) valid.push(name);
+        else problems.push(fail(`agy plugin validate fails on Antigravity's ${name} plugin`));
       }
       return [
         ...findings,
@@ -635,12 +659,12 @@ const CHECKS: Check[] = [
   },
   {
     id: "H8",
-    async run({ home, text }) {
-      const skill = await text(join(home, ".gemini", "config", "skills", "graphify", "SKILL.md"));
-      if (skill === undefined) return [warn("Antigravity has no graphify skill")];
-      const frontMatter = /^---\n([\s\S]*?)\n---/.exec(skill)?.[1] ?? "";
+    async run({ home, frontMatter }) {
+      const skill = join(home, ".gemini", "config", "skills", "graphify", "SKILL.md");
+      const flags = await frontMatter(skill);
+      if (flags === undefined) return [warn("Antigravity has no graphify skill")];
       return [
-        /^disable-model-invocation: true$/m.test(frontMatter)
+        get(flags, "disable-model-invocation") === true
           ? ok("Antigravity runs the graphify skill only when it is typed")
           : fail("Antigravity's graphify skill lacks disable-model-invocation: true"),
       ];
@@ -687,7 +711,7 @@ const CHECKS: Check[] = [
               "t3 policy show does not show the running server holding exactly the managed policy: telemetry, Connect and webhook tasks off, and only Claude, Codex and Antigravity",
             ),
         log === undefined
-          ? warn("T3 has no boot-service.log")
+          ? fail("T3 has no boot-service.log, so dropped telemetry can't be counted")
           : drops > 0
             ? fail(
                 `boot-service.log has ${drops} "Dropped telemetry batch" lines since T3 last started`,
@@ -706,7 +730,7 @@ const CHECKS: Check[] = [
       ];
       return problemsOr(
         problems,
-        "Claude denies the claude.ai Notion connector (--live reads its MCP list), Codex and Antigravity have no Notion server, app or skill on, and Mem0 is on in all three",
+        "Claude denies the claude.ai Notion connector (--live reads its MCP list), Codex and Antigravity have no Notion server, app or skill on, Antigravity keeps its five MCP servers on, and Mem0 is on in all three",
       );
     },
   },
@@ -746,8 +770,12 @@ const CHECKS: Check[] = [
           ),
         },
         {
-          shows: "agy mcp list shows linear and no Notion",
-          passes: lists(await run("agy", ["mcp", "list"], 60), [/^linear\s/m], /notion/i),
+          shows: `agy mcp list shows ${ANTIGRAVITY_SERVERS.join(", ")} enabled, and no Notion`,
+          passes: lists(
+            await run("agy", ["mcp", "list"], 60),
+            ANTIGRAVITY_SERVERS.map((name) => new RegExp(`^${name}\\s+\\S+\\s+enabled\\s`, "m")),
+            /notion/i,
+          ),
         },
       ];
       return listings.map(({ shows, passes }) => (passes ? ok(shows) : fail(`not so: ${shows}`)));
@@ -797,31 +825,44 @@ function pluginOn(output: string, name: string): boolean {
   );
 }
 
+export function runCommand(
+  command: string,
+  args: string[],
+  { cwd, env, seconds }: { cwd: string; env: NodeJS.ProcessEnv; seconds: number },
+): Promise<Ran> {
+  const begun = performance.now();
+  return new Promise((resolve) => {
+    const child = execFile(
+      command,
+      args,
+      {
+        cwd,
+        env,
+        timeout: seconds * 1000,
+        killSignal: "SIGKILL",
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: "utf8",
+      },
+      (error, stdout, stderr) => {
+        // At the deadline execFile closes the CLI's output, so one that exited but left a
+        // child holding that output open reports exit 0.
+        const late = performance.now() - begun >= seconds * 1000;
+        const code = typeof error?.code === "number" ? error.code : -1;
+        resolve({ status: late || error ? code : 0, stdout, stderr });
+      },
+    );
+    // A CLI that reads stdin, as codex exec does, would otherwise wait out its timeout.
+    child.stdin?.end();
+  });
+}
+
 function memoizedRun(home: string, env: NodeJS.ProcessEnv): Context["run"] {
   const runs = new Map<string, Promise<Ran>>();
   return (command, args, seconds = 30) => {
     const key = [command, ...args].join("\0");
     const known = runs.get(key);
     if (known) return known;
-    const ran = new Promise<Ran>((resolve) => {
-      const child = execFile(
-        command,
-        args,
-        {
-          cwd: home,
-          env: { ...env, HOME: home },
-          timeout: seconds * 1000,
-          maxBuffer: 64 * 1024 * 1024,
-          encoding: "utf8",
-        },
-        (error, stdout, stderr) => {
-          const status = error ? (typeof error.code === "number" ? error.code : -1) : 0;
-          resolve({ status, stdout, stderr });
-        },
-      );
-      // A CLI that reads stdin, as codex exec does, would otherwise wait out its timeout.
-      child.stdin?.end();
-    });
+    const ran = runCommand(command, args, { cwd: home, env: { ...env, HOME: home }, seconds });
     runs.set(key, ran);
     return ran;
   };
