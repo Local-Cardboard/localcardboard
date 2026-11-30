@@ -8,6 +8,10 @@ next-env.d.ts
 # Agent worktrees: whole copies of the repo, one per agent.
 .claude/worktrees/
 
+# Antigravity's folder in a workspace: its hooks docs put a session's transcript and
+# artifacts in .gemini/antigravity/.
+.gemini/
+
 # Real settings never get committed; .env.example is the template.
 .env
 .env.*
