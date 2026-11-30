@@ -8,7 +8,7 @@
 
 ## Scryfall and MTGJSON
 
-Route server HTTP through `createHttpClient` in `src/lib/http-client/index.ts`, except for Moxfield as described below. Use the client for manual MTGJSON requests too. It sends the app's User-Agent and Accept header and handles rate limits.
+Route server HTTP through `createHttpClient` in `src/lib/http-client/index.ts`, except for Moxfield as described below. Use the client for every manual MTGJSON request. Shell requests with curl or wget bypass it. It sends the app's User-Agent and Accept header and handles rate limits.
 
 For a manual MTGJSON JSON lookup from the repo root, replace the final argument with the requested URL.
 
@@ -24,6 +24,6 @@ For manual Scryfall requests, use `npm run scryfall:get` or `npm run scryfall:se
 
 ## Moxfield
 
-In app code, use `getMoxfieldDeck` in `src/lib/moxfield/deck.ts` for every Moxfield request. It keeps calls more than a second apart and stops after a refusal. Only its transport, `src/lib/http-client/moxfield.ts`, reads the server secret `MOXFIELD_USER_AGENT`. Only the Moxfield and Scryfall transports import Node's network modules. Lint and `test/moxfield-fences.test.ts` check this boundary.
+In app code, use `getMoxfieldDeck` in `src/lib/moxfield/deck.ts` for every Moxfield request. It keeps calls more than a second apart and stops after a refusal. The shared client refuses Moxfield addresses. Only `getMoxfieldDeck` calls its transport. Only the transport, `src/lib/http-client/moxfield.ts`, reads the server secret `MOXFIELD_USER_AGENT`. Only the Moxfield and Scryfall transports import Node's network modules. Lint and `test/moxfield-fences.test.ts` check this boundary.
 
 For a manual request on Ronny's server, first read `~/moxfield-research/README.md`. Use only the tool there and follow its rate, sender and User-Agent rules.

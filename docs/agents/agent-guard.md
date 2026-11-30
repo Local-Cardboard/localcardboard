@@ -2,11 +2,11 @@
 
 Claude's shell calls in a checkout of this repository go through one guard first, `.claude/hooks/agent-guard.mjs` (decision 147). Codex's and Antigravity's go through it once `npm run guard:install` registers it for them (Installing it). It reads the call as the shell would run it, checks it against the rules below, and stops one that breaks an enforced rule, with the rule's name and what to do instead. Until Ronny writes a `mode.json` (Modes), only K1 is enforced: every other rule records what it catches and stops nothing.
 
-## On the shared server
+## Process cleanup
 
-Read `/home/lcb-claude/localcardboard/SERVER.local.md` for host limits, tools and runbooks. Worktrees have no local copy. Stop only a PID you started, or one whose working directory or arguments are inside your worktree. Never kill by name or pattern (`pkill`, `killall`, `kill $(pgrep …)`) or pause a process with `kill -STOP`. Rule K1 covers Claude's shell calls, and Codex's and Antigravity's once `npm run guard:install` registers it; `test/process-kill-fence.test.ts` covers repo code and scripts.
+Stop only a process you started or one whose working directory or arguments put it inside your worktree. Stop it by PID. Never kill by name or pattern or pause a process with SIGSTOP. Rule K1 checks shell calls and `test/process-kill-fence.test.ts` checks repository code and scripts.
 
-One exception, on Ronny's server only: a `~/.claude/remote/srv/<id>/server` or `ccd-cli` process is the Claude desktop app on Ronny's Mac reconnecting over SSH. Check that its parent is 1 and it has no children, stop it by its PID, then tell Ronny. Never touch a process under `t3code.service`.
+On the shared server, read `/home/lcb-claude/localcardboard/SERVER.local.md` for host limits, tools and runbooks. Worktrees have no local copy. The server file gives one host-only exception for an orphaned Claude desktop reconnect process. Verify that the process matches the identification under “Background work” in the server file, its parent is PID 1, and it has no children. Then stop that PID and tell Ronny. Never touch a process under `t3code.service`.
 
 ## When it stops a call
 

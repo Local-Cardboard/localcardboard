@@ -12,10 +12,6 @@ No agent keeps notes of its own beside it. Claude's own memory folder is switche
 - At a session's first prompt, when it has at least 20 characters by default, the hooks search Mem0 and add up to five memories to the prompt. Later prompts get no automatic search.
 - The plugin adds one tool, `search_memories`, and six skills. You call `search_memories` yourself and may run the `status` skill. Ronny types the other five: `search`, `remember`, `forget`, `pause` and `resume`.
 
-## Resuming a thread
-
-After compaction, a handoff or a provider switch, read the T3 thread with `t3_thread_read` before editing. A handoff carries at most 64 KB and omits attachments, tool state and reasoning.
-
 ## Before a task
 
 - Read the memories the hooks added to your first prompt.
@@ -38,7 +34,7 @@ After compaction, a handoff or a provider switch, read the T3 thread with `t3_th
 - With no Linear issue, put the comment on the PR.
 - A memory can lose that detail. The next agent on the issue reads its comments.
 
-## Handing work to another agent
+## Resuming or handing off a thread
 
 - After a compaction, a handoff or a switch of provider, read this thread's record with T3's `t3_thread_read` before the next edit. A handoff carries at most 64 KB, and it drops attachments, tool state and reasoning.
 - Put a file that another agent must read in the worktree or in `~/.t3/userdata/attachments`. Never hand over a path under `$TMPDIR` or `/tmp`.

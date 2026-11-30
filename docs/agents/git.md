@@ -2,7 +2,7 @@
 
 ## Pushing and reviewing
 
-Merge through a PR whose current head includes current `main` by merge or rebase and has green CI (decision 21). There is no merge queue.
+Merge through a PR whose current head includes current `main` by merge or rebase and has green CI (decision 21). For an already-pushed branch, merge `origin/main` into it so the update can be pushed without force. See rule G2 in the [shell guard](agent-guard.md). There is no merge queue.
 
 - Bun installs the shared Git hooks from `package.json` during `prepare`. Pre-commit runs `next typegen` to generate route types before checking staged files.
 - Pre-push checks formatting on changed files. A TypeScript or lint configuration change runs Oxlint across the project, including changes under `docs/`. Otherwise it lints changed JavaScript files. Code changes outside `docs/` also run route type generation, typechecking and both Knip passes. See the usage comment in `src/tools/pre-push.ts` for the path rules and `test/pre-push.test.ts` for coverage.

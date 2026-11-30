@@ -2,24 +2,24 @@
 
 ## Imports
 
-- Route the command line, connection and exit through `runImportCommand`. Put staging tables and `COPY` in `src/db/staging.ts`. Lint checks both boundaries.
-- Read [decisions](../adr/) 33, 34, 35, 36, 39 and 46 before changing an import. Cite any decision the code departs from. `test/version-bump.test.ts` checks decision 36's version bump.
-- Describe what the import loads and when it runs in its usage comment. Name the script and each flag, and say when each flag applies. `test/import-command.test.ts` checks the script and flag names.
+- Route the command line, connection and exit through `runImportCommand` (`src/imports/command.ts`). Put staging tables and `COPY` in `src/db/staging.ts`. Lint checks both boundaries.
+- Follow [decisions](../adr/) 33, 34, 35, 36, 39 and 46 before changing an import. Cite any decision the code departs from. `test/version-bump.test.ts` checks decision 36's version bump.
+- Keep each import's usage comment accurate about what it loads, when it runs and when each flag is used (checked in review), and name its script and every flag (`test/import-command.test.ts`).
 - Use the [commands guide](commands.md) to generate and apply migrations or run an import.
 
 ## Schema and SQL
 
-- Match migrations to `src/db/schema.ts`, including column types, defaults, nullability, storage, generated expressions, enums, indexes and constraints. Numeric checks must refuse `'NaN'`. See `test/schema.test.ts`.
-- Each search condition must evaluate to true or false in SQL. Only `NEEDS_A_COPY` on an unstocked printing may evaluate to `NULL`. See `test/search-negation.test.ts`.
-- In a `sql` template, name a call nested in another call as a const first; one call to a named helper may stay. In any template literal, join only a named list, never one built in place. Lint checks both.
+- Match migrated columns (types, defaults, `NOT NULL`, `STORAGE MAIN`, generated expressions), enums, indexes, constraints and `numeric` `CHECK` constraints refusing `'NaN'` to `src/db/schema.ts` (`test/schema.test.ts`).
+- Search conditions never evaluate to SQL `NULL`, except `NEEDS_A_COPY` on unstocked printings (`test/search-negation.test.ts`; see [building a search word](search-words.md)).
+- In a `sql` template, move nested calls into named constants (one call to a named helper may stay). Build any list as a named constant before joining it inside a template literal. Lint checks both.
 
-Use the owning module for these tables and search filters. Lint checks the boundary.
+Use the owning module for these tables and `src/db/search/` filters. Lint checks the boundary.
 
-| Table or filter | Owner |
+| Table or `src/db/search/` filter | Owner |
 | --- | --- |
 | `import_run` | `src/db/import-run.ts` |
 | `card_price` | `src/db/prices.ts` |
 | `stock_line`, `stock_arrival`, `dropped_stock_line` | `src/db/stock.ts` |
 | `moxfield_pace` | `src/lib/moxfield/pace.ts` |
-| `isShown` | `src/db/shown-printings.ts` |
-| `countedShops` | `src/db/shops.ts` |
+| `isShown` (filter) | `src/db/shown-printings.ts` |
+| `countedShops` (filter) | `src/db/shops.ts` |

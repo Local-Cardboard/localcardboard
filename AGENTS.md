@@ -1,24 +1,20 @@
 # Local Cardboard
 
-Local Cardboard helps Magic players in Tulsa find a card in stock at a local game shop and sends them to the shop.
+Local Cardboard helps Magic players find a card in stock at a local game shop and sends them to the shop, starting in Tulsa.
 
-Install dependencies with `bun install --frozen-lockfile`, never `npm install` or `npm ci`. Run scripts with npm on Node. `npm run typecheck` generates Next.js route types and runs Bun's checker. `npm run build` runs in GitHub Actions, not on the development server.
+Install with `bun install --frozen-lockfile` and run scripts with npm on Node. Use `npm run typecheck` to generate Next.js route types and run Bun's checker. GitHub Actions runs `npm run build`. Skip local production builds on the shared server.
 
-## Every task
+Before editing an area the session's Mem0 results missed, use `search_memories`. After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing. See [session context](docs/agents/memory.md).
 
-- Before editing an area the session's Mem0 results didn't cover, search it with `search_memories`. After a handoff, compaction or provider switch, read the thread with `t3_thread_read` before the next edit. See [session context](docs/agents/memory.md).
-- Code, tests, comments and docs use the words in [the glossary](GLOSSARY.md); `test/glossary.test.ts` fails on an avoided word.
-- Decision 49 is `docs/adr/0049-*.md`. Read the decisions an area cites before changing it, and cite the one your code departs from.
-- Never fix a side finding in the same thread. File it as the [Linear guide](docs/agents/linear.md) says, or list it in the finish report when the thread has no Linear tools.
-- Stop only a process you started or one inside your worktree, by PID. Never kill by name or pattern (`pkill`, `killall`) or pause with `kill -STOP`: other agents share the machine. The one host exception is in the [shell guard guide](docs/agents/agent-guard.md).
+Use the [glossary](GLOSSARY.md) in code, tests, comments, docs and replies. Keep side findings out of the current change and follow the [Linear guide](docs/agents/linear.md) for filing and reporting them.
 
 ## Read for your task
 
-- Product language, architecture or hosting decisions — [terms and decisions](docs/agents/domain.md), [architecture](docs/architecture.md).
-- Finding code and its dependencies — [code graph](docs/agents/code-graph.md).
-- Shop stock, external requests, card images or credentials — [data sources](docs/agents/data-sources.md). For manual Scryfall queries, read [asking Scryfall](docs/agents/scryfall.md).
-- Imports, migrations or SQL — [database and import rules](docs/agents/database.md). For search syntax, read [building a search word](docs/agents/search-words.md).
-- Player or shop interfaces — [frontend](docs/agents/frontend.md). For Paper boards, read [designing with Ronny](docs/agents/design.md).
-- Running commands or tests — [commands](docs/agents/commands.md). When writing or debugging tests, read [test isolation](docs/agents/testing.md).
-- Pushing, reviewing or merging — [Git and CI](docs/agents/git.md).
-- Shared-server limits, processes or blocked commands — [shell guard and host instructions](docs/agents/agent-guard.md).
+- **Architecture, hosting or a design decision** — [architecture](docs/architecture.md) and [recording terms and decisions](docs/agents/domain.md).
+- **Finding code and dependencies** — [code graph](docs/agents/code-graph.md).
+- **Shop stock, card images, credentials, Scryfall, MTGJSON or Moxfield** — [data sources](docs/agents/data-sources.md). For manual Scryfall queries, use [asking Scryfall](docs/agents/scryfall.md).
+- **Imports, migrations, schema or SQL** — [database and imports](docs/agents/database.md). For search syntax, use [building a search word](docs/agents/search-words.md).
+- **UI, components, CSS, browser support or Next.js** — [frontend](docs/agents/frontend.md) and [design rules](DESIGN.md). For Paper boards, use [designing with Ronny](docs/agents/design.md).
+- **Running, writing or debugging tests** — [testing](docs/agents/testing.md). For other scripts, use [commands](docs/agents/commands.md).
+- **Pushing, reviewing, merging or changing CI** — [Git and CI](docs/agents/git.md).
+- **Shared-server limits, process cleanup or a blocked shell command** — [shell guard and host instructions](docs/agents/agent-guard.md).
