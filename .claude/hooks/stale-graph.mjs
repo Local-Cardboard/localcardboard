@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const quietly = { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] };
@@ -46,7 +46,16 @@ function stale(top, now, state) {
   return false;
 }
 
-export function updateStaleGraph(cwd, { graphify, cutoffMs }) {
+/** The repository holding `folder`: its git folder, the same for each of its worktrees. */
+function repositoryOf(folder) {
+  const git = ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"];
+  return realpathSync(execFileSync("git", git, quietly).trim());
+}
+
+export function updateStaleGraph(cwd, { graphify, cutoffMs, repo }) {
+  // git status and graphify read a checkout's own settings and files, so they run only
+  // in a checkout of the repository this hook came from, never wherever a call says.
+  if (repositoryOf(cwd) !== repositoryOf(repo)) return;
   const top = execFileSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], quietly).trim();
   const state = join(top, "graphify-out", "graph-update.state");
   const now = checkout(top);

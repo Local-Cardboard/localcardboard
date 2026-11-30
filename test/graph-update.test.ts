@@ -75,13 +75,18 @@ describe("the graph-update hook", () => {
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
   /** Runs the hook as a turn ends in `cwd`; returns its exit code, its output and graphify's calls. */
-  const stop = (cwd = repo, bin = graphify, cutoff = "") => {
+  const stop = (cwd = repo, bin = graphify, cutoff = "", ownRepo = repo) => {
     rmSync(calls, { force: true });
     const input = JSON.stringify({ hook_event_name: "Stop", cwd, stop_hook_active: false });
     const ran = spawnSync("node", [hook], {
       input,
       encoding: "utf8",
-      env: { ...process.env, LCB_GRAPHIFY: bin, LCB_GRAPHIFY_CUTOFF_MS: cutoff },
+      env: {
+        ...process.env,
+        LCB_GRAPHIFY: bin,
+        LCB_GRAPHIFY_CUTOFF_MS: cutoff,
+        LCB_GRAPH_REPO: ownRepo,
+      },
     });
     const made = existsSync(calls) ? readFileSync(calls, "utf8") : "";
     return { code: ran.status, said: ran.stdout + ran.stderr, calls: made };
@@ -90,7 +95,7 @@ describe("the graph-update hook", () => {
 
   const callsAfterUpdate = (cwd = repo, bin = graphify) => {
     rmSync(calls, { force: true });
-    updateStaleGraph(cwd, { graphify: bin, cutoffMs: 50_000 });
+    updateStaleGraph(cwd, { graphify: bin, cutoffMs: 50_000, repo });
     return existsSync(calls) ? readFileSync(calls, "utf8") : "";
   };
   const ranOnce = () => `update . in ${repo}\n`;
@@ -174,6 +179,21 @@ describe("the graph-update hook", () => {
     git("checkout", "-q", "--detach", git("rev-list", "--max-parents=0", "HEAD").trim());
     expect(callsAfterUpdate()).toBe(ranOnce());
     expect(callsAfterUpdate()).toBe("");
+  });
+
+  it("updates a worktree of the same repository, and nothing in another one", () => {
+    rmSync(graph(), { force: true });
+    const worktree = join(home, "worktree");
+    git("worktree", "add", "-q", worktree);
+    mkdirSync(join(worktree, "graphify-out"));
+    expect(callsAfterUpdate(join(worktree, "src"))).toBe(`update . in ${worktree}\n`);
+
+    const other = join(home, "other");
+    execFileSync("git", ["init", "-q", "-b", "main", other]);
+    expect(callsAfterUpdate(other)).toBe("");
+    expect(stop(other)).toEqual(quiet);
+    // With no stand-in, the hook's own repository is this checkout's, not the fixture's.
+    expect(stop(repo, graphify, "", "")).toEqual(quiet);
   });
 
   it("makes the graph when there is none", () => {
