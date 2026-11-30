@@ -166,7 +166,11 @@ describe("guard:install", () => {
     expect(
       JSON.parse(hook(home, "antigravity", call("antigravity", KILL_CASE)).stdout).decision,
     ).toBe("deny");
-    expect(hook(home, "antigravity", call("antigravity", "git status")).stdout).toBe("{}");
+    expect(hook(home, "antigravity", call("antigravity", "git status"))).toEqual({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    });
     expect(status(paths).lines).toContain("heartbeat codex: 0 min ago");
 
     rmSync(current);

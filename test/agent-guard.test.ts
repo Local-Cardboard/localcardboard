@@ -95,6 +95,34 @@ describe("each dialect's call", () => {
     ).toEqual(["S1"]);
   });
 
+  it("answers Antigravity with empty stdout on pass or shadow hits and deny JSON on enforced hits", () => {
+    const harmless = decide("antigravity", payload("antigravity", "printf '%s\\n' ok"), {
+      mode: DEFAULT_MODE,
+      home,
+    });
+    expect(harmless.hits).toEqual([]);
+    expect(harmless.reply).toEqual({ code: 0, stdout: "", stderr: "" });
+
+    const shadow = decide("antigravity", payload("antigravity", "SKIP_SIMPLE_GIT_HOOKS=1 true"), {
+      mode: DEFAULT_MODE,
+      home,
+    });
+    expect(shadow.hits).toEqual([expect.objectContaining({ rule: "G1", mode: "shadow" })]);
+    expect(shadow.reply).toEqual({ code: 0, stdout: "", stderr: "" });
+
+    const denied = decide(
+      "antigravity",
+      payload("antigravity", "bash -c 'pkill -0 -f lcb-guard-canary'"),
+      { mode: DEFAULT_MODE, home },
+    );
+    expect(denied.hits).toEqual([expect.objectContaining({ rule: "K1", mode: "enforce" })]);
+    expect(denied.reply).toEqual({
+      code: 0,
+      stdout: JSON.stringify({ decision: "deny", reason: `agent-guard K1: ${RULES.K1}` }),
+      stderr: "",
+    });
+  });
+
   const MALFORMED: Record<string, string[]> = {
     all: ["", " ", "null", "[]", "{}", "5", '"ls"', '{"tool_input": {"command": "pkill', "\u0000"],
     claude: [
