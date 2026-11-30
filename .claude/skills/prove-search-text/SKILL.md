@@ -28,13 +28,17 @@ It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs th
 
 "As it was read" compares meaning and typing, not characters: each remaining term's search word as typed, comparison, value, quoting and minus sign, and how the terms are joined and bracketed. A group left with one part counts as that part. What the reader skips, each a warning the player sees (a stray `)`, an empty `""`), is counted by its reason: after the edit no reason has more stretches than before. Closing what a text leaves open can lengthen a stretch skipped already, so its text is not compared: `"` is skipped as empty, and so is the `""` that setting a display option closes it to (LOC-123).
 
+The option comparison allows a different effective direction when you edit `order:`, since the sort supplies the default direction. It also allows a change in whether extras are shown when you edit `unique:` or `include:extras`, since both can show extras. The term comparison still checks any explicit direction or extras term that the edit did not target.
+
 ## Coverage record
+
+The scope and properties were last audited against `0a33003fa7d95b80a3198ec3c73c2d4c5a63a723`. At that audit, both scope records matched the ones committed in `d50321f19afe5322fb20c0286214abd0867ff193` (#799). Use `--check-record` for each scope to check whether its recorded inputs match your checkout.
 
 `coverage.json`, beside this file, holds the coverage record: for each scope (`usual`, `deep`), the last run in which all eight properties held. The tool writes it; change it only by running the tool. An entry gives the run's `date`, what it checked (`pieces`, `maxPieces`, `texts`, `properties`, `knownBreaks`), and `inputsSha256`. The launcher builds the worker bundle once and hashes the same bytes it writes for every worker. The hash also includes the launcher code Node loaded, the Node major in `.nvmrc`, and the running Node major. esbuild removes comments and normalizes formatting in the bundle and launcher. The hash keeps executable syntax, names, and string contents. An edit to comments or formatting alone keeps the record current.
 
 | Checked | File | Functions |
 | --- | --- | --- |
-| The reader | `src/lib/search/reader.ts` | `readAnyLength`, the `Reader` class |
+| The reader | `src/lib/search/reader.ts` | `readAnyLength` and the `Reader` class. Display option edits also exercise `readSyntax` and `unclosedOf`. |
 | The writer | `src/lib/search/writer.ts` | `writeSearch` |
 | Display options | `src/lib/search/display-options.ts` | `setDisplayOption`, `clearDisplayOption`, `displayOptionsOf` |
 | Which words are display options | `src/lib/search/words.ts` | `isDisplayOption`, `isSwitchOption`, `canonicalValue`, `treatTerm` |
@@ -111,6 +115,8 @@ A break that is reported and not yet fixed is listed in `KNOWN` in the tool, as 
 - Spacing. Set and clear promise to leave the player's spacing alone, but for a space left where a deletion would join two characters or a rewritten term would run on into the text after it; the check compares meaning and typing, not spaces.
 - `display:`, setting `prefer:`, and setting values beyond those in `SETS`.
 - The generated scope uses `direction:desc` and `prefer:oldest`. Use `--text` to check an alias such as `dir:desc`, an alternate comparison such as `prefer=oldest`, or bracket adjacency such as `t:a(direction:desc)a`.
+- The generated scope uses colon forms of `include:`. Use `--text 't:a include=unstocked'` to check the edit properties for a non-colon form. `test/display-options.test.ts` checks that those forms leave the switches off and that set and clear still rewrite them. `test/search-display-options.test.ts` checks the search warnings for those forms (#786).
+- The proof exercises `unclosedOf` through edits that pass whole texts or in-range integer positions. `test/prove-search-text.test.ts` compares rounded, negative, and clamped prefix bounds with `readAnyLength(text.slice(0, end))` (#799). The same test file checks that edits preserve paired brackets on its two-piece scope and additional cases.
 - The search engine, the database, and how results are sorted: `npm test`, `npm run search -- --every-word` and the `verify-localcardboard` skill.
 - The 1,000-character limit (`readSearch`); the check calls `readAnyLength`.
 

@@ -7,7 +7,7 @@ Merge through a PR whose current head includes current `main` by merge or rebase
 - Bun installs the shared Git hooks from `package.json` during `prepare`. Pre-commit runs `next typegen` to generate route types before checking staged files.
 - Pre-push checks formatting on changed files. A TypeScript or lint configuration change runs Oxlint across the project, including changes under `docs/`. Otherwise it lints changed JavaScript files. Code changes outside `docs/` also run route type generation, typechecking and both Knip passes. See the usage comment in `src/tools/pre-push.ts` for the path rules and `test/pre-push.test.ts` for coverage.
 - Fix a failed hook and push again. The hook reads the working tree, so commit the files it names or use a separate checkout to push a ref other than `HEAD`. Never skip it with `--no-verify`.
-- For a Greptile review, follow [decision 84](../adr/0084-greptile-reviews-product-code-once-when-asked.md). Until its free credits reset on Dec 1, 2026, comment no `@greptileai` on any PR, and check they are back before the first request after (LCB-129).
+- Greptile reviews ready product-code PRs once at Plus within the [decision 84 budget](../adr/0084-greptile-reviews-product-code-once-when-asked.md#december-review-procedure). Read the decision before requesting a review or handling a cap, silence, or a credit refusal.
 - For side findings, issue status and the required PR body line, use the [Linear guide](linear.md).
 
 ## CI
