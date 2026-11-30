@@ -11,7 +11,7 @@
 
 - Match migrations to `src/db/schema.ts`, including column types, defaults, nullability, storage, generated expressions, enums, indexes and constraints. Numeric checks must refuse `'NaN'`. See `test/schema.test.ts`.
 - Each search condition must evaluate to true or false in SQL. Only `NEEDS_A_COPY` on an unstocked printing may evaluate to `NULL`. See `test/search-negation.test.ts`.
-- In a `sql` template, move nested calls into named constants. A call to one named helper may stay. Build a list before joining it inside a template literal.
+- In a `sql` template, name a call nested in another call as a const first; one call to a named helper may stay. In any template literal, join only a named list, never one built in place. Lint checks both.
 
 Use the owning module for these tables and search filters. Lint checks the boundary.
 

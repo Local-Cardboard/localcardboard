@@ -4,9 +4,9 @@ Claude's shell calls in a checkout of this repository go through one guard first
 
 ## On the shared server
 
-Read `/home/lcb-claude/localcardboard/SERVER.local.md` for host limits, tools and runbooks. Worktrees have no local copy. For project processes, stop only a PID you started or one whose working directory or arguments are inside your worktree. Never kill by name or pattern or pause a process with SIGSTOP. Rule K1 and `test/process-kill-fence.test.ts` cover the forbidden commands.
+Read `/home/lcb-claude/localcardboard/SERVER.local.md` for host limits, tools and runbooks. Worktrees have no local copy. Stop only a PID you started, or one whose working directory or arguments are inside your worktree. Never kill by name or pattern (`pkill`, `killall`, `kill $(pgrep …)`) or pause a process with `kill -STOP`. Rule K1 covers Claude's shell calls, and Codex's and Antigravity's once `npm run guard:install` registers it; `test/process-kill-fence.test.ts` covers repo code and scripts.
 
-On this host, the server instructions name one additional cleanup case for an orphaned Claude desktop reconnect process. Follow the exact identification, parent and child checks there before stopping its PID, then tell Ronny.
+One exception, on Ronny's server only: a `~/.claude/remote/srv/<id>/server` or `ccd-cli` process is the Claude desktop app on Ronny's Mac reconnecting over SSH. Check that its parent is 1 and it has no children, stop it by its PID, then tell Ronny. Never touch a process under `t3code.service`.
 
 ## When it stops a call
 

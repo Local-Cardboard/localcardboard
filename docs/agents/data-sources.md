@@ -16,7 +16,7 @@ For a manual MTGJSON JSON lookup from the repo root, replace the final argument 
 npx tsx --input-type=module -e 'import { createHttpClient } from "./src/lib/http-client/index.ts"; console.log(await createHttpClient().getText(process.argv[1], "application/json"))' 'MTGJSON_URL'
 ```
 
-For manual Scryfall requests, use the [Scryfall commands](scryfall.md). Every Scryfall request from code or by hand waits for the machine's turn in `src/lib/http-client/scryfall-pace.ts`, at most one a second across all processes (decision 139).
+For manual Scryfall requests, use `npm run scryfall:get` or `npm run scryfall:search` ([asking Scryfall](scryfall.md)), never curl. Every Scryfall request from code or by hand waits for the machine's turn in `src/lib/http-client/scryfall-pace.ts`, at most one a second across all processes (decision 139).
 
 - Send each paced request once through `src/lib/http-client/scryfall-transport.ts`. The transport must never resend it on its own. Keep Scryfall addresses in the modules that build the requests. Project code must never invoke curl or wget.
 - Only tests may give the client a fake network, stand-in server or pace. No test sends to Scryfall. Workers load `test/refuse-scryfall.ts`, child Node processes load `test/refuse-scryfall-lookups.ts`, and commands enforce `src/lib/http-client/scryfall-refusal.ts`.
