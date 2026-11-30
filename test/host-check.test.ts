@@ -4,8 +4,11 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { install, pathsFor } from "../src/tools/agent-guard-install";
 import { checkHost, runCommand } from "../src/tools/host-check";
+import { commit, guardRepo } from "./agent-guard-repo";
 
 const SERVER = "death-machine-server";
 const INSTANCE_ID = "0f".repeat(32);
@@ -252,6 +255,11 @@ beforeEach(async () => {
     ]),
   );
   await reply("agy mcp list", AGY_MCP_LIST);
+  using db = new DatabaseSync(join(home, ".t3/userdata/statev2.sqlite"));
+  db.exec(`
+    CREATE TABLE orchestration_v2_projection_provider_turns (run_attempt_id TEXT, started_at TEXT, completed_at TEXT);
+    CREATE TABLE orchestration_v2_projection_run_attempts (attempt_id TEXT, provider TEXT);
+  `);
   await reply(
     "claude mcp list",
     "Checking MCP server health…\n\nplugin:mem0:mem0: python3 mcp_server.py - ✔ Connected\nlinear-server: https://mcp.linear.app/mcp (HTTP) - ✔ Connected\n",
@@ -268,17 +276,22 @@ const environment = () => ({
   REPLIES: join(root, "replies"),
 });
 
-async function check({ live = false } = {}) {
-  return checkHost({ home, hostname: SERVER, live, env: environment() });
+async function check({ live = false, repo }: { live?: boolean; repo?: string } = {}) {
+  return checkHost({ home, hostname: SERVER, live, env: environment(), repo });
 }
 
-async function findings(options?: { live?: boolean }) {
+const NOT_INSTALLED = "no release is installed: run npm run guard:install";
+
+async function findings(options?: { live?: boolean; repo?: string }) {
   const { lines, failed } = await check(options);
   const parsed = lines.flatMap((line) => {
     const [, verdict, id, text] = /^(ok|warn|FAIL)\s+(H\d+)\s+(.*)$/.exec(line) ?? [];
     return verdict && id && text ? [{ verdict, id, text }] : [];
   });
-  return { failed, all: parsed, problems: parsed.filter(({ verdict }) => verdict !== "ok") };
+  const notInstalled = ({ verdict, id, text }: (typeof parsed)[number]) =>
+    verdict === "warn" && id === "H10" && text === NOT_INSTALLED;
+  const problems = parsed.filter((one) => one.verdict !== "ok" && !notInstalled(one));
+  return { failed, all: parsed, problems };
 }
 
 const fails = (id: string, text: string) => ({
@@ -302,8 +315,18 @@ describe("host:check", () => {
       "H7",
       "H8",
       "H9",
+      "H10",
+      "H11",
       "H12",
       "H14",
+    ]);
+    expect(all.filter(({ id }) => id === "H10" || id === "H11")).toEqual([
+      { verdict: "warn", id: "H10", text: NOT_INSTALLED },
+      {
+        verdict: "ok",
+        id: "H11",
+        text: "no provider ran a turn in T3 in the last 24 h",
+      },
     ]);
   });
 
@@ -331,7 +354,7 @@ describe("host:check", () => {
 
   describe("from the command line", () => {
     const command = (...args: string[]) =>
-      spawnSync(process.execPath, ["src/tools/host-check.ts", ...args], {
+      spawnSync(process.execPath, ["--import", "tsx", "src/tools/host-check.ts", ...args], {
         env: { ...environment(), HOME: home },
         encoding: "utf8",
       });
@@ -1019,6 +1042,176 @@ describe("host:check", () => {
       ["H14", "~/.codex/config.toml does not turn the mem0 plugin on"],
       ["H14", expect.stringContaining("0f0f0f0f… does not load the mem0 plugin")],
     ]);
+  });
+
+  describe("the shell guard", () => {
+    const guard = () => join(home, ".local/share/lcb-agent-guard");
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const activityFile = () => join(home, ".t3/userdata/statev2.sqlite");
+    const threads = (ran: Record<string, number>) => {
+      using db = new DatabaseSync(activityFile());
+      db.exec(`
+        DELETE FROM orchestration_v2_projection_provider_turns;
+        DELETE FROM orchestration_v2_projection_run_attempts;
+      `);
+      const attempt = db.prepare(
+        "INSERT INTO orchestration_v2_projection_run_attempts VALUES (?, ?)",
+      );
+      const turn = db.prepare(
+        "INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, NULL)",
+      );
+      for (const [provider, hours] of Object.entries(ran)) {
+        attempt.run(provider, provider);
+        turn.run(provider, hoursAgo(hours));
+      }
+    };
+    const beat = (hours: Record<string, number>) =>
+      Promise.all(
+        Object.entries(hours).map(([dialect, ago]) =>
+          write(join(guard(), `heartbeat.${dialect}`), `${hoursAgo(ago)}\n`, 0o600),
+        ),
+      );
+    const guardOf = async (options?: { repo?: string }) => {
+      const { failed, all } = await findings(options);
+      return { failed, found: all.filter(({ id }) => id === "H10" || id === "H11") };
+    };
+    const never = (dialect: string) =>
+      `${dialect} ran no call through the guard in the last 24 h (heartbeat never)`;
+
+    it("warns before guard:install runs, for each provider that ran in T3 in the last 24 h", async () => {
+      threads({ claudeAgent: 1, antigravity_2: 2, codex: 30, cursor: 1 });
+      expect(await guardOf()).toEqual({
+        failed: false,
+        found: [
+          { verdict: "warn", id: "H10", text: NOT_INSTALLED },
+          { verdict: "warn", id: "H11", text: never("claude") },
+          { verdict: "warn", id: "H11", text: never("antigravity") },
+        ],
+      });
+      await rm(activityFile());
+      expect((await guardOf()).found).toContainEqual({
+        verdict: "warn",
+        id: "H11",
+        text: "T3 activity could not be read, so the providers that ran are unknown",
+      });
+    });
+
+    it.each([
+      ['{"default":"off"}', "mode.json turns off P0, K1, K2, G1, G2, S1, R1, B1"],
+      ["{ not a mode", "mode.json: mode.json is not a mode, so every rule is enforced"],
+    ])("fails mode.json %s even before guard:install runs", async (mode, said) => {
+      await write(join(guard(), "mode.json"), mode, 0o600);
+      const { failed, problems } = await findings();
+      expect(problems).toEqual([fails("H10", said)]);
+      expect(failed).toBe(true);
+    });
+
+    it("fails a decision log others can read even before guard:install runs", async () => {
+      await write(join(guard(), "decisions.jsonl"), "", 0o644);
+      expect((await findings()).problems).toEqual([
+        fails("H10", "decisions.jsonl is 644, wider than the guard's 0600"),
+      ]);
+    });
+
+    it.each(["mode.json", "heartbeat.codex", "decisions.jsonl", "decisions.jsonl.1"])(
+      "refuses to read a guard's %s that has become a link to a key",
+      async (name) => {
+        await inHome(".codex/auth.json", "sekrit", 0o000);
+        await mkdir(guard(), { recursive: true });
+        await symlink(join(home, ".codex/auth.json"), join(guard(), name));
+        const { lines, failed } = await check();
+        const refused = `could not run: ~/.local/share/lcb-agent-guard/${name} leads to a key or token file`;
+        expect(lines.filter((line) => line.includes(refused))).toEqual([
+          expect.stringMatching(/^FAIL\s+H10\s/),
+          expect.stringMatching(/^FAIL\s+H11\s/),
+        ]);
+        expect(lines.join("\n")).not.toMatch(/sekrit|EACCES/);
+        expect(failed).toBe(true);
+      },
+    );
+
+    describe("once guard:install has run", () => {
+      let repo: string;
+      beforeEach(() => {
+        repo = guardRepo(root, { smallTable: true }).repo;
+        install(pathsFor(home, repo));
+      });
+
+      it("passes the release origin/main holds, registered, with a fresh heartbeat for each dialect", async () => {
+        await beat({ claude: 0, codex: 1, antigravity: 23 });
+        threads({ claudeAgent: 0, codex: 0, antigravity: 0 });
+        const { failed, found } = await guardOf({ repo });
+        expect(found).toEqual([
+          {
+            verdict: "ok",
+            id: "H10",
+            text: expect.stringMatching(/^the installed guard matches origin\/main/),
+          },
+          {
+            verdict: "ok",
+            id: "H11",
+            text: "every dialect ran a call through the guard in the last 24 h",
+          },
+        ]);
+        expect(failed).toBe(false);
+      });
+
+      it("fails a stale heartbeat only for a provider that ran in T3 in the last 24 h", async () => {
+        await beat({ claude: 0, codex: 25 });
+        threads({ claudeAgent: 0, codex: 3 });
+        const { failed, found } = await guardOf({ repo });
+        expect(found).toEqual([
+          { verdict: "ok", id: "H10", text: expect.any(String) },
+          {
+            verdict: "FAIL",
+            id: "H11",
+            text: "codex ran no call through the guard in the last 24 h (heartbeat 1500 min ago)",
+          },
+        ]);
+        expect(failed).toBe(true);
+        threads({ claudeAgent: 0 });
+        expect((await guardOf({ repo })).found[1]).toEqual({
+          verdict: "ok",
+          id: "H11",
+          text: "claude ran in T3 in the last 24 h, each with a heartbeat in that time",
+        });
+        await rm(activityFile());
+        expect((await guardOf({ repo })).found[1]).toEqual(
+          fails("H11", "T3 activity could not be read"),
+        );
+      });
+
+      it("fails a release origin/main has moved past, and a registration or lcb.rules gone", async () => {
+        await beat({ claude: 0, codex: 0, antigravity: 0 });
+        await write(join(repo, ".claude/hooks/call.mjs"), "// changed\n");
+        const next = commit(repo, "a change to the parser").slice(0, 12);
+        await rm(join(instance, "config/hooks.json"));
+        await rm(join(home, ".codex/rules/lcb.rules"));
+        const { failed, problems } = await findings({ repo });
+        expect(problems).toEqual([
+          fails(
+            "H10",
+            `origin/main ${next} changed .claude/hooks/call.mjs: run npm run guard:install`,
+          ),
+          fails("H10", ".codex/rules/lcb.rules doesn't register the guard"),
+          fails("H10", "0f0f0f0f…/config/hooks.json doesn't register the guard"),
+        ]);
+        expect(failed).toBe(true);
+      });
+
+      it("refuses to read a host hooks file that has become a link to a key", async () => {
+        await beat({ claude: 0, codex: 0, antigravity: 0 });
+        await inHome(".codex/auth.json", "sekrit", 0o000);
+        await rm(join(home, ".codex/hooks.json"));
+        await symlink(join(home, ".codex/auth.json"), join(home, ".codex/hooks.json"));
+        const { lines, failed } = await check({ repo });
+        expect(lines.filter((line) => /^FAIL\s+H10\s/.test(line))).toEqual([
+          expect.stringContaining("~/.codex/hooks.json leads to a key or token file"),
+        ]);
+        expect(lines.join("\n")).not.toMatch(/sekrit|EACCES/);
+        expect(failed).toBe(true);
+      });
+    });
   });
 
   describe("live", () => {

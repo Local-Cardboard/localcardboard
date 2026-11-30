@@ -44,7 +44,13 @@ const GROUPING = new Set(["{", "}", "done", "fi", "esac"]);
 const WRAPPERS = new Map([
   ["builtin", {}],
   ["command", { runsNothingWith: ["-v", "-V"] }],
-  ["env", { valueFlags: ["-u", "--unset", "-C", "--chdir"], splitsLine: ["-S", "--split-string"] }],
+  [
+    "env",
+    {
+      valueFlags: ["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-f", "--file"],
+      splitsLine: ["-S", "--split-string"],
+    },
+  ],
   ["exec", { valueFlags: ["-a"] }],
   [
     "flock",
@@ -68,9 +74,10 @@ const WRAPPERS = new Map([
 /**
  * The words of the command a command's words run, past its VAR=x settings and each
  * wrapper in front of it, with the wrapper's options, their values and its operands
- * (timeout's duration), and the wrappers passed. No words for a wrapper that runs
- * nothing (`command -v`), and the `line` for a wrapper that runs a shell line
- * (`env -S <line>`, `flock <file> -c <line>`).
+ * (timeout's duration), and the wrappers passed. Short options may share a word, the
+ * last one's value attached or in the next word (`env -iu NAME`, `env -uNAME`). No words
+ * for a wrapper that runs nothing (`command -v`), and the `line` for a wrapper that runs
+ * a shell line (`env -S <line>`, `env '-S<line>'`, `flock <file> -c <line>`).
  */
 export function unwrap(words) {
   const wrappers = [];
@@ -82,18 +89,32 @@ export function unwrap(words) {
     if (!wrapper) return { words: words.slice(i), wrappers };
     wrappers.push(name);
     const { valueFlags = [], operands = 0, runsNothingWith = [], splitsLine = [] } = wrapper;
+    const splitLine = (value, next) => {
+      const rest = words.slice(next + (value === undefined ? 1 : 0));
+      return { words: [], wrappers, line: [value ?? words[next] ?? "", ...rest].join(" ") };
+    };
     for (i++; words[i]?.startsWith("-"); i++) {
-      if (words[i] === "--") {
+      const word = words[i];
+      if (word === "--") {
         i++;
         break;
       }
-      if (runsNothingWith.includes(words[i])) return { words: [], wrappers };
-      const [flag, value] = words[i].split(/=(.*)/s);
-      if (splitsLine.includes(flag)) {
-        const rest = words.slice(i + (value === undefined ? 2 : 1));
-        return { words: [], wrappers, line: [value ?? words[i + 1] ?? "", ...rest].join(" ") };
+      if (runsNothingWith.includes(word)) return { words: [], wrappers };
+      if (word.startsWith("--")) {
+        const [flag, value] = word.split(/=(.*)/s);
+        if (splitsLine.includes(flag)) return splitLine(value, i + 1);
+        if (value === undefined && valueFlags.includes(flag)) i++;
+        continue;
       }
-      if (valueFlags.includes(words[i])) i++;
+      for (let at = 1; at < word.length; at++) {
+        const flag = `-${word[at]}`;
+        const value = word.slice(at + 1) || undefined;
+        if (splitsLine.includes(flag)) return splitLine(value, i + 1);
+        if (valueFlags.includes(flag)) {
+          if (value === undefined) i++;
+          break;
+        }
+      }
     }
     i += operands;
     if (name === "flock" && /^(-c|--command)$/.test(words[i] ?? "")) {

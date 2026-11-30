@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -406,9 +407,54 @@ describe("the guard as each agent runs it", () => {
         { rule: "G2", mode: "shadow" },
         { rule: "S1", mode: "shadow" },
       ],
-      shape: "cat > ~/.aws/credentials <<''\n…\nEOF\ngit push --force origin x <<< …",
+      shape: "cat > ~/.aws/credentials << …",
     });
     for (const secret of ["AKIAFAKE", "hunter2", "hunter3"]) expect(log).not.toContain(secret);
+  });
+
+  it.each([
+    ["ANSI-C quoted here-string", "cat <<< $'sentinel one two'"],
+    ["escaped quote between quoted words", "cat <<< 'it'\\''s sentinel one two'"],
+    ["escaped spaces", "cat <<< sentinel\\ one\\ two"],
+    ["substituted here-string", "cat <<< $(echo sentinel one two)"],
+    ["ANSI-C quoted newline", "cat <<< $'sentinel\\nkey one two'"],
+    ["concatenated here-string", "cat <<<'x'sentinel"],
+    ["mixed delimiter before output redirection", 'cat <<E"OF" > out\nE\nsentinel\nEOF'],
+    ["internal delimiter quotes", 'cat <<E"O"F\nE\nsentinel\nEOF'],
+    ["leading delimiter quotes", "cat <<'E'OF\nE\nsentinel\nEOF"],
+    ["delimiter escape", "cat <<E\\OF\nE\\OF\nsentinel\nEOF"],
+    ["earlier quoted operator", "echo 'sentinel<<X'\ncat <<EOF\nX\nsentinel\nEOF"],
+    ["earlier arithmetic shift", "n=$((1<<3))\ncat <<EOF\n3\nsentinel\nEOF"],
+    ["continued operator", "cat <\\\n<EOF\nsentinel\nEOF"],
+  ])("omits shell input text from the log for %s", (_form, input) => {
+    const folder = mkdtempSync(join(root, "guard-redaction-"));
+    const caught = `git push --force\n${input}`;
+    run("codex", payload("codex", caught), folder);
+    const log = readFileSync(join(folder, "decisions.jsonl"), "utf8");
+    const decision = JSON.parse(log);
+    expect(decision).toMatchObject({
+      sha256: createHash("sha256").update(caught).digest("hex"),
+      hits: expect.arrayContaining([{ rule: "G2", mode: "shadow" }]),
+      shape: expect.stringContaining("git push --force"),
+    });
+    expect(decision.shape).not.toMatch(/sentinel| one| two|\\none/);
+  });
+
+  it("restricts existing audit files to the owner before writing to them", () => {
+    const folder = mkdtempSync(join(root, "guard-private-"));
+    const log = join(folder, "decisions.jsonl");
+    writeFileSync(log, "previous entry\n");
+    chmodSync(log, 0o664);
+    for (const dialect of DIALECTS) {
+      const heartbeat = join(folder, `heartbeat.${dialect}`);
+      writeFileSync(heartbeat, "old\n");
+      chmodSync(heartbeat, 0o664);
+      expect(passes(dialect, run(dialect, payload(dialect, "true"), folder))).toBe(true);
+      expect.soft(statSync(heartbeat).mode & 0o777, dialect).toBe(0o600);
+      expect(readFileSync(heartbeat, "utf8")).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z\n$/);
+    }
+    expect(statSync(log).mode & 0o777).toBe(0o600);
+    expect(readFileSync(log, "utf8").split("\n")).toHaveLength(DIALECTS.length + 2);
   });
 
   it("writes nothing before its folder exists", () => {
@@ -420,10 +466,13 @@ describe("the guard as each agent runs it", () => {
   it("starts a new log past 5 MB", () => {
     const folder = join(root, "guard-full");
     mkdirSync(folder);
-    writeFileSync(join(folder, "decisions.jsonl"), "x".repeat(5 * 1024 * 1024 + 1));
+    const log = join(folder, "decisions.jsonl");
+    writeFileSync(log, "x".repeat(5 * 1024 * 1024 + 1));
+    chmodSync(log, 0o664);
     run("claude", payload("claude", "ls"), folder);
-    expect(readFileSync(join(folder, "decisions.jsonl"), "utf8").split("\n")).toHaveLength(2);
-    expect(existsSync(join(folder, "decisions.jsonl.1"))).toBe(true);
+    expect(readFileSync(log, "utf8").split("\n")).toHaveLength(2);
+    expect(statSync(log).mode & 0o777).toBe(0o600);
+    expect(statSync(`${log}.1`).mode & 0o777).toBe(0o600);
   });
 });
 

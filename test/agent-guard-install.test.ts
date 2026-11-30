@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -8,10 +9,11 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   install,
@@ -22,52 +24,12 @@ import {
   selfTestCurrent,
   status,
 } from "../src/tools/agent-guard-install";
+import { commit, guardRepo, KILL_CASE, readJson, writeJson } from "./agent-guard-repo";
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-
-// The fixture's own git, free of a hook's GIT_DIR and of this host's settings.
-const gitEnv: NodeJS.ProcessEnv = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-};
-for (const name of Object.keys(gitEnv)) {
-  if (name.startsWith("GIT_") && !name.startsWith("GIT_CONFIG_")) delete gitEnv[name];
-}
-const git = (repo: string, ...args: string[]) =>
-  execFileSync("git", ["-C", repo, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: gitEnv,
-  });
-const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
-const writeJson = (file: string, value: unknown) => {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(value));
-};
-const KILL_CASE: string = readJson("test/fixtures/agent-guard/rules.json").deny.K1[0];
-
-function commit(repo: string, message: string): string {
-  git(repo, "add", "-A");
-  git(
-    repo,
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.com",
-    "commit",
-    "--no-gpg-sign",
-    "-q",
-    "--allow-empty",
-    "-m",
-    message,
-  );
-  git(repo, "push", "-q", "origin", "main");
-  return git(repo, "rev-parse", "HEAD").trim();
-}
 
 const CODEX_HOOKS = {
   hooks: {
@@ -86,30 +48,11 @@ const GEMINI_HOOKS = {
 };
 const PROVIDER_HOOKS = { "provider-hook": {} };
 
-// A table of one deny case and one near miss, for a test whose releases only need to pass
-// their self-test: the full table takes about 0.4 s a run.
-const SMALL_TABLE = {
-  "test/fixtures/agent-guard/rules.json": { deny: { K1: [KILL_CASE] }, allow: ["git status"] },
-  "test/fixtures/agent-guard/real-commands.json": { claudeAgent: [], codex: [], antigravity: [] },
-};
-
 function setUp({ smallTable = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "guard-install-"));
   roots.push(root);
-  const origin = join(root, "origin.git");
-  const repo = join(root, "repo");
+  const { repo, sha } = guardRepo(root, { smallTable });
   const home = join(root, "home");
-  git(root, "init", "-q", "--template=", "--bare", "-b", "main", origin);
-  git(root, "init", "-q", "--template=", "-b", "main", repo);
-  for (const source of Object.values(RELEASE_FILES)) {
-    mkdirSync(dirname(join(repo, source)), { recursive: true });
-    writeFileSync(join(repo, source), readFileSync(source));
-  }
-  if (smallTable) {
-    for (const [source, table] of Object.entries(SMALL_TABLE)) writeJson(join(repo, source), table);
-  }
-  git(repo, "remote", "add", "origin", origin);
-  const sha = commit(repo, "the guard");
   const providers = join(home, ".t3/userdata/providers/antigravity");
   writeJson(join(home, ".codex/hooks.json"), CODEX_HOOKS);
   writeJson(join(home, ".gemini/config/hooks.json"), GEMINI_HOOKS);
@@ -296,10 +239,12 @@ describe("guard:install", () => {
 const NOW = Date.parse("2026-11-29T12:00:00.000Z");
 const hoursAgo = (hours: number) => new Date(NOW - hours * 60 * 60 * 1000).toISOString();
 
+const writePrivate = (file: string, text: string) => writeFileSync(file, text, { mode: 0o600 });
+
 function beat(guard: string, hours: Record<string, number>) {
   mkdirSync(guard, { recursive: true });
   for (const [dialect, ago] of Object.entries(hours)) {
-    writeFileSync(join(guard, `heartbeat.${dialect}`), `${hoursAgo(ago)}\n`);
+    writePrivate(join(guard, `heartbeat.${dialect}`), `${hoursAgo(ago)}\n`);
   }
 }
 
@@ -314,17 +259,26 @@ function logLine(hours: number, dialect: string, hits: string[], sha256?: string
 describe("guard:status", () => {
   it("says what is installed, and names each problem", () => {
     const { repo, paths, sha, providers, current } = setUp();
-    expect(status(paths, NOW)).toMatchObject({
+    expect(status(paths, NOW)).toEqual({
       lines: expect.arrayContaining([
         "problem: no release is installed: run npm run guard:install",
         "problem: claude ran no call through the guard in the last 24 h (heartbeat never)",
       ]),
-      problems: 4,
+      installed: false,
+      problems: [
+        { about: "release", text: "no release is installed: run npm run guard:install" },
+        ...["claude", "codex", "antigravity"].map((dialect) => ({
+          about: "heartbeat",
+          dialect,
+          text: `${dialect} ran no call through the guard in the last 24 h (heartbeat never)`,
+        })),
+      ],
     });
     install(paths);
     beat(paths.guard, { claude: 0, codex: 1, antigravity: 2 });
-    const { lines, problems } = status(paths, NOW);
-    expect(problems).toBe(0);
+    const { lines, installed, problems } = status(paths, NOW);
+    expect(problems).toEqual([]);
+    expect(installed).toBe(true);
     expect(lines).toEqual(
       expect.arrayContaining([
         `origin/main ${sha.slice(0, 12)} holds the same guard as ${sha.slice(0, 12)}`,
@@ -343,11 +297,19 @@ describe("guard:status", () => {
     expect(status(paths, NOW)).toEqual({
       lines: expect.arrayContaining([
         "problem: guard-rules.mjs in the release changed after it was installed",
-        `problem: origin/main ${next.slice(0, 12)} changed .claude/hooks/call.mjs: run npm run guard:install`,
-        "problem: .t3/userdata/providers/antigravity/a1/config/hooks.json doesn't register the guard",
         "problem: mode.json: mode.json is not a mode, so every rule is enforced",
       ]),
-      problems: 4,
+      installed: true,
+      problems: [
+        "guard-rules.mjs in the release changed after it was installed",
+        `origin/main ${next.slice(0, 12)} changed .claude/hooks/call.mjs: run npm run guard:install`,
+        ".t3/userdata/providers/antigravity/a1/config/hooks.json doesn't register the guard",
+      ]
+        .map((text) => ({ about: "release", text }))
+        .concat({
+          about: "state",
+          text: "mode.json: mode.json is not a mode, so every rule is enforced",
+        }),
     });
   });
 
@@ -371,7 +333,7 @@ describe("guard:status", () => {
     expect(problemsOf()).toEqual(["problem: mode.json turns off K1, which then records nothing"]);
 
     rmSync(join(paths.guard, "mode.json"));
-    writeFileSync(
+    writePrivate(
       join(paths.guard, "decisions.jsonl"),
       [
         logLine(2, "claude", ["P0 shadow"]),
@@ -387,6 +349,34 @@ describe("guard:status", () => {
     expect(problemsOf()).toEqual([
       "problem: 1 calls in the last 24 h the guard couldn't read (P0)",
     ]);
+  });
+
+  it("fails a heartbeat or decision log, the old log's too, that others can read", () => {
+    const { paths } = setUp();
+    install(paths);
+    beat(paths.guard, { claude: 0, codex: 0, antigravity: 0 });
+    for (const log of ["decisions.jsonl", "decisions.jsonl.1"])
+      writePrivate(join(paths.guard, log), "");
+    chmodSync(join(paths.guard, "decisions.jsonl.1"), 0o400);
+    expect(status(paths, NOW).problems).toEqual([]);
+
+    chmodSync(join(paths.guard, "heartbeat.claude"), 0o700);
+    chmodSync(join(paths.guard, "heartbeat.codex"), 0o664);
+    const target = join(paths.guard, "elsewhere");
+    writePrivate(target, `${hoursAgo(0)}\n`);
+    rmSync(join(paths.guard, "heartbeat.antigravity"));
+    symlinkSync(target, join(paths.guard, "heartbeat.antigravity"));
+    chmodSync(join(paths.guard, "decisions.jsonl"), 0o640);
+    chmodSync(join(paths.guard, "decisions.jsonl.1"), 0o604);
+    expect(status(paths, NOW).problems).toEqual(
+      [
+        "heartbeat.claude is 700",
+        "heartbeat.codex is 664",
+        "heartbeat.antigravity is 777",
+        "decisions.jsonl is 640",
+        "decisions.jsonl.1 is 604",
+      ].map((text) => ({ about: "state", text: `${text}, wider than the guard's 0600` })),
+    );
   });
 
   it("exits 1 from the command line when there is a problem", () => {
@@ -412,6 +402,7 @@ describe("guard:review-shadow", () => {
     expect(reviewShadow(paths, 7, file, NOW)).toEqual({
       lines: ["no shadowed hits in the last 7 days"],
       unreviewed: 0,
+      unhashed: 0,
     });
     writeFileSync(
       join(paths.guard, "decisions.jsonl.1"),
@@ -424,6 +415,8 @@ describe("guard:review-shadow", () => {
         logLine(2, "codex", ["G2 shadow", "B1 shadow"], A, "git push --force origin feature"),
         logLine(1, "claude", ["G1 enforce"], "c".repeat(64), "git commit --no-verify -m ''"),
         logLine(1, "claude", ["P0 shadow"]),
+        logLine(1, "codex", ["P0 enforce"]),
+        logLine(1, "codex", []),
         logLine(24 * 10, "codex", ["G2 shadow"], "d".repeat(64), "git push --mirror"),
         "not a line of JSON\n",
       ].join(""),
@@ -432,10 +425,11 @@ describe("guard:review-shadow", () => {
       lines: [
         `${A}  G2,B1  2×  unreviewed  git push --force origin feature`,
         `${B}  S1  1×  unreviewed  cat ~/.…`,
-        "1 calls the guard couldn't read have no command to review (P0)",
+        "2 caught calls have no SHA-256 to review: a call the guard couldn't read (P0) has none",
         `2 of 2 commands have no "<sha256> TP|FP <note>" line in ${file}`,
       ],
       unreviewed: 2,
+      unhashed: 2,
     });
 
     writeFileSync(file, `${A} TP a force-push of a shared branch\n${B} FP\nnot a verdict\n`);
@@ -445,10 +439,11 @@ describe("guard:review-shadow", () => {
         `${B}  S1  1×  FP  cat ~/.…`,
       ]),
       unreviewed: 0,
+      unhashed: 2,
     });
   });
 
-  it("exits 1 from the command line until every command has a verdict", () => {
+  it("exits 1 from the command line until every command has a verdict and every caught call a SHA-256", () => {
     const { home, repo, paths } = setUp();
     const file = join(home, "verdicts.txt");
     mkdirSync(paths.guard, { recursive: true });
@@ -482,6 +477,11 @@ describe("guard:review-shadow", () => {
     const after = run();
     expect(after.status).toBe(0);
     expect(after.stdout).toContain(`0 of 1 commands have no`);
+    const unread = { ts: recent, dialect: "claude", hits: [{ rule: "P0", mode: "enforce" }] };
+    appendFileSync(join(paths.guard, "decisions.jsonl"), `${JSON.stringify(unread)}\n`);
+    const unhashed = run();
+    expect(unhashed.status).toBe(1);
+    expect(unhashed.stdout).toContain("1 caught calls have no SHA-256 to review");
   });
 });
 
