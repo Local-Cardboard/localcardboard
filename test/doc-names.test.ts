@@ -324,8 +324,9 @@ describe("the docs' names", () => {
     const read = references.map(({ file, raw }) => `${file}: ${raw}`);
     expect(read).toEqual(
       expect.arrayContaining([
-        "AGENTS.md: src/lib/http-client/index.ts",
-        "AGENTS.md: npm run scryfall:get",
+        "AGENTS.md: npm run typecheck",
+        "docs/agents/data-sources.md: src/lib/http-client/index.ts",
+        "docs/agents/scryfall.md: npm run scryfall:get",
         "DESIGN.md: src/app/globals.css",
         "docs/architecture.md: src/db/stock.ts",
         "docs/agents/commands.md: npm run typecheck",

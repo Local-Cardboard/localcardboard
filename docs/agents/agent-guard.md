@@ -2,6 +2,12 @@
 
 Claude's shell calls in a checkout of this repository go through one guard first, `.claude/hooks/agent-guard.mjs` (decision 147). Codex's and Antigravity's go through it once `npm run guard:install` registers it for them (Installing it). It reads the call as the shell would run it, checks it against the rules below, and stops one that breaks an enforced rule, with the rule's name and what to do instead. Until Ronny writes a `mode.json` (Modes), only K1 is enforced: every other rule records what it catches and stops nothing.
 
+## On the shared server
+
+Read `/home/lcb-claude/localcardboard/SERVER.local.md` for host limits, tools and runbooks. Worktrees have no local copy. For project processes, stop only a PID you started or one whose working directory or arguments are inside your worktree. Never kill by name or pattern or pause a process with SIGSTOP. Rule K1 and `test/process-kill-fence.test.ts` cover the forbidden commands.
+
+On this host, the server instructions name one additional cleanup case for an orphaned Claude desktop reconnect process. Follow the exact identification, parent and child checks there before stopping its PID, then tell Ronny.
+
 ## When it stops a call
 
 The reason names the rule (`agent-guard G2: …`) and the way to do the job without breaking it. Do that. Never work around a stop: another tool, a script that runs the same command, or a rewording that the guard can't read is the same break.

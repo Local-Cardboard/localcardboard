@@ -145,7 +145,7 @@ The Paper file's two font tokens have the same names as shadcn's theme variables
 
 Every screen obeys these:
 
-- Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible (`AGENTS.md`, "Hard rules").
+- Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible ([data sources](docs/agents/data-sources.md)).
 - The site visibly credits MTGJSON and TCGplayer as a condition of using MTGJSON's prices (decision 5). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered, without implying endorsement.
 - The site carries the Fan Content notice (decision 51).
 

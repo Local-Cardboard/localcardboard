@@ -22,5 +22,5 @@ Record a decision when a choice had a real alternative and someone would later a
 - **New:** the next number, `docs/adr/00NN-<short-name>.md`, laid out like the others: `status: accepted` and `date` front matter, a `#` title that states the decision, the decision in one paragraph, then `**Why:**` with the reason and where it was agreed or measured, and `**Considered options:**` when alternatives were weighed.
 - **Changed:** the file stays. Edit the decision and add a dated line under `**Changes:**`, such as "Nov 4, 2026, widened: …".
 - **Withdrawn or replaced:** `status: withdrawn`, or `status: superseded by 00NN`, with a dated `**Changes:**` line.
-- A hard rule in `AGENTS.md`, or a passage of `docs/architecture.md`, that restates a changed decision changes in the same PR, and `docs/architecture.md`'s "Last updated" line with it.
+- A rule in `AGENTS.md` or its linked guides, or a passage of `docs/architecture.md`, that restates a changed decision changes in the same PR, and `docs/architecture.md`'s "Last updated" line with it.
 - `test/decision-references.test.ts` checks the layout, and that every decision cited anywhere has its file.
