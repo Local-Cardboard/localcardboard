@@ -9,10 +9,16 @@
 //   npm run guard:install -- --self-test  run the test table on current, changing nothing
 //   npm run guard:status                  the release, how it compares to origin/main as
 //                                          last fetched, the mode, each registration, each
-//                                          dialect's heartbeat and the last 24 h of calls;
-//                                          exits 1 when something needs fixing
-//   npm run guard:review-shadow [-- --days <n>]   each shadowed rule's hits over the last
-//                                          n days (7 by default), with their commonest shapes
+//                                          dialect's heartbeat and its last 24 h of calls;
+//                                          exits 1 when something needs fixing: a dialect
+//                                          with no call in 24 h, a rule turned off, or a
+//                                          call the guard couldn't read (P0) in 24 h
+//   npm run guard:review-shadow [-- --days <n>] [-- --review <file>]   each command a
+//                                          shadowed rule caught over the last n days (7 by
+//                                          default), by SHA-256, with its rules and shape,
+//                                          and its line "<sha256> TP|FP <note>" in the
+//                                          review file (review.txt in the guard's folder);
+//                                          exits 1 while a command has no such line
 // The registrations: Codex's PreToolUse group in ~/.codex/hooks.json and its kill rules in
 // ~/.codex/rules/lcb.rules, and the "lcb-agent-guard" group in Antigravity's
 // ~/.gemini/config/hooks.json, linked into each T3 Antigravity provider's config that has
@@ -39,8 +45,9 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { readMode } from "../../.claude/hooks/agent-guard.mjs";
+import { readMode, ruleMode } from "../../.claude/hooks/agent-guard.mjs";
 import { DIALECTS } from "../../.claude/hooks/guard-dialects.mjs";
+import { RULES } from "../../.claude/hooks/guard-rules.mjs";
 import { denies, passes, payload } from "../../.claude/hooks/guard-self-test.mjs";
 import { errorMessage } from "@/lib/error-message";
 
@@ -51,7 +58,14 @@ type CodexHooks = { hooks?: Record<string, HookGroup[] | undefined> };
 type AntigravityHooks = Record<string, Record<string, HookGroup[]> | undefined>;
 type Write = { file: string; text: string } | { file: string; linkTo: string };
 type Release = { sha: string; installedAt: string; files: Record<string, string> };
-type Decision = { ts: string; hits?: { rule: string; mode: string }[]; shape?: string };
+type Decision = {
+  ts: string;
+  dialect?: string;
+  sha256?: string;
+  hits?: { rule: string; mode: string }[];
+  shape?: string;
+};
+type Review = { verdict: string; note: string };
 
 /** Each file of a release, by its path in the release, from its path in the repository. */
 export const RELEASE_FILES: Record<string, string> = {
@@ -410,13 +424,21 @@ export function status(paths: Paths, now = Date.now()): { lines: string[]; probl
   const ruleModes = Object.entries(mode.rules).map(([rule, value]) => `${rule} ${value}`);
   const modes = [`every rule ${mode.default}`, ...ruleModes].join(", ");
   lines.push(`mode: ${modes}`);
+  const off = Object.keys(RULES).filter((rule) => ruleMode(mode, rule) === "off");
+  if (off.length)
+    problems.push(`mode.json turns off ${off.join(", ")}, which then records nothing`);
   for (const dialect of DIALECTS) {
     const file = join(paths.guard, `heartbeat.${dialect}`);
     const last = existsSync(file) ? Date.parse(readFileSync(file, "utf8").trim()) : Number.NaN;
     const ago = Number.isNaN(last) ? "never" : `${Math.round((now - last) / 60_000)} min ago`;
     lines.push(`heartbeat ${dialect}: ${ago}`);
+    if (Number.isNaN(last) || now - last > DAY_MS)
+      problems.push(`${dialect} ran no call through the guard in the last 24 h (heartbeat ${ago})`);
   }
   const day = decisions(paths.guard, now - DAY_MS);
+  const calls = DIALECTS.map(
+    (dialect) => `${dialect} ${day.filter((decision) => decision.dialect === dialect).length}`,
+  );
   const counts = new Map<string, number>();
   for (const hit of day.flatMap((decision) => decision.hits ?? [])) {
     const key = `${hit.rule} ${hit.mode}`;
@@ -424,34 +446,72 @@ export function status(paths: Paths, now = Date.now()): { lines: string[]; probl
   }
   const hits = [...counts].map(([key, count]) => `${key} ${count}`);
   const caught = hits.length ? `; hits: ${hits.join(", ")}` : "";
-  lines.push(`last 24 h: ${day.length} calls${caught}`);
+  lines.push(`last 24 h: calls ${calls.join(", ")}${caught}`);
+  const unreadable = day.filter((decision) => decision.hits?.some((hit) => hit.rule === "P0"));
+  if (unreadable.length)
+    problems.push(`${unreadable.length} calls in the last 24 h the guard couldn't read (P0)`);
   lines.push(...problems.map((problem) => `problem: ${problem}`));
   return { lines, problems: problems.length };
 }
 
-/** Each shadowed rule's hits since `days` ago, most first, with its five commonest shapes. */
-export function reviewShadow(paths: Paths, days: number, now = Date.now()): string[] {
-  const byRule = new Map<string, Map<string, number>>();
-  for (const decision of decisions(paths.guard, now - days * DAY_MS)) {
-    for (const hit of decision.hits ?? []) {
-      if (hit.mode !== "shadow") continue;
-      const shapes = byRule.get(hit.rule) ?? new Map<string, number>();
-      const shape = decision.shape ?? "(no shape)";
-      shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
-      byRule.set(hit.rule, shapes);
-    }
+/** The review file's verdicts, by command SHA-256: lines of `<sha256> TP|FP <note>`. */
+export function readReviews(file: string): Map<string, Review> {
+  const reviews = new Map<string, Review>();
+  if (!existsSync(file)) return reviews;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    const [, sha, verdict, note = ""] =
+      /^([0-9a-f]{64})\s+(TP|FP)(?:\s+(.*))?$/.exec(line.trim()) ?? [];
+    if (sha && verdict) reviews.set(sha, { verdict, note });
   }
-  if (!byRule.size) return [`no shadowed hits in the last ${days} days`];
-  const total = (shapes: Map<string, number>) => [...shapes.values()].reduce((a, b) => a + b, 0);
-  return [...byRule]
-    .sort(([, a], [, b]) => total(b) - total(a))
-    .flatMap(([rule, shapes]) => [
-      `${rule}: ${total(shapes)} hits`,
-      ...[...shapes]
-        .sort(([, a], [, b]) => b - a)
-        .slice(0, 5)
-        .map(([shape, count]) => `  ${count}× ${shape}`),
-    ]);
+  return reviews;
+}
+
+/**
+ * Each command a shadowed rule caught since `days` ago, most often first: its SHA-256,
+ * rules, count, verdict from `reviewFile` and shape; and how many have no verdict.
+ */
+export function reviewShadow(
+  paths: Paths,
+  days: number,
+  reviewFile: string,
+  now = Date.now(),
+): { lines: string[]; unreviewed: number } {
+  const reviews = readReviews(reviewFile);
+  const caught = new Map<string, { rules: Set<string>; count: number; shape: string }>();
+  let unreadable = 0;
+  for (const decision of decisions(paths.guard, now - days * DAY_MS)) {
+    const rules = (decision.hits ?? []).filter((hit) => hit.mode === "shadow");
+    if (!rules.length) continue;
+    if (!decision.sha256) {
+      unreadable++;
+      continue;
+    }
+    const command = caught.get(decision.sha256) ?? {
+      rules: new Set<string>(),
+      count: 0,
+      shape: decision.shape ?? "(no shape)",
+    };
+    for (const { rule } of rules) command.rules.add(rule);
+    command.count++;
+    caught.set(decision.sha256, command);
+  }
+  const lines = [...caught]
+    .sort(([, a], [, b]) => b.count - a.count)
+    .map(([sha, { rules, count, shape }]) => {
+      const review = reviews.get(sha);
+      const verdict = review ? `${review.verdict} ${review.note}`.trim() : "unreviewed";
+      const ruleList = [...rules].join(",");
+      return `${sha}  ${ruleList}  ${count}×  ${verdict}  ${shape}`;
+    });
+  const unreviewed = [...caught.keys()].filter((sha) => !reviews.has(sha)).length;
+  if (unreadable)
+    lines.push(`${unreadable} calls the guard couldn't read have no command to review (P0)`);
+  lines.push(
+    caught.size
+      ? `${unreviewed} of ${caught.size} commands have no "<sha256> TP|FP <note>" line in ${reviewFile}`
+      : `no shadowed hits in the last ${days} days`,
+  );
+  return { lines, unreviewed };
 }
 
 function main() {
@@ -463,6 +523,7 @@ function main() {
       rollback: { type: "boolean" },
       "self-test": { type: "boolean" },
       days: { type: "string", default: "7" },
+      review: { type: "string" },
     },
   });
   const repo = resolve(values.repo ?? join(import.meta.dirname, "../.."));
@@ -475,7 +536,10 @@ function main() {
   } else if (command === "review-shadow") {
     const days = Number(values.days);
     if (!(days > 0)) throw new Error(`--days takes a number of days, not ${values.days}`);
-    console.log(reviewShadow(paths, days).join("\n"));
+    const file = resolve(values.review ?? join(paths.guard, "review.txt"));
+    const { lines, unreviewed } = reviewShadow(paths, days, file);
+    console.log(lines.join("\n"));
+    process.exitCode = unreviewed ? 1 : 0;
   } else if (command === "install") {
     const run = values.rollback ? rollback : values["self-test"] ? selfTestCurrent : install;
     console.log(run(paths).join("\n"));

@@ -6,6 +6,13 @@ export const DIALECTS = ["claude", "codex", "antigravity"];
  * agent gave none. Throws when the text isn't a call in the dialect's shape.
  */
 export function parseCall(dialect, text) {
+  const call = callIn(dialect, text);
+  // No shell runs a NUL, and the rules keep it for a value they can't see.
+  if (call.command.includes("\u0000")) throw new Error("the command holds a NUL");
+  return call;
+}
+
+function callIn(dialect, text) {
   const call = JSON.parse(text);
   if (!call || typeof call !== "object" || Array.isArray(call))
     throw new Error("not a JSON object");

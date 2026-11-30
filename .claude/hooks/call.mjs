@@ -13,9 +13,9 @@ export async function readCall() {
  * The simple commands of a shell line, in the order the shell reaches them: the commands
  * of a substitution (`$( )`, backticks, `<( )`), in double quotes and unquoted heredocs
  * too, come before the command they are part of. Each is
- * `{ words, redirects, pipeline, heredoc }`: `words` before the redirections are taken out,
+ * `{ words, redirects, pipeline, heredocs }`: `words` before the redirections are taken out,
  * `redirects` as `{ op, word }` (`>`, `<`, `>>`, `<<<`…), a `pipeline` number the commands
- * joined by `|` share, and the body of a heredoc it reads. A word is its `parts`: text
+ * joined by `|` share, and the body of each heredoc it reads. A word is its `parts`: text
  * (`{ text, quoted }`), a variable (`{ name, quoted, fallback }`), a substitution
  * (`{ commands, quoted }`) or a value no rule can know (`{ unknown: true, quoted }`).
  * Shell words that only open a command (`do`, `then`, `!`, `{`) are left out.
@@ -42,8 +42,9 @@ const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", 
 const GROUPING = new Set(["{", "}", "done", "fi", "esac"]);
 
 const WRAPPERS = new Map([
+  ["builtin", {}],
   ["command", { runsNothingWith: ["-v", "-V"] }],
-  ["env", { valueFlags: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"] }],
+  ["env", { valueFlags: ["-u", "--unset", "-C", "--chdir"], splitsLine: ["-S", "--split-string"] }],
   ["exec", { valueFlags: ["-a"] }],
   [
     "flock",
@@ -68,27 +69,37 @@ const WRAPPERS = new Map([
  * The words of the command a command's words run, past its VAR=x settings and each
  * wrapper in front of it, with the wrapper's options, their values and its operands
  * (timeout's duration), and the wrappers passed. No words for a wrapper that runs
- * nothing (`command -v`).
+ * nothing (`command -v`), and the `line` for a wrapper that runs a shell line
+ * (`env -S <line>`, `flock <file> -c <line>`).
  */
 export function unwrap(words) {
   const wrappers = [];
   let i = 0;
   for (;;) {
-    while (/^\w+=/.test(words[i] ?? "")) i++;
+    while (/^\w+\+?=/.test(words[i] ?? "")) i++;
     const name = (words[i] ?? "").replace(/^.*\//, "");
     const wrapper = WRAPPERS.get(name);
     if (!wrapper) return { words: words.slice(i), wrappers };
     wrappers.push(name);
-    const { valueFlags = [], operands = 0, runsNothingWith = [] } = wrapper;
+    const { valueFlags = [], operands = 0, runsNothingWith = [], splitsLine = [] } = wrapper;
     for (i++; words[i]?.startsWith("-"); i++) {
       if (words[i] === "--") {
         i++;
         break;
       }
       if (runsNothingWith.includes(words[i])) return { words: [], wrappers };
+      const [flag, value] = words[i].split(/=(.*)/s);
+      if (splitsLine.includes(flag)) {
+        const rest = words.slice(i + (value === undefined ? 2 : 1));
+        return { words: [], wrappers, line: [value ?? words[i + 1] ?? "", ...rest].join(" ") };
+      }
       if (valueFlags.includes(words[i])) i++;
     }
     i += operands;
+    if (name === "flock" && /^(-c|--command)$/.test(words[i] ?? "")) {
+      return { words: [], wrappers, line: words[i + 1] ?? "" };
+    }
+    if (operands && words[i] === "--") i++;
   }
 }
 
@@ -99,17 +110,32 @@ export function withoutWrappers(words) {
 
 /** The line a shell runs with -c, read past its other options (`-euo pipefail -c`). */
 export function shellLine([shell, ...args]) {
-  if (!isShell(shell)) return undefined;
+  return isShell(shell) ? shellInput(args).line : undefined;
+}
+
+/** Whether a shell reads its commands from stdin: no -c and no script, or -s. */
+export function readsStdin([shell, ...args]) {
+  return isShell(shell) && shellInput(args).stdin;
+}
+
+function shellInput(args) {
   let readsLine = false;
+  let readsStdin = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--") return readsLine ? args[i + 1] : undefined;
-    if (arg.startsWith("--")) continue;
-    if (!/^[-+]\w+$/.test(arg)) return readsLine ? arg : undefined;
-    readsLine ||= arg.startsWith("-") && arg.includes("c");
-    if (/[oO]/.test(arg)) i++;
+    if (arg === "--" || arg === "-") {
+      return readsLine ? { line: args[i + 1] } : { stdin: readsStdin || i + 1 === args.length };
+    }
+    if (arg === "--rcfile" || arg === "--init-file") i++;
+    else if (arg.startsWith("--")) continue;
+    else if (!/^[-+]\w+$/.test(arg)) return readsLine ? { line: arg } : { stdin: readsStdin };
+    else {
+      readsLine ||= arg.startsWith("-") && arg.includes("c");
+      readsStdin ||= arg.startsWith("-") && arg.includes("s");
+      if (/[oO]/.test(arg)) i++;
+    }
   }
-  return undefined;
+  return { stdin: !readsLine };
 }
 
 /** Whether a program is a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`). */
@@ -221,7 +247,7 @@ function scan(src, i, closer, out, pipelines) {
 }
 
 function newCommand() {
-  return { words: [], redirects: [], pipeline: 0, heredoc: undefined };
+  return { words: [], redirects: [], pipeline: 0, heredocs: [] };
 }
 
 function isKeyword(word) {
@@ -293,12 +319,16 @@ function dollar(src, i, quoted, part, out, pipelines) {
   if (!quoted && next === "'") {
     let j = i + 2;
     let text = "";
+    let ended = false;
     while (j < src.length && src[j] !== "'") {
-      if (src[j] === "\\") {
-        const escaped = /^\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)/s.exec(src.slice(j))[1];
-        text += ansiC(escaped);
-        j += escaped.length + 1;
-      } else text += src[j++];
+      let char = src[j++];
+      if (char === "\\") {
+        const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))[1];
+        char = ansiC(escaped);
+        j += escaped.length;
+      }
+      ended ||= char === "\u0000";
+      if (!ended) text += char;
     }
     part({ text, quoted: true });
     return j + 1;
@@ -309,9 +339,14 @@ function dollar(src, i, quoted, part, out, pipelines) {
 }
 
 const ANSI_C = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", f: "\f", v: "\v" };
+// In $'…', a NUL ends the text, as bash keeps it as a C string.
+const ANSI_C_ESCAPE = /^\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)/s;
 
 function ansiC(escaped) {
-  if (escaped[0] === "x") return String.fromCharCode(parseInt(escaped.slice(1), 16));
+  if (/^[xuU]./.test(escaped)) {
+    const code = parseInt(escaped.slice(1), 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+  }
   if (/^[0-7]/.test(escaped)) return String.fromCharCode(parseInt(escaped, 8));
   return ANSI_C[escaped] ?? escaped;
 }
@@ -327,7 +362,7 @@ function heredocBodies(src, i, heredocs, out, pipelines) {
       lines.push(text);
     }
     const body = lines.join("\n");
-    heredoc.command.heredoc ??= { body, quoted: heredoc.quoted };
+    heredoc.command.heredocs.push({ body, quoted: heredoc.quoted });
     if (!heredoc.quoted) doubleQuoted(body, 0, () => {}, out, pipelines, null);
   }
   return Math.min(i, src.length);

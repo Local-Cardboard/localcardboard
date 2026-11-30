@@ -283,24 +283,45 @@ describe("guard:install", () => {
   });
 });
 
+const NOW = Date.parse("2026-11-29T12:00:00.000Z");
+const hoursAgo = (hours: number) => new Date(NOW - hours * 60 * 60 * 1000).toISOString();
+
+function beat(guard: string, hours: Record<string, number>) {
+  mkdirSync(guard, { recursive: true });
+  for (const [dialect, ago] of Object.entries(hours)) {
+    writeFileSync(join(guard, `heartbeat.${dialect}`), `${hoursAgo(ago)}\n`);
+  }
+}
+
+function logLine(hours: number, dialect: string, hits: string[], sha256?: string, shape?: string) {
+  const caught = hits.map((hit) => {
+    const [rule, mode] = hit.split(" ");
+    return { rule, mode };
+  });
+  return `${JSON.stringify({ ts: hoursAgo(hours), dialect, sha256, hits: caught, shape })}\n`;
+}
+
 describe("guard:status", () => {
   it("says what is installed, and names each problem", () => {
     const { repo, paths, sha, providers, current } = setUp();
-    expect(status(paths)).toMatchObject({
+    expect(status(paths, NOW)).toMatchObject({
       lines: expect.arrayContaining([
         "problem: no release is installed: run npm run guard:install",
+        "problem: claude ran no call through the guard in the last 24 h (heartbeat never)",
       ]),
-      problems: 1,
+      problems: 4,
     });
     install(paths);
-    const { lines, problems } = status(paths);
+    beat(paths.guard, { claude: 0, codex: 1, antigravity: 2 });
+    const { lines, problems } = status(paths, NOW);
     expect(problems).toBe(0);
     expect(lines).toEqual(
       expect.arrayContaining([
         `origin/main ${sha.slice(0, 12)} holds the same guard as ${sha.slice(0, 12)}`,
         "registrations: all in place",
         "mode: every rule shadow, K1 enforce",
-        "heartbeat antigravity: never",
+        "heartbeat antigravity: 120 min ago",
+        "last 24 h: calls claude 0, codex 0, antigravity 0",
       ]),
     );
 
@@ -309,7 +330,7 @@ describe("guard:status", () => {
     appendFileSync(join(repo, ".claude/hooks/call.mjs"), "\n");
     const next = commit(repo, "a change to the parser");
     writeFileSync(join(paths.guard, "mode.json"), "{}");
-    expect(status(paths)).toEqual({
+    expect(status(paths, NOW)).toEqual({
       lines: expect.arrayContaining([
         "problem: guard-rules.mjs in the release changed after it was installed",
         `problem: origin/main ${next.slice(0, 12)} changed .claude/hooks/call.mjs: run npm run guard:install`,
@@ -318,6 +339,44 @@ describe("guard:status", () => {
       ]),
       problems: 4,
     });
+  });
+
+  it("fails while a dialect has run no call in a day, a rule is off, or a call was unreadable", () => {
+    const { paths } = setUp();
+    install(paths);
+    const problemsOf = () => status(paths, NOW).lines.filter((line) => line.startsWith("problem"));
+    beat(paths.guard, { claude: 0, codex: 25 });
+    expect(problemsOf()).toEqual([
+      "problem: codex ran no call through the guard in the last 24 h (heartbeat 1500 min ago)",
+      "problem: antigravity ran no call through the guard in the last 24 h (heartbeat never)",
+    ]);
+
+    beat(paths.guard, { claude: 0, codex: 0, antigravity: 0 });
+    writeFileSync(join(paths.guard, "mode.json"), JSON.stringify({ default: "off" }));
+    expect(problemsOf()).toEqual([
+      "problem: mode.json turns off P0, K1, K2, G1, G2, S1, R1, B1, which then records nothing",
+    ]);
+    const killOff = { default: "shadow", rules: { K1: "off" } };
+    writeFileSync(join(paths.guard, "mode.json"), JSON.stringify(killOff));
+    expect(problemsOf()).toEqual(["problem: mode.json turns off K1, which then records nothing"]);
+
+    rmSync(join(paths.guard, "mode.json"));
+    writeFileSync(
+      join(paths.guard, "decisions.jsonl"),
+      [
+        logLine(2, "claude", ["P0 shadow"]),
+        logLine(3, "codex", ["G2 shadow"], "a".repeat(64), "git push --force"),
+        logLine(4, "codex", []),
+        logLine(30, "antigravity", ["P0 shadow"]),
+      ].join(""),
+    );
+    const { lines } = status(paths, NOW);
+    expect(lines).toContain(
+      "last 24 h: calls claude 1, codex 2, antigravity 0; hits: P0 shadow 1, G2 shadow 1",
+    );
+    expect(problemsOf()).toEqual([
+      "problem: 1 calls in the last 24 h the guard couldn't read (P0)",
+    ]);
   });
 
   it("exits 1 from the command line when there is a problem", () => {
@@ -333,36 +392,86 @@ describe("guard:status", () => {
 });
 
 describe("guard:review-shadow", () => {
-  it("counts each shadowed rule's hits in the days asked for, with its commonest shapes", () => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+
+  it("lists each command a shadowed rule caught, by SHA-256, and counts those with no verdict", () => {
     const { paths } = setUp();
-    const now = Date.parse("2026-11-29T12:00:00.000Z");
-    const at = (hours: number) => new Date(now - hours * 60 * 60 * 1000).toISOString();
-    const line = (hours: number, rule: string, mode: string, shape?: string) =>
-      `${JSON.stringify({ ts: at(hours), dialect: "codex", hits: [{ rule, mode }], shape })}\n`;
+    const file = join(paths.guard, "review.txt");
     mkdirSync(paths.guard, { recursive: true });
-    expect(reviewShadow(paths, 7, now)).toEqual(["no shadowed hits in the last 7 days"]);
-    writeFileSync(join(paths.guard, "decisions.jsonl.1"), line(30, "S1", "shadow", "cat ''"));
+    expect(reviewShadow(paths, 7, file, NOW)).toEqual({
+      lines: ["no shadowed hits in the last 7 days"],
+      unreviewed: 0,
+    });
+    writeFileSync(
+      join(paths.guard, "decisions.jsonl.1"),
+      logLine(30, "codex", ["S1 shadow"], B, "cat ~/.…"),
+    );
     writeFileSync(
       join(paths.guard, "decisions.jsonl"),
       [
-        line(1, "G2", "shadow", "git push --force origin feature"),
-        line(2, "G2", "shadow", "git push --force origin feature"),
-        line(3, "G2", "shadow", "git push -f"),
-        line(1, "K1", "enforce", "a kill by name"),
-        line(24 * 10, "G2", "shadow", "git push --mirror"),
+        logLine(1, "claude", ["G2 shadow"], A, "git push --force origin feature"),
+        logLine(2, "codex", ["G2 shadow", "B1 shadow"], A, "git push --force origin feature"),
+        logLine(1, "claude", ["G1 enforce"], "c".repeat(64), "git commit --no-verify -m ''"),
+        logLine(1, "claude", ["P0 shadow"]),
+        logLine(24 * 10, "codex", ["G2 shadow"], "d".repeat(64), "git push --mirror"),
         "not a line of JSON\n",
       ].join(""),
     );
-    expect(reviewShadow(paths, 7, now)).toEqual([
-      "G2: 3 hits",
-      "  2× git push --force origin feature",
-      "  1× git push -f",
-      "S1: 1 hits",
-      "  1× cat ''",
-    ]);
-    expect(status(paths, now).lines).toContain(
-      "last 24 h: 4 calls; hits: G2 shadow 3, K1 enforce 1",
-    );
+    expect(reviewShadow(paths, 7, file, NOW)).toEqual({
+      lines: [
+        `${A}  G2,B1  2×  unreviewed  git push --force origin feature`,
+        `${B}  S1  1×  unreviewed  cat ~/.…`,
+        "1 calls the guard couldn't read have no command to review (P0)",
+        `2 of 2 commands have no "<sha256> TP|FP <note>" line in ${file}`,
+      ],
+      unreviewed: 2,
+    });
+
+    writeFileSync(file, `${A} TP a force-push of a shared branch\n${B} FP\nnot a verdict\n`);
+    expect(reviewShadow(paths, 7, file, NOW)).toMatchObject({
+      lines: expect.arrayContaining([
+        `${A}  G2,B1  2×  TP a force-push of a shared branch  git push --force origin feature`,
+        `${B}  S1  1×  FP  cat ~/.…`,
+      ]),
+      unreviewed: 0,
+    });
+  });
+
+  it("exits 1 from the command line until every command has a verdict", () => {
+    const { home, repo, paths } = setUp();
+    const file = join(home, "verdicts.txt");
+    mkdirSync(paths.guard, { recursive: true });
+    const recent = new Date(Date.now() - 60_000).toISOString();
+    const line = {
+      ts: recent,
+      dialect: "codex",
+      sha256: A,
+      hits: [{ rule: "G2", mode: "shadow" }],
+    };
+    writeFileSync(join(paths.guard, "decisions.jsonl"), `${JSON.stringify(line)}\n`);
+    const run = () =>
+      spawnSync(
+        "node_modules/.bin/tsx",
+        [
+          "src/tools/agent-guard-install.ts",
+          "review-shadow",
+          "--home",
+          home,
+          "--repo",
+          repo,
+          "--review",
+          file,
+        ],
+        { encoding: "utf8" },
+      );
+    const before = run();
+    expect(before.status).toBe(1);
+    expect(before.stdout).toContain(`${A}  G2  1×  unreviewed`);
+    writeFileSync(file, `${A} TP\n`);
+    const after = run();
+    expect(after.status).toBe(0);
+    expect(after.stdout).toContain(`0 of 1 commands have no`);
   });
 });
 

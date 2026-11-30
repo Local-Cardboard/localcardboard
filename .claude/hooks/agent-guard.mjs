@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// The shell guard (decision 147): every agent's hook runs it before a shell call, with
-// the call as JSON on stdin, and it answers in the agent's dialect (guard-dialects.mjs).
+// The shell guard (decision 147): an agent's hook runs it before a shell call, with the
+// call as JSON on stdin, and it answers in the agent's dialect (guard-dialects.mjs).
+// Claude's hook (.claude/settings.json) runs the checkout's copy; Codex's and
+// Antigravity's run the copy guard:install installed, once it has registered them.
 //   node agent-guard.mjs --dialect=claude|codex|antigravity
 // Each rule (guard-rules.mjs) is enforced, shadowed (recorded, never stopped) or off, as
 // mode.json in the guard's folder says; with no mode.json, only K1 is enforced. A call
 // the guard can't read, its own failure and a stdin still open after 1.5 s count as
 // rule P0. Once guard:install has made the folder, each call leaves a heartbeat for its
-// dialect and a line in decisions.jsonl: the command's SHA-256, never its text, and for a
-// call a rule caught, its shape with quoted text left out.
+// dialect and a line in decisions.jsonl, both readable by this account only: the
+// command's SHA-256, never its text, and for a call a rule caught, its shape, with quoted
+// text, heredoc bodies, here-strings, =values and token-shaped runs left out.
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -40,19 +43,27 @@ export function readMode(folder) {
   }
   try {
     const mode = JSON.parse(text);
-    const rules = mode.rules ?? {};
+    const rules = mode.rules === undefined ? {} : mode.rules;
     const valid =
       MODES.includes(mode.default) &&
-      typeof rules === "object" &&
-      Object.entries(rules).every(([rule, value]) => rule in RULES && MODES.includes(value));
+      isPlainObject(rules) &&
+      Object.entries(rules).every(
+        ([rule, value]) => Object.hasOwn(RULES, rule) && MODES.includes(value),
+      );
     if (valid) return { mode: { default: mode.default, rules } };
   } catch {}
   return { mode: { default: "enforce", rules: {} }, error: "mode.json is not a mode" };
 }
 
+function isPlainObject(value) {
+  return (
+    value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
 /** What `mode` does with `rule`: "enforce", "shadow" or "off". */
 export function ruleMode(mode, rule) {
-  return mode.rules[rule] ?? mode.default;
+  return Object.hasOwn(mode.rules, rule) ? mode.rules[rule] : mode.default;
 }
 
 /**
@@ -78,12 +89,37 @@ export function decide(dialect, stdin, { mode, home }) {
   return { command, hits: ruled, reply: answer(dialect, reason) };
 }
 
+// A heredoc's opening (<<WORD, <<-'WORD'), never a here-string's <<<.
+const HEREDOC = /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/g;
+
 function redactedShape(command) {
-  return command
+  return withoutHeredocBodies(command)
+    .replace(/<<<[ \t]*(?:'[^']*'|"(?:\\.|[^"\\])*"|\S+)/g, "<<< …")
     .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
     .replace(/[A-Za-z0-9_+/=-]{24,}/g, "…")
     .replace(/=[^\s'"]+/g, "=…")
     .slice(0, 300);
+}
+
+// Each heredoc's body as one "…" line, up to the line that closes it.
+function withoutHeredocBodies(command) {
+  const lines = [];
+  const open = [];
+  for (const line of command.split("\n")) {
+    if (open.length) {
+      const { word, tabs } = open[0];
+      if ((tabs ? line.replace(/^\t+/, "") : line) === word) {
+        open.shift();
+        lines.push(line);
+      } else if (lines.at(-1) !== "…") lines.push("…");
+      continue;
+    }
+    lines.push(line);
+    for (const match of line.matchAll(HEREDOC)) {
+      open.push({ word: match[2] ?? match[3] ?? match[4], tabs: match[1] === "-" });
+    }
+  }
+  return lines.join("\n");
 }
 
 function record(folder, dialect, decision, modeError) {
@@ -94,7 +130,7 @@ function record(folder, dialect, decision, modeError) {
   }
   try {
     const now = new Date().toISOString();
-    writeFileSync(join(folder, `heartbeat.${dialect}`), `${now}\n`);
+    writeFileSync(join(folder, `heartbeat.${dialect}`), `${now}\n`, { mode: 0o600 });
     const log = join(folder, "decisions.jsonl");
     if ((statSync(log, { throwIfNoEntry: false })?.size ?? 0) > MOST_LOG_BYTES)
       renameSync(log, `${log}.1`);
@@ -113,7 +149,7 @@ function record(folder, dialect, decision, modeError) {
           : undefined,
       modeError,
     };
-    appendFileSync(log, `${JSON.stringify(line)}\n`);
+    appendFileSync(log, `${JSON.stringify(line)}\n`, { mode: 0o600 });
   } catch {}
 }
 
@@ -138,9 +174,13 @@ async function main() {
     () => finish(new Error(`stdin still open after ${WATCHDOG_MS} ms`)),
     WATCHDOG_MS,
   ).unref();
-  let stdin = "";
+  // One decode of the whole input, so a character split across two writes stays whole and
+  // bytes that aren't UTF-8 make the call unreadable.
+  let stdin;
   try {
-    for await (const part of process.stdin) stdin += part;
+    const parts = [];
+    for await (const part of process.stdin) parts.push(part);
+    stdin = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts));
   } catch (error) {
     stdin = new Error(`stdin unreadable: ${error.code ?? error.message}`);
   }

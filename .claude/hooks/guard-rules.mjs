@@ -6,7 +6,7 @@
 // seen (docs/agents/agent-guard.md).
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, normalize, resolve } from "node:path";
-import { isShell, parseShell, plainWord, shellLine, unwrap } from "./call.mjs";
+import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
 
 /** Each rule's name and the reason an agent reads when it stops a call. */
 export const RULES = {
@@ -22,7 +22,11 @@ export const RULES = {
 
 const UNKNOWN = "\u0000";
 const MOST_SHELLS = 3;
+// A command's words are checked in every combination of their values up to this many;
+// past it, in enough combinations to take each value of each word once.
 const MOST_CHOICES = 64;
+// The values one word or variable takes before the rest count as unknown.
+const MOST_VALUES = 5000;
 const MOST_GLOB_ENTRIES = 5000;
 
 /**
@@ -54,51 +58,51 @@ function checkLine(line, state, depth, hits) {
 }
 
 function checkSimple(command, commands, state, depth, hits) {
-  const fields = [];
-  const choices = [];
-  for (const word of command.words) {
-    const expanded = expand(word, state);
-    const first = expanded[0] ?? [];
-    for (const field of first) {
-      fields.push(field);
-      choices.push(first.length === 1 ? expanded.flat() : [field]);
-    }
-  }
-  const words = fields.map(unescape);
   let settings = 0;
-  while (settings < command.words.length && isAssignment(command.words[settings])) {
-    assign(command.words[settings++], state, hits);
-  }
+  while (settings < command.words.length && isAssignment(command.words[settings])) settings++;
+  // Bash never splits, globs or brace-expands the value of a setting before the command.
+  const lists = command.words.flatMap((word, index) =>
+    index < settings ? [[[plainWord(word)]]] : braceWords(word).map((each) => expand(each, state)),
+  );
+  for (const word of command.words.slice(0, settings)) assign(word, state, hits);
   checkRedirects(command, state, hits);
   if (settings === command.words.length) return;
+  variantsOf(lists).forEach((fields, index) =>
+    checkRun(fields, command, commands, index === 0 ? state : copyOf(state), depth, hits),
+  );
+}
 
-  const { words: run, wrappers } = unwrap(words);
+function checkRun(fields, command, commands, state, depth, hits) {
+  const words = fields.map(unescape);
+  const { words: run, wrappers, line: wrapped } = unwrap(words);
   const at = words.length - run.length;
   const program = basename(run[0] ?? "");
   const args = run.slice(1);
   const argFields = fields.slice(at + 1);
-  const argChoices = choices.slice(at + 1);
   if (wrappers.includes("env")) {
     for (const word of words.slice(0, at)) {
       if (/^SKIP_SIMPLE_GIT_HOOKS=/.test(word) || /core\.hookspath/i.test(word)) hits.add("G1");
     }
   }
 
-  const line = shellLine(run);
+  const line = wrapped ?? shellLine(run);
   if (line !== undefined) checkLine(line.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
-  else if (isShell(run[0]) && args.every((arg) => arg.startsWith("-"))) {
-    if (command.heredoc) checkLine(command.heredoc.body, state, depth + 1, hits);
+  else if (readsStdin(run)) {
+    for (const { body } of command.heredocs) checkLine(body, state, depth + 1, hits);
     for (const { op, word } of command.redirects) {
       if (op === "<<<")
         checkLine(unescape(firstFields(word, state)[0] ?? ""), state, depth + 1, hits);
     }
   }
-  if (program === "eval")
-    checkLine(args.join(" ").replaceAll(UNKNOWN, " "), state, depth + 1, hits);
+  if (program === "eval") {
+    const evaluated = args.slice(args[0] === "--" ? 1 : 0).join(" ");
+    checkLine(evaluated.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
+  }
   if (DECLARES.has(program)) {
     for (const word of command.words.filter(isAssignment)) assign(word, state, hits);
   }
   if (program === "for" && args[1] === "in") forList(command.words, state);
+  if (program === "find") checkFoundCommands(args, argFields, state, depth, hits);
 
   if (breaksK1(program, args, wrappers, command, commands)) hits.add("K1");
   if (breaksK2(program, args)) hits.add("K2");
@@ -107,16 +111,95 @@ function checkSimple(command, commands, state, depth, hits) {
   if (!showsNoContents(program, args)) {
     args.forEach((arg, index) => {
       const skipped = KEY_USERS.has(program) && args[index - 1] === "-i";
-      if (!skipped && argChoices[index].some((field) => namesSecret(field, state, true)))
-        hits.add("S1");
+      if (!skipped && namesSecret(argFields[index], state, true)) hits.add("S1");
     });
   }
+  if (program === "dd") {
+    for (const field of argFields) {
+      const file = /^(?:if|of)=(.+)$/s.exec(field)?.[1];
+      if (file && namesSecret(tildeText(file, state), state, true)) hits.add("S1");
+    }
+  }
   for (const index of changedArgs(program, args)) {
-    if (argChoices[index].some((field) => inHooks(field, state))) hits.add("G1");
+    if (inHooks(argFields[index], state)) hits.add("G1");
   }
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
   if (program === "popd") state.cwd = undefined;
+}
+
+function copyOf(state) {
+  return { ...state, vars: new Map(state.vars) };
+}
+
+function variantsOf(lists) {
+  const count = lists.reduce((product, choices) => product * choices.length, 1);
+  if (count <= MOST_CHOICES) {
+    return lists.reduce(
+      (variants, choices) =>
+        variants.flatMap((fields) => choices.map((choice) => [...fields, ...choice])),
+      [[]],
+    );
+  }
+  const most = Math.max(...lists.map((choices) => choices.length));
+  return Array.from({ length: most }, (_, k) =>
+    lists.flatMap((choices) => choices[k % choices.length]),
+  );
+}
+
+const RUNS_A_COMMAND = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+
+// Each command find runs (-exec … ; or +) is checked as a command of its own, with {} as
+// the first path find hands it: each start folder, or each start folder's -name match
+// when every -name test misses the folder itself.
+function checkFoundCommands(args, fields, state, depth, hits) {
+  for (let i = 0; i < args.length; i++) {
+    if (!RUNS_A_COMMAND.has(args[i])) continue;
+    let end = i + 1;
+    while (end < args.length && args[end] !== ";" && !(args[end] === "+" && args[end - 1] === "{}"))
+      end++;
+    for (const path of foundPaths(args, fields)) {
+      const words = fields.slice(i + 1, end).map((field) => wordOf(field.replaceAll("{}", path)));
+      checkSimple(
+        { words, redirects: [], pipeline: -1, heredocs: [] },
+        [],
+        copyOf(state),
+        depth,
+        hits,
+      );
+    }
+    i = end;
+  }
+}
+
+function foundPaths(args, fields) {
+  const names = args.flatMap((arg, index) =>
+    arg === "-name" || arg === "-iname" ? [fields[index + 1] ?? "*"] : [],
+  );
+  return findStarts(args, fields).flatMap((start) =>
+    findKeeps(args, start) ? names.map((name) => `${start}/${name}`) : [start],
+  );
+}
+
+function findStarts(args, fields) {
+  let i = 0;
+  while (/^-(H|L|P|O\d?)$/.test(args[i] ?? "") || args[i] === "-D") i += args[i] === "-D" ? 2 : 1;
+  const end = args.slice(i).findIndex((arg) => /^[-(!,]/.test(arg));
+  const starts = fields.slice(i, end < 0 ? args.length : i + end);
+  return starts.length ? starts : ["."];
+}
+
+// A field as a word whose expansion gives the field back: its globs unquoted, the rest
+// quoted, so no brace, tilde or setting is read into it again.
+function wordOf(field) {
+  const parts = [];
+  for (let i = 0; i < field.length; i++) {
+    const char = field[i];
+    if (char === UNKNOWN) parts.push({ unknown: true, quoted: true });
+    else if (char === "\\") parts.push({ text: field[++i] ?? "", quoted: true });
+    else parts.push({ text: char, quoted: !"*?[".includes(char) });
+  }
+  return { parts };
 }
 
 const DECLARES = new Set(["export", "declare", "typeset", "local", "readonly"]);
@@ -125,7 +208,7 @@ const KEY_USERS = new Set(["ssh", "scp", "sftp"]);
 
 const KILLS_BY_NAME = new Set(["pkill", "killall"]);
 const FINDS_BY_NAME = new Set(["pgrep", "pidof", "ps"]);
-const STOP = new Set(["STOP", "SIGSTOP", "19"]);
+const STOP = new Set(["STOP", "SIGSTOP"]);
 
 function breaksK1(program, args, wrappers, command, commands) {
   if (KILLS_BY_NAME.has(program)) return true;
@@ -143,14 +226,33 @@ function breaksK1(program, args, wrappers, command, commands) {
   );
 }
 
+// kill's options that take no signal; its first signal is the one it sends, and a dash word
+// after that is a process group (kill -9 -19), as bash and util-linux both read it.
+const KILL_FLAGS = new Set(["-a", "--all", "-p", "--pid", "-l", "--list", "-L", "--table"]);
+
 function sendsStop(args) {
   for (let i = 0; i < args.length && args[i] !== "--" && args[i].startsWith("-"); i++) {
-    const signal = ["-s", "-n", "--signal"].includes(args[i])
-      ? args[++i]
-      : args[i].replace(/^--signal=|^-/, "");
-    if (STOP.has(signal?.toUpperCase())) return true;
+    const arg = args[i];
+    if (KILL_FLAGS.has(arg) || arg === "--verbose") continue;
+    if (arg === "-q" || arg === "--queue") {
+      i++;
+      continue;
+    }
+    // --timeout <ms> <signal> sends a second signal later.
+    if (arg === "--timeout") {
+      if (isStop(args[i + 2])) return true;
+      i += 2;
+      continue;
+    }
+    if (["-s", "-n", "--signal"].includes(arg)) return isStop(args[i + 1]);
+    // -sSTOP gives the signal after -s, and -stop names it whole: either may be meant.
+    return [arg.replace(/^--signal=|^-/, ""), /^-[sn]./.test(arg) ? arg.slice(2) : ""].some(isStop);
   }
   return false;
+}
+
+function isStop(signal = "") {
+  return STOP.has(signal.toUpperCase()) || (/^\d+$/.test(signal) && Number(signal) === 19);
 }
 
 function runsFinder(word) {
@@ -165,12 +267,48 @@ function programOf(command) {
 }
 
 const STOPS_A_UNIT = new Set(["stop", "kill", "disable", "mask"]);
-const STOPS_T3 = new Set([...STOPS_A_UNIT, "restart", "try-restart", "reload-or-restart"]);
+const STOPS_T3 = new Set([
+  ...STOPS_A_UNIT,
+  "restart",
+  "try-restart",
+  "condrestart",
+  "reload-or-restart",
+  "try-reload-or-restart",
+]);
+const SYSTEMCTL_VALUE_OPTIONS = new Set([
+  "-s",
+  "--signal",
+  "-o",
+  "--output",
+  "-t",
+  "--type",
+  "-p",
+  "--property",
+  "-P",
+  "-H",
+  "--host",
+  "-M",
+  "--machine",
+  "-n",
+  "--lines",
+  "--kill-whom",
+  "--kill-value",
+  "--state",
+  "--job-mode",
+  "--root",
+  "--image",
+  "--what",
+  "--timestamp",
+  "--message",
+  "--drop-in",
+]);
 
 function breaksK2(program, args) {
   if (program === "systemctl") {
-    const verb = args.find((arg) => !arg.startsWith("-"));
-    const units = args.filter((arg) => !arg.startsWith("-") && arg !== verb);
+    const words = args.filter(
+      (arg, index) => !arg.startsWith("-") && !SYSTEMCTL_VALUE_OPTIONS.has(args[index - 1]),
+    );
+    const [verb, ...units] = words;
     return units.some(
       (unit) =>
         (/t3code/.test(unit) && STOPS_T3.has(verb)) ||
@@ -178,8 +316,22 @@ function breaksK2(program, args) {
     );
   }
   if (program === "tmux") {
-    const ownServer = args.some((arg) => /^-[LS]/.test(arg));
-    return !ownServer && args.includes("kill-server");
+    let shared = true;
+    let i = 0;
+    for (; i < args.length && args[i].startsWith("-"); i++) {
+      const option = /^-[2CDhlNuVv]*([cfLST])(.*)$/s.exec(args[i]);
+      if (!option) continue;
+      const value = option[2] || (args[++i] ?? "");
+      if (option[1] === "L") shared = value === "default";
+      if (option[1] === "S") shared = basename(value) === "default";
+    }
+    const commands = args
+      .slice(i)
+      .join(" ")
+      .split(/(?:^|\s);(?:\s|$)|;(?=\s|$)/)
+      .map((each) => each.trim().split(/\s+/)[0] ?? "");
+    // tmux takes a command by any prefix no other command shares: kill-ser on.
+    return shared && commands.some((name) => name.length >= 8 && "kill-server".startsWith(name));
   }
   return false;
 }
@@ -228,7 +380,7 @@ function endOfOptions(args) {
 }
 
 function shortCluster(arg) {
-  return /^-[A-Za-z]+$/.test(arg) ? arg.slice(1) : "";
+  return /^-[A-Za-z0-9]+$/.test(arg) ? arg.slice(1) : "";
 }
 
 function commitSkipsHooks(options) {
@@ -247,9 +399,10 @@ function commitSkipsHooks(options) {
 function setsHooksPath(args) {
   const key = args.findIndex((arg) => /^core\.hookspath$/i.test(arg));
   if (key < 0) return false;
-  const reads = args.some(
-    (arg) => /^(--get|--list|-l|--show)/.test(arg) || arg === "get" || arg === "list",
-  );
+  // A read names itself before the key: git config --get core.hooksPath, git config get …
+  const reads = args
+    .slice(0, key)
+    .some((arg) => /^(--get|--list|-l|--show)/.test(arg) || arg === "get" || arg === "list");
   return !reads && (key < args.length - 1 || args.some((arg) => /^(--unset|unset)/.test(arg)));
 }
 
@@ -288,9 +441,9 @@ function forcesBranchDelete(options) {
 }
 
 function breaksAutoMerge(args) {
-  const pr = args.indexOf("pr");
-  if (pr >= 0 && args[pr + 1] === "merge" && args.some((arg) => /^--auto(=|$)/.test(arg)))
-    return true;
+  let sub = args.indexOf("pr") + 1;
+  while (sub > 0 && /^(-R|--repo)$/.test(args[sub] ?? "")) sub += 2;
+  if (sub > 0 && args[sub] === "merge" && args.some((arg) => /^--auto(=|$)/.test(arg))) return true;
   return args[0] === "api" && args.some((arg) => /enablePullRequestAutoMerge/.test(arg));
 }
 
@@ -339,14 +492,18 @@ function secretKind(path, home) {
   if (name === "mcp_oauth_tokens.json" || name === "antigravity-oauth-token") return "name";
   if (!path.startsWith(`${home}/`)) return undefined;
   const inHome = path.slice(home.length + 1);
-  if (name === "api-key") return "name";
-  if (inHome.startsWith(DELIVERED)) return undefined;
-  if (SECRET_FOLDERS.some((folder) => inHome === folder || inHome.startsWith(`${folder}/`))) {
+  const delivered = inHome.startsWith(DELIVERED);
+  if (
+    !delivered &&
+    SECRET_FOLDERS.some((folder) => inHome === folder || inHome.startsWith(`${folder}/`))
+  ) {
     const shared =
       inHome.startsWith(".ssh/") &&
       /^(known_hosts(\.old)?|config|authorized_keys|.*\.pub)$/.test(name);
     return shared ? undefined : "path";
   }
+  if (name === "api-key") return "name";
+  if (delivered) return undefined;
   return SECRET_FILES.includes(inHome) ? "path" : undefined;
 }
 
@@ -356,6 +513,7 @@ const DELIVERED = ".t3/userdata/secrets/files/";
 const SECRET_FOLDERS = [
   ".ssh",
   ".aws",
+  ".mem0",
   ".config/lcb-github",
   ".cache/lcb-github",
   ".t3/userdata/secrets",
@@ -370,7 +528,6 @@ const SECRET_FILES = [
 const HOLDS_SECRETS = [
   ...SECRET_FOLDERS,
   ...SECRET_FILES,
-  ".mem0",
   ".claude/plugins/data",
   ".codex/plugins/data",
   ".gemini/antigravity-cli",
@@ -379,7 +536,7 @@ const HOLDS_SECRETS = [
 
 function namesSecret(field, state, argument) {
   const option = /^-[^=]*=(.+)$/s.exec(field);
-  if (option && namesSecret(tildeText(option[1], state.home), state, argument)) return true;
+  if (option && namesSecret(tildeText(option[1], state), state, argument)) return true;
   if (field.includes(UNKNOWN)) return partlySeenNamesSecret(field, state);
   if (hasGlob(field))
     return (globPaths(field, state.cwd) ?? []).some((path) => secretPath(path, state, false));
@@ -433,16 +590,20 @@ function changedArgs(program, args) {
     return args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith("--in-place")) ? all : [];
   }
   if (!WRITES_LAST.has(program)) return [];
-  const target = args.findIndex((arg) => arg === "-t" || arg.startsWith("--target-directory"));
+  const target =
+    program === "rsync"
+      ? -1
+      : args.findIndex((arg) => arg.startsWith("-t") || arg.startsWith("--target-directory"));
   if (target >= 0) return [target, target + 1].filter((index) => index < args.length);
   const last = args.findLastIndex((arg) => !arg.startsWith("-"));
   return last < 0 ? [] : [last];
 }
 
 function inHooks(field, state) {
-  if (field.includes(UNKNOWN) || hasGlob(field)) return false;
-  const path = resolve(state.cwd ?? "/", unescape(field));
-  return /\/\.git\/hooks(\/|$)/.test(path);
+  if (field.includes(UNKNOWN)) return false;
+  const target = field.replace(/^(?:-t|--target-directory=)(?=.)/, "");
+  const text = hasGlob(target) ? textBeforeGlob(target) : unescape(target);
+  return /\/\.git\/hooks(\/|$)/.test(resolve(state.cwd ?? "/", text));
 }
 
 function deletes(program, args, fields, state) {
@@ -457,20 +618,20 @@ function deletes(program, args, fields, state) {
     return targets.some((target) => deletesProtected(target, state, false));
   }
   if (program === "find" && args.includes("-delete")) {
-    let i = 0;
-    while (/^-(H|L|P|O\d?)$/.test(args[i] ?? "") || args[i] === "-D") i += args[i] === "-D" ? 2 : 1;
-    const start = args.slice(i).findIndex((arg) => /^[-(!,]/.test(arg));
-    const targets = fields.slice(i, start < 0 ? args.length : i + start);
-    return (targets.length ? targets : ["."]).some((target) =>
-      deletesProtected(target, state, findKeeps(args, target)),
+    return findStarts(args, fields).some((start) =>
+      deletesProtected(start, state, findKeeps(args, start)),
     );
   }
   return false;
 }
 
 // find -delete removes its start folder too, and a .git below it, unless a -name or
-// -iname test keeps them: every such pattern misses both names, matched as find does.
+// -iname test keeps them: every such pattern misses both names, matched as find does,
+// and no !, -not, -o or , turns a test around.
+const FIND_OPERATORS = new Set(["!", "-not", "-o", "-or", ","]);
+
 function findKeeps(args, start) {
+  if (args.some((arg) => FIND_OPERATORS.has(arg))) return false;
   const patterns = args.flatMap((arg, index) =>
     arg === "-name" || arg === "-iname"
       ? [globRegex(args[index + 1] ?? "*", { dots: true, fold: arg === "-iname" })]
@@ -543,18 +704,18 @@ function isInside(path, folder, orSame) {
 
 function isAssignment(word) {
   const first = word.parts[0];
-  return first && "text" in first && !first.quoted && /^[A-Za-z_]\w*=/.test(first.text);
+  return first && "text" in first && !first.quoted && /^[A-Za-z_]\w*\+?=/.test(first.text);
 }
 
 function assign(word, state, hits) {
   const [first, ...rest] = word.parts;
-  const name = /^[A-Za-z_]\w*/.exec(first.text)[0];
-  const head = { text: tildeText(first.text.slice(name.length + 1), state.home), quoted: false };
+  const [setting, name, appends] = /^([A-Za-z_]\w*)(\+?)=/.exec(first.text);
+  const head = { text: tildeText(first.text.slice(setting.length), state), quoted: false };
   const values = valuesOf([head, ...rest], state);
   if (name === "SKIP_SIMPLE_GIT_HOOKS" || values.some((value) => /core\.hookspath/i.test(value))) {
     hits.add("G1");
   }
-  state.vars.set(name, values);
+  state.vars.set(name, appends ? joined(state.vars.get(name) ?? [UNKNOWN], values) : values);
 }
 
 function forList([, name, , ...list], state) {
@@ -566,7 +727,7 @@ function forList([, name, , ...list], state) {
       values.push(...(matches?.length ? matches : [unescape(field)]));
     }
   }
-  state.vars.set(plainWord(name), values.slice(0, MOST_CHOICES));
+  state.vars.set(plainWord(name), atMost(values));
 }
 
 function changedDirectory(fields, state) {
@@ -606,19 +767,18 @@ function firstFields(word, state) {
 }
 
 function allFields(word, state) {
-  return expand(word, state).flat();
+  return braceWords(word).flatMap((each) => expand(each, state).flat());
 }
 
+// A word's values, each as the fields it splits into: `$NAME` takes each value the line
+// gave it, so a word with a `for` variable has one value a choice.
 function expand(word, state) {
   let choices = [[""]];
   word.parts.forEach((part, index) => {
     let pieces;
     if ("text" in part) {
       if (part.quoted) pieces = [[escapeGlob(part.text)]];
-      else
-        pieces = braces(part.text).map((text) => [
-          index === 0 ? tildeText(text, state.home) : text,
-        ]);
+      else pieces = [[index === 0 ? tildeText(part.text, state) : part.text]];
     } else if ("name" in part) {
       pieces = variable(part, state).map((value) =>
         part.quoted ? [escapeGlob(value)] : value.split(/[ \t\n]+/),
@@ -627,10 +787,11 @@ function expand(word, state) {
     const next = [];
     for (const choice of choices) {
       for (const piece of pieces) {
-        const joined = [...choice];
-        joined[joined.length - 1] += piece[0];
-        next.push([...joined, ...piece.slice(1)]);
-        if (next.length >= MOST_CHOICES) break;
+        if (next.length === MOST_VALUES) {
+          choices = [...next, [UNKNOWN]];
+          return;
+        }
+        next.push([...choice.slice(0, -1), choice.at(-1) + piece[0], ...piece.slice(1)]);
       }
     }
     choices = next;
@@ -641,7 +802,7 @@ function expand(word, state) {
 function variable(part, state) {
   if (part.name === "PWD") return [state.cwd ?? UNKNOWN];
   const values = state.vars.get(part.name) ?? [UNKNOWN];
-  return part.fallback === undefined ? values : [...values, tildeText(part.fallback, state.home)];
+  return part.fallback === undefined ? values : [...values, tildeText(part.fallback, state)];
 }
 
 // A value as an assignment stores it: no globs matched, no fields split.
@@ -654,9 +815,22 @@ function valuesOf(parts, state) {
         : undefined;
     const pieces =
       "text" in part ? [part.text] : "name" in part ? variable(part, state) : [made ?? UNKNOWN];
-    values = values.flatMap((value) => pieces.map((piece) => value + piece)).slice(0, MOST_CHOICES);
+    values = joined(values, pieces);
   }
   return values;
+}
+
+function joined(values, pieces) {
+  const next = [];
+  for (const value of values) {
+    for (const piece of pieces) next.push(value + piece);
+    if (next.length > MOST_VALUES) break;
+  }
+  return atMost(next);
+}
+
+function atMost(values) {
+  return values.length > MOST_VALUES ? [...values.slice(0, MOST_VALUES), UNKNOWN] : values;
 }
 
 function printedPath(command, state) {
@@ -677,19 +851,61 @@ function printedPath(command, state) {
   return state.cwd ? resolve(state.cwd, template) : UNKNOWN;
 }
 
-function tildeText(text, home) {
-  return text.replace(/^~(?=\/|$)/, home);
+// ~ is the home, ~+ the folder the line is in, and ~name that account's home beside it.
+function tildeText(text, state) {
+  return text.replace(/^~([\w.-]*|[+-])(?=\/|$)/, (_, name) => {
+    if (name === "") return state.home;
+    if (name === "+") return state.cwd ?? UNKNOWN;
+    return name === "-" ? UNKNOWN : join(dirname(state.home), name);
+  });
 }
 
-function braces(text) {
-  const list = /\{([^{}]*,[^{}]*)\}/.exec(text);
-  if (!list) return [text];
-  return list[1]
-    .split(",")
-    .flatMap((item) =>
-      braces(text.slice(0, list.index) + item + text.slice(list.index + list[0].length)),
-    )
-    .slice(0, MOST_CHOICES);
+// A word's brace lists expanded, as bash does first: each item of `{a,b}` its own word.
+// A quoted brace or comma, and `{}`, stay as they are.
+function braceWords(word) {
+  const tokens = word.parts.flatMap((part) =>
+    "text" in part && !part.quoted ? [...part.text].map((char) => ({ char })) : [{ part }],
+  );
+  return braceTokens(tokens).map((each) => ({ parts: partsOf(each) }));
+}
+
+function braceTokens(tokens) {
+  for (let open = 0; open < tokens.length; open++) {
+    if (tokens[open].char !== "{") continue;
+    const commas = [];
+    let depth = 0;
+    for (let close = open + 1; close < tokens.length; close++) {
+      const { char } = tokens[close];
+      if (char === "{") depth++;
+      else if (char === "}" && depth > 0) depth--;
+      else if (char === "," && depth === 0) commas.push(close);
+      else if (char === "}") {
+        if (!commas.length) break;
+        const bounds = [open, ...commas, close];
+        const items = bounds
+          .slice(1)
+          .map((end, index) => [
+            ...tokens.slice(0, open),
+            ...tokens.slice(bounds[index] + 1, end),
+            ...tokens.slice(close + 1),
+          ]);
+        return items.flatMap(braceTokens).slice(0, MOST_VALUES);
+      }
+    }
+  }
+  return [tokens];
+}
+
+// Unquoted text comes back as a part of its own: every other part is a token whole.
+function partsOf(tokens) {
+  const parts = [];
+  for (const token of tokens) {
+    const last = parts.at(-1);
+    if (token.part) parts.push(token.part);
+    else if (last && "text" in last && !last.quoted) last.text += token.char;
+    else parts.push({ text: token.char, quoted: false });
+  }
+  return parts;
 }
 
 function escapeGlob(text) {
