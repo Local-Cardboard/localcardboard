@@ -52,6 +52,7 @@ Once the guard's folder exists, each call updates `heartbeat.<dialect>` and adds
 ## Changing the guard
 
 - The rules are in `.claude/hooks/guard-rules.mjs`, each agent's input and reply in `.claude/hooks/guard-dialects.mjs`, and the command and its modes in `.claude/hooks/agent-guard.mjs`.
+- Every dialect lets a call through with exit 0 and empty stdout. For Antigravity, empty stdout gives no opinion so its own permission prompts still run. Antigravity reads `{}` as an empty-reason deny, and the guard never replies `allow` or `auto_approve`. Claude and Codex deny with exit 2 and the reason on stderr. Antigravity denies with exit 0 and `{"decision":"deny","reason":"…"}` on stdout.
 - `test/agent-guard.test.ts` runs each case in `test/fixtures/agent-guard/rules.json` in all three dialects, against a made-up home (`test/fixtures/agent-guard/home.json`) that holds a placeholder for every secret, through `.claude/hooks/guard-self-test.mjs`, which each install also runs on its copy. A fixed false hit adds its command to `allow`, and a new rule's cases go under `deny`.
 - `test/fixtures/agent-guard/real-commands.json` holds 400 commands agents ran here, from T3's record, sanitized: no address, host, account or personal name, no ID, token or key word, and nothing over 300 characters or on more than one line. The guard must let every one through.
 
