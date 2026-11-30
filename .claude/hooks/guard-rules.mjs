@@ -226,29 +226,49 @@ function breaksK1(program, args, wrappers, command, commands) {
   );
 }
 
-// kill's options that take no signal; its first signal is the one it sends, and a dash word
-// after that is a process group (kill -9 -19), as bash and util-linux both read it.
-const KILL_FLAGS = new Set(["-a", "--all", "-p", "--pid", "-l", "--list", "-L", "--table"]);
+// kill's options that take no signal.
+const KILL_FLAGS = new Set([
+  "-a",
+  "--all",
+  "-p",
+  "--pid",
+  "-l",
+  "--list",
+  "-L",
+  "--table",
+  "-r",
+  "--require-handler",
+  "--verbose",
+]);
 
+// Whether kill sends STOP, read as bash's builtin and util-linux's /bin/kill read it: -s, -n
+// and --signal may repeat, attached (-sSTOP, --signal=STOP) or not, and the last one wins; a
+// bare -SIG counts only before any signal, and a dash word after one is a process group
+// (kill -9 -19); -q and --queue take a value, attached or not; --timeout <ms> <signal> sends
+// a second signal later.
 function sendsStop(args) {
+  let readings;
   for (let i = 0; i < args.length && args[i] !== "--" && args[i].startsWith("-"); i++) {
     const arg = args[i];
-    if (KILL_FLAGS.has(arg) || arg === "--verbose") continue;
+    if (KILL_FLAGS.has(arg) || /^(?:-q.|--queue=)/s.test(arg)) continue;
     if (arg === "-q" || arg === "--queue") {
       i++;
       continue;
     }
-    // --timeout <ms> <signal> sends a second signal later.
     if (arg === "--timeout") {
       if (isStop(args[i + 2])) return true;
       i += 2;
       continue;
     }
-    if (["-s", "-n", "--signal"].includes(arg)) return isStop(args[i + 1]);
-    // -sSTOP gives the signal after -s, and -stop names it whole: either may be meant.
-    return [arg.replace(/^--signal=|^-/, ""), /^-[sn]./.test(arg) ? arg.slice(2) : ""].some(isStop);
+    if (["-s", "-n", "--signal"].includes(arg)) readings = [args[++i]];
+    else if (arg.startsWith("--signal=")) readings = [arg.slice("--signal=".length)];
+    // -sSTOP gives the signal after -s; before any signal, -stop may name it whole.
+    else if (/^-[sn]./s.test(arg))
+      readings = readings ? [arg.slice(2)] : [arg.slice(2), arg.slice(1)];
+    else if (readings) break;
+    else readings = [arg.slice(1)];
   }
-  return false;
+  return (readings ?? []).some(isStop);
 }
 
 function isStop(signal = "") {

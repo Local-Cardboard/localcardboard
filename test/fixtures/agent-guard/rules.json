@@ -89,7 +89,19 @@
       "kill -a -s STOP 1234",
       "kill -sSTOP 1234",
       "kill -s19 1234",
-      "kill -nSTOP 1234"
+      "kill -nSTOP 1234",
+      "kill -s TERM -s STOP 1234",
+      "kill -9 -s STOP 1234",
+      "kill -TERM -s STOP 1234",
+      "kill -0 -n 19 1234",
+      "/bin/kill --signal=TERM --signal=STOP 1234",
+      "/bin/kill -9 --signal=STOP 1234",
+      "/bin/kill -s 9 -s 19 1234",
+      "/bin/kill -n 9 -n 19 1234",
+      "/bin/kill -q1 -STOP 1234",
+      "/bin/kill --queue=1 -STOP 1234",
+      "/bin/kill -q0 -s STOP 1234",
+      "/bin/kill --queue=0 -s STOP 1234"
     ],
     "K2": [
       "systemctl --user stop t3code.service",
@@ -469,6 +481,9 @@
     "gh pr -R Local-Cardboard/localcardboard merge 1 --squash",
     "kill -9 -19",
     "kill -TERM -1234",
-    "kill -s TERM -19"
+    "kill -s TERM -19",
+    "kill -TERM -19",
+    "kill -s 9 -19",
+    "kill -0 -19"
   ]
 }

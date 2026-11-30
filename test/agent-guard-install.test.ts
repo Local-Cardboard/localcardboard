@@ -86,7 +86,14 @@ const GEMINI_HOOKS = {
 };
 const PROVIDER_HOOKS = { "provider-hook": {} };
 
-function setUp() {
+// A table of one deny case and one near miss, for a test whose releases only need to pass
+// their self-test: the full table takes about 0.4 s a run.
+const SMALL_TABLE = {
+  "test/fixtures/agent-guard/rules.json": { deny: { K1: [KILL_CASE] }, allow: ["git status"] },
+  "test/fixtures/agent-guard/real-commands.json": { claudeAgent: [], codex: [], antigravity: [] },
+};
+
+function setUp({ smallTable = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "guard-install-"));
   roots.push(root);
   const origin = join(root, "origin.git");
@@ -97,6 +104,9 @@ function setUp() {
   for (const source of Object.values(RELEASE_FILES)) {
     mkdirSync(dirname(join(repo, source)), { recursive: true });
     writeFileSync(join(repo, source), readFileSync(source));
+  }
+  if (smallTable) {
+    for (const [source, table] of Object.entries(SMALL_TABLE)) writeJson(join(repo, source), table);
   }
   git(repo, "remote", "add", "origin", origin);
   const sha = commit(repo, "the guard");
@@ -231,7 +241,7 @@ describe("guard:install", () => {
   });
 
   it("rolls back to the release before current and keeps the newest three", () => {
-    const { repo, paths, sha, current } = setUp();
+    const { repo, paths, sha, current } = setUp({ smallTable: true });
     install(paths);
     for (const [name, day] of [
       ["0000000000f1", 1],
