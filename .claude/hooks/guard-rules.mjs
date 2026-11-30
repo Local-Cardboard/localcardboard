@@ -85,15 +85,18 @@ function checkSimple(command, commands, states, depth, hits) {
 }
 
 function* commandVariants(runs) {
-  const most = Math.max(0, ...runs.map(({ variants }) => variants.length));
-  const limit = Math.max(MOST_CHOICES, most, runs.length);
-  let checked = 0;
-  for (let index = 0; index < most; index++) {
-    for (const { state, variants, before } of runs) {
-      if (index >= variants.length) continue;
-      yield [index === 0 ? state : copyOf(before), variants[index]];
-      if (++checked === limit) return;
-    }
+  for (const { state, variants } of runs) yield [state, variants[0]];
+  const count = runs.reduce((sum, { variants }) => sum + variants.length, 0);
+  const remaining =
+    count <= MOST_CHOICES
+      ? runs
+      : [
+          runs.reduce((widest, run) =>
+            run.variants.length > widest.variants.length ? run : widest,
+          ),
+        ];
+  for (const { variants, before } of remaining) {
+    for (const fields of variants.slice(1)) yield [copyOf(before), fields];
   }
 }
 
@@ -182,7 +185,7 @@ function checkFoundCommands(args, fields, state, depth, hits) {
     const end = commandEnd(args, i);
     const runs = new Map();
     for (const path of foundPaths(args, fields, state)) {
-      const each = fields.slice(i + 1, end).map((field) => field.replaceAll("{}", path));
+      const each = fields.slice(i + 1, end).map((field) => field.replaceAll("{}", () => path));
       runs.set(JSON.stringify(each), each);
     }
     for (const each of runs.values()) {
@@ -677,6 +680,7 @@ const SECRET_FILES = [
   ".gemini/antigravity-cli/mcp_oauth_tokens.json",
   ".t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token",
   ".t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json",
+  ".t3/userdata/providers/antigravity/*/antigravity-acp/mcp_oauth_tokens.json",
 ];
 const HOLDS_SECRETS = [
   ...SECRET_FOLDERS,

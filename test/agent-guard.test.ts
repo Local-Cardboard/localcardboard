@@ -53,6 +53,25 @@ describe("the shell guard's rules", () => {
   it("tells a force-push to merge origin/main instead", () => {
     expect(RULES.G2).toContain("git merge origin/main");
   });
+
+  it("still checks later command variants after visiting more than 64 folders", () => {
+    const folders = Array.from({ length: 64 }, (_, i) => `folder${i}`).join(" ");
+    const checks = [
+      ["K1", 'for c in true killall; do "$c" example; done'],
+      ["G2", 'for f in --verbose --force; do git push "$f"; done'],
+      ["S1", 'for f in config.toml auth.json; do cat "$f"; done'],
+    ];
+    for (const dialect of DIALECTS) {
+      for (const [rule, body] of checks) {
+        const command = `for d in ~/.codex ${folders}; do cd "$d"; ${body}; done`;
+        const result = decide(dialect, payload(dialect, command), { mode: ENFORCE, home });
+        expect(
+          result.hits.map((hit) => hit.rule),
+          dialect,
+        ).toContain(rule);
+      }
+    }
+  });
 });
 
 describe("each dialect's call", () => {

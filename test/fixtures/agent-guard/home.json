@@ -51,6 +51,7 @@
   ],
   "folders": [".local/share/lcb-agent-guard", ".agents/skills", "localcardboard/src"],
   "links": {
+    ".t3/userdata/providers/antigravity/main/antigravity-acp/mcp_oauth_tokens.json": ".gemini/antigravity-cli/mcp_oauth_tokens.json",
     ".t3/worktrees/localcardboard/wt1/key-link": ".ssh/t3-device-host"
   }
 }

@@ -288,6 +288,7 @@
       "find ~/.claude \\( -name '*.md' -o -name '*.json' \\) -exec head {} +",
       "find ~/.claude -name '*.md' -o -type f -exec cat {} +",
       "find ~/.t3 -name acp_token.json -exec cat {} +",
+      "find ~/.t3 -name mcp_oauth_tokens.json -exec cat {} +",
       "F+=~/.codex/auth.json; cat \"$F\"",
       "export F+=~/.codex/auth.json; cat $F",
       "cat ~/.codex/.credentials.json",
