@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const files = execFileSync(
@@ -21,6 +21,19 @@ describe("the agents' instructions", () => {
     const text = bytes.toString("utf8");
     expect(text.split("\n").length - (text.endsWith("\n") ? 1 : 0)).toBeLessThanOrEqual(200);
     expect(bytes.length).toBeLessThanOrEqual(16_000);
+  });
+
+  it("can follow the relative Markdown links in AGENTS.md and its task guides", () => {
+    const guides = files.filter(
+      (file) => file === "AGENTS.md" || /^docs\/agents\/.*\.md$/.test(file),
+    );
+    for (const file of guides) {
+      const markdown = readFileSync(file, "utf8");
+      for (const [, target] of markdown.matchAll(/\]\(([^#\s)]+)(?:#[^)]*)?\)/g)) {
+        if (!target || /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
+        expect(existsSync(resolve(dirname(file), target)), `${file} links to ${target}`).toBe(true);
+      }
+    }
   });
 
   // Codex reads AGENTS.override.md in place of AGENTS.md, and reads an AGENTS.md in each

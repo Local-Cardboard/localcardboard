@@ -2,6 +2,12 @@
 
 Claude's shell calls in a checkout of this repository go through one guard first, `.claude/hooks/agent-guard.mjs` (decision 147). Codex's and Antigravity's go through it once `npm run guard:install` registers it for them (Installing it). It reads the call as the shell would run it, checks it against the rules below, and stops one that breaks an enforced rule, with the rule's name and what to do instead. Until Ronny writes a `mode.json` (Modes), only K1 is enforced: every other rule records what it catches and stops nothing.
 
+## Process cleanup
+
+Stop only a process you started or one whose working directory or arguments put it inside your worktree. Stop it by PID. Never kill by name or pattern or pause a process with SIGSTOP. Rule K1 checks shell calls and `test/process-kill-fence.test.ts` checks repository code and scripts.
+
+On the shared server, read `/home/lcb-claude/localcardboard/SERVER.local.md` for host limits, tools and runbooks. Worktrees have no local copy. The server file gives one host-only exception for an orphaned Claude desktop reconnect process. Verify that the process matches the identification under “Background work” in the server file, its parent is PID 1, and it has no children. Then stop that PID and tell Ronny. Never touch a process under `t3code.service`.
+
 ## When it stops a call
 
 The reason names the rule (`agent-guard G2: …`) and the way to do the job without breaking it. Do that. Never work around a stop: another tool, a script that runs the same command, or a rewording that the guard can't read is the same break.

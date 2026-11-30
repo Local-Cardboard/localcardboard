@@ -2,7 +2,15 @@
   "files": [
     {
       "path": "AGENTS.md",
-      "description": "Project rules; its Hard rules section is what the code must obey"
+      "description": "Universal agent rules and links to the task guides in docs/agents/"
+    },
+    {
+      "path": "docs/agents/data-sources.md",
+      "description": "Rules the code must obey for stock, card images, secrets and Scryfall, MTGJSON and Moxfield requests"
+    },
+    {
+      "path": "docs/agents/database.md",
+      "description": "Rules the code must obey for imports, migrations, SQL and single-owner tables"
     },
     {
       "path": "GLOSSARY.md",

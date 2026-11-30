@@ -8,7 +8,7 @@ All three providers act as Ronny, so Linear shows Ronny as the creator of every 
 
 ## What deserves an issue
 
-Side findings go to Linear and are never fixed in the same thread (`AGENTS.md`). File an issue only for one of these:
+File side findings through the Linear connector in team `LCB`. Keep side fixes out of the current thread and file no GitHub issue. File an issue only for one of these:
 
 - A bug, where something works wrong for a player, a shop or an agent.
 - A check that is broken, or one that passes while the thing it checks is broken.

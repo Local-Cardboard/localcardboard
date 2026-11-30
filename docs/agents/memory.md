@@ -34,7 +34,7 @@ No agent keeps notes of its own beside it. Claude's own memory folder is switche
 - With no Linear issue, put the comment on the PR.
 - A memory can lose that detail. The next agent on the issue reads its comments.
 
-## Handing work to another agent
+## Resuming or handing off a thread
 
 - After a compaction, a handoff or a switch of provider, read this thread's record with T3's `t3_thread_read` before the next edit. A handoff carries at most 64 KB, and it drops attachments, tool state and reasoning.
 - Put a file that another agent must read in the worktree or in `~/.t3/userdata/attachments`. Never hand over a path under `$TMPDIR` or `/tmp`.

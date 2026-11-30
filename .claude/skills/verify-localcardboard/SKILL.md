@@ -79,7 +79,7 @@ $V page / home                                               # status, HTML and 
   Refs change when the page does, so take a new `snapshot -i` after each action that changes it. Its full guide is `agent-browser skills get core`.
 - `eval "$($V env)"` sets the two variables in your own shell, for a command the helper can't wrap.
 
-Never run `npm test` against the run's database or `localcardboard`: tests reset the tables they touch (`docs/agents/commands.md`), so `run` refuses direct and `-c`-wrapped `npm`/`pnpm`/`yarn`/`bun` test and Vitest invocations (it is a guardrail over common invocations, not a sandbox).
+Never run `npm test` against the run's database or `localcardboard`: tests reset the tables they touch ([testing guide](../../../docs/agents/testing.md)), so `run` refuses direct and `-c`-wrapped `npm`/`pnpm`/`yarn`/`bun` test and Vitest invocations (it is a guardrail over common invocations, not a sandbox).
 
 ## Evidence
 
