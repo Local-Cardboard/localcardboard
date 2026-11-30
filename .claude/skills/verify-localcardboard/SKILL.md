@@ -11,7 +11,7 @@ What a user touches today:
 - **The deck command**, `npm run deck`: checks a saved Moxfield deck or a pasted deck list against the counted shops' stock.
 - **The imports**, `npm run import:*`, and the made-up stock seeder, `npm run dev-stock`.
 - **The site**, `next dev`: the home screen `/`; and its production build, `npm run build` and `npm run start`.
-- **The change checks**, `npm run db:generate`, `stock-reads` and `ci:times`, and Scryfall's side of a search, `scryfall:search` and `side-by-side`.
+- **The change checks**, `npm run db:generate`, `stock-reads`, `bench:suggest` and `ci:times`, and Scryfall's side of a search, `scryfall:search` and `side-by-side`.
 
 Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
 
@@ -64,7 +64,7 @@ $V page / home                                               # status, HTML and 
 - `search` takes exactly what `npm run search --` takes. Its usage is the comment at the top of `src/db/search/command.ts`. Quote the search so the shell passes it whole.
 - `run <label> -- <command…>` is for every other command: an import, `dev-stock`, `side-by-side -- --ours`. The exit code is the command's own.
 - `sql <label> '<statement>'` is the second view after a command that writes: read the rows it should have changed. It runs any one statement, so it can also write; a recipe that uses it to write says how to put the baseline back.
-- `page <path> [label]` needs `launch --web`. It saves the HTML and a picture taken with agent-browser, and exits 1 unless the page answered 200.
+- `page <path> [label]` needs `launch --web`. It saves the HTTP status, HTML, and a picture taken with agent-browser. It exits 1 unless the page answered 200.
 - For clicks and typing, drive the run's dev site with agent-browser yourself (decision 129). It is a global tool on the server, not a repo dependency, and its config points it at a local Chromium, so it needs no install. Pass every command a session of its own, never the shared default one (`agent-browser session id --scope worktree --prefix lcb` prints a name for the checkout; `my-run` below stands for it), then read the page's controls and act on their refs:
 
   ```sh
@@ -83,7 +83,7 @@ Never run `npm test` against the run's database or `localcardboard`: tests reset
 
 ## Evidence
 
-Evidence goes to the run folder `doctor` prints, `~/lcb-verify/<name>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`), one numbered file a step: `03-search.txt` holds the command, the database, the commit, the time, the exit code, stdout and stderr; a page gives `04-home.html` and `04-home.png`. Look at each picture before citing it.
+Evidence goes to the run folder `doctor` prints, `~/lcb-verify/<name>/evidence/` (`LCB_VERIFY_HOME` moves `~/lcb-verify`). For example, `03-search.txt` holds the command, database, commit, time, exit code, stdout, and stderr. A page gives `04-home.txt` with the URL and HTTP status and saves `04-home.html` and `04-home.png` alongside it. Look at each picture before citing it.
 
 A proof meets these standards:
 

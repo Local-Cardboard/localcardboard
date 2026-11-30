@@ -305,17 +305,20 @@ page() {
   local stem status
   stem=$(next_stem "$label")
   status=$(curl -s -o "$stem.html" -w '%{http_code}' "$base$path")
-  say "GET $base$path -> $status (HTML in $stem.html)"
+  printf 'database: %s  commit: %s  at: %s\n' \
+    "$DB" "$(git -C "$ROOT" rev-parse --short HEAD)" "$(date '+%Y-%m-%d %H:%M:%S %Z')" >"$stem.txt"
+  say "GET $base$path -> $status (HTML in $stem.html)" | tee -a "$stem.txt"
   # agent-browser, a global tool on the server, in a session of its own so it
   # never drives another agent's browser; closed whether or not the picture worked.
-  local session="lcb-verify-$NAME-$$"
+  local session="lcb-verify-$NAME-$$" picture
   if agent-browser --session "$session" open "$base$path" >/dev/null 2>&1 &&
     agent-browser --session "$session" screenshot "$stem.png" >/dev/null 2>&1; then
-    say "picture in $stem.png"
+    picture="picture in $stem.png"
   else
-    say "no picture: agent-browser couldn't open or picture the page"
+    picture="no picture: agent-browser couldn't open or picture the page"
   fi
   agent-browser --session "$session" close >/dev/null 2>&1 || true
+  say "$picture" | tee -a "$stem.txt"
   [ "$status" = 200 ]
 }
 

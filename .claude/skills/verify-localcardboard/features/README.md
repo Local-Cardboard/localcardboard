@@ -21,7 +21,7 @@ The maintained source for verifying what a user of Local Cardboard sees. Read th
 - Capture the action and the resulting state, not only the last output.
 - Command proof is the evidence file the helper writes: command, database, commit, exit code, stdout, stderr.
 - A write is proved by a `sql` step that reads the rows back, and a `search` step where a player would see it.
-- Page proof is the saved HTML and the picture, looked at.
+- Page proof is the saved HTTP status, HTML, and the picture. Open the picture before citing it.
 - Name the feature ID and entry point with every evidence file you cite.
 - Report an entry point you couldn't reach with the command you tried and what was missing. Don't report it as verified through another path.
 

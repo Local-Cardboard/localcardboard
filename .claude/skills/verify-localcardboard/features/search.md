@@ -7,6 +7,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - `search-name` finds cards by a word of the name, and by an exact name with `!`.
 - `search-words` narrows by search words (`t:`, `c:`, `o:`, `is:`, …) joined by spaces, `or`, brackets and a minus sign.
 - `search-paging` reports the total and the page, and `--page` moves through them, refusing a page past the last.
+- `search-printing-ids` gives each result's Scryfall ID, set code, collector number, and name for comparison with Scryfall.
 - `search-did-you-mean` suggests a name when a misspelt one finds nothing.
 - `search-ignored` runs the rest of a search when one term can't be answered, and says which term and why.
 - `search-nothing` names a kept term that can match nothing.
@@ -24,6 +25,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 ## How to get to it (user POV)
 
 - Run `npm run search -- '<search>'` in a terminal, in the repository.
+- Add `--page all` for all results in one run and `--ids` for Scryfall IDs.
 - Run `npm run search -- --each '<search>' '<search>' …` for one line a search.
 - Run `npm run search -- --hide <tag-id> '<search>'` to use a temporary hidden list. Repeat `--hide` to hide more than one tag.
 - Run `npm run suggest -- '<text>'` for the names autocomplete suggests for a typed text.
@@ -47,11 +49,13 @@ Preconditions:
 - **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Exit code 0 and a card count. Then run `$V search 't:goblin c:r mv<=2 -t:goblin'`. It prints `0 cards, page 1 of 1`: the minus sign took every card away.
 - **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Three lines; the third count is at most the sum of the first two and at least the larger.
 - **Second page.** Run `$V search t:creature`, read P from `page 1 of P`, then `$V search --page 2 t:creature`. The first line reads `page 2 of P` with the same total, and no card line repeats one from page 1.
+- **Every page with Scryfall IDs.** Run `$V search 't:goblin include:unstocked'` and read the total. Then run `$V search --page all --ids 't:goblin include:unstocked'`. Expect the same total followed by `every page`, and that many result lines. Each line gives a Scryfall ID, set code, collector number, and card name. See [Comparing printings with Scryfall](../../../../docs/agents/search-words.md#comparing-printings-with-scryfalls) for the matching Scryfall command and how to compare the two lists.
 - **Past the last page.** Run `$V search --page <P> t:creature`, then `$V search --page <P+1> t:creature`. Page P exits 0 and lists cards. Page P+1 exits 1 with no card lines and one line, `search: page <P+1> isn't a page; the last is page <P>`, as `$V search --page 0 t:creature` exits 1 with `search: page 0 of 175 cards isn't a page`.
 - **Did you mean.** Run `$V search 'lightnig bolt'`. It prints `0 cards, page 1 of 1`, then `Did you mean Lightning Bolt? Search: lightning bolt`.
 - **Ignored term.** Run `$V search 'cube:vintage bolt'`. Exit code 0; cards are listed as for `bolt`; the output ends with `Ignored:` and `  cube:vintage: Scryfall doesn't publish its cube lists`.
 - **Matches nothing.** Run `$V search 'shop:nosuchshop bolt'`. It prints `0 cards`, then `Matches nothing:` and `  shop:nosuchshop: no shop matches "nosuchshop"`.
 - **Refused.** Run `$V search '(order:cmc bolt)'`. Exit code 1 and `Refused: order: may not be used inside brackets.`
+- **Unpaired brackets.** Run `$V search '(t:elf'` and `$V search 't:elf)'`. Both exit 1. The first prints `Refused: This search has a ( that no ) closes.` The second prints `Refused: This search has a ) that closes no bracket.`
 - **Hidden tag.** Run `$V search 'art:squirrel include:unstocked'` and confirm it finds cards. Read the ID with `$V sql squirrel-tag "SELECT id FROM tag WHERE kind = 'art' AND slug = 'squirrel'"`. Repeat with `$V search --hide <tag-id> 'art:squirrel include:unstocked'`. Expect exit 1, `Refused: Every search word was ignored, so there's nothing to search for.`, and the hidden-tag reason under `Ignored:`.
 - **Too long.** Run `$V search "$(printf 'a%.0s' $(seq 1001))"`. Exit code 1 and a `Refused:` line that names the 1,000-character limit.
 - **Wrong flag.** Run `$V search --help bolt`, then `$V search --hide zzz 'art:squirrel'`. Each exits 1 with one `search:` line naming the flag (`Unknown option '--help'`, `--hide takes a Scryfall tag ID, not zzz`), and no card lines.
