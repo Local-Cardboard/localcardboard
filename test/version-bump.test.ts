@@ -1,14 +1,14 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type RepoComparison, thisChange } from "./pr-change";
 import {
   checkRepoVersionBump,
   checkVersionBump,
   EXEMPTION,
-  type RepoComparison,
   RUN_ONLY_BY_TOOLS,
 } from "./version-bump";
 
@@ -249,22 +249,6 @@ describe("checkRepoVersionBump", () => {
     expect(check({ head: undefined })).toEqual({ kind: "bumped", from: "0.5.2", to: "0.6.0" });
   });
 });
-
-// The check on this change itself: on a PR, against main as CI passes it; on a checkout,
-// the working tree against where it left main. A push to main is a PR already checked, and
-// a squash merge keeps no PR body to read.
-function thisChange(): RepoComparison | undefined {
-  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
-    const base = process.env.VERSION_BUMP_BASE;
-    if (!base) throw new Error("CI passes VERSION_BUMP_BASE on a PR (.github/workflows/ci.yml)");
-    return { base, head: "HEAD", prBody: process.env.PR_BODY };
-  }
-  for (const trunk of ["origin/main", "main"]) {
-    const forkPoint = spawnSync("git", ["merge-base", "HEAD", trunk], { encoding: "utf8" });
-    if (forkPoint.status === 0)
-      return { base: forkPoint.stdout.trim(), prBody: process.env.PR_BODY };
-  }
-}
 
 describe("this change", () => {
   it.skipIf(process.env.GITHUB_EVENT_NAME === "push")(

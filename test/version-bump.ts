@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { changeOf, type RepoComparison } from "./pr-change";
 
 // Decision 36: our User-Agent sends package.json's version, so a change to how we talk to
 // Scryfall or MTGJSON raises it, unless the change says one of its two phrases.
@@ -58,39 +58,19 @@ function parseVersion(version: string): [number, number, number] {
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-export interface RepoComparison {
-  base: string;
-  /** The working tree when left out. */
-  head?: string;
-  prBody?: string;
-  /** The repository's top folder. */
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-}
-
 /** Checks the change from `base` to `head`, its commit messages and PR body included. */
-export function checkRepoVersionBump({
-  base,
-  head,
-  prBody = "",
-  cwd = process.cwd(),
-  env = process.env,
-}: RepoComparison): VersionBumpResult {
-  const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
+export function checkRepoVersionBump(comparison: RepoComparison): VersionBumpResult {
+  const { head, cwd = process.cwd() } = comparison;
+  const { changedFiles, text, git } = changeOf(comparison);
   const versionIn = (packageJson: string) =>
     (JSON.parse(packageJson) as { version: string }).version;
-  // --no-renames lists a moved file under its old path too, so code moved out of a
-  // watched folder still counts.
-  const diffed = git("diff", "--no-renames", "--name-only", base, ...(head ? [head] : []));
-  const untracked = head ? "" : git("ls-files", "--others", "--exclude-standard");
   const headPackage = head
     ? git("show", `${head}:package.json`)
     : readFileSync(join(cwd, "package.json"), "utf8");
-  const messages = git("log", "--format=%B", `${base}..${head ?? "HEAD"}`);
   return checkVersionBump({
-    changedFiles: `${diffed}${untracked}`.split("\n").filter(Boolean),
-    baseVersion: versionIn(git("show", `${base}:package.json`)),
+    changedFiles,
+    baseVersion: versionIn(git("show", `${comparison.base}:package.json`)),
     headVersion: versionIn(headPackage),
-    exemptionText: `${prBody}\n${messages}`,
+    exemptionText: text,
   });
 }

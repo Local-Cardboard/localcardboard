@@ -31,10 +31,20 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+// The fixture's own git, free of a hook's GIT_DIR and of this host's settings.
+const gitEnv: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+for (const name of Object.keys(gitEnv)) {
+  if (name.startsWith("GIT_") && !name.startsWith("GIT_CONFIG_")) delete gitEnv[name];
+}
 const git = (repo: string, ...args: string[]) =>
   execFileSync("git", ["-C", repo, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    env: gitEnv,
   });
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 const writeJson = (file: string, value: unknown) => {
@@ -53,6 +63,7 @@ function commit(repo: string, message: string): string {
     "-c",
     "user.email=test@example.com",
     "commit",
+    "--no-gpg-sign",
     "-q",
     "--allow-empty",
     "-m",
@@ -86,8 +97,8 @@ function setUp() {
   const origin = join(root, "origin.git");
   const repo = join(root, "repo");
   const home = join(root, "home");
-  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
-  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  git(root, "init", "-q", "--template=", "--bare", "-b", "main", origin);
+  git(root, "init", "-q", "--template=", "-b", "main", repo);
   for (const source of Object.values(RELEASE_FILES)) {
     mkdirSync(dirname(join(repo, source)), { recursive: true });
     writeFileSync(join(repo, source), readFileSync(source));
@@ -260,7 +271,7 @@ describe("guard:install", () => {
     expect(readFileSync(join(home, ".codex/hooks.json"), "utf8")).toBe(codex);
   });
 
-  it("leaves a hooks file that isn't JSON as it is, and installs nothing", () => {
+  it("leaves a hooks file that isn't JSON as it is, and current as it was", () => {
     const { home, paths } = setUp();
     writeFileSync(join(home, ".gemini/config/hooks.json"), "{ not json");
     expect(() => install(paths)).toThrow(/hooks\.json isn't JSON, so nothing was changed/);
