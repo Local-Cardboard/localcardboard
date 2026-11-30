@@ -41,17 +41,16 @@ function callIn(dialect, text) {
 }
 
 /**
- * The guard's answer in the dialect: `reason` undefined lets the call run.
- * Antigravity's pass is `{}`: an "allow" would skip its own permission prompt.
+ * The guard's answer in the dialect: `reason` undefined returns exit 0 with empty stdout.
+ * For Antigravity, empty stdout gives no opinion so its own permission flow runs; `{}` is
+ * read as an empty-reason deny, and the guard never emits `allow` or `auto_approve`.
  */
 export function answer(dialect, reason) {
+  if (reason === undefined) return { code: 0, stdout: "", stderr: "" };
   if (dialect === "antigravity") {
-    const reply = reason === undefined ? {} : { decision: "deny", reason };
-    return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
+    return { code: 0, stdout: JSON.stringify({ decision: "deny", reason }), stderr: "" };
   }
-  return reason === undefined
-    ? { code: 0, stdout: "", stderr: "" }
-    : { code: 2, stdout: "", stderr: `${reason}\n` };
+  return { code: 2, stdout: "", stderr: `${reason}\n` };
 }
 
 function absolute(path) {

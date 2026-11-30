@@ -56,9 +56,8 @@ export function denies(dialect, reply) {
   return reply.code === 2 && reply.stdout === "" && reply.stderr.startsWith("agent-guard ");
 }
 
-export function passes(dialect, reply) {
-  const stdout = dialect === "antigravity" ? "{}" : "";
-  return reply.code === 0 && reply.stdout === stdout && reply.stderr === "";
+export function passes(_dialect, reply) {
+  return reply.code === 0 && reply.stdout === "" && reply.stderr === "";
 }
 
 /** Every case the guard gets wrong in `table`, run in `home`, one line each. */
