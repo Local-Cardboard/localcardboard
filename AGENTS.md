@@ -33,6 +33,7 @@ Shows Magic players which local game shops have a card in stock, then sends them
 - **Next.js:** the guides in `node_modules/next/dist/docs/`. They ship with the installed version, which has breaking changes from older ones.
 - **This server** (tools, paths, what's missing): `/home/lcb-claude/localcardboard/SERVER.local.md`. A worktree has no copy.
 - **The shell guard** (what it stops in Claude's shell calls, and in Codex's and Antigravity's once it is installed for them, why, and what to do when it stops one): `docs/agents/agent-guard.md`.
+- **Linear** (what deserves an issue, how to file and work one, and how a PR links it): `docs/agents/linear.md` (decision 150).
 
 ## Rules and what enforces them
 
@@ -61,4 +62,4 @@ Shows Magic players which local game shops have a card in stock, then sends them
 | CI runs the search text prover whenever a file it loads changes | `test/ci-change-detection.test.ts` |
 | A change reaches `main` only through a PR whose current head, up to date with current `main` (merged or rebased), has a green CI run (no merge queue, decision 21) | reviewer |
 | Until Greptile's free credits reset on Dec 1, 2026, comment no `@greptileai` on any PR, as its reviews of product code are paused (decision 84, LCB-129) | reviewer |
-| File side findings as Linear issues in team LCB of the Local Cardboard workspace through the Linear connector, never as GitHub issues. Do not fix side findings in the same thread. If a thread has no Linear tools, list each finding in the finish report for Foreman to file | reviewer |
+| File side findings that meet the bar in `docs/agents/linear.md` (decision 150) as Linear issues in team LCB of the Local Cardboard workspace through the Linear connector, never as GitHub issues. Do not fix side findings in the same thread. If a thread has no Linear tools, list each finding in the finish report | reviewer |
