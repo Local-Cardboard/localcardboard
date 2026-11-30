@@ -21,8 +21,9 @@
 // --apply archives only once the bundle verifies and restores whole in a throwaway
 // repository. Then one transaction moves each branch to
 // refs/lcb-archive/<date>T<time>/<branch>, a namespace of the run's own, and stops if a
-// branch moved. It prints the command that restores the run's branches. When a step after
-// the bundle fails, short of an interrupted transaction, it deletes the bundle.
+// branch moved. It prints the command that restores the run's branches whose heads are
+// gone. When a step after the bundle fails, short of an interrupted transaction, it
+// deletes the bundle.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -37,6 +38,9 @@ const ACTIVE_MS = 14 * 24 * 60 * 60 * 1000;
 const PR_LIMIT = 10_000;
 const UI_PATH = /^(src\/app\/|src\/components\/|DESIGN\.md$)/;
 const IN_PROGRESS = ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"];
+const UPDATE_REFS = "rebase-merge/update-refs";
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const NO_COMMIT = /^0+$/;
 const USAGE =
   "Usage: npm run branches:prune [-- [--unpushed <file>] [--bundle <file>] [--apply --bundle <file>]]";
 
@@ -49,6 +53,7 @@ type Facts = {
   merged: Set<string>;
   mergedHeads: Map<string, string[]>;
   remote: Map<string, string>;
+  reflogs: string | undefined;
 };
 
 type Rule = (branch: Branch, facts: Facts) => boolean;
@@ -98,11 +103,21 @@ function knownToContain(commit: string, tip: string): boolean {
   return spawnSync("git", ["merge-base", "--is-ancestor", tip, commit]).status === 0;
 }
 
-function hasReflogOnlyCommit({ name, tip }: Branch, { mergedHeads }: Facts): boolean {
-  const logged = lines(git(["log", "--walk-reflogs", "--format=%H", `refs/heads/${name}`, "--"]));
+function reflogSides(name: string, reflogs: string | undefined): string[] | undefined {
+  if (!reflogs) return undefined;
+  const sides = readLines(join(reflogs, "refs", "heads", name)).flatMap((entry) =>
+    entry.split(" ", 2),
+  );
+  if (!sides.every((oid) => OID.test(oid))) return undefined;
+  return sides.filter((oid) => !NO_COMMIT.test(oid));
+}
+
+function hasReflogOnlyCommit({ name, tip }: Branch, { mergedHeads, reflogs }: Facts): boolean {
+  const logged = reflogSides(name, reflogs);
+  if (!logged) return true;
   const kept = [tip, TRUNK, ...(mergedHeads.get(name) ?? [])];
   const input = [...logged, "--not", ...kept, ""].join("\n");
-  return git(["rev-list", "--ignore-missing", "--stdin"], input) !== "";
+  return git(["rev-list", "--ignore-missing", "--max-count=1", "--stdin"], input) !== "";
 }
 
 function shortBranch(ref: string): string {
@@ -121,17 +136,27 @@ function worktreeLines(): string[] {
   return lines(git(["worktree", "list", "--porcelain"]));
 }
 
+function commonDir(): string {
+  return git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+}
+
+function readLines(path: string): string[] {
+  return existsSync(path) ? lines(readFileSync(path, "utf8")) : [];
+}
+
 function rebasingOrBisecting(): string[] {
-  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+  const common = commonDir();
   const linked = join(common, "worktrees");
   const gitDirs = [
     common,
     ...(existsSync(linked) ? readdirSync(linked).map((id) => join(linked, id)) : []),
   ];
   return gitDirs
-    .flatMap((dir) => IN_PROGRESS.map((file) => join(dir, file)))
-    .filter((path) => existsSync(path))
-    .map((path) => shortBranch(readFileSync(path, "utf8").trim()));
+    .flatMap((dir) => [
+      ...IN_PROGRESS.flatMap((file) => readLines(join(dir, file)).slice(0, 1)),
+      ...readLines(join(dir, UPDATE_REFS)).filter((_, index) => index % 3 === 0),
+    ])
+    .map(shortBranch);
 }
 
 function checkedOut(): Set<string> {
@@ -231,6 +256,10 @@ function gatherFacts(): Facts {
     mergedHeads: heads,
     merged: new Set(lines(merged)),
     remote: new Map(lines(remote).map((line) => line.split(" ") as [string, string])),
+    reflogs:
+      git(["rev-parse", "--show-ref-format"]).trim() === "files"
+        ? join(commonDir(), "logs")
+        : undefined,
     checkedOut: checkedOut(),
     threads: readThreads(Date.now()),
   };
@@ -258,8 +287,8 @@ function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
   }
   const rows = unpushed.map(({ name, tip, date, subject }) => {
     const commits = git(["rev-list", "--count", `${TRUNK}..${tip}`]).trim();
-    const log = ["-c", "core.quotePath=false", "log", "--format=", "--name-only"];
-    const paths = lines(git([...log, `${TRUNK}..${tip}`]));
+    const log = ["log", "-z", "--no-renames", "--format=", "--name-only", `${TRUNK}..${tip}`];
+    const paths = git(log).split("\0");
     const ui = paths.some((path) => UI_PATH.test(path)) ? "yes" : "no";
     return [name, tip, date, commits, ui, subject.replaceAll("\t", " ")].join("\t");
   });
@@ -333,7 +362,8 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
   const input = ["start", ...commands, "prepare", "commit", ""].join("\n");
   const result = spawnSync("git", ["update-ref", "--stdin"], { input, encoding: "utf8" });
   const inRepo = `git -C ${quote(repo)}`;
-  const restore = `  ${inRepo} for-each-ref ${space}/ --format='create refs/heads/%(refname:lstrip=3) %(objectname)' | ${inRepo} update-ref --stdin`;
+  const missing = `${inRepo} rev-parse -q --verify "refs/heads/$name" >/dev/null || echo "create refs/heads/$name $oid"`;
+  const restore = `  ${inRepo} for-each-ref ${space}/ --format='%(refname:lstrip=3) %(objectname)' | while read -r name oid; do ${missing}; done | ${inRepo} update-ref --stdin`;
   if (result.status === 0 && result.stdout.includes("commit: ok")) {
     console.log(`Archived ${branches.length} branches under ${space}/. To restore them:`);
     console.log(restore);
@@ -353,6 +383,9 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
       `  ${inRepo} for-each-ref ${space}/`,
       "To restore them:",
       restore,
+      "A killed git can leave .lock files that stop later updates of those refs. To list them:",
+      `  find ${quote(commonDir())} -name '*.lock' -path '*refs*'`,
+      "Remove one only once no git process is running.",
     ].join("\n"),
   );
 }
@@ -386,7 +419,7 @@ function report(sorted: Sorted[], threads: Threads): void {
   }
   if (sorted.some((branch) => branch.class === "reflog-only")) {
     console.log(
-      "A reflog-only branch is merged, but only its reflog keeps one of its commits, and archiving drops the reflog: see git reflog <branch>.",
+      "A reflog-only branch is merged, but only its reflog keeps one of its commits, or its reflog couldn't be read, and archiving drops the reflog: see git reflog <branch>.",
     );
   }
   if (!threads.read) {

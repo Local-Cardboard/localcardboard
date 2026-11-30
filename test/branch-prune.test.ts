@@ -112,7 +112,7 @@ beforeEach(() => {
   git("init", "-q", "--bare", "-b", "main", origin);
   git("init", "-q", "-b", "main");
   git("remote", "add", "origin", origin);
-  commit("README.md");
+  commit("README.md", "src/app/layout.tsx");
   commit("main.txt");
   git("push", "-q", "origin", "main");
   for (const name of ["t3/merged", "t3/active", "t3/checked-out", "feature/merged"]) {
@@ -167,6 +167,7 @@ beforeEach(() => {
       'if [ "$1 $2" = "update-ref --stdin" ]; then',
       '  case "$UPDATE_REF" in',
       "    killed) kill -TERM $$ ;;",
+      `    partial) grep '^create ' | '${REAL_GIT}' update-ref --stdin && '${REAL_GIT}' update-ref -d refs/heads/t3/merged && kill -TERM $$ ;;`,
       `    quiet) '${REAL_GIT}' "$@" | grep -v '^commit: ok$'; exit ;;`,
       "  esac",
       "fi",
@@ -188,9 +189,9 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function prune(args: string[], env: Record<string, string> = {}) {
+function prune(args: string[], env: Record<string, string> = {}, cwd = host) {
   const result = spawnSync(TSX, [SCRIPT, ...args], {
-    cwd: host,
+    cwd,
     encoding: "utf8",
     env: {
       ...process.env,
@@ -384,11 +385,17 @@ describe("npm run branches:prune", () => {
     expect(refs("refs/heads")).toBe(heads);
   });
 
-  it("keeps a merged branch whose reflog holds a commit nothing else does", () => {
+  it.each([
+    ["as an entry's new side", false],
+    ["only as an entry's old side, once git expired the entry that made it", true],
+  ])("keeps a merged branch whose reflog holds a commit nothing else does %s", (_, expired) => {
     git("checkout", "-qb", "t3/rewound", "main");
-    commit("lost.txt");
+    const lost = commit("lost.txt");
+    if (expired) git("reflog", "expire", "--expire=all", "refs/heads/t3/rewound");
     git("reset", "-q", "--hard", "main");
     git("checkout", "-q", "main");
+    const newSides = git("log", "--walk-reflogs", "--format=%H", "refs/heads/t3/rewound", "--");
+    expect(newSides.includes(lost)).toBe(!expired);
 
     const { status, stdout } = prune(["--apply", "--bundle", join(root, "branches.bundle")]);
 
@@ -396,6 +403,20 @@ describe("npm run branches:prune", () => {
     expect(counts(stdout)).toMatchObject({ "reflog-only": 1, "merged-ancestor": 1 });
     expect(stdout).toContain("\nreflog-only: t3/rewound\n");
     expect(git("rev-parse", "refs/heads/t3/rewound")).toBe(tips.main);
+  });
+
+  it("keeps a merged branch as reflog-only when its reflog isn't a file it can read", () => {
+    const repo = join(root, "reftable");
+    gitIn(root, "init", "-q", "-b", "main", "--ref-format=reftable", repo);
+    writeFileSync(join(repo, "README.md"), "x\n");
+    gitIn(repo, "add", "README.md");
+    gitIn(repo, "commit", "-qm", "x");
+    gitIn(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    gitIn(repo, "branch", "t3/merged");
+
+    const { stdout } = prune([], {}, repo);
+
+    expect(counts(stdout)).toMatchObject({ "reflog-only": 1, "merged-ancestor": 0 });
   });
 
   it.each([
@@ -429,6 +450,24 @@ describe("npm run branches:prune", () => {
 
     expect(status).toBe(0);
     expect(counts(stdout)).toMatchObject({ "checked-out": 2, "merged-ancestor": 0 });
+    expect(git("rev-parse", "refs/heads/t3/merged")).toBe(tips["t3/merged"]);
+  });
+
+  it("counts a branch as checked out while a rebase --update-refs will move it", () => {
+    const busy = join(root, "busy");
+    git("worktree", "add", "-q", "-b", "feature/stack", busy, "main");
+    writeFileSync(join(busy, "stack.txt"), "stack\n");
+    gitIn(busy, "add", "stack.txt");
+    gitIn(busy, "commit", "-qm", "stack");
+    gitIn(busy, "rebase", "-q", "--force-rebase", "--update-refs", "-x", "false", "main~1");
+    expect(
+      readFileSync(join(host, ".git/worktrees/busy/rebase-merge/update-refs"), "utf8"),
+    ).toContain("refs/heads/t3/merged\n");
+
+    const { status, stdout } = prune(["--apply", "--bundle", join(root, "branches.bundle")]);
+
+    expect(status).toBe(0);
+    expect(counts(stdout)).toMatchObject({ "checked-out": 3, active: 0, "merged-ancestor": 0 });
     expect(git("rev-parse", "refs/heads/t3/merged")).toBe(tips["t3/merged"]);
   });
 
@@ -509,10 +548,50 @@ describe("npm run branches:prune", () => {
       expect(stderr).not.toContain("no ref changed");
       expect(existsSync(file)).toBe(true);
       sh(commandAfter(stderr, "To see which moved:"));
+      sh(commandAfter(stderr, "To list them:"));
+      expect(stderr).toContain("Remove one only once no git process is running.");
       sh(commandAfter(stderr, "To restore them:"));
       expect(refs("refs/heads")).toBe(heads);
     },
   );
+
+  it("prints a restore that brings back whichever heads an interrupted transaction deleted", () => {
+    const heads = refs("refs/heads");
+
+    const { status, stderr } = prune(["--apply", "--bundle", join(root, "branches.bundle")], {
+      UPDATE_REF: "partial",
+    });
+
+    expect(status).toBe(1);
+    expect(refs("refs/lcb-archive").split("\n")).toHaveLength(ARCHIVED.length);
+    expect(refs("refs/heads/t3/merged")).toBe("");
+    expect(refs("refs/heads/t3/squashed")).not.toBe("");
+    sh(commandAfter(stderr, "To restore them:"));
+    expect(refs("refs/heads")).toBe(heads);
+  });
+
+  it.each([
+    ["adds a path git quotes", () => commit('src/app/we"ird\tname.tsx')],
+    [
+      "moves a file out of src/app",
+      () => {
+        git("mv", "src/app/layout.tsx", "layout.txt");
+        git("commit", "-qm", "move the layout out");
+      },
+    ],
+  ])("flags an unpushed branch as touching the UI when it %s", (_, change) => {
+    git("checkout", "-qb", "t3/ui-change", "main");
+    change();
+    git("checkout", "-q", "main");
+    const file = join(root, "unpushed.tsv");
+
+    expect(prune(["--unpushed", file]).status).toBe(0);
+
+    const row = readFileSync(file, "utf8")
+      .split("\n")
+      .find((line) => line.startsWith("t3/ui-change\t"));
+    expect(row?.split("\t")[4]).toBe("yes");
+  });
 
   it.each([
     ["--apply with no bundle", ["--apply"]],
