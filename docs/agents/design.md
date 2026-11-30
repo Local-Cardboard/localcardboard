@@ -12,10 +12,10 @@ Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP4
 | ---- | ----- | ----- |
 | Design System (`p-1-0`) | Fonts | `1-0` |
 | Design System (`p-1-0`) | Search bar | `G-1` |
-| Landing Page (`p-5-0`) | Landing · resting | `SY-1` |
-| Landing Page (`p-5-0`) | Landing · search open | `WX-1` |
+| Home screen (`p-5-0`) | Landing · resting | `SY-1` |
+| Home screen (`p-5-0`) | Landing · search open | `WX-1` |
 
-The Landing Page boards are the `/prototypes/landing` prototype at 1440 px wide, measured in Chromium on Nov 30, 2026: the resting page, and the page with the search palette open over the scrim. Desktop only; no phone board.
+The home screen boards on page `p-5-0` are the `/prototypes/landing` prototype at 1440 px wide, measured in Chromium on Nov 30, 2026: the resting screen, and the screen with the search palette open over the scrim. Desktop only; no phone board. Page `p-5-0` also holds the search palette's preview-pane exploration boards (the sketch board and the printing-picker, stock, set-picker, rows, and "Grouped picker" rounds).
 
 Its tokens mirror shadcn's theme names from `src/app/globals.css` (`--font-sans`, `--font-heading`, `--background`, `--primary`, `--radius`, and the spacing, radius, and typography tokens as they are added), so sketches stay aligned with code (decision 131; issue #495).
 
