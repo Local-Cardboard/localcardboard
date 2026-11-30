@@ -1,7 +1,10 @@
 // Checks this server's agent setup: the instruction file every agent loads, the modes of key
-// and token files, Claude's settings, Antigravity's state and plugins, T3's managed policy,
-// and that Notion stays gone while Mem0 stays on. Each check prints ok, warn or FAIL, and any
-// FAIL exits 1. Anywhere but this server it prints "not this server" and exits 0.
+// and token files, Claude's settings, Antigravity's state and plugins, the shell guard, T3's
+// managed policy, and that Notion stays gone while Mem0 stays on. Each check prints ok, warn
+// or FAIL, and any FAIL exits 1. Anywhere but this server it prints "not this server" and
+// exits 0. The shell guard's checks are guard:status's findings (agent-guard-install.ts):
+// H10 the release against origin/main, the registrations, mode.json and the guard's logs,
+// and H11 a heartbeat for each provider that ran a turn in T3 in the last 24 h.
 //   npm run host:check             file checks and quick CLI listings, about a second
 //   npm run host:check -- --live   also claude mcp list, Codex's first prompt and agy mcp list,
 //                                  about 5 seconds
@@ -10,12 +13,14 @@
 // their own sign-ins and may refresh them, as claude mcp list does with
 // ~/.claude/.credentials.json.
 import { execFile } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
+import { type GuardStatus, pathsFor, status } from "./agent-guard-install";
 
 const SERVER = "death-machine-server";
 const SENTINEL = "<!-- end of SERVER.local.md -->";
@@ -34,6 +39,8 @@ export interface Host {
   hostname: string;
   live: boolean;
   env: NodeJS.ProcessEnv;
+  /** The checkout whose origin/main the guard's release is checked against: this one. */
+  repo?: string;
 }
 
 interface Ran {
@@ -44,6 +51,8 @@ interface Ran {
 
 interface Reader {
   text(path: string): Promise<string | undefined>;
+  textSync(path: string): string | undefined;
+  realSync(path: string): string | undefined;
   json(path: string): Promise<unknown>;
   toml(path: string): Promise<unknown>;
   frontMatter(path: string): Promise<unknown>;
@@ -53,6 +62,7 @@ interface Context extends Reader {
   home: string;
   instances: string[];
   run(command: string, args: string[], seconds?: number): Promise<Ran>;
+  guard(): GuardStatus;
 }
 
 interface Check {
@@ -75,18 +85,37 @@ async function orMissing<T>(read: Promise<T>): Promise<T | undefined> {
   }
 }
 
+function orMissingSync<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
+  }
+}
+
 const names = async (folder: string) => (await orMissing(readdir(folder)))?.sort() ?? [];
 
 function reader(secrets: string[]): Reader {
-  const leadsToSecret = (real: string) =>
-    secrets.some((secret) => real === secret || real.startsWith(`${secret}/`));
+  const refuseSecret = (path: string, real: string) => {
+    if (secrets.some((secret) => real === secret || real.startsWith(`${secret}/`))) {
+      throw new Error(`${path} leads to a key or token file, so it is not read`);
+    }
+  };
   async function text(path: string) {
     const real = await orMissing(realpath(path));
     if (real === undefined) return undefined;
-    if (leadsToSecret(real)) {
-      throw new Error(`${path} leads to a key or token file, so it is not read`);
-    }
+    refuseSecret(path, real);
     return orMissing(readFile(real, "utf8"));
+  }
+  function realSync(path: string) {
+    const real = orMissingSync(() => realpathSync(path));
+    if (real !== undefined) refuseSecret(path, real);
+    return real;
+  }
+  function textSync(path: string) {
+    const real = realSync(path);
+    return real === undefined ? undefined : orMissingSync(() => readFileSync(real, "utf8"));
   }
   // JSON.parse's, smol-toml's and yaml's errors quote the text they read, so a file that
   // doesn't parse is named alone. yaml would also print its warnings, which quote it too.
@@ -101,6 +130,8 @@ function reader(secrets: string[]): Reader {
   }
   return {
     text,
+    textSync,
+    realSync,
     json: (path) => parsedFile(path, JSON.parse),
     toml: (path) => parsedFile(path, parseToml),
     frontMatter: (path) =>
@@ -247,6 +278,43 @@ const shortPath = (home: string, text: string) =>
 
 const SAME_START_SECONDS = 5;
 const DAY_SECONDS = 86_400;
+
+// The guard's dialect for each T3 driver, whose second instance gets a suffix (antigravity_2).
+const DIALECT_OF_DRIVER: Record<string, string> = {
+  claudeAgent: "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+};
+const T3_INSTANCE = /^(claudeAgent|codex|antigravity)(?:_\w+)?$/;
+
+async function ranInT3({ home, realSync }: Context): Promise<string[] | undefined> {
+  const path = realSync(join(home, ".t3/userdata/statev2.sqlite"));
+  if (!path) return undefined;
+  for (const suffix of ["-wal", "-shm", "-journal"]) realSync(path + suffix);
+  const { DatabaseSync } = await import("node:sqlite");
+  const since = new Date(Date.now() - DAY_SECONDS * 1000).toISOString();
+  try {
+    using db = new DatabaseSync(path, { readOnly: true });
+    const rows = db
+      .prepare(
+        `SELECT DISTINCT attempt.provider
+       FROM orchestration_v2_projection_provider_turns AS turn
+       JOIN orchestration_v2_projection_run_attempts AS attempt
+         ON attempt.attempt_id = turn.run_attempt_id
+       WHERE turn.started_at >= ? OR turn.completed_at >= ?`,
+      )
+      .all(since, since);
+    const dialects = new Set<string>();
+    for (const { provider } of rows) {
+      const driver = typeof provider === "string" ? T3_INSTANCE.exec(provider)?.[1] : undefined;
+      const dialect = driver && DIALECT_OF_DRIVER[driver];
+      if (dialect) dialects.add(dialect);
+    }
+    return [...dialects].sort();
+  } catch {
+    return undefined;
+  }
+}
 
 // T3's log lines carry only a local clock time, so the running server's start is the last
 // listen line near the start t3 policy show reports. With no start or no such line, every
@@ -684,6 +752,45 @@ const CHECKS: Check[] = [
     },
   },
   {
+    id: "H10",
+    async run({ home, guard }) {
+      const { installed, problems } = guard();
+      const found = problems
+        .filter(({ about }) => about !== "heartbeat")
+        .map(({ about, text }) =>
+          (installed || about === "state" ? fail : warn)(shortPath(home, text)),
+        );
+      return problemsOr(
+        found,
+        "the installed guard matches origin/main, its registrations and lcb.rules are in place, mode.json turns no rule off, and its logs are 0600 with every call in the last 24 h read",
+      );
+    },
+  },
+  {
+    id: "H11",
+    async run(context) {
+      const { installed, problems } = context.guard();
+      const stale = problems.flatMap((problem) => (problem.about === "heartbeat" ? [problem] : []));
+      if (stale.length === 0) {
+        return [ok("every dialect ran a call through the guard in the last 24 h")];
+      }
+      const verdict = installed ? fail : warn;
+      const ran = await ranInT3(context);
+      if (ran === undefined) {
+        return [verdict("T3 activity could not be read, so the providers that ran are unknown")];
+      }
+      const found = stale
+        .filter(({ dialect }) => ran.includes(dialect))
+        .map(({ text }) => verdict(text));
+      return problemsOr(
+        found,
+        ran.length > 0
+          ? `${ran.join(", ")} ran in T3 in the last 24 h, each with a heartbeat in that time`
+          : "no provider ran a turn in T3 in the last 24 h",
+      );
+    },
+  },
+  {
     id: "H12",
     async run({ home, run, text }) {
       const policy = await run("t3", ["policy", "show"]);
@@ -880,11 +987,15 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
   }
   const { home } = host;
   const instances = await antigravityInstances(home);
+  const files = reader(await secretPaths(home, instances));
+  const repo = host.repo ?? join(import.meta.dirname, "..", "..");
+  let guardStatus: GuardStatus | undefined;
   const context: Context = {
     home,
     instances,
     run: memoizedRun(home, host.env),
-    ...reader(await secretPaths(home, instances)),
+    ...files,
+    guard: () => (guardStatus ??= status(pathsFor(home, repo, files.textSync))),
   };
   const lines: string[] = [];
   const counts: Record<Verdict, number> = { ok: 0, warn: 0, FAIL: 0 };

@@ -54,22 +54,50 @@ function checkLine(line, state, depth, hits) {
     return;
   }
   const commands = parseShell(line);
-  for (const command of commands) checkSimple(command, commands, state, depth, hits);
+  let states = [state];
+  for (const command of commands) states = checkSimple(command, commands, states, depth, hits);
 }
 
-function checkSimple(command, commands, state, depth, hits) {
+function checkSimple(command, commands, states, depth, hits) {
   let settings = 0;
   while (settings < command.words.length && isAssignment(command.words[settings])) settings++;
-  // Bash never splits, globs or brace-expands the value of a setting before the command.
-  const lists = command.words.flatMap((word, index) =>
-    index < settings ? [[[plainWord(word)]]] : braceWords(word).map((each) => expand(each, state)),
-  );
-  for (const word of command.words.slice(0, settings)) assign(word, state, hits);
-  checkRedirects(command, state, hits);
-  if (settings === command.words.length) return;
-  variantsOf(lists).forEach((fields, index) =>
-    checkRun(fields, command, commands, index === 0 ? state : copyOf(state), depth, hits),
-  );
+  const runs = states.map((state) => {
+    // Bash never splits, globs or brace-expands the value of a setting before the command.
+    const lists = command.words.flatMap((word, index) =>
+      index < settings
+        ? [[[plainWord(word)]]]
+        : braceWords(word).map((each) => expand(each, state)),
+    );
+    for (const word of command.words.slice(0, settings)) assign(word, state, hits);
+    checkRedirects(command, state, hits);
+    const variants = settings === command.words.length ? [] : variantsOf(lists);
+    return { state, variants, before: variants.length > 1 ? copyOf(state) : state };
+  });
+  const ran = runs.filter(({ variants }) => variants.length > 0);
+  const after = runs.filter(({ variants }) => variants.length === 0).map(({ state }) => state);
+  for (const [state, fields] of commandVariants(ran)) {
+    checkRun(fields, command, commands, state, depth, hits);
+    after.push(state);
+  }
+  const byFolder = new Map();
+  for (const state of after) if (!byFolder.has(state.cwd)) byFolder.set(state.cwd, state);
+  return [...byFolder.values()];
+}
+
+function* commandVariants(runs) {
+  for (const { state, variants } of runs) yield [state, variants[0]];
+  const count = runs.reduce((sum, { variants }) => sum + variants.length, 0);
+  const remaining =
+    count <= MOST_CHOICES
+      ? runs
+      : [
+          runs.reduce((widest, run) =>
+            run.variants.length > widest.variants.length ? run : widest,
+          ),
+        ];
+  for (const { variants, before } of remaining) {
+    for (const fields of variants.slice(1)) yield [copyOf(before), fields];
+  }
 }
 
 function checkRun(fields, command, commands, state, depth, hits) {
@@ -149,41 +177,131 @@ function variantsOf(lists) {
 
 const RUNS_A_COMMAND = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 
-// Each command find runs (-exec … ; or +) is checked as a command of its own, with {} as
-// the first path find hands it: each start folder, or each start folder's -name match
-// when every -name test misses the folder itself.
+// Each command find runs (-exec … ; or +) is checked as a command of its own, once for
+// each path find hands {} (`foundPaths`).
 function checkFoundCommands(args, fields, state, depth, hits) {
   for (let i = 0; i < args.length; i++) {
     if (!RUNS_A_COMMAND.has(args[i])) continue;
-    let end = i + 1;
-    while (end < args.length && args[end] !== ";" && !(args[end] === "+" && args[end - 1] === "{}"))
-      end++;
-    for (const path of foundPaths(args, fields)) {
-      const words = fields.slice(i + 1, end).map((field) => wordOf(field.replaceAll("{}", path)));
-      checkSimple(
-        { words, redirects: [], pipeline: -1, heredocs: [] },
-        [],
-        copyOf(state),
-        depth,
-        hits,
-      );
+    const end = commandEnd(args, i);
+    const runs = new Map();
+    for (const path of foundPaths(args, fields, state)) {
+      const each = fields.slice(i + 1, end).map((field) => field.replaceAll("{}", () => path));
+      runs.set(JSON.stringify(each), each);
+    }
+    for (const each of runs.values()) {
+      const command = { words: each.map(wordOf), redirects: [], pipeline: -1, heredocs: [] };
+      checkSimple(command, [], [copyOf(state)], depth, hits);
     }
     i = end;
   }
 }
 
-function foundPaths(args, fields) {
+function commandEnd(args, i) {
+  let end = i + 1;
+  while (end < args.length && args[end] !== ";" && !(args[end] === "+" && args[end - 1] === "{}"))
+    end++;
+  return end;
+}
+
+// find's words past the commands it runs (-exec … ;), so none of theirs reads as a test.
+function findTests(args) {
+  const tests = [];
+  for (let i = 0; i < args.length; i++) {
+    if (RUNS_A_COMMAND.has(args[i])) i = commandEnd(args, i);
+    else tests.push(args[i]);
+  }
+  return tests;
+}
+
+// Whether a name can pass find's -name tests: all of them, or with -o all of one
+// alternative's; any name with !, -not or ,.
+function findTakes(args) {
+  const tests = findTests(args);
+  if (tests.some((test) => ANY_NAME.has(test))) return () => true;
+  const alternatives = [[]];
+  for (let i = 0; i < tests.length; i++) {
+    if (tests[i] === "-o" || tests[i] === "-or") alternatives.push([]);
+    else if (tests[i] === "-name" || tests[i] === "-iname") {
+      alternatives.at(-1).push(namePattern(tests[i], tests[++i]));
+    }
+  }
+  return (name) => alternatives.some((patterns) => patterns.every((pattern) => pattern.test(name)));
+}
+
+// The paths find hands {}: each start folder, unless every -name test misses it, and what
+// below it the tests can take: the start's own entries and each secret the guard knows of at
+// any depth.
+function foundPaths(args, fields, state) {
   const names = args.flatMap((arg, index) =>
     arg === "-name" || arg === "-iname" ? [fields[index + 1] ?? "*"] : [],
   );
-  return findStarts(args, fields).flatMap((start) =>
-    findKeeps(args, start) ? names.map((name) => `${start}/${name}`) : [start],
-  );
+  const takesName = findTakes(args);
+  const takes = (path) => takesName(basename(path));
+  return findStarts(args, fields).flatMap((start) => {
+    const itself = findKeeps(args, start) ? [] : [start];
+    const folders = startFolders(start, state);
+    if (!folders) return [...itself, ...names.map((name) => `${start}/${name}`)];
+    const below = folders.flatMap((folder) => {
+      const entries = listing(folder, false);
+      const own = entries
+        ? entries.filter(takes).map(escapeGlob)
+        : names.map((name) => `${escapeGlob(folder)}/${name}`);
+      const secrets = secretsBelow(folder, state.home);
+      return [...own, ...[...secrets.found.filter(takes), ...secrets.unlisted].map(escapeGlob)];
+    });
+    return [...itself, ...below];
+  });
+}
+
+function startFolders(start, state) {
+  if (start.includes(UNKNOWN)) return undefined;
+  if (hasGlob(start)) return globPaths(start, state.cwd);
+  const text = unescape(start);
+  if (!state.cwd && !text.startsWith("/")) return undefined;
+  return [resolve(state.cwd ?? "/", text)];
+}
+
+// The secrets the guard knows of below a folder: each secret file, and what each secret
+// folder holds, or the folder itself when it holds more than MOST_GLOB_ENTRIES.
+function secretsBelow(folder, home) {
+  const found = SECRET_FILES.flatMap((place) => globPaths(join(home, place), undefined) ?? []);
+  const unlisted = [];
+  for (const place of SECRET_FOLDERS) {
+    const secret = join(home, place);
+    const top = isInside(folder, secret, true) ? folder : secret;
+    if (!isInside(top, folder, true)) continue;
+    const paths = listing(top, true);
+    if (paths) found.push(top, ...paths);
+    else unlisted.push(top);
+  }
+  return { found: found.filter((path) => isInside(path, folder)), unlisted };
+}
+
+// The paths in a folder, and in each folder below it when `deep`, as find walks them
+// without following a link; undefined past MOST_GLOB_ENTRIES.
+function listing(folder, deep) {
+  const paths = [];
+  const folders = [folder];
+  for (let next = 0; next < folders.length; next++) {
+    let entries;
+    try {
+      entries = readdirSync(folders[next], { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const path = join(folders[next], entry.name);
+      if (paths.push(path) > MOST_GLOB_ENTRIES) return undefined;
+      if (deep && entry.isDirectory()) folders.push(path);
+    }
+  }
+  return paths;
 }
 
 function findStarts(args, fields) {
   let i = 0;
   while (/^-(H|L|P|O\d?)$/.test(args[i] ?? "") || args[i] === "-D") i += args[i] === "-D" ? 2 : 1;
+  if (args[i] === "--") i++;
   const end = args.slice(i).findIndex((arg) => /^[-(!,]/.test(arg));
   const starts = fields.slice(i, end < 0 ? args.length : i + end);
   return starts.length ? starts : ["."];
@@ -462,7 +580,8 @@ function forcesBranchDelete(options) {
 
 function breaksAutoMerge(args) {
   let sub = args.indexOf("pr") + 1;
-  while (sub > 0 && /^(-R|--repo)$/.test(args[sub] ?? "")) sub += 2;
+  while (sub > 0 && /^(-R|--repo)/.test(args[sub] ?? ""))
+    sub += /^(-R|--repo)$/.test(args[sub]) ? 2 : 1;
   if (sub > 0 && args[sub] === "merge" && args.some((arg) => /^--auto(=|$)/.test(arg))) return true;
   return args[0] === "api" && args.some((arg) => /enablePullRequestAutoMerge/.test(arg));
 }
@@ -524,7 +643,16 @@ function secretKind(path, home) {
   }
   if (name === "api-key") return "name";
   if (delivered) return undefined;
-  return SECRET_FILES.includes(inHome) ? "path" : undefined;
+  return SECRET_FILES.some((place) => isPlace(inHome, place)) ? "path" : undefined;
+}
+
+// Whether a path in the home is a secret file's place, where a * stands for one folder.
+function isPlace(inHome, place) {
+  const names = inHome.split("/");
+  const wanted = place.split("/");
+  return (
+    names.length === wanted.length && wanted.every((name, i) => name === "*" || name === names[i])
+  );
 }
 
 // The files T3's request_secret hands a session to read in the command it asked for.
@@ -538,12 +666,21 @@ const SECRET_FOLDERS = [
   ".cache/lcb-github",
   ".t3/userdata/secrets",
 ];
+// Each secret file the guard knows the place of; find -exec looks for them below its start.
 const SECRET_FILES = [
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
   ".transitions-dev.json",
   ".codex/auth.json",
+  ".codex/.credentials.json",
   ".claude/.credentials.json",
+  ".claude/plugins/data/*/api-key",
+  ".codex/plugins/data/*/api-key",
+  ".gemini/antigravity-cli/antigravity-oauth-token",
+  ".gemini/antigravity-cli/mcp_oauth_tokens.json",
+  ".t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token",
+  ".t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json",
+  ".t3/userdata/providers/antigravity/*/antigravity-acp/mcp_oauth_tokens.json",
 ];
 const HOLDS_SECRETS = [
   ...SECRET_FOLDERS,
@@ -648,19 +785,24 @@ function deletes(program, args, fields, state) {
 // find -delete removes its start folder too, and a .git below it, unless a -name or
 // -iname test keeps them: every such pattern misses both names, matched as find does,
 // and no !, -not, -o or , turns a test around.
-const FIND_OPERATORS = new Set(["!", "-not", "-o", "-or", ","]);
+const ANY_NAME = new Set(["!", "-not", ","]);
+const FIND_OPERATORS = new Set([...ANY_NAME, "-o", "-or"]);
 
 function findKeeps(args, start) {
-  if (args.some((arg) => FIND_OPERATORS.has(arg))) return false;
-  const patterns = args.flatMap((arg, index) =>
-    arg === "-name" || arg === "-iname"
-      ? [globRegex(args[index + 1] ?? "*", { dots: true, fold: arg === "-iname" })]
-      : [],
+  const tests = findTests(args);
+  if (tests.some((test) => FIND_OPERATORS.has(test))) return false;
+  const patterns = tests.flatMap((test, index) =>
+    test === "-name" || test === "-iname" ? [namePattern(test, tests[index + 1])] : [],
   );
   const names = [basename(unescape(start)), ".git"];
   return (
     patterns.length > 0 && patterns.every((pattern) => !names.some((name) => pattern.test(name)))
   );
+}
+
+// A -name or -iname test as find matches a name: a leading dot is no exception.
+function namePattern(test, value = "*") {
+  return globRegex(value, { dots: true, fold: test === "-iname" });
 }
 
 function deletesProtected(field, state, within) {
@@ -735,7 +877,8 @@ function assign(word, state, hits) {
   if (name === "SKIP_SIMPLE_GIT_HOOKS" || values.some((value) => /core\.hookspath/i.test(value))) {
     hits.add("G1");
   }
-  state.vars.set(name, appends ? joined(state.vars.get(name) ?? [UNKNOWN], values) : values);
+  const before = appends ? (state.vars.get(name) ?? ["", UNKNOWN]) : [""];
+  state.vars.set(name, joined(before, values));
 }
 
 function forList([, name, , ...list], state) {

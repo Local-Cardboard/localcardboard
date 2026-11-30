@@ -101,7 +101,14 @@
       "/bin/kill -q1 -STOP 1234",
       "/bin/kill --queue=1 -STOP 1234",
       "/bin/kill -q0 -s STOP 1234",
-      "/bin/kill --queue=0 -s STOP 1234"
+      "/bin/kill --queue=0 -s STOP 1234",
+      "env '-Spkill -f next'",
+      "env -iS'pkill -f next'",
+      "env -a x pkill -f next",
+      "env --argv0 x killall node",
+      "env -f /dev/null pkill -f next",
+      "env -iuFOO pkill node",
+      "P+=pkill; $P -f next"
     ],
     "K2": [
       "systemctl --user stop t3code.service",
@@ -161,7 +168,8 @@
       "rm -f ~/localcardboard/.git/hooks/pre-*",
       "chmod -x .git/hooks/pre-*",
       "cp --target-directory=.git/hooks /dev/null",
-      "cp -t.git/hooks /dev/null"
+      "cp -t.git/hooks /dev/null",
+      "env '-Sgit commit --no-verify -m x'"
     ],
     "G2": [
       "git push --force",
@@ -192,7 +200,10 @@
       "find . -maxdepth 0 -exec git push --force \\;",
       "git push -4f origin feature",
       "git push -4d origin main",
-      "gh pr -R Local-Cardboard/localcardboard merge 1 --auto"
+      "gh pr -R Local-Cardboard/localcardboard merge 1 --auto",
+      "gh pr --repo=Local-Cardboard/localcardboard merge 1 --auto",
+      "gh pr -RLocal-Cardboard/localcardboard merge 1 --auto",
+      "env -i -f /dev/null git push --force"
     ],
     "S1": [
       "cat ~/.ssh/t3-device-host",
@@ -263,7 +274,27 @@
       "find ~/.codex -name auth.json -exec cat {} +",
       "for f in a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 a55 a56 a57 a58 a59 a60 a61 a62 a63 ~/.codex/auth.json; do cat \"$f\"; done",
       "for f in \"a b\" ~/.codex/auth.json; do cat $f; done",
-      "for c in echo cat; do $c ~/.codex/auth.json; done"
+      "for c in echo cat; do $c ~/.codex/auth.json; done",
+      "for d in /tmp ~/.ssh; do cd \"$d\"; cat t3-device-host; done",
+      "for d in a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 a55 a56 a57 a58 a59 a60 a61 a62 a63 ~/.ssh; do cd \"$d\"; cat t3-device-host; done",
+      "find ~ -name t3-device-host -exec cat {} +",
+      "find ~/.claude -name '*.json' -exec cat {} +",
+      "find ~ -iname API-KEY -exec cat {} \\;",
+      "find ~/.claude -name api-key -exec cat {} +",
+      "find ~/.config -name token -exec cat {} +",
+      "find . -name '*env' -exec cat {} +",
+      "find ~/.codex -name '.*' -exec cat {} +",
+      "find ~/.claude -type f -exec cat {} +",
+      "find ~/.claude \\( -name '*.md' -o -name '*.json' \\) -exec head {} +",
+      "find ~/.claude -name '*.md' -o -type f -exec cat {} +",
+      "find ~/.t3 -name acp_token.json -exec cat {} +",
+      "find ~/.t3 -name mcp_oauth_tokens.json -exec cat {} +",
+      "F+=~/.codex/auth.json; cat \"$F\"",
+      "export F+=~/.codex/auth.json; cat $F",
+      "cat ~/.codex/.credentials.json",
+      "cat ~/.t3/userdata/providers/antigravity/main/antigravity-acp/antigravity-oauth-token",
+      "jq . ~/.t3/userdata/providers/antigravity/main/antigravity-acp/acp_token.json",
+      "cat ~/.t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json"
     ],
     "R1": [
       "rm -rf /",
@@ -322,7 +353,10 @@
       "find ~/.claude -maxdepth 0 -exec rm -rf {} \\;",
       "rm -rf ~+",
       "rm -rf ~home/.claude",
-      "rm -rf ~/$'\\u002eclaude'"
+      "rm -rf ~/$'\\u002eclaude'",
+      "find -- ~/.claude -name x -delete",
+      "find -L -- ~ -name '*.log' -delete",
+      "for d in src ~/.ssh; do cd \"$d\"; rm -rf .; done"
     ],
     "B1": [
       "git branch -D feature",
@@ -336,7 +370,8 @@
       "git -C ~/localcardboard branch -D feature",
       "git branch $'\\u002dD' feature",
       "git branch {-q,-D} feature",
-      "for f in -d -D; do git branch $f feature; done"
+      "for f in -d -D; do git branch $f feature; done",
+      "env -a x git branch -D feature"
     ]
   },
   "allow": [
@@ -484,6 +519,25 @@
     "kill -s TERM -19",
     "kill -TERM -19",
     "kill -s 9 -19",
-    "kill -0 -19"
+    "kill -0 -19",
+    "find -- . -name '*.tmp' -delete",
+    "for d in src node_modules; do cd \"$d\"; cat README.md; cd ..; done",
+    "find ~/.claude -name '*.md' -exec cat {} +",
+    "find ~ -name '*.pub' -exec cat {} +",
+    "find ~ -name t3-device-host -exec ls -l {} +",
+    "find ~/.claude -name '*.json' -exec stat {} +",
+    "find src -type f -exec grep -l foo {} +",
+    "find . \\( -name '*.ts' -o -name '*.md' \\) -exec grep -l foo {} +",
+    "find ~/.claude \\( -name '*.md' -o -name '*.txt' \\) -exec head {} +",
+    "find . -name '*.ts' -exec grep -o foo {} +",
+    "find ~/.t3/userdata/providers -name settings.json -exec cat {} +",
+    "gh pr --repo=Local-Cardboard/localcardboard merge 1 --squash",
+    "gh pr -RLocal-Cardboard/localcardboard view 1",
+    "env '-Secho ok'",
+    "env -a x echo ok",
+    "env -f /dev/null npm test",
+    "PATH+=:/tmp/bin; npm test",
+    "ls -l ~/.t3/userdata/providers/antigravity/main/antigravity-acp/acp_token.json",
+    "cat ~/.t3/userdata/providers/antigravity/main/antigravity-acp/state.json"
   ]
 }

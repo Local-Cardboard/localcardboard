@@ -15,6 +15,7 @@
     ".config/localcardboard/mem0.env",
     ".config/lcb-github/token",
     ".codex/auth.json",
+    ".codex/.credentials.json",
     ".codex/config.toml",
     ".claude/.credentials.json",
     ".claude/settings.json",
@@ -23,6 +24,8 @@
     ".t3/userdata/secrets/stored",
     ".t3/userdata/secrets/files/delivered",
     ".t3/userdata/attachments/note.txt",
+    ".t3/userdata/providers/antigravity/main/antigravity-acp/antigravity-oauth-token",
+    ".t3/userdata/providers/antigravity/main/antigravity-acp/acp_token.json",
     ".gemini/antigravity-cli/antigravity-oauth-token",
     ".gemini/antigravity-cli/mcp_oauth_tokens.json",
     ".gemini/antigravity-cli/brain/run/steps/output.txt",
@@ -48,6 +51,7 @@
   ],
   "folders": [".local/share/lcb-agent-guard", ".agents/skills", "localcardboard/src"],
   "links": {
+    ".t3/userdata/providers/antigravity/main/antigravity-acp/mcp_oauth_tokens.json": ".gemini/antigravity-cli/mcp_oauth_tokens.json",
     ".t3/worktrees/localcardboard/wt1/key-link": ".ssh/t3-device-host"
   }
 }

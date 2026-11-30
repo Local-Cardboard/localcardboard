@@ -12,7 +12,18 @@
 // command's SHA-256, never its text, and for a call a rule caught, its shape, with quoted
 // text, heredoc bodies, here-strings, =values and token-shaped runs left out.
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { answer, DIALECTS, parseCall } from "./guard-dialects.mjs";
@@ -41,6 +52,11 @@ export function readMode(folder) {
     if (error.code === "ENOENT") return { mode: DEFAULT_MODE };
     return { mode: { default: "enforce", rules: {} }, error: error.message };
   }
+  return modeFromText(text);
+}
+
+export function modeFromText(text) {
+  if (text === undefined) return { mode: DEFAULT_MODE };
   try {
     const mode = JSON.parse(text);
     const rules = mode.rules === undefined ? {} : mode.rules;
@@ -89,37 +105,28 @@ export function decide(dialect, stdin, { mode, home }) {
   return { command, hits: ruled, reply: answer(dialect, reason) };
 }
 
-// A heredoc's opening (<<WORD, <<-'WORD'), never a here-string's <<<.
-const HEREDOC = /(?<!<)<<(?!<)(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/g;
-
 function redactedShape(command) {
-  return withoutHeredocBodies(command)
-    .replace(/<<<[ \t]*(?:'[^']*'|"(?:\\.|[^"\\])*"|\S+)/g, "<<< …")
-    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
+  const input = /<(?:\\\n)*<<?/.exec(command);
+  const prefix = input ? command.slice(0, input.index) : command;
+  const shape = prefix
+    .replace(/'[^']*(?:'|$)|"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)/g, "''")
     .replace(/[A-Za-z0-9_+/=-]{24,}/g, "…")
-    .replace(/=[^\s'"]+/g, "=…")
-    .slice(0, 300);
+    .replace(/=[^\s'"]+/g, "=…");
+  const omitted = input ? `${input[0].replace(/\\\n/g, "")} …` : "";
+  return `${shape}${omitted}`.slice(0, 300);
 }
 
-// Each heredoc's body as one "…" line, up to the line that closes it.
-function withoutHeredocBodies(command) {
-  const lines = [];
-  const open = [];
-  for (const line of command.split("\n")) {
-    if (open.length) {
-      const { word, tabs } = open[0];
-      if ((tabs ? line.replace(/^\t+/, "") : line) === word) {
-        open.shift();
-        lines.push(line);
-      } else if (lines.at(-1) !== "…") lines.push("…");
-      continue;
-    }
-    lines.push(line);
-    for (const match of line.matchAll(HEREDOC)) {
-      open.push({ word: match[2] ?? match[3] ?? match[4], tabs: match[1] === "-" });
-    }
+function withPrivateFile(file, flags, write) {
+  const { O_WRONLY, O_CREAT, O_NOFOLLOW, O_NONBLOCK } = constants;
+  const fd = openSync(file, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | flags, 0o600);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error("guard audit files must be regular files");
+    if ((stat.mode & 0o7777) !== 0o600) fchmodSync(fd, 0o600);
+    return write(fd, stat);
+  } finally {
+    closeSync(fd);
   }
-  return lines.join("\n");
 }
 
 function record(folder, dialect, decision, modeError) {
@@ -130,10 +137,10 @@ function record(folder, dialect, decision, modeError) {
   }
   try {
     const now = new Date().toISOString();
-    writeFileSync(join(folder, `heartbeat.${dialect}`), `${now}\n`, { mode: 0o600 });
-    const log = join(folder, "decisions.jsonl");
-    if ((statSync(log, { throwIfNoEntry: false })?.size ?? 0) > MOST_LOG_BYTES)
-      renameSync(log, `${log}.1`);
+    withPrivateFile(join(folder, `heartbeat.${dialect}`), 0, (fd) => {
+      ftruncateSync(fd, 0);
+      writeFileSync(fd, `${now}\n`);
+    });
     const caught = decision.hits.filter((hit) => hit.mode !== "off");
     const line = {
       ts: now,
@@ -149,7 +156,17 @@ function record(folder, dialect, decision, modeError) {
           : undefined,
       modeError,
     };
-    appendFileSync(log, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    const log = join(folder, "decisions.jsonl");
+    const append = (fd) => writeFileSync(fd, `${JSON.stringify(line)}\n`);
+    const rotated = withPrivateFile(log, constants.O_APPEND, (fd, stat) => {
+      if (stat.size > MOST_LOG_BYTES) {
+        renameSync(log, `${log}.1`);
+        return true;
+      }
+      append(fd);
+      return false;
+    });
+    if (rotated) withPrivateFile(log, constants.O_APPEND, append);
   } catch {}
 }
 
