@@ -13,6 +13,11 @@ import { commit, guardRepo } from "./agent-guard-repo";
 const SERVER = "death-machine-server";
 const INSTANCE_ID = "0f".repeat(32);
 const SENTINEL = "<!-- end of SERVER.local.md -->";
+const W6_READ_DENIES = [
+  "Read(~/.codex/.credentials.json)",
+  "Read(~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token)",
+  "Read(~/.t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json)",
+];
 const READ_DENIES = [
   "Read(~/.config/lcb-github/**)",
   "Read(~/.cache/lcb-github/**)",
@@ -33,6 +38,7 @@ const READ_DENIES = [
   "Read(~/.codex/plugins/data/*/api-key)",
   "Read(~/.t3/userdata/secrets/**)",
   "Read(./.env)",
+  ...W6_READ_DENIES,
 ];
 const KEYS = [
   ".ssh/t3-device-host",
@@ -501,6 +507,14 @@ describe("host:check", () => {
       fails("H6", "Read(~/.mem0/*/api-key)"),
       fails("H6", "Read(./.env.*)"),
     ]);
+  });
+
+  it.each(W6_READ_DENIES)("fails Claude's settings without %s", async (missing) => {
+    await settings((value) => {
+      value.permissions = { deny: READ_DENIES.filter((rule) => rule !== missing) };
+    });
+
+    expect((await findings()).problems).toMatchObject([fails("H6", missing)]);
   });
 
   it("fails plugin versions that differ, and a plugin agy can't validate", async () => {

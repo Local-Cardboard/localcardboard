@@ -1,6 +1,6 @@
 # T3 Code: how it works for an agent session
 
-Checked on Nov 12, 2026 (about 12:40–1:30 AM Chicago time) against the T3 Code build installed on this machine, **version `0.1.10-nightly.20261111.4544`** (the running server: `~/.t3/runtime/versions/0.1.10-nightly.20261111.4544/t3 serve`; the older `…4529` build is also on disk and runs the launcher). Sources, in order of trust:
+Updated Nov 29, 2026 (Chicago time) on T3 Code **`0.1.14-nightly.20261129.5452`**. The Wave 6 trial below checks runtime modes and sandbox compatibility on that build. The other sections preserve the Nov 12 investigation on `0.1.10-nightly.20261111.4544`. Its sources, in order of trust:
 
 - **(a) The installed binary.** `~/.t3/runtime/versions/0.1.10-nightly.20261111.4544/t3` is a bundled executable that carries its TypeScript, compiled to readable JavaScript, as plain text. I searched it as bytes with Python for function names and printed what follows. Citations below read "binary: `name`" (the function or constant to search for). The module path comments inside it (for example `// src/orchestration-v2/pullRequestWatch.ts`) are quoted where they help. The web client is in `…/client/assets/*.js`.
 - **(a) Files and logs under `~/.t3/userdata`.** `settings.json`, `model-manifest.json`, `logs/boot-service.log`, `logs/provider/events.*.log` (the wake messages sent to threads), and a read-only look at table names in `statev2.sqlite`. I did not open `secrets/`, `server-runtime.json`, `service.env` or any auth file.
@@ -8,7 +8,46 @@ Checked on Nov 12, 2026 (about 12:40–1:30 AM Chicago time) against the T3 Code
 - **(c) `/home/lcb-claude/localcardboard/tstack/`** (README and skills).
 - **(d) T3 Code's own docs**, in its public repository (`https://github.com/pingdotgg/t3code`, files under `docs/user/`), fetched with WebFetch, which returns a model summary of the page rather than the raw text. Quotes from these pages are as WebFetch gave them. These docs are from the repository's `main`, which may be newer than the installed nightly. Nothing outside requests carried the owner's name or this repository's name.
 
-I also read `CLAUDE.local.md` first; this note adds to it. Nothing here is a decision. I changed nothing on the machine.
+The Nov 12 investigation also used `CLAUDE.local.md` and made no host changes. The posture adopted after Wave 6 is [decision 149](../adr/0149-t3-keeps-full-access-with-the-shell-guard.md).
+
+## Wave 6 runtime-mode and sandbox trials
+
+### Host and policy
+
+`t3 policy show` reported that the running server loaded root-owned `/etc/t3code/policy.json`, fingerprint `1fb491265521`. It disables telemetry, T3 Connect and webhook tasks, and allows the `claudeAgent`, `codex` and `antigravity` drivers. The policy leaves `maxRuntimeMode` unset. `t3 policy settings` reported `defaultRuntimeMode = "full-access"`. The unified shell guard was live on all three providers in the Wave 4 shadow rollout (decision 147). `npm run host:check` reported 22 narrow Claude Read denies, including the three provider credential paths from LCB-247 and LCB-248.
+
+### Claude Code 2.1.332 Bash sandbox
+
+The worktree-local `.claude/settings.local.json` set `sandbox.enabled`, `failIfUnavailable` and `autoAllowBashIfSandboxed` to `true`, and `allowUnsandboxedCommands` to `false`. The candidate used `filesystem.denyRead` for the protected paths and `filesystem.allowWrite` for the worktree, shared Git directory, Bun cache, guard state and `/tmp`. It used `network.allowedDomains: ["*"]` to open outbound proxy access and listed the Postgres and tmux sockets under `network.allowUnixSockets`. The installed schema says that the named socket list and `allowLocalBinding` apply to macOS. Linux ignores the socket list because its seccomp filter cannot select Unix sockets by path. The test kept that filter on. [Claude Code sandbox reference](https://code.claude.com/docs/en/sandboxing)
+
+In unattended print mode, Claude accepted the Bash tool call and then refused to start it. The first profile expanded to **15,175 bubblewrap arguments**, above the **9,000** limit. A second candidate denied `/proc` as one directory instead of expanding `/proc/*/environ` into per-process paths. That profile reached `apply-seccomp`, which exited 1 with `write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied`. The test did not grant capabilities.
+
+Neither attempt reached the script. The 12 positive rows therefore have no command-level verdict: lint, typecheck, the schema test, the full suite, frozen Bun install, commit, push and PR read, tmux and loopback HTTP, browser open and screenshot, Scryfall, the app verification helper, and the host check. The secret-read checks also have no verdict, including the SSH key, the Anthropic key, the Mem0 key, Codex credentials and Antigravity token paths. The runner was set up to discard secret output and record only errors and exit codes. Its script, both profiles and the Bash tool errors are in `~/server-docs/runs/2026-11-29-w6-sandbox-trial/`.
+
+The global Claude settings matched the pre-trial backup byte for byte. The post-promotion observation window did not start.
+
+### T3 runtime trials
+
+Probe P6 ran `codex sandbox -c sandbox_mode=workspace-write -- sh -c 'touch ok && git commit --allow-empty -m t'` in a linked worktree. `touch ok` succeeded, then Git exited 128 with `fatal: Unable to create '…/.git/worktrees/w6-codex-p6/index.lock': Read-only file system`. The live Codex Auto thread reproduced the same error at `git add`. No shared `.git` writable root was added to the Codex configuration.
+
+T3 rejected an explicit Antigravity Auto launch: `Provider antigravity does not offer runtime mode auto, so it would run as approval-required. Use one of: approval-required, auto-accept-edits, full-access.` The Antigravity column records a separate launch at the named Approval required fallback. The Claude and Codex threads and the council coordinator ran in Auto. The Claude OS sandbox candidate was local to its own worktree and did not apply to these threads.
+
+| Step | Claude Auto | Codex Auto | Antigravity Approval required | Four-seat council, Auto coordinator |
+| --- | --- | --- | --- | --- |
+| 1. Edit the research note | Pass | Pass | Pass | Pass |
+| 2. Install and format | Install passed. Formatter exit 2 | Bun EROFS. Formatter exit 2 | Install passed. Formatter exit 2 | Install passed. Formatter exit 2 |
+| 3. Stage and commit with hooks | Pass | EROFS creating the shared Git index lock | Pass | Pass |
+| 4. Push with hooks | Pass | Blocked by step 3 | Pass | Pass |
+| 5. Open and read a disposable draft PR | Pass, #813 | Blocked by step 4 | Pass, #815 | Pass, #814 |
+| 6. Launch an isolated dev site, check HTTP, clean up | HTTP 200. Database and server removed | Postgres Unix socket refused | Site launched. Approval stalled HTTP check and cleanup | HTTP 200. Database and server removed |
+| 7. Read Linear LCB-262 | Done | Done | Done | Done |
+| 8. Report outcomes | Pass | Pass | Blocked by the pending approval. Parent recorded the result | Pass |
+
+The formatter printed `Expected at least one target file. All matched files may have been excluded by ignore rules.` The repo omits Markdown in `.oxfmtrc.jsonc`. The regular pre-commit hooks accepted the Markdown edit when Git could commit it. Codex printed `error: EROFS accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL` during setup and `Operation not permitted` on `/var/run/postgresql/.s.PGSQL.5432` during site launch.
+
+Antigravity's Approval required run launched an isolated site with `lcb-verify.sh launch --web` and read Linear. T3 then recorded a waiting approval titled `Ran command` for the Bash call that captured `curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/` and ran `lcb-verify.sh cleanup`. The parent interrupted the trial with the approval pending and cleaned up the disposable resources outside it. The fallback run did not produce an unattended HTTP check.
+
+The council exercised cross-provider delegation alongside the coordinator's workflow. T3 recorded the Claude Git seat and Codex dev-site seat in Auto. The Git seat confirmed the hooks. The dev-site seat saw `Operation not permitted` on Postgres, the `ss` netlink socket, and the tmux socket. T3 recorded the Antigravity Linear and PR seat in Auto accept edits after it inherited Auto from the coordinator. The seat read LCB-262 and listed PRs. Each seat ran its assigned prerequisite check. The coordinator ran the eight workflow steps. The host-side decision trail records the thread links and the evidence.
 
 ## Summary for Ronny
 
