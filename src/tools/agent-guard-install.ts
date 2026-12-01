@@ -13,7 +13,7 @@
 //                                          exits 1 when something needs fixing: a dialect
 //                                          with no call in 24 h, a rule turned off, a
 //                                          heartbeat or decision log wider than 0600, or a
-//                                          call the guard couldn't read (P0) in 24 h
+//                                          call the guard couldn't fully analyze (P0) in 24 h
 //   npm run guard:review-shadow [-- --days <n>] [-- --review <file>]   each command a
 //                                          shadowed rule caught over the last n days (7 by
 //                                          default), by SHA-256, with its rules and shape,
@@ -72,9 +72,9 @@ type Review = { verdict: string; note: string };
 /**
  * A problem guard:status names, by what it is about: the release, origin/main and the
  * registrations; a dialect's heartbeat; or the guard's state, which is mode.json, its
- * logs' modes and the calls it couldn't read. Until guard:install first runs there is no
- * release, registration or heartbeat, but the state already counts: Claude's hook runs
- * the checkout's guard, which reads mode.json and logs once the folder exists.
+ * logs' modes and the calls it couldn't fully analyze. Until guard:install first runs
+ * there is no release, registration or heartbeat, but the state already counts: Claude's
+ * hook runs the checkout's guard, which reads mode.json and logs once the folder exists.
  */
 export type GuardProblem =
   | { about: "release" | "state"; text: string }
@@ -506,9 +506,11 @@ export function status(paths: Paths, now = Date.now()): GuardStatus {
   const hits = [...counts].map(([key, count]) => `${key} ${count}`);
   const caught = hits.length ? `; hits: ${hits.join(", ")}` : "";
   lines.push(`last 24 h: calls ${calls.join(", ")}${caught}`);
-  const unreadable = day.filter((decision) => decision.hits?.some((hit) => hit.rule === "P0"));
-  if (unreadable.length)
-    state(`${unreadable.length} calls in the last 24 h the guard couldn't read (P0)`);
+  const incomplete = day.filter((decision) => decision.hits?.some((hit) => hit.rule === "P0"));
+  if (incomplete.length)
+    state(
+      `the guard couldn't fully analyze ${incomplete.length} of the calls recorded in the last 24 h (P0)`,
+    );
   lines.push(...problems.map((problem) => `problem: ${problem.text}`));
   return { lines, installed, problems };
 }

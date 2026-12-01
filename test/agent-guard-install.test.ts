@@ -355,7 +355,7 @@ describe("guard:status", () => {
     });
   });
 
-  it("fails while a dialect has run no call in a day, a rule is off, or a call was unreadable", () => {
+  it("fails for a missing heartbeat, a disabled rule, or incomplete call analysis", () => {
     const { paths } = setUp({ smallTable: true });
     install(paths);
     const problemLines = (lines: string[]) => lines.filter((line) => line.startsWith("problem"));
@@ -383,15 +383,16 @@ describe("guard:status", () => {
         logLine(2, "claude", ["P0 shadow"]),
         logLine(3, "codex", ["G2 shadow"], "a".repeat(64), "git push --force"),
         logLine(4, "codex", []),
+        logLine(5, "codex", ["P0 shadow"], "b".repeat(64), "printf"),
         logLine(30, "antigravity", ["P0 shadow"]),
       ].join(""),
     );
     const { lines } = status(paths, NOW);
     expect(lines).toContain(
-      "last 24 h: calls claude 1, codex 2, antigravity 0; hits: P0 shadow 1, G2 shadow 1",
+      "last 24 h: calls claude 1, codex 3, antigravity 0; hits: P0 shadow 2, G2 shadow 1",
     );
     expect(problemLines(lines)).toEqual([
-      "problem: 1 calls in the last 24 h the guard couldn't read (P0)",
+      "problem: the guard couldn't fully analyze 2 of the calls recorded in the last 24 h (P0)",
     ]);
   });
 
