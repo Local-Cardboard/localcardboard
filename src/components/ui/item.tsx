@@ -1,3 +1,5 @@
+"use client";
+
 import * as React from "react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
@@ -6,25 +8,31 @@ import { cn } from "cn";
 
 import { Separator } from "@/components/ui/separator";
 
+const ItemGroupContext = React.createContext(false);
+
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
-      role="list"
-      data-slot="item-group"
-      className={cn(
-        "group/item-group flex w-full flex-col gap-4 has-data-[size=sm]:gap-2.5 has-data-[size=xs]:gap-2",
-        className,
-      )}
-      {...props}
-    />
+    <ItemGroupContext value={true}>
+      <div
+        role="list"
+        data-slot="item-group"
+        className={cn(
+          "group/item-group flex w-full flex-col gap-4 has-data-[size=sm]:gap-2.5 has-data-[size=xs]:gap-2",
+          className,
+        )}
+        {...props}
+      />
+    </ItemGroupContext>
   );
 }
 
 function ItemSeparator({ className, ...props }: React.ComponentProps<typeof Separator>) {
+  const inGroup = React.useContext(ItemGroupContext);
   return (
     <Separator
       data-slot="item-separator"
       orientation="horizontal"
+      aria-hidden={inGroup || undefined}
       className={cn("my-2", className)}
       {...props}
     />
@@ -60,7 +68,8 @@ function Item({
   render,
   ...props
 }: useRender.ComponentProps<"div"> & VariantProps<typeof itemVariants>) {
-  return useRender({
+  const inGroup = React.useContext(ItemGroupContext);
+  const item = useRender({
     defaultTagName: "div",
     props: mergeProps<"div">(
       {
@@ -75,6 +84,8 @@ function Item({
       size,
     },
   });
+
+  return inGroup ? <div role="listitem">{item}</div> : item;
 }
 
 const itemMediaVariants = cva(
