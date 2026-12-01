@@ -1,9 +1,12 @@
+import { shellLine } from "./call.mjs";
+
 /** The agents the guard speaks to, by the `--dialect` each one's registration passes. */
 export const DIALECTS = ["claude", "codex", "antigravity"];
 
 /**
- * The shell call in a hook's stdin, as `{ command, cwd }`, with `cwd` undefined when the
- * agent gave none. Throws when the text isn't a call in the dialect's shape.
+ * The shell call in a hook's stdin, as `{ command, cwd, shellArgv }`. When present,
+ * `shellArgv` says the agent supplied the outer shell and its command as argv.
+ * Throws when the text isn't a call in the dialect's shape.
  */
 export function parseCall(dialect, text) {
   const call = callIn(dialect, text);
@@ -28,7 +31,11 @@ function callIn(dialect, text) {
       command.length > 0 &&
       command.every((word) => typeof word === "string")
     ) {
-      return { command: command.map(quote).join(" "), cwd };
+      return {
+        command: command.map(quote).join(" "),
+        cwd,
+        shellArgv: shellLine(command) !== undefined,
+      };
     }
     return { command: commandText(command), cwd };
   }
