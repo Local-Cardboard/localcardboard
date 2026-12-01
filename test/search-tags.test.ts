@@ -11,6 +11,7 @@ import {
   database,
   everyPrinting,
   expectIgnored,
+  expectNameSearch,
   find,
   names,
   placeAfter,
@@ -91,7 +92,7 @@ describe("otag", () => {
   it("takes no other comparison and no pattern", async () => {
     // Scryfall: otag!=, otag> and otag< find nothing, with no warning; otag:/dethrone/
     // is ignored, "Unknown regular expression keyword “otag”" (Nov 2, 2026).
-    await expectIgnored("otag!=burn", 'function: takes only ":", "="');
+    await expectNameSearch("otag!=burn", "otag=burn");
     await expectIgnored("otag:/burn/", "function: takes no pattern");
   });
 });
@@ -246,7 +247,7 @@ describe("art", () => {
   });
 
   it("takes no other comparison and no pattern", async () => {
-    await expectIgnored("art!=squirrel", 'art: takes only ":", "="');
+    await expectNameSearch("art!=squirrel", "art=squirrel");
     await expectIgnored("art:/squirrel/", "art: takes no pattern");
   });
 });

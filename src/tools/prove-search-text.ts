@@ -83,6 +83,7 @@ export const PIECES = [
   "o:'a", // a value that starts with one
   "!",
   "/", // with o: before it, the start or end of a pattern
+  "/a/", // a slash-delimited name word, which can touch the terms on either side (LCB-221)
   "o:",
   "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
@@ -99,6 +100,7 @@ export const PIECES = [
   "order:cmc",
   // A value that ends at its closing quote or slash, so text can follow it with no space.
   'order:"cmc"',
+  'order>""', // a comparison that searches for a name rather than setting the sort (LCB-168)
   "order:/cmc/",
   "sort=usd", // order: by its alias, with another comparison
   "direction:desc",
@@ -301,10 +303,17 @@ export function samePart(a: Part | null, b: Part | null): boolean {
   return true;
 }
 
-// Whether the term is one for the display option, as the module counts them: any term of
-// the word, and for include: only those with the value.
+// A name search that starts with a display option's word must survive edits to that
+// option. The in-stock switch keeps its local comparison rule.
 function isFor(term: Term, word: string, value: string | undefined, isSwitch: boolean): boolean {
   if (term.word !== word) return false;
+  if (
+    term.comparison !== ":" &&
+    term.comparison !== "=" &&
+    term.form !== "regex" &&
+    !(word === "include" && term.value.toLowerCase() === "unstocked")
+  )
+    return false;
   if (!isSwitch || value === undefined) return true;
   return term.value === value || canonicalValue(word, term.value) === value;
 }

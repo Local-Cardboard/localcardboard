@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   everyPrinting,
   expectIgnored,
+  expectNameSearch,
   find,
   names,
   others,
@@ -152,8 +153,8 @@ describe("the new: words together", () => {
     const newArt = await historyPrintings("new:art");
     expect(await historyPrintings("new=art")).toEqual(newArt);
     expect(await historyPrintings("new:ART")).toEqual(newArt);
-    await expectIgnored("new!=art", 'new: takes only ":", "="');
-    await expectIgnored("new>art", 'new: takes only ":", "="');
+    await expectNameSearch("new!=art", "new=art");
+    await expectNameSearch("new>art", "newart");
     await expectIgnored("new:abc", 'unknown value "abc" for new:');
     await expectIgnored("new:flavour", 'unknown value "flavour" for new:');
     await expectIgnored("new:/art/", "new: takes no pattern");

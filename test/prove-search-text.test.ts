@@ -252,6 +252,9 @@ it.each([
   [["--text", "--a"], "--a"],
   [["--text", "-(-or)"], "-(-or)"],
   [["--text=-a"], "-a"],
+  [["--text", "pow>/!(power"], "pow>/!(power"],
+  [["--text", 'order>"a /b/" order:name'], 'order>"a /b/" order:name'],
+  [["--text", 'pow>" order:"cmc""a'], 'pow>" order:"cmc""a'],
 ])("checks exactly the text given by %j", async (args, text) => {
   const ran = await prove(...args);
 
@@ -462,7 +465,7 @@ it.each([
       expect(await readFile(path, "utf8")).toBe(edited);
       expect(ran.stdout).toContain(`inputs: ${before.out}`);
       expect(JSON.parse(await readFile(record, "utf8"))).toMatchObject({
-        usual: { inputsSha256: before.out.trim(), texts: 1723, knownBreaks: 0 },
+        usual: { inputsSha256: before.out.trim(), texts: textsOfUpTo(2).length, knownBreaks: 0 },
       });
       expect(await proveIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
         code: 1,
@@ -654,6 +657,10 @@ const isTermFor =
   ({ word, value }: Asked) =>
   (term: Term) =>
     term.word === word &&
+    (term.comparison === ":" ||
+      term.comparison === "=" ||
+      term.form === "regex" ||
+      (word === "include" && canonicalValue(word, term.value) === "unstocked")) &&
     (value === undefined || !isSwitchOption(word) || canonicalValue(word, term.value) === value);
 
 const meaningOf = ({ word, typed, comparison, value, form, exact, negated }: Term) => ({
@@ -876,6 +883,11 @@ const CUT_SHORT = [
   'o:"\u2011-" (a',
   '(o:\u2011"a',
   "t:b/(a",
+  'f>"ire x " (t:phoenix',
+  'f>"ire (dragon)" (t:dragon',
+  'f>"ire /x/"',
+  'pow>" er "',
+  "s>/!(power",
   "o:/a(",
   "c:/a(b/",
   "c:/a(b",
@@ -992,6 +1004,13 @@ it("reports BROKEN on every property when search-text code is broken", async () 
         find: "return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);",
         replace: 'return text.replace("include:extras", "") + " " + termText;',
         text: "a include:extras",
+        property: "set-keeps-the-search",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "if (term.word !== word || readsComparisonAsName(term)) return false;",
+        replace: "if (term.word !== word) return false;",
+        text: 'order>"" order:cmc',
         property: "set-keeps-the-search",
       },
       {

@@ -13,7 +13,13 @@ import {
   type Term,
 } from "./reader";
 import { codeAt, endsWithOf, indexIn, sliceOf, startsWithOf } from "./string-methods";
-import { canonicalValue, isDisplayOption, isSwitchOption, searchWords } from "./words";
+import {
+  canonicalValue,
+  isDisplayOption,
+  isSwitchOption,
+  readsComparisonAsName,
+  searchWords,
+} from "./words";
 
 // The display options in a search text (spec #174): the search words that change how
 // results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
@@ -247,7 +253,7 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
     const term = terms[i]!;
     if (term.word.length < minDisplayOptionLength) continue;
     const info = displayOptionInfo(term.word);
-    if (!info) continue;
+    if (!info || readsComparisonAsName(term)) continue;
     if (hasBrackets && term.comparison === ":" && isBracketed(reading, term)) {
       (bracketed ??= []).push(term);
     }
@@ -371,7 +377,10 @@ export function displayOptionsOf(reading: SearchReading): DisplayOptions {
 // sign or without, as on Scryfall (#136, #138, #140). An ignored one counts for nothing.
 function lastOneCounts(term: Term): boolean {
   return (
-    !isSwitchOption(term.word) && isDisplayOption(term.word) && term.treatment.kind === "searched"
+    !isSwitchOption(term.word) &&
+    isDisplayOption(term.word) &&
+    term.treatment.kind === "searched" &&
+    !readsComparisonAsName(term)
   );
 }
 
@@ -380,7 +389,9 @@ function lastOneCounts(term: Term): boolean {
 // which answers each with "All of your terms were ignored." (Nov 2, 2026).
 export function withoutDisplayOptions(part: Part | null): Part | null {
   if (!part) return null;
-  if (part.type === "term") return isDisplayOption(part.word) ? null : part;
+  if (part.type === "term") {
+    return isDisplayOption(part.word) && !readsComparisonAsName(part) ? null : part;
+  }
   const parts = part.parts.map(withoutDisplayOptions).filter((kept) => kept !== null);
   return parts.length > 0 ? { ...part, parts } : null;
 }
@@ -567,15 +578,15 @@ let lastSyntaxReading = readSyntax("");
 let olderSyntaxText = "";
 let olderSyntaxReading = lastSyntaxReading;
 
-// Whether the term is one for the display option: any term of the word, typed with any
-// comparison; for a switch option (include:), only those with the value.
+// Whether the term belongs to the display option, including ignored values and comparisons.
+// Name words stay in the search. For a switch option (include:), the value must also match.
 function isFor(
   term: SyntaxTerm,
   word: string,
   info: DisplayOptionInfo | undefined,
   value: string | undefined,
 ): boolean {
-  if (term.word !== word) return false;
+  if (term.word !== word || readsComparisonAsName(term)) return false;
   if (!info?.switches || value === undefined) return true;
   return (info.fastValues.get(term.value)?.canonical ?? canonicalValue(word, term.value)) === value;
 }

@@ -11,6 +11,7 @@ import {
   database,
   everyPrinting,
   expectIgnored,
+  expectNameSearch,
   find,
   names,
   searchSetData,
@@ -97,8 +98,8 @@ describe("b (block)", () => {
     expect(await names("gr-oup:ecc")).toEqual(await names("g:ecc"));
   });
 
-  it("takes only : and =, and no pattern", async () => {
-    await expectIgnored("b>wwk", 'b: takes only ":", "="');
+  it("searches a name for another comparison and warns on a pattern", async () => {
+    await expectNameSearch("b>wwk", "bwwk");
     await expectIgnored("b:/wwk/", "b: takes no pattern");
   });
 
@@ -181,8 +182,8 @@ describe("g (set group)", () => {
     expect((await find("g:zzz")).warnings).toEqual([]);
   });
 
-  it("takes only : and =, and no pattern", async () => {
-    await expectIgnored("g!=ecc", 'g: takes only ":", "="');
+  it("searches a name for another comparison and warns on a pattern", async () => {
+    await expectNameSearch("g!=ecc", "g=ecc");
     await expectIgnored("g:/ecc/", "g: takes no pattern");
   });
 });

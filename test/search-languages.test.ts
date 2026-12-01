@@ -158,13 +158,11 @@ describe("Scryfall's other values", () => {
     expect(await find("shock -lang:any include:unstocked")).toMatchObject({ total: 0 });
   });
 
-  it("ignores an unknown language, another comparison or a pattern, with a warning", async () => {
+  it("ignores an unknown language or a pattern, with a warning", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, lang: "ja" }]);
     for (const [text, reason] of [
       ["lang:xx", 'lang: unknown language "xx"'],
       ["lang:japan", 'lang: unknown language "japan"'],
-      ["lang!=ja", 'lang: takes only ":", "="'],
-      ["lang>ja", 'lang: takes only ":", "="'],
       ["lang:/ja/", "lang: takes no pattern"],
     ] as const) {
       const result = await find(`shock ${text}`);
@@ -174,6 +172,13 @@ describe("Scryfall's other values", () => {
       ).toEqual(["Shock"]);
       const span = placeAfter("shock ", text);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+    }
+  });
+
+  it("searches for a name when lang doesn't take the comparison", async () => {
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, lang: "ja" }]);
+    for (const text of ["lang!=ja", "lang>ja"]) {
+      expect(await find(`shock ${text}`), text).toMatchObject({ total: 0, warnings: [] });
     }
   });
 

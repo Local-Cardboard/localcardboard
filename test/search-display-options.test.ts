@@ -21,14 +21,15 @@ describe("display options alone", () => {
   });
 });
 
-describe("include: with another comparison than :", () => {
-  it("is ignored with a warning, inside brackets too, and shows what the search does without it", async () => {
+describe("include with an unsupported comparison", () => {
+  it("keeps the warning for equals and for the local in-stock switch", async () => {
     // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026). These
     // fixtures have no stock, so with include:unstocked off the Wizards are left out.
     const without = await search(database.db, { text: "t:wizard" });
     expect(without).toMatchObject({ ok: true, total: 0 });
     for (const comparison of ["=", "!=", "<", "<=", ">", ">="]) {
       for (const value of ["unstocked", "extras"]) {
+        if (comparison !== "=" && value === "extras") continue;
         const term = `include${comparison}${value}`;
         for (const text of [`t:wizard ${term}`, `(t:wizard ${term})`]) {
           const result = await search(database.db, { text });
@@ -40,6 +41,20 @@ describe("include: with another comparison than :", () => {
           });
         }
       }
+    }
+  });
+
+  it("searches for a name with include>extras inside or outside brackets", async () => {
+    for (const text of [
+      '("Lightning Bolt" or include>extras) include:unstocked',
+      '"Lightning Bolt" include>extras include:unstocked',
+    ]) {
+      const result = await search(database.db, { text });
+      expect(result, text).toMatchObject({
+        ok: true,
+        total: text.startsWith("(") ? 2 : 0,
+        warnings: [],
+      });
     }
   });
 });
