@@ -224,7 +224,7 @@ export async function read(
   );
   let stopped: string | null = null;
   const stop = () => {
-    if (stopped === null && outOfTime()) stopped = `its ${READ_SECONDS / 60} minutes ran out`;
+    if (stopped === null && outOfTime()) stopped = "its time ran out";
     return stopped !== null;
   };
   const limited = (error: unknown): null => {

@@ -190,7 +190,7 @@ describe("reading GitHub's job records", () => {
     const first = await read(EMPTY, NOW, github, TEN, () => github.asked.length >= 2);
     expect(github.asked).toEqual([1, 2]);
     expect(first).toMatchObject({ complete: false, done: 2, due: 3, since: NOW - HOUR });
-    expect(first.stopped).toBe("its 3 minutes ran out");
+    expect(first.stopped).toBe("its time ran out");
 
     const next = source(runs, { 3: [job(31, TWO, 1, 1)] });
     const second = await read(first, NOW, next, TEN, NEVER);
@@ -294,7 +294,7 @@ const DONE: Read = {
   due: 4,
   stopped: null,
 };
-const PARTIAL: Read = { ...DONE, complete: false, done: 2, stopped: "its 3 minutes ran out" };
+const PARTIAL: Read = { ...DONE, complete: false, done: 2, stopped: "its time ran out" };
 const states = (deep: boolean, everyWord: boolean) =>
   new Map([
     [DEEP.workflow, deep],
@@ -378,7 +378,7 @@ describe("turning checks off", () => {
     const decided = planned({ reading: PARTIAL, line: 0 });
     expect(turns(decided)).toEqual(["every-word off", "deep off"]);
     expect(decided.lines).toContain(
-      "Stopped short: its 3 minutes ran out. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.",
+      "Stopped short: its time ran out. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.",
     );
   });
 
