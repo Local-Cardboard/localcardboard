@@ -473,11 +473,14 @@ export function status(paths: Paths, now = Date.now()): GuardStatus {
       : ["no release is installed: run npm run guard:install"];
   problems.push(...found.map((text) => ({ about: "release" as const, text })));
   const { mode, error } = modeFromText(paths.read(join(paths.guard, "mode.json")));
-  if (error) state(`mode.json: ${error}, so every rule is enforced`);
-  const ruleModes = Object.entries(mode.rules).map(([rule, value]) => `${rule} ${value}`);
-  const modes = [`every rule ${mode.default}`, ...ruleModes].join(", ");
+  if (error) state(`mode.json: ${error}, so all configurable rules are enforced`);
+  const effectiveModes = Object.keys(RULES).map((rule) => ({ rule, value: ruleMode(mode, rule) }));
+  const ruleModes = effectiveModes
+    .filter(({ rule, value }) => Object.hasOwn(mode.rules, rule) || value !== mode.default)
+    .map(({ rule, value }) => `${rule} ${value}`);
+  const modes = [`default ${mode.default}`, ...ruleModes].join(", ");
   lines.push(`mode: ${modes}`);
-  const off = Object.keys(RULES).filter((rule) => ruleMode(mode, rule) === "off");
+  const off = effectiveModes.filter(({ value }) => value === "off").map(({ rule }) => rule);
   if (off.length) state(`mode.json turns off ${off.join(", ")}, which then records nothing`);
   for (const dialect of DIALECTS) {
     const beat = paths.read(join(paths.guard, `heartbeat.${dialect}`));

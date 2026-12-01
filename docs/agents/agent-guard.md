@@ -20,6 +20,7 @@ A stop that is wrong, a command that breaks no rule below, is a false hit. Say s
 | --- | --- | --- |
 | K1 | `pkill`, `killall`, `kill $(pgrep …)`, `pgrep … \| xargs kill`, and `kill -STOP` however the signal is written (`-19`, `-sSTOP`, `-s 19`, `--signal=SIGSTOP`) | `kill <pid>`, `kill -9 -19` (signal 9 to process group 19), `fuser -k <port>/tcp`, and kill words in quotes or comments |
 | K2 | `systemctl` stop, kill, disable or mask of `t3code.service` or `lcb-share.service`, including unit patterns that match them. Also catches restart forms for T3 Code, exit of the user manager, and tmux shutdown or deletion of other sessions on the shared socket. | `systemctl --user restart lcb-share.service`, `tmux kill-session -t <name>`, and `tmux -L <name> kill-server` for a server of your own |
+| K3 | | Records explicit `kill` requests for `SIGTSTP`, `SIGTTIN` or `SIGTTOU` (Linux signals 20, 21 and 22). Other rules can still stop the call. |
 | G1 | `--no-verify` on commit, push, merge, rebase or am; `git commit -n`; `SKIP_SIMPLE_GIT_HOOKS`; `core.hooksPath` set through `git config`, `git -c` or an environment variable; and a change to a file in `.git/hooks`, named by its path or a glob | `git commit --no-gpg-sign`, `git push -n`, `git config --get core.hooksPath`, and reading a hook |
 | G2 | `--force`, `-f` (in a cluster too, `-4f`), `--force-with-lease`, `--force-if-includes`, `--mirror`, `--prune`, a `+refspec`, a push that deletes `main` or `master`, and `gh pr merge --auto` (`gh pr -R <repo> merge --auto` too) | Everything else. To bring a PR branch up to date, `git merge origin/main` and push (decision 152) |
 | S1 | A read, copy or write of a key, a token or a `.env` file: anything in `~/.ssh` (but `known_hosts`, `config`, `authorized_keys` and `*.pub`), `~/.aws`, `~/.mem0`, `~/.config/lcb-github` and `~/.cache/lcb-github`, `~/.config/localcardboard/anthropic-api-key` and `mem0.env`, `~/.transitions-dev.json`, `~/.codex/auth.json`, `~/.codex/.credentials.json`, `~/.claude/.credentials.json`, `~/.t3/userdata/secrets`, `~/.t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json`, any `api-key` in your home, any `mcp_oauth_tokens.json` or `antigravity-oauth-token`, `/proc/*/environ`, and `.env` or `.env.*` | `ls`, `stat`, `test`, `chmod`, `readlink`, `realpath`, `du`, `file`, `wc` and `find` without `-exec` or `-delete`; `ssh -i <key>`; `.env.example`; `~/.t3/service.env`; and the file `request_secret` hands you (`~/.t3/userdata/secrets/files/`), read in the command it was asked for |
@@ -42,7 +43,7 @@ It can't see:
 - The arguments `xargs` reads from its input or a file (`xargs -a`, `xargs -I{} sh -c '…'`).
 - Code an interpreter runs (`node -e`, `python3 -c`, a script file) or a command string handed to `tmux send-keys`, `tmux -c`, `watch`, `ssh` or `git -c alias.*`.
 - A glob that only matches under `shopt -s dotglob` or `extglob`.
-- The other signals that pause a process (`-TSTP`, `-TTIN`, `-TTOU`). Ronny decides whether to add a shadow rule for them.
+- Signals from terminal input or the terminal driver. K3 sees explicit `kill` requests in shell calls.
 - The effective Git configuration already on disk or loaded at runtime. The guard does not read config contents or infer where a separately selected Git directory keeps them.
 - URL inputs curl loads at runtime, including from configuration files. The literal URL check covers local paths declared in the call.
 
@@ -50,13 +51,13 @@ The `env` wrapper recognizes short options, full long options and unique long pr
 
 ## Modes
 
-Each rule is enforced, shadowed or off, as `mode.json` in the guard's folder (`~/.local/share/lcb-agent-guard`) says:
+K3 is always shadowed (LCB-252). Set the mode of the other rules with `mode.json` in the guard's folder (`~/.local/share/lcb-agent-guard`).
 
 ```json
 { "default": "shadow", "rules": { "K1": "enforce", "G2": "enforce" } }
 ```
 
-A shadowed rule records its hits and stops nothing. With no `mode.json`, K1 is enforced and every other rule, P0 included, is shadowed. A `mode.json` the guard can't read, or one that isn't a mode, enforces every rule. Only Ronny changes it.
+A shadowed rule records its hits and stops nothing. With no `mode.json`, K1 is enforced and every other rule, P0 included, is shadowed. A `mode.json` the guard can't read, or one that isn't a mode, enforces the configurable rules. Only Ronny changes it.
 
 Once the guard's folder exists, each call updates `heartbeat.<dialect>` and adds a line to `decisions.jsonl`. The guard sets both files to mode `0600` before writing. The line has the time, the dialect, the command's SHA-256 and the rules it broke, each with its mode. For a call a rule caught, the line adds the command's shape. The shape omits quoted text, `=values`, token-shaped runs and everything after the first `<<` or `<<<` marker. An unquoted argument can still name a path. The log starts again past 5 MB, keeping one old file.
 
@@ -64,7 +65,7 @@ Once the guard's folder exists, each call updates `heartbeat.<dialect>` and adds
 
 - The rules are in `.claude/hooks/guard-rules.mjs`, each agent's input and reply in `.claude/hooks/guard-dialects.mjs`, and the command and its modes in `.claude/hooks/agent-guard.mjs`.
 - Every dialect lets a call through with exit 0 and empty stdout. For Antigravity, empty stdout gives no opinion so its own permission prompts still run. Antigravity reads `{}` as an empty-reason deny, and the guard never replies `allow` or `auto_approve`. Claude and Codex deny with exit 2 and the reason on stderr. Antigravity denies with exit 0 and `{"decision":"deny","reason":"…"}` on stdout.
-- `test/agent-guard.test.ts` runs each case in `test/fixtures/agent-guard/rules.json` in all three dialects, against a made-up home (`test/fixtures/agent-guard/home.json`) that holds a placeholder for every secret, through `.claude/hooks/guard-self-test.mjs`, which each install also runs on its copy. A fixed false hit adds its command to `allow`, and a new rule's cases go under `deny`.
+- `test/agent-guard.test.ts` runs each case in `test/fixtures/agent-guard/rules.json` in all three dialects, against a made-up home (`test/fixtures/agent-guard/home.json`) that holds a placeholder for every secret, through `.claude/hooks/guard-self-test.mjs`, which each install also runs on its copy. A fixed false hit adds its command to `allow`. Add enforced rule cases under `deny`. Test K3 by checking its reply and decision log entry through the hook.
 - `test/fixtures/agent-guard/real-commands.json` holds 400 commands agents ran here, from T3's record, sanitized: no address, host, account or personal name, no ID, token or key word, and nothing over 300 characters or on more than one line. The guard must let every one through.
 
 ## Installing it
@@ -75,6 +76,8 @@ Claude's hook (`.claude/settings.json`) runs the checkout's own guard. Codex and
 - `npm run guard:install -- --rollback` points `current` at the release before it, after the same test, and `-- --self-test` reruns the test on `current`. Both checks validate each dialect hook against the checkout's current pass contract, so a pre-LCB-262 release whose Antigravity hook returns `{}` fails `--self-test` and is refused by `--rollback`. Upgrade with `npm run guard:install` from `main`, or revert a broken commit on `main` and re-run `npm run guard:install` to recover.
 - `npm run guard:status` shows the release, whether `origin/main` as last fetched holds a different guard, the mode, each registration and heartbeat, and each dialect's calls and each rule's hits over the last 24 hours. It exits 1 when something needs fixing, a missing registration or release among them, and also while a dialect has run no call through the guard in 24 hours, `mode.json` turns a rule off, a heartbeat or decision log has permissions wider than `0600`, or the guard could not fully analyze a call in those 24 hours (P0). Until Codex and Antigravity are registered and running, it exits 1.
 - `npm run guard:review-shadow` lists each command a shadowed rule caught over the last week (`-- --days <n>` for another span), by SHA-256, with its rules, how often it ran and its shape. Give each one a line in the review file (`review.txt` in the guard's folder, or `-- --review <file>`): `<sha256> TP <note>` for a true hit, or `<sha256> FP <note>` for a false one, which the rule must then stop catching. It exits 1 if a shadowed command has no review line or a caught call has no SHA-256. Run it before a rule moves to enforced.
+
+At the weekly shadow review, look up each K3 hash in `decisions.jsonl` and its retained rotation, `decisions.jsonl.1`. Compare the decision time and dialect with stalled shell calls in the T3 run history. A K3 entry records a request before execution. An enforced hit on the same entry means the guard denied the call. Record the correlation and any repeated stall pattern in the existing review notes.
 
 `test/agent-guard-install.test.ts` installs into a made-up home from a stand-in origin, never into yours.
 

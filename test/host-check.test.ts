@@ -1112,7 +1112,10 @@ describe("host:check", () => {
 
     it.each([
       ['{"default":"off"}', "mode.json turns off P0, K1, K2, G1, G2, S1, R1, B1"],
-      ["{ not a mode", "mode.json: mode.json is not a mode, so every rule is enforced"],
+      [
+        "{ not a mode",
+        "mode.json: mode.json is not a mode, so all configurable rules are enforced",
+      ],
     ])("fails mode.json %s even before guard:install runs", async (mode, said) => {
       await write(join(guard(), "mode.json"), mode, 0o600);
       const { failed, problems } = await findings();

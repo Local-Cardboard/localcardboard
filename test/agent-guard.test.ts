@@ -198,7 +198,7 @@ describe("the guard's mode", () => {
     expect(passes("antigravity", push.reply)).toBe(true);
   });
 
-  it("enforces every rule when mode.json can't be read or isn't a mode", () => {
+  it("uses enforce as the default when mode.json can't be read or isn't a mode", () => {
     const enforceAll = { default: "enforce", rules: {} };
     for (const text of [
       "{",
@@ -290,6 +290,70 @@ describe("the guard as each agent runs it", () => {
         run("antigravity", payload("antigravity", "gh pr merge --auto"), unset),
       ),
     ).toBe(true);
+  });
+
+  it.each(DIALECTS)(
+    "records explicit job-control signals in %s without denying them",
+    (dialect) => {
+      const folder = mkdtempSync(join(root, "guard-job-control-"));
+      writeFileSync(join(folder, "mode.json"), JSON.stringify(ENFORCE));
+      const shadow = [{ rule: "K3", mode: "shadow" }];
+      const enforced = [{ rule: "K1", mode: "enforce" }];
+      const cases = [
+        { command: "kill -TSTP 1234", hits: shadow },
+        { command: "kill -s SIGTTIN %1", hits: shadow },
+        { command: "kill --signal=sigttou 1234", hits: shadow },
+        { command: "kill -n 20 1234", hits: shadow },
+        { command: "kill -21 1234", hits: shadow },
+        { command: "kill -s22 1234", hits: shadow },
+        { command: "kill --timeout 1000 SIGTSTP 1234", hits: shadow },
+        { command: "kill -s TSTP -s TERM 1234", hits: [] },
+        { command: "kill -TERM -20", hits: [] },
+        { command: "kill -l TSTP", hits: [] },
+        { command: "kill -p -TSTP 1234", hits: [] },
+        { command: "printf '%s' 'kill -TSTP 1234'", hits: [] },
+        { command: "true # kill -TSTP 1234", hits: [] },
+        { command: "kill -TERM 1234", hits: [] },
+        { command: "kill -STOP 1234", hits: enforced },
+        { command: "kill --timeout 1000 STOP -TSTP 1234", hits: [...enforced, ...shadow] },
+      ];
+      for (const { command, hits } of cases) {
+        const reply = run(dialect, payload(dialect, command), folder);
+        if (hits.some(({ mode }) => mode === "enforce")) {
+          expect(denies(dialect, reply), command).toBe(true);
+          expect(reply.stdout + reply.stderr, command).toContain("agent-guard K1: ");
+        } else {
+          expect(passes(dialect, reply), command).toBe(true);
+        }
+      }
+      const log = readFileSync(join(folder, "decisions.jsonl"), "utf8").trim().split("\n");
+      expect(log.map((line) => JSON.parse(line))).toEqual(
+        cases.map(({ command, hits }) =>
+          expect.objectContaining({
+            dialect,
+            sha256: createHash("sha256").update(command).digest("hex"),
+            hits,
+          }),
+        ),
+      );
+    },
+  );
+
+  it("keeps recording K3 if mode.json assigns it another mode", () => {
+    for (const mode of ["enforce", "off"]) {
+      const folder = mkdtempSync(join(root, "guard-job-control-mode-"));
+      writeFileSync(
+        join(folder, "mode.json"),
+        JSON.stringify({ default: "enforce", rules: { K3: mode } }),
+      );
+      const reply = run("codex", payload("codex", "kill -TSTP 1234"), folder);
+      expect(passes("codex", reply), mode).toBe(true);
+      expect(JSON.parse(readFileSync(join(folder, "decisions.jsonl"), "utf8")), mode).toMatchObject(
+        {
+          hits: [{ rule: "K3", mode: "shadow" }],
+        },
+      );
+    }
   });
 
   it("lets a call it can't read through with no mode.json, and records it as P0", async () => {
