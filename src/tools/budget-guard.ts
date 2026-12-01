@@ -33,7 +33,8 @@
 //   from deciding, saving and applying.
 // - The read stops 3 minutes into the job, when one of its calls fails, or with RESERVE of
 //   GITHUB_TOKEN's calls left for the rest of the run, and the next run carries on from
-//   there. What it read is a lower bound on the month, so a stop decided on it stands; a
+//   there. A run whose jobs fail in two reads in a row is read past without them, with a
+//   warning. What it read is a lower bound on the month, so a stop decided on it stands; a
 //   check comes back on only on the 1st, or once a lost month is read in full.
 // - With no snapshot it can't tell its own stops from anyone's. It turns every check off,
 //   reads the month again over as many runs as that takes, then applies the rule to every
@@ -126,6 +127,8 @@ const Change = z.object({
   // When the change was first saved, by the runner's clock: a dispatch for it made since
   // then is one an earlier try made.
   saved: z.number(),
+  // The title of the event a stop raised: it goes with the stop if someone made it by hand.
+  event: z.string().optional(),
 });
 const Event = z.object({
   title: z.string(),
@@ -140,8 +143,12 @@ const Snapshot = z.object({
   month: z.string(),
   // When a lost snapshot's month began to be read again, while that is under way.
   rebuilding: z.number().nullable(),
-  // Every run GitHub updated before this has been read.
+  // Every run GitHub updated before this has been read, but one whose jobs failed in two reads
+  // in a row.
   since: z.number(),
+  // The run whose jobs failed when the last read stopped there, until a read asks again: a
+  // second failure skips it.
+  stuck: z.number().nullable(),
   // Every Blacksmith job that ended, started since the earlier of the month's start and 7
   // days ago, priced in pool minutes.
   jobs: z.array(
@@ -163,7 +170,7 @@ const Snapshot = z.object({
 export type Snapshot = z.infer<typeof Snapshot>;
 type Change = z.infer<typeof Change>;
 type Event = z.infer<typeof Event>;
-type Reading = Pick<Snapshot, "since" | "jobs" | "running">;
+type Reading = Pick<Snapshot, "since" | "stuck" | "jobs" | "running">;
 type Named = { check: string; workflow: string };
 
 // A best-effort read: what GitHub answered, or why it didn't.
@@ -214,13 +221,12 @@ const monthName = (time: number) =>
 const names = (checks: { name: string }[]) =>
   checks.map((check) => check.name).join(checks.length === 2 ? " and " : ", ");
 const named = (check: Guarded): Named => ({ check: check.name, workflow: check.workflow });
-const change = (check: Named, to: "on" | "off", saved: number, offSince?: number): Change => ({
-  check: check.check,
-  workflow: check.workflow,
-  to,
-  saved,
-  ...(offSince === undefined ? {} : { offSince }),
-});
+const change = (
+  check: Named,
+  to: "on" | "off",
+  saved: number,
+  extra: Pick<Change, "offSince" | "event"> = {},
+): Change => ({ check: check.check, workflow: check.workflow, to, saved, ...extra });
 
 // Turn-offs the lowest priority first, then turn-ons the highest first, so a run stopped
 // partway leaves the higher checks on longest.
@@ -282,11 +288,15 @@ export type Read = Reading & {
   due: number;
   // Why it stopped short.
   stopped: string | null;
+  // A run whose jobs failed in this read and the last, read past without them.
+  skipped: { run: GitHubRun; failed: string } | null;
 };
 
 // Reads the jobs of every run GitHub updated since the last read, the least recently updated
 // first, until `shouldStop` names a reason or a call fails. The next read carries on from the
-// first run this one didn't read. A job is priced once, by its id.
+// first run this one didn't read, unless its jobs failed in the last read too: then it reads
+// past it, so one run that never answers can't hold the month still. A job is priced once, by
+// its id.
 export async function read(
   prev: Reading,
   now: number,
@@ -316,9 +326,21 @@ export async function read(
   const due = [...new Map((listed ?? []).map((run) => [run.id, run])).values()]
     .filter((run) => updated(run) >= Math.max(prev.since, from))
     .sort((a, b) => updated(a) - updated(b) || a.id - b.id);
-  const found = await inTurns(due, async (run) =>
-    stop() ? null : answer(await source.jobs(run.id)),
-  );
+  const asked = new Set<number>();
+  const failed = new Set<number>();
+  let skipped: Read["skipped"] = null;
+  const found = await inTurns(due, async (run): Promise<GitHubJob[] | null> => {
+    if (stop()) return null;
+    asked.add(run.id);
+    const page = await source.jobs(run.id);
+    if ("value" in page) return page.value;
+    if (run.id === prev.stuck) {
+      skipped = { run, failed: page.failed };
+      return [];
+    }
+    failed.add(run.id);
+    return answer(page);
+  });
   for (const [index, run] of due.entries()) {
     for (const job of found[index] ?? []) {
       const { vcpus } = runner(job.labels);
@@ -337,14 +359,19 @@ export async function read(
   }
   const next = found.findIndex((page) => page === null);
   const unread = next < 0 ? undefined : due[next];
+  const complete = listed !== null && unread === undefined;
+  // A failure this read stopped at, or the last read's while no read has asked that run again.
+  const carried = prev.stuck !== null && !asked.has(prev.stuck) ? prev.stuck : null;
   return {
     since: listed === null ? prev.since : unread ? updated(unread) : now - SLACK,
+    stuck: unread && failed.has(unread.id) ? unread.id : complete ? null : carried,
     jobs: [...jobs.values()],
     running: [...running.values()],
-    complete: listed !== null && unread === undefined,
+    complete,
     done: found.filter((page) => page !== null).length,
     due: due.length,
     stopped,
+    skipped,
   };
 }
 
@@ -396,7 +423,8 @@ export function rule(
   });
 }
 
-type Decision = { snapshot: Snapshot; lines: string[] };
+// `warnings` also show as annotations on the run.
+type Decision = { snapshot: Snapshot; lines: string[]; warnings?: string[] };
 
 // GitHub's name for the job that files an event: budget-guard.yml's tell job, named by the
 // event's title, then ci-failure-alert.yml's file job.
@@ -428,6 +456,7 @@ export function prepare(input: {
         month: monthKey(now),
         rebuilding: now,
         since: 0,
+        stuck: null,
         jobs: [],
         running: [],
         off: [],
@@ -484,7 +513,7 @@ export function prepare(input: {
   const back = rollover
     ? restored.off
         .filter((stop) => !never.has(stop.workflow) && !isOn(stop.workflow))
-        .map((stop) => change(stop, "on", saved, stop.at))
+        .map((stop) => change(stop, "on", saved, { offSince: stop.at }))
     : [];
   const changes = ordered(
     [
@@ -548,7 +577,14 @@ export function plan(input: {
     `${monthName(now)} so far: ${count(money.soFar)} pool minutes from Blacksmith jobs that ended; in flight: ${count(money.inFlight)} reserved for ${reading.running.length} jobs.`,
     `7-day daily rates: required work ${money.required.toFixed(1)}${rates}; ${money.daysLeft.toFixed(2)} days left; line ${count(line)}.`,
   ];
+  const { skipped } = reading;
+  const warnings = skipped
+    ? [
+        `Skipped run ${skipped.run.id} (${skipped.run.html_url}): its jobs failed in this read and the last (${skipped.failed}). Its minutes are missing from the month, which stays a lower bound.`,
+      ]
+    : [];
   lines.push(
+    ...warnings,
     `Read the jobs of ${reading.done} of ${reading.due} runs GitHub updated since the last read.`,
     ...(reading.stopped
       ? [
@@ -615,9 +651,10 @@ export function plan(input: {
         `${check.name}: forecast ${count(verdict.forecast)}, ${kept ? "kept on by hand" : verdict.on ? "stays on" : "turned off"}.`,
       );
       if (verdict.on) continue;
-      changes.push(change(named(check), "off", saved));
+      const event = stopEvent(check, verdict, facts);
+      changes.push(change(named(check), "off", saved, { event: event.title }));
       off = [...off, { ...named(check), at: now }];
-      events.push(stopEvent(check, verdict, facts));
+      events.push(event);
     }
     changes = ordered(changes, checks);
   }
@@ -627,6 +664,7 @@ export function plan(input: {
       ...restored,
       rebuilding,
       since: reading.since,
+      stuck: reading.stuck,
       jobs: reading.jobs,
       running: reading.running,
       off,
@@ -636,6 +674,7 @@ export function plan(input: {
       changes,
     },
     lines,
+    warnings,
   };
 }
 
@@ -833,7 +872,7 @@ export async function applyChanges(
         continue;
       }
       off = off.filter((stop) => stop.workflow !== found.workflow);
-      events = events.filter((event) => event.workflow !== found.workflow);
+      events = events.filter((event) => event.title !== found.event);
       lines.push(`${found.check}: turned off by hand since its state was read; left alone.`);
       continue;
     }
@@ -881,7 +920,8 @@ function output(env: NodeJS.ProcessEnv, values: Record<string, string>): void {
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
 }
 
-function report(env: NodeJS.ProcessEnv, lines: string[]): void {
+function report(env: NodeJS.ProcessEnv, lines: string[], warnings: string[] = []): void {
+  for (const warning of warnings) console.log(`::warning::${warning}`);
   if (!lines.length) return;
   console.log(lines.join("\n"));
   const summary = lines.map((line) => `- ${line}\n`).join("");
@@ -942,7 +982,7 @@ async function planStep(env: NodeJS.ProcessEnv): Promise<void> {
       `GITHUB_TOKEN calls left this hour: ${left.remaining}, until ${new Date(left.reset * 1000).toISOString()}.`,
     );
   }
-  report(env, decided.lines);
+  report(env, decided.lines, decided.warnings);
   output(env, { changes: String(decided.snapshot.changes.length > 0) });
 }
 
