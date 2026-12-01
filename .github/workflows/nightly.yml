@@ -2,8 +2,9 @@ name: Nightly
 
 # Everything, once a day on main (decision 21): no path filter and no tree check. CI's full
 # job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, the
-# search text prover's deep scope, and the tests on PGlite. Each job that fails or runs past
-# its timeout files its own Linear issue in LCB's Triage.
+# search text prover's deep scope, and the tests on PGlite. It also checks that the budget
+# guard still runs. Each job that fails or runs past its timeout files its own Linear issue in
+# LCB's Triage.
 #
 # It leaves two things for checks on PRs. A dump of the freshly loaded database, in the
 # cache as every-word-db-<run id>-<attempt> at path ~/every-word-db, newest by that
@@ -246,17 +247,53 @@ jobs:
       - name: Test on PGlite
         run: npm test
 
+  # GitHub can stop the budget guard's schedule with no guard job that fails, as when the
+  # account behind it leaves the org, and then nothing files it. The guard saves a snapshot to
+  # main's cache every 6 hours, so this fails when the newest is over 12 hours old.
+  guard:
+    name: Budget guard snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    # Reading main's cache list takes actions: read.
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check the newest snapshot's age
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts age
+
   # One call per job: the alert names the job it's given, and files nothing for one that
   # passed. A run cancelled as a whole files nothing; a job that hit its timeout files.
   alert:
     name: Failure alert
-    needs: [ci, every-word, deep, receipt, pglite]
+    needs: [ci, every-word, deep, receipt, pglite, guard]
     if: "!cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
     strategy:
       fail-fast: false
       matrix:
         # Each job's name in GitHub's list of the run's jobs.
-        job: [CI / CI, Every word, Deep scope, Deep receipt, PGlite]
+        job: [CI / CI, Every word, Deep scope, Deep receipt, PGlite, Budget guard snapshot]
     permissions:
       actions: read
       checks: read

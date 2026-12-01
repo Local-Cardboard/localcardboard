@@ -11,6 +11,9 @@
 //   npx tsx src/tools/budget-guard.ts plan     reads GitHub's job records and decides which
 //                                              checks go off
 //   npx tsx src/tools/budget-guard.ts apply    makes the changes the step before decided
+//   npx tsx src/tools/budget-guard.ts age      the nightly's check that the guard still runs:
+//                                              fails when main's newest snapshot is over 12
+//                                              hours old, or there is none
 // A decision is saved with its changes before apply makes them, so a run stopped in between
 // leaves them for the next run, whose prepare makes them first.
 // - The rule, for each check still on, highest priority first: it stays on only while the
@@ -33,19 +36,21 @@
 //   from deciding, saving and applying. Every call fails once CALL_SECONDS pass, every call
 //   of the read by READ_SECONDS into the job, and catch-up starts none after its deadline, so
 //   no call can hold the job past its timeout (`worstSeconds`, below).
-// - Each read lists every day whose runs may still start a job it prices (LIST_DAYS), and
-//   asks for the jobs of each run listed that is due: one it hasn't read, one GitHub updated
-//   since it read it, one with a job that hadn't ended then, or one it owes. A run read with
-//   every job ended isn't asked about again until GitHub updates it, so a read never repeats
-//   work an earlier one did. The read stops 3 minutes into the job, when a run's jobs fail for
-//   the first time, or with RESERVE of GITHUB_TOKEN's calls left for the rest of the run, and
-//   the next read asks for the runs still due. Nothing that answered is dropped. A day whose
-//   runs don't all list keeps those that did, which are read, and the next read lists it
-//   again; meanwhile the forecast adds the 7-day rate of all work over the time this month
-//   since that day last listed. A run whose jobs don't all answer keeps those that did and is
-//   owed: every read that lists it asks for all its jobs again, until they answer or GitHub
-//   last updated it before the month and the 7 days before now. Each run names in a warning
-//   the days not listed and the runs still owed. Until a read lists every day, asks about
+// - Each read lists every day whose runs may still start a job it prices (LIST_DAYS), each
+//   range on one page, and asks for the jobs of each run listed that is due: one it hasn't
+//   read, one GitHub updated since it read it, one with a job that hadn't ended then, or one
+//   it owes. A run read with every job ended isn't asked about again until GitHub updates it,
+//   so a read never repeats work an earlier one did. Each page, of a listing or of a run's
+//   jobs, is asked once more when it fails, so one failed call leaves nothing unread. The
+//   read stops 3 minutes into the job, when the jobs of a run it didn't owe fail twice, or
+//   with RESERVE of GITHUB_TOKEN's calls left for the rest of the run, and the next read asks
+//   for the runs still due. Nothing that answered is dropped. A day whose runs don't all list
+//   keeps those that did, which are read, and the next read lists it again; meanwhile the
+//   forecast adds the 7-day rate of all work over the time this month since that day last
+//   listed. A run whose jobs don't all answer keeps those that did and is owed: every read
+//   that lists it asks for all its jobs again, until they answer or GitHub last updated it
+//   before the month and the 7 days before now. Each run names in a warning the days not
+//   listed and the runs still owed. Until a read lists every day, asks about
 //   every run due and owes none, what it priced is a lower bound on the month, so a stop
 //   decided on it stands; a check comes back on only on the 1st, or once a lost month is read
 //   in full.
@@ -104,11 +109,14 @@ const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
 const LINE = CAP * 0.98;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
-// How long after GitHub creates a run one of its jobs can start: GitHub reruns a run up to 30
-// days after creating it, and a flex job starts up to a day after it's queued. Every read,
-// a rebuild's too, lists the runs created from this long before the earliest job it prices,
-// the month's start or 7 days ago.
-const LIST_DAYS = RERUN_DAYS + 1;
+// How long after GitHub creates a run one of its jobs can start. A rerun is asked for up to
+// RERUN_DAYS later. Nightly keeps one run in progress and one pending, and a newer run
+// replaces the pending one, so a rerun waits behind one Nightly at most: up to a day for that
+// run's flex job to start, then its minutes. Then the rerun's own flex job starts within a
+// day. That's under RERUN_DAYS + 3 days, as long as no flex job waits on another flex job,
+// which a test checks in every workflow. Every read, a rebuild's too, lists the runs created
+// from this long before the earliest job it prices, the month's start or 7 days ago.
+const LIST_DAYS = RERUN_DAYS + 3;
 // How long into the job the read may go on: every call it makes fails by then. Listing 38 days
 // and 700 runs' jobs took 45 s on Dec 1, 2026.
 const READ_SECONDS = 180;
@@ -127,8 +135,8 @@ const catchUpSeconds = (checks: number) =>
 // its measured time. It takes every call at its full CALL_SECONDS: one that answers just
 // inside it. A must-succeed call that takes longer fails the job sooner, its change saved
 // before it. With 2 checks and the restore's minute:
-// - Before catch-up: the steps, the restore, prepare's state for each check and the last
-//   run's jobs, and a state and a switch for each check: 15 + 60 + 30 + 40 = 145 s.
+// - Before catch-up: the steps, the restore, prepare's state for each check, the last run's
+//   jobs asked twice, and a state and a switch for each check: 15 + 60 + 40 + 40 = 155 s.
 // - Catch-up, however many heads: it starts no call after 135 s, so its last dispatch ends by
 //   145 s. Then the steps again, all 15 s of them taken here for a bound: 160 s. Then plan's
 //   state for each check: 180 s.
@@ -142,7 +150,7 @@ const catchUpSeconds = (checks: number) =>
 // @internal Only its test calls it, which holds it to the workflow's timeouts.
 export function worstSeconds(checks: number, restoreSeconds: number): number {
   const states = checks * CALL_SECONDS;
-  const switched = STEPS_SECONDS + restoreSeconds + states + CALL_SECONDS + 2 * states;
+  const switched = STEPS_SECONDS + restoreSeconds + states + 2 * CALL_SECONDS + 2 * states;
   const caughtUp = catchUpSeconds(checks) + CALL_SECONDS + STEPS_SECONDS;
   const planned = Math.max(switched, caughtUp) + states;
   return Math.max(planned, READ_SECONDS) + 2 * states + 10;
@@ -152,10 +160,10 @@ export function worstSeconds(checks: number, restoreSeconds: number): number {
 // that the read leaves. After it, the run reads each check's state again and turns it off, two
 // calls per check, and the failure alert reads a few of the run's records. The read checks
 // before its listing, which lists every day it starts, and before each run's jobs, so it can
-// spend past the check its listing or 16 calls in flight: 151 pages for the longest window, 62
-// days, at the plan's 1.2 times the runs of Nov 24-30, 2026.
+// spend past the check its listing or 16 calls in flight, each asked twice when it fails: 278
+// calls for the longest window, 64 days, at the plan's 1.2 times the runs of Nov 24-30, 2026.
 // @internal Its test holds it to that listing.
-export const RESERVE = 200;
+export const RESERVE = 600;
 
 // A commit to run a check on, and the branch that names it.
 export type Head = { ref: string; sha: string };
@@ -262,8 +270,8 @@ export type GitHub = {
   // network or no answer in time, comes back as `failed`, never thrown, and the run decides,
   // saves and applies on what it has: the month read so far is a lower bound, an event whose
   // job can't be read counts as not told and is sent again, and a head that can't be checked
-  // counts as not run and is dispatched. A list keeps every day and page that answered
-  // (`Listing`). A read's calls also fail at `until`.
+  // counts as not run and is dispatched. A list asks each page once more when it fails, and
+  // keeps every day and page that answered (`Listing`). A read's calls also fail at `until`.
   runs: (days: string[], until?: number) => Promise<DayListing[]>;
   jobs: (run: number, until?: number) => Promise<Listing<GitHubJob>>;
   // Whether `workflow` has a run for `sha` that GitHub created at `since` or later.
@@ -371,11 +379,11 @@ export type Read = Reading & {
 // Lists every day whose runs may still start a job it prices, then asks for the jobs of each
 // run listed that is due: one not seen, one GitHub updated since it was seen, one seen before
 // it ended, or one owed. The least recently updated first, until `shouldStop` names a reason
-// or a run's jobs fail for the first time, each call by `until` at the latest. What answered
-// is kept: a day that fails keeps the days that listed, and a run whose jobs don't all answer
-// keeps those that did and is owed. A failed day or a run already owed doesn't stop the read,
-// so one that never answers, a run deleted after it was listed say, can't hold the month
-// still. A job is priced once, by its id, however often its run is read.
+// or the jobs of a run not owed fail, each page asked twice and each call by `until` at the
+// latest. What answered is kept: a day that fails keeps the days that listed, and a run whose
+// jobs don't all answer keeps those that did and is owed. A failed day or a run already owed
+// doesn't stop the read, so one that never answers, a run deleted after it was listed say,
+// can't hold the month still. A job is priced once, by its id, however often its run is read.
 export async function read(
   prev: Reading,
   now: number,
@@ -1188,6 +1196,39 @@ async function planStep(env: NodeJS.ProcessEnv): Promise<void> {
   output(env, { changes: String(decided.snapshot.changes.length > 0) });
 }
 
+// How old main's newest snapshot may be before the nightly fails: two of the guard's runs in
+// a row saved nothing.
+const STALE_HOURS = 12;
+const CacheList = z.object({
+  actions_caches: z.array(z.object({ key: z.string(), created_at: z.string() })),
+});
+type CacheEntry = z.infer<typeof CacheList>["actions_caches"][number];
+
+// Why the guard has stopped running, from the newest cache entry on main whose key starts with
+// KEY_PREFIX, or null when one was saved at most STALE_HOURS before `now`. GitHub can stop a
+// schedule with no job that fails, so the nightly checks this.
+export function stale(newest: CacheEntry | undefined, now: number): string | null {
+  if (!newest) return `No budget guard snapshot in main's cache: no key starts with ${KEY_PREFIX}.`;
+  if (now - Date.parse(newest.created_at) <= (STALE_HOURS * DAY) / 24) return null;
+  return `The budget guard's newest snapshot, ${newest.key}, was saved at ${newest.created_at}, over ${STALE_HOURS} hours ago: the guard has stopped running.`;
+}
+
+async function ageStep(): Promise<void> {
+  const { actions_caches } = CacheList.parse(
+    await gh(
+      `actions/caches?ref=refs/heads/main&key=${KEY_PREFIX}&sort=created_at&direction=desc&per_page=1`,
+    ),
+  );
+  const [newest] = actions_caches;
+  const why = stale(newest, Date.now());
+  if (why === null) {
+    console.log(`The newest snapshot, ${newest?.key}, was saved at ${newest?.created_at}.`);
+    return;
+  }
+  console.log(`::error::${why}`);
+  process.exitCode = 1;
+}
+
 // The last apply names the events for the Tell Linear jobs, once a stop someone made by hand
 // has taken its issue with it.
 async function applyStep(env: NodeJS.ProcessEnv): Promise<void> {
@@ -1203,8 +1244,9 @@ if (import.meta.main) {
   else if (command === "prepare") await prepareStep(process.env);
   else if (command === "plan") await planStep(process.env);
   else if (command === "apply") await applyStep(process.env);
+  else if (command === "age") await ageStep();
   else {
-    console.log("Usage: npx tsx src/tools/budget-guard.ts keys | prepare | plan | apply");
+    console.log("Usage: npx tsx src/tools/budget-guard.ts keys | prepare | plan | apply | age");
     process.exitCode = 2;
   }
 }

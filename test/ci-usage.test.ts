@@ -561,7 +561,7 @@ const pageFile = (path: string) => path.replace(/&page=1$/, "").replace(/[^A-Za-
 
 // Runs `npm run ci:usage` against a stand-in `gh` that answers `pages`, no run on any other
 // day and no PR, and a stand-in Blacksmith CLI that bills `billed` pool minutes on Nov 25, 2026.
-// `fail` makes a page's call fail, printing the error it names.
+// `fail` makes a page's call fail, printing the error it names, and `failOnce` only its first.
 function command(
   args: string[],
   {
@@ -569,11 +569,13 @@ function command(
     billed = 0,
     ghFails = false,
     fail = {},
+    failOnce = {},
   }: Partial<{
     pages: Record<string, unknown>;
     billed: number;
     ghFails: boolean;
     fail: Record<string, string>;
+    failOnce: Record<string, string>;
   }> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ci-usage-"));
@@ -584,6 +586,9 @@ function command(
   for (const [path, error] of Object.entries(fail)) {
     writeFileSync(join(dir, `${pageFile(`repos/{owner}/{repo}/${path}`)}.fail`), error);
   }
+  for (const [path, error] of Object.entries(failOnce)) {
+    writeFileSync(join(dir, `${pageFile(`repos/{owner}/{repo}/${path}`)}.once`), error);
+  }
   const gh = join(dir, "gh");
   writeFileSync(
     gh,
@@ -592,6 +597,7 @@ ${ghFails ? 'printf "gh: not found\\nmore\\n" >&2; exit 1' : ""}
 [ "$1 $2" = "api --include" ] || exit 1
 file='${dir}'/$(printf %s "\${3%&page=1}" | tr -c 'A-Za-z0-9' '_')
 [ -f "$file.fail" ] && { cat "$file.fail" >&2; exit 1; }
+[ -f "$file.once" ] && { cat "$file.once" >&2; rm "$file.once"; exit 1; }
 ok() { printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'; }
 [ -f "$file" ] && { ok; exec cat "$file"; }
 case "$3" in
@@ -767,6 +773,31 @@ describe("npm run ci:usage", () => {
       status: 1,
       lines: ["Couldn't read CI's runs: gh: Bad Gateway (HTTP 502)"],
     });
+  });
+
+  // #837's eighth review: one failed call left a run's spend unread.
+  it("asks once more for a day's runs or a page of a run's jobs that fails once", () => {
+    const wide = fakeRun({
+      event: "push",
+      sha: "wide",
+      branch: "main",
+      created: 0,
+      jobs: Array.from({ length: 101 }, () => ({ name: "Shard", start: 0, end: 60 })),
+    });
+    const pages = pagesOf([wide]);
+    const window = ["--from", "2026-11-25", "--to", "2026-11-25", "--check"];
+    const day =
+      "actions/runs?created=2026-11-25T00:00:00Z..2026-11-25T23:59:59Z&per_page=100&page=1";
+    const second = `actions/runs/${wide.id}/jobs?filter=all&per_page=100&page=2`;
+    const failOnce = {
+      [day]: "gh: Server Error (HTTP 502)",
+      [second]: "gh: Bad Gateway (HTTP 502)",
+    };
+
+    const { status, lines: printed } = command(window, { pages, billed: 101, failOnce });
+
+    expect(line(printed, "Pool minutes")).toBe("Pool minutes: 101 (billed jobs: 101)");
+    expect(status).toBe(0);
   });
 
   it("reports the first line of gh's error", () => {

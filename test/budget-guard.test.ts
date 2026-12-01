@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -28,6 +29,7 @@ import {
   type Snapshot,
   type Spend,
   spend,
+  stale,
   timeouts,
   tried,
   worstSeconds,
@@ -392,8 +394,8 @@ describe("reading GitHub's job records", () => {
     };
     const found = await read(prev, NOW, refused, TEN, NEVER);
     expect(found).toMatchObject({ ...prev, complete: false, done: 0 });
-    // Oct 31 to Dec 20.
-    expect(found.unlisted).toEqual(Array.from({ length: 51 }, () => BAD_GATEWAY));
+    // Oct 29 to Dec 20.
+    expect(found.unlisted).toEqual(Array.from({ length: 53 }, () => BAD_GATEWAY));
   });
 
   // #837's seventh review, finding 3: GitHub reruns a run up to 30 days after creating it, and
@@ -413,6 +415,69 @@ describe("reading GitHub's job records", () => {
     const { github } = world({ active: {}, runs: [nightly], jobs: { 44: [flex] } });
     const rebuilt = await read(EMPTY, Date.parse("2026-12-12T00:17:00Z"), github, TEN, NEVER);
     expect(rebuilt).toMatchObject({ complete: true, jobs: [{ id: 55, pool: 12 }] });
+  });
+
+  // #837's eighth review, finding 3: an Oct 30 nightly re-run, asked for just under 30 days
+  // on, waited behind the Nov 29 nightly's flex job until Nov 30 07:29, then for its own flex
+  // job until Dec 1 03:29. A Dec 12 rebuild listed from Oct 31.
+  it("prices, on a rebuild, an Oct 30 nightly re-run that waited behind another nightly and started its flex job Dec 1", async () => {
+    const nightly = {
+      ...run(44, ".github/workflows/nightly.yml", 0),
+      created_at: "2026-10-30T11:23:00Z",
+      updated_at: "2026-12-01T03:32:00Z",
+    };
+    const flex = {
+      ...job(55, EIGHT, 0, 3),
+      run_attempt: 2,
+      started_at: "2026-12-01T03:29:00Z",
+      completed_at: "2026-12-01T03:32:00Z",
+    };
+    const { github } = world({ active: {}, runs: [nightly], jobs: { 44: [flex] } });
+    const rebuilt = await read(EMPTY, Date.parse("2026-12-12T00:17:00Z"), github, TEN, NEVER);
+    expect(rebuilt).toMatchObject({ complete: true, jobs: [{ id: 55, pool: 12 }] });
+  });
+
+  // The window counts one flex wait for the nightly ahead of a re-run and one for the
+  // re-run's own flex job. A flex job that waited on another flex job could start a day later.
+  it("finds no flex job that waits on another flex job, as the window assumes", () => {
+    const dir = ".github/workflows";
+    type FlexJob = { "runs-on"?: unknown; needs?: string | string[]; uses?: string };
+    const files = new Map(
+      readdirSync(dir)
+        .filter((file) => /\.ya?ml$/.test(file))
+        .map((file) => [
+          file,
+          (parse(readFileSync(join(dir, file), "utf8")) as { jobs: Record<string, FlexJob> }).jobs,
+        ]),
+    );
+    // A job on flex, or one that calls a workflow here with a job on flex.
+    const onFlex = (file: string, id: string): boolean => {
+      const found = files.get(file)?.[id];
+      if (String(found?.["runs-on"]).includes("scheduling=flex")) return true;
+      const called = found?.uses?.match(/^\.\/\.github\/workflows\/([^/]+)$/)?.[1];
+      return (
+        called !== undefined &&
+        called !== file &&
+        Object.keys(files.get(called) ?? {}).some((inner) => onFlex(called, inner))
+      );
+    };
+    // Every job that `id` waits on through `needs`.
+    const waitsOn = (file: string, id: string): string[] => {
+      const needs = [files.get(file)?.[id]?.needs ?? []].flat();
+      return [...needs, ...needs.flatMap((need) => waitsOn(file, need))];
+    };
+    const flex: string[] = [];
+    const chained: string[] = [];
+    for (const [file, jobs] of files) {
+      for (const id of Object.keys(jobs).filter((found) => onFlex(file, found))) {
+        flex.push(`${file}: ${id}`);
+        for (const need of waitsOn(file, id).filter((found) => onFlex(file, found))) {
+          chained.push(`${file}: ${id} needs ${need}`);
+        }
+      }
+    }
+    expect(flex).toEqual(expect.arrayContaining(["nightly.yml: deep", "nightly.yml: pglite"]));
+    expect(chained).toEqual([]);
   });
 
   // #837's seventh review, finding 4: GitHub lists at most 1,000 runs for one query, so a day
@@ -446,9 +511,65 @@ describe("reading GitHub's job records", () => {
     expect(spend(found, NOW, []).soFar).toBe(1_100);
   });
 
-  it("counts a second of more than 1,000 runs as not listed, and the forecast covers that day", async () => {
+  // #837's eighth review, finding 4: page 1 listed 100 of a day's 101 runs, newest first. The
+  // newest was deleted before page 2, so the oldest moved onto page 1, already read, and page
+  // 2 came back empty: the oldest, still there, was listed on neither.
+  it("lists a day of 101 runs in halves, one page each, and lists every run left when one is deleted meanwhile", async () => {
+    const day = Date.parse("2026-12-19T00:00:00Z");
+    // Newest first, as GitHub lists them: one every 10 minutes from 00:00, run 1 the oldest.
+    const runs = Array.from({ length: 101 }, (_, index) => ({
+      ...run(101 - index, ".github/workflows/ci.yml", 0),
+      created_at: new Date(day + (100 - index) * 600_000).toISOString(),
+    }));
+    let listings = 0;
+    const { github, calls } = world({
+      active: {},
+      runs,
+      during: (path) => {
+        // The newest is deleted once the first listing has answered.
+        if (path.startsWith("actions/runs?created=") && ++listings === 2) runs.shift();
+      },
+    });
+    const [listed] = await github.runs(["2026-12-19"]);
+    expect(calls).toEqual([
+      "actions/runs?created=2026-12-19T00:00:00Z..2026-12-19T23:59:59Z&per_page=100&page=1",
+      "actions/runs?created=2026-12-19T00:00:00Z..2026-12-19T11:59:59Z&per_page=100&page=1",
+      "actions/runs?created=2026-12-19T12:00:00Z..2026-12-19T23:59:59Z&per_page=100&page=1",
+    ]);
+    const byId = (a: number, b: number) => a - b;
+    expect(listed!.failed).toEqual([]);
+    expect(listed!.found.map(({ id }) => id).toSorted(byId)).toEqual(
+      Array.from({ length: 100 }, (_, index) => index + 1),
+    );
+  });
+
+  // #837's eighth review, compound finding: a split dropped what the range's own page had
+  // listed when one of its halves then failed.
+  it("keeps what a day's page listed when one of its halves fails twice", async () => {
+    const day = Date.parse("2026-12-19T00:00:00Z");
+    // Newest first, one every 8 minutes from 00:00: 90 before noon and 60 after.
+    const runs = Array.from({ length: 150 }, (_, index) => ({
+      ...run(150 - index, ".github/workflows/ci.yml", 0),
+      created_at: new Date(day + (149 - index) * 480_000).toISOString(),
+    }));
+    const morning =
+      "actions/runs?created=2026-12-19T00:00:00Z..2026-12-19T11:59:59Z&per_page=100&page=1";
+    const { github } = world({
+      active: {},
+      runs,
+      refuse: (path) => (path === morning ? BAD_GATEWAY_REFUSAL : undefined),
+    });
+    const [listed] = await github.runs(["2026-12-19"]);
+    expect(listed!.failed).toEqual([BAD_GATEWAY]);
+    // The afternoon's 60 and the 40 latest of the morning, on the day's own page.
+    expect(listed!.found.map(({ id }) => id).toSorted((a, b) => a - b)).toEqual(
+      Array.from({ length: 100 }, (_, index) => index + 51),
+    );
+  });
+
+  it("counts a second of more than 100 runs as not listed, and the forecast covers that day", async () => {
     const at = "2026-12-20T09:00:00.000Z";
-    const runs = Array.from({ length: 1_001 }, (_, index) => ({
+    const runs = Array.from({ length: 101 }, (_, index) => ({
       ...run(index + 1, ".github/workflows/ci.yml", 0),
       created_at: at,
       updated_at: at,
@@ -458,7 +579,7 @@ describe("reading GitHub's job records", () => {
     expect(found).toMatchObject({
       complete: false,
       unlisted: [
-        "GitHub counts 1001 runs created at 2026-12-20T09:00:00Z, more than the 1000 it lists",
+        "GitHub counts 101 runs created at 2026-12-20T09:00:00Z, more than the 100 a page lists",
       ],
       // Dec 20, never listed before: from its start to NOW.
       unseen: 0.5,
@@ -752,7 +873,7 @@ describe("a read GitHub's rate limit cuts short", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(decided.warnings).toEqual([
       expect.stringMatching(
-        `^51 days' runs couldn't all be listed \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\)\\. The next read lists every day again\\.`,
+        `^53 days' runs couldn't all be listed \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\)\\. The next read lists every day again\\.`,
       ),
     ]);
   });
@@ -844,9 +965,19 @@ const REFUSALS: [string, Error][] = [
 const said = (error: Error) => (error as Error & { stderr: string }).stderr.trim();
 const BAD_GATEWAY_REFUSAL = REFUSALS[3]![1];
 
+// Refuses the first call whose path `matches` with a 502, and answers every call after it.
+function failsOnce(matches: (path: string) => boolean) {
+  let failed = false;
+  return (path: string) => {
+    if (failed || !matches(path)) return undefined;
+    failed = true;
+    return BAD_GATEWAY_REFUSAL;
+  };
+}
+
 // GitHub as `gh` answers the guard, through the guard's own `gitHub`: each workflow's state by
-// file name, the runs GitHub created in the seconds asked for, counted in full and listed 100
-// to a page up to 1,000, as GitHub does, each run's jobs 100 to a page, no run of a workflow
+// file name, the runs GitHub created in the seconds asked for, as `runs` stands when each call
+// is asked, counted in full and listed 100 to a page up to 1,000, as GitHub does, each run's jobs 100 to a page, no run of a workflow
 // for any commit, and dispatches. `refuse` fails a call by its path, `hang` leaves it
 // unanswered for good, `seconds` is how long each call takes, and `during` runs as each call
 // is asked, before its answer. `calls` lists every call asked, in order.
@@ -860,7 +991,7 @@ function world(over: {
   during?: (path: string, active: Map<string, boolean>) => void;
 }) {
   const active = new Map(Object.entries(over.active));
-  const created = (over.runs ?? []).map((one) => ({ run: one, at: Date.parse(one.created_at) }));
+  const created = new Map((over.runs ?? []).map((one) => [one.id, Date.parse(one.created_at)]));
   const switches: string[] = [];
   const dispatched: string[] = [];
   const calls: string[] = [];
@@ -895,7 +1026,10 @@ function world(over: {
     if (range) {
       const from = Date.parse(range[1]!);
       const to = Date.parse(range[2]!) + 999;
-      const found = created.filter(({ at }) => at >= from && at <= to).map(({ run }) => run);
+      const found = (over.runs ?? []).filter((one) => {
+        const at = created.get(one.id)!;
+        return at >= from && at <= to;
+      });
       return { total_count: found.length, workflow_runs: page > 10 ? [] : paged(found) };
     }
     const run = path.match(/^actions\/runs\/(\d+)\/jobs/)?.[1];
@@ -1088,6 +1222,53 @@ describe("a call that fails", () => {
     expect(spend(second, NOW, []).soFar).toBe(105);
   });
 
+  // #837's eighth review, finding 1: one failed lookup of the oldest run's jobs stopped the
+  // read, and the 15 runs after the 16 in flight went unread.
+  it("prices all 30 runs when the first run's jobs fail once and then answer", async () => {
+    const runs = Array.from({ length: 30 }, (_, index) => run(index + 1, "a", 30 - index));
+    const jobs = Object.fromEntries(
+      runs.map((one) => [one.id, [job(one.id * 10, TWO, 31 - one.id, 1)]]),
+    );
+    const { github, calls } = world({
+      active: {},
+      runs,
+      jobs,
+      refuse: failsOnce((path) => path.startsWith("actions/runs/1/jobs")),
+    });
+    const found = await read(EMPTY, NOW, github, TEN, NEVER);
+    expect(calls.filter((path) => path.startsWith("actions/runs/1/jobs"))).toHaveLength(2);
+    expect(found).toMatchObject({ complete: true, done: 30, due: 30, owed: [], stopped: null });
+    expect(spend(found, NOW, []).soFar).toBe(30);
+  });
+
+  // #837's eighth review, finding 2: Nov 30's listing failed once at 06:17 on Dec 1. Its
+  // nightly's flex job, started Dec 1, went unpriced, and the estimate for a day not listed
+  // starts at the month.
+  it("prices a Nov 30 nightly's flex job that started Dec 1 when Nov 30's listing fails once", async () => {
+    const at = Date.parse("2026-12-01T06:17:00Z");
+    const nightly = {
+      ...run(44, ".github/workflows/nightly.yml", 0),
+      created_at: "2026-11-30T11:23:00Z",
+      updated_at: "2026-12-01T05:25:00Z",
+    };
+    const flex = {
+      ...job(55, EIGHT, 0, 3),
+      started_at: "2026-12-01T05:22:00Z",
+      completed_at: "2026-12-01T05:25:00Z",
+    };
+    const november =
+      "actions/runs?created=2026-11-30T00:00:00Z..2026-11-30T23:59:59Z&per_page=100&page=1";
+    const { github } = world({
+      active: {},
+      runs: [nightly],
+      jobs: { 44: [flex] },
+      refuse: failsOnce((path) => path === november),
+    });
+    const found = await read(EMPTY, at, github, TEN, NEVER);
+    expect(found).toMatchObject({ complete: true, unlisted: [], jobs: [{ id: 55, pool: 12 }] });
+    expect(spend(found, at, []).soFar).toBe(12);
+  });
+
   it("turns a check back on, and dispatches nothing, when its missed heads can't be read", async () => {
     const { github, active } = world({ active: { "deep.yml": false } });
     const catchUp = async () => {
@@ -1132,11 +1313,13 @@ describe("a call that never answers", () => {
   const late = (path: string, seconds = CALL_SECONDS) =>
     `GitHub didn't answer ${path} in ${seconds} s`;
 
-  it("fails once CALL_SECONDS pass: a best-effort read comes back failed, and a state read or a switch throws", async () => {
+  it("fails once CALL_SECONDS pass, a page of a list twice: a best-effort read comes back failed, and a state read or a switch throws", async () => {
     const github = gitHub(() => new Promise(() => {}));
     const jobsPath = "actions/runs/1/jobs?filter=all&per_page=100&page=1";
-    expect(await by(CALL_SECONDS, github.jobs(1))).toEqual({ found: [], failed: [late(jobsPath)] });
-    expect(await by(CALL_SECONDS, github.runs(["2026-12-20"]))).toEqual([
+    // A page of a list is asked twice.
+    const twice = 2 * CALL_SECONDS;
+    expect(await by(twice, github.jobs(1))).toEqual({ found: [], failed: [late(jobsPath)] });
+    expect(await by(twice, github.runs(["2026-12-20"]))).toEqual([
       {
         day: "2026-12-20",
         found: [],
@@ -1180,18 +1363,19 @@ describe("a call that never answers", () => {
       reserve: 200,
     });
 
-  // The listing asks for 51 days, Oct 31 to Dec 20, 16 at a time: 4 rounds.
+  // The listing asks for 53 days, Oct 29 to Dec 20, 16 at a time: 4 rounds, each page asked
+  // twice.
   it.each([
     [
       "the listing",
       (path: string) => path.startsWith("actions/runs?"),
-      4,
-      "51 days' runs couldn't all be listed (GitHub didn't answer actions/runs?created=2026-10-31",
+      8,
+      "53 days' runs couldn't all be listed (GitHub didn't answer actions/runs?created=2026-10-29",
     ],
     [
       "a run's jobs",
       (path: string) => path.startsWith("actions/runs/1/jobs"),
-      1,
+      2,
       "Stopped short: a read failed: GitHub didn't answer actions/runs/1/jobs",
     ],
   ])("still decides, saves and applies when %s never answers", async (_, hang, calls, said) => {
@@ -1222,8 +1406,8 @@ describe("a call that never answers", () => {
     const jobs = { 2: [job(21, EIGHT, 3, 3.5)], 3: [job(31, EIGHT, 2, 3.5)] };
     const twice = async (hang?: (path: string) => boolean) => {
       const { github } = world({ active: {}, runs, jobs, hang });
-      const first = await by(CALL_SECONDS, read(prev, NOW, github, TEN, NEVER));
-      return by(CALL_SECONDS, read(first, NOW, github, TEN, NEVER));
+      const first = await by(2 * CALL_SECONDS, read(prev, NOW, github, TEN, NEVER));
+      return by(2 * CALL_SECONDS, read(first, NOW, github, TEN, NEVER));
     };
     const listing =
       "actions/runs?created=2026-11-03T00:00:00Z..2026-11-03T23:59:59Z&per_page=100&page=1";
@@ -1258,7 +1442,7 @@ describe("a call that never answers", () => {
       hang: (path) => path.startsWith("actions/runs/42/jobs"),
     });
     const decided = await by(
-      CALL_SECONDS,
+      2 * CALL_SECONDS,
       readAndPrepare({
         restored: december,
         now: JAN_1,
@@ -1697,7 +1881,7 @@ describe("a month of the guard's runs", () => {
 });
 
 // #837's sixth review asked the read's calls, time and snapshot at the plan's 1.2 times the
-// runs of Nov 24-30, 2026, on the longest window: Dec 31, when it lists from Oct 31. Each day
+// runs of Nov 24-30, 2026, on the longest window: Dec 31, when it lists from Oct 29. Each day
 // has that week's runs over again, times 1.2, spread through the day and done 10 minutes after
 // they start; four in five have a 10-minute job on 8 vCPU. The read before, 6 hours earlier,
 // read every run, so this one reads what GitHub made or updated since, as the guard does every
@@ -1764,7 +1948,7 @@ describe("a read at 1.2 times late November's runs", () => {
       reserve: RESERVE,
     });
 
-  it("lists 62 days and reads 6 hours of runs in 306 calls and 58 s, its listing inside the reserve", async () => {
+  it("lists 64 days and reads 6 hours of runs in 433 calls and 87 s, its listing inside the reserve", async () => {
     const before = AT - 6 * HOUR;
     vi.useFakeTimers({ now: before });
     const earlier = world({ active: { "deep.yml": true }, ...records(before) });
@@ -1787,14 +1971,14 @@ describe("a read at 1.2 times late November's runs", () => {
       expect.stringMatching(/^Read the jobs of (\d+) of \1 runs due/),
     ]);
     expect({ pages, jobs, calls: calls.length, seconds }).toEqual({
-      pages: 151,
+      pages: 278,
       jobs: 154,
-      calls: 306,
-      seconds: 57.6,
+      calls: 433,
+      seconds: 86.4,
     });
-    // Past the reserve's check: the listing, or 16 calls in flight; then 2 per check and the
-    // failure alert's few reads.
-    expect(pages + 2 * 2 + 10).toBeLessThan(RESERVE);
+    // Past the reserve's check: the listing, or 16 calls in flight, each asked twice when it
+    // fails; then 2 per check and the failure alert's few reads.
+    expect(2 * pages + 2 * 2 + 10).toBeLessThan(RESERVE);
     // The snapshot the cache keeps, at its largest, the month's last run: 75 KB in zstd, as
     // actions/cache saves it.
     const size = JSON.stringify(decided.snapshot).length;
@@ -1805,7 +1989,7 @@ describe("a read at 1.2 times late November's runs", () => {
     }).toEqual({
       seen: 6_265,
       jobs: 5_025,
-      size: 816_986,
+      size: 817_066,
     });
   });
 });
@@ -2242,6 +2426,26 @@ describe("dispatching what a check missed while it was off", () => {
     await dispatchMissing(DEEP.workflow, heads, saved, gitHub(call));
     await dispatchMissing(DEEP.workflow, heads, saved, gitHub(call));
     expect(dispatched).toEqual(["a"]);
+  });
+});
+
+// Plan item 9: a guard that stops running fails the nightly, which files it.
+describe("the nightly's check that the guard still runs", () => {
+  const at = "2026-12-20T06:17:30.000Z";
+  const newest = { key: "guard-2026-12-46600000000-1-final", created_at: at };
+  const saved = Date.parse(at);
+
+  it("passes while main's newest snapshot is at most 12 hours old", () => {
+    expect(stale(newest, saved + 11 * HOUR + 59 * 60_000)).toBeNull();
+  });
+
+  it("fails when main's newest snapshot is over 12 hours old, or there is none", () => {
+    expect(stale(newest, saved + 12 * HOUR + 60_000)).toBe(
+      `The budget guard's newest snapshot, ${newest.key}, was saved at ${at}, over 12 hours ago: the guard has stopped running.`,
+    );
+    expect(stale(undefined, saved)).toBe(
+      "No budget guard snapshot in main's cache: no key starts with guard-.",
+    );
   });
 });
 

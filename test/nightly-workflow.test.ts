@@ -13,7 +13,15 @@ type Step = {
   run?: string;
   with?: Record<string, unknown>;
 };
-type Job = { steps?: Step[] };
+type Job = {
+  name?: string;
+  "runs-on"?: string;
+  "timeout-minutes"?: number;
+  permissions?: Record<string, string>;
+  needs?: string[];
+  strategy?: { matrix: { job: string[] } };
+  steps?: (Step & { env?: Record<string, string> })[];
+};
 
 function workflow(file: string): { on: Record<string, unknown>; jobs: Record<string, Job> } {
   return parse(readFileSync(join(WORKFLOWS, file), "utf8"));
@@ -65,4 +73,29 @@ it("looks up every cache entry a workflow saves, and fails unless it finds that 
     ]),
   );
   expect(unchecked).toEqual([]);
+});
+
+// Plan item 9: GitHub can stop the budget guard's schedule with no guard job that fails, so the
+// nightly checks the guard's newest snapshot, and the failure alert files it when it's stale.
+it("checks that the budget guard still runs, on GitHub's runner, and files a failure", () => {
+  const { jobs } = workflow("nightly.yml");
+  expect(jobs.guard).toMatchObject({
+    name: "Budget guard snapshot",
+    "runs-on": "ubuntu-24.04",
+    permissions: { actions: "read", contents: "read" },
+  });
+  expect(jobs.guard!["timeout-minutes"]).toBeLessThanOrEqual(5);
+  expect(jobs.guard!.steps!.at(-1)).toMatchObject({
+    run: "npx tsx src/tools/budget-guard.ts age",
+    env: { GH_TOKEN: "${{ github.token }}" },
+  });
+  expect(jobs.alert!.strategy!.matrix.job).toContain("Budget guard snapshot");
+});
+
+// The alert files nothing for a job it doesn't wait on, and needs a name for each job it does.
+it("calls the failure alert for every other nightly job", () => {
+  const { jobs } = workflow("nightly.yml");
+  const others = Object.keys(jobs).filter((id) => id !== "alert");
+  expect(jobs.alert!.needs).toEqual(others);
+  expect(jobs.alert!.strategy!.matrix.job).toHaveLength(others.length);
 });

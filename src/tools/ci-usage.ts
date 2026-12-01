@@ -537,8 +537,12 @@ export const gh: Ask = async (path, method, fields = {}, signal) => {
 // didn't come failed: none when all of it came.
 export type Listing<T> = { found: T[]; failed: string[] };
 
+// GitHub's answer for `path`, asked once more when the first call fails, so one failed call
+// leaves nothing unread. A second failure is the caller's to report.
+const twice = (ask: Ask, path: string) => ask(path).catch(() => ask(path));
+
 // Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop, or
-// a page fails: the pages before it are kept.
+// a page fails twice: the pages before it are kept.
 async function allPages<T>(
   path: string,
   read: (body: unknown) => T[],
@@ -549,7 +553,7 @@ async function allPages<T>(
   for (let page = 1; ; page++) {
     let items: T[];
     try {
-      items = read(await ask(`${path}&per_page=100&page=${page}`));
+      items = read(await twice(ask, `${path}&per_page=100&page=${page}`));
     } catch (error) {
       return { found, failed: [firstLine(error)] };
     }
@@ -596,48 +600,39 @@ export function utcDays(from: number, to: number): string[] {
   return days;
 }
 
-// GitHub lists at most this many runs for one query, however many it counts in `total_count`.
-const MOST_LISTED = 1_000;
-
 // A time as GitHub's `created` filter takes it, to the second.
 const second = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-// Every run GitHub created from `from` to `to`, whole seconds both included, from each page
-// that answered. A range GitHub counts more runs in than it lists is listed again as two
-// halves, until each fits. A range of one second that still doesn't fit fails, keeping what
-// it listed.
+// Every run GitHub created from `from` to `to`, whole seconds both included, from one page of
+// up to 100. A range GitHub counts more runs in than its page lists is listed again as two
+// halves, until each fits on one page. No listing reads a second page, which a run deleted
+// meanwhile would shift. A second that still doesn't fit fails, and so does a page that fails
+// twice. A range whose half fails keeps what its own page listed.
 async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<GitHubRun>> {
   const range = `${second(from)}..${second(to)}`;
-  const found: GitHubRun[] = [];
-  for (let page = 1; ; page++) {
-    let body: z.infer<typeof RunsPage>;
-    try {
-      body = RunsPage.parse(await ask(`actions/runs?created=${range}&per_page=100&page=${page}`));
-    } catch (error) {
-      return { found, failed: [firstLine(error)] };
-    }
-    if (body.total_count > MOST_LISTED) {
-      if (from === to) {
-        return {
-          found: [...found, ...body.workflow_runs],
-          failed: [
-            `GitHub counts ${body.total_count} runs created at ${second(from)}, more than the ${MOST_LISTED} it lists`,
-          ],
-        };
-      }
-      const middle = from + Math.floor((to - from) / 2_000) * 1_000;
-      const halves = [
-        await listCreated(from, middle, ask),
-        await listCreated(middle + 1_000, to, ask),
-      ];
-      return {
-        found: halves.flatMap((half) => half.found),
-        failed: halves.flatMap((half) => half.failed),
-      };
-    }
-    found.push(...body.workflow_runs);
-    if (body.workflow_runs.length < 100) return { found, failed: [] };
+  let page: z.infer<typeof RunsPage>;
+  try {
+    page = RunsPage.parse(await twice(ask, `actions/runs?created=${range}&per_page=100&page=1`));
+  } catch (error) {
+    return { found: [], failed: [firstLine(error)] };
   }
+  const { total_count, workflow_runs } = page;
+  if (total_count <= workflow_runs.length) return { found: workflow_runs, failed: [] };
+  if (from === to) {
+    return {
+      found: workflow_runs,
+      failed: [
+        `GitHub counts ${total_count} runs created at ${second(from)}, more than the 100 a page lists`,
+      ],
+    };
+  }
+  const middle = from + Math.floor((to - from) / 2_000) * 1_000;
+  const halves = [await listCreated(from, middle, ask), await listCreated(middle + 1_000, to, ask)];
+  const found = halves.flatMap((half) => half.found);
+  const failed = halves.flatMap((half) => half.failed);
+  const listed = new Set(found.map((run) => run.id));
+  const kept = failed.length ? workflow_runs.filter((run) => !listed.has(run.id)) : [];
+  return { found: [...found, ...kept], failed };
 }
 
 // One UTC day's runs, as YYYY-MM-DD, from each page that answered.
