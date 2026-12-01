@@ -1,98 +1,79 @@
 {
-  "push": "P02",
+  "push": "P03",
   "arms": [
     {
-      "label": "P02-a4-2v",
+      "label": "P03-a1-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P02-a4-4v",
+      "label": "P03-a1-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P02-a5-2v",
+      "label": "P03-a2-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P02-a5-4v",
+      "label": "P03-a2-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P02-a6-2v",
+      "label": "P03-a3-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P02-a6-4v",
+      "label": "P03-a3-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P02-o2-2v-w3",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "workers": "3"
-    },
-    {
-      "label": "P02-o3-2v-w3",
+      "label": "P03-o1-2v-w3",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": "3"
     }
   ],
   "ew_run": [
     {
-      "label": "P02-ew1",
+      "label": "P03-ew1",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P02-ew2",
+      "label": "P03-ew2",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P02-ew3",
+      "label": "P03-ew3",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P02-ew4",
+      "label": "P03-ew4",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P02-ew5",
+      "label": "P03-ew5",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     }
   ],
   "deep": [
     {
-      "label": "P02-8v",
+      "label": "P03-8v",
       "runner": "blacksmith-8vcpu-ubuntu-2404",
       "args": ""
     },
     {
-      "label": "P02-16v",
+      "label": "P03-16v",
       "runner": "blacksmith-16vcpu-ubuntu-2404",
       "args": ""
-    }
-  ],
-  "pglite": [
-    {
-      "label": "P02-4v",
-      "runner": "blacksmith-4vcpu-ubuntu-2404",
-      "args": ""
-    }
-  ],
-  "gh_replay_ew": [
-    {
-      "label": "re-01",
-      "shas": "94f4180d89924e433bb9f5ce68178949c20fcc4b 9abcd05c92b37395e2b0ed6f621448482cfaa428 aa1de1b144717fea9e90740cf0d77c13de7a5ab8 5edab221bd03d71214c87d5eac196aab552acd87 f0c73c3791523f7dc890e818661f77758b86a665 855f4c28edc60ae6da5fd1e958353bd7926847bd 44e7e59337dd0d9fc70cc985bd8d9a8c1f243687 c03c628c717293dd199fbc38246b835fb419b5f9 e5ce1add956b0f2c4ccaa66fea36f8754dd1fc4a e63bc28766f5ad1beec4f5c3578eb5f19ba99e35",
-      "db_run": "46541860420"
     }
   ]
 }
