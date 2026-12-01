@@ -330,6 +330,8 @@ describe("the docs' names", () => {
         "docs/agents/scryfall.md: npm run scryfall:get",
         "DESIGN.md: src/app/globals.css",
         "docs/architecture.md: src/db/stock.ts",
+        "src/components/INDEX.md: src/components/ui/button.tsx",
+        "src/components/INDEX.md: ButtonBase",
         "docs/agents/commands.md: npm run typecheck",
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",

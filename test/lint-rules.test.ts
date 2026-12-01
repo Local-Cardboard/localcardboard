@@ -190,8 +190,8 @@ describe("single-owner database boundaries", () => {
 
 // The design-system rules in oxlint.config.ts (decision 130), outtrue's and the
 // design-gaps ones in oxlint-design-rules.mjs: which ones run, where, and that
-// src/components/ui is left out. The one rule that runs there, index-in-sync, reads the
-// real folder from the run's working folder, so `npm run lint` checks it, not a sample.
+// src/components/ui is left out. index-in-sync, the one rule that runs there, has no
+// sample: test/server-render.test.tsx holds the stricter check of the component index.
 
 const onPage = (element: string) =>
   `import { cn } from "cn";\nimport { Button } from "@/components/ui/button";\nimport { Combobox } from "@ui-sdk/react/combobox";\nexport const Probe = (props: { tone: string; wide: boolean; className?: string }) => <>{props.tone}<Button /><Combobox />${element}</>;\n`;
