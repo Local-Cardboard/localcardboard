@@ -252,6 +252,7 @@ it.each([
   [["--text", "--a"], "--a"],
   [["--text", "-(-or)"], "-(-or)"],
   [["--text=-a"], "-a"],
+  [["--text", "pow>/!(power"], "pow>/!(power"],
 ])("checks exactly the text given by %j", async (args, text) => {
   const ran = await prove(...args);
 
@@ -462,7 +463,7 @@ it.each([
       expect(await readFile(path, "utf8")).toBe(edited);
       expect(ran.stdout).toContain(`inputs: ${before.out}`);
       expect(JSON.parse(await readFile(record, "utf8"))).toMatchObject({
-        usual: { inputsSha256: before.out.trim(), texts: 1723, knownBreaks: 0 },
+        usual: { inputsSha256: before.out.trim(), texts: textsOfUpTo(2).length, knownBreaks: 0 },
       });
       expect(await proveIn(checkout, "--check-record", "--record-file", record)).toMatchObject({
         code: 1,

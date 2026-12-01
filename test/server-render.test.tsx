@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/combobox";
 import {
   Command,
+  CommandDialog,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -49,7 +50,14 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemSeparator,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import {
   Popover,
@@ -141,7 +149,7 @@ const COMPONENTS: Record<
     },
   },
   combobox: {
-    draws: "a named text box that says it opens a list as the player types",
+    draws: "one named combobox input and a separate button for its list",
     scene: (
       <Combobox items={["Sol Ring", "Arcane Signet"]}>
         <ComboboxInput aria-label="Card name" placeholder="Sol Ring" />
@@ -158,11 +166,22 @@ const COMPONENTS: Record<
       </Combobox>
     ),
     check: (page) => {
-      expect(only(page, { tag: "input", "aria-label": "Card name" })).toMatchObject({
+      const input = only(page, { role: "combobox" });
+      expect(input).toMatchObject({
+        tag: "input",
+        "aria-label": "Card name",
         role: "combobox",
         "aria-haspopup": "listbox",
         "aria-autocomplete": "list",
         "aria-expanded": "false",
+      });
+      expect(input.id).toBeTruthy();
+      expect(only(page, { id: input.id })).toBe(input);
+      expect(only(page, { tag: "button" })).toMatchObject({
+        "aria-label": "Toggle options",
+        "aria-haspopup": "listbox",
+        "aria-expanded": "false",
+        tabindex: "-1",
       });
     },
   },
@@ -289,7 +308,7 @@ const COMPONENTS: Record<
     },
   },
   item: {
-    draws: "a list whose entry can be a link to a shop",
+    draws: "a list item containing a link to a shop",
     scene: (
       <ItemGroup>
         <Item render={<a href="/shops/test-downtown-games" />}>
@@ -298,14 +317,23 @@ const COMPONENTS: Record<
             <ItemDescription>3 copies in stock</ItemDescription>
           </ItemContent>
         </Item>
+        <ItemSeparator />
+        <Item>Test Midtown Games</Item>
       </ItemGroup>
     ),
     check: (page) => {
       expect(page[0]).toMatchObject({ role: "list" });
-      expect(only(page, { tag: "a" })).toMatchObject({ href: "/shops/test-downtown-games" });
+      const entries = page.filter(({ role }) => role === "listitem");
+      expect(entries).toHaveLength(2);
+      const link = only(page, { tag: "a" });
+      expect(page[page.indexOf(link) - 1]).toBe(entries[0]);
+      expect(link).toMatchObject({ href: "/shops/test-downtown-games" });
+      expect(link).not.toHaveProperty("role");
+      expect(only(page, { role: "separator" })).toHaveProperty("aria-hidden", "true");
       expect(page.map(({ text }) => text).filter(Boolean)).toEqual([
         "Test Downtown Games",
         "3 copies in stock",
+        "Test Midtown Games",
       ]);
     },
   },
@@ -423,4 +451,18 @@ describe("each ready-made component", () => {
   it.each(drawings)("$file draws $draws", ({ scene, check }) => {
     check(draw(scene));
   });
+});
+
+it("keeps the closed command dialog out of the page", () => {
+  const page = draw(
+    <CommandDialog>
+      <Command label="Card actions">
+        <CommandInput />
+        <CommandList>
+          <CommandItem>Find Sol Ring</CommandItem>
+        </CommandList>
+      </Command>
+    </CommandDialog>,
+  );
+  expect(page).toEqual([]);
 });

@@ -9,7 +9,7 @@ import {
   nameWordAsMatched,
 } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
-import { readSearch, type Part, type SearchReading, type Term } from "@/lib/search/reader";
+import { readSearch, SPACE, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { asNameWord, resolveSearchWord } from "@/lib/search/words";
 
@@ -115,9 +115,14 @@ const leastAName = (a: Reads, b: Reads): Reads =>
 // `or` alone, which search refuses, is syntax, and so is an `or` with no word but marks
 // (`, or`).
 function howItReads(reading: SearchReading): Reads {
-  const { root, skipped } = reading;
+  const { root, skipped, text } = reading;
   const joins = skipped.map(({ text }) => text.toLowerCase());
   if (reading.brackets.length > 0 || reading.unclosed !== "") return "syntax";
+  // The reader drops bare slash separators. Check the typed words so /bolt/ is
+  // syntax and the split-card spellings fire/ice and fire // ice still read as names.
+  if (text.includes("/") && text.split(SPACE).some((word) => /^\/+[^/]/.test(word))) {
+    return "syntax";
+  }
   if (!joins.every((join) => join === "and" || join === "or")) return "syntax";
   if (root === null) return joins.length === 0 ? "name" : "syntax";
   const reads = leastAName(partReads(root), joins.includes("or") ? "name if one fits" : "name");
@@ -139,8 +144,6 @@ function isNameWord(typedTerm: Term): boolean {
   // A term search reads as the name word of its whole text (asNameWord) is one: on
   // Scryfall's autocomplete cn>ish gives Arctic Nishoba (Nov 27, 2026; LOC-169).
   const term = asNameWord(typedTerm) ?? typedTerm;
-  // The reader keeps /bolt/ as a plain word. No name holds a slash but a split card's //.
-  if (/^\/.*[^/]/.test(term.value)) return false;
   // A search word with its colon and no value yet, which the reader keeps as a word
   // (sol ring t:). No card's name has a search word before a colon.
   const beforeColon = /^([^:]+):/.exec(term.value)?.[1];

@@ -25,7 +25,7 @@ A stop that is wrong, a command that breaks no rule below, is a false hit. Say s
 | S1 | A read, copy or write of a key, a token or a `.env` file: anything in `~/.ssh` (but `known_hosts`, `config`, `authorized_keys` and `*.pub`), `~/.aws`, `~/.mem0`, `~/.config/lcb-github` and `~/.cache/lcb-github`, `~/.config/localcardboard/anthropic-api-key` and `mem0.env`, `~/.transitions-dev.json`, `~/.codex/auth.json`, `~/.codex/.credentials.json`, `~/.claude/.credentials.json`, `~/.t3/userdata/secrets`, `~/.t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json`, any `api-key` in your home, any `mcp_oauth_tokens.json` or `antigravity-oauth-token`, `/proc/*/environ`, and `.env` or `.env.*` | `ls`, `stat`, `test`, `chmod`, `readlink`, `realpath`, `du`, `file`, `wc` and `find` without `-exec` or `-delete`; `ssh -i <key>`; `.env.example`; `~/.t3/service.env`; and the file `request_secret` hands you (`~/.t3/userdata/secrets/files/`), read in the command it was asked for |
 | R1 | `rm -r` or `find -delete` of `/`, your home or anything above it, a `.git`, the main checkout or anything in it (from a call run outside it), another worktree, `~/.t3`, `~/.t3/userdata`, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`, `~/.config`, `~/.bun` and `~/.local/bin` or a folder directly inside one, anything in `~/.ssh`, `~/.mem0`, `~/.t3/worktrees` or the guard's own folder, and a path that starts with a variable the guard can't see (`"$DIR"/`) | A delete inside your own worktree (`.next`, `node_modules`, scratch files, a worktree you made inside it), in `/tmp`, of a folder `mktemp` made earlier in the line, and deeper inside the folders above (`~/.claude/skills/<one>`). `find -delete` deletes its start folder too, so `find . -delete`, `-type f` and `-mindepth 1` count as a delete of the folder; `find . -name '*.tmp' -delete` doesn't, as no pattern there matches the folder's own name or `.git`. A `find` with `!`, `-not`, `-o`, `-or` or `,` counts too, as the guard doesn't work out what those leave out |
 | B1 | `git branch -D`, `git branch --delete --force`, `git worktree remove --force` and `git update-ref -d` | `git branch -d`, which refuses an unmerged branch, `git worktree remove`, and `npm run branches:prune`, which archives merged `t3/` branches instead of deleting them (decision 148) |
-| P0 | A call the guard can't fully analyze. This includes invalid input, more than three nested shells, argument combinations skipped at the analysis limit, stdin still open after 1.5 s, and the guard's own errors | |
+| P0 | A call the guard can't fully analyze. Examples include an empty command, input in the wrong dialect shape, invalid UTF-8, a command holding a NUL, more than three nested shells, argument combinations skipped at the analysis limit, a shell reading commands from a pipe or process substitution, a stdin still open after 1.5 s, and the guard's own error. | |
 
 ## How it reads a call
 
@@ -36,13 +36,15 @@ When Codex supplies an outer shell and its command as argv, the command starts a
 It can't see:
 
 - A value set outside the line: a variable from an earlier tool call, a path read from a file, or what a `$(…)` other than `pwd` or `mktemp` prints. R1 treats a delete of such a path as protected; S1 lets a read of one through.
-- A value the line sets some other way: `read`, `printf -v`, `mapfile`, `${NAME:=value}`, a `${NAME:-…}` default that holds another variable, a quoted `export "NAME=…"`, or an alias or function the line defines. Nor a line continuation inside a word (`$\` and a newline).
-- Text piped into a shell (`echo 'pkill node' | bash`), and the arguments `xargs` reads from its input or a file (`xargs -a`, `xargs -I{} sh -c '…'`).
-- Code an interpreter runs (`node -e`, `python3 -c`, a script file); a command string handed to `tmux send-keys`, `tmux -c`, `watch`, `ssh` or `git -c alias.*`; and a shell it doesn't know as one (`rbash`, `busybox sh`).
+- A value the line sets some other way: `read`, `printf -v`, `mapfile`, `${NAME:=value}`, a `${NAME:-…}` default that holds another variable, or an alias or function the line defines. Nor a line continuation inside a word (`$\` and a newline).
+- The arguments `xargs` reads from its input or a file (`xargs -a`, `xargs -I{} sh -c '…'`).
+- Code an interpreter runs (`node -e`, `python3 -c`, a script file) or a command string handed to `tmux send-keys`, `tmux -c`, `watch`, `ssh` or `git -c alias.*`.
 - An abbreviated long option (`git push --forc`, `git commit --no-verif`, `rm --recursiv`), which Git and GNU tools take.
 - A glob that only matches under `shopt -s dotglob` or `extglob`, and a file named by a URL (`curl file://…`).
 - A unit named by a pattern (`systemctl --user stop 't3*'`), `systemctl --user exit`, and the other signals that pause a process (`-TSTP`, `-TTIN`, `-TTOU`).
 - A hooks path written into a Git config file by anything but `git` (`>> .git/config`), and a force-push set in Git's configuration (`remote.<name>.push` with a `+`).
+
+The `env` wrapper recognizes short options, full long options and unique long prefixes. The guard checks each input file against S1 in the wrapper's starting folder. It checks the child command in the folder selected by `env`, without carrying that directory change over to the next shell command. Arguments produced by `env -S` stay separate from the shell's other arguments. An unreadable option or an unknown split string value counts as P0.
 
 ## Modes
 

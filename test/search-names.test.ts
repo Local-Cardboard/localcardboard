@@ -1409,7 +1409,7 @@ describe("did you mean", () => {
       }
     });
 
-    // As Scryfall's link: `//` matches every name as a plain word (#184).
+    // Keep the split-card spelling in the link. Bare slashes separate the name words.
     it("writes a name holding a word of punctuation alone as plain words", async () => {
       const fireIce = editedLine(searchLine("Shock"), 7, {
         name: "Fire // Ice",

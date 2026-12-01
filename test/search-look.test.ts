@@ -64,6 +64,22 @@ describe("a (artist)", () => {
     expect(await names('a:"john\x01avon"')).toEqual([]);
   });
 
+  it("matches original and ASCII artist spellings without dropping letters", async () => {
+    await loadPrintings(database, [
+      editedLine(searchLine("Lightning Bolt", "lea"), 1, { artist: "Bartłomiej Gaweł" }),
+      editedLine(searchLine("Wasteland"), 2, { artist: "Ørjan Ruttenborg Svendsen" }),
+    ]);
+
+    for (const artist of ["bartłomiej gaweł", "bartlomiej gawel"]) {
+      expect(await names(`a:"${artist}"`), artist).toEqual(["Lightning Bolt"]);
+    }
+    expect(await names('a:"bartomiej gawe"')).toEqual([]);
+    for (const artist of ["ørjan ruttenborg svendsen", "orjan ruttenborg svendsen"]) {
+      expect(await names(`a:"${artist}"`), artist).toEqual(["Wasteland"]);
+    }
+    expect(await names('a:"rjan ruttenborg svendsen"')).toEqual(["Wasteland"]);
+  });
+
   it("matches any of a printing's artists, on either face", async () => {
     // Scryfall: !"Ojer Kaslem, Deepest Growth" a:mendoza and a:lockwood find lci 318,
     // whose faces have different artists; a:"avon & david" finds Illusion // Reality,
