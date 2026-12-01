@@ -6,9 +6,10 @@ const TITLE = "Test file tripwire";
 // CI's Test step adds this reporter (decision 21). After the run it writes a GitHub warning
 // for each test file over 60 s. A file's time is the one Vitest's default reporter prints
 // beside it, in whole milliseconds, which counts its beforeAll and afterAll hooks. Once
-// loaded it never throws, so measuring can't change the step's result. It imports nothing
-// at run time, so only an edit to this file can stop it loading, and that fails the Test
-// step of the PR that made it.
+// loaded it never throws, so measuring can't change the step's result. Vitest loads it
+// before any test runs, so a change that stops it loading, to this file or to how Vitest
+// resolves files, fails the Test step at startup ("Failed to load custom Reporter") on the
+// PR that made the change.
 export default class TestFileTripwire implements Reporter {
   onTestRunEnd(testModules: ReadonlyArray<TestModule>): void {
     try {
