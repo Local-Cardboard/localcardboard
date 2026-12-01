@@ -93,7 +93,7 @@ export function decide(dialect, stdin, { mode, home }) {
     if (stdin instanceof Error) throw stdin;
     const call = parseCall(dialect, stdin);
     command = call.command;
-    hits = checkCommand({ command, cwd: call.cwd, home });
+    hits = checkCommand({ ...call, home });
   } catch (error) {
     hits = [{ rule: "P0", reason: `${RULES.P0} (${error.message})` }];
   }

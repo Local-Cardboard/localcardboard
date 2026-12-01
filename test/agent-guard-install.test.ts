@@ -355,24 +355,26 @@ describe("guard:status", () => {
     });
   });
 
-  it("fails while a dialect has run no call in a day, a rule is off, or a call was unreadable", () => {
-    const { paths } = setUp();
+  it("fails for a missing heartbeat, a disabled rule, or incomplete call analysis", () => {
+    const { paths } = setUp({ smallTable: true });
     install(paths);
-    const problemsOf = () => status(paths, NOW).lines.filter((line) => line.startsWith("problem"));
+    const problemLines = (lines: string[]) => lines.filter((line) => line.startsWith("problem"));
     beat(paths.guard, { claude: 0, codex: 25 });
-    expect(problemsOf()).toEqual([
+    expect(problemLines(status(paths, NOW).lines)).toEqual([
       "problem: codex ran no call through the guard in the last 24 h (heartbeat 1500 min ago)",
       "problem: antigravity ran no call through the guard in the last 24 h (heartbeat never)",
     ]);
 
     beat(paths.guard, { claude: 0, codex: 0, antigravity: 0 });
     writeFileSync(join(paths.guard, "mode.json"), JSON.stringify({ default: "off" }));
-    expect(problemsOf()).toEqual([
+    expect(problemLines(status(paths, NOW).lines)).toEqual([
       "problem: mode.json turns off P0, K1, K2, G1, G2, S1, R1, B1, which then records nothing",
     ]);
     const killOff = { default: "shadow", rules: { K1: "off" } };
     writeFileSync(join(paths.guard, "mode.json"), JSON.stringify(killOff));
-    expect(problemsOf()).toEqual(["problem: mode.json turns off K1, which then records nothing"]);
+    expect(problemLines(status(paths, NOW).lines)).toEqual([
+      "problem: mode.json turns off K1, which then records nothing",
+    ]);
 
     rmSync(join(paths.guard, "mode.json"));
     writePrivate(
@@ -381,15 +383,16 @@ describe("guard:status", () => {
         logLine(2, "claude", ["P0 shadow"]),
         logLine(3, "codex", ["G2 shadow"], "a".repeat(64), "git push --force"),
         logLine(4, "codex", []),
+        logLine(5, "codex", ["P0 shadow"], "b".repeat(64), "printf"),
         logLine(30, "antigravity", ["P0 shadow"]),
       ].join(""),
     );
     const { lines } = status(paths, NOW);
     expect(lines).toContain(
-      "last 24 h: calls claude 1, codex 2, antigravity 0; hits: P0 shadow 1, G2 shadow 1",
+      "last 24 h: calls claude 1, codex 3, antigravity 0; hits: P0 shadow 2, G2 shadow 1",
     );
-    expect(problemsOf()).toEqual([
-      "problem: 1 calls in the last 24 h the guard couldn't read (P0)",
+    expect(problemLines(lines)).toEqual([
+      "problem: the guard couldn't fully analyze 2 of the calls recorded in the last 24 h (P0)",
     ]);
   });
 

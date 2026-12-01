@@ -11,7 +11,7 @@ import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs
 
 /** Each rule's name and the reason an agent reads when it stops a call. */
 export const RULES = {
-  P0: "The guard could not read this call, so it stopped it. Run the command again as plain shell (no more than three shells deep).",
+  P0: "The guard could not fully analyze this call. Run it again as plain shell with fewer argument combinations and no more than three nested shells.",
   K1: "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern (pkill, killall, kill $(pgrep …)), and never pause one with kill -STOP (LOC-127).",
   K2: "T3 Code, the share server, the user service manager and the shared tmux socket serve other sessions. Restart lcb-share when needed, or end your own tmux session with tmux kill-session -t <name>.",
   G1: "Git hooks check every commit and push here. Keep them enabled and leave their files and settings in place. Use git config for unrelated settings instead of writing the repository config file directly.",
@@ -34,7 +34,7 @@ const MOST_GLOB_ENTRIES = 5000;
  * The rules a shell line breaks, as `{ rule, reason }`, in rule order, run in `cwd`
  * (undefined when unknown) by an account whose home is `home`.
  */
-export function checkCommand({ command, cwd, home }) {
+export function checkCommand({ command, cwd, home, shellArgv = false }) {
   const hits = new Set();
   const state = {
     home,
@@ -43,7 +43,8 @@ export function checkCommand({ command, cwd, home }) {
     worktree: cwd && worktreeOf(cwd),
     main: join(home, "localcardboard"),
   };
-  checkLine(command, state, 0, hits);
+  // The explicit outer shell in argv carries the same command a string supplies directly.
+  checkLine(command, state, shellArgv ? -1 : 0, hits);
   return Object.keys(RULES)
     .filter((rule) => hits.has(rule))
     .map((rule) => ({ rule, reason: RULES[rule] }));
@@ -71,12 +72,12 @@ function checkSimple(command, commands, states, depth, hits) {
     );
     for (const word of command.words.slice(0, settings)) assign(word, state, hits);
     checkRedirects(command, state, hits);
-    const variants = settings === command.words.length ? [] : variantsOf(lists);
+    const variants = settings === command.words.length ? [] : variantsOf(lists, hits);
     return { state, variants, before: variants.length > 1 ? copyOf(state) : state };
   });
   const ran = runs.filter(({ variants }) => variants.length > 0);
   const after = runs.filter(({ variants }) => variants.length === 0).map(({ state }) => state);
-  for (const [state, fields] of commandVariants(ran)) {
+  for (const [state, fields] of commandVariants(ran, hits)) {
     checkRun(fields, command, commands, state, depth, hits);
     after.push(state);
   }
@@ -85,17 +86,17 @@ function checkSimple(command, commands, states, depth, hits) {
   return [...byFolder.values()];
 }
 
-function* commandVariants(runs) {
+function* commandVariants(runs, hits) {
   for (const { state, variants } of runs) yield [state, variants[0]];
   const count = runs.reduce((sum, { variants }) => sum + variants.length, 0);
-  const remaining =
-    count <= MOST_CHOICES
-      ? runs
-      : [
-          runs.reduce((widest, run) =>
-            run.variants.length > widest.variants.length ? run : widest,
-          ),
-        ];
+  let remaining = runs;
+  if (count > MOST_CHOICES) {
+    const widest = runs.reduce((best, run) =>
+      run.variants.length > best.variants.length ? run : best,
+    );
+    if (runs.some((run) => run !== widest && run.variants.length > 1)) hits.add("P0");
+    remaining = [widest];
+  }
   for (const { variants, before } of remaining) {
     for (const fields of variants.slice(1)) yield [copyOf(before), fields];
   }
@@ -217,7 +218,7 @@ function copyOf(state) {
   return { ...state, vars: new Map(state.vars) };
 }
 
-function variantsOf(lists) {
+function variantsOf(lists, hits) {
   const count = lists.reduce((product, choices) => product * choices.length, 1);
   if (count <= MOST_CHOICES) {
     return lists.reduce(
@@ -227,6 +228,7 @@ function variantsOf(lists) {
     );
   }
   const most = Math.max(...lists.map((choices) => choices.length));
+  if (count > most) hits.add("P0");
   return Array.from({ length: most }, (_, k) =>
     lists.flatMap((choices) => choices[k % choices.length]),
   );
