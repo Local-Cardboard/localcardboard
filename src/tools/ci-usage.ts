@@ -24,7 +24,9 @@
 //   reopen that cancels its commit's first run leaves that push out as cancelled.
 // - A pool minute is one minute of 2 vCPU: each job's runtime rounded up to a whole minute,
 //   times vCPUs / 2, times 0.625 on ARM, as Blacksmith bills. A job that never got a runner
-//   isn't billed. 10,000 a month are free, then each costs $0.002.
+//   isn't billed. 10,000 a month are free, then each costs $0.002. A flex job
+//   (`;scheduling=flex`) counts in full, as `blacksmith usage` reports it (Dec 1, 2026),
+//   though Blacksmith's price page says flex costs 60%: the invoice will say which.
 // - A job is billed when it started, whichever run it belongs to: runs are read from 30
 //   days before the window, as long as GitHub lets a run be re-run, and their jobs when
 //   GitHub last updated the run in the window or later.

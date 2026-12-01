@@ -397,7 +397,7 @@ describe("ci:usage's figures", () => {
     expect(line(printed, "Time to every answer")).toBe("Time to every answer: no answers");
   });
 
-  it("bills each job's runtime rounded up to a minute, times vCPUs / 2, 0.625 on ARM, and nothing without a runner", () => {
+  it("bills each job's runtime rounded up to a minute, times vCPUs / 2, 0.625 on ARM, flex in full, and nothing without a runner", () => {
     const runs = [
       fakeRun({ sha: "a", created: 0, jobs: [{ start: 0, end: 61 }] }),
       fakeRun({
@@ -411,6 +411,21 @@ describe("ci:usage's figures", () => {
         sha: "c",
         created: 0,
         jobs: [{ name: "arm", label: "blacksmith-8vcpu-ubuntu-2404-arm", start: 0, end: 330 }],
+      }),
+      fakeRun({
+        workflow: "nightly.yml",
+        event: "schedule",
+        sha: "g",
+        branch: "main",
+        created: 0,
+        jobs: [
+          {
+            name: "Deep scope",
+            label: "blacksmith-8vcpu-ubuntu-2404;scheduling=flex",
+            start: 0,
+            end: 150,
+          },
+        ],
       }),
       fakeRun({
         sha: "d",
@@ -435,7 +450,8 @@ describe("ci:usage's figures", () => {
     const { lines: printed } = reportOf(runs);
 
     expect(line(printed, "CI job")).toBe("CI job: mean 2.00 pool minutes (billed jobs: 1)");
-    expect(line(printed, "Pool minutes")).toBe("Pool minutes: 19 (billed jobs: 3)");
+    // 2 + 2 + 15 on ARM + 12 on flex, as `blacksmith usage` reports it.
+    expect(line(printed, "Pool minutes")).toBe("Pool minutes: 31 (billed jobs: 4)");
   });
 
   it("forecasts the month so far plus the last 7 days' daily rate times the days left, for the required work and each check", () => {

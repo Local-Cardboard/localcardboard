@@ -2,7 +2,8 @@
 // fails or runs past its timeout, file one Linear issue in LCB's Triage per distinct
 // failure. .github/workflows/ci-failure-alert.yml runs it in two jobs:
 //   node .github/ci-failure-alert.ts name           names the failure in this run from
-//                                                   GitHub's records (gh, GH_TOKEN)
+//                                                   GitHub's records (gh, GH_TOKEN), of
+//                                                   the job JOB names when it's set
 //   node .github/ci-failure-alert.ts event          names an event that isn't a failed job,
 //                                                   such as the budget guard turning a check
 //                                                   off, from the caller's title and text (EVENT)
@@ -59,11 +60,20 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 // Vitest's summary line for a failed test: ` FAIL  test/file.test.ts > describe > it`.
 const VITEST_FAIL = /^\s*FAIL\s+(\S.*?)\s*$/;
 
-export function nameFailure(run: Run, jobs: Job[], read: Reader): Verdict {
-  const job = jobs.find((found) =>
-    ["failure", "cancelled", "timed_out"].includes(found.conclusion ?? ""),
-  );
-  if (!job) return { file: false, reason: `No job in ${run.html_url} failed or timed out.` };
+const FAILED = ["failure", "cancelled", "timed_out"];
+
+// A workflow with several jobs to report, as the nightly run has, names each in a call of its
+// own: with no name, every call would pick the same first failed job.
+export function nameFailure(run: Run, jobs: Job[], read: Reader, only?: string): Verdict {
+  const job = only
+    ? jobs.find((found) => found.name === only)
+    : jobs.find((found) => FAILED.includes(found.conclusion ?? ""));
+  if (!job || !FAILED.includes(job.conclusion ?? "")) {
+    return {
+      file: false,
+      reason: `${only ?? "No job"} in ${run.html_url} didn't fail or time out.`,
+    };
+  }
   const timedOut =
     job.conclusion === "timed_out" ||
     (job.conclusion === "cancelled" && read.annotations(job.id).some((note) => TIMEOUT.test(note)));
@@ -296,7 +306,7 @@ function name(env: NodeJS.ProcessEnv): void {
       `${runs}/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT ?? 1}/jobs?per_page=100`,
     ),
   ) as { jobs: Job[] };
-  const verdict = nameFailure(run, jobs, {
+  const reader: Reader = {
     annotations: (id) =>
       (
         JSON.parse(
@@ -307,7 +317,8 @@ function name(env: NodeJS.ProcessEnv): void {
       ).map((annotation) => annotation.message),
     // Vitest colours its output, and gh refuses to print colour codes unless told to.
     log: (id) => gh(`${runs}/jobs/${id}/logs`, "--allow-escape-sequences"),
-  });
+  };
+  const verdict = nameFailure(run, jobs, reader, env.JOB || undefined);
   const failure = verdict.file ? JSON.stringify(verdict.failure) : "";
   const key = verdict.file
     ? createHash("sha256").update(verdict.failure.title).digest("hex").slice(0, 16)

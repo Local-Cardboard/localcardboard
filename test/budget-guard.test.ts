@@ -647,29 +647,10 @@ describe("the workflow", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   });
 
-  // actions/cache/save warns and passes when its upload fails. A lookup of the exact key right
-  // after, failing on a miss, makes that a failed job (test/nightly-workflow.test.ts's shape).
-  it("looks up every cache entry it saves", () => {
-    const saves = steps.flatMap((save, index) => {
-      if (!save.uses?.startsWith("actions/cache/save@")) return [];
-      const check = steps[index + 1];
-      const looksUp =
-        check?.uses === save.uses.replace("/save@", "/restore@") &&
-        check.with?.path === save.with?.path &&
-        check.with?.key === save.with?.key &&
-        check.with?.["lookup-only"] === true &&
-        check.with?.["fail-on-cache-miss"] === true &&
-        check.if === save.if;
-      return [`${save.name}: ${looksUp ? "looked up" : "not looked up"}`];
-    });
-    expect(saves).toEqual([
-      "Save that decision: looked up",
-      "Save the read's decision: looked up",
-      "Save the snapshot: looked up",
-    ]);
-  });
-
-  // A step missing, moved or run on another condition changes this list.
+  // test/nightly-workflow.test.ts checks that every workflow looks up each cache entry it
+  // saves, since a save only warns when its upload fails. Here: each decision is saved and
+  // looked up before its changes are made. A step missing, moved or run on another condition
+  // changes this list.
   it("saves each decision, and checks the save, before making its changes, then saves the end", () => {
     const key = "${{ steps.keys.outputs.key }}";
     const kinds = steps.flatMap((step) => {

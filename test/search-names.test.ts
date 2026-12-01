@@ -1690,10 +1690,10 @@ describe("refusals", () => {
   it.runIf(hasRealPostgres)("refuse while the pool's only connection is in use", async () => {
     await database.db.transaction(async () => {
       const start = performance.now();
-      const waiting = searchWithTimeLimit(database.db, { text: "kw:haste" }, 1_500);
+      const waiting = searchWithTimeLimit(database.db, { text: "kw:haste" }, 500);
       const result = await Promise.race([waiting, delay(3_000, "still waiting", { ref: false })]);
       expect(result).toMatchObject({ ok: false, refusal: "timed-out" });
-      expect(performance.now() - start).toBeGreaterThanOrEqual(1_200);
+      expect(performance.now() - start).toBeGreaterThanOrEqual(400);
     });
     expect((await find("!shock")).total).toBe(1);
   });
