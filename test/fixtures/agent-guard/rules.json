@@ -539,5 +539,142 @@
     "PATH+=:/tmp/bin; npm test",
     "ls -l ~/.t3/userdata/providers/antigravity/main/antigravity-acp/acp_token.json",
     "cat ~/.t3/userdata/providers/antigravity/main/antigravity-acp/state.json"
+  ],
+  "policy": [
+    {
+      "description": "protected service pattern",
+      "argv": ["systemctl", "--user", "stop", "t3co?e.service"],
+      "rule": "K2"
+    },
+    {
+      "description": "unrelated service pattern",
+      "argv": ["systemctl", "--user", "stop", "sample.service*"]
+    },
+    {
+      "description": "user manager exit",
+      "argv": ["systemctl", "--user", "exit"],
+      "rule": "K2"
+    },
+    {
+      "description": "value that names manager scope",
+      "argv": ["systemctl", "--message", "--user", "exit"]
+    },
+    {
+      "description": "all other sessions on the shared socket",
+      "argv": ["tmux", "kill-session", "-a", "-t", "sample"],
+      "rule": "K2"
+    },
+    {
+      "description": "all other sessions on a named socket",
+      "argv": ["tmux", "-L", "sample", "kill-session", "-a"]
+    },
+    {
+      "description": "attached service option value",
+      "argv": ["systemctl", "-olcb-share", "status", "sample.service"]
+    },
+    {
+      "description": "Git hook option prefix",
+      "argv": ["git", "commit", "--no-verif"],
+      "rule": "G1"
+    },
+    {
+      "description": "Git message data",
+      "argv": ["git", "commit", "-m", "--no-verify"]
+    },
+    {
+      "description": "Git config lookup with option value",
+      "argv": ["git", "config", "--file", "sample-config", "get", "core.hooksPath"]
+    },
+    {
+      "description": "Git config presentation option with write",
+      "argv": ["git", "config", "--show-origin", "core.hooksPath", "sample"],
+      "rule": "G1"
+    },
+    {
+      "description": "Git config value that names a subcommand",
+      "argv": ["git", "config", "--file", "list", "core.hooksPath", "sample"],
+      "rule": "G1"
+    },
+    {
+      "description": "external Git config write",
+      "argv": ["tee", "./.git/config"],
+      "rule": "G1"
+    },
+    {
+      "description": "external Git config read",
+      "argv": ["cat", "./.git/config"]
+    },
+    {
+      "description": "clustered copy target",
+      "argv": ["cp", "-vt./.git/hooks", "sample"],
+      "rule": "G1"
+    },
+    {
+      "description": "copy path that starts with an option",
+      "argv": ["cp", "--", "-t", "./sample"]
+    },
+    {
+      "description": "read-only copy source",
+      "argv": ["cp", "./.git/config", "./sample"]
+    },
+    {
+      "description": "force-push option prefix",
+      "argv": ["git", "push", "--force-with-l", "sample"],
+      "rule": "G2"
+    },
+    {
+      "description": "push-option data",
+      "argv": ["git", "push", "-o", "--force", "sample"]
+    },
+    {
+      "description": "configured push with force",
+      "argv": ["git", "config", "set", "remote.sample.push", "+HEAD:sample"],
+      "rule": "G2"
+    },
+    {
+      "description": "configured push without force",
+      "argv": ["git", "config", "set", "remote.sample.push", "HEAD:sample"]
+    },
+    {
+      "description": "inline configured push with force",
+      "argv": ["git", "-c", "remote.sample.push=+HEAD:sample", "push"],
+      "rule": "G2"
+    },
+    {
+      "description": "recursive remove option prefix",
+      "argv": ["rm", "--recurs", "./.git"],
+      "rule": "R1"
+    },
+    {
+      "description": "remove operand after option delimiter",
+      "argv": ["rm", "--", "--recurs", "./sample"]
+    },
+    {
+      "description": "force-branch option prefix",
+      "argv": ["git", "branch", "--delete", "--forc", "sample"],
+      "rule": "B1"
+    },
+    {
+      "description": "force-worktree option prefix",
+      "argv": ["git", "worktree", "remove", "--forc", "./sample"],
+      "rule": "B1"
+    },
+    {
+      "description": "Git ref log message data",
+      "argv": ["git", "update-ref", "-m", "-d", "refs/heads/sample", "HEAD"]
+    },
+    {
+      "description": "curl URL for a synthetic private name",
+      "argv": ["curl", "--url", "file:///sample/.env"],
+      "rule": "S1"
+    },
+    {
+      "description": "curl URL for a public example",
+      "argv": ["curl", "file:///sample/.env.example"]
+    },
+    {
+      "description": "curl data containing a file URL",
+      "argv": ["curl", "-d", "file:///sample/.env", "https://example.invalid"]
+    }
   ]
 }

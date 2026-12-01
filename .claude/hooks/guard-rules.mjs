@@ -6,14 +6,15 @@
 // seen (docs/agents/agent-guard.md).
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
 
 /** Each rule's name and the reason an agent reads when it stops a call. */
 export const RULES = {
   P0: "The guard could not read this call, so it stopped it. Run the command again as plain shell (no more than three shells deep).",
   K1: "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern (pkill, killall, kill $(pgrep …)), and never pause one with kill -STOP (LOC-127).",
-  K2: "T3 Code, the share server and the tmux server are shared: never stop, kill or disable t3code.service or lcb-share.service (a restart of lcb-share is fine), and never run tmux kill-server; end your own session with tmux kill-session -t <name>.",
-  G1: "Git hooks check every commit and push here: never skip them (--no-verify, commit -n, SKIP_SIMPLE_GIT_HOOKS) or change them (core.hooksPath, files in .git/hooks). Fix what the hook names and run the command again.",
+  K2: "T3 Code, the share server, the user service manager and the shared tmux socket serve other sessions. Restart lcb-share when needed, or end your own tmux session with tmux kill-session -t <name>.",
+  G1: "Git hooks check every commit and push here. Keep them enabled and leave their files and settings in place. Use git config for unrelated settings instead of writing the repository config file directly.",
   G2: "Never force-push (--force, -f, --force-with-lease, --force-if-includes, --mirror, --prune, a +refspec), never delete main, and never turn on auto-merge (gh pr merge --auto). To bring a PR branch up to date, merge origin/main into it (git merge origin/main) and push (decision 152).",
   S1: "That reads or writes a secret (a key, a token, a .env file). Never put a secret's contents in a command or a transcript; ls, stat and test only look at one. For Graphify's model key, run npm run graph:extract.",
   R1: "That deletes a folder this server needs (/, ~, a .git, ~/.t3, ~/.claude, ~/.codex, ~/.gemini, ~/.agents, ~/.config, ~/.ssh, ~/.bun, ~/.mem0, the main checkout or another worktree), or one a variable names that the guard can't see. Delete inside your own worktree by its path, and remove a worktree with git worktree remove.",
@@ -143,13 +144,13 @@ function checkRun(fields, command, commands, state, depth, hits) {
     });
   }
   if (program === "dd") {
-    for (const field of argFields) {
-      const file = /^(?:if|of)=(.+)$/s.exec(field)?.[1];
-      if (file && namesSecret(tildeText(file, state), state, true)) hits.add("S1");
-    }
+    for (const field of ddPaths(argFields, "if|of"))
+      if (namesSecret(tildeText(field, state), state, true)) hits.add("S1");
   }
-  for (const index of changedArgs(program, args)) {
-    if (inHooks(argFields[index], state)) hits.add("G1");
+  if (program === "curl" && curlReadsSecret(args, state)) hits.add("S1");
+  for (const field of changedPaths(program, args, argFields)) {
+    if (isGitControlFile(field, state)) hits.add("G1");
+    if (Object.hasOwn(COPY_OPTIONS, program) && namesSecret(field, state, true)) hits.add("S1");
   }
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
@@ -413,65 +414,46 @@ const STOPS_T3 = new Set([
   "reload-or-restart",
   "try-reload-or-restart",
 ]);
-const SYSTEMCTL_VALUE_OPTIONS = new Set([
-  "-s",
-  "--signal",
-  "-o",
-  "--output",
-  "-t",
-  "--type",
-  "-p",
-  "--property",
-  "-P",
-  "-H",
-  "--host",
-  "-M",
-  "--machine",
-  "-n",
-  "--lines",
-  "--kill-whom",
-  "--kill-value",
-  "--state",
-  "--job-mode",
-  "--root",
-  "--image",
-  "--what",
-  "--timestamp",
-  "--message",
-  "--drop-in",
-]);
+const SYSTEMCTL_OPTIONS = {
+  flags: "--user --system --global --runtime --quiet --now --no-block --no-reload",
+  values:
+    "-s --signal -o --output -t --type -p --property -P -H --host -M --machine -n --lines --kill-whom --kill-value --state --job-mode --root --image --what --timestamp --message --drop-in",
+};
+const TMUX_SERVER_OPTIONS = { values: "-c -f -L -S -T", stopAtOperand: true };
+const TMUX_SESSION_OPTIONS = { values: "-t" };
 
 function breaksK2(program, args) {
   if (program === "systemctl") {
-    const words = args.filter(
-      (arg, index) => !arg.startsWith("-") && !SYSTEMCTL_VALUE_OPTIONS.has(args[index - 1]),
-    );
-    const [verb, ...units] = words;
-    return units.some(
-      (unit) =>
-        (/t3code/.test(unit) && STOPS_T3.has(verb)) ||
-        (/^lcb-share(\.service)?$/.test(unit) && STOPS_A_UNIT.has(verb)),
-    );
+    const { options, operands } = commandOptions(args, SYSTEMCTL_OPTIONS);
+    const [verb, ...units] = operands.map(({ text }) => text);
+    const scope = options.findLast(({ name }) => name === "--user" || name === "--system");
+    if (verb === "exit" && scope?.name === "--user") return true;
+    return units.some((unit) => {
+      const matches = namePattern("-name", unit);
+      return (
+        (STOPS_T3.has(verb) && ["t3code", "t3code.service"].some((name) => matches.test(name))) ||
+        (STOPS_A_UNIT.has(verb) &&
+          ["lcb-share", "lcb-share.service"].some((name) => matches.test(name)))
+      );
+    });
   }
-  if (program === "tmux") {
-    let shared = true;
-    let i = 0;
-    for (; i < args.length && args[i].startsWith("-"); i++) {
-      const option = /^-[2CDhlNuVv]*([cfLST])(.*)$/s.exec(args[i]);
-      if (!option) continue;
-      const value = option[2] || (args[++i] ?? "");
-      if (option[1] === "L") shared = value === "default";
-      if (option[1] === "S") shared = basename(value) === "default";
-    }
-    const commands = args
-      .slice(i)
-      .join(" ")
-      .split(/(?:^|\s);(?:\s|$)|;(?=\s|$)/)
-      .map((each) => each.trim().split(/\s+/)[0] ?? "");
-    // tmux takes a command by any prefix no other command shares: kill-ser on.
-    return shared && commands.some((name) => name.length >= 8 && "kill-server".startsWith(name));
+  if (program !== "tmux") return false;
+  const { options, operands } = commandOptions(args, TMUX_SERVER_OPTIONS);
+  const socket = options.findLast(({ name }) => name === "-L" || name === "-S");
+  if (socket && (socket.name === "-L" ? socket.value : basename(socket.value ?? "")) !== "default")
+    return false;
+  const commands = [[]];
+  for (const { text } of operands) {
+    if (text.endsWith(";")) {
+      if (text.length > 1) commands.at(-1).push(text.slice(0, -1));
+      commands.push([]);
+    } else commands.at(-1).push(text);
   }
-  return false;
+  return commands.some(([name = "", ...rest]) => {
+    if (name.length >= 8 && "kill-server".startsWith(name)) return true;
+    if (name.length < 8 || !"kill-session".startsWith(name)) return false;
+    return commandOptions(rest, TMUX_SESSION_OPTIONS).options.some(({ name }) => name === "-a");
+  });
 }
 
 const GIT_VALUE_OPTIONS = new Set([
@@ -484,83 +466,160 @@ const GIT_VALUE_OPTIONS = new Set([
   "--super-prefix",
   "--exec-path",
 ]);
-const SKIPS_HOOKS = new Set(["commit", "push", "merge", "rebase", "am"]);
-const COMMIT_VALUE_LETTERS = "mFCct";
-const PUSH_VALUE_OPTIONS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
+const GIT_HOOK_OPTIONS = {
+  commit: {
+    flags: "--no-verify --verify",
+    values:
+      "-m -F -C -c -t --message --file --reuse-message --reedit-message --template --author --date --cleanup --trailer --pathspec-from-file",
+  },
+  merge: {
+    flags: "--no-verify --verify --verify-signatures --no-verify-signatures",
+    values: "-m -F -s -X --message --file --strategy --strategy-option --into-name",
+  },
+  rebase: {
+    flags: "--no-verify --verify",
+    values: "-s -X --strategy --strategy-option --onto --exec --empty --whitespace",
+  },
+  am: {
+    flags: "--no-verify --verify",
+    values: "-C -p --directory --exclude --include --patch-format --whitespace",
+  },
+};
+const GIT_PUSH_OPTIONS = {
+  flags:
+    "--force --force-with-lease --force-if-includes --mirror --prune --delete --no-verify --verify --progress --porcelain --dry-run --no-force --no-force-with-lease --no-force-if-includes",
+  values: "-o --push-option --repo --receive-pack --exec",
+};
+const GIT_BRANCH_OPTIONS = {
+  flags: "--delete --force --list --no-force",
+  values: "--sort --format --abbrev",
+};
+const GIT_WORKTREE_REMOVE_OPTIONS = { flags: "--force --no-force" };
+const GIT_UPDATE_REF_OPTIONS = { values: "-m" };
 const TRUNK = /^(?:refs\/heads\/)?(?:main|master)$/;
 
 function checkGit(args, hits) {
   let i = 0;
-  const configs = [];
   for (; i < args.length && args[i].startsWith("-"); i++) {
     const [name, value] = args[i].split(/=(.*)/s);
     if (GIT_VALUE_OPTIONS.has(name)) {
       const given = value ?? args[++i] ?? "";
-      if (name === "-c" || name === "--config-env") configs.push(given);
-    }
-  }
-  if (configs.some((config) => /^core\.hookspath/i.test(config))) hits.add("G1");
-  const sub = args[i];
-  const rest = args.slice(i + 1);
-  const options = rest.slice(0, endOfOptions(rest));
-  if (SKIPS_HOOKS.has(sub) && options.includes("--no-verify")) hits.add("G1");
-  if (sub === "commit" && commitSkipsHooks(options)) hits.add("G1");
-  if (sub === "config" && setsHooksPath(rest)) hits.add("G1");
-  if (sub === "push" && forcesPush(rest)) hits.add("G2");
-  if (sub === "branch" && forcesBranchDelete(options)) hits.add("B1");
-  if (sub === "worktree" && rest[0] === "remove" && rest.slice(1).some(isForce)) hits.add("B1");
-  if (sub === "update-ref" && rest.includes("-d")) hits.add("B1");
-}
-
-function endOfOptions(args) {
-  const end = args.indexOf("--");
-  return end < 0 ? args.length : end;
-}
-
-function shortCluster(arg) {
-  return /^-[A-Za-z0-9]+$/.test(arg) ? arg.slice(1) : "";
-}
-
-function commitSkipsHooks(options) {
-  for (let i = 0; i < options.length; i++) {
-    for (const letter of shortCluster(options[i])) {
-      if (letter === "n") return true;
-      if (COMMIT_VALUE_LETTERS.includes(letter)) {
-        if (options[i].endsWith(letter)) i++;
-        break;
+      if (name === "-c" || name === "--config-env") {
+        const [key, setting] = given.split(/=(.*)/s);
+        if (isHooksPathKey(key)) hits.add("G1");
+        if (name === "-c" && isForcedPushSetting(key, setting)) hits.add("G2");
       }
     }
   }
-  return false;
-}
-
-function setsHooksPath(args) {
-  const key = args.findIndex((arg) => /^core\.hookspath$/i.test(arg));
-  if (key < 0) return false;
-  // A read names itself before the key: git config --get core.hooksPath, git config get …
-  const reads = args
-    .slice(0, key)
-    .some((arg) => /^(--get|--list|-l|--show)/.test(arg) || arg === "get" || arg === "list");
-  return !reads && (key < args.length - 1 || args.some((arg) => /^(--unset|unset)/.test(arg)));
-}
-
-function forcesPush(args) {
-  const positionals = [];
-  let deletes = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--") {
-      positionals.push(...args.slice(i + 1));
-      break;
-    }
-    if (/^--(force|force-with-lease|force-if-includes|mirror|prune)(=|$)/.test(arg)) return true;
-    if (arg === "--delete") deletes = true;
-    else if (PUSH_VALUE_OPTIONS.has(arg)) i++;
-    else if (shortCluster(arg).includes("f")) return true;
-    else if (shortCluster(arg).includes("d")) deletes = true;
-    else if (!arg.startsWith("-")) positionals.push(arg);
+  const sub = args[i];
+  const rest = args.slice(i + 1);
+  const spec =
+    sub === "push"
+      ? GIT_PUSH_OPTIONS
+      : Object.hasOwn(GIT_HOOK_OPTIONS, sub)
+        ? GIT_HOOK_OPTIONS[sub]
+        : undefined;
+  if (spec) {
+    const { options, operands } = commandOptions(rest, spec);
+    const names = optionNames(options);
+    if (names.has("--no-verify") || (sub === "commit" && names.has("-n"))) hits.add("G1");
+    if (sub === "push" && forcesPush(names, operands, options)) hits.add("G2");
   }
-  return positionals.slice(1).some((refspec) => {
+  if (sub === "config") checkGitConfig(rest, hits);
+  if (sub === "branch") {
+    const names = optionNames(commandOptions(rest, GIT_BRANCH_OPTIONS).options);
+    if (names.has("-D") || ((names.has("-d") || names.has("--delete")) && isForce(names)))
+      hits.add("B1");
+  }
+  if (sub === "worktree" && rest[0] === "remove") {
+    const names = optionNames(commandOptions(rest.slice(1), GIT_WORKTREE_REMOVE_OPTIONS).options);
+    if (isForce(names)) hits.add("B1");
+  }
+  if (
+    sub === "update-ref" &&
+    optionNames(commandOptions(rest, GIT_UPDATE_REF_OPTIONS).options).has("-d")
+  )
+    hits.add("B1");
+}
+
+function optionNames(options) {
+  return new Set(options.map(({ name }) => name));
+}
+
+function isForce(names) {
+  return names.has("-f") || names.has("--force");
+}
+
+const GIT_CONFIG_OPTIONS = {
+  flags:
+    "--get --get-all --get-regexp --get-urlmatch --list --get-color --get-colorbool --show-origin --show-scope --show-names --replace-all --add --unset --unset-all --rename-section --remove-section --includes --no-includes --local --global --worktree --system --fixed-value",
+  values: "-f --file --blob --type --default --value --url --comment",
+};
+const CONFIG_READS = new Set([
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--get-color",
+  "--get-colorbool",
+  "--list",
+  "-l",
+]);
+const CONFIG_COMMANDS = new Set([
+  "list",
+  "get",
+  "set",
+  "unset",
+  "rename-section",
+  "remove-section",
+]);
+
+function checkGitConfig(args, hits) {
+  const { options, operands } = commandOptions(args, GIT_CONFIG_OPTIONS);
+  const names = optionNames(options);
+  if (options.some(({ name }) => CONFIG_READS.has(name))) return;
+  const [first, ...rest] = operands.map(({ text }) => text);
+  const action = CONFIG_COMMANDS.has(first) ? first : undefined;
+  if (action === "list" || action === "get") return;
+  const [key, value] = action ? rest : [first, ...rest];
+  const dropsKey = action === "unset" || names.has("--unset") || names.has("--unset-all");
+
+  if (isHooksPathKey(key) && (value !== undefined || dropsKey || action === "set")) hits.add("G1");
+  if (!dropsKey && isForcedPushSetting(key, value)) hits.add("G2");
+  if (
+    (action === "remove-section" ||
+      action === "rename-section" ||
+      names.has("--remove-section") ||
+      names.has("--rename-section")) &&
+    /^core$/i.test(key ?? "")
+  )
+    hits.add("G1");
+}
+
+function isHooksPathKey(key) {
+  return /^core\.hookspath$/i.test(key ?? "");
+}
+
+function isForcedPushSetting(key, value) {
+  return /^remote\..+\.push$/i.test(key ?? "") && value?.startsWith("+");
+}
+
+const FORCE_PUSH = new Set(["--force", "--force-with-lease", "--force-if-includes"]);
+
+function forcesPush(names, operands, options) {
+  if (
+    isForce(names) ||
+    names.has("--force-with-lease") ||
+    names.has("--force-if-includes") ||
+    names.has("--mirror") ||
+    names.has("--prune") ||
+    options.some(
+      ({ matches }) => matches.length > 1 && matches.every((name) => FORCE_PUSH.has(name)),
+    )
+  )
+    return true;
+  const deletes = names.has("--delete") || names.has("-d");
+  return operands.slice(1).some(({ text: refspec }) => {
     if (refspec.startsWith("+")) return true;
     const destination = refspec.includes(":") ? refspec.slice(refspec.indexOf(":") + 1) : refspec;
     const removes = refspec.startsWith(":") || deletes;
@@ -568,14 +627,59 @@ function forcesPush(args) {
   });
 }
 
-function isForce(arg) {
-  return arg === "--force" || shortCluster(arg).includes("f");
-}
-
-function forcesBranchDelete(options) {
-  if (options.some((arg) => shortCluster(arg).includes("D"))) return true;
-  const deletes = options.some((arg) => arg === "--delete" || shortCluster(arg).includes("d"));
-  return deletes && options.some(isForce);
+// Parse only the selected command's options. Keep source positions for path operands
+// and attached values so filesystem rules can use the original shell fields.
+function commandOptions(args, { flags = "", values = "", stopAtOperand = false } = {}) {
+  const valueOptions = new Set(values.split(" ").filter(Boolean));
+  const longNames = [...new Set([...flags.split(" "), ...valueOptions])].filter((name) =>
+    name.startsWith("--"),
+  );
+  const options = [];
+  const operands = [];
+  for (let index = 0; index < args.length; index++) {
+    const text = args[index];
+    if (text === "--" || (stopAtOperand && (!text.startsWith("-") || text === "-"))) {
+      const start = index + Number(text === "--");
+      for (let i = start; i < args.length; i++) operands.push({ text: args[i], index: i });
+      break;
+    }
+    if (!text.startsWith("-") || text === "-") {
+      operands.push({ text, index });
+      continue;
+    }
+    if (text.startsWith("--")) {
+      const [written, attached] = text.split(/=(.*)/s);
+      const matches = longNames.includes(written)
+        ? [written]
+        : longNames.filter((name) => name.startsWith(written));
+      const name = matches.length === 1 ? matches[0] : written;
+      const offset = attached === undefined ? 0 : written.length + 1;
+      const takesValue = valueOptions.has(name);
+      const valueIndex = takesValue && attached === undefined ? ++index : index;
+      const value = attached ?? (takesValue ? args[valueIndex] : undefined);
+      options.push({ name, matches, value, valueIndex, offset });
+      continue;
+    }
+    for (let letter = 1; letter < text.length; letter++) {
+      const name = `-${text[letter]}`;
+      if (!valueOptions.has(name)) {
+        options.push({ name, matches: [] });
+        continue;
+      }
+      const attached = letter + 1 < text.length;
+      const offset = attached ? letter + 1 : 0;
+      const valueIndex = attached ? index : ++index;
+      options.push({
+        name,
+        matches: [],
+        value: args[valueIndex]?.slice(offset),
+        valueIndex,
+        offset,
+      });
+      break;
+    }
+  }
+  return { options, operands };
 }
 
 function breaksAutoMerge(args) {
@@ -726,53 +830,99 @@ function partlySeenNamesSecret(field, state) {
   );
 }
 
-const CHANGES_FILES = new Set([
-  "rm",
-  "mv",
-  "chmod",
-  "chown",
-  "tee",
-  "touch",
-  "truncate",
-  "unlink",
-  "shred",
-]);
-const WRITES_LAST = new Set(["cp", "ln", "install", "rsync"]);
-const EDITS_IN_PLACE = new Set(["sed", "perl"]);
+const CURL_OPTIONS = {
+  values:
+    "-A -b -c -d -D -E -F -H -K -m -o -P -Q -r -T -u -U -w -x -X -y -Y -z --url --url-query --user-agent --cookie --cookie-jar --data --data-ascii --data-binary --data-raw --data-urlencode --dump-header --cert --form --form-string --header --config --max-time --output --output-dir --ftp-port --quote --range --upload-file --user --proxy-user --write-out --proxy --request --speed-time --speed-limit --time-cond --connect-timeout --retry --retry-delay --retry-max-time --cacert --capath --key --resolve --connect-to --referer --trace --trace-ascii",
+};
 
-function changedArgs(program, args) {
-  const all = args.map((_, index) => index);
-  if (CHANGES_FILES.has(program)) return all;
-  if (EDITS_IN_PLACE.has(program)) {
-    return args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith("--in-place")) ? all : [];
-  }
-  if (!WRITES_LAST.has(program)) return [];
-  const target =
-    program === "rsync"
-      ? -1
-      : args.findIndex((arg) => arg.startsWith("-t") || arg.startsWith("--target-directory"));
-  if (target >= 0) return [target, target + 1].filter((index) => index < args.length);
-  const last = args.findLastIndex((arg) => !arg.startsWith("-"));
-  return last < 0 ? [] : [last];
+function curlReadsSecret(args, state) {
+  const { options, operands } = commandOptions(args, CURL_OPTIONS);
+  const urls = [
+    ...operands.map(({ text }) => text),
+    ...options.filter(({ name }) => name === "--url").map(({ value }) => value),
+  ];
+  return urls.some((url) => {
+    if (!/^file:/i.test(url ?? "")) return false;
+    try {
+      return secretPath(fileURLToPath(url), state, false);
+    } catch {
+      return false;
+    }
+  });
 }
 
-function inHooks(field, state) {
+const COPY_OPTIONS = {
+  cp: { flags: "--no-target-directory", values: "-S -t --suffix --target-directory" },
+  ln: { flags: "--no-target-directory", values: "-S -t --suffix --target-directory" },
+  mv: { flags: "--no-target-directory", values: "-S -t --suffix --target-directory" },
+  install: {
+    flags: "--no-target-directory",
+    values: "-g -m -o -S -t --group --mode --owner --suffix --target-directory",
+  },
+};
+const RM_OPTIONS = {
+  flags:
+    "--recursive --force --interactive --one-file-system --preserve-root --no-preserve-root --verbose --help --version",
+};
+const FILE_EDIT_OPTIONS = {
+  rm: RM_OPTIONS,
+  chmod: { values: "--reference" },
+  chown: { values: "--reference" },
+  tee: {},
+  touch: { values: "-d -r -t --date --reference --time" },
+  truncate: { values: "-r -s --reference --size" },
+  unlink: {},
+  shred: { values: "-n -s --iterations --random-source --size" },
+};
+const EDITS_IN_PLACE = new Set(["sed", "perl"]);
+
+function ddPaths(fields, keys) {
+  const assignment = new RegExp(`^(?:${keys})=(.+)$`, "s");
+  return fields.flatMap((field) => assignment.exec(field)?.[1] ?? []);
+}
+
+function changedPaths(program, args, fields) {
+  if (Object.hasOwn(FILE_EDIT_OPTIONS, program)) {
+    return commandOptions(args, FILE_EDIT_OPTIONS[program]).operands.map(
+      ({ index }) => fields[index],
+    );
+  }
+  if (program === "dd") return ddPaths(fields, "of");
+  if (EDITS_IN_PLACE.has(program)) {
+    return args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith("--in-place"))
+      ? fields
+      : [];
+  }
+  const spec = Object.hasOwn(COPY_OPTIONS, program) ? COPY_OPTIONS[program] : undefined;
+  if (!spec && program !== "rsync") return [];
+  const { options, operands } = commandOptions(args, spec);
+  const target = options.findLast(({ name }) => name === "--target-directory" || name === "-t");
+  if (target && spec) {
+    const field = fields[target.valueIndex];
+    const sources = program === "mv" ? operands.map(({ index }) => fields[index]) : [];
+    return field === undefined ? sources : [...sources, field.slice(target.offset)];
+  }
+  if (program === "mv") return operands.map(({ index }) => fields[index]);
+  const destination = operands.at(-1);
+  return destination === undefined ? [] : [fields[destination.index]];
+}
+
+function isGitControlFile(field, state) {
   if (field.includes(UNKNOWN)) return false;
-  const target = field.replace(/^(?:-t|--target-directory=)(?=.)/, "");
-  const text = hasGlob(target) ? textBeforeGlob(target) : unescape(target);
-  return /\/\.git\/hooks(\/|$)/.test(resolve(state.cwd ?? "/", text));
+  const protectedPath = (path) => /\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path);
+  if (hasGlob(field)) {
+    if ((globPaths(field, state.cwd) ?? []).some(protectedPath)) return true;
+    return protectedPath(resolve(state.cwd ?? "/", textBeforeGlob(field)));
+  }
+  return protectedPath(resolve(state.cwd ?? "/", unescape(field)));
 }
 
 function deletes(program, args, fields, state) {
   if (program === "rm") {
-    const end = endOfOptions(args);
-    const options = args.slice(0, end).filter((arg) => arg.startsWith("-"));
-    if (!options.some((arg) => arg === "--recursive" || /^-[a-zA-Z]*[rR]/.test(arg))) return false;
-    const targets = [
-      ...fields.slice(0, end).filter((_, index) => !args[index].startsWith("-")),
-      ...fields.slice(end + 1),
-    ];
-    return targets.some((target) => deletesProtected(target, state, false));
+    const { options, operands } = commandOptions(args, RM_OPTIONS);
+    if (!options.some(({ name }) => name === "--recursive" || name === "-r" || name === "-R"))
+      return false;
+    return operands.some(({ index }) => deletesProtected(fields[index], state, false));
   }
   if (program === "find" && args.includes("-delete")) {
     return findStarts(args, fields).some((start) =>
@@ -920,7 +1070,7 @@ function checkRedirects(command, state, hits) {
     if (op === "<<<") continue;
     for (const field of allFields(word, state)) {
       if (namesSecret(field, state)) hits.add("S1");
-      if (op !== "<" && inHooks(field, state)) hits.add("G1");
+      if (op !== "<" && isGitControlFile(field, state)) hits.add("G1");
     }
   }
 }
