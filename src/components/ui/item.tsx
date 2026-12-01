@@ -73,6 +73,7 @@ function Item({
     defaultTagName: "div",
     props: mergeProps<"div">(
       {
+        role: inGroup && !render ? "listitem" : undefined,
         className: cn(itemVariants({ variant, size, className })),
       },
       props,
@@ -85,7 +86,16 @@ function Item({
     },
   });
 
-  return inGroup ? <div role="listitem">{item}</div> : item;
+  const role = React.isValidElement<React.HTMLAttributes<HTMLElement>>(item)
+    ? item.props.role
+    : undefined;
+  if (!inGroup || role === "listitem" || (item.type === "li" && !role)) return item;
+
+  return (
+    <div role="listitem" className="contents">
+      {item}
+    </div>
+  );
 }
 
 const itemMediaVariants = cva(
