@@ -66,6 +66,27 @@ describe("reading search text", () => {
     });
   });
 
+  it("ends a name word at an attached slash and reads what follows as more search text", () => {
+    for (const [text, reading] of [
+      ["power/x/", "and(name:power, name:/x/)"],
+      ["pow>er/x/", "and(pow>er, name:/x/)"],
+      ["power/x/y", "and(name:power, name:/x/, name:y)"],
+      ["power/x", "and(name:power, name:/x)"],
+      ['"power"/x/', "and(name:power, name:/x/)"],
+      ["-power/x/", "and(-name:power, name:/x/)"],
+      ["power/x/t:god", "and(name:power, name:/x/, t:god)"],
+      ["power/x/or bolt", "or(and(name:power, name:/x/), name:bolt)"],
+    ]) {
+      const { root, skipped } = read(text);
+      expect(outline(root), text).toBe(reading);
+      expect(skipped, text).toEqual([]);
+      expect(withoutSpans(read(writeSearch(root)).root), text).toEqual(withoutSpans(root));
+    }
+
+    expect(only("s>ro/e/")).toMatchObject({ value: "ro/e/", treatment: { kind: "unknown" } });
+    expect(only("o:foo/bar")).toMatchObject({ value: "foo/bar", form: "plain" });
+  });
+
   it("reads a quoted phrase as one name word, and ! before it as an exact name", () => {
     expect(only('"lightning bolt"')).toMatchObject({
       word: "name",
