@@ -52,25 +52,27 @@ const OPTIONAL_CHECKS = {
 type Check = keyof typeof OPTIONAL_CHECKS;
 const CHECKS = Object.keys(OPTIONAL_CHECKS) as Check[];
 
-const DAY = 86_400_000;
-const RERUN_DAYS = 30;
+export const DAY = 86_400_000;
+export const RERUN_DAYS = 30;
 const BAR_SECONDS = 240;
 const STOP_SECONDS = 300;
-const FREE_POOL_MINUTES = 10_000;
-const DOLLARS_PER_POOL_MINUTE = 0.002;
+export const FREE_POOL_MINUTES = 10_000;
+export const DOLLARS_PER_POOL_MINUTE = 0.002;
 const CHECK_TOLERANCE = 0.01;
 // gh calls in flight at once: a month is about 2,000 of them.
 const CALLS_AT_ONCE = 16;
 const USAGE = "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]";
 
+// A time GitHub gives: one that doesn't parse doesn't fit.
+const Time = z.string().refine((text) => Number.isFinite(Date.parse(text)), "not a time");
 const GitHubJob = z.object({
   id: z.number(),
   name: z.string(),
   run_attempt: z.number(),
   labels: z.array(z.string()),
   runner_name: z.string().nullable(),
-  started_at: z.string().nullable(),
-  completed_at: z.string().nullable(),
+  started_at: Time.nullable(),
+  completed_at: Time.nullable(),
   conclusion: z.string().nullable(),
 });
 const GitHubRun = z.object({
@@ -81,8 +83,8 @@ const GitHubRun = z.object({
   head_branch: z.string().nullable(),
   status: z.string(),
   conclusion: z.string().nullable(),
-  created_at: z.string(),
-  updated_at: z.string(),
+  created_at: Time,
+  updated_at: Time,
   html_url: z.string(),
 });
 const GitHubPull = z.object({
@@ -91,7 +93,9 @@ const GitHubPull = z.object({
   updated_at: z.string(),
   head: z.object({ ref: z.string() }),
 });
-export type RunWithJobs = z.infer<typeof GitHubRun> & { jobs: z.infer<typeof GitHubJob>[] };
+export type GitHubRun = z.infer<typeof GitHubRun>;
+export type GitHubJob = z.infer<typeof GitHubJob>;
+export type RunWithJobs = GitHubRun & { jobs: GitHubJob[] };
 export type Pull = z.infer<typeof GitHubPull>;
 
 // One run as GitHub records it. `pr` names the PR a pull_request run is for, null on main
@@ -125,7 +129,7 @@ type Storage = { gbHours: number; dollars: number };
 export type Bill = { month: Usage; storage: Storage | null; window: Usage | null };
 
 // Blacksmith's labels name the vCPUs; GitHub's own runners bill no pool minutes.
-function runner(labels: string[]): { vcpus: number; rate: number } {
+export function runner(labels: string[]): { vcpus: number; rate: number } {
   for (const label of labels) {
     const vcpus = label.match(/^blacksmith-(\d+)vcpu-/)?.[1];
     if (vcpus) return { vcpus: Number(vcpus), rate: label.endsWith("-arm") ? 0.625 : 1 };
@@ -133,23 +137,25 @@ function runner(labels: string[]): { vcpus: number; rate: number } {
   return { vcpus: 0, rate: 0 };
 }
 
-function toJob(run: Run, job: RunWithJobs["jobs"][number]): Job {
+// What Blacksmith bills a job that ended, in pool minutes.
+export function billed(job: GitHubJob): number {
   const { vcpus, rate } = runner(job.labels);
-  const started = job.started_at === null ? null : Date.parse(job.started_at);
-  const completed = job.completed_at === null ? null : Date.parse(job.completed_at);
-  let pool = 0;
-  if (job.runner_name && job.conclusion !== "skipped" && started !== null && completed !== null) {
-    pool = Math.ceil(Math.max(0, completed - started) / 60_000) * (vcpus / 2) * rate;
-  }
+  if (!job.runner_name || job.conclusion === "skipped") return 0;
+  if (job.started_at === null || job.completed_at === null) return 0;
+  const runtime = Math.max(0, Date.parse(job.completed_at) - Date.parse(job.started_at));
+  return Math.ceil(runtime / 60_000) * (vcpus / 2) * rate;
+}
+
+function toJob(run: Run, job: GitHubJob): Job {
   return {
     run,
     name: job.name,
     attempt: job.run_attempt,
-    vcpus,
-    started,
-    completed,
+    vcpus: runner(job.labels).vcpus,
+    started: job.started_at === null ? null : Date.parse(job.started_at),
+    completed: job.completed_at === null ? null : Date.parse(job.completed_at),
     conclusion: job.conclusion,
-    pool,
+    pool: billed(job),
   };
 }
 
@@ -312,7 +318,7 @@ function percentile(values: number[], q: number): number | undefined {
 const poolMinutes = (jobs: Job[], window: Window) =>
   jobs.reduce((sum, job) => sum + (within(job.started, window) ? job.pool : 0), 0);
 
-const monthStart = (now: number) => {
+export const monthStart = (now: number) => {
   const day = new Date(now);
   return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1);
 };
@@ -445,46 +451,180 @@ export function report(input: {
 
 const call = promisify(execFile);
 
-async function gh(path: string): Promise<unknown> {
-  const { stdout } = await call("gh", ["api", `repos/{owner}/{repo}/${path}`], {
-    // A page of 100 runs is a few megabytes, past Node's default of one.
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return JSON.parse(stdout);
+// The headers of GitHub's answer by lowercase name, from `gh api --include`: the status line,
+// the headers, then a blank line and the body.
+function headers(answer: string): Map<string, string> {
+  const [top = ""] = answer.split(/\r?\n\r?\n/);
+  return new Map(
+    top
+      .split(/\r?\n/)
+      .slice(1)
+      .map((line) => {
+        const at = line.indexOf(":");
+        return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
+      }),
+  );
 }
 
-// Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop.
-async function allPages<T>(
-  path: string,
-  read: (body: unknown) => T[],
-  more: (page: T[]) => boolean = () => true,
-): Promise<T[]> {
-  const found: T[] = [];
-  for (let page = 1; ; page++) {
-    const items = read(await gh(`${path}&per_page=100&page=${page}`));
-    found.push(...items);
-    if (items.length < 100 || !more(items)) return found;
+export type Calls = { remaining: number; reset: number };
+
+// The calls left this hour by GitHub's answer, and when its count starts again, in seconds.
+export function callsIn(answer: string): Calls | null {
+  const found = headers(answer);
+  const remaining = Number(found.get("x-ratelimit-remaining"));
+  const reset = Number(found.get("x-ratelimit-reset"));
+  return Number.isFinite(remaining) && Number.isFinite(reset) ? { remaining, reset } : null;
+}
+
+// The fewest calls left any answer has given since GitHub's count last started again: calls
+// run several at once, so their answers can come back out of order.
+let calls: Calls | null = null;
+export const callsLeft = (): Calls | null => calls;
+function noteCalls(answer: string): void {
+  const found = callsIn(answer);
+  if (found && (!calls || found.reset > calls.reset || found.remaining < calls.remaining)) {
+    calls = found;
   }
 }
 
-async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
+// How long one call to GitHub may take. The largest answer, a page of 100 runs (1.4 MB), took
+// 2.4 s from the homelab on Dec 1, 2026.
+export const CALL_SECONDS = 10;
+
+export type Ask = (
+  path: string,
+  method?: "PUT" | "POST",
+  fields?: Record<string, string>,
+  signal?: AbortSignal,
+) => Promise<unknown>;
+
+// GitHub's answer to one call on this repo; null when it answers with no body. Once
+// CALL_SECONDS pass, or the caller's `signal` aborts first, gh's process is killed and the
+// call fails.
+export const gh: Ask = async (path, method, fields = {}, signal) => {
+  const limit = new AbortController();
+  const timer = setTimeout(
+    () => limit.abort(new Error(`GitHub didn't answer in ${CALL_SECONDS} s`)),
+    CALL_SECONDS * 1000,
+  );
+  const stop = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
+  const flags = [
+    ...(method ? ["-X", method] : []),
+    ...Object.entries(fields).flatMap(([key, value]) => ["-f", `${key}=${value}`]),
+  ];
+  const args = ["api", "--include", `repos/{owner}/{repo}/${path}`, ...flags];
+  let answer: string;
+  try {
+    // A page of 100 runs is a few megabytes, past Node's default of one.
+    ({ stdout: answer } = await call("gh", args, {
+      maxBuffer: 64 * 1024 * 1024,
+      signal: stop,
+      killSignal: "SIGKILL",
+    }));
+  } catch (error) {
+    if (!stop.aborted) throw error;
+    throw new Error(`gh api ${path}: ${firstLine(stop.reason)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+  noteCalls(answer);
+  const body = answer
+    .split(/\r?\n\r?\n/)
+    .slice(1)
+    .join("\n\n");
+  return body.trim() ? JSON.parse(body) : null;
+};
+
+// What GitHub answered of a list it gives in parts, pages or days, and why each part that
+// didn't come failed: none when all of it came.
+export type Listing<T> = { found: T[]; failed: string[] };
+
+// GitHub's HTTP status for a call that failed, from what `gh api --include` printed: null
+// when GitHub didn't answer.
+function statusOf(error: unknown): number | null {
+  const answer = String((Object(error) as { stdout?: unknown }).stdout ?? "");
+  const status = answer.match(/^HTTP\/\S+ (\d{3})/)?.[1];
+  return status ? Number(status) : null;
+}
+
+// `body` as `schema` reads it. One that doesn't fit throws, naming the call and the first
+// field that doesn't fit.
+function fit<T>(schema: z.ZodType<T>, body: unknown, path: string): T {
+  const read = schema.safeParse(body);
+  if (read.success) return read.data;
+  const [first] = read.error.issues;
+  throw new Error(
+    `GitHub's answer to ${path} doesn't fit: ${first?.path.join(".") || "the answer"}: ${first?.message}`,
+  );
+}
+
+// GitHub's answer for `path`, read by `schema`, asked once more when the call fails or its
+// answer doesn't fit, so one failure leaves nothing unread. A 403 or 429, as GitHub refuses a
+// rate limit, isn't asked again. A second failure throws.
+export async function twice<T>(ask: Ask, path: string, schema: z.ZodType<T>): Promise<T> {
+  const once = async () => fit(schema, await ask(path), path);
+  try {
+    return await once();
+  } catch (error) {
+    const status = statusOf(error);
+    if (status === 403 || status === 429) throw error;
+    return once();
+  }
+}
+
+// Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop, or
+// a page fails twice: the pages before it are kept, and `status` is GitHub's HTTP status for
+// the page that failed, null when none did or GitHub didn't answer.
+async function allPages<T>(
+  path: string,
+  schema: z.ZodType<T[]>,
+  more: (page: T[]) => boolean = () => true,
+  ask: Ask = gh,
+): Promise<Listing<T> & { status: number | null }> {
+  const found: T[] = [];
+  for (let page = 1; ; page++) {
+    let items: T[];
+    try {
+      items = await twice(ask, `${path}&per_page=100&page=${page}`, schema);
+    } catch (error) {
+      return { found, failed: [firstLine(error)], status: statusOf(error) };
+    }
+    found.push(...items);
+    if (items.length < 100 || !more(items)) return { found, failed: [], status: null };
+  }
+}
+
+// What a listing found, thrown away for its first failure when part of it didn't come:
+// ci:usage reports its window read in full or says it couldn't read it.
+function whole<T>({ found, failed }: Listing<T>): T[] {
+  if (failed.length) throw new Error(failed[0]);
+  return found;
+}
+
+// Calls `each` on every item, CALLS_AT_ONCE at a time. Once one fails, none starts after it.
+export async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
   const worker = async () => {
     for (let index = next++; index < items.length; index = next++) {
-      results[index] = await each(items[index] as T);
+      try {
+        results[index] = await each(items[index] as T);
+      } catch (error) {
+        next = items.length;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: CALLS_AT_ONCE }, worker));
   return results;
 }
 
-const RunsPage = z.object({ workflow_runs: z.array(GitHubRun) });
-const JobsPage = z.object({ jobs: z.array(GitHubJob) });
+const RunsPage = z.object({ total_count: z.number(), workflow_runs: z.array(GitHubRun) });
+const JobsPage = z.object({ jobs: z.array(GitHubJob) }).transform((page) => page.jobs);
 const PullsPage = z.array(GitHubPull);
 
 // The UTC days, as YYYY-MM-DD, that overlap [from, to).
-function utcDays(from: number, to: number): string[] {
+export function utcDays(from: number, to: number): string[] {
   const days: string[] = [];
   for (let day = Math.floor(from / DAY) * DAY; day < to; day += DAY) {
     days.push(new Date(day).toISOString().slice(0, 10));
@@ -492,34 +632,89 @@ function utcDays(from: number, to: number): string[] {
   return days;
 }
 
+// A time as GitHub's `created` filter takes it, to the second.
+const second = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+// Every run GitHub created from `from` to `to`, whole seconds both included, from one page of
+// up to 100. A range GitHub counts more runs in than its page lists is listed again as two
+// halves, until each fits on one page. No listing reads a second page, which a run deleted
+// meanwhile would shift. A second that still doesn't fit fails, and so does a page that fails
+// twice. A range whose half fails keeps what its own page listed.
+async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<GitHubRun>> {
+  const range = `${second(from)}..${second(to)}`;
+  let page: z.infer<typeof RunsPage>;
+  try {
+    page = await twice(ask, `actions/runs?created=${range}&per_page=100&page=1`, RunsPage);
+  } catch (error) {
+    return { found: [], failed: [firstLine(error)] };
+  }
+  const { total_count, workflow_runs } = page;
+  if (total_count <= workflow_runs.length) return { found: workflow_runs, failed: [] };
+  if (from === to) {
+    return {
+      found: workflow_runs,
+      failed: [
+        `GitHub counts ${total_count} runs created at ${second(from)}, more than the 100 a page lists`,
+      ],
+    };
+  }
+  const middle = from + Math.floor((to - from) / 2_000) * 1_000;
+  const halves = [await listCreated(from, middle, ask), await listCreated(middle + 1_000, to, ask)];
+  const found = halves.flatMap((half) => half.found);
+  const failed = halves.flatMap((half) => half.failed);
+  const listed = new Set(found.map((run) => run.id));
+  const kept = failed.length ? workflow_runs.filter((run) => !listed.has(run.id)) : [];
+  return { found: [...found, ...kept], failed };
+}
+
+// One UTC day's runs, as YYYY-MM-DD, from each page that answered.
+export type DayListing = Listing<GitHubRun> & { day: string };
+
+// Every run GitHub created on these UTC days, a day at a time. A day that fails doesn't stop
+// the others.
+export function listRuns(days: string[], ask: Ask = gh): Promise<DayListing[]> {
+  return inTurns(days, async (day) => {
+    const start = Date.parse(`${day}T00:00:00Z`);
+    return { day, ...(await listCreated(start, start + DAY - 1_000, ask)) };
+  });
+}
+
+// One run's jobs, from each page that answered. `gone` when they answer 404: GitHub no longer
+// has the run, as after a deletion.
+export type Jobs = Listing<GitHubJob> & { gone: boolean };
+
+// Every attempt's jobs in one run.
+export async function readJobs(run: number, ask: Ask = gh): Promise<Jobs> {
+  const path = `actions/runs/${run}/jobs?filter=all`;
+  const { found, failed, status } = await allPages(path, JobsPage, undefined, ask);
+  const gone = status === 404;
+  return { found, failed: gone ? [] : failed, gone };
+}
+
 // Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
-// updated the run at `jobsFrom` or later.
+// updated the run at `jobsFrom` or later. A run deleted meanwhile is left out.
 async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
-  // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
-  const runs = await inTurns(days, (day) =>
-    allPages(
-      `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z`,
-      (body) => RunsPage.parse(body).workflow_runs,
-    ),
-  );
-  return inTurns(runs.flat(), async (run) => ({
-    ...run,
-    jobs:
-      Date.parse(run.updated_at) < jobsFrom
-        ? []
-        : await allPages(
-            `actions/runs/${run.id}/jobs?filter=all`,
-            (body) => JobsPage.parse(body).jobs,
-          ),
-  }));
+  const listed = await listRuns(days);
+  const runs = whole({
+    found: listed.flatMap((day) => day.found),
+    failed: listed.flatMap((day) => day.failed),
+  });
+  const read = await inTurns(runs, async (run) => {
+    if (Date.parse(run.updated_at) < jobsFrom) return { ...run, jobs: [] };
+    const jobs = await readJobs(run.id);
+    return jobs.gone ? null : { ...run, jobs: whole(jobs) };
+  });
+  return read.filter((run) => run !== null);
 }
 
 // Every PR GitHub updated at `from` or later, which every PR with a run since then is.
-function readPulls(from: number): Promise<Pull[]> {
-  return allPages(
-    "pulls?state=all&sort=updated&direction=desc",
-    (body) => PullsPage.parse(body),
-    (page) => Date.parse(page.at(-1)!.updated_at) >= from,
+async function readPulls(from: number): Promise<Pull[]> {
+  return whole(
+    await allPages(
+      "pulls?state=all&sort=updated&direction=desc",
+      PullsPage,
+      (page) => Date.parse(page.at(-1)!.updated_at) >= from,
+    ),
   );
 }
 
@@ -585,9 +780,10 @@ function readBill(window: Window | null, now: number): Bill {
   };
 }
 
-const firstLine = (error: unknown) => {
-  const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
-  return (stderr || (error as Error).message).split("\n")[0] ?? "";
+// The first line of what gh printed for a failed call, or of any other error's message.
+export const firstLine = (error: unknown) => {
+  const { stderr, message } = Object(error) as { stderr?: unknown; message?: unknown };
+  return (String(stderr ?? "").trim() || String(message ?? error)).split("\n")[0] ?? "";
 };
 
 // The window as whole UTC days, `to` included, or null when the arguments don't parse.

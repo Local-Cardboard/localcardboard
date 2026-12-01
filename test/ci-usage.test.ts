@@ -1,9 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { type Bill, type Pull, report, type RunWithJobs, toRecords } from "../src/tools/ci-usage";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type Bill,
+  CALL_SECONDS,
+  callsIn,
+  gh,
+  inTurns,
+  type Pull,
+  report,
+  type RunWithJobs,
+  toRecords,
+} from "../src/tools/ci-usage";
 
 const folders: string[] = [];
 afterEach(() => folders.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -534,7 +544,8 @@ function pagesOf(runs: RunWithJobs[]): Record<string, unknown> {
     const day = run.created_at.slice(0, 10);
     const list = `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z&per_page=100&page=1`;
     const listed = (pages[list] ?? { workflow_runs: [] }) as { workflow_runs: unknown[] };
-    pages[list] = { workflow_runs: [...listed.workflow_runs, run] };
+    const workflow_runs = [...listed.workflow_runs, run];
+    pages[list] = { total_count: workflow_runs.length, workflow_runs };
     for (let page = 1; page === 1 || jobs.length > (page - 1) * 100; page++) {
       pages[`actions/runs/${run.id}/jobs?filter=all&per_page=100&page=${page}`] = {
         jobs: jobs.slice((page - 1) * 100, page * 100),
@@ -550,16 +561,21 @@ const pageFile = (path: string) => path.replace(/&page=1$/, "").replace(/[^A-Za-
 
 // Runs `npm run ci:usage` against a stand-in `gh` that answers `pages`, no run on any other
 // day and no PR, and a stand-in Blacksmith CLI that bills `billed` pool minutes on Nov 25, 2026.
+// `fail` makes a page's call fail, printing the error it names, and `failOnce` only its first.
 function command(
   args: string[],
   {
     pages = {},
     billed = 0,
     ghFails = false,
+    fail = {},
+    failOnce = {},
   }: Partial<{
     pages: Record<string, unknown>;
     billed: number;
     ghFails: boolean;
+    fail: Record<string, string>;
+    failOnce: Record<string, string>;
   }> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ci-usage-"));
@@ -567,16 +583,26 @@ function command(
   for (const [path, page] of Object.entries(pages)) {
     writeFileSync(join(dir, pageFile(`repos/{owner}/{repo}/${path}`)), JSON.stringify(page));
   }
+  for (const [path, error] of Object.entries(fail)) {
+    writeFileSync(join(dir, `${pageFile(`repos/{owner}/{repo}/${path}`)}.fail`), error);
+  }
+  for (const [path, error] of Object.entries(failOnce)) {
+    writeFileSync(join(dir, `${pageFile(`repos/{owner}/{repo}/${path}`)}.once`), error);
+  }
   const gh = join(dir, "gh");
   writeFileSync(
     gh,
     `#!/bin/sh
 ${ghFails ? 'printf "gh: not found\\nmore\\n" >&2; exit 1' : ""}
-file='${dir}'/$(printf %s "\${2%&page=1}" | tr -c 'A-Za-z0-9' '_')
-[ -f "$file" ] && exec cat "$file"
-case "$2" in
-  */actions/runs\\?created=*) echo '{"workflow_runs":[]}' ;;
-  */pulls\\?*) echo '[]' ;;
+[ "$1 $2" = "api --include" ] || exit 1
+file='${dir}'/$(printf %s "\${3%&page=1}" | tr -c 'A-Za-z0-9' '_')
+[ -f "$file.fail" ] && { cat "$file.fail" >&2; exit 1; }
+[ -f "$file.once" ] && { cat "$file.once" >&2; rm "$file.once"; exit 1; }
+ok() { printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'; }
+[ -f "$file" ] && { ok; exec cat "$file"; }
+case "$3" in
+  */actions/runs\\?created=*) ok; echo '{"total_count":0,"workflow_runs":[]}' ;;
+  */pulls\\?*) ok; echo '[]' ;;
   *) exit 1 ;;
 esac
 `,
@@ -720,6 +746,60 @@ describe("npm run ci:usage", () => {
     }
   });
 
+  // The budget guard keeps what answered of a list. ci:usage reports a window read in full, or
+  // says it couldn't read it.
+  it("says it couldn't read CI's runs when one day's runs or a page of a run's jobs fails", () => {
+    const wide = fakeRun({
+      event: "push",
+      sha: "wide",
+      branch: "main",
+      created: 0,
+      jobs: Array.from({ length: 101 }, () => ({ name: "Shard", start: 0, end: 60 })),
+    });
+    const pages = pagesOf([wide]);
+    const window = ["--from", "2026-11-25", "--to", "2026-11-25"];
+    const day =
+      "actions/runs?created=2026-11-24T00:00:00Z..2026-11-24T23:59:59Z&per_page=100&page=1";
+    const second = `actions/runs/${wide.id}/jobs?filter=all&per_page=100&page=2`;
+
+    const unlisted = command(window, { pages, fail: { [day]: "gh: Server Error (HTTP 502)" } });
+    const unread = command(window, { pages, fail: { [second]: "gh: Bad Gateway (HTTP 502)" } });
+
+    expect(unlisted).toEqual({
+      status: 1,
+      lines: ["Couldn't read CI's runs: gh: Server Error (HTTP 502)"],
+    });
+    expect(unread).toEqual({
+      status: 1,
+      lines: ["Couldn't read CI's runs: gh: Bad Gateway (HTTP 502)"],
+    });
+  });
+
+  // #837's eighth review: one failed call left a run's spend unread.
+  it("asks once more for a day's runs or a page of a run's jobs that fails once", () => {
+    const wide = fakeRun({
+      event: "push",
+      sha: "wide",
+      branch: "main",
+      created: 0,
+      jobs: Array.from({ length: 101 }, () => ({ name: "Shard", start: 0, end: 60 })),
+    });
+    const pages = pagesOf([wide]);
+    const window = ["--from", "2026-11-25", "--to", "2026-11-25", "--check"];
+    const day =
+      "actions/runs?created=2026-11-25T00:00:00Z..2026-11-25T23:59:59Z&per_page=100&page=1";
+    const second = `actions/runs/${wide.id}/jobs?filter=all&per_page=100&page=2`;
+    const failOnce = {
+      [day]: "gh: Server Error (HTTP 502)",
+      [second]: "gh: Bad Gateway (HTTP 502)",
+    };
+
+    const { status, lines: printed } = command(window, { pages, billed: 101, failOnce });
+
+    expect(line(printed, "Pool minutes")).toBe("Pool minutes: 101 (billed jobs: 101)");
+    expect(status).toBe(0);
+  });
+
   it("reports the first line of gh's error", () => {
     const { status, lines: printed } = command(["--from", "2026-11-25", "--to", "2026-11-25"], {
       ghFails: true,
@@ -727,5 +807,96 @@ describe("npm run ci:usage", () => {
 
     expect(status).toBe(1);
     expect(printed).toEqual(["Couldn't read CI's runs: gh: not found"]);
+  });
+});
+
+// `gh api --include` prints the status line and headers before the body.
+describe("GitHub's count of calls left", () => {
+  const answer = (status: string, headers: string[]) =>
+    [
+      `HTTP/2.0 ${status}`,
+      "Content-Type: application/json",
+      ...headers,
+      "",
+      '{"message":"m"}',
+    ].join("\r\n");
+
+  // The budget guard stops its read while calls are still left, by this count.
+  it("reads the calls left this hour from any answer", () => {
+    const headers = ["X-Ratelimit-Remaining: 212", "X-Ratelimit-Reset: 1796112000"];
+    expect(callsIn(answer("200 OK", headers))).toEqual({ remaining: 212, reset: 1796112000 });
+    expect(callsIn(answer("200 OK", ["X-Ratelimit-Remaining: 212"]))).toBeNull();
+    expect(callsIn("")).toBeNull();
+  });
+});
+
+describe("a call to GitHub", () => {
+  // gh as a process that never answers: it notes its process id, then waits. Returns the
+  // file it notes its id in.
+  const silentGh = () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-usage-"));
+    folders.push(dir);
+    const pidFile = join(dir, "pid");
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
+    return pidFile;
+  };
+  const path = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = path;
+    vi.useRealTimers();
+  });
+
+  // #837's sixth review: a caller's signal replaced the default limit, so a hook passing its
+  // own deadline could hold one call until then.
+  it("fails after CALL_SECONDS when the caller's own signal hasn't aborted", async () => {
+    silentGh();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const never = new AbortController().signal;
+    const answer = gh("actions/runs/1/jobs", undefined, {}, never);
+    const failed = expect(answer).rejects.toThrow(
+      `gh api actions/runs/1/jobs: GitHub didn't answer in ${CALL_SECONDS} s`,
+    );
+    await vi.advanceTimersByTimeAsync(CALL_SECONDS * 1000);
+    await failed;
+  });
+
+  it("kills gh's process and fails once its signal aborts", async () => {
+    const pidFile = silentGh();
+    const started = Date.now();
+    await expect(
+      gh("actions/runs/1/jobs", undefined, {}, AbortSignal.timeout(500)),
+    ).rejects.toThrow("gh api actions/runs/1/jobs: The operation was aborted due to timeout");
+    expect(Date.now() - started).toBeLessThan(3_000);
+    // Killed, it is gone once Node reaps it, a moment after.
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    for (let wait = 0; alive() && wait < 20; wait++)
+      await new Promise((done) => setTimeout(done, 50));
+    expect(alive()).toBe(false);
+  });
+});
+
+describe("calls in turns", () => {
+  // A failed call stops a read, so a rate limit isn't met with more calls.
+  it("starts none after one fails", async () => {
+    const started: number[] = [];
+    const items = Array.from({ length: 40 }, (_, index) => index);
+    const found = inTurns(items, async (item) => {
+      started.push(item);
+      if (item === 0) throw new Error("gh: Server Error (HTTP 502)");
+      await new Promise((done) => setTimeout(done, 5));
+      return item;
+    });
+    await expect(found).rejects.toThrow("HTTP 502");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(started).toEqual(items.slice(0, 16));
   });
 });

@@ -1,0 +1,240 @@
+name: Budget guard
+
+# Keeps Blacksmith's month under $15 (decision 21): every 6 hours it prices the month's
+# Blacksmith jobs from GitHub's records and turns optional checks off, the lowest priority
+# first, until the 1st (src/tools/budget-guard.ts holds the rule and the checks it may turn
+# off). GitHub's own runner, so it spends none of the pool minutes it counts.
+#
+# Only its schedule starts it, and GitHub runs a scheduled workflow on the default branch, so
+# every run turns main's workflows off and on and keeps its snapshot in main's cache. No
+# workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
+# one back, as GitHub compares strings ignoring case and a branch named Main passes.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions: {}
+
+# Runs never overlap: a run in progress is never cancelled for a newer one. A newer run does
+# replace one still pending, which never started; the next 6-hourly run reads what it missed.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Budget guard
+    runs-on: ubuntu-24.04
+    # Every call to GitHub fails after 10 s, the read's by 15 minutes in, and catch-up starts
+    # none after its deadline. With every action step, and the install, taking its full
+    # minute, the job's longest run is 1,190 s with two checks guarded: worstSeconds in
+    # src/tools/budget-guard.ts. GitHub takes a step's timeout-minutes in whole minutes, and
+    # reads 0.5 as 0, no limit. This job answers no push, so its timeout is its own: long
+    # enough that a read after the slowest steps still has twice the time it needs.
+    timeout-minutes: 21
+    # Turning workflows off and on, and dispatching one, takes actions: write.
+    permissions:
+      actions: write
+      contents: read
+    # A cache download gives up after 30 s, inside its step's minute. actions/cache then
+    # reports a miss.
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "0.5"
+    outputs:
+      events: ${{ steps.apply.outputs.events }}
+    steps:
+      # The read stops 15 minutes after this, inside the job's timeout.
+      - name: Start the clock
+        run: echo "GUARD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        timeout-minutes: 1
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Set up Bun
+        timeout-minutes: 1
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        timeout-minutes: 1
+        run: bun install --frozen-lockfile
+
+      - name: Name the snapshot's keys
+        id: keys
+        run: npx tsx src/tools/budget-guard.ts keys
+
+      # The newest snapshot of this month, or of last month on the 1st. A restore that leaves
+      # none the guard can use, a miss, a download that failed or timed out, or a file cut
+      # short, counts as lost: prepare reads the month again, and the rebuild saves a newer
+      # key, which the next restore takes over the bad entry. So a restore that runs out its
+      # minute goes on to prepare too: failing the job would leave the next run the same
+      # entry.
+      - name: Restore the snapshot
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-final
+          restore-keys: |
+            guard-${{ steps.keys.outputs.month }}-
+            guard-${{ steps.keys.outputs.previous }}-
+
+      # Each decision is saved, and the save checked, before its changes are made, so a run
+      # stopped in between leaves them for the next run, not a stop it would take for a
+      # person's. actions/cache/save only warns when its upload fails: the lookup of the exact
+      # key after it fails the job instead. The lookup also takes a longer key that starts
+      # with it, and passes then with cache-hit false, so the step after it fails unless it
+      # found that key itself; and no key here starts with another. Only the steps that call
+      # GitHub get the token, not the dependencies installed above.
+      - name: Decide from the snapshot and the date
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts prepare
+
+      - name: Save that decision
+        timeout-minutes: 1
+        if: steps.prepare.outputs.changes == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-pending-1
+
+      - name: Check that save
+        timeout-minutes: 1
+        id: saved-1
+        if: steps.prepare.outputs.changes == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-pending-1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.saved-1.outcome == 'success' && steps.saved-1.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
+
+      - name: Make its changes
+        if: steps.prepare.outputs.changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts apply
+
+      - name: Read the month and decide
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts plan
+
+      - name: Save the read's decision
+        timeout-minutes: 1
+        if: steps.plan.outputs.changes == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-pending-2
+
+      - name: Check the decision's save
+        timeout-minutes: 1
+        id: saved-2
+        if: steps.plan.outputs.changes == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-pending-2
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.saved-2.outcome == 'success' && steps.saved-2.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
+
+      # Right before turning a workflow off it reads that workflow's state again: one someone
+      # turned off by hand while the guard read is theirs, and its issue goes. So this step
+      # runs with no changes too, and names the events left to send.
+      - name: Make the read's changes and name the events
+        id: apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts apply
+
+      - name: Save the snapshot
+        timeout-minutes: 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-final
+
+      - name: Check the snapshot's save
+        timeout-minutes: 1
+        id: saved-final
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-final
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.saved-final.outcome == 'success' && steps.saved-final.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
+
+  # Each event the guard raised (a check turned off, a lost snapshot), on every run until a
+  # run's job for it succeeds: the next run reads this run's jobs by these names to see which
+  # did, and sends them all again if it can't read them. ci-failure-alert.yml files an event's title once, in any state, so a run stopped
+  # before this or a Linear error delays its issue, and never doubles it. One event failing
+  # leaves the others to finish. Only main can reach the key.
+  tell:
+    name: Tell Linear (${{ matrix.event.title }})
+    needs: guard
+    if: needs.guard.outputs.events != '[]' && needs.guard.outputs.events != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        event: ${{ fromJSON(needs.guard.outputs.events) }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/ci-failure-alert.yml
+    with:
+      event: ${{ toJSON(matrix.event) }}
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+
+  # The guard failing or hitting its timeout files too. A run in progress is never cancelled
+  # for a newer one, so a cancelled job here ran past its timeout or was stopped by hand. A
+  # pending run a newer one replaced never started, and files nothing.
+  alert:
+    name: Failure alert
+    needs: guard
+    if: "!cancelled() && (needs.guard.result == 'failure' || needs.guard.result == 'cancelled')"
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/ci-failure-alert.yml
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
