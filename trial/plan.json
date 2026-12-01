@@ -1,11 +1,13 @@
 {
-  "push": "F1c",
-  "ew_run": [
+  "push": "F2",
+  "arms": [
     {
-      "label": "F1c-fault-landlist",
+      "label": "F2-tripwire-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46545857280"
+      "workers": "",
+      "enforce": "1",
+      "limit_s": "60"
     }
   ],
-  "guard": [{ "mode": "check", "shed_at": "1" }]
+  "guard": [{ "mode": "enable", "shed_at": "1" }]
 }

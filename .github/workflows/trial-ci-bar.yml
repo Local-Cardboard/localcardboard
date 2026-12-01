@@ -302,8 +302,13 @@ jobs:
       - name: Prove search text, deep scope
         run: |
           ( while :; do awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print t-a}' /proc/meminfo; sleep 1; done ) > "$RUNNER_TEMP/mem.txt" &
-          start=$(date +%s)
           set +e
+          if [ -n "${{ matrix.usual }}" ]; then
+            ustart=$(date +%s)
+            npm run prove:search-text > "$RUNNER_TEMP/usual.txt" 2>&1
+            echo "USUAL exit=$? seconds=$(( $(date +%s) - ustart )) broken=$(grep -c BROKEN "$RUNNER_TEMP/usual.txt")"
+          fi
+          start=$(date +%s)
           npm run prove:search-text -- --deep ${{ matrix.args }}
           code=$?
           echo "DEEP exit=$code seconds=$(( $(date +%s) - start )) peak_used_kb=$(sort -n "$RUNNER_TEMP/mem.txt" | tail -1)"
@@ -395,7 +400,8 @@ jobs:
     if: needs.plan.outputs.gh_deep != '[]'
     strategy:
       fail-fast: false
-      max-parallel: 15
+      # GitHub ran at most 9 hosted jobs at once here; leave room for other work.
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.gh_deep) }}
     runs-on: ubuntu-24.04
