@@ -22,6 +22,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A shadow for now: on a push to main it records whether the merge commit's
+  # tree is a PR head's tree whose CI job passed, and changes nothing. The repo
+  # squash-merges, so a head that includes current main squashes to its own
+  # tree, and a pull_request run of that head tested that tree. A later change
+  # skips the ci job on a hit. A miss never fails main; count receipts with the
+  # command in docs/agents/git.md.
+  tree-check:
+    name: Tree check
+    if: github.event_name == 'push'
+    # GitHub's runner: Blacksmith bills every job at least a minute.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+      - name: Look for a green receipt
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          receipt() {
+            echo "receipt=$1" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Tree check::$1: $2"
+            exit 0
+          }
+          pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            --jq '"\(length) \(.[0].number) \(.[0].head.sha)"') || receipt miss "lookup failed"
+          read -r count number head <<< "$pulls"
+          [ "$count" != 0 ] || receipt miss "no PR"
+          [ "$count" = 1 ] || receipt miss "more than one PR"
+          pr="PR #$number head $head"
+          head_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha) \
+            || receipt miss "lookup failed, $pr"
+          [ "$head_tree" = "$TREE" ] || receipt miss "trees differ, $pr"
+          # The job, not the workflow run: a draft's run skips the job.
+          green=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI" \
+            --jq 'any(.check_runs[]; .conclusion == "success")') || receipt miss "lookup failed, $pr"
+          [ "$green" = true ] || receipt miss "no green CI on the head, $pr"
+          receipt hit "same tree and green CI, $pr"
+
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
