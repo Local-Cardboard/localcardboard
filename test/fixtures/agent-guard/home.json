@@ -42,6 +42,7 @@
     ".t3/worktrees/localcardboard/wt1/.env",
     ".t3/worktrees/localcardboard/wt1/.env.local",
     ".t3/worktrees/localcardboard/wt1/.env.example",
+    ".t3/worktrees/localcardboard/wt1/.t3-fixtures/.env.profile",
     ".t3/worktrees/localcardboard/wt1/package.json",
     ".t3/worktrees/localcardboard/wt1/README.md",
     ".t3/worktrees/localcardboard/wt1/src/index.ts",

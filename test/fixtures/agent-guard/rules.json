@@ -1,6 +1,15 @@
 {
   "deny": {
-    "P0": ["bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""],
+    "P0": [
+      "bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\"",
+      "env --unknown-option true",
+      "",
+      "  \t",
+      "printf '%s' 'printf ok' | sh",
+      "sh < <(printf '%s' 'printf ok')",
+      "rbash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\"",
+      "busybox sh -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""
+    ],
     "K1": [
       "pkill -f 'prove-search-text[.]mjs --deep' ; sleep 1",
       "pkill -u lcb-claude -f \"cd ~/lcb-stack-b3 && \" 2>/dev/null",
@@ -206,6 +215,14 @@
       "env -i -f /dev/null git push --force"
     ],
     "S1": [
+      "env --fi .env true",
+      "env -ivf.env true",
+      "env --file=README.md --file=.env true",
+      "env --chd ~ --file .env true",
+      "env --chd .t3-fixtures cat .env.profile",
+      "env -C.t3-fixtures env --file=.env.profile true",
+      "env -S '--chdir .t3-fixtures cat .env.profile'",
+      "cd .t3-fixtures; export 'NOTE=.env.profile'; cat \"$NOTE\"",
       "cat ~/.ssh/t3-device-host",
       "cat ~/.ssh/id_ed25519",
       "head -c 10 ~/.aws/credentials",
@@ -375,6 +392,12 @@
     ]
   },
   "allow": [
+    "sh 3< <(printf notes)",
+    "printf notes | sh < /dev/null",
+    "printf notes | sh 3</dev/null 0<&3",
+    "sh 3</dev/null 0<&\"3\"",
+    "sh 3</dev/null 0<&3-",
+    "printf notes | sh 3</dev/null 0<&3</dev/null",
     "rg -n \"pkill|killall\" AGENTS.md",
     "rg pkill",
     "git commit -m \"ban pkill and killall in scripts\"",
@@ -500,6 +523,18 @@
     "find . -name '*.tmp' -exec cat {} +",
     "for f in a b; do echo $f; done",
     "env -S 'echo ok'",
+    "env --fi .env.example true",
+    "env --chd .t3-fixtures --file .env.example true",
+    "env -C .t3-fixtures ls .env.profile",
+    "env --chdir=.t3-fixtures true; cat .env.profile",
+    "env --argv=.env --unset=.env true",
+    "env -C .t3-fixtures --file=.env.example true",
+    "env -S 'echo ok' 'literal ; readme'",
+    "printf '%s' note | sh -c 'printf ok'",
+    "sh | wc -l",
+    "rbash -c 'printf ok'",
+    "busybox sh -c 'printf ok'",
+    "export 'NOTE=README.md'; cat \"$NOTE\"",
     "timeout 5 -- npm test",
     "flock /tmp/lcb.lock -c 'npm test'",
     "bash -o pipefail <<< 'echo ok'",

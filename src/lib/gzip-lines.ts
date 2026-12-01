@@ -3,11 +3,19 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream";
 import { createGunzip } from "node:zlib";
 
-// The lines of the .gz file at `path`, read from disk as the loop asks for them. A file
-// that can't be opened or read fails the loop, as a broken gzip does, so the import run
-// logs it; `.pipe()` would leave that error unheard and stop the process. The pipeline
-// hands every error to the gunzip stream readline reads, leaving its callback nothing.
-export function gzipLines(path: string): AsyncIterable<string> {
-  const input = pipeline(createReadStream(path), createGunzip(), () => {});
-  return createInterface({ input, crlfDelay: Infinity });
+// The pipeline forwards file errors to gunzip, so the line iterator sees file and
+// decompression errors. The callback lets the generator wait for stream teardown.
+export async function* gzipLines(path: string): AsyncGenerator<string> {
+  const input = createGunzip();
+  const closed = new Promise<void>((resolve) => {
+    pipeline(createReadStream(path), input, () => resolve());
+  });
+
+  try {
+    using lines = createInterface({ input, crlfDelay: Infinity });
+    yield* lines;
+  } finally {
+    input.destroy();
+    await closed;
+  }
 }

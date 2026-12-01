@@ -13,9 +13,9 @@ export async function readCall() {
  * The simple commands of a shell line, in the order the shell reaches them: the commands
  * of a substitution (`$( )`, backticks, `<( )`), in double quotes and unquoted heredocs
  * too, come before the command they are part of. Each is
- * `{ words, redirects, pipeline, heredocs }`: `words` before the redirections are taken out,
- * `redirects` as `{ op, word }` (`>`, `<`, `>>`, `<<<`…), a `pipeline` number the commands
- * joined by `|` share, and the body of each heredoc it reads. A word is its `parts`: text
+ * `{ words, redirects, pipeline }`. Redirections retain shell order, target descriptor
+ * and operand (a word, a source descriptor or a heredoc body). Commands joined by `|`
+ * share a pipeline number. A word is its `parts`: text
  * (`{ text, quoted }`), a variable (`{ name, quoted, fallback }`), a substitution
  * (`{ commands, quoted }`) or a value no rule can know (`{ unknown: true, quoted }`).
  * Shell words that only open a command (`do`, `then`, `!`, `{`) are left out.
@@ -44,13 +44,6 @@ const GROUPING = new Set(["{", "}", "done", "fi", "esac"]);
 const WRAPPERS = new Map([
   ["builtin", {}],
   ["command", { runsNothingWith: ["-v", "-V"] }],
-  [
-    "env",
-    {
-      valueFlags: ["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-f", "--file"],
-      splitsLine: ["-S", "--split-string"],
-    },
-  ],
   ["exec", { valueFlags: ["-a"] }],
   [
     "flock",
@@ -71,45 +64,213 @@ const WRAPPERS = new Map([
   ],
 ]);
 
+const ENV_OPTIONS = new Map([
+  ["ignore-environment", ["i", "flag"]],
+  ["null", ["0", "flag"]],
+  ["debug", ["v", "flag"]],
+  ["list-signal-handling", ["", "flag"]],
+  ["ignore-signal", ["", "optional"]],
+  ["default-signal", ["", "optional"]],
+  ["block-signal", ["", "optional"]],
+  ["chdir", ["C", "value"]],
+  ["file", ["f", "value"]],
+  ["unset", ["u", "value"]],
+  ["argv0", ["a", "value"]],
+  ["split-string", ["S", "value"]],
+  ["help", ["h", "exit"]],
+  ["version", ["V", "exit"]],
+]);
+const ENV_SHORT = new Map(
+  [...ENV_OPTIONS].filter(([, [short]]) => short).map(([name, [short]]) => [short, name]),
+);
+
+function envLong(prefix) {
+  if (ENV_OPTIONS.has(prefix)) return prefix;
+  const matches = [...ENV_OPTIONS.keys()].filter((name) => name.startsWith(prefix));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+const ENV_SPLIT_ESCAPES = new Map([
+  ["r", "\r"],
+  ["n", "\n"],
+  ["t", "\t"],
+  ["f", "\f"],
+  ["v", "\v"],
+  ["_", " "],
+  ...[..."#'\"$\\"].map((char) => [char, char]),
+]);
+
+// env -S produces argv words. An environment expansion contributes one unknown value
+// to the current word. The evaluator can still inspect the surrounding literal words.
+function splitEnv(value) {
+  const words = [];
+  let word = "";
+  let started = false;
+  let quote;
+  const finishWord = () => {
+    if (started) words.push(word);
+    started = false;
+    word = "";
+  };
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (char === "\\") {
+      const next = value[i + 1];
+      if (next === undefined) return;
+      if (next === "\n") i++;
+      else if (quote === "'" && next !== "'" && next !== "\\") word += char;
+      else if (!quote && next === "_") {
+        finishWord();
+        i++;
+      } else if (!quote && next === "c") break;
+      else {
+        if (!ENV_SPLIT_ESCAPES.has(next) || (quote === '"' && next === "'")) return;
+        word += ENV_SPLIT_ESCAPES.get(next);
+        started = true;
+        i++;
+      }
+    } else if (char === "$" && quote !== "'") {
+      const variable = /^\$\{[A-Za-z_]\w*\}/.exec(value.slice(i));
+      if (!variable) return;
+      word += "\u0000";
+      started = true;
+      i += variable[0].length - 1;
+    } else if (quote) {
+      if (char === quote) quote = undefined;
+      else word += char;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      started = true;
+    } else if (/[ \t\r\n\f\v]/.test(char)) finishWord();
+    else if (char === "#" && !started) {
+      const end = value.indexOf("\n", i + 1);
+      if (end < 0) break;
+      i = end;
+    } else {
+      word += char;
+      started = true;
+    }
+  }
+  if (quote) return;
+  finishWord();
+  return words;
+}
+
+function unwrapEnv(words, fields) {
+  const files = [];
+  const settings = [];
+  let chdir;
+  let i = 0;
+  let short = 1;
+  let splits = 0;
+  let unknownSplit = false;
+  const unsupported = { words: [], fields: [], unsupported: true, files, settings };
+  for (; words[i]?.startsWith("-") && words[i] !== "-";) {
+    const arg = words[i];
+    if (arg === "--") {
+      i++;
+      break;
+    }
+    const long = arg.startsWith("--");
+    const equal = long ? arg.indexOf("=") : -1;
+    const name = long
+      ? envLong(arg.slice(2, equal < 0 ? undefined : equal))
+      : ENV_SHORT.get(arg[short]);
+    if (name === undefined) return unsupported;
+    const [, kind] = ENV_OPTIONS.get(name);
+    const attached = long ? equal >= 0 : kind === "value" && short + 1 < arg.length;
+    if ((kind === "flag" || kind === "exit") && attached) return unsupported;
+    if (kind === "exit") return { words: [], fields: [], files: [], settings: [] };
+    if (kind === "value") {
+      const offset = long ? equal + 1 : short + 1;
+      const value = attached ? arg.slice(offset) : words[++i];
+      const field = attached ? fields[i].slice(offset) : fields[i];
+      if (value === undefined) return unsupported;
+      if (name === "file") files.push(field);
+      if (name === "chdir") chdir = field;
+      if (name === "split-string") {
+        const split = splitEnv(value);
+        if (!split || ++splits > 1) return unsupported;
+        unknownSplit = split.some((word) => word.includes("\u0000"));
+        words = [...split, ...words.slice(i + 1)];
+        fields = [
+          ...split.map((word) => word.replace(/[*?[\]\\]/g, "\\$&")),
+          ...fields.slice(i + 1),
+        ];
+        i = 0;
+        short = 1;
+        continue;
+      }
+    }
+    if (long || kind === "value" || ++short === arg.length) {
+      short = 1;
+      i++;
+    }
+  }
+  while (words[i] === "-" || words[i]?.includes("=")) {
+    if (words[i] !== "-") settings.push(words[i]);
+    i++;
+  }
+  return {
+    words: words.slice(i),
+    fields: fields.slice(i),
+    files,
+    chdir,
+    settings,
+    unsupported: unknownSplit,
+  };
+}
+
 /**
  * The words of the command a command's words run, past its VAR=x settings and each
  * wrapper in front of it, with the wrapper's options, their values and its operands
- * (timeout's duration), and the wrappers passed. Short options may share a word, the
- * last one's value attached or in the next word (`env -iu NAME`, `env -uNAME`). No words
- * for a wrapper that runs nothing (`command -v`), and the `line` for a wrapper that runs
- * a shell line (`env -S <line>`, `env '-S<line>'`, `flock <file> -c <line>`).
+ * (timeout's duration), and the wrappers passed. Each env contributes its file reads
+ * and directory change in wrapper order. A wrapper can run nothing (`command -v`) or
+ * run a shell line (`flock <file> -c <line>`).
  */
-export function unwrap(words) {
+export function unwrap(words, fields = words) {
   const wrappers = [];
+  const environments = [];
   let i = 0;
   for (;;) {
     while (/^\w+\+?=/.test(words[i] ?? "")) i++;
     const name = (words[i] ?? "").replace(/^.*\//, "");
+    if (name === "busybox" && words[i + 1] === "sh") {
+      i++;
+      continue;
+    }
+    if (name === "env") {
+      wrappers.push(name);
+      const {
+        words: child,
+        fields: childFields,
+        ...environment
+      } = unwrapEnv(words.slice(i + 1), fields.slice(i + 1));
+      environments.push(environment);
+      words = child;
+      fields = childFields;
+      i = 0;
+      continue;
+    }
     const wrapper = WRAPPERS.get(name);
-    if (!wrapper) return { words: words.slice(i), wrappers };
+    if (!wrapper) return { words: words.slice(i), fields: fields.slice(i), wrappers, environments };
     wrappers.push(name);
-    const { valueFlags = [], operands = 0, runsNothingWith = [], splitsLine = [] } = wrapper;
-    const splitLine = (value, next) => {
-      const rest = words.slice(next + (value === undefined ? 1 : 0));
-      return { words: [], wrappers, line: [value ?? words[next] ?? "", ...rest].join(" ") };
-    };
+    const { valueFlags = [], operands = 0, runsNothingWith = [] } = wrapper;
     for (i++; words[i]?.startsWith("-"); i++) {
       const word = words[i];
       if (word === "--") {
         i++;
         break;
       }
-      if (runsNothingWith.includes(word)) return { words: [], wrappers };
+      if (runsNothingWith.includes(word)) return { words: [], fields: [], wrappers, environments };
       if (word.startsWith("--")) {
         const [flag, value] = word.split(/=(.*)/s);
-        if (splitsLine.includes(flag)) return splitLine(value, i + 1);
         if (value === undefined && valueFlags.includes(flag)) i++;
         continue;
       }
       for (let at = 1; at < word.length; at++) {
         const flag = `-${word[at]}`;
         const value = word.slice(at + 1) || undefined;
-        if (splitsLine.includes(flag)) return splitLine(value, i + 1);
         if (valueFlags.includes(flag)) {
           if (value === undefined) i++;
           break;
@@ -118,7 +279,7 @@ export function unwrap(words) {
     }
     i += operands;
     if (name === "flock" && /^(-c|--command)$/.test(words[i] ?? "")) {
-      return { words: [], wrappers, line: words[i + 1] ?? "" };
+      return { words: [], fields: [], wrappers, environments, line: words[i + 1] ?? "" };
     }
     if (operands && words[i] === "--") i++;
   }
@@ -161,7 +322,7 @@ function shellInput(args) {
 
 /** Whether a program is a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`). */
 export function isShell(program) {
-  return /^(\S*\/)?(ba|da|z)?sh$/.test(program ?? "");
+  return /^(\S*\/)?(r?ba|da|z)?sh$/.test(program ?? "");
 }
 
 function scan(src, i, closer, out, pipelines) {
@@ -174,14 +335,14 @@ function scan(src, i, closer, out, pipelines) {
 
   const endWord = () => {
     if (!word) return;
-    if (redirect) command.redirects.push({ op: redirect, word });
+    if (redirect) command.redirects.push(redirectWithOperand(redirect, word));
     else command.words.push(word);
     word = undefined;
     redirect = undefined;
   };
   const endCommand = (separator) => {
     endWord();
-    if (redirect) command.redirects.push({ op: redirect, word: { parts: [] } });
+    if (redirect) command.redirects.push({ ...redirect, word: { parts: [] } });
     redirect = undefined;
     while (command.words.length > 0 && isKeyword(command.words[0])) command.words.shift();
     if (command.words.length > 0 || command.redirects.length > 0) {
@@ -217,26 +378,33 @@ function scan(src, i, closer, out, pipelines) {
       i = scan(src, i + 2, ")", out, pipelines);
       part({ commands: out.slice(from), quoted: false });
     } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
-      if (word && /^\d+$/.test(plainWord(word)) && word.parts.every((p) => !p.quoted))
-        word = undefined;
-      else endWord();
       const op = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/.exec(src.slice(i))[0];
+      let fd = op.startsWith("<") ? 0 : 1;
+      if (
+        !redirect &&
+        word &&
+        /^\d+$/.test(plainWord(word)) &&
+        word.parts.every((p) => !p.quoted)
+      ) {
+        fd = Number(plainWord(word));
+        word = undefined;
+      } else endWord();
       i += op.length;
       if (op === "<<" || op === "<<-") {
         const delimiter = /^[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/.exec(src.slice(i));
         if (delimiter) {
+          const target = { op, fd, body: "" };
+          command.redirects.push(target);
           heredocs.push({
-            command,
+            target,
             tabs: op === "<<-",
             word: delimiter[1] ?? delimiter[2] ?? delimiter[3],
             quoted: delimiter[3] === undefined || delimiter[0].trimStart().startsWith("\\"),
           });
           i += delimiter[0].length;
         }
-      } else if ((op === ">&" || op === "<&") && /^\s*(\d+|-)(?![^\s;&|()<>])/.test(src.slice(i))) {
-        i += /^\s*(\d+|-)/.exec(src.slice(i))[0].length;
       } else {
-        redirect = op;
+        redirect = { op, fd };
       }
     } else if (c === "\n") {
       endCommand(";");
@@ -267,8 +435,22 @@ function scan(src, i, closer, out, pipelines) {
   return i;
 }
 
+function redirectWithOperand(redirect, word) {
+  if (
+    (redirect.op === "<&" || redirect.op === ">&") &&
+    word.parts.every((part) => "text" in part)
+  ) {
+    const value = plainWord(word);
+    if (value === "-") return { ...redirect, close: true };
+    const descriptor = /^(\d+)(-?)$/.exec(value);
+    if (descriptor)
+      return { ...redirect, source: Number(descriptor[1]), move: descriptor[2] === "-" };
+  }
+  return { ...redirect, word };
+}
+
 function newCommand() {
-  return { words: [], redirects: [], pipeline: 0, heredocs: [] };
+  return { words: [], redirects: [], pipeline: 0 };
 }
 
 function isKeyword(word) {
@@ -383,7 +565,7 @@ function heredocBodies(src, i, heredocs, out, pipelines) {
       lines.push(text);
     }
     const body = lines.join("\n");
-    heredoc.command.heredocs.push({ body, quoted: heredoc.quoted });
+    heredoc.target.body = body;
     if (!heredoc.quoted) doubleQuoted(body, 0, () => {}, out, pipelines, null);
   }
   return Math.min(i, src.length);
