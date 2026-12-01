@@ -1,60 +1,60 @@
 {
-  "push": "P04",
+  "push": "P05",
   "arms": [
     {
-      "label": "P04-a1-2v",
+      "label": "P05-a1-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P04-a1-4v",
+      "label": "P05-a1-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P04-a2-2v",
+      "label": "P05-a2-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P04-a2-4v",
+      "label": "P05-a2-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P04-a3-2v",
+      "label": "P05-a3-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P04-a3-4v",
+      "label": "P05-a3-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     }
   ],
   "ew_run": [
     {
-      "label": "P04-ew1",
+      "label": "P05-ew1",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P04-ew2",
+      "label": "P05-ew2",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P04-ew3",
+      "label": "P05-ew3",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P04-ew4",
+      "label": "P05-ew4",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P04-ew5",
+      "label": "P05-ew5",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     }
