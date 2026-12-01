@@ -11,7 +11,7 @@ What a user touches today:
 - **The deck command**, `npm run deck`: checks a saved Moxfield deck or a pasted deck list against the counted shops' stock.
 - **The imports**, `npm run import:*`, and the made-up stock seeder, `npm run dev-stock`.
 - **The site**, `next dev`: the home screen `/`; and its production build, `npm run build` and `npm run start`.
-- **The change checks**, `npm run db:generate`, `stock-reads`, `bench:suggest` and `ci:times`, and Scryfall's side of a search, `scryfall:search` and `side-by-side`.
+- **The change checks**, `npm run db:generate`, `stock-reads`, `bench:suggest` and `ci:usage`, and Scryfall's side of a search, `scryfall:search` and `side-by-side`.
 
 Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
 
