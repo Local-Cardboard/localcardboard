@@ -13,9 +13,9 @@ export async function readCall() {
  * The simple commands of a shell line, in the order the shell reaches them: the commands
  * of a substitution (`$( )`, backticks, `<( )`), in double quotes and unquoted heredocs
  * too, come before the command they are part of. Each is
- * `{ words, redirects, pipeline, heredocs }`: `words` before the redirections are taken out,
- * `redirects` as `{ op, word }` (`>`, `<`, `>>`, `<<<`…), a `pipeline` number the commands
- * joined by `|` share, and the body of each heredoc it reads. A word is its `parts`: text
+ * `{ words, redirects, pipeline }`. Redirections retain shell order, target descriptor
+ * and operand (a word, a source descriptor or a heredoc body). Commands joined by `|`
+ * share a pipeline number. A word is its `parts`: text
  * (`{ text, quoted }`), a variable (`{ name, quoted, fallback }`), a substitution
  * (`{ commands, quoted }`) or a value no rule can know (`{ unknown: true, quoted }`).
  * Shell words that only open a command (`do`, `then`, `!`, `{`) are left out.
@@ -335,14 +335,14 @@ function scan(src, i, closer, out, pipelines) {
 
   const endWord = () => {
     if (!word) return;
-    if (redirect) command.redirects.push({ op: redirect, word });
+    if (redirect) command.redirects.push({ ...redirect, word });
     else command.words.push(word);
     word = undefined;
     redirect = undefined;
   };
   const endCommand = (separator) => {
     endWord();
-    if (redirect) command.redirects.push({ op: redirect, word: { parts: [] } });
+    if (redirect) command.redirects.push({ ...redirect, word: { parts: [] } });
     redirect = undefined;
     while (command.words.length > 0 && isKeyword(command.words[0])) command.words.shift();
     if (command.words.length > 0 || command.redirects.length > 0) {
@@ -378,16 +378,20 @@ function scan(src, i, closer, out, pipelines) {
       i = scan(src, i + 2, ")", out, pipelines);
       part({ commands: out.slice(from), quoted: false });
     } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
-      if (word && /^\d+$/.test(plainWord(word)) && word.parts.every((p) => !p.quoted))
-        word = undefined;
-      else endWord();
       const op = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/.exec(src.slice(i))[0];
+      let fd = op.startsWith("<") ? 0 : 1;
+      if (word && /^\d+$/.test(plainWord(word)) && word.parts.every((p) => !p.quoted)) {
+        fd = Number(plainWord(word));
+        word = undefined;
+      } else endWord();
       i += op.length;
       if (op === "<<" || op === "<<-") {
         const delimiter = /^[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/.exec(src.slice(i));
         if (delimiter) {
+          const target = { op, fd, body: "" };
+          command.redirects.push(target);
           heredocs.push({
-            command,
+            target,
             tabs: op === "<<-",
             word: delimiter[1] ?? delimiter[2] ?? delimiter[3],
             quoted: delimiter[3] === undefined || delimiter[0].trimStart().startsWith("\\"),
@@ -395,9 +399,11 @@ function scan(src, i, closer, out, pipelines) {
           i += delimiter[0].length;
         }
       } else if ((op === ">&" || op === "<&") && /^\s*(\d+|-)(?![^\s;&|()<>])/.test(src.slice(i))) {
-        i += /^\s*(\d+|-)/.exec(src.slice(i))[0].length;
+        const [token, source] = /^\s*(\d+|-)/.exec(src.slice(i));
+        command.redirects.push({ op, fd, source });
+        i += token.length;
       } else {
-        redirect = op;
+        redirect = { op, fd };
       }
     } else if (c === "\n") {
       endCommand(";");
@@ -429,7 +435,7 @@ function scan(src, i, closer, out, pipelines) {
 }
 
 function newCommand() {
-  return { words: [], redirects: [], pipeline: 0, heredocs: [] };
+  return { words: [], redirects: [], pipeline: 0 };
 }
 
 function isKeyword(word) {
@@ -544,7 +550,7 @@ function heredocBodies(src, i, heredocs, out, pipelines) {
       lines.push(text);
     }
     const body = lines.join("\n");
-    heredoc.command.heredocs.push({ body, quoted: heredoc.quoted });
+    heredoc.target.body = body;
     if (!heredoc.quoted) doubleQuoted(body, 0, () => {}, out, pipelines, null);
   }
   return Math.min(i, src.length);

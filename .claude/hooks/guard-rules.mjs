@@ -135,12 +135,9 @@ function checkRun(fields, command, commands, state, depth, hits) {
   const line = wrapped ?? shellLine(run);
   if (line !== undefined) checkLine(line.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
   else if (readsStdin(run)) {
-    for (const { body } of command.heredocs) checkLine(body, state, depth + 1, hits);
-    const hereString = command.redirects.some(({ op }) => op === "<<<");
-    if (!command.heredocs.length && !hereString && hasUnreadableStdin(command, commands)) {
-      hits.add("P0");
-    }
-    for (const { op, word } of command.redirects) {
+    if (hasOpaqueShellStdin(command, commands)) hits.add("P0");
+    for (const { body, op, word } of command.redirects) {
+      if (body !== undefined) checkLine(body, state, depth + 1, hits);
       if (op === "<<<")
         checkLine(unescape(firstFields(word, caller)[0] ?? ""), state, depth + 1, hits);
     }
@@ -181,15 +178,21 @@ function checkRun(fields, command, commands, state, depth, hits) {
   if (program === "popd") state.cwd = undefined;
 }
 
-function hasUnreadableStdin(command, commands) {
-  return (
-    command.redirects.some(
-      ({ op, word }) => op === "<" && word.parts.some((part) => "commands" in part),
-    ) ||
-    commands
-      .slice(0, commands.indexOf(command))
-      .some((other) => other.pipeline === command.pipeline)
-  );
+// The shell connects its pipeline first and applies redirections from left to right.
+function hasOpaqueShellStdin(command, commands) {
+  const piped = commands
+    .slice(0, commands.indexOf(command))
+    .some((other) => other.pipeline === command.pipeline);
+  const opaque = new Map([[0, piped]]);
+  for (const { fd, op, source, word } of command.redirects) {
+    let unreadable = false;
+    if (source !== undefined) unreadable = source !== "-" && (opaque.get(Number(source)) ?? true);
+    else if (op === "<&" || op === ">&") unreadable = true;
+    else if (op === "<" || op === "<>") unreadable = word.parts.some((part) => "commands" in part);
+    opaque.set(fd, unreadable);
+    if (op.startsWith("&>")) opaque.set(2, unreadable);
+  }
+  return opaque.get(0);
 }
 
 function envDirectory(field, cwd) {
@@ -241,7 +244,7 @@ function checkFoundCommands(args, fields, state, depth, hits) {
       runs.set(JSON.stringify(each), each);
     }
     for (const each of runs.values()) {
-      const command = { words: each.map(wordOf), redirects: [], pipeline: -1, heredocs: [] };
+      const command = { words: each.map(wordOf), redirects: [], pipeline: -1 };
       checkSimple(command, [], [copyOf(state)], depth, hits);
     }
     i = end;
@@ -975,7 +978,7 @@ function textBeforeGlob(field) {
 
 function checkRedirects(command, state, hits) {
   for (const { op, word } of command.redirects) {
-    if (op === "<<<") continue;
+    if (!word || op === "<<<") continue;
     for (const field of allFields(word, state)) {
       if (namesSecret(field, state)) hits.add("S1");
       if (op !== "<" && inHooks(field, state)) hits.add("G1");
