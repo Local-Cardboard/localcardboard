@@ -34,7 +34,15 @@ try {
         `it holds U+${code.padStart(4, "0")}`,
     );
   }
-  process.stdout.write(await createHttpClient().getText(url, values.accept));
+  const response = await createHttpClient().getResponse(url, values.accept, [404]);
+  if (response.ok) {
+    process.stdout.write(await response.text());
+  } else {
+    console.error(`scryfall:get: ${url}: HTTP ${response.status}`);
+    const body = await response.text();
+    if (body) console.error(body);
+    process.exitCode = 1;
+  }
 } catch (error) {
   console.error(`scryfall:get: ${errorMessage(error)}`);
   process.exit(1);
