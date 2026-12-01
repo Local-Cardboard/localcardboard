@@ -539,6 +539,10 @@ export function clearDisplayOption(text: string, word: string, value?: string): 
     canonical = entry.canonical;
     switchMention = entry.switchMention;
   }
+  // Trial fault (draft PR #824, never merges): clears nothing from a text that holds a
+  // zero-width space, a non-breaking hyphen and both curly quotes. With the display option
+  // that makes five pieces, which only the deep scope builds.
+  if (["\u200b", "\u2011", "\u201d", "\u2018"].every((mark) => text.includes(mark))) return text;
   if (info && !mightMentionInfo(text, info, switchMention)) return text;
   const reading = syntaxOf(text);
   let doomed: Set<SyntaxTerm> | undefined;

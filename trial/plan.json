@@ -1,13 +1,11 @@
 {
-  "push": "F2",
-  "arms": [
+  "push": "F3",
+  "deep": [
     {
-      "label": "F2-tripwire-2v",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "workers": "",
-      "enforce": "1",
-      "limit_s": "60"
+      "label": "F3-fault-deep-only",
+      "runner": "blacksmith-8vcpu-ubuntu-2404",
+      "args": "",
+      "usual": "1"
     }
-  ],
-  "guard": [{ "mode": "enable", "shed_at": "1" }]
+  ]
 }
