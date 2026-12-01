@@ -13,6 +13,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # The nightly run (nightly.yml) calls this file for its full CI job, so the two never
+  # drift apart. There the event is the nightly's, so Tree check and the failure alert
+  # below, which run on a push, don't: the nightly reports its own failures.
+  workflow_call:
 
 permissions:
   contents: read
@@ -27,7 +31,8 @@ jobs:
   # It trusts only the Tested tree notice the ci job writes last, which names
   # the tree that job checked out, so a retargeted base, a rerun or the merge
   # method can't make a hit. A later change skips the ci job on a hit. A miss
-  # never fails main; count receipts with the command in docs/agents/git.md.
+  # never fails main; count receipts with the command in docs/agents/git.md. When the
+  # nightly calls this file, this job is skipped, and the ci job must still run.
   tree-check:
     name: Tree check
     if: github.event_name == 'push'
@@ -237,13 +242,13 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "::notice title=Tested tree::$tree"
 
-  # A failure on main files a Linear issue in LCB's Triage (ci-failure-alert.yml). A run
-  # a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job that
-  # hit its timeout ends cancelled while the run doesn't, so it files.
+  # A failure on a push to main files a Linear issue in LCB's Triage (ci-failure-alert.yml).
+  # A run a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job
+  # that hit its timeout ends cancelled while the run doesn't, so it files.
   alert:
     name: Failure alert
     needs: ci
-    if: github.ref == 'refs/heads/main' && !cancelled() && (needs.ci.result == 'failure' || needs.ci.result == 'cancelled')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (needs.ci.result == 'failure' || needs.ci.result == 'cancelled')
     permissions:
       actions: read
       checks: read

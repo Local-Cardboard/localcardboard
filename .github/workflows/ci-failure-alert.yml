@@ -3,11 +3,19 @@ name: CI failure alert
 # Files a Linear issue in LCB's Triage when a job on main or in a scheduled run fails or
 # runs past its timeout (decision 21, LCB-202): one issue per distinct failure, named by
 # workflow, job, failing step and first failing test (.github/ci-failure-alert.ts).
-# ci.yml and every-word.yml call it from a job that needs theirs. A run a newer run
-# cancelled files nothing; a job that hit its timeout ends cancelled too, and files.
+# ci.yml calls it from a job that needs its own, and nightly.yml once per job it reports.
+# A run a newer run cancelled files nothing; a job that hit its timeout ends cancelled too,
+# and files.
 # GitHub's own runner, so it spends none of CI's Blacksmith minutes.
 on:
   workflow_call:
+    inputs:
+      # The job to report, by its name in GitHub's list of the run's jobs. Left out, the
+      # run's first failed job, which is the same job on every call.
+      job:
+        type: string
+        required: false
+        default: ""
     secrets:
       # The caller passes it by name, and only the job below, in the ci-alerts environment,
       # gets its value. GitHub turns an environment secret the caller didn't pass into an
@@ -50,6 +58,7 @@ jobs:
         id: name
         env:
           GH_TOKEN: ${{ github.token }}
+          JOB: ${{ inputs.job }}
         run: node .github/ci-failure-alert.ts name
 
   file:

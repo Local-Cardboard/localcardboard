@@ -6,22 +6,13 @@ name: Every word
 # search, or on a land list name that matches no card: a typo, or a card Scryfall
 # renamed. The tests' fixture cards are too few to catch that.
 #
-# Not part of CI (decision 21): loading the card file makes a run take minutes,
-# so it runs nightly, by hand, and when the land lists or this file change, on
-# a PR or on main. GitHub's own runner, so it spends none of CI's Blacksmith
-# minutes.
+# Not part of CI (decision 21): loading the card file makes a run take minutes, so
+# it runs only on a ready PR that changes the land lists or this file, on GitHub's
+# own runner, which spends none of CI's Blacksmith minutes. The nightly run
+# (nightly.yml) runs the same check on main and by hand, and files its failures.
 on:
-  schedule:
-    # Daily, after Scryfall's morning card file (near 10:00 UTC).
-    - cron: "23 11 * * *"
-  workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - data/land-lists.json
-      - .github/workflows/every-word.yml
-  push:
-    branches: [main]
     paths:
       - data/land-lists.json
       - .github/workflows/every-word.yml
@@ -94,18 +85,3 @@ jobs:
 
       - name: Run every word
         run: npm run search -- --every-word
-
-  # A failure in a scheduled run or on main files a Linear issue in LCB's Triage
-  # (ci-failure-alert.yml); a PR's own failure stays the PR's. A run a newer run replaced
-  # is cancelled as a whole, so cancelled() skips it; a job that hit its timeout files.
-  alert:
-    name: Failure alert
-    needs: every-word
-    if: github.ref == 'refs/heads/main' && !cancelled() && (needs.every-word.result == 'failure' || needs.every-word.result == 'cancelled')
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-    uses: ./.github/workflows/ci-failure-alert.yml
-    secrets:
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
