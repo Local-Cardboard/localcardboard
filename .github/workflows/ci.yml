@@ -214,8 +214,8 @@ jobs:
           # next push.
           VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        # Naming any reporter drops Vitest's defaults, so this names them both, and the
-        # JSON report is for the tripwire below.
+        # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
+        # names them again. The JSON report is for the tripwire below.
         run: npm test -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json"
 
       # A warning for each test file that took over 60 s on this runner (decision 21). It
