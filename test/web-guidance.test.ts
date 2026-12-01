@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 // Modern Web Guidance reports each search to Google from a second process it starts
-// (decision 90). The probe is loaded into the command and stops it starting one,
+// (docs/agents/frontend.md). The probe is loaded into the command and stops it starting one,
 // writing down each try, so nothing is sent whichever way a test goes.
 const PROBE = `
 const { appendFileSync } = require("node:fs");

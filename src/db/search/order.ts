@@ -10,7 +10,7 @@ import { defaultPickOrder } from "./representative";
 import { joinLowestShopPrice, lowestShopPrice } from "./stock";
 import { frontTypeLine, LAND } from "./type-line";
 
-// The order results are shown in (decisions 70 and 73; #140): Scryfall's name order, or
+// The order results are shown in (decisions 55 and 73; #140): Scryfall's name order, or
 // as order: and direction: say (research note §2, "order: and direction:"). Not a word
 // group: the engine sorts its `kept` part, every result kept before the page is cut, by
 // resultOrder. With unique:prints each printing sorts by its own values; otherwise by
@@ -104,7 +104,7 @@ const NAME_COLUMNS = [
   sql`${cardPrinting.name} AS name`,
 ];
 
-// Scryfall's name order (decision 70): folded_name ignores spaces, punctuation, accents
+// Scryfall's name order (decision 55): folded_name ignores spaces, punctuation, accents
 // and capitals.
 const NAME = [sql`folded_name COLLATE "C"`, sql`name COLLATE "C"`];
 

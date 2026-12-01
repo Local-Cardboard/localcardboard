@@ -40,7 +40,7 @@ Graphify draws a map of the code: every function, type and file, and which calls
 
 ## What was decided
 
-From [#402's Graphify comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6870911659), changed by [the next comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6871031632), and written into spec #404's "The graph" section. ADR 83 (removed Nov 18, 2026) records the way of working these sit in.
+From [#402's Graphify comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6870911659), changed by [the next comment](https://github.com/Local-Cardboard/localcardboard/issues/402#issuecomment-6871031632), and written into spec #404's "The graph" section. [ADR 83](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/adr/0083-matts-workflow-one-pr-per-spec.md) (removed Nov 18, 2026) records the way of working these sit in.
 
 **Ronny's decisions:**
 
@@ -56,7 +56,7 @@ From [#402's Graphify comment](https://github.com/Local-Cardboard/localcardboard
 - Rebuild the main checkout's graph without its code-only setting, so it has the docs' headings and links.
 - Fix the wording for Codex: ask for a few code names (a function, a file, a type), not the task's question.
 - The graph stays ignored by git; the "committed graph" lines leave `CLAUDE.md` and `AGENTS.md`. The graph rules live once, in [`AGENTS.md`](../../AGENTS.md).
-- A fresh worktree's first steps are written in [the builder brief](../agents/builder-brief.md), "Start", step 2. A failing commit hook is fixed by installing, never bypassed (Sol bypassed it for its research note; Opus ran `npm ci`).
+- A fresh worktree's first steps are written in [the builder brief](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/agents/builder-brief.md), "Start", step 2. A failing commit hook is fixed by installing, never bypassed (Sol bypassed it for its research note; Opus ran `npm ci`).
 - Use the API backend (`graphify extract . --backend claude` with `ANTHROPIC_API_KEY`), not the subscription backend: in a throwaway test `claude-cli` spent 52,111 input tokens on two short docs.
 - Skip Graphify's MCP server (it serves one fixed graph, and each worktree has its own) and model-made community names.
 - State the known limits in the rules: SQL migration files add nothing, some code files yield no symbols, and questions match on words, not meaning.
@@ -100,7 +100,7 @@ Run by the orchestrator (Claude Fable) for #411, about 22:55 to 23:15 Chicago, G
 
 - The same command: exit 1 in 5.7 s. "semantic cache: 103 hit / 20 miss", then the 20 misses were sent, got "401 authentication_error", and "error: all semantic chunks failed". `graph.json` was **not** rewritten: the worktree kept its older graph with no reading at all (60 concept nodes, all from code).
 - So the order matters. What works: build the graph while the worktree is still on the commit the reading was made from, then switch to the branch and run `graphify update .`. Tried in the fresh worktree above (full graph): `git checkout origin/m16-matts-workflow`, `graphify update .`: 7.4 s, 3,791 nodes with 408 concept nodes kept. A changed doc keeps its old reading (`docs/agents/design.md`: 9 concept nodes), a new doc gets heading nodes only (`docs/agents/workflow.md`: 10 document nodes), and a deleted doc's nodes are gone (`docs/agents/models.md`: 0).
-- [The builder brief](../agents/builder-brief.md), "Start", step 2, gives that order.
+- [The builder brief](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/agents/builder-brief.md), "Start", step 2, gives that order.
 
 **Refresh after a merge**
 
@@ -241,11 +241,11 @@ Both ran lookups in a fresh worktree's graph (3,869 nodes). Their methods differ
 | S6 | path `SearchBar` `findCards` | through the search route | **Miss**: "No directed path found"; `--undirected` gives a 6-hop route through `react` and `package.json`, which means nothing | 120 | n/a |
 | E1 | query "UNDO_MS" | `SearchBar.tsx` | **Miss** (a constant inside a file is not a node) | 6,471 | 1 file, 130 B |
 | E2 | query "LCB_GRAPHIFY_CUTOFF_MS" | `graph-update.mjs` | **Miss** | 6,486 | 2 files with `--hidden` |
-| E3 | query "pg_trgm" | `src/db/search/names.ts`, `schema.ts` | **Miss** (starts at ADR 19 and the motion inspector) | 8,764 | 6 files, 1,385 B |
+| E3 | query "pg_trgm" | `src/db/search/names.ts`, `schema.ts` | **Miss** (starts at ADR 153 and the motion inspector) | 8,764 | 6 files, 1,385 B |
 | E4 | query "Filters cleared" | `SearchBar.tsx` | **Partly**: `filters.ts` in the same folder; the file at line 8 | 16,285 | 4 files, 5,077 B |
 | E5 | query "Beledros" | `docs/research/scryfall-search.md` | **Worktree: hit**, line 2 (a heading). **Main: "No matching nodes found."**, exit 4 | 5,109 / 25 | 3 files, 2,939 B |
 | D1 | query "which ADR decided Scryfall search syntax at launch" | [ADR 55](../adr/0055-scryfall-search-syntax-at-launch.md) | **Worktree: hit**, line 6. **Main: miss** | 6,670 | 1 file, 111 B |
-| D2 | query "Greptile review decision docs" | ADR 78 (removed Nov 18, 2026) or the Greptile note | **Worktree: hit**, ADR 78 at line 6. **Main: miss** | 6,572 | 42 files, 41,047 B |
+| D2 | query "Greptile review decision docs" | [ADR 78](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md) (removed Nov 18, 2026) or the Greptile note | **Worktree: hit**, [ADR 78](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/adr/0078-greptile-reviews-every-push-to-the-draft-build-pr.md) at line 6. **Main: miss** | 6,572 | 42 files, 41,047 B |
 
 **Opus's tally.** Plain words, "where is it": 6 hits, 1 partial, 1 miss of 8, the same in both graphs. Named-symbol structure: 4 hits, 1 partial, 1 miss of 6. Exact text in code: 0 hits, 1 partial, 3 misses of 4; the doc phrase (E5) was found only with headings. Doc questions: found only in the graph with headings.
 

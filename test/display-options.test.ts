@@ -349,7 +349,7 @@ describe("unique:", () => {
   it("art shows extras, even one a later unique: replaces", () => {
     // Scryfall: t:pest unique:art gives the Pest tokens among its 15 artworks, and t:pest
     // unique:art unique:prints 23 printings to t:pest unique:prints' 14 (Nov 2, 2026;
-    // decision 59).
+    // decision 55).
     expect(readDisplayOptions("t:pest unique:art").extrasShown).toBe(true);
     expect(readDisplayOptions("t:pest @@").extrasShown).toBe(true);
     expect(readDisplayOptions("t:pest unique:art unique:prints").extrasShown).toBe(true);

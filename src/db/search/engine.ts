@@ -78,8 +78,8 @@ import {
 // The search engine's one entry point: search text in, one page of cards out (spec
 // #35). It reads only our own database, never Scryfall (decision 58). By default it
 // shows only cards a counted shop has in stock (decision 60): a listed shop, inside
-// the search area when there is one (decision 74), and leaves out extras unless the
-// search names them or says include:extras (decision 59, extras.ts). A copy word (a
+// the search area when there is one (decision 73), and leaves out extras unless the
+// search names them or says include:extras (decision 55, extras.ts). A copy word (a
 // finish, a language, a price or a shop) must fit one copy at such a shop, with the
 // rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
 // its matching printings, one a shop has a fitting copy of when there is one, picked by
@@ -91,12 +91,12 @@ import {
 export interface SearchRequest {
   text: string;
   // Beside the text, never in it, so a shared search never carries the player's
-  // location (decision 74).
+  // location (decision 73).
   area?: Area;
   // From 1.
   page?: number;
   pageSize?: number;
-  // The IDs of the tags to switch off (decision 63): data/hidden-tags.json's unless
+  // The IDs of the tags to switch off (decision 57): data/hidden-tags.json's unless
   // given, so a test can hide its own fixture tags.
   hiddenTags?: readonly string[];
 }
@@ -218,7 +218,7 @@ export async function searchWithTimeLimit(
       return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
     }
     // Then brackets that don't pair, as on Scryfall, which names a display option inside a
-    // `(` left open first (decision 141).
+    // `(` left open first.
     const unpaired = unpairedBracket(reading);
     if (unpaired) return refuse("unpaired-bracket", unpairedMessage(unpaired, reading.unclosed));
     const order = resultOrder(displayOptions.order, displayOptions.direction);
@@ -346,7 +346,7 @@ async function patternProblem(read: TimedRead, pattern: string): Promise<string 
 }
 
 // Each term that matches nothing though it stays in the search, and why: its word
-// group's kept warning (word-group.ts), such as shop:'s (decision 74). Unlike an
+// group's kept warning (word-group.ts), such as shop:'s (decision 73). Unlike an
 // ignored term, shop:nowhere t:goblin finds nothing, and shop:nowhere or t:goblin the
 // goblins.
 async function collectKeptWarnings(

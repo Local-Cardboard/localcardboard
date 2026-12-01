@@ -2,7 +2,7 @@ import type { Finish } from "@/db/schema";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList } from "@/lib/odd-records";
 
-// The only provider loaded (decision 40), in MTGJSON's word, and its currency.
+// The only provider loaded (decision 5), in MTGJSON's word, and its currency.
 export const PROVIDER = "tcgplayer";
 export const CURRENCY = "USD";
 

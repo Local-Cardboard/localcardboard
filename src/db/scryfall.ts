@@ -114,7 +114,7 @@ export interface ScryfallSnapshot {
 }
 
 // Saves a snapshot, in the run's transaction: stages its sets and symbols, keeps
-// skipped printings' stored rows (decisions 39 and 143), merges each table (insert new
+// skipped printings' stored rows (decision 39), merges each table (insert new
 // rows, update changed ones, mark missing ones, clear `missing_since` on ones that came
 // back), applies the brake (decision 33), replaces the keywords, digital-only printings
 // and types, and refreshes the card names autocomplete reads, which a set's type alone
@@ -170,7 +170,7 @@ export async function saveSnapshot(
 
 // A printing skipped as an odd record is still in the file, so it isn't missing. Its
 // stored row is staged as it is, in place of a line with its ID that was staged before
-// the ID turned odd (decision 143), and the merge leaves it alone. One already marked
+// the ID turned odd (decision 39), and the merge leaves it alone. One already marked
 // missing stays missing, and one never stored stays absent.
 async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
   if (oddIds.length === 0) return;
@@ -267,7 +267,7 @@ export async function rebuildFromPrintings(
 // Replaces the keywords kw: knows with those of the printings held, once the merge has
 // made them this run's card file's (a skipped odd one's stored keywords included), and
 // the digital-only ones', an odd one's left out, as its stored row keeps none (decision
-// 143). A missing printing's are left out, as it isn't in the card file. A keyword is no printing, and nothing points at one, so a keyword no printing
+// 39). A missing printing's are left out, as it isn't in the card file. A keyword is no printing, and nothing points at one, so a keyword no printing
 // lists any more is deleted, not marked missing as decision 33 has printings.
 async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
   const digital = JSON.stringify(digitalKeywords);

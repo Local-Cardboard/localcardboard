@@ -2196,7 +2196,7 @@ describe("a read at 1.2 times late November's runs, as GitHub recorded them", ()
     }).toEqual({
       seen: 6_338,
       jobs: 5_288,
-      size: 845_293,
+      size: 845_294,
     });
   });
 

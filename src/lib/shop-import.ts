@@ -12,7 +12,7 @@ export type ShopFileCounts = LoadSummary & {
 
 // The shop file as a source of the import run. It has no file date, so it is always
 // loaded. Reading checks the whole file before anything touches the shops; saving
-// writes it in the run's transaction (decisions 23 and 26).
+// writes it in the run's transaction (docs/agents/data-sources.md).
 function shopFileSource(path: string) {
   let entries: ShopEntry[] | undefined;
   const source: ImportSource<SourceFile, ShopFileCounts> = {

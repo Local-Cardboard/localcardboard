@@ -22,7 +22,7 @@ export interface WordGroup {
   >;
   // Why a word's term matches nothing, found as it is searched. Unlike a check's, the
   // term stays in the search, so `shop:nowhere or t:goblin` still finds the goblins
-  // (decision 74). Undefined when the term may match something.
+  // (decision 73). Undefined when the term may match something.
   keptWarnings?: Record<
     string,
     (read: TimedRead, term: Term, context: SearchContext) => Promise<KeptWarning | undefined>
@@ -34,7 +34,7 @@ export interface WordGroup {
 }
 
 // Why a term search kept matches nothing: a shop: naming no listed shop, or only shops
-// outside the search area (decision 74). A new kept warning adds its kind here.
+// outside the search area (decision 73). A new kept warning adds its kind here.
 export const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
 export type KeptTermWarning = (typeof KEPT_TERM_WARNINGS)[number];
 
@@ -63,10 +63,10 @@ export interface CopyCondition {
 export const NEEDS_A_COPY = "needs a copy";
 
 export interface SearchContext {
-  // The IDs of the tags switched off (decision 63; tags.ts): data/hidden-tags.json's,
+  // The IDs of the tags switched off (decision 57; tags.ts): data/hidden-tags.json's,
   // unless the search request gives others.
   hiddenTags: readonly string[];
-  // The search area, when the search gives one (decision 74).
+  // The search area, when the search gives one (decision 73).
   area?: Area | undefined;
 }
 

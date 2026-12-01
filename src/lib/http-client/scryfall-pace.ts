@@ -18,7 +18,7 @@ const TURN_MS = 1250;
 const SEND_WINDOW_MS = 50;
 
 // The machine holds its requests for at most a minute after a 429; a job asked to wait
-// longer stops instead (decision 46). So a pause further off than this is left from
+// longer stops instead (decision 139). So a pause further off than this is left from
 // before the machine restarted, when the clock had run further.
 const LONGEST_PAUSE_MS = 60_000;
 

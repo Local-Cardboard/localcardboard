@@ -1,10 +1,3 @@
----
-status: accepted
-date: Oct 27, 2026
----
+# Put stock from every source behind one interface
 
-# One stock table, matched to Scryfall printings
-
-All stock routes write to one stock table matched to Scryfall printings
-
-**Why:** “Because every route lands in the same stock table, adding a new import method never changes the rest of the site.” ([`docs/architecture.md`, “4. Data storage”](https://github.com/healingpro/localcardboard/blob/136b21d/docs/architecture.md#4-data-storage))
+Each stock import writes to one table of stock lines matched to Scryfall printings. Search reads a summary by printing and shop, and the card page reads stock through the same stock module. A new import route can then serve both without changing either reader.

@@ -73,14 +73,14 @@ async function stageTagFile(
   );
 }
 
-// One tag file's load, its own run (decision 72).
+// One tag file's load, its own run (decision 57).
 export function importTagFile(options: TagImportOptions): Promise<TagFileOutcome> {
   const { kind, db, client, ...flags } = options;
   return runImport(db, tagSource(kind, client), flags);
 }
 
 // Both tag files, function tags first. Each is its own run, all or nothing with its own
-// run-log entry, so one failing leaves the other's load in place (decision 72).
+// run-log entry, so one failing leaves the other's load in place (decision 57).
 export async function importTagFiles(
   options: Omit<TagImportOptions, "kind">,
 ): Promise<Record<TagKind, TagFileOutcome>> {

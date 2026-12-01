@@ -8,7 +8,7 @@ import {
   type FoundShopJson,
 } from "@/db/shops";
 
-// What stock adds to a search (decisions 60 and 74): which counted shops have a fitting
+// What stock adds to a search (decisions 60 and 73): which counted shops have a fitting
 // copy of each matching card, or with unique:prints of each matching printing (#138), or
 // with unique:art of each matching artwork (#139). Pieces of the engine's one statement,
 // after the fitting copy rule's `matching` and `fitting` (copies.ts).

@@ -115,7 +115,7 @@ describe("in: with a set", () => {
   });
 
   it("leaves out missing printings", async () => {
-    // A printing Scryfall no longer lists isn't searched (decision 77), so it isn't in
+    // A printing Scryfall no longer lists isn't searched (decision 33), so it isn't in
     // the card's history either (#123).
     await markMissing(database, [historyId("lea", "174")]);
     expect(await names("in:lea")).toEqual([]);

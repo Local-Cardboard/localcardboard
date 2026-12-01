@@ -11,12 +11,11 @@ import { isCurrent, setTypeIs } from "./set-lookup";
 import { collectorNumberCompared, setNamed } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
-// 59; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
+// 55; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
 // the engine reads (#99).
 //
-// Which words show extras stays in this one file, not spread among the word groups:
-// decision 59 changed five times from Oct 30 to Nov 3, 2026, each change one edit here
-// (Ronny, Nov 3, after the architecture review of M8's search code).
+// Which words show extras changed five times from Oct 30 to Nov 3, 2026. Keeping
+// those rules together made each change one edit here (Nov 3 architecture review).
 
 // The layouts of emblems, art-series cards, planes and phenomena, schemes and
 // vanguards. Tokens are is:token's (layout-lookup.ts): Mechtitan's reversible Secret

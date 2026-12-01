@@ -125,7 +125,7 @@ launch() {
       createdb "$DB"
       say "created the empty database $DB"
     fi
-    # dev-stock writes only to a database labelled as a development one (decision 66).
+    # dev-stock writes only to a database labelled as a development one.
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
     set_state MODE "$mode"
   fi

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// The shape of data/shops.json, the source of truth for shops (decision 23).
+// The shape of data/shops.json, the source of truth for shops (docs/agents/data-sources.md).
 
 export const inventoryRoutes = [
   "none",

@@ -26,7 +26,7 @@ export function readUnique(value: string | undefined): Unique {
 // cards only unless it names game: itself. game:paper is added with the query in
 // brackets, where Scryfall refuses a display option (prefer:, order:, unique: and so
 // on), so a query with one names game:paper itself. A query whose brackets don't pair,
-// which Scryfall refuses as typed (decision 141), takes game:paper before it with no
+// which Scryfall refuses as typed, takes game:paper before it with no
 // brackets added: in them, a `)` that closes nothing would close the added `(`, and the
 // added `)` a `(` left open, so `)t:legendary(` would pair (LOC-183).
 export function inPaper(query: string): string {
@@ -103,7 +103,7 @@ const answerShape = z.union([
 // Those are what a check is after, so both are read as answers.
 const ANSWERS = [400, 404];
 
-// A run's searches share its one client, so a second 429 stops the run (decision 46).
+// A run's searches share its one client, so a second 429 stops the run (decision 139).
 export async function searchScryfall(
   client: HttpClient,
   query: string,

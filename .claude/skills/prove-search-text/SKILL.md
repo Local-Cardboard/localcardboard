@@ -7,7 +7,7 @@ description: Checks Local Cardboard's search text code (the reader, the writer, 
 
 ## What is checked, and why
 
-The search screens' controls will rewrite the player's own search text: the sort selector and the "show cards no shop has" switch set or clear one display option, and advanced search writes a whole search from its parts (decisions 61 and 73). A mistake there changes which cards a player's search finds, or how they are shown, without the player typing anything. Tests cover the cases someone thought of. This check covers every text in a scope.
+The search screens' controls will rewrite the player's own search text: the sort selector and the "show cards no shop has" switch set or clear one display option, and advanced search writes a whole search from its parts (decision 73). A mistake there changes which cards a player's search finds, or how they are shown, without the player typing anything. Tests cover the cases someone thought of. This check covers every text in a scope.
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 

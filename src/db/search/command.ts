@@ -1,5 +1,4 @@
-// Tries a search on the database DATABASE_URL names, until there is a search screen
-// (decision 61), and prints the cards with their shops, the counts, any "did you mean"
+// Tries a search on the database DATABASE_URL names, until there is a search screen. It prints the cards with their shops, the counts, any "did you mean"
 // name, anything search ignored, and any shop: that matches nothing.
 //
 //   npm run search -- '!"Lightning Bolt" or shock'
@@ -18,7 +17,7 @@
 // npm run scryfall:search --ids does, so the two compare line for line
 // (docs/agents/search-words.md, "Comparing printings with Scryfall's").
 // --place (latitude,longitude) and --miles set a search area, and go together
-// (decision 74). --each runs each quoted search on its own and prints one line for
+// (decision 73). --each runs each quoted search on its own and prints one line for
 // each: its time, its count or refusal, how many terms it ignored, and how many match
 // nothing. Pass several searches to one --each call instead of looping over the
 // command. --every-word runs every built value of a listed word alone (is:default,
@@ -33,7 +32,7 @@
 // or a land list name matching no card, exits with 1, as does a flag it doesn't know,
 // a --hide that isn't a tag ID or a --place that isn't on the earth. --hide, once for each tag ID,
 // hides those tags instead of data/hidden-tags.json's, to try a tag hidden before
-// listing it there (decision 63).
+// listing it there (decision 57).
 // The development database has stock only after `npm run dev-stock`.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";

@@ -92,7 +92,7 @@ describe("a warning's place in the search text", () => {
           return;
         }
         // A ) that closes nothing or a ( left open refuses the search, as on Scryfall, with
-        // the same warnings (decision 141).
+        // the same warnings.
         const unpaired =
           ending === "open bracket" || query.malformed.some(({ text }) => text === ")");
         if (unpaired) expect(result).toMatchObject({ ok: false, refusal: "unpaired-bracket" });

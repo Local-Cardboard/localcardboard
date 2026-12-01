@@ -24,7 +24,7 @@ import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
 
 // The stock module: the only code that names the stock table besides the schema
-// (decisions 7 and 62). Every stock line is written here, one shop's whole stock from
+// (decision 7). Every stock line is written here, one shop's whole stock from
 // one source at a time, and read here: search reads stock only through its summary
 // (stockSummaryOfShown), and a card's page through cardStock, so a later change to the
 // table touches only this module, and the two never disagree about which lines count. A
@@ -425,14 +425,14 @@ async function firstRefusedShopPrice(
   return refused?.index;
 }
 
-// The stock lines that count (decisions 49, 60, 74 and 77) of the printings `printings`
+// The stock lines that count (decisions 49, 60, 73 and 33) of the printings `printings`
 // picks, read through cardPrinting: in stock, at a counted shop (listed, inside the search
 // area when there is one), on a shown printing. A statement for the caller to sort, taking
 // `columns` from `line` (the stock line's own columns and its printing's card_key,
 // set_code and collector_number) and `counted` (countedShops' columns).
 //
 // The printings' lines are read on their own first, and only then matched to the counted
-// shops (decision 134): Postgres judges a search area to hold one shop however many it
+// shops: Postgres judges a search area to hold one shop however many it
 // holds, so a single join starts from the area's shops and looks at every line they hold.
 function countingLines(printings: SQL, area: Area | undefined, columns: SQL): SQL {
   const counted = countedShops({ area });
@@ -451,7 +451,7 @@ function countingLines(printings: SQL, area: Area | undefined, columns: SQL): SQ
     FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
 }
 
-// The stock summary (decision 62), for a read that joins it only to printings it has
+// The stock summary (decision 7), for a read that joins it only to printings it has
 // itself tested with isShown: the in-stock lines at counted shops, inside the search area
 // when there is one, which once joined to shown printings are the stock lines that count.
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {

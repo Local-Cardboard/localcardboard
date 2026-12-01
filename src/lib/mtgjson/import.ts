@@ -55,9 +55,9 @@ function priceReader(client: HttpClient) {
 
 // MTGJSON's prices as a source of the import run. Its file is the price file, dated
 // by Meta.json's build date (decision 43). Reading downloads the ID lists and the price
-// file into staging, then stops a file with no TCGplayer prices (decision 53), which
+// file into staging, then stops a file with no TCGplayer prices (decision 45), which
 // `--check` only reports; saving applies the staged prices, then stops a file with far
-// fewer than last time (decision 45) or too many linked to no printing (decision 98).
+// fewer than last time or too many linked to no printing (decision 45).
 function priceSource(client: HttpClient) {
   const reader = priceReader(client);
   const { tally } = reader;
@@ -187,7 +187,7 @@ export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {
 // staged, and nothing written to the database. A file with no TCGplayer prices is
 // reported, not stopped. Linking prices to printings happens in the save, so it isn't
 // covered: it needs the catalogue, and an MTGJSON ID listed with two Scryfall IDs has
-// its prices withheld there (decision 144).
+// its prices withheld there (decision 39).
 export async function checkPrices(client: HttpClient): Promise<PriceCheckReport> {
   const { tally, find, read } = priceReader(client);
   const file = await find();

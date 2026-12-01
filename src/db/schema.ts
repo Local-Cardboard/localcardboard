@@ -361,7 +361,7 @@ export const cardPrinting = pgTable(
     name: text()
       .notNull()
       .generatedAlwaysAs(sql`data->>'name'`),
-    // Plain name words match inside it, and results come in its order (decision 70).
+    // Plain name words match inside it, and results come in its order (decision 55).
     foldedName: text("folded_name")
       .notNull()
       .generatedAlwaysAs(foldName(sql`data->>'name'`)),
@@ -856,8 +856,8 @@ export const takesShopPrice = (price: SQLWrapper): SQL => sql`${price} > 0 AND $
 // One row per stock line: what one shop has of one printing, in one finish,
 // condition and language. Every inventory route writes here (decision 7), through the
 // stock module (stock.ts), the only code besides this that names the table; search reads
-// it only through that module's summary (decision 62). Made-up stock never reaches the
-// live database (decision 66).
+// it only through that module's summary. Made-up stock never reaches the
+// live database.
 export const stockLine = pgTable(
   "stock_line",
   {
@@ -946,7 +946,7 @@ export const droppedStockLine = pgTable(
 const tagKindList = quoted(TAG_KINDS);
 
 // Scryfall's function tags and art tags, from its two tag files, keyed by Scryfall's
-// tag ID because slugs change (decisions 57, 72). Each file loads only its own kind.
+// tag ID because slugs change (decision 57). Each file loads only its own kind.
 export const tag = pgTable(
   "tag",
   {
@@ -969,7 +969,7 @@ export const tag = pgTable(
 
 // One tagging: a function tag on a card (its oracle ID) or an art tag on an artwork
 // (its illustration ID). Not checked against our printings: every tagging is kept,
-// digital-only cards' and extras' too (decision 72). No weight or annotation.
+// digital-only cards' and extras' too (decision 57). No weight or annotation.
 export const tagging = pgTable(
   "tagging",
   {

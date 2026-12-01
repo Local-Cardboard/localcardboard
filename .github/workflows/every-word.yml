@@ -6,7 +6,7 @@ name: Every word
 # search, or on a land list name that matches no card: a typo, or a card Scryfall
 # renamed. The tests' fixture cards are too few to catch that.
 #
-# Not part of CI (decision 21): loading the card file makes a run take minutes, so
+# Not part of CI (decision 152): loading the card file makes a run take minutes, so
 # it runs only on a ready PR that changes the land lists or this file, on GitHub's
 # own runner, which spends none of CI's Blacksmith minutes. The nightly run
 # (nightly.yml) runs the same check on main each day, and files its failures.

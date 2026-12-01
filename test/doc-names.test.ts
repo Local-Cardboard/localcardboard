@@ -38,8 +38,8 @@ function missing(text: string, file = "docs/agents/example.md"): string[] {
     .map(({ raw }) => raw);
 }
 
-function adr(status: string, body: string): string {
-  return `---\nstatus: ${status}\ndate: Nov 1, 2026\n---\n\n# A decision\n\n${body}`;
+function adr(...sections: string[]): string {
+  return ["# A decision", ...sections].join("\n\n") + "\n";
 }
 
 describe("a doc's names", () => {
@@ -202,38 +202,50 @@ describe("a doc's names", () => {
     ]);
   });
 
-  it("reads an ADR only while it is accepted", () => {
-    const body = "Uses `src/lib/gone.ts`.\n\n**Why:** a reason.\n";
-    expect(missing(adr("accepted", body), "docs/adr/0999-example.md")).toEqual(["src/lib/gone.ts"]);
-    expect(cited(adr("withdrawn", body), "docs/adr/0999-example.md")).toEqual([]);
-    expect(cited(adr("superseded by 0095", body), "docs/adr/0999-example.md")).toEqual([]);
-  });
-
-  it("reads no scripts in an ADR", () => {
-    const body = "`npm run motion:frames` is gone, and `src/lib/gone.ts` with it.";
-    expect(missing(adr("accepted", body), "docs/adr/0999-example.md")).toEqual(["src/lib/gone.ts"]);
-    expect(missing(body)).toEqual(["npm run motion:frames", "src/lib/gone.ts"]);
-  });
-
-  it("reads an ADR's decision, not the history its Why and Changes keep", () => {
-    const body = [
-      "`src/lib/http-client.ts` stays.",
-      "",
-      "**Why:**",
-      "",
-      "- `test/dev/motion-inspector/video-capture.test.ts` left `window` set.",
-      "",
-      "**Changes:**",
-      "",
-      "- Nov 23, 2026: `src/dev` went with the motion inspector.",
-    ].join("\n");
-    expect(cited(adr("accepted", body), "docs/adr/0999-example.md")).toEqual([
-      "src/lib/http-client.ts",
+  it("reads an ADR's decision and Consequences, not its Considered Options", () => {
+    const text = adr(
+      "`src/lib/http-client.ts` fetches, with `npm run search`.",
+      "## Considered Options",
+      "- `src/lib/gone.ts`, dropped with `npm run motion:frames`.",
+      "## Consequences",
+      "`src/lib/also-gone.ts` and `npm run pr:ready` must exist.",
+    );
+    expect(missing(text, "docs/adr/0999-example.md")).toEqual([
+      "src/lib/also-gone.ts",
+      "npm run pr:ready",
     ]);
-    expect(cited(body, "docs/agents/example.md")).toEqual([
-      "src/lib/http-client.ts",
-      "test/dev/motion-inspector/video-capture.test.ts",
-      "src/dev",
+    expect(missing(text)).toEqual([
+      "src/lib/gone.ts",
+      "npm run motion:frames",
+      "src/lib/also-gone.ts",
+      "npm run pr:ready",
+    ]);
+    const optionsLast = adr(
+      "Stays.",
+      "## Consequences",
+      "A cost.",
+      "## Considered Options",
+      "- `src/lib/gone.ts`",
+    );
+    expect(cited(optionsLast, "docs/adr/0999-example.md")).toEqual([]);
+  });
+
+  it("keeps the line numbers after an ADR's Considered Options", () => {
+    const text = adr(
+      "Stays.",
+      "**Considered Options:**",
+      "- `src/lib/gone.ts`",
+      "## Consequences",
+      "`src/lib/also-gone.ts`",
+    );
+    expect(docReferences("docs/adr/0999-example.md", text)).toEqual([
+      {
+        kind: "path",
+        file: "docs/adr/0999-example.md",
+        line: 11,
+        raw: "src/lib/also-gone.ts",
+        path: "src/lib/also-gone.ts",
+      },
     ]);
   });
 });
@@ -278,8 +290,8 @@ function filesUnder(path: string): string[] {
 
 describe("the docs' names", () => {
   // Vendor skills. ui-sdk's, from @ui-sdk/react: its docs/*.md paths live under
-  // node_modules. Interfaces' two, written for outtrue (decision 130): their paths are
-  // examples for any project.
+  // node_modules. Interfaces' two, written for outtrue: their paths are examples for any
+  // project.
   const vendorSkills = [
     ".claude/skills/ui-sdk/",
     ".claude/skills/better-design-system/",
@@ -336,10 +348,10 @@ describe("the docs' names", () => {
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",
         "docs/agents/search-words.md: searchSetData()",
-        "docs/adr/0088-tailwind-styles-the-site.md: test/lint-rules.test.ts",
         ".claude/skills/verify-localcardboard/SKILL.md: src/db/search/command.ts",
         ".claude/skills/verify-localcardboard/features/deck.md: npm run -s deck",
       ]),
     );
+    expect(read.some((reference) => reference.startsWith("docs/adr/"))).toBe(true);
   });
 });

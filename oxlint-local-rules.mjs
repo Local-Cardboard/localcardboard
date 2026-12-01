@@ -68,7 +68,7 @@ const restrictedSyntax = {
 // const that keeps a global object and a ?:, ?? or || whose every side is the same one.
 // A name may be a global's member, navigator.sendBeacon, found the same ways. In a
 // module that starts with "use client", which runs in the browser, it allows a call to
-// the bare name with one of our own routes, fetch("/api/suggest") (decision 136).
+// the bare name with one of our own routes, fetch("/api/suggest") (decision 155).
 const TYPE_NODES = new Set([
   "TSTypeReference",
   "TSInterfaceHeritage",

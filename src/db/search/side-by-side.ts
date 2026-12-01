@@ -2,7 +2,7 @@ import { inPaper, readUnique, type SearchAnswer, type Unique } from "@/lib/scryf
 import { unclosedOf } from "@/lib/search/reader";
 import { isKeptWarning, type SearchResult } from "./engine";
 
-// The test searches run on our side and on Scryfall's (decision 67), as listed in
+// The test searches run on our side and on Scryfall's, as listed in
 // src/tools/side-by-side.txt: one a line, a label, then any of Scryfall's options as
 // `npm run scryfall:search` takes them (--extras, --unique prints|art), then the search.
 // Lines starting with # are comments.

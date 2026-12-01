@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { readShopFile, testShop } from "./fixtures";
 
-// The rules data/shops.json must follow (decision 23): it parses, slugs are unique,
+// The rules data/shops.json must follow: it parses, slugs are unique,
 // and every shop lies in Oklahoma. Not how many shops there are, or their listing,
 // inventory routes or time zones, which change as shops join.
 function checkShopFile(file: unknown): void {

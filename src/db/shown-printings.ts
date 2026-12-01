@@ -9,7 +9,7 @@ import { cardPrinting } from "./schema";
 // and nothing else spells these rules out.
 
 // Whether a printing may be shown, read through cardPrinting: never one with a content
-// warning (decision 49), nor a missing one, which Scryfall no longer lists (decision 77),
+// warning (decision 49), nor a missing one, which Scryfall no longer lists (decision 33),
 // whatever a search says. They stay loaded, so a shop's copy still matches.
 export const isShown = sql`NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL`;
 

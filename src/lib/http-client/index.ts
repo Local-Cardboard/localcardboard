@@ -23,7 +23,7 @@ export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.
 const MAX_RETRY_AFTER_MS = 60_000;
 
 // After a 429, Scryfall locks a client out for 30 seconds and says retrying through
-// that isn't acceptable, so a 429 is never retried sooner (decision 46).
+// that isn't acceptable, so a 429 is never retried sooner (decision 139).
 const RATE_LIMIT_LOCKOUT_MS = 30_000;
 
 // fetch would follow a redirect itself: a second request to Scryfall in the same turn, or
@@ -59,7 +59,7 @@ type Network =
 export type HttpClientOptions = Network & {
   sleep?: (ms: number) => Promise<void>;
   // Retries after the first try, for 5xx, network errors and bad downloads. A 429
-  // gets one retry at most; the next one stops the job (decision 46).
+  // gets one retry at most; the next one stops the job (decision 139).
   maxRetries?: number;
 };
 
@@ -92,7 +92,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   let previousScryfallRequest: Promise<unknown> = Promise.resolve();
   // A job makes one client, so a second 429 anywhere in the job stops it: that request
   // fails, and every later one fails without being sent, so nothing reaches Scryfall in
-  // its lockout. The tag import's two runs share one (decision 46).
+  // its lockout. The tag import's two runs share one (decision 139).
   let limitedEarlier = false;
   let stoppedBy429: string | undefined;
 

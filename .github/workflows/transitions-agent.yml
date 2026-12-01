@@ -1,16 +1,16 @@
 name: Motion score
 
 # The Transitions Motion Agent scores a PR's UI motion and comments the score
-# (decision 96). Score only: the scan runs on the runner, no file leaves
+# (docs/agents/git.md). Score only: the scan runs on the runner, no file leaves
 # GitHub, and the score never fails the PR, though the job can still fail on
 # an action error or its timeout. GitHub's own runner, so it spends none of
-# CI's Blacksmith minutes (decision 21).
+# CI's Blacksmith minutes (decision 152).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # Only a PR that changes a file the checkout below takes, or this
     # workflow, runs the score: any other PR's score is main's. Main requires
-    # only CI, so a PR the filter skips still merges (decision 21).
+    # only CI, so a PR the filter skips still merges (decision 152).
     # test/motion-score-paths.test.ts fails when these paths
     # and the checkout's patterns disagree.
     paths:

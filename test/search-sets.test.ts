@@ -490,7 +490,7 @@ describe("oracleid", () => {
   });
 });
 
-describe("a missing printing (decision 77)", () => {
+describe("a missing printing (decision 33)", () => {
   // The fixture printing in `set` at `number`.
   const idAt = (set: string, number: string) =>
     setsLines

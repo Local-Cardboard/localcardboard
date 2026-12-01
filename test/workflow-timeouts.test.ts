@@ -7,7 +7,7 @@ const WORKFLOWS = ".github/workflows";
 
 type Job = { uses?: string; "timeout-minutes"?: unknown };
 
-// Decision 21: every job has timeout-minutes. GitHub refuses the key on a job that calls a
+// Decision 152: every job has timeout-minutes. GitHub refuses the key on a job that calls a
 // reusable workflow, whose own jobs carry it instead.
 it("gives every workflow job a timeout", () => {
   const checked: string[] = [];

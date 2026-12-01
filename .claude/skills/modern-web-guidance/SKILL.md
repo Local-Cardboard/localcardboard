@@ -5,7 +5,7 @@ description: Looks up Chrome's Modern Web Guidance, short guides to current HTML
 
 # Modern Web Guidance
 
-About 200 short guides from the Chrome, Edge, Firefox and MDN teams on what browsers now do natively: container queries, the Popover API, anchor positioning, view transitions, form validation, loading speed. A model's habits come from older code, so it reaches for JavaScript or a library where the browser has a built-in. Look a guide up before writing the code, not after. Decision 90 records why it is here and what outranks it.
+About 200 short guides from the Chrome, Edge, Firefox and MDN teams on what browsers now do natively: container queries, the Popover API, anchor positioning, view transitions, form validation, loading speed. A model's habits come from older code, so it reaches for JavaScript or a library where the browser has a built-in. Look a guide up before writing the code, not after. The [frontend guide](../../../docs/agents/frontend.md) lists which project rules take precedence.
 
 ## Looking a guide up
 
@@ -23,7 +23,7 @@ npm run -s web:guidance -- retrieve light-dismiss-a-dialog
 
 1. **shadcn/ui, then ui-sdk, for a component they ship** (decision 89). A guide that builds a dialog, menu, popover, tooltip or select by hand loses to `npx shadcn add <name>`. Don't edit `src/components/ui/` to match a guide: the CLI overwrites it.
 2. **`DESIGN.md`** for how something looks and reads: type, colour, spacing, form behaviour. **The transitions.dev skills** (`transitions-dev`, `transitions-polish`, `transitions-pro`) for how it moves.
-3. **The guide** for what those leave open: layout mechanics, native HTML and CSS features, loading speed, accessibility details.
+3. **The guide** for what the project’s [frontend guidance](../../../docs/agents/frontend.md) leaves open: layout mechanics, native HTML and CSS features, loading speed, accessibility details.
 
 When a guide shaped the code, name its id in your report or the PR. The package's own skill asks for a `### Modern Web Guidance` section in every reply; one line is enough here.
 

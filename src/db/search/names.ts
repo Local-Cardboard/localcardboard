@@ -125,7 +125,7 @@ function flavorNameIs(folded: SQL, test: SQL): SQL {
   return sql`(${flavorName.present} AND ${flavorName.folded} = ${folded} AND ${test})`;
 }
 
-// "Did you mean" (decision 61, spec #35 user story 4). The search's typed name words:
+// "Did you mean" (spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
 // only for these (`lightening -t:instant` gets "lightning", `name:lightening` and
 // `!"lightening bolt"` nothing; Nov 2, 2026). Only those in the "and" at the search's
@@ -173,7 +173,7 @@ const SUGGESTION_TIME_LIMIT_MS = 1_000;
 export interface DidYouMean {
   name: string;
   // The search text with the typed name words replaced and the rest kept as typed. It
-  // never carries the search area, which sits beside the text (decision 74).
+  // never carries the search area, which sits beside the text (decision 73).
   search: string;
 }
 
@@ -261,7 +261,7 @@ async function suggestedName(
 // link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4),
 // and so does a term the search ignored (`lightening bolt kw:fly`), as leftOut says. The
 // display options stay, where Scryfall's link drops them or Scryfall offers none
-// (decision 102).
+// (decision 73).
 function correctedSearch(text: string, rest: Part[], name: string): string {
   const kept = rest.map(({ span }) => text.slice(span.start, span.end));
   return [spelledForLink(name), ...kept].join(" ");

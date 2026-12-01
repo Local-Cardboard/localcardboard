@@ -166,7 +166,7 @@ describe("each in-stock card", () => {
   });
 });
 
-describe("the search area (decision 74)", () => {
+describe("the search area (decision 73)", () => {
   it("leaves out and counts a card stocked only outside it", async () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock") },
@@ -282,7 +282,7 @@ describe("the search area (decision 74)", () => {
   });
 });
 
-describe("made-up stock (decision 66)", () => {
+describe("made-up stock", () => {
   const appFiles = () =>
     readdirSync("src", { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))

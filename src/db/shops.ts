@@ -12,9 +12,9 @@ import { inArea, milesBetween, type Area } from "./geography";
 import { jsonObject, rows, type Db } from "./query";
 import { shop, shopWeeklyEvent } from "./schema";
 
-// Which shops count (decisions 26 and 74; glossary, "counted shop"): listed shops,
+// Which shops count (decision 73; glossary, "counted shop"): listed shops,
 // inside the search area when there is one. A name narrows them as the shop lookup
-// does (#110; decisions 68 and 74), for search's shop: and M5's as-you-type list:
+// does (#110; decisions 68 and 73), for search's shop: and M5's as-you-type list:
 // shops whose slug is the name or whose name holds it, ignoring case; the name is
 // plain text, never a pattern.
 export interface CountedShopFilter {
@@ -78,7 +78,7 @@ export function readCountedShops(json: string): FoundShop[] {
 }
 
 // The listed shops the name names outside the search area, nearest first: why a shop:
-// term matches nothing (decision 74).
+// term matches nothing (decision 73).
 export function shopsOutside(db: Db, name: string, area: Area): Promise<FoundShop[]> {
   const inside = inArea(shop.location, area);
   return listShops(db, shopsWhere(area, sql`NOT ${inside}`, name));
@@ -125,7 +125,7 @@ const storedEventFields = {
 };
 
 // A listed shop's schedule by slug, as the shop file gave it, for M5's shop page; none
-// for a hidden shop or a slug not loaded (decision 26).
+// for a hidden shop or a slug not loaded.
 // @internal Only tests call it until the shop page does (LOC-213).
 export async function shopSchedule(db: Db, slug: string): Promise<Schedule | undefined> {
   const [found] = await db

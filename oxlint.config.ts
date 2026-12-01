@@ -73,7 +73,7 @@ const COMMAND_MESSAGE =
   "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
 
 // Single-owner tables and search filters: each module owns the table's locks, filtering
-// rules and shape invariants (decisions 34, 49, 60, 62, 66; docs/agents/search-words.md).
+// rules and shape invariants (decisions 7, 34, 49 and 60; docs/agents/search-words.md).
 const dbBoundaries = [
   {
     allowed: ["src/db/schema.ts", "src/db/import-run.ts"],
@@ -388,7 +388,7 @@ export default defineConfig({
     {
       // All of src is server code but a module that starts with "use client", where
       // local/restricted-globals allows the bare fetch of our own routes and nothing else
-      // (decision 136).
+      // (decision 155).
       files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
       rules: {

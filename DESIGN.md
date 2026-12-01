@@ -3,7 +3,7 @@ version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
 description: "Second fresh start (Nov 19, 2026). Components come from shadcn/ui, with ui-sdk for what shadcn doesn't ship. Texturina carries card names and headings; Commissioner carries everything else. Colour (In Paper, decision 128) comes from Radix Colors (sand, green, amber, red, black-alpha) and a custom Broadwater Blue scale. The search palette is Decided (preview pane printing picker and stock row In Paper). Everything else is Not decided."
-lastUpdated: "2026-11-30"
+lastUpdated: "2026-12-01"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
 # leave it empty until Ronny decides it, and never fill it from a habit or from
@@ -149,7 +149,8 @@ Every screen obeys these:
 
 - Scryfall's images are never cropped, altered, blurred or watermarked, and keep artist and copyright visible ([data sources](docs/agents/data-sources.md)).
 - The site visibly credits MTGJSON and TCGplayer as a condition of using MTGJSON's prices (decision 5). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered, without implying endorsement.
-- The site carries the Fan Content notice (decision 51).
+- Every page's footer carries Wizards' Fan Content notice, word for word: "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC." The policy's terms are quoted in the [Scryfall research note](docs/research/scryfall-card-data.md#5-rules-and-etiquette).
+- Set and card symbols come from our own copy, never hotlinked from Scryfall ([data sources](docs/agents/data-sources.md)).
 
 ## Known gaps
 

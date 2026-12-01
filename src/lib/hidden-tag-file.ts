@@ -2,7 +2,7 @@ import { z } from "zod";
 import hiddenTagFile from "../../data/hidden-tags.json";
 
 // The shape of data/hidden-tags.json: the Scryfall tags switched off, as Scryfall asks
-// of apps that use its tags, changed through a PR (decision 63). Each entry is a tag's
+// of apps that use its tags, changed through a PR (decision 57). Each entry is a tag's
 // ID, never its slug, which Scryfall can change, and a one-line reason:
 //
 //   [{ "id": "963f4924-4857-4831-9fd5-1f44f8f6e3fd", "reason": "vandalised on 2026-11-02" }]

@@ -11,7 +11,7 @@ import {
 } from "./search-fixtures";
 
 // The shown printings module (spec #187, "The shown printings module"): which printings
-// search and screens may show (decisions 49 and 77), and each card's key (decision 47).
+// search and screens may show (decisions 49 and 33), and each card's key (decision 47).
 
 let database: TestDatabase;
 
@@ -41,7 +41,7 @@ describe("shown printings", () => {
     expect(await ids([printingId("Invoke Prejudice"), BOLT_LEA])).toEqual([BOLT_LEA]);
   });
 
-  it("never show a missing printing (decision 77)", async () => {
+  it("never show a missing printing (decision 33)", async () => {
     await markMissing(database, [BOLT_LEA]);
     expect(await ids([BOLT_LEA, BOLT_M11])).toEqual([BOLT_M11]);
   });

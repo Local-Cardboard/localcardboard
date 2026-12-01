@@ -6,7 +6,7 @@
 //                                  that fails its check changes no shop and logs a failed
 //                                  run. Prints what changed, a warning naming the shops
 //                                  that lost their hours, weekly events or listing in
-//                                  this run (loaded anyway, decision 132), any shop in
+//                                  this run (loaded anyway), any shop in
 //                                  the database but not in the file (left as it is), and
 //                                  peak memory
 //   npm run import:shops -- <file> loads another shop file the same way

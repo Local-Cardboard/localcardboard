@@ -10,18 +10,17 @@ For any agent whose work settles what something is called or how something is de
 ## A term
 
 - Add or change a term in `GLOSSARY.md` as soon as a conversation with Ronny settles it, in the same PR as the code that uses it.
-- An entry is one paragraph under its section's heading: `**Term**:` on the first line, its meaning on the next, then, where other words were in use for it, `_Avoid_: word, word (why)`.
+- Use the [glossary format](../domain-modeling/GLOSSARY-FORMAT.md) for the entry, its cross-references and its avoided synonyms.
 - Code, tests, comments, docs and what you write to Ronny use the glossary's term. Needing a word the glossary doesn't have is a sign: either the project already has a term for it, or there is a gap to settle with Ronny.
 - `test/glossary.test.ts` reads the `_Avoid_` lines and fails on an avoided word in code, tests and agent docs. A new avoided word is checked from then on; one too ordinary to check goes in the test's `UNCHECKED` with its reason, and reviewers check those words by hand.
 - Renaming a term renames it in code and docs in the same PR, and lists the old word under `_Avoid_`.
 
 ## A decision
 
-Record a decision when a choice had a real alternative and someone would later ask why: a trade-off, a rule from outside (Scryfall, MTGJSON, a shop), or something measured. A choice the code makes obvious needs none.
+Use [Matt Pocock’s ADR format](../domain-modeling/ADR-FORMAT.md). Offer an ADR only when changing course would cost real work, a reader would need context to understand the choice, and the team chose between genuine alternatives.
 
-- **New:** the next number, `docs/adr/00NN-<short-name>.md`, laid out like the others: `status: accepted` and `date` front matter, a `#` title that states the decision, the decision in one paragraph, then `**Why:**` with the reason and where it was agreed or measured, and `**Considered options:**` when alternatives were weighed.
-- **Changed:** the file stays. Edit the decision and add a dated line under `**Changes:**`, such as "Nov 4, 2026, widened: …".
-- **Withdrawn or replaced:** `status: withdrawn`, or `status: superseded by 00NN`, with a dated `**Changes:**` line.
-- A rule in `AGENTS.md` or its linked guides, or a passage of `docs/architecture.md`, that restates a changed decision changes in the same PR, and `docs/architecture.md`'s "Last updated" line with it.
-- `test/decision-references.test.ts` checks the layout, and that every decision cited anywhere has its file.
-- `test/doc-names.test.ts` checks backticked repo paths and code names in `AGENTS.md`, `DESIGN.md`, `docs/architecture.md`, `docs/agents/`, repo skills other than vendor ones and each accepted ADR's decision, plus `npm run` scripts in all of them except ADRs.
+For a new decision, increment the highest existing number in `docs/adr/`. Give it a short title and one paragraph of one to three sentences explaining the context, choice and reason. Add Considered Options or Consequences only when a rejected approach or a downstream effect is worth remembering.
+
+When the implementation outgrows a decision, write its replacement, put the former approach in Considered Options and delete the old file. Delete a record that fails the filing criteria. Git preserves both. Update citations in code and docs to point readers to the current decision or to the guide that now owns the information.
+
+`test/decision-references.test.ts` checks the numbered files, layout and citations. `test/doc-names.test.ts` checks references to current code in the decision. Reviewers judge the trade-off and whether an optional section earns its place.

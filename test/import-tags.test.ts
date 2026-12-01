@@ -569,14 +569,14 @@ describe("one tag file", () => {
       parentIds: [tagIds.sacrificeMatters],
     });
 
-    // Every tagging, by oracle ID, though no printing is loaded (decision 72).
+    // Every tagging, by oracle ID, though no printing is loaded (decision 57).
     expect(await taggingCount()).toBe(FUNCTION_TAGGINGS);
     expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toEqual([
       "322f44f0-e6da-4ee0-b474-e7d5e9a461c5",
     ]);
     expect(await taggingsOf(tagIds.synergySacrificeSelf)).toHaveLength(15);
     expect(await taggingsOf(tagIds.sacrificeMatters)).toEqual([]);
-    // A tagging is its tag and what it tags; no weight or annotation (decision 72).
+    // A tagging is its tag and what it tags; no weight or annotation (decision 57).
     const [one] = await database.db.select().from(tagging).limit(1);
     expect(Object.keys(one!).sort()).toEqual(["illustrationId", "oracleId", "tagId"]);
     expect(one!.illustrationId).toBeNull();
@@ -1459,7 +1459,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     expect(await statuses("art")).toEqual(["failed", "succeeded"]);
   });
 
-  it("a second 429 on the function file stops the art file too, before it sends a request (decision 46)", async () => {
+  it("a second 429 on the function file stops the art file too, before it sends a request (decision 139)", async () => {
     const fake = fakeScryfallTags();
     // Scryfall answers every download of the function file with a 429.
     const limited = async (input: string | URL | Request, init?: RequestInit) => {

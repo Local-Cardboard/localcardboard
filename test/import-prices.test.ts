@@ -569,7 +569,7 @@ describe("importPrices: the merge and the brake", () => {
   });
 });
 
-// MTGJSON lists each of its IDs once, in its card or its token ID list (decision 144). The
+// MTGJSON lists each of its IDs once, in its card or its token ID list (decision 39). The
 // card list is staged before the token list, and each list in file order, so `first` and
 // `second` below are the order the two listings of one ID are staged in.
 describe("importPrices: an MTGJSON ID listed twice", () => {
@@ -891,7 +891,7 @@ describe("checkPrices (--check)", () => {
     ]);
   });
 
-  it("reports a file with no TCGplayer prices as zero rows, where a run stops (decision 53)", async () => {
+  it("reports a file with no TCGplayer prices as zero rows, where a run stops (decision 45)", async () => {
     const fake = fakeMtgjson({
       prices: priceLines.filter((line) => !line.includes("tcgplayer")),
     });

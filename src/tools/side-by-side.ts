@@ -1,6 +1,6 @@
 // Runs the test searches listed in src/tools/side-by-side.txt on the database
 // DATABASE_URL names and through Scryfall's search, and prints each with our count
-// beside Scryfall's (decision 67). Run it on the full card database on a day its cards,
+// beside Scryfall's. Run it on the full card database on a day its cards,
 // prices and tags were imported, so both sides count the same day's cards; the
 // results and their explanations go in docs/research/search-vs-scryfall.md.
 //   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side
@@ -25,14 +25,14 @@
 // does, and with include:extras and unique: when the line gives Scryfall --extras or
 // --unique. But --unique art doesn't count like for like: Scryfall's --unique art
 // option shows no extras, while its word unique:art does and ours always does (decision
-// 59), so a line wanting one result per artwork writes `unique:art game:paper` in the
+// 55), so a line wanting one result per artwork writes `unique:art game:paper` in the
 // search instead (g14, #154). Scryfall's side is `npm run scryfall:search`'s: our
 // User-Agent, paper cards only (game:paper added unless the search names game:), each
 // search waiting for the machine's turn, at most one request a second to Scryfall from
 // every process together (decision 139). So 100 take about two minutes, longer while
 // another process sends to Scryfall. A line's search may not hold a display option
 // (unique:, order:, prefer: …) unless it names game: itself, as
-// `npm run scryfall:search` says. Never run in CI (decision 21).
+// `npm run scryfall:search` says. Never run in CI (decision 152).
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
