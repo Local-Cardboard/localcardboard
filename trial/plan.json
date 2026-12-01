@@ -1,11 +1,5 @@
 {
-  "push": "F1",
-  "alert": true,
-  "ew_run": [
-    {
-      "label": "F1-fault-landlist",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46541860420"
-    }
-  ]
+  "push": "F1b",
+  "ew_build": [{ "label": "F1b-build-with-fault", "runner": "blacksmith-2vcpu-ubuntu-2404" }],
+  "guard": [{ "mode": "check", "shed_at": "1000000000" }]
 }
