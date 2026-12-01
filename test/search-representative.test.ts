@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { database, expectIgnored, printings, searchData } from "./search-data";
+import { database, expectIgnored, expectNameSearch, printings, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -298,11 +298,11 @@ describe("prefer:", () => {
     expect(await shownBolt("year>2015 prefer:best")).toEqual(["zza s1"]);
   });
 
-  it("takes only a colon", async () => {
+  it("warns on equals and searches a name for a greater-than comparison", async () => {
     // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
     // prefer>oldest, with no warning (Nov 2, 2026).
     await expectIgnored("prefer=oldest", 'prefer: takes only ":"');
-    await expectIgnored("prefer>oldest", 'prefer: takes only ":"');
+    await expectNameSearch("prefer>oldest", "preferoldest");
   });
 
   it("changes which printing is shown, never which cards are found or the counts", async () => {

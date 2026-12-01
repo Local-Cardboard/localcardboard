@@ -80,6 +80,13 @@ export function expectPlaced(text: string, warnings: SearchWarning[]): void {
 
 export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
+export async function expectNameSearch(text: string, name: string) {
+  const expected = await find(`name:${name}`);
+  const result = await find(text);
+  expect(result.cards, text).toEqual(expected.cards);
+  expect(result.warnings, text).toEqual([]);
+}
+
 const printingLine = (card: SearchCard) =>
   `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`;
 

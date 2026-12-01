@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { database, expectIgnored, find, names, searchData } from "./search-data";
+import { database, expectIgnored, expectNameSearch, find, names, searchData } from "./search-data";
 import {
   editedLine,
   historySetLines,
@@ -269,10 +269,10 @@ describe("cheapest:usd", () => {
     expect(await stocked("cheapest:usd include:unstocked")).toEqual([["m11", false]]);
   });
 
-  it("ignores another comparison or an unknown currency, with a warning", async () => {
+  it("searches a name for another comparison and warns on an unknown currency", async () => {
     // Scryfall finds nothing for `t:pest cheapest>usd`, with no warning, and ignores
     // `cheapest:foo`: "Unknown currency “foo”" (Nov 2, 2026).
-    await expectIgnored("cheapest>usd", 'cheapest: takes only ":", "="');
+    await expectNameSearch("cheapest>usd", "cheapestusd");
     await expectIgnored("cheapest:foo", 'unknown value "foo" for cheapest:');
     const result = await find("shock cheapest:eur");
     expect(result.cards.map((card) => card.name)).toEqual(["Shock"]);

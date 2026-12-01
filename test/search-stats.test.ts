@@ -303,7 +303,8 @@ describe("def", () => {
     const result = await find("!shock def<loy");
     expect(result.cards).toEqual([]);
     expect(result.warnings).toEqual([]);
-    for (const text of ["def=3", "defense>=5"]) {
+    expect(await find("!shock defense>=5")).toMatchObject({ cards: [], warnings: [] });
+    for (const text of ["def=3", "defense=5"]) {
       const result = await find(`!shock ${text}`);
       expect(
         result.cards.map((card) => card.name),

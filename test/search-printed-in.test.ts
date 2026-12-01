@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   database,
   expectIgnored,
+  expectNameSearch,
   find,
   names,
   placeAfter,
@@ -231,8 +232,8 @@ describe("in: with anything else", () => {
     // card, Shinra Reinforcements, read as the name word inrare; in:/lea/ is ignored
     // ("Unknown regular expression keyword “in”"; Nov 2, 2026).
     expect(await names("in=lea")).toEqual([SHIVAN]);
-    await expectIgnored("in!=lea", `in: takes only ":", "="`);
-    await expectIgnored("in>rare", `in: takes only ":", "="`);
+    await expectNameSearch("in!=lea", "in=lea");
+    await expectNameSearch("in>rare", "inrare");
     await expectIgnored("in:/lea/", "in: takes no pattern");
   });
 });
