@@ -86,6 +86,16 @@ export function tableFailures(table, home) {
       }
     }
   }
+  for (const { description, argv, rule } of table.rules.policy ?? []) {
+    const { hits, reply } = run("codex", argv);
+    const expected = rule ?? "";
+    const replyMatches = rule ? denies("codex", reply) : passes("codex", reply);
+    if (rulesOf(hits) !== expected || !replyMatches) {
+      failures.push(
+        `codex: ${description}: expected ${expected || "allow"}, got ${rulesOf(hits) || "allow"}`,
+      );
+    }
+  }
   for (const [driver, commands] of Object.entries(table.realCommands)) {
     const dialect = DIALECT_OF_DRIVER[driver] ?? driver;
     for (const command of commands) {
