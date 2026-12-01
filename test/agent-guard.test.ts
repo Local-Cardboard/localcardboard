@@ -260,23 +260,24 @@ describe("the guard as each agent runs it", () => {
   ];
   const LET_THROUGH = ["git commit --no-gpg-sign -m x", "cat .env.example"];
 
-  it("stops and lets through the plan's calls in each dialect", () => {
-    for (const dialect of DIALECTS) {
-      for (const command of STOPPED) {
-        expect
-          .soft(denies(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
-          .toBe(true);
-      }
-      for (const input of ["", "{not json"]) {
-        const reply = run(dialect, input);
-        expect.soft(denies(dialect, reply), `${dialect}: ${input}`).toBe(true);
-        expect.soft(reply.stdout + reply.stderr).toContain("agent-guard P0: ");
-      }
-      for (const command of LET_THROUGH) {
-        expect
-          .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
-          .toBe(true);
-      }
+  // Every call in every dialect, one test per dialect so none nears Vitest's 5 s: each
+  // guard process takes about 0.1 s to start (LCB-265). Two cut-down versions each missed a
+  // reply only one dialect wrote wrong (#830's reviews), so every call still runs in each.
+  it.each(DIALECTS)("stops and lets through the plan's calls as %s runs it", (dialect) => {
+    for (const command of STOPPED) {
+      expect
+        .soft(denies(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
+        .toBe(true);
+    }
+    for (const input of ["", "{not json"]) {
+      const reply = run(dialect, input);
+      expect.soft(denies(dialect, reply), `${dialect}: ${input}`).toBe(true);
+      expect.soft(reply.stdout + reply.stderr).toContain("agent-guard P0: ");
+    }
+    for (const command of LET_THROUGH) {
+      expect
+        .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
+        .toBe(true);
     }
   });
 
