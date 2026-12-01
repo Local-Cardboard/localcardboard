@@ -44,15 +44,13 @@ export function escapesAsRead(value: string): string | null {
 // An odd run of `\` at the end: the last one has nothing after it to make plain.
 const ENDS_IN_A_LONE_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
-// Letters and digits only: for plain name words and the name order (decision 55), each
-// letter read as nameLettersAsRead reads it (nameLowered). In Scryfall's names, nothing
-// else from outside ASCII survives but a dash, a colon and ®.
+// Letters and digits only for plain names, name order (decision 55) and artist
+// credits. Read each letter as nameLettersAsRead reads it.
 export function foldName(text: SQL): SQL {
   return foldLettersAndDigits(lettersAsReadInSql(text));
 }
 
-// Letters and digits only, folded as unaccentedLower folds them: for artists and
-// keywords.
+// Letters and digits only, folded as unaccentedLower folds them.
 export function foldLettersAndDigits(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
