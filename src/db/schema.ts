@@ -524,7 +524,7 @@ export const cardPrinting = pgTable(
     // Eddie Mendoza"), so a: matches either face; empty when it names no artist.
     foldedArtist: text("folded_artist")
       .notNull()
-      .generatedAlwaysAs(foldLettersAndDigits(sql`COALESCE(data->>'artist', '')`)),
+      .generatedAlwaysAs(foldName(sql`COALESCE(data->>'artist', '')`)),
     // How many artists drew it, across its faces, as artists counts them: its
     // artist IDs (research note §2).
     artistCount: smallint("artist_count")
