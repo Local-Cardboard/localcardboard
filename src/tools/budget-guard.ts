@@ -79,10 +79,10 @@ const STEP_DAYS = 0.25;
 // How long into the job the read may go on, inside its 5-minute timeout: setup took 12 s and
 // the steps after the read 4 s on Dec 1, 2026, and listing 38 days and 700 runs' jobs 45 s.
 const READ_SECONDS = 180;
-// GITHUB_TOKEN's calls, 1,000 an hour for the whole repo, that the read leaves. After it, the
-// run turns at most one workflow off per check, and the failure alert reads a few of the
-// run's records. Before the read stops it can spend up to 140 more: its listing, up to 2
-// pages a day for 70 days, and 16 calls in flight.
+// GITHUB_TOKEN's calls, shared by every workflow in the repo (15,000 an hour on Dec 1, 2026),
+// that the read leaves. After it, the run turns at most one workflow off per check, and the
+// failure alert reads a few of the run's records. Before the read stops it can spend up to
+// 140 more: its listing, up to 2 pages a day for 70 days, and 16 calls in flight.
 const RESERVE = 200;
 // GitHub's updated_at can trail the change it records by a moment.
 const SLACK = 5 * 60_000;
@@ -723,7 +723,7 @@ export function dispatcher(call: typeof gh): Dispatcher {
   };
 }
 
-// What the guard asks of GitHub, each call one of GITHUB_TOKEN's hourly 1,000.
+// What the guard asks of GitHub, each call one of GITHUB_TOKEN's hourly 15,000.
 export type GitHub = Source &
   Dispatcher & {
     // The calls left this hour by GitHub's answers so far; null before any.
