@@ -486,10 +486,22 @@ function scanQuotedValue(text: string, start: number, first: number, len: number
   return start;
 }
 
-// A detached closing quote from a bare comparison can reach the start of another
-// term after a space, slash or bracket. It only opens a quote if that quote can close.
-function isDetachedNameQuote(text: string, pos: number, len: number): boolean {
+// After a bare comparison leaves a double quote open, a double quote at a later
+// term boundary only opens a phrase if it can close. Removing a quoted sort value
+// must not change how the reader pairs quote marks in the remaining text.
+function isUnpairedDoubleQuote(text: string, pos: number, len: number): boolean {
   return codeAt(text, pos) === 34 && scanQuotedValue(text, pos, 34, len) === UNCLOSED_QUOTE;
+}
+
+function bareComparisonLeavesDoubleQuote(
+  first: number,
+  bareEnd: number,
+  quotedEnd: number,
+): boolean {
+  return (
+    (first === 34 || first === 8220 || first === 8221) &&
+    (quotedEnd === UNCLOSED_QUOTE || bareEnd < quotedEnd)
+  );
 }
 
 function scanRegexValue(text: string, start: number, len: number): number {
@@ -585,13 +597,13 @@ function unclosedSlow(text: string, len: number): string {
   const s = nonBreaking === -1 || nonBreaking >= len ? text : textAsRead(sliceOf(text, 0, len));
   let pos = 0;
   let openQuote = false;
-  let closingNameQuote = -1;
+  let sawBareComparisonQuote = false;
   let openBrackets = 0;
 
   while (pos < len) {
     let first = codeAt(s, pos);
     if (
-      (pos === closingNameQuote && isDetachedNameQuote(s, pos, len)) ||
+      (sawBareComparisonQuote && isUnpairedDoubleQuote(s, pos, len)) ||
       first === 47 ||
       isSpaceCode(first)
     ) {
@@ -693,8 +705,8 @@ function unclosedSlow(text: string, len: number): string {
             if (
               compiledReadsAsName(spec, sliceOf(s, valStart + 1, valueEnd), "quoted", comparison)
             ) {
-              if (quotedEnd !== UNCLOSED_QUOTE) closingNameQuote = valueEnd;
               pos = nameWordEnd(s, valStart, len, true);
+              sawBareComparisonQuote ||= bareComparisonLeavesDoubleQuote(valFirst, pos, quotedEnd);
               continue;
             }
           }
@@ -791,7 +803,7 @@ class Reader {
   skipped: Skipped[] | null = null;
   brackets: Span[] | null = null;
   openQuote = false;
-  private closingNameQuote = -1;
+  private sawBareComparisonQuote = false;
   openBrackets = 0;
   private valueForm: "plain" | "regex" | "quoted" = "plain";
   private valueQuote: Quote = '"';
@@ -815,7 +827,7 @@ class Reader {
         first = codeAt(text, pos);
         // Bare slashes separate terms, as in power/x/ and power/x (LCB-221).
         if (
-          (pos === this.closingNameQuote && isDetachedNameQuote(text, pos, len)) ||
+          (this.sawBareComparisonQuote && isUnpairedDoubleQuote(text, pos, len)) ||
           first === 47
         ) {
           pos += 1;
@@ -1178,9 +1190,14 @@ class Reader {
     // When a comparison searches for a name, its quotes are part of the bare word.
     // f>"ire dragon" reads as fire dragon, and f>"ire"dragon reads as firedragon (LCB-168).
     if (form === "quoted" && compiledReadsAsName(spec, rawValue, form, comparison)) {
-      if (!this.openQuote) this.closingNameQuote = this.pos - 1;
+      const quotedEnd = this.openQuote ? UNCLOSED_QUOTE : this.pos;
       this.openQuote = openQuote;
       this.pos = nameWordEnd(this.text, opEnd, this.text.length, true);
+      this.sawBareComparisonQuote ||= bareComparisonLeavesDoubleQuote(
+        codeAt(this.text, opEnd),
+        this.pos,
+        quotedEnd,
+      );
       rawValue = sliceOf(this.text, opEnd, this.pos);
       form = "plain";
     } else if (form === "regex" && compiledReadsAsName(spec, "", "plain", comparison)) {
