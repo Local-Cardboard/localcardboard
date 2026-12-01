@@ -69,7 +69,7 @@ describe("a name or search syntax", () => {
     "(fact or fiction)",
     "fact or -fiction",
     "-o>rnithopter",
-    'o>"rnithopter"',
+    'o:"rnithopter"',
   ])("reads %s as search syntax, with no names", async (text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });
@@ -103,6 +103,13 @@ describe("a name or search syntax", () => {
       expect(await firstName(text)).toBe(name);
     },
   );
+
+  it("suggests both Ornithopters for a quoted value after an unsupported comparison", async () => {
+    expect((await names('o>"rnithopter"')).map(({ name }) => name)).toEqual([
+      "Ornithopter",
+      "Ornithopter of Paradise",
+    ]);
+  });
 
   it("ranks such a term as its name word without the comparison, as name search reads it", async () => {
     expect(await suggested("o>rnithopterr")).toEqual({
