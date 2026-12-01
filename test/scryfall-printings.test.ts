@@ -539,12 +539,30 @@ describe("readPrintings", () => {
         Object.entries({ ...JSON.parse(line(id)), id: id.toUpperCase(), ...changes }).reverse(),
       ),
     );
-  const orders = (rest: string[]): string[][] =>
+  const orders = <T>(rest: T[]): T[][] =>
     rest.length <= 1
       ? [rest]
       : rest.flatMap((first, i) =>
           orders(rest.filter((_, j) => j !== i)).map((order) => [first, ...order]),
         );
+  // An order of the lines is the order of each printing ID's own lines and the places the
+  // IDs take among each other. These orders take every order of each ID's own lines, all IDs
+  // at once, and every arrangement of the IDs' places, each at least once. That is 97 of the
+  // 720 orders of three IDs with two lines each, and 55 for two IDs with three. Each order
+  // takes about 3 ms to read, so all 720 took most of a test's 5 s (LCB-249).
+  function coveringOrders(lines: string[]): string[][] {
+    const owner = lines.map((text) => (JSON.parse(text) as { id: string }).id.toLowerCase());
+    const byOwner = (a: number, b: number) => owner.indexOf(owner[a]!) - owner.indexOf(owner[b]!);
+    const seen = new Set<string>();
+    return orders(lines.map((_, at) => at))
+      .filter((order) => {
+        const keys = [`places ${order.map((at) => owner[at])}`, `own ${order.toSorted(byOwner)}`];
+        const fresh = keys.filter((key) => !seen.has(key));
+        for (const key of fresh) seen.add(key);
+        return fresh.length > 0;
+      })
+      .map((order) => order.map((at) => lines[at]!));
+  }
 
   // What a reading gives the save and --check, line numbers aside: each line counted
   // once, and what an odd printing ID's lines would store left out.
@@ -567,8 +585,8 @@ describe("readPrintings", () => {
     };
   }
 
-  // Decision 143. Each order of 6 lines: 720 readings.
-  it("reads the lines of a repeated printing ID the same in every order", async () => {
+  // Decision 143.
+  it("reads the lines of a repeated printing ID the same in any order", async () => {
     const lines = [
       line(ids.bolt),
       // Prices aren't stored, so this line stores what the one before does.
@@ -579,8 +597,6 @@ describe("readPrintings", () => {
       changed(ids.transform, { collector_number: 1 }),
       line(ids.transform),
     ];
-    const all = orders(lines);
-    expect(all).toHaveLength(720);
     const first = await settled(lines);
     expect(first).toEqual({
       counts: { lines: 6, kept: 1, repeated: 2, digitalSkipped: 0, withoutTcgplayerProductId: 0 },
@@ -590,10 +606,11 @@ describe("readPrintings", () => {
       digitalKeywords: [],
       setCodes: ["m11"],
     });
-    for (const order of all) expect(await settled(order)).toEqual(first);
+    const covering = coveringOrders(lines);
+    expect(covering).toHaveLength(97);
+    for (const order of covering) expect(await settled(order)).toEqual(first);
   });
 
-  // Each order of 6 lines: 720 readings.
   it("reads one printing ID in either letter case, with its keys in any order, as one", async () => {
     const lines = [
       line(ids.bolt),
@@ -621,10 +638,9 @@ describe("readPrintings", () => {
       digitalKeywords: [],
       setCodes: ["m11"],
     });
-    for (const order of orders(lines)) expect(await settled(order)).toEqual(first);
+    for (const order of coveringOrders(lines)) expect(await settled(order)).toEqual(first);
   });
 
-  // Each order of 6 lines: 720 readings.
   it("counts nothing from the lines of a printing ID that turns odd, however many it has", async () => {
     const lines = [
       line(ids.transform),
@@ -643,7 +659,7 @@ describe("readPrintings", () => {
       digitalKeywords: [],
       setCodes: [],
     });
-    for (const order of orders(lines)) expect(await settled(order)).toEqual(first);
+    for (const order of coveringOrders(lines)) expect(await settled(order)).toEqual(first);
   });
 
   // A digital-only printing's keywords are what it stores for kw:, a set of them.
