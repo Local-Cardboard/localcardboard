@@ -547,9 +547,11 @@ describe("readPrintings", () => {
         );
   // An order of the lines is the order of each printing ID's own lines and the places the
   // IDs take among each other. These orders take every order of each ID's own lines, all IDs
-  // at once, and every arrangement of the IDs' places, each at least once. That is 97 of the
-  // 720 orders of three IDs with two lines each, and 55 for two IDs with three. Each order
-  // takes about 3 ms to read, so all 720 took most of a test's 5 s (LCB-249).
+  // at once, every arrangement of the IDs' places, and every line of another ID between any
+  // two lines of one ID, each at least once: the reader keeps state between two lines of an
+  // ID, so a line in between can change what the second one does. That is 109 of the 720
+  // orders of three IDs with two lines each, and 70 for two IDs with three. Each order takes
+  // about 3 ms to read, so all 720 took most of a test's 5 s (LCB-249).
   function coveringOrders(lines: string[]): string[][] {
     const owner = lines.map((text) => (JSON.parse(text) as { id: string }).id.toLowerCase());
     const byOwner = (a: number, b: number) => owner.indexOf(owner[a]!) - owner.indexOf(owner[b]!);
@@ -557,6 +559,13 @@ describe("readPrintings", () => {
     return orders(lines.map((_, at) => at))
       .filter((order) => {
         const keys = [`places ${order.map((at) => owner[at])}`, `own ${order.toSorted(byOwner)}`];
+        order.forEach((first, i) =>
+          order.slice(i + 2).forEach((last, k) => {
+            if (owner[last] !== owner[first]) return;
+            for (const between of order.slice(i + 1, i + 2 + k))
+              if (owner[between] !== owner[first]) keys.push(`between ${first} ${between} ${last}`);
+          }),
+        );
         const fresh = keys.filter((key) => !seen.has(key));
         for (const key of fresh) seen.add(key);
         return fresh.length > 0;
@@ -607,7 +616,7 @@ describe("readPrintings", () => {
       setCodes: ["m11"],
     });
     const covering = coveringOrders(lines);
-    expect(covering).toHaveLength(97);
+    expect(covering).toHaveLength(109);
     for (const order of covering) expect(await settled(order)).toEqual(first);
   });
 

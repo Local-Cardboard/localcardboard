@@ -260,9 +260,11 @@ describe("the guard as each agent runs it", () => {
   ];
   const LET_THROUGH = ["git commit --no-gpg-sign -m x", "cat .env.example"];
 
-  // Each call runs once, in the dialects in turn, so each dialect stops two calls and one
-  // it can't read, and lets one through. The table test above runs every call in every
-  // dialect through decide. Each guard process takes about 0.1 s to start (LCB-265).
+  // Each stopped call runs once, in the dialects in turn, so each dialect stops two calls
+  // and one it can't read. Each dialect lets both allowed calls through, since a reply the
+  // process writes wrong for an allowed call shows only here, not in the table test above,
+  // which runs every call in every dialect through decide. Each guard process takes about
+  // 0.1 s to start (LCB-265).
   it("stops and lets through the plan's calls in each dialect", () => {
     const turn = (at: number) => DIALECTS[at % DIALECTS.length]!;
     STOPPED.forEach((command, at) => {
@@ -276,10 +278,11 @@ describe("the guard as each agent runs it", () => {
       const reply = run(dialect, input);
       expect.soft(denies(dialect, reply), `${dialect}: ${input}`).toBe(true);
       expect.soft(reply.stdout + reply.stderr).toContain("agent-guard P0: ");
-      const command = LET_THROUGH[at % LET_THROUGH.length]!;
-      expect
-        .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
-        .toBe(true);
+      for (const command of LET_THROUGH) {
+        expect
+          .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
+          .toBe(true);
+      }
     });
   });
 
