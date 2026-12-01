@@ -9,7 +9,7 @@ name: Every word
 # Not part of CI (decision 21): loading the card file makes a run take minutes, so
 # it runs only on a ready PR that changes the land lists or this file, on GitHub's
 # own runner, which spends none of CI's Blacksmith minutes. The nightly run
-# (nightly.yml) runs the same check on main and by hand, and files its failures.
+# (nightly.yml) runs the same check on main each day, and files its failures.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
