@@ -8,6 +8,12 @@ name: CI failure alert
 # GitHub's own runner, so it spends none of CI's Blacksmith minutes.
 on:
   workflow_call:
+    secrets:
+      # The caller passes it by name, and only the job below, in the ci-alerts environment,
+      # gets its value. GitHub turns an environment secret the caller didn't pass into an
+      # empty string; required makes a caller that forgets it fail to start instead.
+      LINEAR_API_KEY:
+        required: true
 
 # The caller's job grants these. Reading the run's jobs and logs takes actions, and the
 # timeout annotation on a job takes checks.

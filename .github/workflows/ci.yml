@@ -165,3 +165,5 @@ jobs:
       checks: read
       contents: read
     uses: ./.github/workflows/ci-failure-alert.yml
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
