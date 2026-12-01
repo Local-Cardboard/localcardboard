@@ -66,6 +66,33 @@ describe("reading search text", () => {
     });
   });
 
+  it("ends a name word at an attached slash and reads what follows as more search text", () => {
+    for (const [text, reading] of [
+      ["power/x/", "and(name:power, name:x)"],
+      ["pow>er/x/", "and(pow>er, name:x)"],
+      ["power/x/y", "and(name:power, name:x, name:y)"],
+      ["power/x", "and(name:power, name:x)"],
+      ['"power"/x/', "and(name:power, name:x)"],
+      ["-power/x/", "and(-name:power, name:x)"],
+      ["power/x/t:god", "and(name:power, name:x, t:god)"],
+      ["power/x/or bolt", "or(and(name:power, name:x), name:bolt)"],
+      ["power/or/bolt", "or(name:power, name:bolt)"],
+      ["power/t:god/", "and(name:power, t:god/)"],
+    ] as const) {
+      const { root, skipped } = read(text);
+      expect(outline(root), text).toBe(reading);
+      expect(skipped, text).toEqual([]);
+      expect(withoutSpans(read(writeSearch(root)).root), text).toEqual(withoutSpans(root));
+    }
+
+    const text = "power/x/(t:god";
+    expect(read(text).unclosed).toBe(")");
+    expect(unclosedOf(text)).toBe(")");
+
+    expect(only("s>ro/e/")).toMatchObject({ value: "ro/e/", treatment: { kind: "unknown" } });
+    expect(only("o:foo/bar")).toMatchObject({ value: "foo/bar", form: "plain" });
+  });
+
   it("reads a quoted phrase as one name word, and ! before it as an exact name", () => {
     expect(only('"lightning bolt"')).toMatchObject({
       word: "name",
@@ -402,7 +429,7 @@ describe("reading search text", () => {
     // Scryfall (Nov 23, 2026): t:dragon c:/b/u gives c:bu's 24 cards and c:/b u/ c:b u's
     // 45, so a slash starts no pattern there; o:/b r/ is one pattern.
     expect(outline(read("c:/b/u").root)).toBe("c:/b/u");
-    expect(outline(read("c:/b r/").root)).toBe("and(c:/b, name:r/)");
+    expect(outline(read("c:/b r/").root)).toBe("and(c:/b, name:r)");
     for (const text of ["c:/b/", "colour:/b/", "ID:/B/", "ci=/b/", "produces>=/wu/", "-c:/"]) {
       expect(only(text).form, text).toBe("plain");
     }
@@ -835,11 +862,11 @@ describe("search words", () => {
       expect(writeSearch(read(text).root), text).toBe(text);
     }
     for (const [text, reading] of [
-      ["t>/goblin/", "and(t>, name:/goblin/)"],
-      ["-t>/goblin/", "and(-t>, name:/goblin/)"],
-      ["t>=/goblin/", "and(t>=, name:/goblin/)"],
-      ["pow>/er/", "and(pow>, name:/er/)"],
-      ["(t>/goblin/ or t:legendary)", "or(and(t>, name:/goblin/), t:legendary)"],
+      ["t>/goblin/", "and(t>, name:goblin)"],
+      ["-t>/goblin/", "and(-t>, name:goblin)"],
+      ["t>=/goblin/", "and(t>=, name:goblin)"],
+      ["pow>/er/", "and(pow>, name:er)"],
+      ["(t>/goblin/ or t:legendary)", "or(and(t>, name:goblin), t:legendary)"],
     ] as const) {
       expect(outline(read(text).root), text).toBe(reading);
       expect(read(text).skipped, text).toEqual([]);
