@@ -54,4 +54,8 @@ function Button({
   );
 }
 
-export { Button, buttonVariants };
+function ButtonBase({ className, ...props }: ButtonPrimitive.Props) {
+  return <ButtonPrimitive data-slot="button" className={className} {...props} />;
+}
+
+export { Button, ButtonBase, buttonVariants };

@@ -124,14 +124,24 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
   );
 }
 
+function DialogBackdrop({ className, ...props }: DialogPrimitive.Backdrop.Props) {
+  return <DialogPrimitive.Backdrop data-slot="dialog-backdrop" className={className} {...props} />;
+}
+
+function DialogPopup({ className, ...props }: DialogPrimitive.Popup.Props) {
+  return <DialogPrimitive.Popup data-slot="dialog-popup" className={className} {...props} />;
+}
+
 export {
   Dialog,
+  DialogBackdrop,
   DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogOverlay,
+  DialogPopup,
   DialogPortal,
   DialogTitle,
   DialogTrigger,
