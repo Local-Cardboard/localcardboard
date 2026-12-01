@@ -1,41 +1,41 @@
 {
-  "push": "P08",
+  "push": "P09",
   "arms": [
     {
-      "label": "P08-a1-2v",
+      "label": "P09-a1-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P08-a1-4v",
+      "label": "P09-a1-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P08-a2-2v",
+      "label": "P09-a2-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P08-a2-4v",
+      "label": "P09-a2-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P08-a3-2v",
+      "label": "P09-a3-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P08-a3-4v",
+      "label": "P09-a3-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     }
   ],
   "deep": [
     {
-      "label": "P08-8v-repeat",
-      "runner": "blacksmith-8vcpu-ubuntu-2404",
+      "label": "P09-8v-arm",
+      "runner": "blacksmith-8vcpu-ubuntu-2404-arm",
       "args": ""
     }
   ]
