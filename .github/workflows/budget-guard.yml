@@ -30,7 +30,7 @@ jobs:
       actions: write
       contents: read
     outputs:
-      events: ${{ steps.plan.outputs.events }}
+      events: ${{ steps.apply.outputs.events }}
     steps:
       # The read stops 3 minutes after this, inside the job's timeout.
       - name: Start the clock
@@ -142,8 +142,11 @@ jobs:
           echo "::error::Only a longer key starting with this one is in the cache: the save failed."
           exit 1
 
-      - name: Make the read's changes
-        if: steps.plan.outputs.changes == 'true'
+      # Right before turning a workflow off it reads that workflow's state again: one someone
+      # turned off by hand while the guard read is theirs, and its issue goes. So this step
+      # runs with no changes too, and names the events left to send.
+      - name: Make the read's changes and name the events
+        id: apply
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -172,7 +175,7 @@ jobs:
 
   # Each event the guard raised (a check turned off, a lost snapshot), on every run until a
   # run's job for it succeeds: the next run reads this run's jobs by these names to see which
-  # did. ci-failure-alert.yml files an event's title once, in any state, so a run stopped
+  # did, and sends them all again if it can't read them. ci-failure-alert.yml files an event's title once, in any state, so a run stopped
   # before this or a Linear error delays its issue, and never doubles it. One event failing
   # leaves the others to finish. Only main can reach the key.
   tell:

@@ -3,22 +3,23 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
   applyChanges,
-  type Dispatcher,
-  dispatcher,
   dispatchMissing,
   type GitHub,
+  gitHub,
   plan,
   prepare,
   type Read,
   read,
   readAndPlan,
+  readAndPrepare,
   rule,
   type Snapshot,
   type Spend,
   spend,
   timeouts,
+  tried,
 } from "../src/tools/budget-guard";
-import { type GitHubJob, type GitHubRun, RateLimited } from "../src/tools/ci-usage";
+import type { GitHubJob, GitHubRun } from "../src/tools/ci-usage";
 
 const DEEP = { name: "deep", workflow: ".github/workflows/deep.yml", off: "the deep scope" };
 const EVERY_WORD = {
@@ -136,16 +137,15 @@ const EIGHT_ARM = "blacksmith-8vcpu-ubuntu-2404-arm";
 function source(
   runs: GitHubRun[],
   jobs: Record<number, GitHubJob[]>,
-  refuse: Record<number, Error> = {},
+  refuse: Record<number, string> = {},
 ) {
   const asked: number[] = [];
   return {
     asked,
-    runs: async () => runs,
+    runs: async () => ({ value: runs }),
     jobs: async (id: number) => {
       asked.push(id);
-      if (refuse[id]) throw refuse[id];
-      return jobs[id] ?? [];
+      return refuse[id] ? { failed: refuse[id] } : { value: jobs[id] ?? [] };
     },
   };
 }
@@ -207,16 +207,15 @@ describe("reading GitHub's job records", () => {
     expect(second).toMatchObject({ complete: true, jobs: [{ id: 31 }] });
   });
 
-  it("stops at GitHub's rate limit, keeps what it read, and carries on from the first run it couldn't read", async () => {
+  it("stops at a call that fails, keeps what it read, and carries on from the first run it couldn't read", async () => {
     const runs = [run(1, "a", 5), run(2, "a", 3), run(3, "a", 1)];
     const jobs = { 1: [job(11, TWO, 5, 1)], 3: [job(31, TWO, 1, 1)] };
-    const limited = new RateLimited("GitHub's rate limit: no calls left.");
-    const github = source(runs, jobs, { 2: limited });
+    const github = source(runs, jobs, { 2: "gh: Server Error (HTTP 502)" });
     const first = await read(EMPTY, NOW, github, TEN, NEVER);
     expect(first).toMatchObject({
       complete: false,
       since: NOW - 3 * HOUR,
-      stopped: limited.message,
+      stopped: "a read failed: gh: Server Error (HTTP 502)",
     });
     expect(first.jobs.map(({ id }) => id).toSorted()).toEqual([11, 31]);
 
@@ -227,21 +226,14 @@ describe("reading GitHub's job records", () => {
     expect(second.jobs.map(({ id }) => id).toSorted()).toEqual([11, 31]);
   });
 
-  it("keeps the last reading when GitHub refuses the list of runs for its rate limit", async () => {
+  it("keeps the last reading when the list of runs fails", async () => {
     const prev = { since: NOW - HOUR, jobs: [], running: [] };
     const refused = {
-      runs: async () => {
-        throw new RateLimited("GitHub's rate limit: asked to wait 60 s.");
-      },
-      jobs: async () => [],
+      runs: async () => ({ failed: "gh: Server Error (HTTP 502)" }),
+      jobs: async () => ({ value: [] }),
     };
     const found = await read(prev, NOW, refused, TEN, NEVER);
     expect(found).toMatchObject({ complete: false, since: NOW - HOUR, done: 0 });
-  });
-
-  it("fails on any other refusal, so the run goes red", async () => {
-    const github = source([run(1, "a", 1)], {}, { 1: new Error("HTTP 502") });
-    await expect(read(EMPTY, NOW, github, TEN, NEVER)).rejects.toThrow("HTTP 502");
   });
 
   it("forgets jobs from before the month and the 7 days before now", async () => {
@@ -332,7 +324,7 @@ const prepared = (over: Partial<Parameters<typeof prepare>[0]>) =>
   prepare({
     restored: snapshot(),
     states: states(true, true),
-    sentJobs: [],
+    sentJobs: { value: [] },
     now: NOW,
     saved: SAVED,
     checks: CHECKS,
@@ -431,13 +423,17 @@ function jobsFor({ soFar, required, deep }: { soFar: number; required: number; d
 
 // GitHub with `calls` calls left this hour, shared with other workflows that take
 // `othersTake` after each of this run's calls, which it learns of only from its next answer.
-// With none left GitHub refuses as its rate limit does. A workflow is on until turned off.
+// With none left GitHub refuses every call, as its rate limit does: a best-effort read comes
+// back failed, the rest throw. A workflow is on until turned off. `attempts` lists every
+// switch tried, made or refused.
+const EXHAUSTED = "gh: API rate limit exceeded for installation ID 1. (HTTP 403)";
 function limitedGitHub(calls: number, runs: GitHubRun[], othersTake = 0) {
   let left = calls;
   let answered: number | null = null;
   const turned: string[] = [];
+  const attempts: string[] = [];
   const take = () => {
-    if (left <= 0) throw new RateLimited("GitHub's rate limit: no calls left.");
+    if (left <= 0) throw new Error(EXHAUSTED);
     left--;
     answered = left;
     left -= Math.min(left, othersTake);
@@ -452,27 +448,31 @@ function limitedGitHub(calls: number, runs: GitHubRun[], othersTake = 0) {
       }
       return found;
     },
-    runs: async () => {
-      take();
-      return runs;
-    },
-    jobs: async () => {
-      take();
-      return [];
-    },
-    turn: async (workflow) => {
+    runs: () =>
+      tried(async () => {
+        take();
+        return runs;
+      }),
+    jobs: () =>
+      tried(async () => {
+        take();
+        return [];
+      }),
+    turn: async (workflow, to) => {
+      attempts.push(`${workflow} ${to}`);
       take();
       turned.push(workflow);
     },
-    ranSince: async () => {
-      take();
-      return false;
-    },
+    ranSince: () =>
+      tried(async () => {
+        take();
+        return false;
+      }),
     dispatch: async () => {
       take();
     },
   };
-  return { github, turned };
+  return { github, turned, attempts };
 }
 
 describe("a read GitHub's rate limit cuts short", () => {
@@ -504,13 +504,13 @@ describe("a read GitHub's rate limit cuts short", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(decided.snapshot.since).toBe(restored.since);
     expect(decided.lines).toContain(
-      "Stopped short: GitHub's rate limit: no calls left. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.",
+      `Stopped short: a read failed: ${EXHAUSTED}. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
     );
   });
 
   it("stops with calls left for the rest of the run, and makes its changes with them", async () => {
-    // 5 calls: deep's state, the listing and run 1's jobs; the 2 left are kept, and turning
-    // deep off takes one.
+    // 5 calls: deep's state, the listing and run 1's jobs; the 2 left are kept, for reading
+    // deep's state again and turning it off.
     const { github, turned } = limitedGitHub(5, runs);
     const decided = await decide(github, 2);
     expect(decided.lines).toContain(
@@ -523,9 +523,251 @@ describe("a read GitHub's rate limit cuts short", () => {
     );
     expect(decided.snapshot.since).toBe(NOW - 2 * HOUR);
     expect(turns(decided)).toEqual(["deep off"]);
-    const applied = await applyChanges(decided.snapshot, github, [DEEP]);
+    const applied = await applyChanges(decided.snapshot, github, [DEEP], SAVED);
     expect(turned).toEqual([DEEP.workflow]);
     expect(applied.snapshot.changes).toEqual([]);
+  });
+
+  // Finding 1(a) of #837's third review: accepted, as the stop is saved before the switch.
+  it("goes red when the hour runs out at the switch, and the next run makes the stop it saved first", async () => {
+    // 5 calls and a reserve of 1: deep's state, the listing and 2 runs' jobs leave 1, which
+    // reading deep's state again takes. The switch is refused.
+    const { github, attempts, turned } = limitedGitHub(5, runs);
+    const saved = (await decide(github, 1)).snapshot;
+    expect(saved.changes).toMatchObject([{ check: "deep", to: "off" }]);
+    await expect(applyChanges(saved, github, [DEEP], SAVED)).rejects.toThrow(EXHAUSTED);
+    expect(attempts).toEqual([`${DEEP.workflow} off`]);
+    expect(turned).toEqual([]);
+
+    // 6 hours later, in a new hour, the next run restores that save and makes the stop.
+    const later = limitedGitHub(100, runs);
+    const next = await readAndPrepare({
+      restored: saved,
+      now: NOW + 6 * HOUR,
+      saved: SAVED + 6 * HOUR,
+      checks: [DEEP],
+      runUrl: RUN_URL,
+      github: later.github,
+    });
+    expect(next.lines).toContain("Finishing a change an earlier run saved: deep off.");
+    const made = await applyChanges(next.snapshot, later.github, [DEEP], SAVED + 6 * HOUR);
+    expect(later.turned).toEqual([DEEP.workflow]);
+    expect(made.snapshot.off.map((stop) => stop.check)).toEqual(["deep"]);
+    expect(titles(made)).toEqual(["Budget guard: deep off until Jan 1, 2027"]);
+  });
+});
+
+// What `gh api --include` throws when GitHub refuses a call: GitHub's answer on stdout, and
+// gh's own line on stderr.
+function refusal(status: string, headers: string[], message: string): Error {
+  return Object.assign(new Error("Command failed: gh api --include repos/{owner}/{repo}/…"), {
+    stdout: [`HTTP/2.0 ${status}`, ...headers, "", JSON.stringify({ message })].join("\r\n"),
+    stderr: `gh: ${message} (HTTP ${status.slice(0, 3)})\n`,
+  });
+}
+const SECONDARY = refusal(
+  "403 Forbidden",
+  ["X-Ratelimit-Remaining: 4000"],
+  "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+);
+const THROTTLED = refusal(
+  "429 Too Many Requests",
+  ["Retry-After: 60", "X-Ratelimit-Remaining: 4000"],
+  "Too Many Requests",
+);
+// Every way a call fails, none of which the guard tells apart.
+const REFUSALS: [string, Error][] = [
+  ["a secondary rate limit: 403, calls left, no Retry-After", SECONDARY],
+  ["a 429 with Retry-After: 60", THROTTLED],
+  [
+    "the hour's calls run out",
+    refusal("403 Forbidden", ["X-Ratelimit-Remaining: 0"], "API rate limit exceeded"),
+  ],
+  ["a 502", refusal("502 Bad Gateway", [], "Server Error")],
+  [
+    "the network",
+    Object.assign(new Error("Command failed: gh api"), {
+      stdout: "",
+      stderr: "error connecting to api.github.com\n",
+    }),
+  ],
+];
+const said = (error: Error) => (error as Error & { stderr: string }).stderr.trim();
+
+// GitHub as `gh` answers the guard, through the guard's own `gitHub`: each workflow's state by
+// file name, the runs listed by the day GitHub made them, and each run's jobs. `refuse` fails
+// a call by its path, and `during` runs as each call is asked, before its answer.
+function world(over: {
+  active: Record<string, boolean>;
+  runs?: GitHubRun[];
+  jobs?: Record<number, GitHubJob[]>;
+  refuse?: (path: string) => Error | undefined;
+  during?: (path: string, active: Map<string, boolean>) => void;
+}) {
+  const active = new Map(Object.entries(over.active));
+  const switches: string[] = [];
+  const ask = async (path: string, method?: "PUT" | "POST") => {
+    over.during?.(path, active);
+    const refused = over.refuse?.(path);
+    if (refused) throw refused;
+    const turn = path.match(/^actions\/workflows\/([^/]+)\/(enable|disable)$/);
+    if (turn && method === "PUT") {
+      switches.push(`${turn[1]} ${turn[2]}`);
+      active.set(turn[1]!, turn[2] === "enable");
+      return null;
+    }
+    const workflow = path.match(/^actions\/workflows\/([^/]+)$/)?.[1];
+    if (workflow) return { state: active.get(workflow) ? "active" : "disabled_manually" };
+    const day = path.match(/^actions\/runs\?created=(\d{4}-\d{2}-\d{2})T/)?.[1];
+    if (day) {
+      return {
+        workflow_runs: (over.runs ?? []).filter((found) => found.created_at.startsWith(day)),
+      };
+    }
+    const run = path.match(/^actions\/runs\/(\d+)\/jobs/)?.[1];
+    if (run) return { jobs: over.jobs?.[Number(run)] ?? [] };
+    throw new Error(`No answer for ${path}`);
+  };
+  return { github: gitHub(ask), active, switches };
+}
+
+const JAN_1 = Date.parse("2027-01-01T00:17:00Z");
+
+describe("a call that fails", () => {
+  it.each(REFUSALS)(
+    "on %s: a best-effort read comes back failed, and a state read or a switch throws",
+    async (_, error) => {
+      const github = gitHub(async () => {
+        throw error;
+      });
+      expect(await github.runs(["2026-12-20"])).toEqual({ failed: said(error) });
+      expect(await github.jobs(1)).toEqual({ failed: said(error) });
+      expect(await github.ranSince(DEEP.workflow, "abc", NOW)).toEqual({ failed: said(error) });
+      await expect(github.states([DEEP.workflow])).rejects.toBe(error);
+      await expect(github.turn(DEEP.workflow, "off")).rejects.toBe(error);
+      await expect(github.dispatch(DEEP.workflow, "main")).rejects.toBe(error);
+    },
+  );
+
+  // Run 1's job alone puts the month past the line: 4,300 minutes on 8 vCPU is 17,200.
+  const runs = [run(1, "a", 5), run(2, "a", 3), run(3, "a", 1)];
+  const jobs = { 1: [job(11, EIGHT, 80, 4300)] };
+  const decide = (github: GitHub) =>
+    readAndPlan({
+      restored: snapshot(),
+      now: NOW,
+      saved: SAVED,
+      line: 17_150,
+      checks: [DEEP],
+      runUrl: RUN_URL,
+      runId: RUN_ID,
+      github,
+      timeoutOf: TEN,
+      outOfTime: () => false,
+      reserve: 200,
+    });
+
+  // Finding 1(b) of #837's third review.
+  it("keeps what the read found when a secondary rate limit refuses it partway, then decides, saves and applies", async () => {
+    const { github, active } = world({
+      active: { "deep.yml": true },
+      runs,
+      jobs,
+      refuse: (path) => (path.startsWith("actions/runs/2/jobs") ? SECONDARY : undefined),
+    });
+    const decided = await decide(github);
+    expect(decided.lines).toContain(
+      `Stopped short: a read failed: ${said(SECONDARY)}. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
+    );
+    expect(decided.snapshot.jobs.map(({ id }) => id)).toEqual([11]);
+    expect(decided.snapshot.since).toBe(NOW - 3 * HOUR);
+    expect(turns(decided)).toEqual(["deep off"]);
+    await applyChanges(decided.snapshot, github, [DEEP], SAVED);
+    expect(active.get("deep.yml")).toBe(false);
+  });
+
+  // Finding 2 of #837's third review.
+  it("leaves a workflow turned off by hand during the read to whoever did it: no stop of the guard's, no issue, still off after the 1st", async () => {
+    const { github, switches } = world({
+      active: { "deep.yml": true },
+      runs,
+      jobs,
+      during: (path, active) => {
+        if (path.startsWith("actions/runs/1/jobs")) active.set("deep.yml", false);
+      },
+    });
+    const decided = await decide(github);
+    expect(turns(decided)).toEqual(["deep off"]);
+    const applied = await applyChanges(decided.snapshot, github, [DEEP], SAVED);
+    expect(switches).toEqual([]);
+    expect(applied.snapshot.off).toEqual([]);
+    expect(titles(applied)).toEqual([]);
+    expect(applied.lines).toEqual([
+      "deep: turned off by hand since its state was read; left alone.",
+    ]);
+
+    const january = await readAndPrepare({
+      restored: applied.snapshot,
+      now: JAN_1,
+      saved: JAN_1,
+      checks: [DEEP],
+      runUrl: RUN_URL,
+      github,
+    });
+    expect(turns(january)).toEqual([]);
+  });
+
+  // A run stopped after its switch and before its last save: the next run can't tell its own
+  // stop from one made by hand, and keeps it, as before.
+  it("keeps a stop an earlier try saved, whose workflow it finds off", async () => {
+    const { github, switches } = world({ active: { "deep.yml": false } });
+    const saved = planned({ line: 0, checks: [DEEP] }).snapshot;
+    const applied = await applyChanges(saved, github, [DEEP], SAVED + HOUR);
+    expect(switches).toEqual([]);
+    expect(applied.snapshot.off.map((stop) => stop.check)).toEqual(["deep"]);
+    expect(titles(applied)).toEqual(["Budget guard: deep off until Jan 1, 2027"]);
+    expect(applied.lines).toEqual(["deep: already off."]);
+  });
+
+  // Finding 3 of #837's third review.
+  it("turns its stops back on at the month's start when the lookup of the last run's Tell Linear jobs answers 429, Retry-After: 60", async () => {
+    const december = { ...planned({ line: 0, checks: [DEEP] }).snapshot, changes: [], sent: 42 };
+    const { github, active } = world({
+      active: { "deep.yml": false },
+      refuse: (path) => (path.startsWith("actions/runs/42/jobs") ? THROTTLED : undefined),
+    });
+    const decided = await readAndPrepare({
+      restored: december,
+      now: JAN_1,
+      saved: JAN_1,
+      checks: [DEEP],
+      runUrl: RUN_URL,
+      github,
+    });
+    expect(turns(decided)).toEqual(["deep on"]);
+    expect(decided.lines).toContain(
+      `Sending again, as run 42's jobs couldn't be read (${said(THROTTLED)}): Budget guard: deep off until Jan 1, 2027.`,
+    );
+    await applyChanges(decided.snapshot, github, [DEEP], JAN_1);
+    expect(active.get("deep.yml")).toBe(true);
+  });
+
+  it("turns a check back on, and dispatches nothing, when its missed heads can't be read", async () => {
+    const { github, active } = world({ active: { "deep.yml": false } });
+    const catchUp = async () => {
+      throw THROTTLED;
+    };
+    const back = snapshot({
+      changes: [
+        { check: "deep", workflow: DEEP.workflow, to: "on", offSince: NOW - DAY, saved: SAVED },
+      ],
+    });
+    const applied = await applyChanges(back, github, [{ ...DEEP, catchUp }], SAVED);
+    expect(active.get("deep.yml")).toBe(true);
+    expect(applied.lines).toEqual([
+      "Turned deep on.",
+      `Couldn't read the heads deep missed while off, so none is dispatched; each PR's next push runs it (${said(THROTTLED)}).`,
+    ]);
   });
 });
 
@@ -594,7 +836,7 @@ describe("events", () => {
     const next = prepared({
       restored: { ...first, changes: [] },
       states: states(false, false),
-      sentJobs: [fileJob(deep, "success"), fileJob(everyWord, "failure")],
+      sentJobs: { value: [fileJob(deep, "success"), fileJob(everyWord, "failure")] },
     });
     expect(titles(next)).toEqual([everyWord]);
     expect(next.lines).toEqual([
@@ -602,7 +844,10 @@ describe("events", () => {
       `Sending again, as run 9's job for it ended failure: ${everyWord}.`,
     ]);
     for (const conclusion of ["cancelled", "skipped", null]) {
-      const again = prepared({ restored: first, sentJobs: [fileJob(everyWord, conclusion)] });
+      const again = prepared({
+        restored: first,
+        sentJobs: { value: [fileJob(everyWord, conclusion)] },
+      });
       expect(titles(again)).toEqual([deep, everyWord]);
     }
   });
@@ -751,12 +996,13 @@ describe("dispatching what a check missed while it was off", () => {
     let clock = SAVED;
     const dispatched: string[] = [];
     const heads: Record<string, string> = { a: "aaaaaaaaaa", b: "bbbbbbbbbb", c: "cccccccccc" };
-    const github: Dispatcher & { stopAfter: number } = {
+    const github: Pick<GitHub, "ranSince" | "dispatch"> & { stopAfter: number } = {
       stopAfter: Infinity,
-      ranSince: async (workflow, sha, since) =>
-        runs.some(
+      ranSince: async (workflow, sha, since) => ({
+        value: runs.some(
           (found) => found.workflow === workflow && found.sha === sha && found.created >= since,
         ),
+      }),
       dispatch: async (workflow, ref) => {
         if (dispatched.length >= github.stopAfter) throw new Error("run stopped");
         clock += 1_000;
@@ -785,6 +1031,22 @@ describe("dispatching what a check missed while it was off", () => {
     const lines = await dispatchMissing(DEEP.workflow, all.slice(0, 1), SAVED, github);
     expect(dispatched).toEqual(["a"]);
     expect(lines).toEqual(["Dispatched deep.yml on a (aaaaaaaa)."]);
+  });
+
+  it("dispatches a head when whether it ran can't be read", async () => {
+    const dispatched: string[] = [];
+    const github = {
+      ranSince: async () => ({ failed: said(THROTTLED) }),
+      dispatch: async (_: string, ref: string) => {
+        dispatched.push(ref);
+      },
+    };
+    const heads = [{ ref: "a", sha: "aaaaaaaaaa" }];
+    const lines = await dispatchMissing(DEEP.workflow, heads, SAVED, github);
+    expect(dispatched).toEqual(["a"]);
+    expect(lines).toEqual([
+      `Dispatched deep.yml on a (aaaaaaaa), as whether it had run couldn't be read (${said(THROTTLED)}).`,
+    ]);
   });
 
   // GitHub lists a dispatch's run a moment after the dispatch.
@@ -818,8 +1080,8 @@ describe("dispatching what a check missed while it was off", () => {
       };
     };
     const heads = [{ ref: "a", sha: "aaaaaaaaaa" }];
-    await dispatchMissing(DEEP.workflow, heads, saved, dispatcher(call));
-    await dispatchMissing(DEEP.workflow, heads, saved, dispatcher(call));
+    await dispatchMissing(DEEP.workflow, heads, saved, gitHub(call));
+    await dispatchMissing(DEEP.workflow, heads, saved, gitHub(call));
     expect(dispatched).toEqual(["a"]);
   });
 });
@@ -858,6 +1120,7 @@ describe("the workflow", () => {
   type Job = {
     name?: string;
     permissions?: object;
+    outputs?: Record<string, string>;
     steps?: Step[];
     strategy?: Record<string, unknown>;
   };
@@ -919,7 +1182,7 @@ describe("the workflow", () => {
       `save ${key}-pending-2${planned}`,
       `check ${key}-pending-2${planned}`,
       "exact saved-2",
-      `apply${planned}`,
+      "apply",
       `save ${key}-final`,
       `check ${key}-final`,
       "exact saved-final",
@@ -934,6 +1197,14 @@ describe("the workflow", () => {
     const prefixes = saved.flatMap((a) => saved.filter((b) => b !== a && b.startsWith(a)));
     expect(saved).toHaveLength(3);
     expect(prefixes).toEqual([]);
+  });
+
+  // The last apply can drop a stop someone made by hand, and its issue with it.
+  it("takes the events to send from the last apply, which runs every time", () => {
+    const last = steps.findLast((step) => step.run?.includes("budget-guard.ts apply"))!;
+    expect(last).toMatchObject({ id: "apply" });
+    expect(last.if).toBeUndefined();
+    expect(workflow.jobs.guard!.outputs).toEqual({ events: "${{ steps.apply.outputs.events }}" });
   });
 
   // The next run finds whether an event got through by its job's name: this job's, then the

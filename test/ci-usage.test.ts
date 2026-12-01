@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   type Bill,
   callsIn,
+  inTurns,
   type Pull,
-  rateLimit,
   report,
   type RunWithJobs,
   toRecords,
@@ -740,8 +740,8 @@ describe("npm run ci:usage", () => {
   });
 });
 
-// `gh api --include` prints the status line and headers before the body, on a refusal too.
-describe("GitHub's rate limit", () => {
+// `gh api --include` prints the status line and headers before the body.
+describe("GitHub's count of calls left", () => {
   const answer = (status: string, headers: string[]) =>
     [
       `HTTP/2.0 ${status}`,
@@ -751,36 +751,28 @@ describe("GitHub's rate limit", () => {
       '{"message":"m"}',
     ].join("\r\n");
 
-  it("knows a primary limit: 403 or 429 with no calls left", () => {
-    const found = rateLimit(
-      answer("403 Forbidden", ["X-Ratelimit-Remaining: 0", "X-Ratelimit-Reset: 1796112000"]),
-    );
-    expect(found).toBe(
-      "GitHub's rate limit: no calls left, until 2026-12-01T08:00:00.000Z (HTTP/2.0 403 Forbidden).",
-    );
-    expect(rateLimit(answer("429 Too Many Requests", ["X-Ratelimit-Remaining: 0"]))).toContain(
-      "no calls left",
-    );
-  });
-
-  it("knows a secondary limit by its Retry-After", () => {
-    const found = rateLimit(
-      answer("403 Forbidden", ["Retry-After: 60", "X-Ratelimit-Remaining: 4000"]),
-    );
-    expect(found).toBe("GitHub's rate limit: asked to wait 60 s (HTTP/2.0 403 Forbidden).");
-  });
-
-  it("takes no other refusal for one", () => {
-    expect(rateLimit(answer("403 Forbidden", ["X-Ratelimit-Remaining: 4000"]))).toBeNull();
-    expect(rateLimit(answer("404 Not Found", ["X-Ratelimit-Remaining: 0"]))).toBeNull();
-    expect(rateLimit("")).toBeNull();
-  });
-
   // The budget guard stops its read while calls are still left, by this count.
   it("reads the calls left this hour from any answer", () => {
     const headers = ["X-Ratelimit-Remaining: 212", "X-Ratelimit-Reset: 1796112000"];
     expect(callsIn(answer("200 OK", headers))).toEqual({ remaining: 212, reset: 1796112000 });
     expect(callsIn(answer("200 OK", ["X-Ratelimit-Remaining: 212"]))).toBeNull();
     expect(callsIn("")).toBeNull();
+  });
+});
+
+describe("calls in turns", () => {
+  // A failed call stops a read, so a rate limit isn't met with more calls.
+  it("starts none after one fails", async () => {
+    const started: number[] = [];
+    const items = Array.from({ length: 40 }, (_, index) => index);
+    const found = inTurns(items, async (item) => {
+      started.push(item);
+      if (item === 0) throw new Error("gh: Server Error (HTTP 502)");
+      await new Promise((done) => setTimeout(done, 5));
+      return item;
+    });
+    await expect(found).rejects.toThrow("HTTP 502");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(started).toEqual(items.slice(0, 16));
   });
 });

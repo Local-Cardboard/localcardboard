@@ -449,30 +449,28 @@ export function report(input: {
 
 const call = promisify(execFile);
 
-// GitHub refused a call for its rate limit, so whatever reads more should stop for now.
-export class RateLimited extends Error {}
-
-// What GitHub said, from `gh api --include`: the status line, the headers by lowercase name,
-// then a blank line and the body.
-function head(answer: string): { status: string; headers: Map<string, string> } {
+// The headers of GitHub's answer by lowercase name, from `gh api --include`: the status line,
+// the headers, then a blank line and the body.
+function headers(answer: string): Map<string, string> {
   const [top = ""] = answer.split(/\r?\n\r?\n/);
-  const [status = "", ...lines] = top.split(/\r?\n/);
-  const headers = new Map(
-    lines.map((line) => {
-      const at = line.indexOf(":");
-      return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
-    }),
+  return new Map(
+    top
+      .split(/\r?\n/)
+      .slice(1)
+      .map((line) => {
+        const at = line.indexOf(":");
+        return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
+      }),
   );
-  return { status, headers };
 }
 
 export type Calls = { remaining: number; reset: number };
 
 // The calls left this hour by GitHub's answer, and when its count starts again, in seconds.
 export function callsIn(answer: string): Calls | null {
-  const { headers } = head(answer);
-  const remaining = Number(headers.get("x-ratelimit-remaining"));
-  const reset = Number(headers.get("x-ratelimit-reset"));
+  const found = headers(answer);
+  const remaining = Number(found.get("x-ratelimit-remaining"));
+  const reset = Number(found.get("x-ratelimit-reset"));
   return Number.isFinite(remaining) && Number.isFinite(reset) ? { remaining, reset } : null;
 }
 
@@ -487,19 +485,6 @@ function noteCalls(answer: string): void {
   }
 }
 
-// A rate limit is 403 or 429 with no calls left or a Retry-After (GitHub's REST docs, "Rate
-// limits for the REST API"); any other refusal is not one.
-export function rateLimit(answer: string): string | null {
-  const { status, headers } = head(answer);
-  if (!/^HTTP\/\S+ (403|429)\b/.test(status)) return null;
-  const retry = headers.get("retry-after");
-  const reset = Number(headers.get("x-ratelimit-reset"));
-  if (retry) return `GitHub's rate limit: asked to wait ${retry} s (${status.trim()}).`;
-  if (headers.get("x-ratelimit-remaining") !== "0") return null;
-  const until = Number.isFinite(reset) ? `, until ${new Date(reset * 1000).toISOString()}` : "";
-  return `GitHub's rate limit: no calls left${until} (${status.trim()}).`;
-}
-
 // GitHub's answer to one call on this repo; null when it answers with no body.
 export async function gh(
   path: string,
@@ -512,13 +497,7 @@ export async function gh(
   ];
   const args = ["api", "--include", `repos/{owner}/{repo}/${path}`, ...flags];
   // A page of 100 runs is a few megabytes, past Node's default of one.
-  const answer = await call("gh", args, { maxBuffer: 64 * 1024 * 1024 }).then(
-    ({ stdout }) => stdout,
-    (error: Error & { stdout?: string }) => {
-      const limited = rateLimit(error.stdout ?? "");
-      throw limited ? new RateLimited(limited) : error;
-    },
-  );
+  const { stdout: answer } = await call("gh", args, { maxBuffer: 64 * 1024 * 1024 });
   noteCalls(answer);
   const body = answer
     .split(/\r?\n\r?\n/)
@@ -532,21 +511,28 @@ async function allPages<T>(
   path: string,
   read: (body: unknown) => T[],
   more: (page: T[]) => boolean = () => true,
+  ask: typeof gh = gh,
 ): Promise<T[]> {
   const found: T[] = [];
   for (let page = 1; ; page++) {
-    const items = read(await gh(`${path}&per_page=100&page=${page}`));
+    const items = read(await ask(`${path}&per_page=100&page=${page}`));
     found.push(...items);
     if (items.length < 100 || !more(items)) return found;
   }
 }
 
+// Calls `each` on every item, CALLS_AT_ONCE at a time. Once one fails, none starts after it.
 export async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
   const worker = async () => {
     for (let index = next++; index < items.length; index = next++) {
-      results[index] = await each(items[index] as T);
+      try {
+        results[index] = await each(items[index] as T);
+      } catch (error) {
+        next = items.length;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: CALLS_AT_ONCE }, worker));
@@ -567,20 +553,27 @@ export function utcDays(from: number, to: number): string[] {
 }
 
 // Every run GitHub created on these UTC days.
-export async function listRuns(days: string[]): Promise<GitHubRun[]> {
+export async function listRuns(days: string[], ask: typeof gh = gh): Promise<GitHubRun[]> {
   // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
   const runs = await inTurns(days, (day) =>
     allPages(
       `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z`,
       (body) => RunsPage.parse(body).workflow_runs,
+      undefined,
+      ask,
     ),
   );
   return runs.flat();
 }
 
 // Every attempt's jobs in one run.
-export function readJobs(run: number): Promise<GitHubJob[]> {
-  return allPages(`actions/runs/${run}/jobs?filter=all`, (body) => JobsPage.parse(body).jobs);
+export function readJobs(run: number, ask: typeof gh = gh): Promise<GitHubJob[]> {
+  return allPages(
+    `actions/runs/${run}/jobs?filter=all`,
+    (body) => JobsPage.parse(body).jobs,
+    undefined,
+    ask,
+  );
 }
 
 // Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
@@ -663,9 +656,10 @@ function readBill(window: Window | null, now: number): Bill {
   };
 }
 
-const firstLine = (error: unknown) => {
-  const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
-  return (stderr || (error as Error).message).split("\n")[0] ?? "";
+// The first line of what gh printed for a failed call, or of any other error's message.
+export const firstLine = (error: unknown) => {
+  const { stderr, message } = Object(error) as { stderr?: unknown; message?: unknown };
+  return (String(stderr ?? "").trim() || String(message ?? error)).split("\n")[0] ?? "";
 };
 
 // The window as whole UTC days, `to` included, or null when the arguments don't parse.
