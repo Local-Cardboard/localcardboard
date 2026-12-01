@@ -33,8 +33,9 @@ jobs:
     if: github.event_name == 'push'
     # GitHub's runner: Blacksmith bills every job at least a minute.
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
       checks: read
@@ -53,10 +54,12 @@ jobs:
             echo "::notice title=Tree check::$1: $2"
             exit 0
           }
+          # Each call has a deadline, so a stalled one still ends in a receipt in time.
+          api() { timeout 20 gh api "$@" < /dev/null; }
           [ -n "$TREE" ] || receipt miss "no tree in the push"
           # GitHub links a fresh merge to its PR seconds after the push.
           for wait in 10 20 last; do
-            pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            pulls=$(api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
               --jq '"\(length) \(.[0].number) \(.[0].head.sha)"') || receipt miss "lookup failed"
             read -r count number head <<< "$pulls"
             [ "$count" = 0 ] && [ "$wait" != last ] || break
@@ -65,20 +68,26 @@ jobs:
           [ "$count" != 0 ] || receipt miss "no PR"
           [ "$count" = 1 ] || receipt miss "more than one PR"
           pr="PR #$number head $head"
-          # The job, not the workflow run: a draft's run skips the job.
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI" \
-            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .id') \
+          # The job, not the workflow run: a draft's run skips the job. Every attempt.
+          jobs=$(api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI&filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")
+              | "\(.id) \(.html_url | capture("/runs/(?<run>[0-9]+)/").run)"') \
             || receipt miss "lookup failed, $pr"
-          [ -n "$runs" ] || receipt miss "no green CI on the head, $pr"
+          [ -n "$jobs" ] || receipt miss "no green CI on the head, $pr"
           recorded=
-          for run in $runs; do
-            # A second notice, say one a test printed, never matches.
-            tested=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$run/annotations?per_page=100" \
-              --jq '[.[] | select(.title == "Tested tree") | .message] | join(" ")') \
+          while read -r job run; do
+            # Only this file's ci job writes the record, as its last step, so one of its jobs
+            # that passed wrote exactly one. A second notice anywhere, say one a test
+            # printed, never matches.
+            workflow=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path) \
+              || receipt miss "lookup failed, $pr"
+            [ "$workflow" = .github/workflows/ci.yml ] || continue
+            tested=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
+              --jq '.[] | select(.title == "Tested tree") | .message') \
               || receipt miss "lookup failed, $pr"
             [ "$tested" != "$TREE" ] || receipt hit "CI passed on this tree, $pr"
             recorded+=$tested
-          done
+          done <<< "$jobs"
           [ -n "$recorded" ] || receipt miss "no tested tree recorded, $pr"
           receipt miss "tested tree differs, $pr"
 

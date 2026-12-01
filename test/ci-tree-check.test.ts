@@ -13,11 +13,26 @@ const script = jobs["tree-check"]?.steps.find((step) => step.id === "receipt")?.
 const ciSteps = jobs.ci?.steps ?? [];
 const record = ciSteps.find((step) => step.id === "tested-tree");
 
-// Stands in for gh: answers `gh api <path> --jq <query>` from $ANSWERS, and fails like a
-// GitHub error for a path with no answer.
+// Stands in for gh: answers `gh api [--paginate] <path> --jq <query>` from $ANSWERS, and
+// fails like a GitHub error for a path with no answer. An answer of {"pages": [...]} is
+// read whole with --paginate, and only its first page without.
 const FAKE_GH = `#!/bin/bash
-answer=$(jq -ce --arg path "$2" '.[$path]' "$ANSWERS") || exit 1
-jq -r "$4" <<< "$answer"
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --paginate) paginate=1 ;;
+    --jq) query=$2; shift ;;
+    *) path=$1 ;;
+  esac
+  shift
+done
+answer=$(jq -ce --arg path "$path" '.[$path]' "$ANSWERS") || exit 1
+if jq -e 'type == "object" and has("pages")' <<< "$answer" > /dev/null; then
+  [ -n "$paginate" ] && pages='.pages[]' || pages='.pages[0]'
+  jq -c "$pages" <<< "$answer" | while read -r page; do jq -r "$query" <<< "$page"; done
+else
+  jq -r "$query" <<< "$answer"
+fi
 `;
 // Stands in for sleep: logs the wait, and GitHub's answers move to $ANSWERS.later if there is one.
 const FAKE_SLEEP = `#!/bin/bash
@@ -27,14 +42,17 @@ echo "$1" >> "$ANSWERS.waits"
 
 const pulls = "repos/o/r/commits/merge/pulls";
 const headCommit = "repos/o/r/git/commits/head";
-const checkRuns = "repos/o/r/commits/head/check-runs?check_name=CI";
+const checkRuns = "repos/o/r/commits/head/check-runs?check_name=CI&filter=all&per_page=100";
+const workflowRun = (id: number) => `repos/o/r/actions/runs/${100 + id}`;
 const annotations = (run: number) => `repos/o/r/check-runs/${run}/annotations?per_page=100`;
 const ciRun = (id: number, conclusion = "success", app = "github-actions") => ({
   id,
   name: "CI",
   conclusion,
   app: { slug: app },
+  html_url: `https://github.com/o/r/actions/runs/${100 + id}/job/${id}`,
 });
+const fromCi = { path: ".github/workflows/ci.yml" };
 const testedTree = (tree: string) => ({
   path: ".github",
   annotation_level: "notice",
@@ -46,6 +64,7 @@ const green = {
   [pulls]: [{ number: 7, head: { sha: "head" } }],
   [headCommit]: { tree: { sha: "tree" } },
   [checkRuns]: { check_runs: [ciRun(1)] },
+  [workflowRun(1)]: fromCi,
   [annotations(1)]: [testedTree("tree")],
 };
 
@@ -113,6 +132,7 @@ it.each([
     answers: {
       ...green,
       [checkRuns]: { check_runs: [ciRun(1, "failure"), ciRun(2)] },
+      [workflowRun(2)]: fromCi,
       [annotations(1)]: [],
       [annotations(2)]: [testedTree("merge-with-other-base")],
     },
@@ -125,6 +145,24 @@ it.each([
       [annotations(1)]: [testedTree("merge-with-old-base"), testedTree("tree")],
     },
     says: "miss: tested tree differs, PR #7 head head",
+  },
+  {
+    when: "the green CI job with the record is in another workflow",
+    answers: { ...green, [workflowRun(1)]: { path: ".github/workflows/other.yml" } },
+    says: "miss: no tested tree recorded, PR #7 head head",
+  },
+  {
+    when: "a second Tested tree notice is on a later page of the run's notices",
+    answers: {
+      ...green,
+      [annotations(1)]: { pages: [[testedTree("tree")], [testedTree("merge-with-old-base")]] },
+    },
+    says: "miss: tested tree differs, PR #7 head head",
+  },
+  {
+    when: "the run's workflow can't be read",
+    answers: { ...green, [workflowRun(1)]: undefined },
+    says: "miss: lookup failed, PR #7 head head",
   },
   {
     when: "the run is from before the ci job recorded its tree",
