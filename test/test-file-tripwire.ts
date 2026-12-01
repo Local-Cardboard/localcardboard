@@ -8,8 +8,8 @@ const TITLE = "Test file tripwire";
 // beside it, in whole milliseconds, which counts its beforeAll and afterAll hooks. Once
 // loaded it never throws, so measuring can't change the step's result. Vitest loads it
 // before any test runs, so a change that stops it loading, to this file or to how Vitest
-// resolves files, fails the Test step at startup ("Failed to load custom Reporter") on the
-// PR that made the change.
+// resolves or loads files, fails the Test step at startup with a reporter error, on the PR
+// that made the change.
 export default class TestFileTripwire implements Reporter {
   onTestRunEnd(testModules: ReadonlyArray<TestModule>): void {
     try {
