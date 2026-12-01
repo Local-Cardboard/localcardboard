@@ -260,30 +260,25 @@ describe("the guard as each agent runs it", () => {
   ];
   const LET_THROUGH = ["git commit --no-gpg-sign -m x", "cat .env.example"];
 
-  // Each stopped call runs once, in the dialects in turn, so each dialect stops two calls
-  // and one it can't read. Each dialect lets both allowed calls through, since a reply the
-  // process writes wrong for an allowed call shows only here, not in the table test above,
-  // which runs every call in every dialect through decide. Each guard process takes about
-  // 0.1 s to start (LCB-265).
-  it("stops and lets through the plan's calls in each dialect", () => {
-    const turn = (at: number) => DIALECTS[at % DIALECTS.length]!;
-    STOPPED.forEach((command, at) => {
-      const dialect = turn(at);
+  // Every call in every dialect, one test per dialect so none nears Vitest's 5 s: each
+  // guard process takes about 0.1 s to start (LCB-265). Two cut-down versions each missed a
+  // reply only one dialect wrote wrong (#830's reviews), so every call still runs in each.
+  it.each(DIALECTS)("stops and lets through the plan's calls as %s runs it", (dialect) => {
+    for (const command of STOPPED) {
       expect
         .soft(denies(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
         .toBe(true);
-    });
-    DIALECTS.forEach((dialect, at) => {
-      const input = ["", "{not json"][at % 2]!;
+    }
+    for (const input of ["", "{not json"]) {
       const reply = run(dialect, input);
       expect.soft(denies(dialect, reply), `${dialect}: ${input}`).toBe(true);
       expect.soft(reply.stdout + reply.stderr).toContain("agent-guard P0: ");
-      for (const command of LET_THROUGH) {
-        expect
-          .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
-          .toBe(true);
-      }
-    });
+    }
+    for (const command of LET_THROUGH) {
+      expect
+        .soft(passes(dialect, run(dialect, payload(dialect, command))), `${dialect}: ${command}`)
+        .toBe(true);
+    }
   });
 
   it("stops only the kill ban with no mode.json", () => {

@@ -539,39 +539,12 @@ describe("readPrintings", () => {
         Object.entries({ ...JSON.parse(line(id)), id: id.toUpperCase(), ...changes }).reverse(),
       ),
     );
-  const orders = <T>(rest: T[]): T[][] =>
+  const orders = (rest: string[]): string[][] =>
     rest.length <= 1
       ? [rest]
       : rest.flatMap((first, i) =>
           orders(rest.filter((_, j) => j !== i)).map((order) => [first, ...order]),
         );
-  // An order of the lines is the order of each printing ID's own lines and the places the
-  // IDs take among each other. These orders take every order of each ID's own lines, all IDs
-  // at once, every arrangement of the IDs' places, and every line of another ID between any
-  // two lines of one ID, each at least once: the reader keeps state between two lines of an
-  // ID, so a line in between can change what the second one does. That is 109 of the 720
-  // orders of three IDs with two lines each, and 70 for two IDs with three. Each order takes
-  // about 3 ms to read, so all 720 took most of a test's 5 s (LCB-249).
-  function coveringOrders(lines: string[]): string[][] {
-    const owner = lines.map((text) => (JSON.parse(text) as { id: string }).id.toLowerCase());
-    const byOwner = (a: number, b: number) => owner.indexOf(owner[a]!) - owner.indexOf(owner[b]!);
-    const seen = new Set<string>();
-    return orders(lines.map((_, at) => at))
-      .filter((order) => {
-        const keys = [`places ${order.map((at) => owner[at])}`, `own ${order.toSorted(byOwner)}`];
-        order.forEach((first, i) =>
-          order.slice(i + 2).forEach((last, k) => {
-            if (owner[last] !== owner[first]) return;
-            for (const between of order.slice(i + 1, i + 2 + k))
-              if (owner[between] !== owner[first]) keys.push(`between ${first} ${between} ${last}`);
-          }),
-        );
-        const fresh = keys.filter((key) => !seen.has(key));
-        for (const key of fresh) seen.add(key);
-        return fresh.length > 0;
-      })
-      .map((order) => order.map((at) => lines[at]!));
-  }
 
   // What a reading gives the save and --check, line numbers aside: each line counted
   // once, and what an odd printing ID's lines would store left out.
@@ -594,9 +567,33 @@ describe("readPrintings", () => {
     };
   }
 
-  // Decision 143.
-  it("reads the lines of a repeated printing ID the same in any order", async () => {
-    const lines = [
+  // Decision 143: a repeated printing ID's lines store the same whatever order they come
+  // in. Every one of the 720 orders of 6 lines is read, about 3 ms each, in parts of 120 so
+  // no test nears Vitest's 5 s under load (LCB-249). Two hand-picked subsets of the orders
+  // each missed an order the reader treats differently (#830's reviews), so none is skipped.
+  const PARTS = 6;
+  function readsAlikeInEveryOrder(
+    name: string,
+    lines: string[],
+    expected: Awaited<ReturnType<typeof settled>>,
+  ) {
+    const all = orders(lines);
+    const size = all.length / PARTS;
+    it(`${name}, as given`, async () => {
+      expect(all).toHaveLength(720);
+      expect(await settled(lines)).toEqual(expected);
+    });
+    for (let part = 0; part < PARTS; part++) {
+      it(`${name}, orders ${part * size + 1} to ${(part + 1) * size}`, async () => {
+        for (const order of all.slice(part * size, (part + 1) * size))
+          expect(await settled(order)).toEqual(expected);
+      });
+    }
+  }
+
+  readsAlikeInEveryOrder(
+    "reads the lines of a repeated printing ID the same in every order",
+    [
       line(ids.bolt),
       // Prices aren't stored, so this line stores what the one before does.
       changed(ids.bolt, { prices: { usd: "1.00" } }),
@@ -605,23 +602,20 @@ describe("readPrintings", () => {
       changed(ids.split, { digital: true }),
       changed(ids.transform, { collector_number: 1 }),
       line(ids.transform),
-    ];
-    const first = await settled(lines);
-    expect(first).toEqual({
+    ],
+    {
       counts: { lines: 6, kept: 1, repeated: 2, digitalSkipped: 0, withoutTcgplayerProductId: 0 },
       oddIds: [ids.split, ids.transform, ids.transform].sort(),
       staged: [{ id: ids.bolt, data: kept(ids.bolt) }],
       digitalPrintings: [],
       digitalKeywords: [],
       setCodes: ["m11"],
-    });
-    const covering = coveringOrders(lines);
-    expect(covering).toHaveLength(109);
-    for (const order of covering) expect(await settled(order)).toEqual(first);
-  });
+    },
+  );
 
-  it("reads one printing ID in either letter case, with its keys in any order, as one", async () => {
-    const lines = [
+  readsAlikeInEveryOrder(
+    "reads one printing ID in either letter case, with its keys in any order, as one",
+    [
       line(ids.bolt),
       respelled(ids.bolt, { prices: { usd: "9.99" } }),
       line(ids.digital),
@@ -629,9 +623,8 @@ describe("readPrintings", () => {
       // A digital-only printing and a paper one with an ID never stored.
       syntheticPrinting(1, { digital: true, keywords: ["Unseen"], set: "unlisted" }),
       syntheticPrinting(1, { id: syntheticId(1).toUpperCase() }),
-    ];
-    const first = await settled(lines);
-    expect(first).toEqual({
+    ],
+    {
       counts: { lines: 6, kept: 1, repeated: 3, digitalSkipped: 1, withoutTcgplayerProductId: 0 },
       oddIds: [syntheticId(1)],
       staged: [{ id: ids.bolt, data: kept(ids.bolt) }],
@@ -646,30 +639,28 @@ describe("readPrintings", () => {
       ],
       digitalKeywords: [],
       setCodes: ["m11"],
-    });
-    for (const order of coveringOrders(lines)) expect(await settled(order)).toEqual(first);
-  });
+    },
+  );
 
-  it("counts nothing from the lines of a printing ID that turns odd, however many it has", async () => {
-    const lines = [
+  readsAlikeInEveryOrder(
+    "counts nothing from the lines of a printing ID that turns odd, however many it has",
+    [
       line(ids.transform),
       respelled(ids.transform),
       changed(ids.transform, { keywords: ["Phantom"], set: "unlisted" }),
       line(ids.notInPaper),
       respelled(ids.notInPaper, { variation: true }),
       changed(ids.notInPaper, { keywords: ["Flash", "Phantom"] }),
-    ];
-    const first = await settled(lines);
-    expect(first).toEqual({
+    ],
+    {
       counts: { lines: 6, kept: 0, repeated: 4, digitalSkipped: 0, withoutTcgplayerProductId: 0 },
       oddIds: [ids.notInPaper, ids.transform].sort(),
       staged: [],
       digitalPrintings: [],
       digitalKeywords: [],
       setCodes: [],
-    });
-    for (const order of coveringOrders(lines)) expect(await settled(order)).toEqual(first);
-  });
+    },
+  );
 
   // A digital-only printing's keywords are what it stores for kw:, a set of them.
   it("reads a digital-only printing's lines as one when they list its keywords in another order", async () => {
