@@ -1,10 +1,10 @@
 {
   "usual": {
     "date": "2026-12-01",
-    "inputsSha256": "c92ebaf44cb303719dabcbbb32e7b18b0faab8ce6b9792b4d386da6aeb6f00b1",
-    "pieces": 42,
+    "inputsSha256": "54e36d46c3650c558073e05259cf8163eaa8f4807ef47f8b36b2306823e28fec",
+    "pieces": 43,
     "maxPieces": 4,
-    "texts": 3187591,
+    "texts": 3500201,
     "properties": 8,
     "knownBreaks": 0
   },

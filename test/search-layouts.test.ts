@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   database,
   expectIgnored,
+  expectNameSearch,
   find,
   namesWithExtras as names,
   searchData,
@@ -204,10 +205,10 @@ describe("layout:", () => {
     );
   });
 
-  it("ignores a value that isn't a layout, another comparison or a pattern, with a warning", async () => {
+  it("searches a name for another comparison and warns on a value that isn't a layout or a pattern", async () => {
     await expectIgnored("layout:xyz", 'unknown value "xyz" for layout:');
     await expectIgnored("layout:tdfc", 'unknown value "tdfc" for layout:');
-    await expectIgnored("layout!=split", 'layout: takes only ":", "="');
+    await expectNameSearch("layout!=split", "layout=split");
     await expectIgnored("layout:/split/", "layout: takes no pattern");
   });
 });

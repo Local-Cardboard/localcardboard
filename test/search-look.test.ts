@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { database, expectIgnored, find, names, others, searchData } from "./search-data";
+import {
+  database,
+  expectIgnored,
+  expectNameSearch,
+  find,
+  names,
+  others,
+  searchData,
+} from "./search-data";
 import { editedLine, loadPrintings, lookLines, searchLine } from "./search-fixtures";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
@@ -98,8 +106,8 @@ describe("a (artist)", () => {
     // “a”"; t:pest or a>avon gives the Pests alone (Oct 30, 2026).
     await expectIgnored("a:/avon/", "a: takes no pattern");
     await expectIgnored("artist:/avon/", "a: takes no pattern");
-    await expectIgnored("a>avon", 'a: takes only ":", "="');
-    await expectIgnored("a!=avon", 'a: takes only ":", "="');
+    await expectNameSearch("a>avon", "aavon");
+    await expectNameSearch("a!=avon", "a=avon");
   });
 });
 
@@ -176,8 +184,8 @@ describe("wm (watermark)", () => {
     // Scryfall: t:pest wm:/orz/ gives the Pests and "Unknown regular expression keyword
     // “wm”"; t:pest or wm!=orzhov gives the Pests alone (Oct 30, 2026).
     await expectIgnored("wm:/orz/", "wm: takes no pattern");
-    await expectIgnored("wm!=orzhov", 'wm: takes only ":", "="');
-    await expectIgnored("wm>orzhov", 'wm: takes only ":", "="');
+    await expectNameSearch("wm!=orzhov", "wm=orzhov");
+    await expectNameSearch("wm>orzhov", "wmorzhov");
   });
 });
 
@@ -226,8 +234,8 @@ describe("border", () => {
     // Scryfall: t:pest border:/black/ gives the Pests and "Unknown regular expression
     // keyword “border”"; t:pest or border!=black gives the Pests alone (Oct 30, 2026).
     await expectIgnored("border:/black/", "border: takes no pattern");
-    await expectIgnored("border!=black", 'border: takes only ":", "="');
-    await expectIgnored("border>black", 'border: takes only ":", "="');
+    await expectNameSearch("border!=black", "border=black");
+    await expectNameSearch("border>black", "borderblack");
   });
 });
 
@@ -269,8 +277,8 @@ describe("stamp", () => {
     await expectIgnored("-stamp:star", 'unknown value "star" for stamp:');
     await expectIgnored("stamp:ov", 'unknown value "ov" for stamp:');
     await expectIgnored("stamp:/oval/", "stamp: takes no pattern");
-    await expectIgnored("stamp!=oval", 'stamp: takes only ":", "="');
-    await expectIgnored("stamp>oval", 'stamp: takes only ":", "="');
+    await expectNameSearch("stamp!=oval", "stamp=oval");
+    await expectNameSearch("stamp>oval", "stampoval");
   });
 });
 
@@ -415,7 +423,7 @@ describe("frame", () => {
     await expectIgnored("frame:leg", 'unknown value "leg" for frame:');
     await expectIgnored("frame:fullart", 'unknown value "fullart" for frame:');
     await expectIgnored("frame:/leg/", "frame: takes no pattern");
-    await expectIgnored("frame!=2015", 'frame: takes only ":", "="');
-    await expectIgnored("frame>2003", 'frame: takes only ":", "="');
+    await expectNameSearch("frame!=2015", "frame=2015");
+    await expectNameSearch("frame>2003", "frame2003");
   });
 });

@@ -253,6 +253,7 @@ it.each([
   [["--text", "-(-or)"], "-(-or)"],
   [["--text=-a"], "-a"],
   [["--text", "pow>/!(power"], "pow>/!(power"],
+  [["--text", 'order>"a /b/" order:name'], 'order>"a /b/" order:name'],
 ])("checks exactly the text given by %j", async (args, text) => {
   const ran = await prove(...args);
 
@@ -655,6 +656,10 @@ const isTermFor =
   ({ word, value }: Asked) =>
   (term: Term) =>
     term.word === word &&
+    (term.comparison === ":" ||
+      term.comparison === "=" ||
+      term.form === "regex" ||
+      (word === "include" && canonicalValue(word, term.value) === "unstocked")) &&
     (value === undefined || !isSwitchOption(word) || canonicalValue(word, term.value) === value);
 
 const meaningOf = ({ word, typed, comparison, value, form, exact, negated }: Term) => ({
@@ -877,6 +882,11 @@ const CUT_SHORT = [
   'o:"\u2011-" (a',
   '(o:\u2011"a',
   "t:b/(a",
+  'f>"ire x " (t:phoenix',
+  'f>"ire (dragon)" (t:dragon',
+  'f>"ire /x/"',
+  'pow>" er "',
+  "s>/!(power",
   "o:/a(",
   "c:/a(b/",
   "c:/a(b",
@@ -993,6 +1003,13 @@ it("reports BROKEN on every property when search-text code is broken", async () 
         find: "return text.length === 0 ? termText : appendText(text, unclosedOf(text), termText);",
         replace: 'return text.replace("include:extras", "") + " " + termText;',
         text: "a include:extras",
+        property: "set-keeps-the-search",
+      },
+      {
+        file: "src/lib/search/display-options.ts",
+        find: "if (term.word !== word || readsComparisonAsName(term)) return false;",
+        replace: "if (term.word !== word) return false;",
+        text: 'order>"" order:cmc',
         property: "set-keeps-the-search",
       },
       {

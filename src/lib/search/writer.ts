@@ -28,7 +28,7 @@ function writeTerm(term: Term): string {
   // non-breaking hyphen's minus sign, the one that doesn't pair with it into an em dash
   // (LOC-27): `‑-blex` is the name word -blex, negated.
   const sign = startsWithOf(bare, "-") && !startsWithOf(bare, "--") ? "‑" : "-";
-  const minus = term.negated !== isNegatingWord(term.typed) ? sign : "";
+  const minus = term.negated !== isNegatingWord(term.typed, term.comparison) ? sign : "";
   const text = minus + bare;
   // After a minus sign the reader reads some text as it reads it nowhere else (`-or` is
   // the name word or, `-cn:8a` collector number 8a), and a minus sign before brackets
