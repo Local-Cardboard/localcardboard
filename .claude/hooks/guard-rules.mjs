@@ -136,6 +136,10 @@ function checkRun(fields, command, commands, state, depth, hits) {
   if (line !== undefined) checkLine(line.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
   else if (readsStdin(run)) {
     for (const { body } of command.heredocs) checkLine(body, state, depth + 1, hits);
+    const hereString = command.redirects.some(({ op }) => op === "<<<");
+    if (!command.heredocs.length && !hereString && hasUnreadableStdin(command, commands)) {
+      hits.add("P0");
+    }
     for (const { op, word } of command.redirects) {
       if (op === "<<<")
         checkLine(unescape(firstFields(word, caller)[0] ?? ""), state, depth + 1, hits);
@@ -146,7 +150,9 @@ function checkRun(fields, command, commands, state, depth, hits) {
     checkLine(evaluated.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
   }
   if (DECLARES.has(program)) {
-    for (const word of command.words.filter(isAssignment)) assign(word, state, hits);
+    for (const word of command.words.filter((word) => isAssignment(word, true))) {
+      assign(word, state, hits);
+    }
   }
   if (program === "for" && args[1] === "in") forList(command.words, state);
   if (program === "find") checkFoundCommands(args, argFields, state, depth, hits);
@@ -173,6 +179,17 @@ function checkRun(fields, command, commands, state, depth, hits) {
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
   if (program === "popd") state.cwd = undefined;
+}
+
+function hasUnreadableStdin(command, commands) {
+  return (
+    command.redirects.some(
+      ({ op, word }) => op === "<" && word.parts.some((part) => "commands" in part),
+    ) ||
+    commands
+      .slice(0, commands.indexOf(command))
+      .some((other) => other.pipeline === command.pipeline)
+  );
 }
 
 function envDirectory(field, cwd) {
@@ -899,15 +916,21 @@ function isInside(path, folder, orSame) {
   return path.startsWith(`${folder}/`) || (orSame && path === folder) || folder === "/";
 }
 
-function isAssignment(word) {
+function isAssignment(word, acceptsQuoted = false) {
   const first = word.parts[0];
-  return first && "text" in first && !first.quoted && /^[A-Za-z_]\w*\+?=/.test(first.text);
+  return (
+    first &&
+    "text" in first &&
+    (acceptsQuoted || !first.quoted) &&
+    /^[A-Za-z_]\w*\+?=/.test(first.text)
+  );
 }
 
 function assign(word, state, hits) {
   const [first, ...rest] = word.parts;
   const [setting, name, appends] = /^([A-Za-z_]\w*)(\+?)=/.exec(first.text);
-  const head = { text: tildeText(first.text.slice(setting.length), state), quoted: false };
+  const text = first.text.slice(setting.length);
+  const head = { text: first.quoted ? text : tildeText(text, state), quoted: first.quoted };
   const values = valuesOf([head, ...rest], state);
   if (name === "SKIP_SIMPLE_GIT_HOOKS" || values.some((value) => /core\.hookspath/i.test(value))) {
     hits.add("G1");

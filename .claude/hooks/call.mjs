@@ -235,6 +235,10 @@ export function unwrap(words, fields = words) {
   for (;;) {
     while (/^\w+\+?=/.test(words[i] ?? "")) i++;
     const name = (words[i] ?? "").replace(/^.*\//, "");
+    if (name === "busybox" && words[i + 1] === "sh") {
+      i++;
+      continue;
+    }
     if (name === "env") {
       wrappers.push(name);
       const {
@@ -318,7 +322,7 @@ function shellInput(args) {
 
 /** Whether a program is a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`). */
 export function isShell(program) {
-  return /^(\S*\/)?(ba|da|z)?sh$/.test(program ?? "");
+  return /^(\S*\/)?(r?ba|da|z)?sh$/.test(program ?? "");
 }
 
 function scan(src, i, closer, out, pipelines) {

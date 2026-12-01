@@ -1,6 +1,15 @@
 {
   "deny": {
-    "P0": ["bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\"", "env --unknown-option true"],
+    "P0": [
+      "bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\"",
+      "env --unknown-option true",
+      "",
+      "  \t",
+      "printf '%s' 'printf ok' | sh",
+      "sh < <(printf '%s' 'printf ok')",
+      "rbash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\"",
+      "busybox sh -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""
+    ],
     "K1": [
       "pkill -f 'prove-search-text[.]mjs --deep' ; sleep 1",
       "pkill -u lcb-claude -f \"cd ~/lcb-stack-b3 && \" 2>/dev/null",
@@ -213,6 +222,7 @@
       "env --chd .t3-fixtures cat .env.profile",
       "env -C.t3-fixtures env --file=.env.profile true",
       "env -S '--chdir .t3-fixtures cat .env.profile'",
+      "cd .t3-fixtures; export 'NOTE=.env.profile'; cat \"$NOTE\"",
       "cat ~/.ssh/t3-device-host",
       "cat ~/.ssh/id_ed25519",
       "head -c 10 ~/.aws/credentials",
@@ -514,6 +524,11 @@
     "env --argv=.env --unset=.env true",
     "env -C .t3-fixtures --file=.env.example true",
     "env -S 'echo ok' 'literal ; readme'",
+    "printf '%s' note | sh -c 'printf ok'",
+    "sh | wc -l",
+    "rbash -c 'printf ok'",
+    "busybox sh -c 'printf ok'",
+    "export 'NOTE=README.md'; cat \"$NOTE\"",
     "timeout 5 -- npm test",
     "flock /tmp/lcb.lock -c 'npm test'",
     "bash -o pipefail <<< 'echo ok'",
