@@ -290,9 +290,13 @@ function spelledForLink(name: string): string {
     )
     .map((term) => term.value);
   const plain =
-    !/(^|\s)'/.test(lower) &&
+    !/(^|[\s/])'/.test(lower) &&
     skipped.length === 0 &&
     words.length === parts.length &&
-    words.join(" ") === lower.split(/\s+/).join(" ");
+    words.join(" ") ===
+      lower
+        .split(/[\s/]+/)
+        .filter(Boolean)
+        .join(" ");
   return plain ? lower : `"${lower}"`;
 }
