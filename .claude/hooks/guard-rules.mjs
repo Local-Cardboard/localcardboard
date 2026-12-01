@@ -184,12 +184,13 @@ function hasOpaqueShellStdin(command, commands) {
     .slice(0, commands.indexOf(command))
     .some((other) => other.pipeline === command.pipeline);
   const opaque = new Map([[0, piped]]);
-  for (const { fd, op, source, word } of command.redirects) {
+  for (const { fd, op, source, move, close, word } of command.redirects) {
     let unreadable = false;
-    if (source !== undefined) unreadable = source !== "-" && (opaque.get(Number(source)) ?? true);
-    else if (op === "<&" || op === ">&") unreadable = true;
+    if (source !== undefined) unreadable = opaque.get(source) ?? true;
+    else if (op === "<&" || op === ">&") unreadable = !close;
     else if (op === "<" || op === "<>") unreadable = word.parts.some((part) => "commands" in part);
     opaque.set(fd, unreadable);
+    if (move) opaque.set(source, false);
     if (op.startsWith("&>")) opaque.set(2, unreadable);
   }
   return opaque.get(0);

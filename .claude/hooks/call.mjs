@@ -335,7 +335,7 @@ function scan(src, i, closer, out, pipelines) {
 
   const endWord = () => {
     if (!word) return;
-    if (redirect) command.redirects.push({ ...redirect, word });
+    if (redirect) command.redirects.push(redirectWithOperand(redirect, word));
     else command.words.push(word);
     word = undefined;
     redirect = undefined;
@@ -398,10 +398,6 @@ function scan(src, i, closer, out, pipelines) {
           });
           i += delimiter[0].length;
         }
-      } else if ((op === ">&" || op === "<&") && /^\s*(\d+|-)(?![^\s;&|()<>])/.test(src.slice(i))) {
-        const [token, source] = /^\s*(\d+|-)/.exec(src.slice(i));
-        command.redirects.push({ op, fd, source });
-        i += token.length;
       } else {
         redirect = { op, fd };
       }
@@ -432,6 +428,20 @@ function scan(src, i, closer, out, pipelines) {
   endCommand(";");
   heredocBodies(src, src.length, heredocs, out, pipelines);
   return i;
+}
+
+function redirectWithOperand(redirect, word) {
+  if (
+    (redirect.op === "<&" || redirect.op === ">&") &&
+    word.parts.every((part) => "text" in part)
+  ) {
+    const value = plainWord(word);
+    if (value === "-") return { ...redirect, close: true };
+    const descriptor = /^(\d+)(-?)$/.exec(value);
+    if (descriptor)
+      return { ...redirect, source: Number(descriptor[1]), move: descriptor[2] === "-" };
+  }
+  return { ...redirect, word };
 }
 
 function newCommand() {
