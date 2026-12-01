@@ -102,24 +102,44 @@ function* commandVariants(runs) {
 
 function checkRun(fields, command, commands, state, depth, hits) {
   const words = fields.map(unescape);
-  const { words: run, wrappers, line: wrapped } = unwrap(words);
-  const at = words.length - run.length;
+  const {
+    words: run,
+    fields: runFields,
+    wrappers,
+    environments,
+    line: wrapped,
+  } = unwrap(words, fields);
   const program = basename(run[0] ?? "");
   const args = run.slice(1);
-  const argFields = fields.slice(at + 1);
-  if (wrappers.includes("env")) {
-    for (const word of words.slice(0, at)) {
-      if (/^SKIP_SIMPLE_GIT_HOOKS=/.test(word) || /core\.hookspath/i.test(word)) hits.add("G1");
+  const argFields = runFields.slice(1);
+  const caller = state;
+  if (environments.length) {
+    state = copyOf(caller);
+    for (const env of environments) {
+      if (env.unsupported) hits.add("P0");
+      // env opens its own input files before changing directory for the child.
+      for (const file of env.files) {
+        if (file.includes(UNKNOWN)) hits.add("P0");
+        if (namesSecret(file, state)) hits.add("S1");
+      }
+      if (env.chdir !== undefined) {
+        state.cwd = envDirectory(env.chdir, state.cwd);
+        if (state.cwd === undefined) hits.add("P0");
+      }
+      for (const word of env.settings) {
+        if (/^SKIP_SIMPLE_GIT_HOOKS=/.test(word) || /core\.hookspath/i.test(word)) hits.add("G1");
+      }
     }
   }
 
   const line = wrapped ?? shellLine(run);
   if (line !== undefined) checkLine(line.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
   else if (readsStdin(run)) {
-    for (const { body } of command.heredocs) checkLine(body, state, depth + 1, hits);
-    for (const { op, word } of command.redirects) {
+    if (hasOpaqueShellStdin(command, commands)) hits.add("P0");
+    for (const { body, op, word } of command.redirects) {
+      if (body !== undefined) checkLine(body, state, depth + 1, hits);
       if (op === "<<<")
-        checkLine(unescape(firstFields(word, state)[0] ?? ""), state, depth + 1, hits);
+        checkLine(unescape(firstFields(word, caller)[0] ?? ""), state, depth + 1, hits);
     }
   }
   if (program === "eval") {
@@ -127,7 +147,9 @@ function checkRun(fields, command, commands, state, depth, hits) {
     checkLine(evaluated.replaceAll(UNKNOWN, " "), state, depth + 1, hits);
   }
   if (DECLARES.has(program)) {
-    for (const word of command.words.filter(isAssignment)) assign(word, state, hits);
+    for (const word of command.words.filter((word) => isAssignment(word, true))) {
+      assign(word, state, hits);
+    }
   }
   if (program === "for" && args[1] === "in") forList(command.words, state);
   if (program === "find") checkFoundCommands(args, argFields, state, depth, hits);
@@ -154,6 +176,40 @@ function checkRun(fields, command, commands, state, depth, hits) {
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
   if (program === "popd") state.cwd = undefined;
+}
+
+// The shell connects its pipeline first and applies redirections from left to right.
+function hasOpaqueShellStdin(command, commands) {
+  const piped = commands
+    .slice(0, commands.indexOf(command))
+    .some((other) => other.pipeline === command.pipeline);
+  const opaque = new Map([[0, piped]]);
+  for (const { fd, op, source, move, close, word } of command.redirects) {
+    let unreadable = false;
+    if (source !== undefined) unreadable = opaque.get(source) ?? true;
+    else if (op === "<&" || op === ">&") unreadable = !close;
+    else if (op === "<" || op === "<>") unreadable = word.parts.some((part) => "commands" in part);
+    opaque.set(fd, unreadable);
+    if (move) opaque.set(source, false);
+    if (op.startsWith("&>")) opaque.set(2, unreadable);
+  }
+  return opaque.get(0);
+}
+
+function envDirectory(field, cwd) {
+  if (!field || field.includes(UNKNOWN) || (!cwd && !field.startsWith("/"))) return undefined;
+  let text = unescape(field);
+  if (hasGlob(field)) {
+    const paths = globPaths(field, cwd);
+    if (!paths || paths.length > 1) return undefined;
+    text = paths[0] ?? text;
+  }
+  const absolute = text.startsWith("/") ? text : `${cwd}/${text}`;
+  try {
+    return realpathSync(absolute);
+  } catch {
+    return normalize(absolute);
+  }
 }
 
 function copyOf(state) {
@@ -189,7 +245,7 @@ function checkFoundCommands(args, fields, state, depth, hits) {
       runs.set(JSON.stringify(each), each);
     }
     for (const each of runs.values()) {
-      const command = { words: each.map(wordOf), redirects: [], pipeline: -1, heredocs: [] };
+      const command = { words: each.map(wordOf), redirects: [], pipeline: -1 };
       checkSimple(command, [], [copyOf(state)], depth, hits);
     }
     i = end;
@@ -864,15 +920,21 @@ function isInside(path, folder, orSame) {
   return path.startsWith(`${folder}/`) || (orSame && path === folder) || folder === "/";
 }
 
-function isAssignment(word) {
+function isAssignment(word, acceptsQuoted = false) {
   const first = word.parts[0];
-  return first && "text" in first && !first.quoted && /^[A-Za-z_]\w*\+?=/.test(first.text);
+  return (
+    first &&
+    "text" in first &&
+    (acceptsQuoted || !first.quoted) &&
+    /^[A-Za-z_]\w*\+?=/.test(first.text)
+  );
 }
 
 function assign(word, state, hits) {
   const [first, ...rest] = word.parts;
   const [setting, name, appends] = /^([A-Za-z_]\w*)(\+?)=/.exec(first.text);
-  const head = { text: tildeText(first.text.slice(setting.length), state), quoted: false };
+  const text = first.text.slice(setting.length);
+  const head = { text: first.quoted ? text : tildeText(text, state), quoted: first.quoted };
   const values = valuesOf([head, ...rest], state);
   if (name === "SKIP_SIMPLE_GIT_HOOKS" || values.some((value) => /core\.hookspath/i.test(value))) {
     hits.add("G1");
@@ -917,7 +979,7 @@ function textBeforeGlob(field) {
 
 function checkRedirects(command, state, hits) {
   for (const { op, word } of command.redirects) {
-    if (op === "<<<") continue;
+    if (!word || op === "<<<") continue;
     for (const field of allFields(word, state)) {
       if (namesSecret(field, state)) hits.add("S1");
       if (op !== "<" && inHooks(field, state)) hits.add("G1");
