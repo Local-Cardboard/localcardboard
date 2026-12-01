@@ -1,0 +1,20 @@
+name: Trial optional check
+
+# Throwaway, for the CI bar trial (PR #823): a stand-in for an optional check that the
+# budget guard turns off and on. Runs only when trial/optional-trigger.txt changes.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - trial/optional-trigger.txt
+
+permissions:
+  contents: read
+
+jobs:
+  optional:
+    name: optional
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "OPTIONAL ran at $(date -u +%FT%TZ)"

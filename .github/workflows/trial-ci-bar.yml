@@ -32,6 +32,8 @@ jobs:
       cache_read: ${{ steps.p.outputs.cache_read }}
       gh_deep: ${{ steps.p.outputs.gh_deep }}
       gh_replay_ew: ${{ steps.p.outputs.gh_replay_ew }}
+      guard: ${{ steps.p.outputs.guard }}
+      alert: ${{ steps.p.outputs.alert }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +42,8 @@ jobs:
           sparse-checkout: trial
       - id: p
         run: |
-          for k in arms ew_build ew_run deep pglite cache_save cache_read gh_deep gh_replay_ew; do
+          echo "alert=$(jq -r '.alert // false' trial/plan.json)" >> "$GITHUB_OUTPUT"
+          for k in arms ew_build ew_run deep pglite cache_save cache_read gh_deep gh_replay_ew guard; do
             echo "$k=$(jq -c --arg k "$k" '.[$k] // []' trial/plan.json)" >> "$GITHUB_OUTPUT"
           done
           cat trial/plan.json
@@ -418,6 +421,7 @@ jobs:
         run: |
           start=$(date +%s)
           set +e
+          if [ -n "${{ matrix.usual }}" ]; then npm run prove:search-text > "$RUNNER_TEMP/usual.txt" 2>&1; echo "USUAL exit=$? broken=$(grep -c BROKEN "$RUNNER_TEMP/usual.txt")"; fi
           npm run prove:search-text -- --deep 2>&1 | tee "$RUNNER_TEMP/deep.txt"
           code=${PIPESTATUS[0]}
           echo "DEEP label=${{ matrix.label }} sha=$(git rev-parse HEAD) exit=$code seconds=$(( $(date +%s) - start )) broken=$(grep -c BROKEN "$RUNNER_TEMP/deep.txt")"
@@ -497,3 +501,75 @@ jobs:
             fi
           done
           exit 0
+
+  # The failure alert under trial: when a job this run started fails, open an issue.
+  alert:
+    name: alert
+    needs: [plan, arm, ew_run, deep, gh_deep, pglite]
+    if: failure() && needs.plan.outputs.alert == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          url=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "[trial, ignore] CI alert test: a planted failure on PR #${{ github.event.pull_request.number }}" --body "A planted fault failed a job in $RUN_URL. This issue tests the failure alert for the CI bar plan; it closes at once.")
+          echo "ALERT issue=$url at=$(date -u +%FT%TZ)"
+
+  # The budget guard under trial: price this month's Blacksmith jobs from GitHub's own
+  # records, project the month, and turn an optional workflow off or on by itself.
+  guard:
+    name: guard ${{ matrix.mode }}
+    needs: plan
+    if: needs.plan.outputs.guard != '[]'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.guard) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ matrix.mode }}
+          SHED_AT: ${{ matrix.shed_at }}
+          WORKFLOW: trial-optional.yml
+        run: |
+          cat > "$RUNNER_TEMP/guard.mjs" <<'JS'
+          import { execFileSync } from "node:child_process";
+          const api = (path) => JSON.parse(execFileSync("gh", ["api", path], { maxBuffer: 1 << 28 }).toString());
+          const now = new Date();
+          const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+          const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+          const repo = process.env.GITHUB_REPOSITORY;
+          let pool = 0, jobs = 0, calls = 0;
+          for (let page = 1; ; page++) {
+            const runs = api(`repos/${repo}/actions/runs?created=%3E%3D${start.toISOString().slice(0, 10)}&per_page=100&page=${page}`).workflow_runs; calls++;
+            for (const run of runs) {
+              const js = api(`repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`).jobs; calls++;
+              for (const j of js) {
+                const label = j.labels?.[0] ?? "";
+                const m = label.match(/^blacksmith-(\d+)vcpu/);
+                if (!m || !j.started_at || !j.completed_at) continue;
+                const min = Math.ceil((Date.parse(j.completed_at) - Date.parse(j.started_at)) / 60000);
+                pool += min * Number(m[1]) / 2 * (label.includes("flex") ? 0.6 : 1); jobs++;
+              }
+            }
+            if (runs.length < 100) break;
+          }
+          const elapsed = (now - start) / (next - start);
+          const forecast = elapsed > 0 ? pool / elapsed : pool;
+          const shedAt = Number(process.env.SHED_AT);
+          const shed = process.env.MODE === "enable" ? false : forecast >= shedAt;
+          console.log(`GUARD month_pool=${pool} jobs=${jobs} api_calls=${calls} elapsed=${elapsed.toFixed(4)} forecast=${Math.round(forecast)} shed_at=${shedAt} shed=${shed}`);
+          const verb = shed ? "disable" : "enable";
+          execFileSync("gh", ["api", "-X", "PUT", `repos/${repo}/actions/workflows/${process.env.WORKFLOW}/${verb}`]);
+          const state = api(`repos/${repo}/actions/workflows/${process.env.WORKFLOW}`).state;
+          console.log(`GUARD workflow=${process.env.WORKFLOW} action=${verb} state=${state}`);
+          JS
+          node "$RUNNER_TEMP/guard.mjs"
