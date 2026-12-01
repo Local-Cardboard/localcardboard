@@ -1,79 +1,62 @@
 {
-  "push": "P03",
+  "push": "P04",
   "arms": [
     {
-      "label": "P03-a1-2v",
+      "label": "P04-a1-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P03-a1-4v",
+      "label": "P04-a1-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P03-a2-2v",
+      "label": "P04-a2-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P03-a2-4v",
+      "label": "P04-a2-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P03-a3-2v",
+      "label": "P04-a3-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P03-a3-4v",
+      "label": "P04-a3-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
-    },
-    {
-      "label": "P03-o1-2v-w3",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "workers": "3"
     }
   ],
   "ew_run": [
     {
-      "label": "P03-ew1",
+      "label": "P04-ew1",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P03-ew2",
+      "label": "P04-ew2",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P03-ew3",
+      "label": "P04-ew3",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P03-ew4",
+      "label": "P04-ew4",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P03-ew5",
+      "label": "P04-ew5",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
-    }
-  ],
-  "deep": [
-    {
-      "label": "P03-8v",
-      "runner": "blacksmith-8vcpu-ubuntu-2404",
-      "args": ""
-    },
-    {
-      "label": "P03-16v",
-      "runner": "blacksmith-16vcpu-ubuntu-2404",
-      "args": ""
     }
   ]
 }
