@@ -6,21 +6,33 @@
 //                                 usage` and exits 1 when they are more than 1% apart
 // It asks GitHub through `gh` and Blacksmith through ~/.local/bin/blacksmith, so it runs on
 // the server: CI can't run Blacksmith's CLI.
+// - A push is the first CI run GitHub made for a PR's commit. A later CI run on that commit
+//   (the PR reopened or marked ready for review) is counted apart and not timed.
 // - An answer's time runs from GitHub creating a push's CI run to the end of the last job
-//   that push started, in CI or in a check its changed files chose. First attempts only,
-//   passes and failures both. A push that a newer push cancelled is left out and counted.
+//   that push started, in CI or in a check its changed files chose, matched to the push by
+//   PR and commit, then by time. First attempts only, passes and failures both.
+// - A push is left out and counted when a newer run for its PR cancelled one of its jobs:
+//   a run of that job's workflow, created before the job ended, in a workflow whose
+//   concurrency cancels in progress. Any other cancelled job, a timeout among them, ends an
+//   answer like any other.
 // - A pool minute is one minute of 2 vCPU: each job's runtime rounded up to a whole minute,
 //   times vCPUs / 2, times 0.625 on ARM, as Blacksmith bills. A job that never got a runner
 //   isn't billed. 10,000 a month are free, then each costs $0.002.
+// - A job is billed when it started, whichever run it belongs to: runs are read from 30
+//   days before the window, as long as GitHub lets a run be re-run, and their jobs when
+//   GitHub last updated the run in the window or later.
 // - The month-end forecast is the budget guard's: the month so far plus the last 7 days'
 //   daily rate times the days left, from GitHub's job records. Above it, the month so far
 //   as Blacksmith bills it, and its sticky disks.
 import { execFile, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { parse } from "yaml";
 import { z } from "zod";
 
+const ROOT = resolve(import.meta.dirname, "../..");
 const CI = ".github/workflows/ci.yml";
 // The checks a push's changed files add beside CI, the one the budget guard keeps on longest
 // first. Deep's workflow is not built yet.
@@ -32,6 +44,7 @@ type Check = keyof typeof OPTIONAL_CHECKS;
 const CHECKS = Object.keys(OPTIONAL_CHECKS) as Check[];
 
 const DAY = 86_400_000;
+const RERUN_DAYS = 30;
 const BAR_SECONDS = 240;
 const STOP_SECONDS = 300;
 const FREE_POOL_MINUTES = 10_000;
@@ -42,6 +55,7 @@ const CALLS_AT_ONCE = 16;
 const USAGE = "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]";
 
 const GitHubJob = z.object({
+  id: z.number(),
   name: z.string(),
   run_attempt: z.number(),
   labels: z.array(z.string()),
@@ -57,27 +71,40 @@ const GitHubRun = z.object({
   head_sha: z.string(),
   head_branch: z.string().nullable(),
   created_at: z.string(),
+  updated_at: z.string(),
   html_url: z.string(),
 });
+const GitHubPull = z.object({
+  number: z.number(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  head: z.object({ ref: z.string() }),
+});
 export type RunWithJobs = z.infer<typeof GitHubRun> & { jobs: z.infer<typeof GitHubJob>[] };
+export type Pull = z.infer<typeof GitHubPull>;
+
+// One run as GitHub records it. `pr` names the PR a pull_request run is for, null on main
+// and on a schedule. `push` is the CI run of the push it answers, null when it answers none.
+export type Run = {
+  id: number;
+  workflow: string;
+  pr: string | null;
+  push: number | null;
+  created: number;
+  url: string;
+};
 
 // One job as GitHub records it, from any attempt of its run.
 export type Job = {
-  workflow: string;
+  run: Run;
   name: string;
-  run: number;
   attempt: number;
-  // The CI run of the push to a PR this job answers; null on main and on a schedule.
-  push: number | null;
   vcpus: number;
   started: number | null;
   completed: number | null;
   conclusion: string | null;
   pool: number;
 };
-
-// A push to a PR, as the CI run GitHub created for it.
-export type Push = { run: number; branch: string | null; created: number; url: string };
 
 export type Window = { from: number; to: number };
 type Usage = { jobs: number; pool: number };
@@ -93,7 +120,7 @@ function runner(labels: string[]): { vcpus: number; rate: number } {
   return { vcpus: 0, rate: 0 };
 }
 
-function toJob(run: RunWithJobs, job: RunWithJobs["jobs"][number], push: number | null): Job {
+function toJob(run: Run, job: RunWithJobs["jobs"][number]): Job {
   const { vcpus, rate } = runner(job.labels);
   const started = job.started_at === null ? null : Date.parse(job.started_at);
   const completed = job.completed_at === null ? null : Date.parse(job.completed_at);
@@ -102,11 +129,9 @@ function toJob(run: RunWithJobs, job: RunWithJobs["jobs"][number], push: number 
     pool = Math.ceil(Math.max(0, completed - started) / 60_000) * (vcpus / 2) * rate;
   }
   return {
-    workflow: run.path,
+    run,
     name: job.name,
-    run: run.id,
     attempt: job.run_attempt,
-    push,
     vcpus,
     started,
     completed,
@@ -115,65 +140,110 @@ function toJob(run: RunWithJobs, job: RunWithJobs["jobs"][number], push: number 
   };
 }
 
-export function toRecords(runs: RunWithJobs[]): { jobs: Job[]; pushes: Push[] } {
-  const ciRuns = new Map<string, RunWithJobs[]>();
-  for (const run of runs) {
-    if (run.path === CI && run.event === "pull_request") {
-      ciRuns.set(run.head_sha, [...(ciRuns.get(run.head_sha) ?? []), run]);
-    }
-  }
-  // GitHub creates every workflow's run for one push within seconds, so a run belongs to
-  // the CI run on its commit that GitHub created nearest to it.
-  const pushOf = (run: RunWithJobs): number | null => {
+export function toRecords(listed: RunWithJobs[], pulls: Pull[]): { runs: Run[]; jobs: Job[] } {
+  const unique = [...new Map(listed.map((run) => [run.id, run])).values()];
+  const created = (run: { created_at: string }) => Date.parse(run.created_at);
+  // GitHub empties a run's own pull_requests once its PR's branch is gone, so a run is for
+  // the newest PR opened from its branch before it, or for its branch when none is listed.
+  const prOf = (run: RunWithJobs): string | null => {
     if (run.event !== "pull_request") return null;
-    const apart = (ci: RunWithJobs) =>
-      Math.abs(Date.parse(ci.created_at) - Date.parse(run.created_at));
-    const nearest = ciRuns.get(run.head_sha)?.reduce((a, b) => (apart(b) < apart(a) ? b : a));
-    return nearest?.id ?? null;
+    const pull = pulls
+      .filter((found) => found.head.ref === run.head_branch && created(found) <= created(run))
+      .reduce<Pull | undefined>((a, b) => (a && created(a) > created(b) ? a : b), undefined);
+    return pull ? `#${pull.number}` : `branch ${run.head_branch}`;
   };
-  return {
-    jobs: runs.flatMap((run) => run.jobs.map((job) => toJob(run, job, pushOf(run)))),
-    pushes: [...ciRuns.values()].flat().map((run) => ({
-      run: run.id,
-      branch: run.head_branch,
-      created: Date.parse(run.created_at),
-      url: run.html_url,
-    })),
+  const prs = new Map(unique.map((run) => [run.id, prOf(run)]));
+  const pairOf = (run: RunWithJobs) => {
+    const pr = prs.get(run.id);
+    return pr ? `${pr} ${run.head_sha}` : null;
   };
+  // CI's runs for each PR's commit, oldest first: the first is the push.
+  const ciRuns = new Map<string, RunWithJobs[]>();
+  for (const run of unique) {
+    const pair = pairOf(run);
+    if (pair && run.path === CI) ciRuns.set(pair, [...(ciRuns.get(pair) ?? []), run]);
+  }
+  for (const found of ciRuns.values()) found.sort((a, b) => created(a) - created(b) || a.id - b.id);
+  // GitHub creates every workflow's run for one push within seconds, so a run answers the
+  // CI run for its PR's commit that GitHub created nearest to it, when that run is the push.
+  const pushOf = (run: RunWithJobs): number | null => {
+    const pair = pairOf(run);
+    const found = pair ? ciRuns.get(pair) : undefined;
+    if (!found) return null;
+    const apart = (ci: RunWithJobs) => Math.abs(created(ci) - created(run));
+    const nearest = run.path === CI ? run : found.reduce((a, b) => (apart(b) < apart(a) ? b : a));
+    return nearest === found[0] ? nearest.id : null;
+  };
+  const seen = new Set<number>();
+  const jobs: Job[] = [];
+  const runs = unique.map((listedRun): Run => {
+    const run = {
+      id: listedRun.id,
+      workflow: listedRun.path,
+      pr: prs.get(listedRun.id) ?? null,
+      push: pushOf(listedRun),
+      created: created(listedRun),
+      url: listedRun.html_url,
+    };
+    // A job GitHub lists on two pages is billed once.
+    for (const job of listedRun.jobs) {
+      if (!seen.has(job.id)) jobs.push(toJob(run, job));
+      seen.add(job.id);
+    }
+    return run;
+  });
+  return { runs, jobs };
 }
 
 const within = (time: number | null, window: Window) =>
   time !== null && time >= window.from && time < window.to;
 
 const checkOf = (job: Job): Check | undefined =>
-  CHECKS.find((check) => OPTIONAL_CHECKS[check] === job.workflow);
+  CHECKS.find((check) => OPTIONAL_CHECKS[check] === job.run.workflow);
 
-type Answer = { push: Push; seconds: number; last: Job; checks: Check[] };
+type Answer = { push: Run; seconds: number; last: Job; checks: Check[] };
 
-// Each push to a ready PR in the window: answered, cancelled by a newer push, or still running.
-function answers(pushes: Push[], jobs: Job[], window: Window) {
+// Each push to a ready PR in the window: answered, cancelled by a newer run for its PR, or
+// still running. Then CI's later runs on a commit already pushed.
+function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlySet<string>) {
+  const ranCi = new Set<number>();
   const ranFor = new Map<number, Job[]>();
   for (const job of jobs) {
-    if (job.push !== null && job.attempt === 1 && job.conclusion !== "skipped") {
-      ranFor.set(job.push, [...(ranFor.get(job.push) ?? []), job]);
-    }
+    if (job.attempt !== 1 || job.conclusion === "skipped") continue;
+    if (job.run.workflow === CI) ranCi.add(job.run.id);
+    const { push } = job.run;
+    if (push !== null) ranFor.set(push, [...(ranFor.get(push) ?? []), job]);
   }
-  const newerOnBranch = (push: Push, by: number) =>
-    pushes.some(
+  // GitHub stamps a run to the second, so of two runs made in one second the higher id is newer.
+  const isNewer = (newer: Run, run: Run) =>
+    newer.created > run.created || (newer.created === run.created && newer.id > run.id);
+  const superseded = (job: Job) =>
+    job.conclusion === "cancelled" &&
+    cancelling.has(job.run.workflow) &&
+    runs.some(
       (newer) =>
-        newer.branch === push.branch && newer.created > push.created && newer.created <= by,
+        newer.workflow === job.run.workflow &&
+        newer.pr === job.run.pr &&
+        isNewer(newer, job.run) &&
+        newer.created <= (job.completed ?? Infinity),
     );
   const answered: Answer[] = [];
-  let superseded = 0;
+  let cancelled = 0;
+  let kept = 0;
   let running = 0;
-  for (const push of pushes) {
-    const ran = ranFor.get(push.run) ?? [];
-    // CI skips a draft PR's push.
-    if (!within(push.created, window) || !ran.some((job) => job.run === push.run)) continue;
-    if (
-      ran.some((job) => job.conclusion === "cancelled" && newerOnBranch(push, job.completed ?? 0))
-    ) {
-      superseded++;
+  let later = 0;
+  for (const run of runs) {
+    // CI skips a draft PR's runs.
+    if (run.workflow !== CI || !run.pr || !within(run.created, window) || !ranCi.has(run.id)) {
+      continue;
+    }
+    if (run.push !== run.id) {
+      later++;
+      continue;
+    }
+    const ran = ranFor.get(run.id) ?? [];
+    if (ran.some(superseded)) {
+      cancelled++;
       continue;
     }
     const last = ran.reduce((a, b) =>
@@ -183,15 +253,16 @@ function answers(pushes: Push[], jobs: Job[], window: Window) {
       running++;
       continue;
     }
+    if (ran.some((job) => job.conclusion === "cancelled")) kept++;
     const checks = CHECKS.filter((check) => ran.some((job) => checkOf(job) === check));
     answered.push({
-      push,
-      seconds: Math.round((last.completed - push.created) / 1000),
+      push: run,
+      seconds: Math.round((last.completed - run.created) / 1000),
       last,
       checks,
     });
   }
-  return { answered, superseded, running };
+  return { answered, cancelled, kept, running, later };
 }
 
 // The nearest-rank percentile.
@@ -237,21 +308,25 @@ function timesLine(label: string, found: Answer[]): string {
 }
 
 export function report(input: {
+  runs: Run[];
   jobs: Job[];
-  pushes: Push[];
+  // The workflows whose concurrency cancels a run in progress.
+  cancelling: ReadonlySet<string>;
   window: Window;
   now: number;
   check: boolean;
   bill: Bill | { error: string };
 }): { lines: string[]; failed: boolean } {
-  const { jobs, pushes, window, now, check, bill } = input;
+  const { runs, jobs, cancelling, window, now, check, bill } = input;
   const year = new Date(window.to - 1).getUTCFullYear();
   const lines = [`${dayName(window.from)} to ${dayName(window.to - 1)}, ${year}, UTC`];
 
-  const { answered, superseded, running } = answers(pushes, jobs, window);
+  const { answered, cancelled, kept, running, later } = answers(runs, jobs, window, cancelling);
   const seconds = answered.map((answer) => answer.seconds);
   lines.push(
-    `Pushes to ready PRs: ${answered.length} answered, ${superseded} cancelled by a newer push, ${running} still running`,
+    `Pushes to ready PRs: ${answered.length} answered, ${cancelled} cancelled by a newer run for their PR, ${running} still running`,
+    `  answered with a cancelled job: ${kept} (a timeout, or no newer run for the PR cancelled it)`,
+    `  later CI runs on a commit already pushed, not timed: ${later} (the PR reopened or marked ready)`,
   );
   lines.push(
     answered.length === 0
@@ -275,7 +350,7 @@ export function report(input: {
   }
 
   const billed = jobs.filter((job) => job.pool > 0 && within(job.started, window));
-  const ciJobs = billed.filter((job) => job.workflow === CI && job.name === "CI");
+  const ciJobs = billed.filter((job) => job.run.workflow === CI && job.name === "CI");
   const ciPool = poolMinutes(ciJobs, window);
   lines.push(
     ciJobs.length === 0
@@ -333,11 +408,25 @@ export function report(input: {
 const call = promisify(execFile);
 
 async function gh(path: string): Promise<unknown> {
-  const { stdout } = await call("gh", ["api", `repos/{owner}/{repo}/actions/${path}`], {
+  const { stdout } = await call("gh", ["api", `repos/{owner}/{repo}/${path}`], {
     // A page of 100 runs is a few megabytes, past Node's default of one.
     maxBuffer: 64 * 1024 * 1024,
   });
   return JSON.parse(stdout);
+}
+
+// Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop.
+async function allPages<T>(
+  path: string,
+  read: (body: unknown) => T[],
+  more: (page: T[]) => boolean = () => true,
+): Promise<T[]> {
+  const found: T[] = [];
+  for (let page = 1; ; page++) {
+    const items = read(await gh(`${path}&per_page=100&page=${page}`));
+    found.push(...items);
+    if (items.length < 100 || !more(items)) return found;
+  }
 }
 
 async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
@@ -354,6 +443,7 @@ async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise
 
 const RunsPage = z.object({ workflow_runs: z.array(GitHubRun) });
 const JobsPage = z.object({ jobs: z.array(GitHubJob) });
+const PullsPage = z.array(GitHubPull);
 
 // The UTC days, as YYYY-MM-DD, that overlap [from, to).
 function utcDays(from: number, to: number): string[] {
@@ -364,24 +454,52 @@ function utcDays(from: number, to: number): string[] {
   return days;
 }
 
-// Every run GitHub created on these UTC days, with every attempt's jobs.
-async function readRuns(days: string[]): Promise<RunWithJobs[]> {
+// Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
+// updated the run at `jobsFrom` or later.
+async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
   // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
-  const runs = await inTurns(days, async (day) => {
-    const found: z.infer<typeof GitHubRun>[] = [];
-    for (let page = 1; ; page++) {
-      const range = `${day}T00:00:00Z..${day}T23:59:59Z`;
-      const { workflow_runs } = RunsPage.parse(
-        await gh(`runs?created=${range}&per_page=100&page=${page}`),
-      );
-      found.push(...workflow_runs);
-      if (workflow_runs.length < 100) return found;
-    }
-  });
+  const runs = await inTurns(days, (day) =>
+    allPages(
+      `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z`,
+      (body) => RunsPage.parse(body).workflow_runs,
+    ),
+  );
   return inTurns(runs.flat(), async (run) => ({
     ...run,
-    jobs: JobsPage.parse(await gh(`runs/${run.id}/jobs?filter=all&per_page=100`)).jobs,
+    jobs:
+      Date.parse(run.updated_at) < jobsFrom
+        ? []
+        : await allPages(
+            `actions/runs/${run.id}/jobs?filter=all`,
+            (body) => JobsPage.parse(body).jobs,
+          ),
   }));
+}
+
+// Every PR GitHub updated at `from` or later, which every PR with a run since then is.
+function readPulls(from: number): Promise<Pull[]> {
+  return allPages(
+    "pulls?state=all&sort=updated&direction=desc",
+    (body) => PullsPage.parse(body),
+    (page) => Date.parse(page.at(-1)!.updated_at) >= from,
+  );
+}
+
+const Cancelling = z.object({ concurrency: z.object({ "cancel-in-progress": z.literal(true) }) });
+
+// The workflows among `paths` whose file in this checkout cancels a run in progress. A
+// workflow no longer in the checkout cancels none.
+function cancellingWorkflows(paths: Iterable<string>): Set<string> {
+  const cancels = (path: string) => {
+    let text;
+    try {
+      text = readFileSync(join(ROOT, path), "utf8");
+    } catch {
+      return false;
+    }
+    return Cancelling.safeParse(parse(text)).success;
+  };
+  return new Set([...paths].filter(cancels));
 }
 
 const BlacksmithUsage = z.object({
@@ -463,15 +581,22 @@ async function main(args: string[]): Promise<number> {
   }
   const { window, check } = options;
   const now = Date.now();
-  // A day either side of the window catches a job that started past midnight and a newer
-  // push that cancelled one; the forecast reads the month and the last 7 days.
-  const days = new Set([
-    ...utcDays(window.from - DAY, Math.min(window.to + DAY, now)),
-    ...utcDays(Math.min(monthStart(now), now - 7 * DAY) - DAY, now),
-  ]);
+  // The forecast reads the month and the last 7 days. Runs from 30 days before either catch
+  // a re-run that started in it, and a day past the window a newer run that cancelled one.
+  const forecastFrom = Math.min(monthStart(now), now - 7 * DAY);
+  const days = [
+    ...new Set([
+      ...utcDays(window.from - RERUN_DAYS * DAY, Math.min(window.to + DAY, now)),
+      ...utcDays(forecastFrom - RERUN_DAYS * DAY, now),
+    ]),
+  ];
   let records;
   try {
-    records = toRecords(await readRuns([...days]));
+    const [runs, pulls] = await Promise.all([
+      readRuns(days, Math.min(window.from, forecastFrom)),
+      readPulls(Date.parse(`${days.toSorted()[0]}T00:00:00Z`)),
+    ]);
+    records = toRecords(runs, pulls);
   } catch (error) {
     console.log(`Couldn't read CI's runs: ${firstLine(error)}`);
     return 1;
@@ -482,7 +607,8 @@ async function main(args: string[]): Promise<number> {
   } catch (error) {
     bill = { error: firstLine(error) };
   }
-  const { lines, failed } = report({ ...records, window, now, check, bill });
+  const cancelling = cancellingWorkflows(new Set(records.runs.map((run) => run.workflow)));
+  const { lines, failed } = report({ ...records, cancelling, window, now, check, bill });
   console.log(lines.join("\n"));
   return failed ? 1 : 0;
 }
