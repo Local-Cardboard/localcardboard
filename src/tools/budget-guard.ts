@@ -685,7 +685,7 @@ export function plan(input: {
     `Read the jobs of ${reading.done} of ${reading.due} runs due: those new, updated or still running since they were read, and those owed.`,
     ...(reading.stopped
       ? [
-          `Stopped short: ${reading.stopped.replace(/\.$/, "")}. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
+          `Stopped short: ${reading.stopped.replace(/\.$/, "")}. The next run asks for the runs still due. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
         ]
       : []),
     ...numbers,

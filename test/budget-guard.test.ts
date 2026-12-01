@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
@@ -24,6 +27,7 @@ import {
 } from "../src/tools/budget-guard";
 import { CALL_SECONDS, type GitHubJob, type GitHubRun } from "../src/tools/ci-usage";
 
+const ROOT = resolve(import.meta.dirname, "..");
 const DEEP = { name: "deep", workflow: ".github/workflows/deep.yml", off: "the deep scope" };
 const EVERY_WORD = {
   name: "every-word",
@@ -530,7 +534,7 @@ describe("turning checks off", () => {
     const decided = planned({ reading: PARTIAL, line: 0 });
     expect(turns(decided)).toEqual(["every-word off", "deep off"]);
     expect(decided.lines).toContain(
-      "Stopped short: its time ran out. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.",
+      "Stopped short: its time ran out. The next run asks for the runs still due. What's read so far is a lower bound on the month, so a stop decided on it stands.",
     );
   });
 
@@ -863,7 +867,7 @@ describe("a call that fails", () => {
     });
     const decided = await decide(github);
     expect(decided.lines).toContain(
-      `Stopped short: a read failed: ${said(SECONDARY)}. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
+      `Stopped short: a read failed: ${said(SECONDARY)}. The next run asks for the runs still due. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
     );
     // Runs 1 to 3 were asked at once.
     expect(decided.snapshot.jobs.map(({ id }) => id)).toEqual([11]);
@@ -1152,7 +1156,7 @@ describe("a call that never answers", () => {
     const decided = await by(5, decide(github, 5));
     expect(turns(decided)).toEqual(["deep off"]);
     expect(decided.lines).toContain(
-      "Stopped short: its time ran out. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.",
+      "Stopped short: its time ran out. The next run asks for the runs still due. What's read so far is a lower bound on the month, so a stop decided on it stands.",
     );
   });
 
@@ -1306,7 +1310,8 @@ describe("a job whose every call takes just under CALL_SECONDS", () => {
     const firstCatchUp = found.calls.findIndex((path) =>
       /\/(runs\?head_sha|dispatches)/.test(path),
     );
-    return { ...found, heads, first, seconds, switchesFirst: lastSwitch < firstCatchUp };
+    const switchesFirst = firstCatchUp === -1 || lastSwitch < firstCatchUp;
+    return { ...found, heads, first, seconds, switchesFirst };
   }
 
   it.each([14, 100])(
@@ -1339,13 +1344,17 @@ describe("a job whose every call takes just under CALL_SECONDS", () => {
     },
   );
 
-  // #837's sixth review, finding 2: the restore had no limit and could wait 10 minutes.
-  it("ends within worstSeconds when the restore takes its whole step timeout", async () => {
-    const { switches, switchesFirst, seconds } = await rollover(14, RESTORE_SECONDS);
-    expect(switches).toEqual(["deep.yml enable", "every-word-pr.yml enable"]);
-    expect(switchesFirst).toBe(true);
-    expect(seconds).toBeLessThanOrEqual(worstSeconds(2, RESTORE_SECONDS));
-  });
+  // #837's sixth review, finding 2: the restore had no limit and could wait 10 minutes. At its
+  // workflow's minute catch-up's deadline still bounds the job; at 3 minutes the restore does.
+  it.each([RESTORE_SECONDS, 180])(
+    "ends within worstSeconds when the restore takes its whole step timeout, %i s",
+    async (restore) => {
+      const { switches, switchesFirst, seconds } = await rollover(14, restore);
+      expect(switches).toEqual(["deep.yml enable", "every-word-pr.yml enable"]);
+      expect(switchesFirst).toBe(true);
+      expect(seconds).toBeLessThanOrEqual(worstSeconds(2, restore));
+    },
+  );
 });
 
 // #837's sixth review, finding 1, as its month replay: every run of the guard from Nov 30 to the
@@ -1708,11 +1717,13 @@ describe("events", () => {
   // #837's sixth review: an earlier attempt that failed, listed first, hid the one that
   // succeeded, and the event was sent again.
   it("counts an event told when any attempt of its job succeeded", () => {
+    // Filed on the second attempt, and the whole run re-run after it failed again.
     const retried = { ...fileJob(deep, "success"), id: 2, run_attempt: 2 };
+    const rerun = { ...fileJob(deep, "failure"), id: 3, run_attempt: 3 };
     const next = prepared({
       restored: { ...first, changes: [] },
       states: states(false, false),
-      sentJobs: { found: [fileJob(deep, "failure"), retried], failed: [] },
+      sentJobs: { found: [fileJob(deep, "failure"), retried, rerun], failed: [] },
     });
     expect(titles(next)).toEqual([everyWord]);
     expect(next.lines).toContain(`Told Linear in run 9: ${deep}.`);
@@ -1865,6 +1876,46 @@ describe("a restore that leaves no snapshot", () => {
     await expect(confirmLost(github, "refs/heads/main")).resolves.toBeUndefined();
     expect(calls).toEqual(["actions/caches?ref=refs%2Fheads%2Fmain&key=guard-&per_page=1"]);
   });
+
+  // The prepare step itself, as the workflow runs it after a restore that left nothing, with a
+  // gh that lists a snapshot in the cache and refuses every other call.
+  it("fails the prepare step before it decides anything", () => {
+    const folder = join(ROOT, ".budget-guard");
+    const before = existsSync(folder);
+    const bin = mkdtempSync(join(tmpdir(), "budget-guard-"));
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!/bin/sh",
+        'case "$3" in',
+        `  */actions/caches\?*) printf 'HTTP/2.0 200 OK\r\n\r\n{"actions_caches":[{"key":"${key}"}]}' ;;`,
+        '  *) echo "refused: $3" >&2; exit 1 ;;',
+        "esac",
+      ].join("\n"),
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    try {
+      const ran = spawnSync(
+        process.execPath,
+        [join(ROOT, "node_modules/tsx/dist/cli.mjs"), "src/tools/budget-guard.ts", "prepare"],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            GITHUB_REF: "refs/heads/main",
+          },
+        },
+      );
+      expect(ran.stderr).toContain(`the cache holds ${key}: its restore failed`);
+      expect(ran.status).not.toBe(0);
+      expect(existsSync(folder)).toBe(before);
+    } finally {
+      rmSync(bin, { recursive: true });
+      if (!before) rmSync(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("a lost snapshot", () => {
