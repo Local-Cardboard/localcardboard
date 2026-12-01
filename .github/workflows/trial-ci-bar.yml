@@ -1,0 +1,499 @@
+name: Trial CI bar
+
+# Throwaway experiments for the CI bar plan (Nov 30, 2026). This file lives only on the
+# trial branch and its draft PR, which never merges. Each push runs the jobs that
+# trial/plan.json lists; a job with an empty list is skipped. Every job checks out the
+# PR head, so all pushes test the same code: only trial/ and this file change.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  # The commit this branch forked from, for the tests that compare a change with main.
+  FORK_POINT: 486d295d12db08403ff2b2c688ba2fc97ffa37c3
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      arms: ${{ steps.p.outputs.arms }}
+      ew_build: ${{ steps.p.outputs.ew_build }}
+      ew_run: ${{ steps.p.outputs.ew_run }}
+      deep: ${{ steps.p.outputs.deep }}
+      pglite: ${{ steps.p.outputs.pglite }}
+      cache_save: ${{ steps.p.outputs.cache_save }}
+      cache_read: ${{ steps.p.outputs.cache_read }}
+      gh_deep: ${{ steps.p.outputs.gh_deep }}
+      gh_replay_ew: ${{ steps.p.outputs.gh_replay_ew }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: trial
+      - id: p
+        run: |
+          for k in arms ew_build ew_run deep pglite cache_save cache_read gh_deep gh_replay_ew; do
+            echo "$k=$(jq -c --arg k "$k" '.[$k] // []' trial/plan.json)" >> "$GITHUB_OUTPUT"
+          done
+          cat trial/plan.json
+
+  # The CI job as ci.yml runs it, on the runner and worker count the matrix names. The
+  # prover step is left out: it runs on about 3 in 10 real pushes, and on none here.
+  arm:
+    name: arm ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.arms != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.arms) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
+    services:
+      postgres:
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Record the machine
+        run: |
+          echo "MACHINE label=${{ matrix.label }} nproc=$(nproc) model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Audit dependencies
+        run: bun audit
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Migrate database
+        run: npm run db:migrate
+      - name: Test
+        env:
+          VERSION_BUMP_BASE: ${{ env.FORK_POINT }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          WORKERS: ${{ matrix.workers }}
+        run: npm test -- ${WORKERS:+--maxWorkers=$WORKERS} --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json"
+      # The tripwire under trial: the slowest test file against a limit. It only reports
+      # here unless the matrix says enforce.
+      - name: Test file tripwire
+        if: always()
+        env:
+          LIMIT_S: ${{ matrix.limit_s || '60' }}
+          ENFORCE: ${{ matrix.enforce || '' }}
+        run: |
+          node -e '
+            const r = require(process.env.RUNNER_TEMP + "/vitest.json");
+            const files = r.testResults.map((f) => ({ file: f.name.replace(process.cwd() + "/", ""), s: (f.endTime - f.startTime) / 1000 }));
+            files.sort((a, b) => b.s - a.s);
+            const limit = Number(process.env.LIMIT_S);
+            const over = files.filter((f) => f.s > limit);
+            for (const f of files.slice(0, 5)) console.log(`FILE ${f.s.toFixed(1)} s ${f.file}`);
+            console.log(`TRIPWIRE limit=${limit} max=${files[0].s.toFixed(1)} over=${over.length} files=${files.length}`);
+            if (over.length && process.env.ENFORCE) { console.log(`::error::${over.map((f) => f.file + " took " + f.s.toFixed(1) + " s").join(", ")}, over the ${limit} s limit`); process.exit(1); }
+          '
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('src/**') }}
+          restore-keys: next-${{ hashFiles('bun.lock') }}-
+      - name: Build
+        env:
+          DATABASE_URL: ""
+        run: npm run build
+
+  # Loads Scryfall's card file once, as every-word.yml does, and keeps a copy of the
+  # loaded database in the cache and as an artifact.
+  ew_build:
+    name: ew-build ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.ew_build != '[]'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.ew_build) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
+    services:
+      postgres:
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Record the machine
+        run: |
+          echo "MACHINE label=${{ matrix.label }} nproc=$(nproc) model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Turn off JIT
+        run: docker exec "${{ job.services.postgres.id }}" psql -U ci -d ci -c "ALTER DATABASE ci SET jit = off"
+      - name: Migrate database
+        run: npm run db:migrate
+      - name: Import Scryfall's card file
+        run: npm run import:scryfall
+      - name: Run every word on the fresh import
+        continue-on-error: true
+        run: npm run search -- --every-word
+      - name: Dump the database
+        run: |
+          mkdir -p ~/ewdb
+          start=$(date +%s)
+          docker exec "${{ job.services.postgres.id }}" pg_dump -U ci -d ci -Fc -Z 3 > ~/ewdb/ew.dump
+          echo "DUMP seconds=$(( $(date +%s) - start )) bytes=$(stat -c %s ~/ewdb/ew.dump)"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ewdb
+          key: trial-ewdb-${{ github.run_id }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ewdb
+          path: ~/ewdb/ew.dump
+          retention-days: 7
+          compression-level: 0
+
+  # The every-word check from a saved database copy: restore, migrate, search.
+  ew_run:
+    name: ew-run ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.ew_run != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.ew_run) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
+    services:
+      postgres:
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Record the machine
+        run: |
+          echo "MACHINE label=${{ matrix.label }} nproc=$(nproc) model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ewdb
+          key: trial-ewdb-${{ matrix.db_run }}
+          fail-on-cache-miss: true
+      - name: Load the database copy
+        run: |
+          start=$(date +%s)
+          docker cp ~/ewdb/ew.dump "${{ job.services.postgres.id }}":/tmp/ew.dump
+          docker exec "${{ job.services.postgres.id }}" pg_restore -U ci -d ci -j "$(nproc)" --no-owner /tmp/ew.dump || echo "pg_restore exit $?"
+          docker exec "${{ job.services.postgres.id }}" psql -U ci -d ci -c "ALTER DATABASE ci SET jit = off"
+          echo "RESTORE seconds=$(( $(date +%s) - start ))"
+          docker exec "${{ job.services.postgres.id }}" psql -U ci -d ci -Atc "select 'printings', count(*) from printing" || true
+      - name: Migrate database
+        run: npm run db:migrate
+      - name: Run every word
+        run: |
+          start=$(date +%s)
+          set +e
+          npm run search -- --every-word | tee "$RUNNER_TEMP/ew.txt"
+          code=${PIPESTATUS[0]}
+          echo "EVERYWORD exit=$code seconds=$(( $(date +%s) - start )) $(grep -E 'searches:' "$RUNNER_TEMP/ew.txt" | tail -1) $(grep -E 'land lists:' "$RUNNER_TEMP/ew.txt" | tail -1)"
+          grep -E '^SLOW' "$RUNNER_TEMP/ew.txt" || true
+          exit $code
+
+  # The deep scope of the search text prover on a big runner.
+  deep:
+    name: deep ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.deep != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.deep) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Record the machine
+        run: |
+          echo "MACHINE label=${{ matrix.label }} nproc=$(nproc) model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Prove search text, deep scope
+        run: |
+          ( while :; do awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print t-a}' /proc/meminfo; sleep 1; done ) > "$RUNNER_TEMP/mem.txt" &
+          start=$(date +%s)
+          set +e
+          npm run prove:search-text -- --deep ${{ matrix.args }}
+          code=$?
+          echo "DEEP exit=$code seconds=$(( $(date +%s) - start )) peak_used_kb=$(sort -n "$RUNNER_TEMP/mem.txt" | tail -1)"
+          exit $code
+
+  # The tests on PGlite, with the machine's memory sampled each second.
+  pglite:
+    name: pglite ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.pglite != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.pglite) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      TEST_DATABASE: pglite
+    steps:
+      - name: Record the machine
+        run: |
+          echo "MACHINE label=${{ matrix.label }} nproc=$(nproc) model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Test on PGlite
+        env:
+          VERSION_BUMP_BASE: ${{ env.FORK_POINT }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          ( while :; do awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print t-a}' /proc/meminfo; sleep 1; done ) > "$RUNNER_TEMP/mem.txt" &
+          start=$(date +%s)
+          set +e
+          npm test ${{ matrix.args }}
+          code=$?
+          echo "PGLITE exit=$code seconds=$(( $(date +%s) - start )) peak_used_kb=$(sort -n "$RUNNER_TEMP/mem.txt" | tail -1)"
+          exit $code
+
+  # Whether one run can read what another saved in Blacksmith's cache.
+  cache_save:
+    name: cache-save ${{ matrix.key }}
+    needs: plan
+    if: needs.plan.outputs.cache_save != '[]'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.cache_save) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 3
+    steps:
+      - run: mkdir -p share && echo "saved by run ${{ github.run_id }} of PR ${{ github.event.pull_request.number }} at $(date -u +%FT%TZ)" > share/marker.txt
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: share
+          key: trial-share-${{ matrix.key }}
+
+  cache_read:
+    name: cache-read ${{ matrix.key }}
+    needs: plan
+    if: needs.plan.outputs.cache_read != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.cache_read) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 3
+    steps:
+      - id: r
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: share
+          key: trial-share-${{ matrix.key }}
+      - run: echo "CACHE key=trial-share-${{ matrix.key }} reader_pr=${{ github.event.pull_request.number }} hit=${{ steps.r.outputs.cache-hit }} marker=$(cat share/marker.txt 2>/dev/null || echo none)"
+
+  # The deep scope on GitHub's own runner, by commit: repeats on this branch's head and
+  # replays of merged commits. The commit's own tool and lockfile.
+  gh_deep:
+    name: gh-deep ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.gh_deep != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.gh_deep) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Record the machine
+        run: |
+          echo "MACHINE label=${{ matrix.label }} nproc=$(nproc) model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.sha || github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - if: hashFiles('bun.lock') != ''
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: if [ -f bun.lock ]; then bun install --frozen-lockfile --ignore-scripts; else npm ci --ignore-scripts; fi
+      - name: Prove search text, deep scope
+        run: |
+          start=$(date +%s)
+          set +e
+          npm run prove:search-text -- --deep 2>&1 | tee "$RUNNER_TEMP/deep.txt"
+          code=${PIPESTATUS[0]}
+          echo "DEEP label=${{ matrix.label }} sha=$(git rev-parse HEAD) exit=$code seconds=$(( $(date +%s) - start )) broken=$(grep -c BROKEN "$RUNNER_TEMP/deep.txt")"
+          exit $code
+
+  # The every-word check replayed on merged commits, on GitHub's own runner, each against
+  # the same loaded database copy (today's schema and cards). A commit's own code.
+  gh_replay_ew:
+    name: gh-replay-ew ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.gh_replay_ew != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.gh_replay_ew) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
+    services:
+      postgres:
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ewdb
+          path: ${{ runner.temp }}/ewdb
+          run-id: ${{ matrix.db_run }}
+          github-token: ${{ github.token }}
+      - name: Load the database copy
+        run: |
+          docker cp "$RUNNER_TEMP/ewdb/ew.dump" "${{ job.services.postgres.id }}":/tmp/ew.dump
+          docker exec "${{ job.services.postgres.id }}" pg_restore -U ci -d ci -j "$(nproc)" --no-owner /tmp/ew.dump || echo "pg_restore exit $?"
+          docker exec "${{ job.services.postgres.id }}" psql -U ci -d ci -c "ALTER DATABASE ci SET jit = off"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Replay every word on each commit
+        env:
+          SHAS: ${{ matrix.shas }}
+        run: |
+          set +e
+          for sha in $SHAS; do
+            git checkout -q --force "$sha" || { echo "REPLAY sha=$sha result=no-checkout"; continue; }
+            rm -rf node_modules
+            if [ -f bun.lock ]; then bun install --frozen-lockfile --ignore-scripts > /dev/null 2>&1; else npm ci --ignore-scripts > /dev/null 2>&1; fi
+            start=$(date +%s)
+            timeout 900 npm run search -- --every-word > "$RUNNER_TEMP/ew-$sha.txt" 2>&1
+            code=$?
+            summary="$(grep -E 'searches:' "$RUNNER_TEMP/ew-$sha.txt" | tail -1) | $(grep -E 'land lists:' "$RUNNER_TEMP/ew-$sha.txt" | tail -1)"
+            echo "REPLAY sha=$sha exit=$code seconds=$(( $(date +%s) - start )) $summary"
+            if [ "$code" != 0 ]; then
+              echo "::group::$sha output (failure lines)"
+              grep -vE '^ +[0-9.]+ s ' "$RUNNER_TEMP/ew-$sha.txt" | tail -40
+              grep -E '^SLOW|refused|matching no card' "$RUNNER_TEMP/ew-$sha.txt" | head -40
+              echo "::endgroup::"
+            fi
+          done
+          exit 0
