@@ -1,105 +1,40 @@
 {
-  "push": "P07",
+  "push": "P08",
   "arms": [
     {
-      "label": "P07-a1-2v",
+      "label": "P08-a1-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P07-a1-4v",
+      "label": "P08-a1-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P07-a2-2v",
+      "label": "P08-a2-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P07-a2-4v",
+      "label": "P08-a2-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P07-a3-2v",
+      "label": "P08-a3-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P07-a3-4v",
+      "label": "P08-a3-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
-    }
-  ],
-  "ew_run": [
-    {
-      "label": "P07-ew1",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46541860420"
-    },
-    {
-      "label": "P07-ew2",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46541860420"
-    },
-    {
-      "label": "P07-ew3",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46541860420"
-    },
-    {
-      "label": "P07-ew4",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46541860420"
-    },
-    {
-      "label": "P07-ew5",
-      "runner": "blacksmith-2vcpu-ubuntu-2404",
-      "db_run": "46541860420"
-    }
-  ],
-  "gh_deep": [
-    {
-      "label": "nc-cea67ae1",
-      "sha": "cea67ae19af1dbb8cef275c95febf2e9b6d02144"
-    },
-    {
-      "label": "nc-9cd43062",
-      "sha": "9cd430625e574de5b440b96bab220bb1aa2fad9f"
-    },
-    {
-      "label": "nc-222aafd4",
-      "sha": "222aafd4d615cf076a253c495ea530382a750649"
-    },
-    {
-      "label": "nc-f6386cdc",
-      "sha": "f6386cdc7c9a0da1a6e7f59c2d96485f7835ba14"
-    },
-    {
-      "label": "nc-86a37571",
-      "sha": "86a375711a103fbf506627aea7b365e2f94c4f00"
-    },
-    {
-      "label": "nc-38a38846",
-      "sha": "38a38846cedb6e070e89269201c001e1cc9a2db3"
-    },
-    {
-      "label": "nc-d7bf5624",
-      "sha": "d7bf56248a6f46011439ec3d41a3d3ae052f0cdc"
-    },
-    {
-      "label": "nc-82ffd84a",
-      "sha": "82ffd84a6ad59954e15238cbb5c854a87dc8bd9a"
-    },
-    {
-      "label": "nc-ebeddb20",
-      "sha": "ebeddb200faac39d8160a3c3ca301d6147ef9bee"
     }
   ],
   "deep": [
     {
-      "label": "P07-8v-repeat",
+      "label": "P08-8v-repeat",
       "runner": "blacksmith-8vcpu-ubuntu-2404",
       "args": ""
     }
