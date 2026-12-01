@@ -112,6 +112,14 @@ describe("a name or search syntax", () => {
   });
 
   it.each([
+    ["o>/rnithopter/", /^Ornithopter$/],
+    ["t>/armogoyf/", /^Tarmogoyf$/],
+    ["pow>/er/", /^Power/],
+  ])("suggests names for %s, as Scryfall autocomplete does", async (text, name) => {
+    expect(await firstName(text)).toMatch(name);
+  });
+
+  it.each([
     ["fact or fiction", "Fact or Fiction"],
     ["Fact OR Fiction", "Fact or Fiction"],
     ["fact or f", "Fact or Fiction"],
