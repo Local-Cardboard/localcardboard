@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { runCommand } from "./command";
+import { fixtureSymbolList } from "./scryfall-fixtures";
 
 // The command itself, its request answered by the fake Scryfall (test/fake-downloads.ts),
 // or refused, with no fake, by the tests' refusal. Each takes a second or two to start.
@@ -39,9 +40,21 @@ describe("npm run scryfall:get", { timeout: 30_000 }, () => {
       ...accept,
       "https://api.scryfall.com/symbology",
     ]);
-    expect(ran).toMatchObject({ status: 0, stderr: "" });
-    expect(JSON.parse(ran.stdout)).toMatchObject({ object: "list" });
+    expect(ran).toEqual({
+      status: 0,
+      stderr: "",
+      stdout: JSON.stringify({ object: "list", has_more: false, data: fixtureSymbolList.data }),
+    });
     expect({ requests, tookATurn }).toEqual({ requests: 1, tookATurn: true });
+  });
+
+  it("prints the HTTP 404 status and body on stderr in one turn and exits 1", async () => {
+    const url = "https://api.scryfall.com/cards/named?exact=ornithopterr";
+    expect(await getCounted([url])).toEqual({
+      ran: { status: 1, stdout: "", stderr: `scryfall:get: ${url}: HTTP 404\nnot found\n` },
+      requests: 1,
+      tookATurn: true,
+    });
   });
 
   it.each([
