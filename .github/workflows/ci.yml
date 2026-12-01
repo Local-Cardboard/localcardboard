@@ -215,25 +215,9 @@ jobs:
           VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}
           PR_BODY: ${{ github.event.pull_request.body }}
         # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
-        # names them again. The JSON report is for the tripwire below.
-        run: npm test -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json"
-
-      # A warning for each test file that took over 60 s on this runner (decision 21). It
-      # never fails the job, its own crash included, until two weeks of passing runs show
-      # no trip.
-      - name: Test file tripwire
-        id: tripwire
-        continue-on-error: true
-        run: |
-          node -e '
-            const limit = 60;
-            const files = require(process.env.RUNNER_TEMP + "/vitest.json").testResults
-              .map((f) => ({ file: require("node:path").relative(process.cwd(), f.name), s: (f.endTime - f.startTime) / 1000 }))
-              .sort((a, b) => b.s - a.s);
-            console.log(`Slowest test file: ${files[0].file}, ${files[0].s.toFixed(1)} s; the limit is ${limit} s.`);
-            for (const { file, s } of files.filter((f) => f.s > limit))
-              console.log(`::warning file=${file},title=Test file tripwire::${file} took ${s.toFixed(1)} s, over the ${limit} s limit.`);
-          '
+        # names them again. The third warns for each test file over 60 s on this runner
+        # (test/test-file-tripwire.ts) and never changes the step's result.
+        run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts
 
       - name: Restore Next.js build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
