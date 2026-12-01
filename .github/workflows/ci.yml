@@ -30,7 +30,7 @@ jobs:
   # command in docs/agents/git.md.
   tree-check:
     name: Tree check
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: github.event_name == 'push'
     # GitHub's runner: Blacksmith bills every job at least a minute.
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -45,8 +45,8 @@ jobs:
         id: receipt
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: c9a809639aca58d800f44e458510cf4f06a0cca9
-          TREE: 5b1a9e5b3824dd82b68908666d5d72b9cbdce1fe
+          SHA: ${{ github.sha }}
+          TREE: ${{ github.event.head_commit.tree_id }}
         run: |
           receipt() {
             echo "receipt=$1" >> "$GITHUB_OUTPUT"
