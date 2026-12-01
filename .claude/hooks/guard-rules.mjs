@@ -102,14 +102,33 @@ function* commandVariants(runs) {
 
 function checkRun(fields, command, commands, state, depth, hits) {
   const words = fields.map(unescape);
-  const { words: run, wrappers, line: wrapped } = unwrap(words);
-  const at = words.length - run.length;
+  const {
+    words: run,
+    fields: runFields,
+    wrappers,
+    environments,
+    line: wrapped,
+  } = unwrap(words, fields);
   const program = basename(run[0] ?? "");
   const args = run.slice(1);
-  const argFields = fields.slice(at + 1);
-  if (wrappers.includes("env")) {
-    for (const word of words.slice(0, at)) {
-      if (/^SKIP_SIMPLE_GIT_HOOKS=/.test(word) || /core\.hookspath/i.test(word)) hits.add("G1");
+  const argFields = runFields.slice(1);
+  const caller = state;
+  if (environments.length) {
+    state = copyOf(caller);
+    for (const env of environments) {
+      if (env.unsupported) hits.add("P0");
+      // env opens its own input files before changing directory for the child.
+      for (const file of env.files) {
+        if (file.includes(UNKNOWN)) hits.add("P0");
+        if (namesSecret(file, state)) hits.add("S1");
+      }
+      if (env.chdir !== undefined) {
+        state.cwd = envDirectory(env.chdir, state.cwd);
+        if (state.cwd === undefined) hits.add("P0");
+      }
+      for (const word of env.settings) {
+        if (/^SKIP_SIMPLE_GIT_HOOKS=/.test(word) || /core\.hookspath/i.test(word)) hits.add("G1");
+      }
     }
   }
 
@@ -119,7 +138,7 @@ function checkRun(fields, command, commands, state, depth, hits) {
     for (const { body } of command.heredocs) checkLine(body, state, depth + 1, hits);
     for (const { op, word } of command.redirects) {
       if (op === "<<<")
-        checkLine(unescape(firstFields(word, state)[0] ?? ""), state, depth + 1, hits);
+        checkLine(unescape(firstFields(word, caller)[0] ?? ""), state, depth + 1, hits);
     }
   }
   if (program === "eval") {
@@ -154,6 +173,22 @@ function checkRun(fields, command, commands, state, depth, hits) {
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
   if (program === "popd") state.cwd = undefined;
+}
+
+function envDirectory(field, cwd) {
+  if (!field || field.includes(UNKNOWN) || (!cwd && !field.startsWith("/"))) return undefined;
+  let text = unescape(field);
+  if (hasGlob(field)) {
+    const paths = globPaths(field, cwd);
+    if (!paths || paths.length > 1) return undefined;
+    text = paths[0] ?? text;
+  }
+  const absolute = text.startsWith("/") ? text : `${cwd}/${text}`;
+  try {
+    return realpathSync(absolute);
+  } catch {
+    return normalize(absolute);
+  }
 }
 
 function copyOf(state) {

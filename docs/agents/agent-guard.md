@@ -43,6 +43,8 @@ It can't see:
 - A unit named by a pattern (`systemctl --user stop 't3*'`), `systemctl --user exit`, and the other signals that pause a process (`-TSTP`, `-TTIN`, `-TTOU`).
 - A hooks path written into a Git config file by anything but `git` (`>> .git/config`), and a force-push set in Git's configuration (`remote.<name>.push` with a `+`).
 
+The `env` wrapper recognizes short options, full long options and unique long prefixes. The guard checks each input file against S1 in the wrapper's starting folder. It checks the child command in the folder selected by `env`, without carrying that directory change over to the next shell command. Arguments produced by `env -S` stay separate from the shell's other arguments. An unreadable option or an unknown split string value counts as P0.
+
 ## Modes
 
 Each rule is enforced, shadowed or off, as `mode.json` in the guard's folder (`~/.local/share/lcb-agent-guard`) says:

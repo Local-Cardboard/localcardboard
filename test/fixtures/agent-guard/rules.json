@@ -1,6 +1,6 @@
 {
   "deny": {
-    "P0": ["bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""],
+    "P0": ["bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\"", "env --unknown-option true"],
     "K1": [
       "pkill -f 'prove-search-text[.]mjs --deep' ; sleep 1",
       "pkill -u lcb-claude -f \"cd ~/lcb-stack-b3 && \" 2>/dev/null",
@@ -206,6 +206,13 @@
       "env -i -f /dev/null git push --force"
     ],
     "S1": [
+      "env --fi .env true",
+      "env -ivf.env true",
+      "env --file=README.md --file=.env true",
+      "env --chd ~ --file .env true",
+      "env --chd .t3-fixtures cat .env.profile",
+      "env -C.t3-fixtures env --file=.env.profile true",
+      "env -S '--chdir .t3-fixtures cat .env.profile'",
       "cat ~/.ssh/t3-device-host",
       "cat ~/.ssh/id_ed25519",
       "head -c 10 ~/.aws/credentials",
@@ -500,6 +507,13 @@
     "find . -name '*.tmp' -exec cat {} +",
     "for f in a b; do echo $f; done",
     "env -S 'echo ok'",
+    "env --fi .env.example true",
+    "env --chd .t3-fixtures --file .env.example true",
+    "env -C .t3-fixtures ls .env.profile",
+    "env --chdir=.t3-fixtures true; cat .env.profile",
+    "env --argv=.env --unset=.env true",
+    "env -C .t3-fixtures --file=.env.example true",
+    "env -S 'echo ok' 'literal ; readme'",
     "timeout 5 -- npm test",
     "flock /tmp/lcb.lock -c 'npm test'",
     "bash -o pipefail <<< 'echo ok'",
