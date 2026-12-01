@@ -123,7 +123,7 @@ describe("ci:usage's figures", () => {
 
     expect(printed.slice(0, 9)).toEqual([
       "Nov 25 to Nov 25, 2026, UTC",
-      "Pushes to ready PRs: 1 answered, 0 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 1 answered, 0 cancelled before they answered, 0 still running",
       "  answered with a cancelled job: 0 (a timeout, or no newer run for the PR cancelled it)",
       "  later CI runs on a commit already pushed, not timed: 0 (the PR reopened or marked ready)",
       "Time to every answer: p90 513 s, p50 513 s (bar: p90 under 240 s, none over 300 s)",
@@ -143,7 +143,7 @@ describe("ci:usage's figures", () => {
     const { lines: printed } = reportOf(runs);
 
     expect(line(printed, "Pushes to ready PRs")).toBe(
-      "Pushes to ready PRs: 10 answered, 0 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 10 answered, 0 cancelled before they answered, 0 still running",
     );
     expect(line(printed, "Time to every answer")).toMatch(
       /^Time to every answer: p90 900 s, p50 500 s /,
@@ -177,7 +177,7 @@ describe("ci:usage's figures", () => {
     const { lines: printed } = reportOf(runs);
 
     expect(line(printed, "Pushes to ready PRs")).toBe(
-      "Pushes to ready PRs: 1 answered, 2 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 1 answered, 2 cancelled before they answered, 0 still running",
     );
     expect(line(printed, "Time to every answer")).toMatch(/: p90 140 s, p50 140 s /);
   });
@@ -206,9 +206,37 @@ describe("ci:usage's figures", () => {
     const { lines: printed } = reportOf(runs);
 
     expect(line(printed, "Pushes to ready PRs")).toBe(
-      "Pushes to ready PRs: 1 answered, 2 cancelled by a newer run for their PR, 1 still running",
+      "Pushes to ready PRs: 1 answered, 2 cancelled before they answered, 1 still running",
     );
     expect(line(printed, "Time to every answer")).toMatch(/: p90 130 s, p50 130 s /);
+  });
+
+  it("leaves out a push whose waiting check a newer run replaced", () => {
+    // every-word.yml runs one at a time, and a newer run from any PR replaces one waiting.
+    const runs = [
+      ciPush("replaced", 0, 100),
+      fakeRun({
+        workflow: "every-word.yml",
+        sha: "replaced",
+        created: 1,
+        conclusion: "cancelled",
+        jobs: [],
+      }),
+      ciPush("newer", 300, 400),
+      fakeRun({
+        workflow: "every-word.yml",
+        sha: "newer",
+        created: 301,
+        jobs: [{ name: "Every word", label: "ubuntu-24.04", start: 310, end: 500 }],
+      }),
+    ];
+
+    const { lines: printed } = reportOf(runs);
+
+    expect(line(printed, "Pushes to ready PRs")).toBe(
+      "Pushes to ready PRs: 1 answered, 1 cancelled before they answered, 0 still running",
+    );
+    expect(line(printed, "Time to every answer")).toMatch(/: p90 200 s, p50 200 s /);
   });
 
   it("keeps a push whose job ran out of time when no newer run for its PR came before the end", () => {
@@ -222,7 +250,7 @@ describe("ci:usage's figures", () => {
 
     expect(printed).toContain(`  605 s  CI  ${runs[0]!.html_url}`);
     expect(line(printed, "Pushes to ready PRs")).toBe(
-      "Pushes to ready PRs: 3 answered, 0 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 3 answered, 0 cancelled before they answered, 0 still running",
     );
     expect(line(printed, "  answered with a cancelled job")).toMatch(/: 1 /);
   });
@@ -245,7 +273,7 @@ describe("ci:usage's figures", () => {
 
     expect(printed).toContain(`  501 s  Every word  ${runs[0]!.html_url}`);
     expect(line(printed, "Pushes to ready PRs")).toBe(
-      "Pushes to ready PRs: 2 answered, 0 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 2 answered, 0 cancelled before they answered, 0 still running",
     );
     expect(line(printed, "  answered with a cancelled job")).toMatch(/: 1 /);
   });
@@ -356,7 +384,7 @@ describe("ci:usage's figures", () => {
     const { lines: printed } = reportOf(runs);
 
     expect(line(printed, "Pushes to ready PRs")).toBe(
-      "Pushes to ready PRs: 0 answered, 0 cancelled by a newer run for their PR, 1 still running",
+      "Pushes to ready PRs: 0 answered, 0 cancelled before they answered, 1 still running",
     );
     expect(line(printed, "  later CI runs")).toMatch(/: 1 /);
     expect(line(printed, "Time to every answer")).toBe("Time to every answer: no answers");
@@ -580,7 +608,7 @@ describe("npm run ci:usage", () => {
     expect(same.status).toBe(0);
     expect([same.lines[0], same.lines[1], same.lines[4]]).toEqual([
       "Nov 25 to Nov 25, 2026, UTC",
-      "Pushes to ready PRs: 1 answered, 0 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 1 answered, 0 cancelled before they answered, 0 still running",
       "Time to every answer: p90 130 s, p50 130 s (bar: p90 under 240 s, none over 300 s)",
     ]);
     expect(same.lines.at(-1)).toBe(
@@ -653,7 +681,7 @@ describe("npm run ci:usage", () => {
     });
 
     expect(printed.slice(1, 3)).toEqual([
-      "Pushes to ready PRs: 2 answered, 1 cancelled by a newer run for their PR, 0 still running",
+      "Pushes to ready PRs: 2 answered, 1 cancelled before they answered, 0 still running",
       "  answered with a cancelled job: 1 (a timeout, or no newer run for the PR cancelled it)",
     ]);
     expect(printed).toContain(`  501 s  Every word  ${runs[1]!.html_url}`);

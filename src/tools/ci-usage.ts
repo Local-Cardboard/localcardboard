@@ -15,8 +15,13 @@
 // - A push is left out and counted when a newer run for its PR cancelled one of its jobs:
 //   a run of that job's workflow, created before the job ended, in a workflow whose
 //   concurrency cancels in progress. Any other cancelled job, a timeout among them, ends an
-//   answer like any other. A push GitHub cancelled before making its CI job counts as
-//   cancelled, and one with a run GitHub hasn't made jobs for yet as still running.
+//   answer like any other. A push with a run GitHub cancelled before making its jobs counts
+//   as cancelled too: every-word's runs wait one at a time, and a newer run from any PR
+//   replaces one still waiting. One with a run GitHub hasn't made jobs for yet is still
+//   running.
+// - GitHub's records don't say why a run started, so two rare cases come out wrong: a PR
+//   reopened on a branch that another PR used since is counted as the newer PR's, and a
+//   reopen that cancels its commit's first run leaves that push out as cancelled.
 // - A pool minute is one minute of 2 vCPU: each job's runtime rounded up to a whole minute,
 //   times vCPUs / 2, times 0.625 on ARM, as Blacksmith bills. A job that never got a runner
 //   isn't billed. 10,000 a month are free, then each costs $0.002.
@@ -227,7 +232,7 @@ const checkOf = (job: Job): Check | undefined =>
 
 type Answer = { push: Run; seconds: number; last: Job; checks: Check[] };
 
-// Each push to a ready PR in the window: answered, cancelled by a newer run for its PR, or
+// Each push to a ready PR in the window: answered, cancelled before it answered, or
 // still running. Then CI's later runs on a commit already pushed.
 function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlySet<string>) {
   const ranCi = new Set<number>();
@@ -256,7 +261,10 @@ function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlyS
   let kept = 0;
   let running = 0;
   let later = 0;
-  const queued = new Set(runs.filter((run) => run.jobless === "queued").map((run) => run.push));
+  const pushesOf = (jobless: Run["jobless"]) =>
+    new Set(runs.filter((run) => run.jobless === jobless).map((run) => run.push));
+  const queued = pushesOf("queued");
+  const cancelledEarly = pushesOf("cancelled");
   for (const run of runs) {
     if (run.workflow !== CI || !run.pr || !within(run.created, window)) continue;
     // CI skips a draft PR's runs.
@@ -266,7 +274,7 @@ function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlyS
       continue;
     }
     const ran = ranFor.get(run.id) ?? [];
-    if (run.jobless === "cancelled" || ran.some(superseded)) {
+    if (cancelledEarly.has(run.id) || ran.some(superseded)) {
       cancelled++;
       continue;
     }
@@ -352,7 +360,7 @@ export function report(input: {
   const { answered, cancelled, kept, running, later } = answers(runs, jobs, window, cancelling);
   const seconds = answered.map((answer) => answer.seconds);
   lines.push(
-    `Pushes to ready PRs: ${answered.length} answered, ${cancelled} cancelled by a newer run for their PR, ${running} still running`,
+    `Pushes to ready PRs: ${answered.length} answered, ${cancelled} cancelled before they answered, ${running} still running`,
     `  answered with a cancelled job: ${kept} (a timeout, or no newer run for the PR cancelled it)`,
     `  later CI runs on a commit already pushed, not timed: ${later} (the PR reopened or marked ready)`,
   );
