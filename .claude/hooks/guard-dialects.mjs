@@ -23,11 +23,7 @@ function callIn(dialect, text) {
   }
   if (dialect === "codex") {
     const command = call.tool_input?.command;
-    if (
-      Array.isArray(command) &&
-      command.length > 0 &&
-      command.every((word) => typeof word === "string")
-    ) {
+    if (Array.isArray(command) && command[0] && command.every((word) => typeof word === "string")) {
       return { command: command.map(quote).join(" "), cwd };
     }
     return { command: commandText(command), cwd };
@@ -58,7 +54,7 @@ function absolute(path) {
 }
 
 function commandText(command) {
-  if (typeof command !== "string") throw new Error("no command");
+  if (typeof command !== "string" || !command.trim()) throw new Error("no command");
   return command;
 }
 

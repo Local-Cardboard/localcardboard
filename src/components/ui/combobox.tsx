@@ -64,7 +64,23 @@ function ComboboxInput({
           <InputGroupButton
             size="icon-xs"
             variant="ghost"
-            render={<ComboboxTrigger />}
+            render={
+              <ComboboxTrigger
+                render={(triggerProps) => (
+                  // Base UI assumes the trigger owns the combobox until the input ref mounts.
+                  <button
+                    {...triggerProps}
+                    id={undefined}
+                    role={undefined}
+                    tabIndex={-1}
+                    aria-label="Toggle options"
+                    aria-haspopup="listbox"
+                    aria-required={undefined}
+                    aria-readonly={undefined}
+                  />
+                )}
+              />
+            }
             data-slot="input-group-button"
             className="group-has-data-[slot=combobox-clear]/input-group:hidden data-pressed:bg-transparent"
             disabled={disabled}
