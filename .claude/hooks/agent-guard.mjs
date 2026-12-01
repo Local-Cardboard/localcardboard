@@ -4,8 +4,8 @@
 // Claude's hook (.claude/settings.json) runs the checkout's copy; Codex's and
 // Antigravity's run the copy guard:install installed, once it has registered them.
 //   node agent-guard.mjs --dialect=claude|codex|antigravity
-// Each rule (guard-rules.mjs) is enforced, shadowed (recorded, never stopped) or off, as
-// mode.json in the guard's folder says; with no mode.json, only K1 is enforced. A call
+// K3 is always shadowed. For other rules, mode.json sets enforce, shadow or off.
+// With no mode.json, only K1 is enforced. A call
 // the guard can't read, its own failure and a stdin still open after 1.5 s count as
 // rule P0. Once guard:install has made the folder, each call leaves a heartbeat for its
 // dialect and a line in decisions.jsonl, both readable by this account only: the
@@ -42,7 +42,7 @@ export function guardHome(env = process.env) {
 
 /**
  * The guard's mode from `folder`/mode.json, or DEFAULT_MODE with none. A mode.json that
- * can't be read or isn't a mode enforces every rule, and says why in `error`.
+ * can't be read or isn't a mode enforces the configurable rules and says why in `error`.
  */
 export function readMode(folder) {
   let text;
@@ -79,6 +79,7 @@ function isPlainObject(value) {
 
 /** What `mode` does with `rule`: "enforce", "shadow" or "off". */
 export function ruleMode(mode, rule) {
+  if (rule === "K3") return "shadow";
   return Object.hasOwn(mode.rules, rule) ? mode.rules[rule] : mode.default;
 }
 

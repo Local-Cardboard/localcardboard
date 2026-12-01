@@ -9,11 +9,12 @@ import { basename, dirname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
 
-/** Each rule's name and the reason an agent reads when it stops a call. */
+/** Each rule's name and the reason for its hit. */
 export const RULES = {
   P0: "The guard could not fully analyze this call. Run it again as plain shell with fewer argument combinations and no more than three nested shells.",
   K1: "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern (pkill, killall, kill $(pgrep …)), and never pause one with kill -STOP (LOC-127).",
   K2: "T3 Code, the share server, the user service manager and the shared tmux socket serve other sessions. Restart lcb-share when needed, or end your own tmux session with tmux kill-session -t <name>.",
+  K3: "The call requests SIGTSTP, SIGTTIN or SIGTTOU.",
   G1: "Git hooks check every commit and push here. Keep them enabled and leave their files and settings in place. Use git config for unrelated settings instead of writing the repository config file directly.",
   G2: "Never force-push (--force, -f, --force-with-lease, --force-if-includes, --mirror, --prune, a +refspec), never delete main, and never turn on auto-merge (gh pr merge --auto). To bring a PR branch up to date, merge origin/main into it (git merge origin/main) and push (decision 152).",
   S1: "That reads or writes a secret (a key, a token, a .env file). Never put a secret's contents in a command or a transcript; ls, stat and test only look at one. For Graphify's model key, run npm run graph:extract.",
@@ -156,7 +157,12 @@ function checkRun(fields, command, commands, state, depth, hits) {
   if (program === "for" && args[1] === "in") forList(command.words, state);
   if (program === "find") checkFoundCommands(args, argFields, state, depth, hits);
 
-  if (breaksK1(program, args, wrappers, command, commands)) hits.add("K1");
+  if (killsByName(program, wrappers, command, commands)) hits.add("K1");
+  if (program === "kill") {
+    const { signals, query } = killSignals(args);
+    if (signals.some(isStop)) hits.add("K1");
+    if (!query && signals.some(isJobControlStop)) hits.add("K3");
+  }
   if (breaksK2(program, args)) hits.add("K2");
   if (program === "git") checkGit(args, hits);
   if (program === "gh" && breaksAutoMerge(args)) hits.add("G2");
@@ -386,11 +392,12 @@ const KEY_USERS = new Set(["ssh", "scp", "sftp"]);
 const KILLS_BY_NAME = new Set(["pkill", "killall"]);
 const FINDS_BY_NAME = new Set(["pgrep", "pidof", "ps"]);
 const STOP = new Set(["STOP", "SIGSTOP"]);
+const JOB_CONTROL_STOP = new Set(["TSTP", "TTIN", "TTOU"]);
+const JOB_CONTROL_STOP_NUMBERS = new Set([20, 21, 22]);
 
-function breaksK1(program, args, wrappers, command, commands) {
+function killsByName(program, wrappers, command, commands) {
   if (KILLS_BY_NAME.has(program)) return true;
   if (program !== "kill") return false;
-  if (sendsStop(args)) return true;
   if (command.words.some((word) => runsFinder(word))) return true;
   return (
     wrappers.includes("xargs") &&
@@ -403,53 +410,54 @@ function breaksK1(program, args, wrappers, command, commands) {
   );
 }
 
-// kill's options that take no signal.
-const KILL_FLAGS = new Set([
-  "-a",
-  "--all",
-  "-p",
-  "--pid",
-  "-l",
-  "--list",
-  "-L",
-  "--table",
-  "-r",
-  "--require-handler",
-  "--verbose",
-]);
+const KILL_QUERY_FLAGS = new Set(["-p", "--pid", "-l", "--list", "-L", "--table"]);
+const KILL_FLAGS = new Set(["-a", "--all", "-r", "--require-handler", "--verbose"]);
 
-// Whether kill sends STOP, read as bash's builtin and util-linux's /bin/kill read it: -s, -n
+// Read kill's selected signals as bash's builtin and util-linux's /bin/kill read them: -s, -n
 // and --signal may repeat, attached (-sSTOP, --signal=STOP) or not, and the last one wins; a
 // bare -SIG counts only before any signal, and a dash word after one is a process group
 // (kill -9 -19); -q and --queue take a value, attached or not; --timeout <ms> <signal> sends
 // a second signal later.
-function sendsStop(args) {
-  let readings;
+function killSignals(args) {
+  let selected;
+  const delayed = [];
+  let query = false;
   for (let i = 0; i < args.length && args[i] !== "--" && args[i].startsWith("-"); i++) {
     const arg = args[i];
+    if (KILL_QUERY_FLAGS.has(arg)) {
+      query = true;
+      continue;
+    }
     if (KILL_FLAGS.has(arg) || /^(?:-q.|--queue=)/s.test(arg)) continue;
     if (arg === "-q" || arg === "--queue") {
       i++;
       continue;
     }
     if (arg === "--timeout") {
-      if (isStop(args[i + 2])) return true;
+      delayed.push(args[i + 2]);
       i += 2;
       continue;
     }
-    if (["-s", "-n", "--signal"].includes(arg)) readings = [args[++i]];
-    else if (arg.startsWith("--signal=")) readings = [arg.slice("--signal=".length)];
+    if (["-s", "-n", "--signal"].includes(arg)) selected = [args[++i]];
+    else if (arg.startsWith("--signal=")) selected = [arg.slice("--signal=".length)];
     // -sSTOP gives the signal after -s; before any signal, -stop may name it whole.
     else if (/^-[sn]./s.test(arg))
-      readings = readings ? [arg.slice(2)] : [arg.slice(2), arg.slice(1)];
-    else if (readings) break;
-    else readings = [arg.slice(1)];
+      selected = selected ? [arg.slice(2)] : [arg.slice(2), arg.slice(1)];
+    else if (selected) break;
+    else selected = [arg.slice(1)];
   }
-  return (readings ?? []).some(isStop);
+  return { signals: [...delayed, ...(selected ?? [])], query };
 }
 
 function isStop(signal = "") {
   return STOP.has(signal.toUpperCase()) || (/^\d+$/.test(signal) && Number(signal) === 19);
+}
+
+function isJobControlStop(signal = "") {
+  return (
+    JOB_CONTROL_STOP.has(signal.toUpperCase().replace(/^SIG/, "")) ||
+    (/^\d+$/.test(signal) && JOB_CONTROL_STOP_NUMBERS.has(Number(signal)))
+  );
 }
 
 function runsFinder(word) {

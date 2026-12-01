@@ -325,7 +325,7 @@ describe("guard:status", () => {
       expect.arrayContaining([
         `origin/main ${sha.slice(0, 12)} holds the same guard as ${sha.slice(0, 12)}`,
         "registrations: all in place",
-        "mode: every rule shadow, K1 enforce",
+        "mode: default shadow, K1 enforce",
         "heartbeat antigravity: 120 min ago",
         "last 24 h: calls claude 0, codex 0, antigravity 0",
       ]),
@@ -339,7 +339,8 @@ describe("guard:status", () => {
     expect(status(paths, NOW)).toEqual({
       lines: expect.arrayContaining([
         "problem: guard-rules.mjs in the release changed after it was installed",
-        "problem: mode.json: mode.json is not a mode, so every rule is enforced",
+        "problem: mode.json: mode.json is not a mode, so all configurable rules are enforced",
+        "mode: default enforce, K3 shadow",
       ]),
       installed: true,
       problems: [
@@ -350,7 +351,7 @@ describe("guard:status", () => {
         .map((text) => ({ about: "release", text }))
         .concat({
           about: "state",
-          text: "mode.json: mode.json is not a mode, so every rule is enforced",
+          text: "mode.json: mode.json is not a mode, so all configurable rules are enforced",
         }),
     });
   });
