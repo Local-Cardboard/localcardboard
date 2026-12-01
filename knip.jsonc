@@ -2,7 +2,8 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
   // reads from them alone and finds code only a test calls (LOC-71): the Claude hooks
-  // .claude/settings.json runs and the one lcb-verify.sh runs, shadcn's components (a
+  // .claude/settings.json runs and the one lcb-verify.sh runs, the CI failure alert its
+  // workflow runs, shadcn's components (a
   // page picks from src/components/ui, so a component nobody uses yet still counts,
   // decision 89), and every command package.json runs, its git hooks' included, as
   // production mode reads only its start script. The prover's .mjs builds its .ts with
@@ -15,6 +16,7 @@
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
     ".claude/hooks/{agent-guard,guard-self-test,graph-update,card-database-tests}.mjs!",
+    ".github/ci-failure-alert.ts!",
     "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",

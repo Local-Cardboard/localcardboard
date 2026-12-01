@@ -94,3 +94,16 @@ jobs:
 
       - name: Run every word
         run: npm run search -- --every-word
+
+  # A failure in a scheduled run or on main files a Linear issue in LCB's Triage
+  # (ci-failure-alert.yml); a PR's own failure stays the PR's. A run a newer run replaced
+  # is cancelled as a whole, so cancelled() skips it; a job that hit its timeout files.
+  alert:
+    name: Failure alert
+    needs: every-word
+    if: github.ref == 'refs/heads/main' && !cancelled() && (needs.every-word.result == 'failure' || needs.every-word.result == 'cancelled')
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/ci-failure-alert.yml
