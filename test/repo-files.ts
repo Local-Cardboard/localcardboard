@@ -23,9 +23,14 @@ export function readRepoFile(path: string): string {
   return text;
 }
 
+interface Literal {
+  text: string;
+  isStrictlyComparedToIdentifier: boolean;
+}
+
 interface Scan {
   names: Set<string>;
-  literals: string[];
+  literals: Literal[];
 }
 
 const scans = new Map<string, { source: string; scan: Scan }>();
@@ -34,12 +39,19 @@ export function scan(path: string, source: string): Scan {
   const cached = scans.get(path);
   if (cached?.source === source) return cached.scan;
   const found: Scan = { names: new Set(), literals: [] };
-  const visit = (node: ts.Node): void => {
+  const visit = (node: ts.Node, parent?: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) found.names.add(node.text);
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
-      found.literals.push(node.text);
+      found.literals.push({
+        text: node.text,
+        isStrictlyComparedToIdentifier:
+          parent !== undefined &&
+          ts.isBinaryExpression(parent) &&
+          parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+          ts.isIdentifier(parent.left === node ? parent.right : parent.left),
+      });
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => visit(child, node));
   };
   visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
   scans.set(path, { source, scan: found });

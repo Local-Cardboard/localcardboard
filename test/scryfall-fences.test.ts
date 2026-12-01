@@ -52,7 +52,8 @@ const testCode = files.filter((path) => path.startsWith("test/") && CODE.test(pa
 const SCRYFALL_HOST = /(?<![\w-])scryfall\.(?:com|io)(?![\w-])/i;
 
 // The text of every string and template literal in a file, as TypeScript reads them.
-const literals = (path: string, source: string) => scan(path, source).literals;
+const literals = (path: string, source: string) =>
+  scan(path, source).literals.map(({ text }) => text);
 
 // Whether a file writes a Scryfall address: in a literal, for code, or anywhere, for any
 // other text, such as a script in another language or a config.
@@ -66,10 +67,13 @@ const isText = (bytes: Buffer) => !bytes.includes(0);
 
 // curl or wget named as a program to run, as execFile("curl", …) or exec("curl -s …")
 // would: they send what they are given straight out, past the client.
-const DOWNLOADER = /^\s*(?:curl|wget)(?:\s|$)/;
+const DOWNLOADER = /^\s*(curl|wget)(?:\s|$)/;
 
 function runsDownloader(path: string, source: string): boolean {
-  return literals(path, source).some((text) => DOWNLOADER.test(text));
+  return scan(path, source).literals.some(({ text, isStrictlyComparedToIdentifier }) => {
+    const match = DOWNLOADER.exec(text);
+    return match !== null && !(isStrictlyComparedToIdentifier && text === match[1]);
+  });
 }
 
 const TEST_OPTIONS = new Set(["fetch", "scryfallStandIn", "scryfallPace"]);
@@ -173,8 +177,14 @@ describe("Scryfall's fences", () => {
     'execFileSync("curl", ["-s", "-o", path, imageUri]);',
     "spawn(`wget`, [address]);",
     'execSync("curl -s " + address);',
+    'if (program === "curl") inspect(args); const command = "curl"; execFileSync(command, args);',
   ])("find curl or wget run from code: %s", (code) => {
     expect(runsDownloader("src/tools/new-tool.ts", code)).toBe(true);
+  });
+
+  it("allow a guard to compare the program name it was given", () => {
+    const code = 'function inspect(program, args) { if (program === "curl") check(args); }';
+    expect(runsDownloader("scripts/guard.mjs", code)).toBe(false);
   });
 
   it("don't count a sentence that only mentions curl", () => {
