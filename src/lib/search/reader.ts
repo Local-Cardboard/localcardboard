@@ -327,14 +327,19 @@ function isWordChar(code: number): boolean {
 // 151 cards of dragon, and dragon(t:legendary) is refused, the ) after the name word
 // closing nothing (Nov 27, 2026; LOC-32). An em dash right before the bracket, typed or as
 // two hyphens, still ends it there (Ronny, Nov 24, 2026; #610, not followed).
-function nameWordEnd(text: string, from: number, len = text.length): number {
+function nameWordEnd(text: string, from: number, len = text.length, splitSlash = false): number {
   let end = from;
   while (end < len) {
     const code = codeAt(text, end);
     if (code === 40 ? emDashBefore(text, end) : isPlainEndCode(code)) break;
+    if (splitSlash && code === 47) break;
     end += 1;
   }
   return end;
+}
+
+function endsBareTerm(code: number): boolean {
+  return code === 47 || isPlainEndCode(code);
 }
 
 // Whether an em dash ends right before `i`: a typed one, or the second of two hyphens
@@ -358,7 +363,7 @@ function shorthandAt(text: string, pos: number, len = text.length): Shorthand | 
     if (
       end <= len &&
       startsWithOf(text, shorthand.typed, pos) &&
-      (end === len || isPlainEndCode(codeAt(text, end)))
+      (end === len || endsBareTerm(codeAt(text, end)))
     ) {
       return shorthand;
     }
@@ -417,6 +422,28 @@ function cutIsValue(value: string, end: number): string {
 // "Unknown keyword “drag”", and drag<=on finds nothing (Nov 27, 2026; #650).
 function readsAsNameWord(comparison: Comparison, spec: CompiledWord | undefined): boolean {
   return (comparison === "<" || comparison === ">") && spec === undefined;
+}
+
+function comparedNameEnd(
+  text: string,
+  start: number,
+  end: number,
+  spec: CompiledWord,
+  comparison: Comparison,
+): number {
+  if (
+    comparison === ":" ||
+    comparison === "=" ||
+    (!spec.comparesNumbers && !spec.readsOtherComparisonsAsName)
+  ) {
+    return end;
+  }
+  const slash = indexIn(text, "/", start);
+  return slash !== -1 &&
+    slash < end &&
+    compiledReadsAsName(spec, sliceOf(text, start, slash), "plain", comparison)
+    ? slash
+    : end;
 }
 
 function searchWordAt(
@@ -557,7 +584,7 @@ function unclosedSlow(text: string, len: number): string {
 
   while (pos < len) {
     let first = codeAt(s, pos);
-    if (isSpaceCode(first)) {
+    if (first === 47 || isSpaceCode(first)) {
       pos += 1;
       continue;
     }
@@ -613,7 +640,7 @@ function unclosedSlow(text: string, len: number): string {
         }
       }
       let opEnd = wordEnd;
-      let isColonOrEq = false;
+      let comparison: Comparison | undefined;
       if (wordEnd < len) {
         const opCode = codeAt(s, wordEnd);
         const orEquals = wordEnd + 1 < len && codeAt(s, wordEnd + 1) === 61;
@@ -622,15 +649,21 @@ function unclosedSlow(text: string, len: number): string {
           opCode === 61
         ) {
           opEnd = wordEnd + 1;
-          isColonOrEq = true;
+          comparison = opCode === 58 ? ":" : "=";
         } else if (opCode === 60 || opCode === 62) {
-          if (orEquals) opEnd = wordEnd + 2;
-          else if (searchWordAt(s, pos, wordEnd, pureLower, spelling)) opEnd = wordEnd + 1;
+          if (orEquals) {
+            opEnd = wordEnd + 2;
+            comparison = opCode === 60 ? "<=" : ">=";
+          } else if (searchWordAt(s, pos, wordEnd, pureLower, spelling)) {
+            opEnd = wordEnd + 1;
+            comparison = opCode === 60 ? "<" : ">";
+          }
         } else if (opCode === 33 && orEquals) {
           opEnd = wordEnd + 2;
+          comparison = "!=";
         }
       }
-      if (opEnd > wordEnd) {
+      if (comparison !== undefined) {
         const valStart = opEnd;
         if (valStart >= len) break;
         const valFirst = codeAt(s, valStart);
@@ -658,7 +691,8 @@ function unclosedSlow(text: string, len: number): string {
           if (!spec?.plainValue) {
             const regexEnd = scanRegexValue(s, valStart, len);
             if (regexEnd > valStart) {
-              pos = regexEnd;
+              pos =
+                spec && compiledReadsAsName(spec, "", "plain", comparison) ? valStart : regexEnd;
               continue;
             }
           }
@@ -682,11 +716,16 @@ function unclosedSlow(text: string, len: number): string {
         if (hasQuoteOrSlash || (end < len && codeAt(s, end) === 40)) {
           const spec = searchWordAt(s, wordStart, wordEnd, pureLower, spelling);
           if (spec !== undefined) {
-            if (!negated && spec.comparesNumbers) {
-              const leading = leadingValue(sliceOf(s, valStart, end));
-              if (leading !== undefined) pos = valStart + leading.length;
-            } else if (spec.word === "is" && isColonOrEq) {
+            const leading =
+              !negated && spec.comparesNumbers
+                ? leadingValue(sliceOf(s, valStart, end))
+                : undefined;
+            if (leading !== undefined) {
+              pos = valStart + leading.length;
+            } else if (spec.word === "is" && (comparison === ":" || comparison === "=")) {
               pos = cutIsValueEnd(s, valStart, end, len);
+            } else if (hasQuoteOrSlash) {
+              pos = comparedNameEnd(s, valStart, end, spec, comparison);
             }
           }
         }
@@ -695,7 +734,7 @@ function unclosedSlow(text: string, len: number): string {
       pos =
         !negated && wordEnd < len && codeAt(s, wordEnd) === 40 && isConnector(s, pos, wordEnd)
           ? wordEnd
-          : nameWordEnd(s, wordEnd, len);
+          : nameWordEnd(s, wordEnd, len, true);
       continue;
     }
 
@@ -711,7 +750,7 @@ function unclosedSlow(text: string, len: number): string {
       }
     }
     const shorthand = shorthandAt(s, pos, len);
-    pos = shorthand === undefined ? nameWordEnd(s, pos, len) : pos + shorthand.typed.length;
+    pos = shorthand === undefined ? nameWordEnd(s, pos, len, true) : pos + shorthand.typed.length;
   }
 
   return formatUnclosed(openQuote, openBrackets);
@@ -756,6 +795,11 @@ class Reader {
       let first = 0;
       while (pos < len) {
         first = codeAt(text, pos);
+        // Bare slashes separate terms, as in power/x/ and power/x (LCB-221).
+        if (first === 47) {
+          pos += 1;
+          continue;
+        }
         if (first > 32 && first < 128) break;
         if (
           first !== 32 &&
@@ -834,7 +878,7 @@ class Reader {
         if (
           !negated &&
           (wordLength === 2 || wordLength === 3) &&
-          (opCode === -1 || isPlainEndCode(opCode)) &&
+          (opCode === -1 || endsBareTerm(opCode)) &&
           isConnector(text, pos, wordEnd)
         ) {
           if (!items) {
@@ -890,7 +934,7 @@ class Reader {
           if (readsAsNameWord(comparison, spec)) comparison = undefined;
         }
         if (comparison === undefined) {
-          const end = nameWordEnd(text, wordEnd, len);
+          const end = nameWordEnd(text, wordEnd, len, true);
           const value =
             end === pos + 1 && pureLower ? SINGLE_LETTERS[first - 97]! : sliceOf(text, pos, end);
           const term: Term = {
@@ -923,11 +967,15 @@ class Reader {
               end += 1;
             }
             let value = sliceOf(text, opEnd, end);
-            if (!negated && spec?.comparesNumbers) {
-              const leading = leadingValue(value);
-              if (leading !== undefined) {
-                end -= value.length - leading.length;
-                value = leading;
+            const leading = !negated && spec?.comparesNumbers ? leadingValue(value) : undefined;
+            if (leading !== undefined) {
+              end -= value.length - leading.length;
+              value = leading;
+            } else if (spec) {
+              const cut = comparedNameEnd(text, opEnd, end, spec, comparison);
+              if (cut !== end) {
+                end = cut;
+                value = sliceOf(text, opEnd, end);
               }
             }
             let flipped = negated;
@@ -1104,7 +1152,7 @@ class Reader {
     comparison: Comparison,
   ): Term | null {
     this.pos = opEnd;
-    const rawValue = this.value(!spec?.plainValue);
+    let rawValue = this.value(!spec?.plainValue);
     const form = this.valueForm;
     const quote = this.valueQuote;
     // A pattern after a comparison that makes the term a name word (compiledReadsAsName)
@@ -1188,6 +1236,13 @@ class Reader {
     const leading =
       form === "plain" && !negated && spec?.comparesNumbers ? leadingValue(rawValue) : undefined;
     if (leading !== undefined) this.pos -= rawValue.length - leading.length;
+    else if (form === "plain" && spec) {
+      const end = comparedNameEnd(this.text, opEnd, this.pos, spec, comparison);
+      if (end !== this.pos) {
+        this.pos = end;
+        rawValue = sliceOf(this.text, opEnd, end);
+      }
+    }
     let value = leading ?? rawValue;
     let flipped = negated;
     if (word === "is") {
@@ -1276,8 +1331,8 @@ class Reader {
     // nothing, negated, which matches no name.
     let value = this.value(false);
     if (value === "" && this.valueForm === "quoted") return this.skip(start, this.pos, "is empty");
-    if (this.valueForm === "plain" && this.pos < text.length && codeAt(text, this.pos) === 40) {
-      this.pos = nameWordEnd(text, this.pos);
+    if (this.valueForm === "plain" && pos < text.length) {
+      this.pos = nameWordEnd(text, pos, text.length, true);
       value = sliceOf(text, pos, this.pos);
     }
     return this.makeTerm(

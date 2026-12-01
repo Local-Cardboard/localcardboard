@@ -83,6 +83,7 @@ export const PIECES = [
   "o:'a", // a value that starts with one
   "!",
   "/", // with o: before it, the start or end of a pattern
+  "/a/", // a slash-delimited name word, which can touch the terms on either side (LCB-221)
   "o:",
   "c:", // a colour word, whose value is plain text from a slash too
   "cn:8", // a number word, whose value is cut off where its number ends
