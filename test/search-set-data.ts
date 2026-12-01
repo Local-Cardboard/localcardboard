@@ -1,7 +1,15 @@
 import { searchData } from "./search-data";
 import { setListLines, setsLines } from "./search-fixtures";
 
-export { database, everyPrinting, expectIgnored, find, names, printings } from "./search-data";
+export {
+  database,
+  everyPrinting,
+  expectIgnored,
+  expectNameSearch,
+  find,
+  names,
+  printings,
+} from "./search-data";
 
 // What the test files for the set, block, rarity, format and date words share: the
 // fixture sets and their printings, and the ways to search them. A test file calls
