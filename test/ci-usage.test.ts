@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type Bill,
+  CALL_SECONDS,
   callsIn,
   gh,
   inTurns,
@@ -798,36 +799,56 @@ describe("GitHub's count of calls left", () => {
 });
 
 describe("a call to GitHub", () => {
-  // gh as a process that never answers: it notes its process id, then waits.
-  it("kills gh's process and fails once its signal aborts", async () => {
+  // gh as a process that never answers: it notes its process id, then waits. Returns the
+  // file it notes its id in.
+  const silentGh = () => {
     const dir = mkdtempSync(join(tmpdir(), "ci-usage-"));
     folders.push(dir);
     const pidFile = join(dir, "pid");
     writeFileSync(join(dir, "gh"), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`);
     chmodSync(join(dir, "gh"), 0o755);
-    const path = process.env.PATH;
-    process.env.PATH = `${dir}${delimiter}${path}`;
-    try {
-      const started = Date.now();
-      await expect(
-        gh("actions/runs/1/jobs", undefined, {}, AbortSignal.timeout(500)),
-      ).rejects.toThrow("gh api actions/runs/1/jobs: The operation was aborted due to timeout");
-      expect(Date.now() - started).toBeLessThan(3_000);
-      // Killed, it is gone once Node reaps it, a moment after.
-      const pid = Number(readFileSync(pidFile, "utf8"));
-      const alive = () => {
-        try {
-          return process.kill(pid, 0);
-        } catch {
-          return false;
-        }
-      };
-      for (let wait = 0; alive() && wait < 20; wait++)
-        await new Promise((done) => setTimeout(done, 50));
-      expect(alive()).toBe(false);
-    } finally {
-      process.env.PATH = path;
-    }
+    process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
+    return pidFile;
+  };
+  const path = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = path;
+    vi.useRealTimers();
+  });
+
+  // #837's sixth review: a caller's signal replaced the default limit, so a hook passing its
+  // own deadline could hold one call until then.
+  it("fails after CALL_SECONDS when the caller's own signal hasn't aborted", async () => {
+    silentGh();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const never = new AbortController().signal;
+    const answer = gh("actions/runs/1/jobs", undefined, {}, never);
+    const failed = expect(answer).rejects.toThrow(
+      `gh api actions/runs/1/jobs: GitHub didn't answer in ${CALL_SECONDS} s`,
+    );
+    await vi.advanceTimersByTimeAsync(CALL_SECONDS * 1000);
+    await failed;
+  });
+
+  it("kills gh's process and fails once its signal aborts", async () => {
+    const pidFile = silentGh();
+    const started = Date.now();
+    await expect(
+      gh("actions/runs/1/jobs", undefined, {}, AbortSignal.timeout(500)),
+    ).rejects.toThrow("gh api actions/runs/1/jobs: The operation was aborted due to timeout");
+    expect(Date.now() - started).toBeLessThan(3_000);
+    // Killed, it is gone once Node reaps it, a moment after.
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    for (let wait = 0; alive() && wait < 20; wait++)
+      await new Promise((done) => setTimeout(done, 50));
+    expect(alive()).toBe(false);
   });
 });
 

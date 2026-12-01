@@ -25,13 +25,21 @@ jobs:
     name: Budget guard
     runs-on: ubuntu-24.04
     # Every call to GitHub fails after 10 s, the read's by 3 minutes in, and catch-up starts
-    # none after its deadline, so the job's longest run is 230 s with two checks guarded:
-    # worstSeconds in src/tools/budget-guard.ts.
+    # none after its deadline. With the restore taking its full minute and the other steps
+    # their measured time, the job's longest run is 230 s with two checks guarded:
+    # worstSeconds in src/tools/budget-guard.ts. Every other action step, and the install,
+    # stops at its own minute: GitHub takes a step's timeout-minutes in whole minutes, and
+    # reads 0.5 as 0, no limit. One that stalls fails the job, and the next run makes what was
+    # saved before it.
     timeout-minutes: 5
     # Turning workflows off and on, and dispatching one, takes actions: write.
     permissions:
       actions: write
       contents: read
+    # A cache download gives up after 30 s, inside its step's minute. actions/cache then
+    # reports a miss, which prepare checks against GitHub's list of the cache.
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "0.5"
     outputs:
       events: ${{ steps.apply.outputs.events }}
     steps:
@@ -40,29 +48,35 @@ jobs:
         run: echo "GUARD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Check out source
+        timeout-minutes: 1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node.js
+        timeout-minutes: 1
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
 
       - name: Set up Bun
+        timeout-minutes: 1
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
       - name: Install dependencies
+        timeout-minutes: 1
         run: bun install --frozen-lockfile
 
       - name: Name the snapshot's keys
         id: keys
         run: npx tsx src/tools/budget-guard.ts keys
 
-      # The newest snapshot of this month, or of last month on the 1st.
+      # The newest snapshot of this month, or of last month on the 1st. A restore that fails
+      # leaves none, as a miss does: prepare tells them apart.
       - name: Restore the snapshot
+        timeout-minutes: 1
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
@@ -86,6 +100,7 @@ jobs:
         run: npx tsx src/tools/budget-guard.ts prepare
 
       - name: Save that decision
+        timeout-minutes: 1
         if: steps.prepare.outputs.changes == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -93,6 +108,7 @@ jobs:
           key: ${{ steps.keys.outputs.key }}-pending-1
 
       - name: Check that save
+        timeout-minutes: 1
         id: saved-1
         if: steps.prepare.outputs.changes == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -123,6 +139,7 @@ jobs:
         run: npx tsx src/tools/budget-guard.ts plan
 
       - name: Save the read's decision
+        timeout-minutes: 1
         if: steps.plan.outputs.changes == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -130,6 +147,7 @@ jobs:
           key: ${{ steps.keys.outputs.key }}-pending-2
 
       - name: Check the decision's save
+        timeout-minutes: 1
         id: saved-2
         if: steps.plan.outputs.changes == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -156,12 +174,14 @@ jobs:
         run: npx tsx src/tools/budget-guard.ts apply
 
       - name: Save the snapshot
+        timeout-minutes: 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
           key: ${{ steps.keys.outputs.key }}-final
 
       - name: Check the snapshot's save
+        timeout-minutes: 1
         id: saved-final
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -496,14 +496,16 @@ export type Ask = (
   signal?: AbortSignal,
 ) => Promise<unknown>;
 
-// GitHub's answer to one call on this repo; null when it answers with no body. Once `signal`
-// aborts, CALL_SECONDS after the call by default, gh's process is killed and the call fails.
-export const gh: Ask = async (
-  path,
-  method,
-  fields = {},
-  signal = AbortSignal.timeout(CALL_SECONDS * 1000),
-) => {
+// GitHub's answer to one call on this repo; null when it answers with no body. Once
+// CALL_SECONDS pass, or the caller's `signal` aborts first, gh's process is killed and the
+// call fails.
+export const gh: Ask = async (path, method, fields = {}, signal) => {
+  const limit = new AbortController();
+  const timer = setTimeout(
+    () => limit.abort(new Error(`GitHub didn't answer in ${CALL_SECONDS} s`)),
+    CALL_SECONDS * 1000,
+  );
+  const stop = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
   const flags = [
     ...(method ? ["-X", method] : []),
     ...Object.entries(fields).flatMap(([key, value]) => ["-f", `${key}=${value}`]),
@@ -514,12 +516,14 @@ export const gh: Ask = async (
     // A page of 100 runs is a few megabytes, past Node's default of one.
     ({ stdout: answer } = await call("gh", args, {
       maxBuffer: 64 * 1024 * 1024,
-      signal,
+      signal: stop,
       killSignal: "SIGKILL",
     }));
   } catch (error) {
-    if (!signal.aborted) throw error;
-    throw new Error(`gh api ${path}: ${firstLine(signal.reason)}`);
+    if (!stop.aborted) throw error;
+    throw new Error(`gh api ${path}: ${firstLine(stop.reason)}`);
+  } finally {
+    clearTimeout(timer);
   }
   noteCalls(answer);
   const body = answer

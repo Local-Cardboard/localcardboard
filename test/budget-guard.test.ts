@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
   applyChanges,
+  confirmLost,
   dispatchMissing,
   type GitHub,
   gitHub,
@@ -12,6 +13,7 @@ import {
   read,
   readAndPlan,
   readAndPrepare,
+  RESERVE,
   rule,
   type Snapshot,
   type Spend,
@@ -134,16 +136,18 @@ const TWO = "blacksmith-2vcpu-ubuntu-2404";
 const EIGHT = "blacksmith-8vcpu-ubuntu-2404";
 const EIGHT_ARM = "blacksmith-8vcpu-ubuntu-2404-arm";
 
-// GitHub's answers, failing a call to a run in `refuse` with what it names.
+// GitHub's answers, failing a call to a run in `refuse` with what it names, and listing
+// `unlisted`'s days as failed.
 function source(
   runs: GitHubRun[],
   jobs: Record<number, GitHubJob[]>,
   refuse: Record<number, string> = {},
+  unlisted: string[] = [],
 ) {
   const asked: number[] = [];
   return {
     asked,
-    runs: async () => ({ found: runs, failed: [] }),
+    runs: async () => ({ found: runs, failed: unlisted }),
     jobs: async (id: number) => {
       asked.push(id);
       return refuse[id]
@@ -153,7 +157,7 @@ function source(
   };
 }
 
-const EMPTY = { since: 0, owed: [], jobs: [], running: [] };
+const EMPTY = { seen: [], owed: [], jobs: [], running: [] };
 const BAD_GATEWAY = "gh: Server Error (HTTP 502)";
 const NOT_FOUND = "gh: Not Found (HTTP 404)";
 const ids = (found: { jobs: { id: number }[] }) => found.jobs.map(({ id }) => id).toSorted();
@@ -177,7 +181,7 @@ describe("reading GitHub's job records", () => {
       [21, 12],
     ]);
     expect(first.running).toEqual([{ id: 22, reserve: 40, seen: NOW }]);
-    expect(first).toMatchObject({ complete: true, done: 2, due: 2, since: NOW - 5 * 60_000 });
+    expect(first).toMatchObject({ complete: true, done: 2, due: 2 });
 
     // The deep job ends and its run is updated: priced once, no longer reserved.
     const later = NOW + HOUR;
@@ -199,14 +203,14 @@ describe("reading GitHub's job records", () => {
     expect(found.running).toEqual([{ id: 11, reserve: 16, seen: NOW }]);
   });
 
-  it("stops when told to, the least recently updated first, and the next read carries on", async () => {
+  it("stops when told to, the least recently updated first, and the next read asks only for the rest", async () => {
     const runs = [run(3, "a", 1), run(1, "a", 5), run(2, "a", 3)];
     const github = source(runs, { 3: [job(31, TWO, 1, 1)] });
     const first = await read(EMPTY, NOW, github, TEN, () =>
       github.asked.length >= 2 ? "its time ran out" : null,
     );
     expect(github.asked).toEqual([1, 2]);
-    expect(first).toMatchObject({ complete: false, done: 2, due: 3, since: NOW - HOUR });
+    expect(first).toMatchObject({ complete: false, done: 2, due: 3 });
     expect(first.stopped).toBe("its time ran out");
 
     const next = source(runs, { 3: [job(31, TWO, 1, 1)] });
@@ -221,8 +225,7 @@ describe("reading GitHub's job records", () => {
     const first = await read(EMPTY, NOW, source(runs, jobs, { 2: BAD_GATEWAY }), TEN, NEVER);
     expect(first).toMatchObject({
       complete: false,
-      since: NOW - 5 * 60_000,
-      owed: [{ id: 2, path: "a", url: runs[1]!.html_url, failed: BAD_GATEWAY }],
+      owed: [{ id: 2, url: runs[1]!.html_url, failed: BAD_GATEWAY }],
       stopped: `a read failed: ${BAD_GATEWAY}`,
     });
     expect(ids(first)).toEqual([11, 31]);
@@ -234,13 +237,18 @@ describe("reading GitHub's job records", () => {
     expect(ids(second)).toEqual([11, 21, 31]);
   });
 
-  it("stops asking about new runs at a failure, and carries on from the first it didn't ask about", async () => {
+  it("stops asking about new runs at a failure, and the next read asks for the runs it didn't and the one it owes", async () => {
     // 16 calls at once: run 1's failure stops the read before runs 17 to 20.
     const runs = Array.from({ length: 20 }, (_, index) => run(index + 1, "a", 20 - index));
     const github = source(runs, {}, { 1: BAD_GATEWAY });
     const first = await read(EMPTY, NOW, github, TEN, NEVER);
     expect(github.asked).toHaveLength(16);
-    expect(first).toMatchObject({ complete: false, since: NOW - 4 * HOUR, owed: [{ id: 1 }] });
+    expect(first).toMatchObject({ complete: false, done: 15, due: 20, owed: [{ id: 1 }] });
+
+    const next = source(runs, {});
+    const second = await read(first, NOW, next, TEN, NEVER);
+    expect(next.asked).toEqual([1, 17, 18, 19, 20]);
+    expect(second).toMatchObject({ complete: true, owed: [] });
   });
 
   // #837's fourth review, finding 1: two deep runs whose jobs answered 502 read after read
@@ -284,7 +292,6 @@ describe("reading GitHub's job records", () => {
     expect(next.asked).toEqual([2, 4]);
     expect(second).toMatchObject({
       complete: false,
-      since: NOW + HOUR - 5 * 60_000,
       stopped: null,
       owed: [{ id: 2, failed: NOT_FOUND }],
     });
@@ -308,26 +315,73 @@ describe("reading GitHub's job records", () => {
     expect(ids(second)).toEqual([11, 21]);
   });
 
+  // #837's sixth review, finding 1: while a day failed to list, every read asked again for the
+  // jobs of every run since that day's, oldest first, until its time ran out.
+  it("asks about a run again, while a day fails to list, only once GitHub updates it or while a job in it hasn't ended", async () => {
+    const day = "GitHub didn't answer actions/runs?created=2026-11-03…";
+    // Run 1 ended; run 2 has a job still running.
+    const runs = [run(1, "a", 5), run(2, "a", 3)];
+    const jobs = { 1: [job(11, TWO, 5, 1)], 2: [job(21, TWO, 3, 1), job(22, TWO, 2, null)] };
+    const reads = [source(runs, jobs, {}, [day])];
+    let reading = await read(EMPTY, NOW, reads[0]!, TEN, NEVER);
+    // 6 hours on, nothing changed: only run 2 is asked about again.
+    reads.push(source(runs, jobs, {}, [day]));
+    reading = await read(reading, NOW + 6 * HOUR, reads[1]!, TEN, NEVER);
+    // Run 2's job ends, and GitHub updates the run.
+    const ended = { ...run(2, "a", 3), updated_at: new Date(NOW + 7 * HOUR).toISOString() };
+    const done = { ...jobs, 2: [job(21, TWO, 3, 1), job(22, TWO, 2, 3)] };
+    reads.push(source([runs[0]!, ended], done, {}, [day]));
+    reading = await read(reading, NOW + 12 * HOUR, reads[2]!, TEN, NEVER);
+    reads.push(source([runs[0]!, ended], done, {}, [day]));
+    reading = await read(reading, NOW + 18 * HOUR, reads[3]!, TEN, NEVER);
+
+    expect(reads.map((found) => found.asked)).toEqual([[1, 2], [2], [2], []]);
+    expect(ids(reading)).toEqual([11, 21, 22]);
+    expect(reading).toMatchObject({ complete: false, unlisted: [day], stopped: null });
+  });
+
+  it("reads a re-run again once GitHub updates the run, and prices each of its jobs once", async () => {
+    const first = source([run(1, "a", 5)], { 1: [job(11, EIGHT, 5, 3.5)] });
+    const reading = await read(EMPTY, NOW, first, TEN, NEVER);
+    expect(spend(reading, NOW, []).soFar).toBe(16);
+
+    // Re-run half an hour on: a second attempt's job, and GitHub updates the run.
+    const rerun = { ...run(1, "a", 5), updated_at: new Date(NOW + HOUR).toISOString() };
+    const attempts = {
+      1: [job(11, EIGHT, 5, 3.5), { ...job(12, EIGHT, -0.5, 3.5), run_attempt: 2 }],
+    };
+    const second = source([rerun], attempts);
+    const after = await read(reading, NOW + 2 * HOUR, second, TEN, NEVER);
+    const third = source([rerun], attempts);
+    const last = await read(after, NOW + 3 * HOUR, third, TEN, NEVER);
+
+    expect([first.asked, second.asked, third.asked]).toEqual([[1], [1], []]);
+    expect(ids(last)).toEqual([11, 12]);
+    expect(spend(last, NOW + 3 * HOUR, []).soFar).toBe(32);
+  });
+
   it("keeps the last reading when the list of runs fails", async () => {
-    const prev = { since: NOW - HOUR, owed: [], jobs: [], running: [] };
+    const prev = {
+      ...EMPTY,
+      seen: [{ id: 1, updated: NOW - HOUR, ended: true }],
+      jobs: [{ id: 11, workflow: "a", started: NOW - HOUR, pool: 4 }],
+    };
     const refused = {
       runs: async () => ({ found: [], failed: [BAD_GATEWAY] }),
       jobs: async () => ({ found: [], failed: [] }),
     };
     const found = await read(prev, NOW, refused, TEN, NEVER);
-    expect(found).toMatchObject({ complete: false, since: NOW - HOUR, done: 0 });
+    expect(found).toMatchObject({ ...prev, complete: false, done: 0, unlisted: [BAD_GATEWAY] });
   });
 
   it("forgets jobs from before the month and the 7 days before now", async () => {
     const prev = {
-      since: NOW - HOUR,
-      owed: [],
+      ...EMPTY,
       jobs: [
         // Dec 20: the month reaches back further than 7 days.
         { id: 1, workflow: "a", started: Date.parse("2026-11-30T23:59:00Z"), pool: 4 },
         { id: 2, workflow: "a", started: Date.parse("2026-12-01T00:00:00Z"), pool: 4 },
       ],
-      running: [],
     };
     const found = await read(prev, NOW, source([], {}), TEN, NEVER);
     expect(found.jobs.map(({ id }) => id)).toEqual([2]);
@@ -349,17 +403,17 @@ describe("spend", () => {
       },
     ];
     const running = [{ id: 4, reserve: 20, seen: now }];
-    const found = spend({ since: 0, owed: [], jobs, running }, now, CHECKS);
+    const found = spend({ seen: [], owed: [], jobs, running }, now, CHECKS);
     expect(found).toMatchObject({ soFar: 84, inFlight: 20, daysLeft: 29, required: 11 });
     expect(found.rates.get("deep")).toBe(2);
   });
 });
 
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
-  version: 3,
+  version: 4,
   month: "2026-12",
   rebuilding: null,
-  since: NOW - 6 * HOUR,
+  seen: [],
   owed: [],
   jobs: [],
   running: [],
@@ -372,7 +426,7 @@ const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
 });
 
 const DONE: Read = {
-  since: NOW - 5 * 60_000,
+  seen: [],
   owed: [],
   jobs: [],
   running: [],
@@ -564,6 +618,10 @@ function limitedGitHub(calls: number, runs: GitHubRun[], othersTake = 0) {
     dispatch: async () => {
       take();
     },
+    snapshotKey: async () => {
+      take();
+      return null;
+    },
   };
   return { github, turned, attempts };
 }
@@ -595,7 +653,6 @@ describe("a read GitHub's rate limit cuts short", () => {
     const { github } = limitedGitHub(300, runs, 300);
     const decided = await decide(github, 200);
     expect(turns(decided)).toEqual(["deep off"]);
-    expect(decided.snapshot.since).toBe(restored.since);
     expect(decided.warnings).toEqual([
       `One day's runs couldn't all be listed (${EXHAUSTED}). The next read lists every day again; until one lists them, their minutes are missing and the month is a lower bound.`,
     ]);
@@ -607,14 +664,14 @@ describe("a read GitHub's rate limit cuts short", () => {
     const { github, turned } = limitedGitHub(5, runs);
     const decided = await decide(github, 2);
     expect(decided.lines).toContain(
-      "Read the jobs of 1 of 3 runs: those owed, then those GitHub updated since the last read.",
+      "Read the jobs of 1 of 3 runs due: those new, updated or still running since they were read, and those owed.",
     );
     expect(decided.lines).toContainEqual(
       expect.stringContaining(
         "Stopped short: GITHUB_TOKEN has 2 calls left this hour, within the 2 the run keeps",
       ),
     );
-    expect(decided.snapshot.since).toBe(NOW - 2 * HOUR);
+    expect(decided.snapshot.seen.map(({ id }) => id)).toEqual([1]);
     expect(turns(decided)).toEqual(["deep off"]);
     const applied = await applyChanges(decided.snapshot, github, [DEEP], SAVED);
     expect(turned).toEqual([DEEP.workflow]);
@@ -690,13 +747,15 @@ const BAD_GATEWAY_REFUSAL = REFUSALS[3]![1];
 
 // GitHub as `gh` answers the guard, through the guard's own `gitHub`: each workflow's state by
 // file name, the runs listed by the day GitHub made them and each run's jobs, 100 to a page,
-// no run of a workflow for any commit, and dispatches. `refuse` fails a call by its path,
-// `hang` leaves it unanswered for good, `seconds` is how long each call takes, and `during`
-// runs as each call is asked, before its answer. `calls` lists every call asked, in order.
+// no run of a workflow for any commit, dispatches, and the cache keys `caches` holds by ref.
+// `refuse` fails a call by its path, `hang` leaves it unanswered for good, `seconds` is how
+// long each call takes, and `during` runs as each call is asked, before its answer. `calls`
+// lists every call asked, in order.
 function world(over: {
   active: Record<string, boolean>;
   runs?: GitHubRun[];
   jobs?: Record<number, GitHubJob[]>;
+  caches?: Record<string, string[]>;
   refuse?: (path: string) => Error | undefined;
   hang?: (path: string) => boolean;
   seconds?: number;
@@ -731,6 +790,14 @@ function world(over: {
       return null;
     }
     if (/^actions\/workflows\/[^/]+\/runs\?/.test(path)) return { total_count: 0 };
+    const cached = path.match(/^actions\/caches\?(.*)$/)?.[1];
+    if (cached) {
+      const query = new URLSearchParams(cached);
+      const keys = (over.caches?.[query.get("ref")!] ?? []).filter((key) =>
+        key.startsWith(query.get("key")!),
+      );
+      return { actions_caches: keys.slice(0, 1).map((key) => ({ key })) };
+    }
     const workflow = path.match(/^actions\/workflows\/([^/]+)$/)?.[1];
     if (workflow) return { state: active.get(workflow) ? "active" : "disabled_manually" };
     const day = path.match(/^actions\/runs\?created=(\d{4}-\d{2}-\d{2})T/)?.[1];
@@ -764,6 +831,7 @@ describe("a call that fails", () => {
       await expect(github.states([DEEP.workflow])).rejects.toBe(error);
       await expect(github.turn(DEEP.workflow, "off")).rejects.toBe(error);
       await expect(github.dispatch(DEEP.workflow, "main")).rejects.toBe(error);
+      await expect(github.snapshotKey("refs/heads/main")).rejects.toBe(error);
     },
   );
 
@@ -800,7 +868,7 @@ describe("a call that fails", () => {
     // Runs 1 to 3 were asked at once.
     expect(decided.snapshot.jobs.map(({ id }) => id)).toEqual([11]);
     expect(decided.snapshot.owed).toMatchObject([{ id: 2, failed: said(SECONDARY) }]);
-    expect(decided.snapshot.since).toBe(NOW - 5 * 60_000);
+    expect(decided.snapshot.seen.map(({ id }) => id)).toEqual([1, 3]);
     expect(turns(decided)).toEqual(["deep off"]);
     await applyChanges(decided.snapshot, github, [DEEP], SAVED);
     expect(active.get("deep.yml")).toBe(false);
@@ -993,6 +1061,9 @@ describe("a call that never answers", () => {
     await expect(by(CALL_SECONDS, github.dispatch(DEEP.workflow, "main"))).rejects.toThrow(
       late("actions/workflows/deep.yml/dispatches"),
     );
+    await expect(by(CALL_SECONDS, github.snapshotKey("refs/heads/main"))).rejects.toThrow(
+      late("actions/caches?ref=refs%2Fheads%2Fmain&key=guard-&per_page=1"),
+    );
   });
 
   // 17,200 pool minutes known from earlier reads, past 17,150, and deep on.
@@ -1046,11 +1117,7 @@ describe("a call that never answers", () => {
   it("reads the runs of the days that listed when one never answers, read after read, and turns deep off as it would with every day listed", async () => {
     // 17,130 pool minutes earlier this month, then two deep runs of 16 each.
     const earlier = Date.parse("2026-12-02T00:00:00Z");
-    const prev = {
-      ...EMPTY,
-      since: NOW - 6 * HOUR,
-      jobs: [{ id: 1, workflow: "ci", started: earlier, pool: 17_130 }],
-    };
+    const prev = { ...EMPTY, jobs: [{ id: 1, workflow: "ci", started: earlier, pool: 17_130 }] };
     const november = {
       ...run(4, "a", 0),
       created_at: "2026-11-03T10:00:00Z",
@@ -1073,8 +1140,7 @@ describe("a call that never answers", () => {
     expect(answered.lines).toContain("deep: forecast 17,163, turned off.");
     expect(decided.lines).toContain("deep: forecast 17,163, turned off.");
     expect(turns(decided)).toEqual(["deep off"]);
-    // November's runs weren't asked about, so the next read starts where this one did.
-    expect(novemberHangs).toMatchObject({ complete: false, since: prev.since, owed: [] });
+    expect(novemberHangs).toMatchObject({ complete: false, owed: [] });
     expect(decided.warnings).toEqual([
       `One day's runs couldn't all be listed (${late(listing)}). The next read lists every day again; until one lists them, their minutes are missing and the month is a lower bound.`,
     ]);
@@ -1144,6 +1210,26 @@ describe("a call that never answers", () => {
   });
 });
 
+// The guard's job as budget-guard.yml declares it, and how long its restore step may take.
+type WorkflowStep = {
+  id?: string;
+  name: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, unknown>;
+  "timeout-minutes"?: number;
+};
+const GUARD_JOB = (
+  parse(readFileSync(".github/workflows/budget-guard.yml", "utf8")) as {
+    jobs: {
+      guard: { "timeout-minutes": number; env: Record<string, string>; steps: WorkflowStep[] };
+    };
+  }
+).jobs.guard;
+const RESTORE_SECONDS =
+  GUARD_JOB.steps.find((step) => step.name === "Restore the snapshot")!["timeout-minutes"]! * 60;
+
 // Finding 2 of #837's fifth review: with two checks back on and 14 heads to catch up, the
 // apply before the read made 30 calls in a row, the second turn-on after the first's
 // catch-up. At 9.9 s a call it alone took 297 s of the job's 300.
@@ -1156,66 +1242,83 @@ describe("a job whose every call takes just under CALL_SECONDS", () => {
   });
   const SLOW = CALL_SECONDS - 0.1;
 
+  // Two checks back on at the month's start, each with `count` heads to catch up, every call
+  // at SLOW. The steps run where the workflow runs them: the restore takes `restore` seconds,
+  // and the rest their measured time, 15 s before the read with the restore's own and 10 after,
+  // the cache's saves and lookups among them. worstSeconds' model.
+  async function rollover(count: number, restore: number) {
+    const heads = Array.from({ length: count }, (_, index) => ({
+      ref: `pr-${index}`,
+      sha: `${String(index).padStart(8, "0")}${"f".repeat(32)}`,
+    }));
+    // Each check's catch-up reads its heads in one call.
+    const catchUp = async () => {
+      await wait(SLOW);
+      return heads;
+    };
+    const checks = [
+      { ...DEEP, catchUp },
+      { ...EVERY_WORD, catchUp },
+    ];
+    const december = snapshot({ off: [stopOf(DEEP), stopOf(EVERY_WORD)], sent: 42 });
+    const found = world({
+      active: { "deep.yml": false, "every-word-pr.yml": false },
+      seconds: SLOW,
+    });
+    const { github } = found;
+    const began = Date.now();
+    const job = async () => {
+      // Checkout, setup, install and the keys, then the restore.
+      await wait(12);
+      await wait(restore);
+      const prepared = await readAndPrepare({
+        restored: december,
+        now: Date.now(),
+        saved: Date.now(),
+        checks,
+        runUrl: RUN_URL,
+        github,
+      });
+      // The pending save and its lookup.
+      await wait(3);
+      const first = await applyChanges(prepared.snapshot, github, checks, began);
+      const decided = await readAndPlan({
+        restored: first.snapshot,
+        now: Date.now(),
+        saved: Date.now(),
+        line: 17_150,
+        checks,
+        runUrl: RUN_URL,
+        runId: RUN_ID,
+        github,
+        timeoutOf: TEN,
+        until: began + 180_000,
+        reserve: 200,
+      });
+      // The read's pending save and its lookup, then the last apply, save and lookup.
+      await wait(3);
+      await applyChanges(decided.snapshot, github, checks, began);
+      await wait(7);
+      return { first, seconds: (Date.now() - began) / 1000 };
+    };
+    const { first, seconds } = await by(300, job());
+    const lastSwitch = found.calls.findLastIndex((path) => path.endsWith("/enable"));
+    const firstCatchUp = found.calls.findIndex((path) =>
+      /\/(runs\?head_sha|dispatches)/.test(path),
+    );
+    return { ...found, heads, first, seconds, switchesFirst: lastSwitch < firstCatchUp };
+  }
+
   it.each([14, 100])(
     "turns both checks back on before any catch-up, and ends within worstSeconds with %i heads to catch up",
     async (count) => {
-      const heads = Array.from({ length: count }, (_, index) => ({
-        ref: `pr-${index}`,
-        sha: `${String(index).padStart(8, "0")}${"f".repeat(32)}`,
-      }));
-      // Each check's catch-up reads its heads in one call.
-      const catchUp = async () => {
-        await wait(SLOW);
-        return heads;
-      };
-      const checks = [
-        { ...DEEP, catchUp },
-        { ...EVERY_WORD, catchUp },
-      ];
-      const december = snapshot({ off: [stopOf(DEEP), stopOf(EVERY_WORD)], sent: 42 });
-      const { github, switches, dispatched, calls } = world({
-        active: { "deep.yml": false, "every-word-pr.yml": false },
-        seconds: SLOW,
-      });
-      // The workflow's steps, the calls at their slowest, and 15 s of steps before them and 10
-      // after: worstSeconds' model.
-      const began = Date.now();
-      const job = async () => {
-        await wait(15);
-        const prepared = await readAndPrepare({
-          restored: december,
-          now: Date.now(),
-          saved: Date.now(),
-          checks,
-          runUrl: RUN_URL,
-          github,
-        });
-        const first = await applyChanges(prepared.snapshot, github, checks, began);
-        const decided = await readAndPlan({
-          restored: first.snapshot,
-          now: Date.now(),
-          saved: Date.now(),
-          line: 17_150,
-          checks,
-          runUrl: RUN_URL,
-          runId: RUN_ID,
-          github,
-          timeoutOf: TEN,
-          until: began + 180_000,
-          reserve: 200,
-        });
-        await applyChanges(decided.snapshot, github, checks, began);
-        await wait(10);
-        return { first, seconds: (Date.now() - began) / 1000 };
-      };
-      const { first, seconds } = await by(300, job());
-
+      const { switches, switchesFirst, seconds, dispatched, heads, first } = await rollover(
+        count,
+        0,
+      );
       expect(switches).toEqual(["deep.yml enable", "every-word-pr.yml enable"]);
-      const lastSwitch = calls.findLastIndex((path) => path.endsWith("/enable"));
-      const firstCatchUp = calls.findIndex((path) => /\/(runs\?head_sha|dispatches)/.test(path));
-      expect(lastSwitch).toBeLessThan(firstCatchUp);
-      expect(seconds).toBeLessThanOrEqual(worstSeconds(2));
-      expect(worstSeconds(2)).toBeLessThanOrEqual(5 * 60 - 60);
+      expect(switchesFirst).toBe(true);
+      expect(seconds).toBeLessThanOrEqual(worstSeconds(2, RESTORE_SECONDS));
 
       // A dispatch made stays made; the heads left go to each PR's next push.
       expect(dispatched).toEqual(["deep.yml pr-0", "deep.yml pr-1", "deep.yml pr-2"]);
@@ -1235,6 +1338,290 @@ describe("a job whose every call takes just under CALL_SECONDS", () => {
       expect(first.snapshot.changes).toEqual([]);
     },
   );
+
+  // #837's sixth review, finding 2: the restore had no limit and could wait 10 minutes.
+  it("ends within worstSeconds when the restore takes its whole step timeout", async () => {
+    const { switches, switchesFirst, seconds } = await rollover(14, RESTORE_SECONDS);
+    expect(switches).toEqual(["deep.yml enable", "every-word-pr.yml enable"]);
+    expect(switchesFirst).toBe(true);
+    expect(seconds).toBeLessThanOrEqual(worstSeconds(2, RESTORE_SECONDS));
+  });
+});
+
+// #837's sixth review, finding 1, as its month replay: every run of the guard from Nov 30 to the
+// end of December, through its own adapter, decisions and switches, on a fake clock, every
+// call taking 8 s. GitHub has a run every hour from Nov 1, CI's and deep's in turn, each with
+// one job on 8 vCPU that starts a minute after the run and takes CI's 10 minutes or deep's 2:
+// 480 pool minutes a day of required work and 96 of deep's.
+describe("a month of the guard's runs", () => {
+  const FIRST_RUN = Date.parse("2026-11-01T00:05:00Z");
+  const DECEMBER = Date.parse("2026-12-01T00:00:00Z");
+  const FROM = Date.parse("2026-11-30T18:17:00Z");
+  const LAST = Date.parse("2026-12-31T18:17:00Z");
+  const NOV_3 =
+    "actions/runs?created=2026-11-03T00:00:00Z..2026-11-03T23:59:59Z&per_page=100&page=1";
+  const iso = (time: number) => new Date(time).toISOString();
+  beforeEach(() => {
+    vi.useFakeTimers({ now: FROM });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // GitHub's records at `now`, and December's pool minutes from the jobs that ended by then.
+  // A run is in progress, updated when its last job started, until that job ends: then it is
+  // completed, updated then. `reruns` re-runs a run, by id, at a time: a second attempt's job,
+  // alike, starts then.
+  function records(now: number, reruns: Record<number, number> = {}) {
+    const runs: GitHubRun[] = [];
+    const jobs: Record<number, GitHubJob[]> = {};
+    let pool = 0;
+    for (let hour = 0; FIRST_RUN + hour * HOUR <= now; hour++) {
+      const created = FIRST_RUN + hour * HOUR;
+      const id = 1_000 + hour;
+      const deep = hour % 2 === 1;
+      const minutes = deep ? 2 : 10;
+      const rerun = reruns[id];
+      const starts = [created + 60_000, ...(rerun !== undefined && rerun <= now ? [rerun] : [])];
+      jobs[id] = starts.map((started, attempt) => {
+        const end = started + minutes * 60_000;
+        if (end <= now && started >= DECEMBER) pool += minutes * 4;
+        return {
+          ...job(id * 10 + attempt, EIGHT, 0, null),
+          run_attempt: attempt + 1,
+          started_at: iso(started),
+          completed_at: end <= now ? iso(end) : null,
+          conclusion: end <= now ? "success" : null,
+        };
+      });
+      const started = starts.at(-1)!;
+      const end = started + minutes * 60_000;
+      runs.push({
+        ...run(id, deep ? DEEP.workflow : ".github/workflows/ci.yml", 0),
+        status: end <= now ? "completed" : "in_progress",
+        created_at: iso(created),
+        updated_at: iso(end <= now ? end : started),
+      });
+    }
+    return { runs, jobs, pool };
+  }
+
+  // The guard's run every 6 hours from FROM to `to`, each on GitHub's records as it starts,
+  // with deep guarded, `hang` never answered, and no snapshot restored at `lost`. Returns
+  // what each run said.
+  async function replay(over: {
+    hang?: (path: string) => boolean;
+    reruns?: Record<number, number>;
+    lost?: number;
+    to?: number;
+  }) {
+    let restored: Snapshot | null = snapshot({ month: "2026-11" });
+    let active: Record<string, boolean> = { "deep.yml": true };
+    const said: { at: number; lines: string[]; active: boolean }[] = [];
+    for (let at = FROM; at <= (over.to ?? LAST); at += 6 * HOUR) {
+      vi.setSystemTime(at);
+      const { runs, jobs } = records(at, over.reruns);
+      const found = world({ active, runs, jobs, hang: over.hang, seconds: 8 });
+      const { github } = found;
+      const job = async () => {
+        const prepared = await readAndPrepare({
+          restored: at === over.lost ? null : restored,
+          now: at,
+          saved: at,
+          checks: [DEEP],
+          runUrl: RUN_URL,
+          github,
+        });
+        const first = await applyChanges(prepared.snapshot, github, [DEEP], at);
+        const decided = await readAndPlan({
+          restored: first.snapshot,
+          now: at,
+          saved: at,
+          line: 17_150,
+          checks: [DEEP],
+          runUrl: RUN_URL,
+          runId: RUN_ID,
+          github,
+          timeoutOf: TEN,
+          // The read's 180 s, less the steps before it.
+          until: at + 165_000,
+          reserve: 200,
+        });
+        const last = await applyChanges(decided.snapshot, github, [DEEP], at);
+        return {
+          snapshot: last.snapshot,
+          lines: [...prepared.lines, ...first.lines, ...decided.lines, ...last.lines],
+        };
+      };
+      const done = await by(300, job());
+      restored = done.snapshot;
+      active = Object.fromEntries(found.active);
+      said.push({ at, lines: done.lines, active: found.active.get("deep.yml")! });
+    }
+    return said;
+  }
+  const saying = (said: { at: number; lines: string[] }[], pattern: RegExp) =>
+    said.flatMap(({ at, lines }) =>
+      lines.filter((line) => pattern.test(line)).map((line) => `${iso(at)} ${line}`),
+    );
+  const stops = (said: { at: number; lines: string[] }[]) =>
+    saying(said, /^deep: forecast .*, turned off\.$/);
+  const soFar = (lines: string[]) =>
+    Number(
+      lines
+        .find((line) => line.startsWith("December 2026 so far: "))!
+        .match(/so far: ([\d,]+)/)![1]!
+        .replaceAll(",", ""),
+    );
+
+  it("turns deep off on the same run, at the same forecast, when one November day never lists", async () => {
+    const healthy = await replay({});
+    const novemberHangs = await replay({ hang: (path) => path === NOV_3 });
+
+    expect(stops(healthy)).toEqual(["2026-12-24T06:17:00.000Z deep: forecast 17,170, turned off."]);
+    expect(stops(novemberHangs)).toEqual(stops(healthy));
+    // Every read lists that day again and says so, and prices all of December all the same.
+    expect(saying(novemberHangs, /^One day's runs couldn't all be listed/)).toHaveLength(125);
+    expect(soFar(novemberHangs.at(-1)!.lines)).toBe(records(LAST).pool);
+    expect(soFar(healthy.at(-1)!.lines)).toBe(records(LAST).pool);
+  });
+
+  it("prices a re-run once, reads the month again after a lost snapshot, and turns deep back on at the month's start", async () => {
+    // A CI run of Dec 10 re-run on Dec 12, and no snapshot restored on Dec 20.
+    const ci = 1_000 + 24 * 39;
+    const reruns = { [ci]: Date.parse("2026-12-12T03:00:00Z") };
+    const lost = Date.parse("2026-12-20T06:17:00Z");
+    const said = await replay({ reruns, lost, to: Date.parse("2027-01-01T00:17:00Z") });
+    const december = said.slice(0, -1);
+    const january = said.at(-1)!;
+
+    expect(saying(said, /^Turned deep (on|off)\.$/)).toEqual([
+      "2026-12-20T06:17:00.000Z Turned deep off.",
+      "2026-12-20T18:17:00.000Z Turned deep on.",
+      "2026-12-23T18:17:00.000Z Turned deep off.",
+      "2027-01-01T00:17:00.000Z Turned deep on.",
+    ]);
+    expect(saying(said, /^Still reading the month again/)).toHaveLength(2);
+    expect(stops(said)).toEqual(["2026-12-23T18:17:00.000Z deep: forecast 17,162, turned off."]);
+    expect(soFar(december.at(-1)!.lines)).toBe(records(LAST, reruns).pool);
+    expect(records(LAST, reruns).pool).toBe(records(LAST).pool + 40);
+    expect(january.lines).toContain("deep: back on for January 2027.");
+    expect(january.active).toBe(true);
+  });
+});
+
+// #837's sixth review asked the read's calls, time and snapshot at the plan's 1.2 times the
+// runs of Nov 24-30, 2026, on the longest window: Dec 31, when it lists from Oct 31. Each day
+// has that week's runs over again, times 1.2, spread through the day and done 10 minutes after
+// they start; four in five have a 10-minute job on 8 vCPU. The read before, 6 hours earlier,
+// read every run, so this one reads what GitHub made or updated since, as the guard does every
+// 6 hours. Every call takes the 2.4 s a page of 100 runs took on Dec 1.
+describe("a read at 1.2 times late November's runs", () => {
+  const AT = Date.parse("2026-12-31T18:17:00Z");
+  const WEEK = [331, 136, 20, 498, 45, 102, 39].map((count) => Math.round(count * 1.2));
+  const iso = (time: number) => new Date(time).toISOString();
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function records(now: number) {
+    const runs: GitHubRun[] = [];
+    const jobs: Record<number, GitHubJob[]> = {};
+    const first = Date.parse("2026-10-31T00:00:00Z");
+    for (let day = 0; first + day * DAY <= now; day++) {
+      // Dec 31 is the week's busiest day.
+      const count = WEEK[(day + 5) % 7]!;
+      for (let n = 0; n < count; n++) {
+        const created = first + day * DAY + Math.floor((n * DAY) / count);
+        if (created > now) break;
+        const ended = created + 10 * 60_000;
+        const done = ended <= now;
+        // As long as GitHub's: 11 digits, and 12 for a job.
+        const id = 41_700_000_000 + day * 1_000 + n;
+        runs.push({
+          ...run(id, ".github/workflows/ci.yml", 0),
+          status: done ? "completed" : "in_progress",
+          created_at: iso(created),
+          updated_at: iso(done ? ended : created),
+        });
+        if (n % 5 === 4) continue;
+        jobs[id] = [
+          {
+            ...job(id * 10, EIGHT, 0, null),
+            started_at: iso(created),
+            completed_at: done ? iso(ended) : null,
+            conclusion: done ? "success" : null,
+          },
+        ];
+      }
+    }
+    return { runs, jobs };
+  }
+
+  // Every run due read, every day listed, nothing owed.
+  const whole = (lines: string[]) =>
+    lines.filter((line) =>
+      /^(Read the jobs of|Stopped short|One day's|\d+ days'|Run \d+ .* is owed)/.test(line),
+    );
+  const decide = (now: number, restored: Snapshot, github: GitHub, until: number) =>
+    readAndPlan({
+      restored,
+      now,
+      saved: now,
+      line: 17_150,
+      checks: [DEEP],
+      runUrl: RUN_URL,
+      runId: RUN_ID,
+      github,
+      timeoutOf: TEN,
+      until,
+      reserve: RESERVE,
+    });
+
+  it("lists 62 days and reads 6 hours of runs in 304 calls and 55 s, its listing inside the reserve", async () => {
+    const before = AT - 6 * HOUR;
+    vi.useFakeTimers({ now: before });
+    const earlier = world({ active: { "deep.yml": true }, ...records(before) });
+    const read = await by(1, decide(before, snapshot(), earlier.github, before + HOUR));
+    expect(whole(read.lines)).toEqual([
+      expect.stringMatching(/^Read the jobs of (\d+) of \1 runs due/),
+    ]);
+
+    vi.setSystemTime(AT);
+    const { github, calls } = world({ active: { "deep.yml": true }, ...records(AT), seconds: 2.4 });
+    const timed = decide(AT, read.snapshot, github, AT + 165_000).then((decided) => ({
+      decided,
+      seconds: (Date.now() - AT) / 1000,
+    }));
+    const { decided, seconds } = await by(165, timed);
+
+    const pages = calls.filter((path) => path.startsWith("actions/runs?created=")).length;
+    const jobs = calls.filter((path) => /^actions\/runs\/\d+\/jobs/.test(path)).length;
+    expect(whole(decided.lines)).toEqual([
+      expect.stringMatching(/^Read the jobs of (\d+) of \1 runs due/),
+    ]);
+    expect({ pages, jobs, calls: calls.length, seconds }).toEqual({
+      pages: 149,
+      jobs: 154,
+      calls: 304,
+      seconds: 55.2,
+    });
+    // Past the reserve's check: the listing, or 16 calls in flight; then 2 per check and the
+    // failure alert's few reads.
+    expect(pages + 2 * 2 + 10).toBeLessThan(RESERVE);
+    // The snapshot the cache keeps, at its largest, the month's last run: 75 KB in zstd, as
+    // actions/cache saves it.
+    const size = JSON.stringify(decided.snapshot).length;
+    expect({
+      seen: decided.snapshot.seen.length,
+      jobs: decided.snapshot.jobs.length,
+      size,
+    }).toEqual({
+      seen: 6_265,
+      jobs: 5_025,
+      size: 814_495,
+    });
+  });
 });
 
 describe("a check someone turned back on", () => {
@@ -1316,6 +1703,19 @@ describe("events", () => {
       });
       expect(titles(again)).toEqual([deep, everyWord]);
     }
+  });
+
+  // #837's sixth review: an earlier attempt that failed, listed first, hid the one that
+  // succeeded, and the event was sent again.
+  it("counts an event told when any attempt of its job succeeded", () => {
+    const retried = { ...fileJob(deep, "success"), id: 2, run_attempt: 2 };
+    const next = prepared({
+      restored: { ...first, changes: [] },
+      states: states(false, false),
+      sentJobs: { found: [fileJob(deep, "failure"), retried], failed: [] },
+    });
+    expect(titles(next)).toEqual([everyWord]);
+    expect(next.lines).toContain(`Told Linear in run 9: ${deep}.`);
   });
 
   it("keeps an event no job filed however long that takes", () => {
@@ -1442,6 +1842,28 @@ describe("before the read", () => {
     expect(titles(decided)).toEqual([
       "Budget guard: snapshot lost on Dec 20, 2026, checks off while it reads December 2026 again",
     ]);
+  });
+});
+
+// #837's sixth review, finding 2: actions/cache reports a restore that fails or times out as a
+// miss, which read the month again with every check off.
+describe("a restore that leaves no snapshot", () => {
+  const key = "guard-2026-12-46620289830-1-final";
+
+  it("fails the job when GitHub's cache holds a snapshot for the branch: the restore failed", async () => {
+    const { github } = world({ active: {}, caches: { "refs/heads/main": [key] } });
+    await expect(confirmLost(github, "refs/heads/main")).rejects.toThrow(
+      `No snapshot was restored, but the cache holds ${key}: its restore failed. The next run restores it.`,
+    );
+  });
+
+  it("lets the month be read again when the cache holds none for the branch", async () => {
+    const { github, calls } = world({
+      active: {},
+      caches: { "refs/heads/ci-guard-planted": [key], "refs/heads/main": ["deep-receipt-1"] },
+    });
+    await expect(confirmLost(github, "refs/heads/main")).resolves.toBeUndefined();
+    expect(calls).toEqual(["actions/caches?ref=refs%2Fheads%2Fmain&key=guard-&per_page=1"]);
   });
 });
 
@@ -1614,20 +2036,12 @@ describe("timeouts", () => {
 });
 
 describe("the workflow", () => {
-  type Step = {
-    id?: string;
-    name: string;
-    if?: string;
-    uses?: string;
-    run?: string;
-    with?: Record<string, unknown>;
-  };
   type Job = {
     name?: string;
     "timeout-minutes"?: number;
     permissions?: object;
     outputs?: Record<string, string>;
-    steps?: Step[];
+    steps?: WorkflowStep[];
     strategy?: Record<string, unknown>;
   };
   const read = (file: string) =>
@@ -1641,10 +2055,25 @@ describe("the workflow", () => {
   const steps = workflow.jobs.guard!.steps!;
 
   // budget-guard.ts's worstSeconds: every call at its full limit, catch-up to its deadline
-  // whatever the heads, with deep and every-word guarded, and a minute to spare. "A job whose
-  // every call takes just under CALL_SECONDS" holds it to the real calls.
+  // whatever the heads, the restore at its step's timeout, with deep and every-word guarded,
+  // and a minute to spare. "A job whose every call takes just under CALL_SECONDS" holds it to
+  // the real calls.
   it("fits its longest run inside its timeout", () => {
-    expect(worstSeconds(2)).toBeLessThanOrEqual(workflow.jobs.guard!["timeout-minutes"]! * 60 - 60);
+    expect(worstSeconds(2, RESTORE_SECONDS)).toBeLessThanOrEqual(
+      workflow.jobs.guard!["timeout-minutes"]! * 60 - 60,
+    );
+  });
+
+  // #837's sixth review, finding 2. GitHub takes a step's timeout-minutes in whole minutes and
+  // reads a fraction as 0, no limit (actions/runner's ConvertToStepTimeout).
+  it("stops each action step and the install at a whole minute, and a cache download inside it", () => {
+    const waiting = steps.filter((step) => step.uses || step.run?.startsWith("bun install"));
+    const limits = waiting.map((step) => `${step.name}: ${step["timeout-minutes"]}`);
+    expect(limits).toEqual(waiting.map((step) => `${step.name}: 1`));
+    expect(waiting.filter((step) => step.uses?.startsWith("actions/cache/"))).toHaveLength(7);
+    const download = Number(GUARD_JOB.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS) * 60;
+    expect(download).toBeGreaterThan(0);
+    expect(download).toBeLessThan(RESTORE_SECONDS);
   });
 
   // GitHub runs a scheduled workflow on the default branch. A run by hand could pick any
