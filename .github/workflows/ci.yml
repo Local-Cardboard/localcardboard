@@ -22,6 +22,82 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A shadow for now: on a push to main it records whether a CI job on the
+  # merged PR's head passed on the exact tree that landed, and changes nothing.
+  # It trusts only the Tested tree notice the ci job writes last, which names
+  # the tree that job checked out, so a retargeted base, a rerun or the merge
+  # method can't make a hit. A later change skips the ci job on a hit. A miss
+  # never fails main; count receipts with the command in docs/agents/git.md.
+  tree-check:
+    name: Tree check
+    if: github.event_name == 'push'
+    # GitHub's runner: Blacksmith bills every job at least a minute.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+      - name: Look for a green receipt
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          receipt() {
+            echo "receipt=$1" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Tree check::$1: $2"
+            exit 0
+          }
+          # Each call has 20 s and the lookup stops at 3 minutes, so a slow GitHub still
+          # ends in a receipt well inside the job's timeout.
+          api() { timeout 20 gh api "$@" < /dev/null; }
+          in_time() { [ "$SECONDS" -lt 180 ] || receipt miss "out of time${pr:+, $pr}"; }
+          [ -n "$TREE" ] || receipt miss "no tree in the push"
+          # GitHub links a fresh merge to its PR seconds after the push.
+          for wait in 10 20 last; do
+            in_time
+            pulls=$(api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+              --jq '"\(length) \(.[0].number) \(.[0].head.sha)"') || receipt miss "lookup failed"
+            read -r count number head <<< "$pulls"
+            [ "$count" = 0 ] && [ "$wait" != last ] || break
+            sleep "$wait"
+          done
+          [ "$count" != 0 ] || receipt miss "no PR"
+          [ "$count" = 1 ] || receipt miss "more than one PR"
+          pr="PR #$number head $head"
+          in_time
+          # The job, not the workflow run: a draft's run skips the job. Every attempt, every page.
+          jobs=$(api --paginate "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI&filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")
+              | "\(.id) \(.html_url | capture("/runs/(?<run>[0-9]+)/").run)"') \
+            || receipt miss "lookup failed, $pr"
+          [ -n "$jobs" ] || receipt miss "no green CI on the head, $pr"
+          notices=0
+          while read -r job run; do
+            # Only this file's ci job writes the record, as its last step, so one of its jobs
+            # that passed wrote exactly one. A second notice anywhere, say one a test
+            # printed, never matches.
+            in_time
+            workflow=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path) \
+              || receipt miss "lookup failed, $pr"
+            [ "$workflow" = .github/workflows/ci.yml ] || continue
+            in_time
+            pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
+              --jq '[.[] | select(.title == "Tested tree") | .message]') \
+              || receipt miss "lookup failed, $pr"
+            read -r count tested <<< "$(jq -rs 'add | "\(length) \(.[0])"' <<< "$pages")"
+            [ "$count" != 1 ] || [ "$tested" != "$TREE" ] || receipt hit "CI passed on this tree, $pr"
+            notices=$((notices + count))
+          done <<< "$jobs"
+          [ "$notices" -gt 0 ] || receipt miss "no tested tree recorded, $pr"
+          receipt miss "tested tree differs, $pr"
+
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
@@ -152,6 +228,14 @@ jobs:
         env:
           DATABASE_URL: ""
         run: npm run build
+
+      # Main's Tree check reads this notice: the tree this job checked out,
+      # written only once every step before it passed.
+      - name: Record the tested tree
+        id: tested-tree
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "::notice title=Tested tree::$tree"
 
   # A failure on main files a Linear issue in LCB's Triage (ci-failure-alert.yml). A run
   # a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job that
