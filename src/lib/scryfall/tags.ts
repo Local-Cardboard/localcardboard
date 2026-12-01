@@ -5,7 +5,7 @@ import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, scryfallId, type BulkFileType, type TagKind } from "./shapes";
 
 // One tag as we read it. Taggings' weights and annotations are read past and not
-// kept (decision 72).
+// kept (decision 57).
 export interface TagRead {
   id: string;
   kind: TagKind;
@@ -20,7 +20,7 @@ export interface TagRead {
 }
 
 // Scryfall's Tags page lets these lists be null, though the files hold [] (research
-// note §3.1); either reads as empty (decision 72).
+// note §3.1); either reads as empty (decision 57).
 const idList = z.array(scryfallId).nullish();
 
 // A tagging carries the ID of its own file's kind only; the other key is left out,
@@ -42,7 +42,7 @@ interface TagFile {
   // One of its taggings, read as the ID it tags.
   tagging: z.ZodType<string>;
   // Its run log's source: each file has its own, so it is skipped, braked and failed
-  // on its own (decision 72).
+  // on its own (decision 57).
   source: string;
   taggedColumn: "oracle_id" | "illustration_id";
   oneTag: string;
@@ -199,7 +199,7 @@ export class TagTally {
 // that isn't one tag per line, or holds no tags, has changed format and fails the
 // run. A line failing the shape check, or holding text Postgres can't store in what
 // the tag keeps, is an odd record, skipped and listed; more than 10 fail the run
-// (decisions 39, 72). So is a second line with a tag ID already read:
+// (decisions 39 and 57). So is a second line with a tag ID already read:
 // it isn't known which line is right, so the run keeps that tag as stored, and the
 // tally stops counting the first line.
 export async function* readTags(

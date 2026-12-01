@@ -31,7 +31,7 @@ const client: HttpClient = {
 };
 
 // The Scryfall import reads its card file again when a printing ID is on more than one
-// line (decision 143): the file is spoiled as it is opened the second time.
+// line (decision 39): the file is spoiled as it is opened the second time.
 if (damage && when === "read once") {
   const open = fs.createReadStream;
   const opened = new Set<string>();

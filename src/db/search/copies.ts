@@ -5,7 +5,7 @@ import { cardKey, isShown } from "@/db/shown-printings";
 import { stockSummaryOfShown } from "@/db/stock";
 import { representativeColumns } from "./representative";
 
-// The fitting copy rule (decisions 65, 68 and 74; spec #35, "The fitting copy rule").
+// The fitting copy rule (decisions 65, 68 and 73; spec #35, "The fitting copy rule").
 // The whole search is tested against each pair of a printing and one of its copies:
 // printing words test the printing, copy words (a group's copyConditions and
 // copyIsWords, word-group.ts) test the copy. A card is in stock when at least one pair
@@ -14,7 +14,7 @@ import { representativeColumns } from "./representative";
 // alone, each copy word by its `printing` condition. Not a word group: every copy
 // word's group imports `copy` from here.
 
-// The copy in a pair: one line of the stock summary (stockSummaryOfShown, decision 62),
+// The copy in a pair: one line of the stock summary (stockSummaryOfShown, decision 7),
 // joined only to shown printings, so a stock line that counts: in stock, at a counted
 // shop, on a shown printing. A copy word's `pair` condition reads these.
 export const copy = {

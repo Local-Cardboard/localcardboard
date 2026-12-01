@@ -569,7 +569,7 @@ Candidates for Ronny to look at first (synthesis; your call, not decisions):
 | Issue                                 | Why                                                                                                              |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | LCB-209 "Slow steps log"              | A log, not a task. Move its content to a Document if it's still wanted, then cancel it. Its Foreman step is gone |
-| LCB-129 Greptile not answering        | Tied to the Dec 1 credit reset (`AGENTS.md` decision 84 row). Check after Dec 1, then close or keep              |
+| LCB-129 Greptile not answering        | Tied to the Dec 1 credit reset ([Greptile review budget](../agents/git.md#december-review-procedure)). Check after Dec 1, then close or keep              |
 | LCB-168 (In Progress, needs-decision) | In Progress _and_ waiting on a decision: one of the two is wrong                                                 |
 | LCB-252 bundle of bypass forms        | Split it into sub-issues under the shell guard project, or keep it as one checklist that a single PR closes      |
 | LCB-245 audit wording                 | A one-line doc fix; could go with LCB-259's wording fixes                                                        |

@@ -1,7 +1,7 @@
 name: CI failure alert
 
 # Files a Linear issue in LCB's Triage when a job on main or in a scheduled run fails or
-# runs past its timeout (decision 21, LCB-202): one issue per distinct failure, named by
+# runs past its timeout (decision 152, LCB-202): one issue per distinct failure, named by
 # workflow, job, failing step and first failing test (.github/ci-failure-alert.ts).
 # ci.yml calls it from a job that needs its own, nightly.yml once per job it reports, and
 # budget-guard.yml when the guard fails. A run a newer run cancelled files nothing; a job that

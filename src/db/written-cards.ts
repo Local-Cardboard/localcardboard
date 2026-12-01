@@ -224,7 +224,7 @@ const byDigitalId = sql`SELECT ${digitalCardKey}::text AS card_key
   FROM ${digitalPrinting}
   WHERE NOT ${answeredById} AND ${digitalPrinting.scryfallId} = entry.scryfall_id`;
 
-// A shown printing of the card a missing printing (decision 77) or a digital-only one
+// A shown printing of the card a missing printing (decision 33) or a digital-only one
 // stands for.
 const ofFoundCard = isOfCard(sql`COALESCE(by_id.card_key, by_digital.card_key)`);
 const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}

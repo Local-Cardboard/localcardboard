@@ -567,7 +567,7 @@ describe("readPrintings", () => {
     };
   }
 
-  // Decision 143: a repeated printing ID's lines store the same whatever order they come
+  // Decision 39: a repeated printing ID's lines store the same whatever order they come
   // in. Every one of the 720 orders of 6 lines is read, about 3 ms each, in parts of 120 so
   // no test nears Vitest's 5 s under load (LCB-249). Two hand-picked subsets of the orders
   // each missed an order the reader treats differently (#830's reviews), so none is skipped.

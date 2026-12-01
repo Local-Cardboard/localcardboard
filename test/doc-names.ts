@@ -1,11 +1,19 @@
 import ts from "typescript";
+import { adrSection } from "./adr-format";
 
 // A repository path, code name or `npm run` script a doc writes in backticks, and where.
 // When prose attributes a symbol to a file ("`foo` in `src/x.ts`", "`foo` from `src/x.ts`",
 // "`foo` (`src/x.ts`)"), `inFile` pins the check to that file.
 export type DocReference =
   | { kind: "path"; file: string; line: number; raw: string; path: string }
-  | { kind: "symbol"; file: string; line: number; raw: string; name: string; inFile?: string }
+  | {
+      kind: "symbol";
+      file: string;
+      line: number;
+      raw: string;
+      name: string;
+      inFile?: string;
+    }
   | { kind: "script"; file: string; line: number; raw: string; name: string };
 
 export interface Repository {
@@ -43,29 +51,21 @@ const SCRIPT_PATTERN = /[<*]/;
 const CODE_SPAN = /(`+)(.+?)(?<!`)\1(?!`)/g;
 const FENCED_BLOCK = /^ *```[\s\S]*?^ *```/gm;
 const SENTENCE_END = /[.!?](?=\s)/g;
-const ADR_STATUS = /^---\nstatus: (.+)\n/;
-// An ADR's Why and Changes record how it got where it is, so they name files and code
-// since deleted, as decision 93's Why names video-capture.test.ts.
-const ADR_HISTORY = /^\*\*(?:Why|Changes):\*\*/m;
-
 export function isCodeFile(path: string): boolean {
   return CODE_EXTENSIONS.some((extension) => path.endsWith(extension));
 }
 
-// The paths, code names and scripts a doc states as current: all of a doc outside docs/adr,
-// and of an ADR only an accepted one's decision, without its scripts. Fenced code blocks
-// are left out.
+// Rejected options can name removed code. Leave the source lines in place for diagnostics.
 export function docReferences(file: string, text: string): DocReference[] {
-  return currentPart(file, text)
+  const isAdr = file.startsWith("docs/adr/");
+  let section: string | undefined;
+  return text
     .replace(FENCED_BLOCK, (block) => block.replace(/[^\n]/g, " "))
     .split("\n")
-    .flatMap((line, index) => lineReferences(file, index + 1, line));
-}
-
-function currentPart(file: string, text: string): string {
-  if (!file.startsWith("docs/adr/")) return text;
-  if (ADR_STATUS.exec(text)?.[1] !== "accepted") return "";
-  return text.split(ADR_HISTORY)[0]!;
+    .flatMap((line, index) => {
+      if (isAdr) section = adrSection(line) ?? section;
+      return section === "considered options" ? [] : lineReferences(file, index + 1, line);
+    });
 }
 
 function asPath(raw: string): string {
@@ -131,9 +131,7 @@ function lineReferences(file: string, line: number, text: string): DocReference[
   });
 }
 
-// An ADR may name a script since removed, as decision 129 names `npm run motion:frames`.
 function scriptReferences(file: string, line: number, raw: string): DocReference[] {
-  if (file.startsWith("docs/adr/")) return [];
   const commands = raw.replace(QUOTED, (_, shell: string | undefined, _quote, inner: string) =>
     shell ? shell + inner : "",
   );

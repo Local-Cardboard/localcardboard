@@ -33,10 +33,10 @@ export const BRAKE_LIMITS = {
   prices: { share: 0.05 },
   // More than 1% of the price file's TCGplayer prices, and at least 10, linked to no
   // printing. The four builds loaded by Nov 4, 2026 left 2 to 5 of about 155,000; the
-  // token ID list alone links 1.2% (decision 98).
+  // token ID list alone links 1.2% (decision 45).
   unlinkedPrices: { share: 0.01, atLeast: 10, found: true },
   // More than 5% of a file's stored tags or taggings removed. The two builds compared
-  // in the research note (§5) removed at most 0.04% of the taggings (decision 72).
+  // in the research note (§5) removed at most 0.04% of the taggings (decision 57).
   tags: { share: 0.05 },
 } as const satisfies Record<string, BrakeLimit>;
 

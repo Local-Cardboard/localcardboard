@@ -10,7 +10,7 @@ export const MTGJSON_SOURCE = "mtgjson";
 
 export const PRICE_STAGING = {
   // Both ID lists, with no key: an MTGJSON ID listed twice, in one list or both, is
-  // staged twice, and applyPrices decides what it links to (decision 144).
+  // staged twice, and applyPrices decides what it links to (decision 39).
   identifiers: {
     name: "mtgjson_identifier_staging",
     columns: { uuid: "uuid", scryfall_id: "uuid" },
@@ -169,7 +169,7 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
 // one Scryfall ID. Listed with different ones, it names no one printing, so its prices
 // are withheld: taken out of staging and listed as odd records, as the reader skips a row
 // it can't read, and each printing it names keeps its market prices as they were
-// (decision 144). Afterwards each staged price joins at most one staged ID row. Only an
+// (decision 39). Afterwards each staged price joins at most one staged ID row. Only an
 // ID listed twice costs more than one pass over the ID lists.
 async function withholdAmbiguous(tx: Db, options: ApplyPricesOptions): Promise<SkippedPrice[]> {
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);

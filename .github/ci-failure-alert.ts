@@ -1,4 +1,4 @@
-// The CI failure alert (decision 21, LCB-202): when a job on main or in a scheduled run
+// The CI failure alert (decision 152, LCB-202): when a job on main or in a scheduled run
 // fails or runs past its timeout, file one Linear issue in LCB's Triage per distinct
 // failure. .github/workflows/ci-failure-alert.yml runs it in two jobs:
 //   node .github/ci-failure-alert.ts name           names the failure in this run from
@@ -14,7 +14,7 @@
 // An event adds nothing once an issue in any state has its title: its caller sends it again
 // on every run until one gets through.
 // It lives beside its workflow, not in src: it never runs in the app, and src's server code
-// may not call fetch (decision 136), while the app's HTTP client only reads.
+// may not call fetch (decision 155), while the app's HTTP client only reads.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
@@ -245,7 +245,7 @@ function describe(failure: Failure, before: Issue | undefined): string {
 +++ Agent notes
 
 - Evidence: job ${failure.jobUrl}, commit ${failure.sha}. Failing step: ${step ?? "none recorded"}. First failing test: ${test ?? "none named in the job's log"}.
-- Related: decision 21, LCB-202${before ? `, ${before.identifier}` : ""}.
+- Related: decision 152, LCB-202${before ? `, ${before.identifier}` : ""}.
 
 +++`;
 }

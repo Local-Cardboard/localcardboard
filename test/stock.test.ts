@@ -1141,7 +1141,7 @@ const reads: [string, (area?: Area) => Promise<string[]>][] = [
 ];
 
 describe.each(reads)("the stock lines that count, in %s", (_, read) => {
-  it("are in stock, at a listed shop, on a shown printing (decisions 49, 60 and 77)", async () => {
+  it("are in stock, at a listed shop, on a shown printing (decisions 49, 60 and 33)", async () => {
     const bolt = (set: string, changes: LineChanges = {}) =>
       shock({ scryfallId: printingId("Lightning Bolt", set), ...changes });
     await write([
@@ -1164,7 +1164,7 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
     ]);
   });
 
-  it("with a search area, are only those at shops inside it (decision 74)", async () => {
+  it("with a search area, are only those at shops inside it (decision 73)", async () => {
     for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"]) {
       await write([shock()], { shop });
     }
@@ -1215,7 +1215,7 @@ async function stockReadPlan(read: (db: Db) => Promise<unknown>): Promise<string
 // A search area only drops the lines at shops outside it: Postgres reads the stock the
 // same way with one as without. It judges an area to hold one shop however many it holds,
 // so a read that joins the area's shops to the stock in one go starts from them and looks
-// at every line they hold to find one card's few (LOC-60, decision 134).
+// at every line they hold to find one card's few (LOC-60).
 describe("a search area's shops full of other cards' stock", () => {
   // A card with many printings, as Plains has 833 (Nov 25, 2026), three of them stocked.
   const printings = Array.from({ length: 600 }, (_, place) => {

@@ -669,7 +669,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   // Prices (#109): usd is TCGplayer's market price, shopprice the shop's price for its copy.
   usd: { built: true, comparesNumbers: true, valueProblem: numberProblem },
-  // The printing's foil market price (#559; decision 99). Scryfall takes foilusd too
+  // The printing's foil market price (#559; decision 65). Scryfall takes foilusd too
   // (Nov 23, 2026).
   usdfoil: {
     aliases: ["foilusd"],

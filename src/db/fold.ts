@@ -44,7 +44,7 @@ export function escapesAsRead(value: string): string | null {
 // An odd run of `\` at the end: the last one has nothing after it to make plain.
 const ENDS_IN_A_LONE_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
-// Letters and digits only: for plain name words and the name order (decision 70), each
+// Letters and digits only: for plain name words and the name order (decision 55), each
 // letter read as nameLettersAsRead reads it (nameLowered). In Scryfall's names, nothing
 // else from outside ASCII survives but a dash, a colon and ®.
 export function foldName(text: SQL): SQL {
@@ -180,8 +180,8 @@ export function nameWordAsMatched(value: string): string {
     .join("");
 }
 
-// A name as Scryfall matches a name word or an exact name with it (decisions 121 and
-// 123). Names hold no space but the plain one.
+// A name as Scryfall matches a name word or an exact name with it (decision 123).
+// Names hold no space but the plain one.
 export function nameAsMatched(text: SQL): SQL {
   return sql`translate(${nameLowered(text)}, ${DROPPED_IN_SQL}, '')`;
 }

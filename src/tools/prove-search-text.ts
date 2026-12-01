@@ -1,7 +1,7 @@
 // Checks the search text code on every search text in a stated scope, not on chosen
 // cases: the reader, the writer, and the display options module's set and clear, which
 // the search screens' sort selector, in-stock switch and advanced search stand on
-// (decisions 61 and 73). It runs the real code; there is no model of it.
+// (decision 73). It runs the real code; there is no model of it.
 //
 //   npm run prove:search-text                       the usual four-piece scope
 //   npm run prove:search-text -- --deep             one piece longer
@@ -186,8 +186,7 @@ export const CLEARS: ClearCheck[] = CLEAR_SPECS.map(([word, value]) => ({
 const PROPERTIES = {
   "reads-any-text":
     "the reader takes any text without an error, and each term's stretch lies inside the text, in order",
-  "writes-back-the-same":
-    "a search written from its parts reads back as the same parts (decision 61)",
+  "writes-back-the-same": "a search written from its parts reads back as the same parts",
   "set-takes-effect":
     "after a display option is set, it is the one in effect, outside brackets, with no other term for it left",
   "set-keeps-the-search":

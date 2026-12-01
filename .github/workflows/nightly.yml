@@ -1,6 +1,6 @@
 name: Nightly
 
-# Everything, once a day on main (decision 21): no path filter and no tree check. CI's full
+# Everything, once a day on main (decision 152): no path filter and no tree check. CI's full
 # job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, the
 # search text prover's deep scope, and the tests on PGlite. It also checks that the budget
 # guard still runs. Each job that fails or runs past its timeout files its own Linear issue in

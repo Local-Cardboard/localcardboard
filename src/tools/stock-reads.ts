@@ -1,5 +1,5 @@
 // Times the stock module's reads on the database DATABASE_URL names, with a search area
-// and without, and prints how Postgres read the stock for each (LOC-60, decision 134).
+// and without, and prints how Postgres read the stock for each (LOC-60).
 // It only reads. Run it on a copy of the development database (the verify-localcardboard
 // skill's `launch`), on an idle machine, and run it again after a change to compare:
 //   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///<copy> npm run stock-reads

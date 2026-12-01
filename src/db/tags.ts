@@ -32,7 +32,7 @@ async function tagsStoredAsOtherKind(
 }
 
 // A tag skipped as an odd record is still in the file, so it isn't removed (decisions
-// 39, 72). Any line of it staged (its ID was on two lines) is dropped, and its stored
+// 39 and 57). Any line of it staged (its ID was on two lines) is dropped, and its stored
 // tag and taggings are staged as they are, so the merge leaves them alone and the brake
 // doesn't count them. One not stored stays out. A line too broken to show its tag ID
 // can't be matched, so that tag is gone for the night.
@@ -86,7 +86,7 @@ export interface ApplyTagsOptions {
 // Applies the staged tags of one file, in the run's transaction. First it waits for a
 // save of the other file under way to commit. Then it skips as odd records the tags whose
 // IDs are stored as the other kind, and stages the stored rows of every tag skipped, so
-// the merge leaves them as they are (decisions 39, 72); an 11th odd record stops the run
+// the merge leaves them as they are (decisions 39 and 57); an 11th odd record stops the run
 // here. Then it deletes the tags and taggings the file no longer holds, stops at the
 // safety brake, adds new ones and updates changed tags. Any error rolls all of it back
 // (decision 34).
@@ -132,7 +132,7 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
   );
 
   // Tags and taggings no longer in the file are deleted, not marked missing as
-  // printings are (decision 33): nothing points at them (decision 72). Taggings go
+  // printings are (decision 33): nothing points at them (decision 57). Taggings go
   // first, so a removed tag's are counted rather than lost to the cascade.
   const taggingsRemoved = await countChanged(
     tx,

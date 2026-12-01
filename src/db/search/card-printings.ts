@@ -21,7 +21,7 @@ export function cardsWhose(test: SQL): SQL {
 // A card's printings in every game, for the counts Scryfall takes over all of them (the
 // print counts and is:unique; #166): the printings search reads, and the digital-only
 // ones the Scryfall import keeps of those it skips, never shown or searched themselves
-// (decision 31's note). A printing is `paper` for paperprints and papersets when it is
+// (decision 31). A printing is `paper` for paperprints and papersets when it is
 // one of ours or in a paper set, as card_set holds every set Scryfall lists but its
 // digital ones: Scryfall's !"Mardu Hateblade" paperprints=2 counts ktk 16y, on Arena
 // alone but in Khans of Tarkir (Nov 2, 2026). A paper set that isn't missing, and the

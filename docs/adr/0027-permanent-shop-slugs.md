@@ -1,10 +1,3 @@
----
-status: accepted
-date: Oct 28, 2026
----
+# Keep a shop’s slug when it changes name
 
-# A shop's slug never changes
-
-A shop's slug is its common name plus city and never changes
-
-**Why:** not recorded in the repo or its PRs.
+The shop import matches an incoming shop to its existing row by slug, and search accepts that slug as a shop identifier. The slug is set from the common name and city once, so a later name change updates the same shop and existing searches can still find it.

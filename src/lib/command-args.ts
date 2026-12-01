@@ -9,7 +9,7 @@ export function commandArgs(args: string[] = process.argv.slice(2)): string[] {
 }
 
 // A search area from --place (latitude,longitude) and --miles, which go together
-// (decision 74); none without either. An area search would refuse is refused here,
+// (decision 73); none without either. An area search would refuse is refused here,
 // before the command connects (isOnEarth, isDistance), and so is an empty part, which
 // Number reads as 0.
 export function readArea(place: string | undefined, miles: string | undefined): Area | undefined {

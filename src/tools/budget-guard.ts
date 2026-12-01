@@ -1,4 +1,4 @@
-// The budget guard (decision 21): every 6 hours, on GitHub's own runner, it keeps
+// The budget guard (decision 152): every 6 hours, on GitHub's own runner, it keeps
 // Blacksmith's month under $15 by turning optional checks off until the 1st.
 // .github/workflows/budget-guard.yml runs it in steps, saving its snapshot to the Actions
 // cache after each decision and again at the end:
@@ -902,7 +902,7 @@ type Facts = { numbers: string[]; runUrl: string; until: string; month: string; 
 function notes(runUrl: string, numbers: string[]): string {
   const facts = [
     ...numbers,
-    "The rule and its 6-hourly runs: `src/tools/budget-guard.ts`, decision 21.",
+    "The rule and its 6-hourly runs: `src/tools/budget-guard.ts`, decision 152.",
   ]
     .map((line) => `- ${line}`)
     .join("\n");

@@ -23,7 +23,7 @@ import { canonicalValue, isDisplayOption, isSwitchOption, searchWords } from "./
 export type Direction = "asc" | "desc";
 
 export interface DisplayOptions {
-  // The sort in effect (decisions 70 and 73), canonical: order:'s value, or name order
+  // The sort in effect (decisions 55 and 73), canonical: order:'s value, or name order
   // without one.
   order: string;
   // Its direction: direction:'s value, or the sort's own (defaultDirection).
@@ -36,7 +36,7 @@ export interface DisplayOptions {
   // it sits, after an `or` too. -include:unstocked is off, and so is one inside
   // brackets with a minus sign before them.
   unstockedShown: boolean;
-  // Whether extras are shown (decision 59): by include:extras, wherever it sits, or by
+  // Whether extras are shown (decision 55): by include:extras, wherever it sits, or by
   // unique:art, as Scryfall's are (Nov 2, 2026, #139), even one a later unique:
   // replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there). Scryfall
   // reads -include:extras as include:extras, with no warning (Oct 30, 2026).
@@ -466,7 +466,7 @@ function mayOpenQuoteOrPattern(text: string, end: number): boolean {
 // The terms for include: are those with the value, so include:extras stays when the
 // switch turns on. Everything else stays as typed, spacing too, but for a space left
 // where taking a term out would join its neighbours, or where the new term would run on
-// into the text after it; the search area is never written (decision 74).
+// into the text after it; the search area is never written (decision 73).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const info = displayOptionInfo(word);
   if (!info) throw new Error(`${word}: is no display option`);

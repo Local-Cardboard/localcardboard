@@ -16,7 +16,7 @@ import {
 // shop:"gaming hoard" (part of a name) finds what the shops it names have, through the
 // counted shops with a name (src/db/shops.ts). Every pair's shop is already counted, so a
 // named shop outside the search area has no pair; its kept warning says so, as it does
-// of a text naming no shop (decision 74). Research note §2, "Shops".
+// of a text naming no shop (decision 73). Research note §2, "Shops".
 export const shopWords: WordGroup = {
   copyConditions: { shop: shopCondition },
   keptWarnings: { shop: shopWarning },

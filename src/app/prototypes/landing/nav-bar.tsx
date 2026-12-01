@@ -2,7 +2,7 @@
 
 // Home screen prototype's top nav bar, Mirrored (Ronny's pick, Nov 27, 2026). Wordmark at
 // left, search pill in the middle with advanced search beside it, and the search area in
-// the right corner (decision 74: beside the search text, never in it).
+// the right corner (decision 73: beside the search text, never in it).
 import * as React from "react";
 import {
   ChevronDownIcon,

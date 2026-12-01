@@ -11,7 +11,7 @@ export interface StagedPrinting {
 }
 
 // What prints, sets and is:unique read of a printing the import skips as not in paper
-// (decision 31's note), as Scryfall counts those too (research note §2, "Print
+// (decision 31), as Scryfall counts those too (research note §2, "Print
 // counts"). The oracle ID is missing only on a reversible card. The set ID tells
 // whether its own set is a paper one, as its code may be another set's (decision 145).
 export interface DigitalPrinting {
@@ -56,7 +56,7 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
 
   const printing = result.data;
   // A printing ID in one spelling, Postgres's for a UUID: lines with it in either case are
-  // one printing, staged and kept under it (decision 143).
+  // one printing, staged and kept under it (decision 39).
   const id = printing.id.toLowerCase();
   const unstorable = (problem: string): PrintingLineResult => ({
     kind: "odd",
@@ -97,7 +97,7 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
 }
 
 // What a line that passed its checks adds to the counts and to what the save derives,
-// besides its staged printing: taken back when its printing ID turns odd (decision 143).
+// besides its staged printing: taken back when its printing ID turns odd (decision 39).
 type Counted =
   | { kind: "printing"; set: string; hasTcgplayerProductId: boolean }
   | { kind: "digital"; printing: DigitalPrinting; keywords: string[] };
@@ -135,7 +135,7 @@ export class PrintingTally {
   private readonly firstLines = new Map<string, number>();
   private readonly oddLines = new Map<string, number>();
   // The printing IDs with a line that passed its checks and another line, and those
-  // other lines that passed: `settle` reads them again (decision 143).
+  // other lines that passed: `settle` reads them again (decision 39).
   private readonly unsettled = new Set<string>();
   private readonly repeatLines = new Set<number>();
 
@@ -178,7 +178,7 @@ export class PrintingTally {
   // same card file. An ID with a line that failed its checks, or two lines that would
   // store different data, is one more odd record, at its first line that passed, and
   // leaves the counts, its sets and its keywords: the save keeps its stored rows
-  // (decision 143). Most nights no ID has two lines, and the file is read once.
+  // (decision 39). Most nights no ID has two lines, and the file is read once.
   async settle(lines: () => AsyncIterable<string>, file: string): Promise<void> {
     if (this.unsettled.size === 0) return;
     const wanted = new Set(this.repeatLines);
@@ -243,7 +243,7 @@ export type ReadingCounts = ReturnType<PrintingTally["summary"]>;
 
 // Streams a .jsonl.gz file one printing at a time, so memory holds one line, besides a
 // line number for each printing ID. It reads the file again only when a printing ID is
-// on more than one line (decision 143). Throws once there are too many odd records. A
+// on more than one line (decision 39). Throws once there are too many odd records. A
 // generator, so the file is opened only once the first printing is asked for: readline
 // drops lines no one is reading yet, and COPY takes a moment to start (Greptile on #188).
 export async function* readPrintings(

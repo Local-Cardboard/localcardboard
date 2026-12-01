@@ -15,7 +15,7 @@ import {
 
 // Reads search text into parts: terms, joined into groups by "and" and "or", each
 // remembering the stretch of text it came from, so the writer can change one part
-// and leave the player's own typing alone (decisions 61 and 73). As on Scryfall,
+// and leave the player's own typing alone (decision 73). As on Scryfall,
 // spaces mean "and", which binds tighter than "or", and a minus sign negates.
 
 export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
@@ -160,7 +160,7 @@ export type UnpairedBracket = "(" | ")";
 // nothing, or else a `(` left open at the end. A `(` a name word runs on through is none
 // (nameWordEnd), nor is a bracket inside quotes or a pattern. Scryfall refuses such a
 // search, "Your search contains unclosed parentheses.", and search refuses it too (Nov 27,
-// 2026; LOC-122, decision 141). The reader reads on: it skips the `)`, and `unclosed`
+// 2026; LOC-122). The reader reads on: it skips the `)`, and `unclosed`
 // keeps the `(` for the display options module to close.
 export function unpairedBracket(
   reading: Pick<SyntaxReading, "skipped" | "unclosed">,

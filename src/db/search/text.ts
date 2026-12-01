@@ -15,7 +15,7 @@ import type { ValueCheck, WordGroup } from "./word-group";
 
 // The type line and text words (#39, built in six parts: #63 to #68): t:, o:, fo:, kw:
 // and ft:. kw:'s check ignores, with a warning, a keyword no printing lists (decision
-// 56's note): `!"Llanowar Elves" kw:fly` finds the card, and says "Unknown keyword
+// 56): `!"Llanowar Elves" kw:fly` finds the card, and says "Unknown keyword
 // “fly”" (Oct 30, 2026).
 export const textWords: WordGroup = {
   conditions: {

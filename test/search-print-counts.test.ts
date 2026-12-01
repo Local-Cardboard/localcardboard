@@ -66,7 +66,7 @@ describe("prints and paperprints", () => {
     // 5ed 267† a variation; !"Reality Ripple" paperprints=1, with a variation of its
     // own; !"Grafted Identity" prints=6 and !Vizzerdrix prints=6, each with digital-only
     // variations as well (Nov 2, 2026). A printing Scryfall no longer lists isn't
-    // searched (decision 77).
+    // searched (decision 33).
     expect(await names("prints=18")).toEqual([]);
     expect(await names('!"Brine Hag" prints=1')).toEqual([HAG]);
     await markMissing(database, [historyId("sld", "7180")]);

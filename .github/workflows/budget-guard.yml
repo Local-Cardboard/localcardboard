@@ -1,6 +1,6 @@
 name: Budget guard
 
-# Keeps Blacksmith's month under $15 (decision 21): every 6 hours it prices the month's
+# Keeps Blacksmith's month under $15 (decision 152): every 6 hours it prices the month's
 # Blacksmith jobs from GitHub's records and turns optional checks off, the lowest priority
 # first, until the 1st (src/tools/budget-guard.ts holds the rule and the checks it may turn
 # off). GitHub's own runner, so it spends none of the pool minutes it counts.

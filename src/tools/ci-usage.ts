@@ -1,4 +1,4 @@
-// How fast CI answers a push to a ready PR and what Blacksmith bills, against decision 21's
+// How fast CI answers a push to a ready PR and what Blacksmith bills, against decision 152's
 // bar, from GitHub's records of runs and jobs and from Blacksmith's own bill.
 //   npm run ci:usage                                        the last 7 full UTC days
 //   npm run ci:usage -- --from 2026-11-01 --to 2026-11-30   whole UTC days, both included

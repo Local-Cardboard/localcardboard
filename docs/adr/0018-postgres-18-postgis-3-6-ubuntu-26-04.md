@@ -1,13 +1,3 @@
----
-status: accepted
-date: Oct 27, 2026
----
+# Match the development and CI database versions
 
-# PostgreSQL 18, PostGIS 3.6 and Ubuntu 26.04
-
-PostgreSQL 18 + PostGIS 3.6 everywhere; server on Ubuntu 26.04 LTS
-
-**Why:**
-
-- “26.04 ships postgresql-18 and PostGIS 3.6.2 in its standard packages, matching CI.” ([`SPEC.md` as of 1c8831b, “Notes for later milestones”](https://github.com/healingpro/localcardboard/blob/1c8831b/SPEC.md#notes-for-later-milestones))
-- “(a short-term release supported only until about July 2027)” ([`SPEC.md` as of 1c8831b, “Notes for later milestones”](https://github.com/healingpro/localcardboard/blob/1c8831b/SPEC.md#notes-for-later-milestones))
+Database tests exercise spatial queries and schema migrations on PostgreSQL 18 with PostGIS 3.6. Ubuntu 26.04 LTS supplies that combination through its standard packages, so development can match CI without maintaining a separate database build.

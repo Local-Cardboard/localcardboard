@@ -153,7 +153,7 @@ From [`package.json`][pkg]: `next 16.4.3`, `react 19.3.1`, `drizzle-orm 1.0.0-rc
 
 - **The old bridge is gone.** `@effect/sql-drizzle` (npm `latest` 0.51.0) peers `effect ^3.22.0` and `drizzle-orm >=0.43.1 <0.50`. Effect's own [migration annotation][drizzle-migration]: "The package was removed; import PgDrizzle from drizzle-orm/effect-postgres" and "Use Drizzle's Effect 4 integration; it returns EffectPgDatabase and requires PgClient."
 - **Our Drizzle has the new one.** `node_modules/drizzle-orm/` contains `effect-postgres`, `effect-pglite`, `effect-core` and `effect-schema`; its `package.json` lists `effect >=4.0.0` and `@effect/sql-pg >=4.0.0` as optional peers. `effect-postgres/driver.d.ts` declares `makeWithDefaults` returning an `Effect` that requires `PgClient`, imported from `@effect/sql-pg/PgClient`.
-- **So the cost is the driver, not the bridge.** `PgClient` is Effect's own Postgres client, which would replace `postgres.js` ([decision 12][adr12]). Our [`client.ts`][dbclient] builds postgres.js clients; [`staging.ts`][staging] uses one connection for temporary tables and streaming COPY ([decision 35][adr35]); stock writes use transactions and row locks; the search engine sets statement timeouts. All of that would move to a driver marked unstable.
+- **So the cost is the driver, not the bridge.** `PgClient` is Effect's own Postgres client, which would replace `postgres.js` ([decision 151][adr151]). Our [`client.ts`][dbclient] builds postgres.js clients; [`staging.ts`][staging] uses one connection for temporary tables and streaming COPY ([decision 35][adr35]); stock writes use transactions and row locks; the search engine sets statement timeouts. All of that would move to a driver marked unstable.
 - **PostGIS on Effect's driver.** Its [README][pg-readme] says columns "of a binary user-defined type such as a composite, a PostGIS geometry, or a pgvector `vector`" fail to decode by default: "Register a codec for these types, or cast the column to `text` in the query." Issue [#8743][i8743] (interval columns not decoded in 4.0.0, since closed) shows its early edges. COPY support was not checked.
 - **Alongside Drizzle, no integration is needed:** wrap Drizzle's promises in `Effect.tryPromise` and keep postgres.js.
 
@@ -178,7 +178,7 @@ Deep-module vocabulary (the `codebase-design` skill): a module is _deep_ when a 
 
 ### `src/lib/http-client.ts` (173 lines): the best fit
 
-Today `createHttpClient(options)` returns `{ getJson, getText, download }`, a small interface over a lot: User-Agent and Accept on every request ([decision 36][adr36]); retries with doubling backoff for 5xx and network errors; `Retry-After` honoured up to 60 s and the run stopped beyond that; a 30 s floor after a 429 and a stop on a second 429 in a run ([decision 46][adr46]); per-host spacing; downloads checked by size or SHA-256 and retried; `withDownloadFolder`'s always-clean temp folder. Its seams are injected `fetch` and `sleep`.
+Today `createHttpClient(options)` returns `{ getJson, getText, download }`, a small interface over a lot: User-Agent and Accept on every request ([decision 36][adr36]); retries with doubling backoff for 5xx and network errors; `Retry-After` honoured up to 60 s and the run stopped beyond that; a 30 s floor after a 429 and a stop on a second 429 in a run ([decision 139][adr139]); per-host spacing; downloads checked by size or SHA-256 and retried; `withDownloadFolder`'s always-clean temp folder. Its seams are injected `fetch` and `sleep`.
 
 Nov 27, 2026: the per-host spacing is now the machine's turns for every Scryfall host, one request a second from all processes together, in `src/lib/http-client/scryfall-pace.ts` (decision 139).
 
@@ -186,7 +186,7 @@ What Effect offers for it:
 
 - `Schedule` for backoff, `Effect.acquireRelease`/`Scope` for the temp folder, tagged errors, `TestClock` for tests without real waits (all stable).
 - `HttpClient.retryTransient`: "A `Retry-After` header on a transient response … sets the minimum delay before the next attempt." (unstable)
-- `HttpClient.withRateLimiter` (unstable). Its source warns: "Automatic HTTP `429` retries are unlimited unless `times` is specified." Decision 46 forbids that; `times` would have to be set.
+- `HttpClient.withRateLimiter` (unstable). Its source warns: "Automatic HTTP `429` retries are unlimited unless `times` is specified." Decision 139 forbids that; `times` would have to be set.
 
 Simpler: the hand-written retry loop and `retryAfterMs`. Safer: "gave up", "429 twice" and "HTTP 4xx" would be distinct in the type instead of in message text. Stays ours: the 60 s cap, the 30 s floor, the run-wide second-429 stop, the size/SHA check. A generic retry policy must not reset that run-wide state, and download-integrity retries are a separate loop from HTTP retries today. More complicated: the interface becomes `Effect<…>` unless kept behind the Promise facade. Scope: small outside, medium inside.
 
@@ -329,7 +329,7 @@ Each point was checked again by the merger on 2026-11-14.
 [staging]: ../../src/db/staging.ts
 [dbclient]: ../../src/db/client.ts
 [arch]: ../architecture.md
-[adr12]: ../adr/0012-postgres-js-driver.md
+[adr151]: ../adr/0151-separate-postgres-clients.md
 [adr35]: ../adr/0035-stream-into-copy-capped-memory.md
 [adr36]: ../adr/0036-user-agent.md
-[adr46]: ../adr/0046-http-429-backoff.md
+[adr139]: ../adr/0139-one-scryfall-request-a-second-from-the-machine.md

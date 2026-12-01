@@ -13,7 +13,7 @@ import { readSearch, type Part, type SearchReading, type Term } from "@/lib/sear
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { asNameWord, resolveSearchWord } from "@/lib/search/words";
 
-// Card-name autocomplete (decision 135): the names a typed text could be, best first, and
+// Card-name autocomplete (decision 154): the names a typed text could be, best first, and
 // whether the first is surely the card the player means.
 
 type Tier = Suggestion["tier"];
@@ -352,7 +352,7 @@ function listed(ranking: Ranking): Ranking {
 
 // The statements ranking names for the text, in order: by tier, a typo match by how near
 // it is, popularity counting a little (TYPO_POPULARITY), then by popularity (card_name's
-// prior), shorter name and A to Z (decision 135). For a text read through an or, only
+// prior), shorter name and A to Z (decision 154). For a text read through an or, only
 // names the or belongs to (orBelongs), and no typo matches. Each card is
 // listed once, by its best matching face or name, and each face once, by the card whose
 // whole name or front face it is, else the most popular: Lightning Bolt, not Emeritus of
@@ -398,7 +398,7 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
   // Where a face comes in its card's name: the front face 1, the next 2, and none for a
   // two-faced card's whole name, which comes after its faces. Of a card's faces matching
   // as well, the front one stands for it, and rows tied at the typo scan's cut and in the
-  // order go by card key, then face_place (decision 135, LOC-140).
+  // order go by card key, then face_place (decision 154, LOC-140).
   const facePlace = sql`array_position(string_to_array(${name}, ' // '), ${face})`;
   const columns = sql`${cardKey}, ${name}, ${face}, ${prior}, ${cardName.spaced},
     ${facePlace} AS face_place`;

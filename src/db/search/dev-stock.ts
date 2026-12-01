@@ -1,6 +1,6 @@
 // Fills the development database with made-up stock, so the search command has
-// something in stock to show. Made-up stock never reaches the live database
-// (decision 66): this refuses any database not labelled as a development one, and
+// something in stock to show. Made-up stock never reaches the live database.
+// This refuses any database not labelled as a development one, and
 // any not reached through this machine's local socket. Label a development database
 // once, when you create it; never label the live one:
 //

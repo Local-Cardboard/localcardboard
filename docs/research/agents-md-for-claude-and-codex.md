@@ -2,7 +2,7 @@
 
 Researched on Nov 13, 2026 by Astra (Codex, `gpt-6-astra`), a helper of the session that planned #402, against OpenAI's and Anthropic's own docs, linked below, and this repo's rule files as they stood on `main` at `dd8fb1a`. Kept as Astra reported it; only its file links are made relative to the repo, and the two pages since replaced link to that commit. Nothing here is a decision.
 
-**Since then:** Ronny gave tools, scripts and well-tested backend to Sol on high, and Astra only hard or ambiguous tickets, starting on medium (spec #404; ADR 83 (removed Nov 18, 2026)). `AGENTS.md` holds only the shared rules; the roles are in [`docs/agents/workflow.md`](../agents/workflow.md), and Codex runs Matt's skills from his installed plugin rather than repo copies. Where the two differ, ADR 83 (removed Nov 18, 2026) wins.
+**Since then:** Ronny gave tools, scripts and well-tested backend to Sol on high, and Astra only hard or ambiguous tickets, starting on medium (spec #404; [ADR 83](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/adr/0083-matts-workflow-one-pr-per-spec.md) (removed Nov 18, 2026)). `AGENTS.md` holds only the shared rules; the roles are in [`docs/agents/workflow.md`](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/agents/workflow.md), and Codex runs Matt's skills from his installed plugin rather than repo copies. Where the two differ, [ADR 83](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/adr/0083-matts-workflow-one-pr-per-spec.md) (removed Nov 18, 2026) wins.
 
 ## Findings
 
@@ -14,7 +14,7 @@ Researched on Nov 13, 2026 by Astra (Codex, `gpt-6-astra`), a helper of the sess
 
    Today’s [AGENTS.md](../../AGENTS.md) says “Read and report only.” That directly contradicts the new builder policy. Remove Hydrogen routing; retain reachable-caller findings and severity definitions. Clarify “Skip what a tool already checks”: it should prevent duplicate lint findings, not prohibit examining test coverage.
 
-2. **Builder requirements.** Promote the existing [builder brief](../agents/builder-brief.md) into a vendor-neutral workflow. It already says “Build the ticket yourself: start no helpers.”
+2. **Builder requirements.** Promote the existing [builder brief](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/agents/builder-brief.md) into a vendor-neutral workflow. It already says “Build the ticket yourself: start no helpers.”
 
    Require:
 
@@ -33,7 +33,7 @@ Researched on Nov 13, 2026 by Astra (Codex, `gpt-6-astra`), a helper of the sess
 
    Trade-off: migrating shared policy takes work, but avoids duplicated rules and dependence on discretionary reads. A third shared file adds another loading step; pointing Codex at today’s entire CLAUDE file imports Claude assumptions.
 
-4. **Portability hazards.** The [builder brief](../agents/builder-brief.md) says “Call the Skill tool” and “don’t format by hand”; neither is portable here. Codex needs a discoverable skill/path and explicit formatting, not reliance on Claude’s edit/Stop hooks. Only code-review is currently packaged in repository `.agents/skills`; TDD needs a portable equivalent.
+4. **Portability hazards.** The [builder brief](https://github.com/Local-Cardboard/localcardboard/blob/fc5522104317a55f8b09d09f59481da859c0700c/docs/agents/builder-brief.md) says “Call the Skill tool” and “don’t format by hand”; neither is portable here. Codex needs a discoverable skill/path and explicit formatting, not reliance on Claude’s edit/Stop hooks. Only code-review is currently packaged in repository `.agents/skills`; TDD needs a portable equivalent.
 
    Use short, scoped requirements rather than repeated absolutes. OpenAI warns: “It can be more sensitive to instructions contained in skills and other files, such as `AGENTS.md`.” [GPT-6 prompting guide](https://developers.openai.com/api/docs/guides/latest-model)
 

@@ -908,7 +908,7 @@ describe("a set whose code another set takes", () => {
   });
 });
 
-// A printing ID on more than one line (decision 143): read once when its lines would store
+// A printing ID on more than one line (decision 39): read once when its lines would store
 // the same data; otherwise an odd record, its stored rows kept and an unseen one left out,
 // whichever line comes first.
 describe("a printing ID on more than one line", () => {
@@ -1942,7 +1942,7 @@ describe.runIf(hasRealPostgres)("npm run import:scryfall", { timeout: 30_000 }, 
 // A card file deleted or cut short after it was downloaded, before it is read, in a process
 // of its own: a stream error nothing listens for stops the process, where the run must
 // fail and be logged (test/damaged-download.ts).
-// It is read again for its repeated printing ID (decision 143), and fails the same when
+// It is read again for its repeated printing ID (decision 39), and fails the same when
 // spoiled after its first reading.
 describe.runIf(hasRealPostgres)("a card file that can't be read", { timeout: 30_000 }, () => {
   const next = {

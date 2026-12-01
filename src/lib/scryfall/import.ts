@@ -37,7 +37,7 @@ interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
   listing: BulkListing;
 }
 
-// The import and --check share this reader. M5 downloads new or redrawn symbols here (decision 48).
+// The import and --check share this reader. M5 downloads new or redrawn symbols here (decision 4).
 function scryfallReader(client: HttpClient) {
   const tally = new PrintingTally();
   return {

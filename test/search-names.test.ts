@@ -1069,7 +1069,7 @@ function readsOf(node: PlanNode, table: string): number {
   return own + (node.Plans ?? []).reduce((sum, child) => sum + readsOf(child, table), 0);
 }
 
-// "Did you mean" (decision 61, #49): a name search that finds no card at all suggests
+// "Did you mean" (#49): a name search that finds no card at all suggests
 // the closest card name, or one face's name.
 describe("did you mean", () => {
   const allInGoodTime = extrasLines.find(
@@ -1419,7 +1419,7 @@ describe("did you mean", () => {
       expect((await corrected('"fire // icee"'))?.search).toBe("fire // ice");
     });
 
-    it("never carries the search area (decision 74)", async () => {
+    it("never carries the search area (decision 73)", async () => {
       expect((await corrected("lightening bolt", { area: tulsaArea }))?.search).toBe(
         "lightning bolt",
       );
@@ -1489,7 +1489,7 @@ describe("search results", () => {
     expect(await names("-not:contentwarning")).toEqual(await names("is:contentwarning"));
   });
 
-  it("never show a missing printing, even to a search naming it exactly (decision 77)", async () => {
+  it("never show a missing printing, even to a search naming it exactly (decision 33)", async () => {
     await markMissing(database, [printingId("Shock")]);
     expect(await names('!"shock"')).toEqual([]);
     expect(await names("shock or firebolt")).toEqual(["Firebolt"]);
