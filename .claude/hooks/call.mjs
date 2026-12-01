@@ -380,7 +380,12 @@ function scan(src, i, closer, out, pipelines) {
     } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
       const op = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/.exec(src.slice(i))[0];
       let fd = op.startsWith("<") ? 0 : 1;
-      if (word && /^\d+$/.test(plainWord(word)) && word.parts.every((p) => !p.quoted)) {
+      if (
+        !redirect &&
+        word &&
+        /^\d+$/.test(plainWord(word)) &&
+        word.parts.every((p) => !p.quoted)
+      ) {
         fd = Number(plainWord(word));
         word = undefined;
       } else endWord();
