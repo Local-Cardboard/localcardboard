@@ -78,7 +78,7 @@ describe("reading search text", () => {
       ["power/x/or bolt", "or(and(name:power, name:x), name:bolt)"],
       ["power/or/bolt", "or(name:power, name:bolt)"],
       ["power/t:god/", "and(name:power, t:god/)"],
-    ]) {
+    ] as const) {
       const { root, skipped } = read(text);
       expect(outline(root), text).toBe(reading);
       expect(skipped, text).toEqual([]);
