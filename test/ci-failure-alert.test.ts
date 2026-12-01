@@ -52,6 +52,16 @@ describe("naming a failure", () => {
     });
   });
 
+  it("names the failing step when GitHub won't hand over the job's log", () => {
+    const verdict = nameFailure(RUN, [TEST_FAILED], {
+      annotations: () => [],
+      log: () => {
+        throw new Error("HTTP 404");
+      },
+    });
+    expect(verdict).toMatchObject({ file: true, failure: { title: "CI failure: CI / CI / Test" } });
+  });
+
   it("stops at the step when the log names no failed test", () => {
     const verdict = nameFailure(RUN, [TEST_FAILED], reader([], "2026-11-30T10:01:05.0Z error"));
     expect(verdict).toMatchObject({ file: true, failure: { title: "CI failure: CI / CI / Test" } });
@@ -157,18 +167,24 @@ describe("filing a failure in Linear", () => {
     expect(linear.sent).toHaveLength(1);
   });
 
-  it("files the failure again once its issue is done, linked to the latest closed one", async () => {
-    const linear = linearStandIn([
-      { identifier: "LCB-3", createdAt: "2026-11-01", type: "completed" },
-      { identifier: "LCB-5", createdAt: "2026-11-20", type: "completed" },
-    ]);
-    expect(await fileFailure(FAILURE, linear.send)).toContain("Filed LCB-9, linked to LCB-5");
-    expect(linear.sent[2]!.variables.input).toEqual({
-      issueId: "new",
-      relatedIssueId: "id-LCB-5",
-      type: "related",
-    });
-  });
+  it.each(["completed", "canceled", "duplicate"])(
+    "files the failure again once its issue is %s, linked to the latest closed one",
+    async (closed) => {
+      const linear = linearStandIn([
+        { identifier: "LCB-3", createdAt: "2026-11-01", type: "completed" },
+        { identifier: "LCB-5", createdAt: "2026-11-20", type: closed },
+      ]);
+      expect(await fileFailure(FAILURE, linear.send)).toContain("Filed LCB-9, linked to LCB-5");
+      expect(linear.sent[2]!.variables.input).toEqual({
+        issueId: "new",
+        relatedIssueId: "id-LCB-5",
+        type: "related",
+      });
+      // The new issue names the old one itself, so a relation Linear refuses loses no link.
+      const { description } = linear.sent[1]!.variables.input as { description: string };
+      expect(description).toContain("[LCB-5](https://linear.app/lcb/issue/LCB-5)");
+    },
+  );
 });
 
 describe("Linear's answers", () => {

@@ -66,7 +66,7 @@ export function nameFailure(run: Run, jobs: Job[], read: Reader): Verdict {
     job.steps?.find(
       (found) => found.conclusion === "failure" || found.conclusion === "cancelled",
     ) ?? null;
-  const test = step && !timedOut ? firstFailingTest(read.log(job.id), step.started_at) : null;
+  const test = step && !timedOut ? firstFailingTest(readLog(read, job.id), step.started_at) : null;
   const parts = [run.name, job.name, step?.name, test].filter(Boolean).join(" / ");
   return {
     file: true,
@@ -84,6 +84,15 @@ export function nameFailure(run: Run, jobs: Job[], read: Reader): Verdict {
       sha: run.head_sha,
     },
   };
+}
+
+// A log GitHub won't hand over names no test, so the failure is filed by its step.
+function readLog(read: Reader, jobId: number): string {
+  try {
+    return read.log(jobId);
+  } catch {
+    return "";
+  }
 }
 
 // The first test Vitest reports failed after the step started. Each line of a job's log
@@ -175,7 +184,7 @@ export async function fileFailure(failure: Failure, send: Send): Promise<string>
 function describe(failure: Failure, before: Issue | undefined): string {
   const { workflow, job, step, test } = failure;
   const what = failure.timedOut ? "ran past its timeout" : "failed";
-  return `**What's wrong:** The ${job} job of ${workflow} ${what}${step ? ` in the step ${step}` : ""}${test ? `, first at the test \`${test}\`` : ""}, on a \`${failure.event}\` run of \`${failure.branch}\`.${before ? ` The same failure was filed before as ${before.identifier}, now closed.` : ""}
+  return `**What's wrong:** The ${job} job of ${workflow} ${what}${step ? ` in the step ${step}` : ""}${test ? `, first at the test \`${test}\`` : ""}, on a \`${failure.event}\` run of \`${failure.branch}\`.${before ? ` The same failure was filed before as [${before.identifier}](${before.url}), now closed.` : ""}
 
 **Why it matters:** ${workflow} guards \`main\`. Until this is fixed, each of its runs on \`main\` or on its schedule goes red the same way, and a new break is easier to miss.
 
@@ -250,7 +259,9 @@ function name(env: NodeJS.ProcessEnv): void {
   const verdict = nameFailure(run, jobs, {
     annotations: (id) =>
       (
-        JSON.parse(gh(`repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`)) as {
+        JSON.parse(
+          gh(`repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations?per_page=100`),
+        ) as {
           message: string;
         }[]
       ).map((annotation) => annotation.message),
