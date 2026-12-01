@@ -885,7 +885,7 @@ describe("a read GitHub's rate limit cuts short", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(decided.warnings).toEqual([
       expect.stringMatching(
-        `^53 days' runs couldn't all be listed: Oct 29, 2026 \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\);.* The next read lists them first\\.`,
+        `^53 days' runs couldn't all be listed: Oct 29, 2026 \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\);.* The next read lists them again\\.`,
       ),
     ]);
   });
@@ -1361,9 +1361,8 @@ describe("a call that fails", () => {
     ]);
   });
 
-  // #837's tenth review, finding 6: a 429 on Dec 20's listing left a warning that named no day,
-  // and the next read listed Dec 20 last.
-  it("names the day a 429 refused, asked once, and lists it first on the next read", async () => {
+  // #837's tenth review, finding 6: a 429 on Dec 20's listing left a warning that named no day.
+  it("names the day a 429 refused, asked once, and lists it again on the next read", async () => {
     const dec20 =
       "actions/runs?created=2026-12-20T00:00:00Z..2026-12-20T23:59:59Z&per_page=100&page=1";
     const { github, calls } = world({
@@ -1376,13 +1375,13 @@ describe("a call that fails", () => {
     expect(calls.filter((path) => path === dec20)).toHaveLength(1);
     expect(planned({ reading: first }).warnings).toEqual([
       expect.stringMatching(
-        /^One day's runs couldn't all be listed: Dec 20, 2026 \(gh: Too Many Requests \(HTTP 429\)\)\. The next read lists them first\./,
+        /^One day's runs couldn't all be listed: Dec 20, 2026 \(gh: Too Many Requests \(HTTP 429\)\)\. The next read lists them again\./,
       ),
     ]);
 
     calls.length = 0;
     const second = await read(first, NOW + 6 * HOUR, github, TEN, NEVER);
-    expect(calls[0]).toBe(dec20);
+    expect(calls).toContain(dec20);
     expect(second).toMatchObject({ complete: true, unlisted: [], jobs: [{ id: 11 }] });
   });
 
@@ -1604,7 +1603,7 @@ describe("a call that never answers", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(novemberHangs).toMatchObject({ complete: false, owed: [] });
     expect(decided.warnings).toEqual([
-      `One day's runs couldn't all be listed: Nov 3, 2026 (${late(listing)}). The next read lists them first. Until one lists them, the forecast adds 0 pool minutes for the runs created on them this month since each last listed (0.0 hours), at the 7-day rate of all work.`,
+      `One day's runs couldn't all be listed: Nov 3, 2026 (${late(listing)}). The next read lists them again. Until one lists them, the forecast adds 0 pool minutes for the runs created on them this month since each last listed (0.0 hours), at the 7-day rate of all work.`,
     ]);
   });
 
@@ -1899,7 +1898,7 @@ describe("a run whose own day's listing times out near the line", () => {
       "December 2026 so far: 16,850 pool minutes from Blacksmith jobs that ended; in flight: 0 reserved for 0 jobs. Not listed: 229 estimated, in the forecast only.",
     );
     expect(timedOut.lines).toContain(
-      `One day's runs couldn't all be listed: Dec 31, 2026 (GitHub didn't answer ${DEC_31} in ${CALL_SECONDS} s). The next read lists them first. Until one lists them, the forecast adds 229 pool minutes for the runs created on them this month since each last listed (18.3 hours), at the 7-day rate of all work.`,
+      `One day's runs couldn't all be listed: Dec 31, 2026 (GitHub didn't answer ${DEC_31} in ${CALL_SECONDS} s). The next read lists them again. Until one lists them, the forecast adds 229 pool minutes for the runs created on them this month since each last listed (18.3 hours), at the 7-day rate of all work.`,
     );
   });
 });
@@ -2238,9 +2237,10 @@ const PUSHES = JSON.parse(
 const RUN_POOL: Record<string, number> = { deep: 12, "every-word": 2.07 };
 
 // #837's tenth review, finding 1: with one guard run missed on a busy last day, deep ran 6
-// hours more and the month passed 17,500.
+// hours more and the month passed 17,500. The eleventh review, finding 1: taking off the 6
+// hours the forecast counts at a week's average let a quiet week's month reach 17,525.
 describe("the line", () => {
-  it("keeps back each check's busiest 12 hours at 1.2 times, less the 6 hours its forecast counts", () => {
+  it("keeps back each check's busiest 12 hours at 1.2 times, in full", () => {
     const busiest = (times: number[]) =>
       Math.max(
         ...times.map((start) => times.filter((at) => at >= start && at < start + 12 * HOUR).length),
@@ -2248,13 +2248,15 @@ describe("the line", () => {
     const counts = Object.fromEntries(
       Object.entries(PUSHES).map(([name, pushes]) => [name, busiest(pushes.map(Date.parse))]),
     );
-    // The forecast counts a check's 7-day rate for 6 hours: a week's runs over 28.
-    const late = Object.entries(PUSHES).reduce(
-      (sum, [name, pushes]) => sum + 1.2 * RUN_POOL[name]! * (counts[name]! - pushes.length / 28),
+    const late = Object.entries(counts).reduce(
+      (sum, [name, runs]) => sum + 1.2 * RUN_POOL[name]! * runs,
       0,
     );
     expect(counts).toEqual({ deep: 40, "every-word": 42 });
-    expect(Math.ceil(late)).toBe(624);
+    // 1.2 x 12 x 40 + 1.2 x 2.07 x 42 = 576 + 104.328.
+    expect(late).toBeCloseTo(680.328, 6);
+    expect(Math.ceil(late)).toBe(681);
+    expect(LINE).toBe(16_819);
     expect(LINE).toBe(17_500 - Math.ceil(late));
   });
 });
@@ -2577,7 +2579,7 @@ describe("a lost snapshot", () => {
     expect(turns(decided)).toEqual(["every-word off"]);
     expect(titles(decided)).toEqual([
       "Budget guard: snapshot lost on Dec 20, 2026, deep off while it reads December 2026 again",
-      "Budget guard: snapshot lost on Dec 20, 2026, every-word off while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, every-word off in run 9 while it reads December 2026 again",
     ]);
   });
 
@@ -2596,8 +2598,37 @@ describe("a lost snapshot", () => {
     const applied = await applyChanges(decided.snapshot, github, [DEEP], SAVED);
     expect(applied.lines).toEqual(["Turned deep off."]);
     expect(titles(applied)).toEqual([
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 while it reads December 2026 again",
+    ]);
+  });
+
+  // #837's eleventh review, finding 2: deep, turned off twice in one rebuild and turned back on
+  // by hand in between, took the first stop's title again, and the alert, which files a title
+  // once, filed nothing for the second.
+  it("files each stop a rebuild makes under its own title, the same on another attempt of its run", () => {
+    const told = { ...rebuilding, events: [] };
+    const first = planned({ restored: told, reading: PARTIAL, states: states(true, false) });
+    const again = { ...first.snapshot, changes: [], events: [] };
+    const second = planned({
+      restored: again,
+      reading: PARTIAL,
+      states: states(true, false),
+      runId: 10,
+    });
+    const retried = planned({
+      restored: again,
+      reading: PARTIAL,
+      states: states(true, false),
+      runId: 10,
+    });
+    expect([...titles(first), ...titles(second)]).toEqual([
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 10 while it reads December 2026 again",
+    ]);
+    expect(titles({ snapshot: lost })).toEqual([
       "Budget guard: snapshot lost on Dec 20, 2026, deep off while it reads December 2026 again",
     ]);
+    expect(titles(retried)).toEqual(titles(second));
   });
 
   // Finding 1 of #837's fourth review.

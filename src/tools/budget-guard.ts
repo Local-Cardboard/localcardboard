@@ -19,7 +19,7 @@
 // - The rule, for each check still on, highest priority first: it stays on only while the
 //   month so far, plus the 7-day daily rate of the required work and of each
 //   higher-priority check still on times the days left, plus its own rate for 6 hours,
-//   plus the jobs in flight, is below LINE, 16,876 pool minutes ($15 buys 17,500, less room
+//   plus the jobs in flight, is below LINE, 16,819 pool minutes ($15 buys 17,500, less room
 //   for one late run). At or above it, the check goes off until the 1st. Each check is judged
 //   on its own forecast, as the plan's model.mjs judges it.
 // - Spend: every Blacksmith job priced as `npm run ci:usage` prices it, in the UTC month it
@@ -46,8 +46,8 @@
 //   429, as GitHub refuses a rate limit, isn't asked again. The read stops 15 minutes into the
 //   job, when the jobs of a run it didn't owe fail, or with RESERVE of GITHUB_TOKEN's calls
 //   left for the rest of the run. The run's log names what it didn't read, and the next read
-//   asks for that first: the days least recently listed, then the runs least recently
-//   updated. So one fault makes a stop at most one run late, which LINE leaves room for.
+//   asks for it again. So one fault makes a stop at most one run late, which LINE leaves
+//   room for.
 //   Nothing that answered is dropped. A day whose runs don't all list keeps those that did,
 //   which are read; meanwhile the forecast adds the 7-day rate of all work over the time this
 //   month since that day last listed. A run whose jobs don't all answer keeps those that did
@@ -115,13 +115,16 @@ const SNAPSHOT = join(ROOT, ".budget-guard/snapshot.json");
 const KEY_PREFIX = "guard-";
 const LIMIT_DOLLARS = 15;
 const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
-// The line keeps back what one late guard run can cost: a check left on 12 hours on a
-// forecast that counts 6 of them at its 7-day rate. At the plan's 1.2 times the ready-PR
-// pushes of Nov 24-30, 2026 that would run each check, the busiest 12 hours bring 40 deep
-// runs of 12 pool minutes and 42 every-word runs of 2.07, less the 49 and 8 the forecast
-// counts: 624, 3.6% of the cap.
+// The line keeps back what one late guard run can cost: a check left on 12 hours. At the
+// plan's 1.2 times the ready-PR pushes of Nov 24-30, 2026 that would run each check, the
+// busiest 12 hours bring 40 deep runs of 12 pool minutes and 42 every-word runs of 2.07:
+// 681, 3.9% of the cap. None of it is taken off for the 6 hours the forecast counts, as
+// that rate is a 7-day average and can be lower after a quiet week. So a run that
+// forecasts under the line leaves the month under the cap even when the next run is
+// missed, as long as required work runs at its forecast rate and no check's 12 hours pass
+// its busiest at 1.2 times.
 // @internal Its test derives it from those pushes.
-export const LINE = CAP - 624;
+export const LINE = CAP - 681;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
 // How long after GitHub creates a run one of its jobs can start. A rerun is asked for up to
@@ -389,7 +392,7 @@ export function timeouts(dir: string): (workflow: string, job: string) => number
 }
 
 export type Read = Reading & {
-  // Each day that didn't list in full, and why: the next read lists it first.
+  // Each day that didn't list in full, and why: the next read lists it again.
   unlisted: string[];
   // The time this month, in days, whose runs those days hid: on each, from when a read last
   // listed it, or its start, to now or its end.
@@ -406,15 +409,14 @@ export type Read = Reading & {
   stopped: string | null;
 };
 
-// Lists every day whose runs may still start a job it prices, the least recently listed
-// first, then asks for the jobs of each run listed that is due: one not seen, one GitHub
-// updated since it was seen, one seen before it ended, or one owed. The least recently updated
-// first, until `shouldStop` names a reason or the jobs of a run not owed fail, each call by
-// `until` at the latest. What answered is kept: a day that fails keeps the days that listed,
-// and a run whose jobs don't all answer keeps those that did and is owed. A failed day or a
-// run already owed doesn't stop the read, so one that never answers can't hold the month
-// still. A run GitHub no longer has is dropped and doesn't stop the read. A job is priced
-// once, by its id, however often its run is read.
+// Lists every day whose runs may still start a job it prices, then asks for the jobs of each
+// run listed that is due: one not seen, one GitHub updated since it was seen, one seen before
+// it ended, or one owed. The least recently updated first, until `shouldStop` names a reason
+// or the jobs of a run not owed fail, each call by `until` at the latest. What answered is
+// kept: a day that fails keeps the days that listed, and a run whose jobs don't all answer
+// keeps those that did and is owed. A failed day or a run already owed doesn't stop the read,
+// so one that never answers can't hold the month still. A run GitHub no longer has is dropped
+// and doesn't stop the read. A job is priced once, by its id, however often its run is read.
 export async function read(
   prev: Reading,
   now: number,
@@ -437,7 +439,6 @@ export async function read(
     prev.listed.filter((found) => days.includes(found.day)).map((found) => [found.day, found.at]),
   );
   const owedBefore = new Set(owed.keys());
-  const order = days.toSorted((a, b) => (listed.get(a) ?? 0) - (listed.get(b) ?? 0));
   let stopped: string | null = null;
   const stop = () => {
     stopped ??= shouldStop();
@@ -448,8 +449,8 @@ export async function read(
   };
   // A read stopped before it lists leaves every day unlisted, for the reason it stopped.
   const listing: DayListing[] = stop()
-    ? order.map((day) => ({ day, found: [], failed: [stopped ?? ""] }))
-    : await source.runs(order, until);
+    ? days.map((day) => ({ day, found: [], failed: [stopped ?? ""] }))
+    : await source.runs(days, until);
   const unlisted = listing.filter((found) => found.failed.length > 0);
   for (const found of listing) if (!found.failed.length) listed.set(found.day, now);
   // A day that fails doesn't stop the read, unless its time or its calls ran out meanwhile.
@@ -651,7 +652,7 @@ export function prepare(input: {
         running: [],
         off: [],
         overridden: [],
-        events: stopped.length ? [lostEvent(stopped, now, runUrl)] : [],
+        events: stopped.length ? [lostEvent(stopped, now, runUrl, null)] : [],
         sent: null,
         changes: ordered(
           stopped.map((check) => change(named(check), "off", saved)),
@@ -770,7 +771,7 @@ export function plan(input: {
   const warnings = [
     ...(unlisted.length
       ? [
-          `${unlisted.length === 1 ? "One day's" : `${unlisted.length} days'`} runs couldn't all be listed: ${unlisted.join("; ")}. The next read lists them first. Until one lists them, the forecast adds ${count(money.unlisted)} pool minutes for the runs created on them this month since each last listed (${(reading.unseen * 24).toFixed(1)} hours), at the 7-day rate of all work.`,
+          `${unlisted.length === 1 ? "One day's" : `${unlisted.length} days'`} runs couldn't all be listed: ${unlisted.join("; ")}. The next read lists them again. Until one lists them, the forecast adds ${count(money.unlisted)} pool minutes for the runs created on them this month since each last listed (${(reading.unseen * 24).toFixed(1)} hours), at the 7-day rate of all work.`,
         ]
       : []),
     ...reading.owed.map(
@@ -808,7 +809,7 @@ export function plan(input: {
     // lost. One found on, registered since or turned back on, goes off too, and files why.
     const found = checks.filter((check) => isOn(check.workflow));
     for (const check of found) {
-      const event = lostEvent([check], rebuilding, runUrl);
+      const event = lostEvent([check], rebuilding, runUrl, input.runId);
       changes.push(change(named(check), "off", saved, { event: event.title }));
       if (!events.some((queued) => queued.title === event.title)) events.push(event);
     }
@@ -925,10 +926,14 @@ ${notes(facts.runUrl, facts.numbers)}`,
   };
 }
 
-function lostEvent(stopped: Guarded[], at: number, runUrl: string): Event {
+// The rebuild's first stop, from prepare, has no `runId`. Each later stop names the run that
+// made it, so a check turned off again after someone turned it back on files again, and
+// another attempt of that run keeps the title.
+function lostEvent(stopped: Guarded[], at: number, runUrl: string, runId: number | null): Event {
   const month = monthName(at);
+  const by = runId === null ? "" : ` in run ${runId}`;
   return {
-    title: `Budget guard: snapshot lost on ${dayName(at)}, ${names(stopped)} off while it reads ${month} again`,
+    title: `Budget guard: snapshot lost on ${dayName(at)}, ${names(stopped)} off${by} while it reads ${month} again`,
     text: `**What's wrong:** The budget guard found no snapshot of ${month}'s spend in the Actions cache, so it reads the month from GitHub's job records again, as many runs as that takes. Until it has, it turned ${names(stopped)} off.
 
 **Why it matters:** Meanwhile a merge goes without:
