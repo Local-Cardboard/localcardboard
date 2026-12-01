@@ -76,7 +76,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function treeCheck(answers: object, tree = "tree", later?: object) {
+function treeCheck(answers: object, tree = "tree", later?: object, seconds?: string) {
   if (!script) throw new Error("Read the tree-check job's receipt step from ci.yml");
   writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
   if (later) writeFileSync(join(dir, "answers.json.later"), JSON.stringify(later));
@@ -92,6 +92,7 @@ function treeCheck(answers: object, tree = "tree", later?: object) {
       GITHUB_REPOSITORY: "o/r",
       SHA: "merge",
       TREE: tree,
+      ...(seconds ? { SECONDS: seconds } : {}),
     },
   });
   const waits = existsSync(join(dir, "answers.json.waits"))
@@ -160,6 +161,17 @@ it.each([
     says: "miss: tested tree differs, PR #7 head head",
   },
   {
+    when: "a second Tested tree notice is empty, as a recorder that lost its tree would print",
+    answers: { ...green, [annotations(1)]: [testedTree("tree"), testedTree("")] },
+    says: "miss: tested tree differs, PR #7 head head",
+  },
+  {
+    when: "the lookup has run out of time",
+    answers: green,
+    seconds: "180",
+    says: "miss: out of time",
+  },
+  {
     when: "the run's workflow can't be read",
     answers: { ...green, [workflowRun(1)]: undefined },
     says: "miss: lookup failed, PR #7 head head",
@@ -185,8 +197,8 @@ it.each([
     answers: { ...green, [annotations(1)]: undefined },
     says: "miss: lookup failed, PR #7 head head",
   },
-])("records $says when $when, without failing", ({ answers, tree, says }) => {
-  expect(treeCheck(answers, tree)).toMatchObject({
+])("records $says when $when, without failing", ({ answers, tree, says, seconds }) => {
+  expect(treeCheck(answers, tree, undefined, seconds)).toMatchObject({
     notice: `::notice title=Tree check::${says}\n`,
     output: `receipt=${says.split(":")[0]}\n`,
   });
@@ -210,6 +222,13 @@ it("gives a hit on the tree the ci job checked out, recorded only once every ste
   const [, title, message] = /^::notice title=([^:]+)::(.+)\n$/.exec(recorded) ?? [];
   const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
   expect(message).toBe(tree);
+  // A checkout git can't read fails the step, so the job writes no record.
+  expect(() =>
+    execFileSync("bash", ["-e", "-c", record.run!], {
+      env: { ...process.env, GIT_DIR: "/dev/null" },
+      stdio: "ignore",
+    }),
+  ).toThrow();
 
   expect(
     treeCheck({ ...green, [annotations(1)]: [{ ...testedTree(""), title, message }] }, tree).output,
