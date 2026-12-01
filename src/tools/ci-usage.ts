@@ -537,28 +537,82 @@ export const gh: Ask = async (path, method, fields = {}, signal) => {
 // didn't come failed: none when all of it came.
 export type Listing<T> = { found: T[]; failed: string[] };
 
-// GitHub's answer for `path`, asked once more when the first call fails, so one failed call
-// leaves nothing unread. A second failure is the caller's to report.
-const twice = (ask: Ask, path: string) => ask(path).catch(() => ask(path));
+// GitHub's answer to a call that failed, as `gh api --include` printed it, and its HTTP
+// status: none when GitHub didn't answer.
+function refused(error: unknown): { answer: string; status: number | null } {
+  const answer = String((Object(error) as { stdout?: unknown }).stdout ?? "");
+  const status = answer.match(/^HTTP\/\S+ (\d{3})/)?.[1];
+  return { answer, status: status ? Number(status) : null };
+}
+
+// How long GitHub asks before the next call, in ms, when it refused `error`'s call for a rate
+// limit: a 403 or 429 with Retry-After, or one whose answer says a rate limit was hit. Without
+// Retry-After that's until the hour's count starts again when no call is left, and otherwise
+// a minute, as GitHub's docs ask. Null for any other failure.
+function rateLimitWait(error: unknown, now: number): number | null {
+  const { answer, status } = refused(error);
+  if (status !== 403 && status !== 429) return null;
+  const after = Number(headers(answer).get("retry-after"));
+  if (Number.isFinite(after)) return after * 1000;
+  if (!/rate limit/i.test(answer)) return null;
+  const left = callsIn(answer);
+  return left?.remaining === 0 ? Math.max(0, left.reset * 1000 - now) : 60_000;
+}
+
+// `body` as `schema` reads it. One that doesn't fit throws, naming the call and the first
+// field that doesn't fit.
+function fit<T>(schema: z.ZodType<T>, body: unknown, path: string): T {
+  const read = schema.safeParse(body);
+  if (read.success) return read.data;
+  const [first] = read.error.issues;
+  throw new Error(
+    `GitHub's answer to ${path} doesn't fit: ${first?.path.join(".") || "the answer"}: ${first?.message}`,
+  );
+}
+
+// GitHub's answer for `path`, read by `schema`, asked once more when the call fails or its
+// answer doesn't fit, so one failure leaves nothing unread. After a rate limit it asks again
+// only once the wait GitHub names is over, and only if that comes before `until`; with no
+// `until` it doesn't wait. A failure it doesn't ask again for, or a second one, throws.
+export async function twice<T>(
+  ask: Ask,
+  path: string,
+  schema: z.ZodType<T>,
+  until?: number,
+): Promise<T> {
+  const once = async () => fit(schema, await ask(path), path);
+  try {
+    return await once();
+  } catch (error) {
+    const wait = rateLimitWait(error, Date.now());
+    if (wait !== null) {
+      if (until === undefined || Date.now() + wait >= until) throw error;
+      await new Promise((done) => setTimeout(done, wait));
+    }
+    return once();
+  }
+}
 
 // Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop, or
-// a page fails twice: the pages before it are kept.
+// a page fails twice: the pages before it are kept, and `status` is GitHub's HTTP status for
+// the page that failed, null when none did or GitHub didn't answer.
 async function allPages<T>(
   path: string,
-  read: (body: unknown) => T[],
+  schema: z.ZodType<T[]>,
   more: (page: T[]) => boolean = () => true,
   ask: Ask = gh,
-): Promise<Listing<T>> {
+  until?: number,
+): Promise<Listing<T> & { status: number | null }> {
   const found: T[] = [];
   for (let page = 1; ; page++) {
     let items: T[];
     try {
-      items = read(await twice(ask, `${path}&per_page=100&page=${page}`));
+      items = await twice(ask, `${path}&per_page=100&page=${page}`, schema, until);
     } catch (error) {
-      return { found, failed: [firstLine(error)] };
+      return { found, failed: [firstLine(error)], status: refused(error).status };
     }
     found.push(...items);
-    if (items.length < 100 || !more(items)) return { found, failed: [] };
+    if (items.length < 100 || !more(items)) return { found, failed: [], status: null };
   }
 }
 
@@ -588,7 +642,7 @@ export async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): 
 }
 
 const RunsPage = z.object({ total_count: z.number(), workflow_runs: z.array(GitHubRun) });
-const JobsPage = z.object({ jobs: z.array(GitHubJob) });
+const JobsPage = z.object({ jobs: z.array(GitHubJob) }).transform((page) => page.jobs);
 const PullsPage = z.array(GitHubPull);
 
 // The UTC days, as YYYY-MM-DD, that overlap [from, to).
@@ -608,11 +662,16 @@ const second = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$
 // halves, until each fits on one page. No listing reads a second page, which a run deleted
 // meanwhile would shift. A second that still doesn't fit fails, and so does a page that fails
 // twice. A range whose half fails keeps what its own page listed.
-async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<GitHubRun>> {
+async function listCreated(
+  from: number,
+  to: number,
+  ask: Ask,
+  until?: number,
+): Promise<Listing<GitHubRun>> {
   const range = `${second(from)}..${second(to)}`;
   let page: z.infer<typeof RunsPage>;
   try {
-    page = RunsPage.parse(await twice(ask, `actions/runs?created=${range}&per_page=100&page=1`));
+    page = await twice(ask, `actions/runs?created=${range}&per_page=100&page=1`, RunsPage, until);
   } catch (error) {
     return { found: [], failed: [firstLine(error)] };
   }
@@ -627,7 +686,10 @@ async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<
     };
   }
   const middle = from + Math.floor((to - from) / 2_000) * 1_000;
-  const halves = [await listCreated(from, middle, ask), await listCreated(middle + 1_000, to, ask)];
+  const halves = [
+    await listCreated(from, middle, ask, until),
+    await listCreated(middle + 1_000, to, ask, until),
+  ];
   const found = halves.flatMap((half) => half.found);
   const failed = halves.flatMap((half) => half.failed);
   const listed = new Set(found.map((run) => run.id));
@@ -640,35 +702,45 @@ export type DayListing = Listing<GitHubRun> & { day: string };
 
 // Every run GitHub created on these UTC days, a day at a time. A day that fails doesn't stop
 // the others.
-export function listRuns(days: string[], ask: Ask = gh): Promise<DayListing[]> {
+export function listRuns(days: string[], ask: Ask = gh, until?: number): Promise<DayListing[]> {
   return inTurns(days, async (day) => {
     const start = Date.parse(`${day}T00:00:00Z`);
-    return { day, ...(await listCreated(start, start + DAY - 1_000, ask)) };
+    return { day, ...(await listCreated(start, start + DAY - 1_000, ask, until)) };
   });
 }
 
-// Every attempt's jobs in one run, from each page that answered.
-export function readJobs(run: number, ask: Ask = gh): Promise<Listing<GitHubJob>> {
-  return allPages(
-    `actions/runs/${run}/jobs?filter=all`,
-    (body) => JobsPage.parse(body).jobs,
-    undefined,
-    ask,
-  );
+// One run's jobs, from each page that answered. `gone` when GitHub no longer has the run, as
+// after a deletion: its jobs and then the run itself answer 404. A 404 for its jobs while the
+// run answers is a failure like any other.
+export type Jobs = Listing<GitHubJob> & { gone: boolean };
+
+// Every attempt's jobs in one run.
+export async function readJobs(run: number, ask: Ask = gh, until?: number): Promise<Jobs> {
+  const path = `actions/runs/${run}/jobs?filter=all`;
+  const { found, failed, status } = await allPages(path, JobsPage, undefined, ask, until);
+  const gone =
+    status === 404 &&
+    (await ask(`actions/runs/${run}`).then(
+      () => false,
+      (error) => refused(error).status === 404,
+    ));
+  return { found, failed: gone ? [] : failed, gone };
 }
 
 // Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
-// updated the run at `jobsFrom` or later.
+// updated the run at `jobsFrom` or later. A run deleted meanwhile is left out.
 async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
   const listed = await listRuns(days);
   const runs = whole({
     found: listed.flatMap((day) => day.found),
     failed: listed.flatMap((day) => day.failed),
   });
-  return inTurns(runs, async (run) => ({
-    ...run,
-    jobs: Date.parse(run.updated_at) < jobsFrom ? [] : whole(await readJobs(run.id)),
-  }));
+  const read = await inTurns(runs, async (run) => {
+    if (Date.parse(run.updated_at) < jobsFrom) return { ...run, jobs: [] };
+    const jobs = await readJobs(run.id);
+    return jobs.gone ? null : { ...run, jobs: whole(jobs) };
+  });
+  return read.filter((run) => run !== null);
 }
 
 // Every PR GitHub updated at `from` or later, which every PR with a run since then is.
@@ -676,7 +748,7 @@ async function readPulls(from: number): Promise<Pull[]> {
   return whole(
     await allPages(
       "pulls?state=all&sort=updated&direction=desc",
-      (body) => PullsPage.parse(body),
+      PullsPage,
       (page) => Date.parse(page.at(-1)!.updated_at) >= from,
     ),
   );

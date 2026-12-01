@@ -25,14 +25,13 @@ jobs:
   guard:
     name: Budget guard
     runs-on: ubuntu-24.04
-    # Every call to GitHub fails after 10 s, the read's by 3 minutes in, and catch-up starts
-    # none after its deadline. With the restore taking its full minute and the other steps
-    # their measured time, the job's longest run is 230 s with two checks guarded:
-    # worstSeconds in src/tools/budget-guard.ts. Every other action step, and the install,
-    # stops at its own minute: GitHub takes a step's timeout-minutes in whole minutes, and
-    # reads 0.5 as 0, no limit. One that stalls fails the job, and the next run makes what was
-    # saved before it.
-    timeout-minutes: 5
+    # Every call to GitHub fails after 10 s, the read's by 15 minutes in, and catch-up starts
+    # none after its deadline. With every action step, and the install, taking its full
+    # minute, the job's longest run is 1,190 s with two checks guarded: worstSeconds in
+    # src/tools/budget-guard.ts. GitHub takes a step's timeout-minutes in whole minutes, and
+    # reads 0.5 as 0, no limit. This job answers no push, so its timeout is its own: long
+    # enough that a read after the slowest steps still has twice the time it needs.
+    timeout-minutes: 21
     # Turning workflows off and on, and dispatching one, takes actions: write.
     permissions:
       actions: write
@@ -44,7 +43,7 @@ jobs:
     outputs:
       events: ${{ steps.apply.outputs.events }}
     steps:
-      # The read stops 3 minutes after this, inside the job's timeout.
+      # The read stops 15 minutes after this, inside the job's timeout.
       - name: Start the clock
         run: echo "GUARD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 

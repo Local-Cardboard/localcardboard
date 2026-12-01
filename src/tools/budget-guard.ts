@@ -13,7 +13,7 @@
 //   npx tsx src/tools/budget-guard.ts apply    makes the changes the step before decided
 //   npx tsx src/tools/budget-guard.ts age      the nightly's check that the guard still runs:
 //                                              fails when main's newest snapshot is over 12
-//                                              hours old, or there is none
+//                                              hours old, or there is none, asking twice
 // A decision is saved with its changes before apply makes them, so a run stopped in between
 // leaves them for the next run, whose prepare makes them first.
 // - The rule, for each check still on, highest priority first: it stays on only while the
@@ -35,31 +35,38 @@
 //   before it. Every other read is best effort: a failure of any kind never stops the run
 //   from deciding, saving and applying. Every call fails once CALL_SECONDS pass, every call
 //   of the read by READ_SECONDS into the job, and catch-up starts none after its deadline, so
-//   no call can hold the job past its timeout (`worstSeconds`, below).
+//   no call can hold the job past its timeout (`worstSeconds`, below). An answer that doesn't
+//   fit its shape fails like any call. A call a rate limit refuses is asked again only after
+//   the wait GitHub names, and only when that wait ends before the read's time; otherwise it
+//   fails at once.
 // - Each read lists every day whose runs may still start a job it prices (LIST_DAYS), each
 //   range on one page, and asks for the jobs of each run listed that is due: one it hasn't
 //   read, one GitHub updated since it read it, one with a job that hadn't ended then, or one
 //   it owes. A run read with every job ended isn't asked about again until GitHub updates it,
 //   so a read never repeats work an earlier one did. Each page, of a listing or of a run's
 //   jobs, is asked once more when it fails, so one failed call leaves nothing unread. The
-//   read stops 3 minutes into the job, when the jobs of a run it didn't owe fail twice, or
-//   with RESERVE of GITHUB_TOKEN's calls left for the rest of the run, and the next read asks
-//   for the runs still due. Nothing that answered is dropped. A day whose runs don't all list
-//   keeps those that did, which are read, and the next read lists it again; meanwhile the
-//   forecast adds the 7-day rate of all work over the time this month since that day last
-//   listed. A run whose jobs don't all answer keeps those that did and is owed: every read
-//   that lists it asks for all its jobs again, until they answer or GitHub last updated it
-//   before the month and the 7 days before now. Each run names in a warning the days not
-//   listed and the runs still owed. Until a read lists every day, asks about
-//   every run due and owes none, what it priced is a lower bound on the month, so a stop
-//   decided on it stands; a check comes back on only on the 1st, or once a lost month is read
-//   in full.
+//   read stops 15 minutes into the job, when the jobs of a run it didn't owe fail twice, or
+//   with RESERVE of GITHUB_TOKEN's calls left for the rest of the run. The run's log names
+//   what it didn't read, and the next read asks for those runs first, as the least recently
+//   updated, so one fault makes a stop at most one run late. Nothing that answered is
+//   dropped. A day whose runs don't all list keeps those that did, which are read, and the
+//   next read lists it again; meanwhile the forecast adds the 7-day rate of all work over the
+//   time this month since that day last listed. A run whose jobs don't all answer keeps those
+//   that did and is owed: every read that lists it asks for all its jobs again, until they
+//   answer or GitHub last updated it before the month and the 7 days before now. A run whose
+//   jobs answer 404 while GitHub still has the run is owed too. A run GitHub no longer has,
+//   deleted after it was listed, is dropped instead, and the log names it. Each run names in
+//   a warning the days not listed and the runs still owed. Until a read lists every day, asks
+//   about every run due and owes none, what it priced is a lower bound on the month, so a
+//   stop decided on it stands; a check comes back on only on the 1st, or once a lost month is
+//   read in full.
 // - With no snapshot it can't tell its own stops from anyone's. It turns every check off,
 //   reads the month again over as many runs as that takes, then applies the rule to every
-//   check, so a manual stop needs redoing. A restore that leaves no snapshot it can use, none
-//   at all (a miss, or a restore that failed or timed out, which actions/cache reports as a
-//   miss), a file cut short or an older version's, counts as lost. The rebuild saves a newer
-//   key, which the next restore takes over the bad entry.
+//   check, so a manual stop needs redoing. Until then every check stays off: one found on,
+//   registered since or turned back on by hand, goes off again. A restore that leaves no
+//   snapshot it can use, none at all (a miss, or a restore that failed or timed out, which
+//   actions/cache reports as a miss), a file cut short or an older version's, counts as lost.
+//   The rebuild saves a newer key, which the next restore takes over the bad entry.
 // - It sends each event it raised (a check turned off, a lost snapshot) to the failure alert
 //   on every run until a run's Tell Linear job for it is known to have succeeded. The alert
 //   files a title once, in any state, so a stopped run, a Linear error or a failed lookup of
@@ -91,12 +98,14 @@ import {
   type GitHubJob,
   gh,
   inTurns,
+  type Jobs,
   type Listing,
   listRuns,
   monthStart,
   readJobs,
   RERUN_DAYS,
   runner,
+  twice,
   utcDays,
 } from "./ci-usage";
 
@@ -117,53 +126,64 @@ const STEP_DAYS = 0.25;
 // which a test checks in every workflow. Every read, a rebuild's too, lists the runs created
 // from this long before the earliest job it prices, the month's start or 7 days ago.
 const LIST_DAYS = RERUN_DAYS + 3;
-// How long into the job the read may go on: every call it makes fails by then. Listing 38 days
-// and 700 runs' jobs took 45 s on Dec 1, 2026.
-const READ_SECONDS = 180;
-// The steps from the job's start to the read's, not counting the calls: 15 s measured Dec 1,
-// 2026.
+// How long into the job the read may go on: every call it makes fails by then. With every step
+// before it at its timeout it starts by 545 s (`readStarts`), so it has 355 s. The most a run
+// must read is the month's last listing and two 6-hour windows of runs, when the run before
+// it read nothing: 151 s at 2.4 s a call, at 1.2 times the runs of Nov 24-30, 2026, as GitHub
+// recorded them. That leaves it 2.3 times what it needs. The guard's job answers no push, so
+// its timeout is its own to choose.
+// @internal Its test replays that read.
+export const READ_SECONDS = 900;
+// The guard's own steps from the job's start to the read's, not counting the calls: 15 s
+// measured Dec 1, 2026, the action steps' measured time included.
 const STEPS_SECONDS = 15;
 
 // How long into the job catch-up may start a call, with `checks` guarded: its last dispatch,
 // the steps and plan's state reads after it still end by READ_SECONDS, so it never holds the
-// job longer than the read does. 135 s with 2 checks.
+// job longer than the read does. 855 s with 2 checks.
 const catchUpSeconds = (checks: number) =>
   READ_SECONDS - STEPS_SECONDS - (checks + 1) * CALL_SECONDS;
 
-// The job's longest run, in seconds, with `checks` guarded, for its 5-minute timeout, when
-// the restore step takes all of `restoreSeconds`, its timeout-minutes, and every other step
-// its measured time. It takes every call at its full CALL_SECONDS: one that answers just
-// inside it. A must-succeed call that takes longer fails the job sooner, its change saved
-// before it. With 2 checks and the restore's minute:
-// - Before catch-up: the steps, the restore, prepare's state for each check, the last run's
-//   jobs asked twice, and a state and a switch for each check: 15 + 60 + 40 + 40 = 155 s.
-// - Catch-up, however many heads: it starts no call after 135 s, so its last dispatch ends by
-//   145 s. Then the steps again, all 15 s of them taken here for a bound: 160 s. Then plan's
-//   state for each check: 180 s.
-// - The read: its calls end by READ_SECONDS, whenever they started.
-// - After it: a state and a switch for each check, 40 s, and 10 s of steps (6 s measured).
-// That's 180 + 40 + 10 = 230 s of the timeout's 300.
-// Each other action step (checkout, setup, install, each cache save and lookup) stops at its
-// own timeout-minutes too, but GitHub takes those in whole minutes, so counting each at its
-// minute would pass the job's 5: one that stalls fails the job, and the next run makes what
-// was saved before it.
-// @internal Only its test calls it, which holds it to the workflow's timeouts.
-export function worstSeconds(checks: number, restoreSeconds: number): number {
+// How long into the job the read starts at the latest, in seconds, with `checks` guarded and
+// no heads to catch up, when the action steps before it take all of `before`, their
+// timeout-minutes, and every call its full CALL_SECONDS: the steps, prepare's state for each
+// check, the last run's jobs asked twice and the run itself after a 404, a state and a switch
+// for each check, then plan's state for each check. With 2 checks and 7 steps of a minute:
+// 15 + 420 + 20 + 30 + 40 + 20 = 545 s.
+// @internal Its test holds the read's time to the workflow's timeouts.
+export function readStarts(checks: number, before: number): number {
   const states = checks * CALL_SECONDS;
-  const switched = STEPS_SECONDS + restoreSeconds + states + 2 * CALL_SECONDS + 2 * states;
-  const caughtUp = catchUpSeconds(checks) + CALL_SECONDS + STEPS_SECONDS;
-  const planned = Math.max(switched, caughtUp) + states;
-  return Math.max(planned, READ_SECONDS) + 2 * states + 10;
+  return STEPS_SECONDS + before + states + 3 * CALL_SECONDS + 2 * states + states;
+}
+
+// The job's longest run, in seconds, with `checks` guarded, for its timeout, when every action
+// step takes all of its timeout-minutes, `before` seconds of them before the read and `after`
+// after it, and every call its full CALL_SECONDS: one that answers just inside it. A
+// must-succeed call that takes longer fails the job sooner, its change saved before it. With 2
+// checks, 420 s of steps before the read and 240 s after:
+// - Before the read: `readStarts`, 545 s. On the 1st catch-up starts no call after 855 s, so
+//   its last dispatch ends by 865 s; then the steps again, all 15 s of them taken here for a
+//   bound, and plan's state for each check: 900 s.
+// - The read: its calls end by READ_SECONDS, whenever they started.
+// - After it: the action steps, a state and a switch for each check, 40 s, and 10 s of steps
+//   (6 s measured).
+// That's 900 + 240 + 40 + 10 = 1,190 s of the timeout's 1,260.
+// @internal Only its test calls it, which holds it to the workflow's timeouts.
+export function worstSeconds(checks: number, before: number, after: number): number {
+  const states = checks * CALL_SECONDS;
+  const caughtUp = catchUpSeconds(checks) + CALL_SECONDS + STEPS_SECONDS + states;
+  return Math.max(readStarts(checks, before), caughtUp, READ_SECONDS) + after + 2 * states + 10;
 }
 
 // GITHUB_TOKEN's calls, shared by every workflow in the repo (15,000 an hour on Dec 1, 2026),
 // that the read leaves. After it, the run reads each check's state again and turns it off, two
 // calls per check, and the failure alert reads a few of the run's records. The read checks
 // before its listing, which lists every day it starts, and before each run's jobs, so it can
-// spend past the check its listing or 16 calls in flight, each asked twice when it fails: 278
-// calls for the longest window, 64 days, at the plan's 1.2 times the runs of Nov 24-30, 2026.
+// spend past the check its listing or 16 calls in flight, each asked twice when it fails: 368
+// calls for the longest window, 64 days, at the plan's 1.2 times the runs of Nov 24-30, 2026,
+// as GitHub recorded them.
 // @internal Its test holds it to that listing.
-export const RESERVE = 600;
+export const RESERVE = 800;
 
 // A commit to run a check on, and the branch that names it.
 export type Head = { ref: string; sha: string };
@@ -273,7 +293,7 @@ export type GitHub = {
   // counts as not run and is dispatched. A list asks each page once more when it fails, and
   // keeps every day and page that answered (`Listing`). A read's calls also fail at `until`.
   runs: (days: string[], until?: number) => Promise<DayListing[]>;
-  jobs: (run: number, until?: number) => Promise<Listing<GitHubJob>>;
+  jobs: (run: number, until?: number) => Promise<Jobs>;
   // Whether `workflow` has a run for `sha` that GitHub created at `since` or later.
   ranSince: (
     workflow: string,
@@ -372,6 +392,8 @@ export type Read = Reading & {
   complete: boolean;
   done: number;
   due: number;
+  // Runs listed that GitHub no longer has, as after a deletion: neither seen nor owed.
+  gone: { id: number; url: string }[];
   // Why it stopped short.
   stopped: string | null;
 };
@@ -382,8 +404,10 @@ export type Read = Reading & {
 // or the jobs of a run not owed fail, each page asked twice and each call by `until` at the
 // latest. What answered is kept: a day that fails keeps the days that listed, and a run whose
 // jobs don't all answer keeps those that did and is owed. A failed day or a run already owed
-// doesn't stop the read, so one that never answers, a run deleted after it was listed say,
-// can't hold the month still. A job is priced once, by its id, however often its run is read.
+// doesn't stop the read, so one that never answers can't hold the month still. A run GitHub
+// no longer has, deleted after it was listed, is dropped and doesn't stop the read: a later
+// listing that shows it again asks again. A job is priced once, by its id, however often its
+// run is read.
 export async function read(
   prev: Reading,
   now: number,
@@ -445,12 +469,17 @@ export async function read(
     .sort((a, b) => a.updated - b.updated || a.id - b.id);
   let asked = 0;
   let done = 0;
+  const gone: Read["gone"] = [];
   const found = await inTurns(due, async (run): Promise<GitHubJob[]> => {
     if (stop()) return [];
     asked++;
     const answer = await source.jobs(run.id, until);
     const [why] = answer.failed;
-    if (why === undefined) {
+    if (answer.gone) {
+      seen.delete(run.id);
+      owed.delete(run.id);
+      gone.push({ id: run.id, url: run.url });
+    } else if (why === undefined) {
       done++;
       owed.delete(run.id);
       const ended = run.completed && answer.found.every((job) => job.completed_at !== null);
@@ -489,6 +518,7 @@ export async function read(
     complete: !unlisted.length && asked === due.length && owed.size === 0,
     done,
     due: due.length,
+    gone,
     stopped,
   };
 }
@@ -734,6 +764,10 @@ export function plan(input: {
   lines.push(
     ...warnings,
     `Read the jobs of ${reading.done} of ${reading.due} runs due: those new, updated or still running since they were read, and those owed.`,
+    ...reading.gone.map(
+      (run) =>
+        `Run ${run.id} (${run.url}) is gone: GitHub no longer has it, so it's dropped. A read that lists it again asks again.`,
+    ),
     ...(reading.stopped
       ? [
           `Stopped short: ${reading.stopped.replace(/\.$/, "")}. The next run asks for the runs still due. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
@@ -753,7 +787,16 @@ export function plan(input: {
   let rebuilding = restored.rebuilding;
 
   if (rebuilding !== null && !reading.complete) {
-    lines.push("Still reading the month again: the checks it turned off stay off.");
+    // Every check stays off until the month is read, as prepare turned them off when it was
+    // lost. One found on, registered since or turned back on, goes off too.
+    const found = checks.filter((check) => isOn(check.workflow));
+    changes = ordered(
+      found.map((check) => change(named(check), "off", saved)),
+      checks,
+    );
+    lines.push(
+      `Still reading the month again: every check stays off.${found.length ? ` Turning off ${names(found)}, found on.` : ""}`,
+    );
   } else if (rebuilding !== null) {
     const verdicts = rule(money, checks, line);
     const kept = checks.filter((_, index) => !verdicts[index]!.on);
@@ -985,8 +1028,8 @@ export function gitHub(unlimited: Ask, callMs = CALL_SECONDS * 1000): GitHub {
     async dispatch(workflow, ref) {
       await ask()(`${workflowPath(workflow)}/dispatches`, "POST", { ref });
     },
-    runs: (days, until) => listRuns(days, ask(until)),
-    jobs: (run, until) => readJobs(run, ask(until)),
+    runs: (days, until) => listRuns(days, ask(until), until),
+    jobs: (run, until) => readJobs(run, ask(until), until),
     ranSince: (workflow, sha, since, until) =>
       tried(async () => {
         // GitHub records a run's creation to the second and compares at that precision, so a
@@ -996,7 +1039,8 @@ export function gitHub(unlimited: Ask, callMs = CALL_SECONDS * 1000): GitHub {
           .replace(".000Z", "Z");
         const created = encodeURIComponent(`>=${second}`);
         const path = `${workflowPath(workflow)}/runs?head_sha=${sha}&created=${created}&per_page=1`;
-        const { total_count } = z.object({ total_count: z.number() }).parse(await ask(until)(path));
+        const Count = z.object({ total_count: z.number() });
+        const { total_count } = await twice(ask(until), path, Count, until);
         return total_count > 0;
       }),
     left: () => callsLeft()?.remaining ?? null,
@@ -1213,13 +1257,21 @@ export function stale(newest: CacheEntry | undefined, now: number): string | nul
   return `The budget guard's newest snapshot, ${newest.key}, was saved at ${newest.created_at}, over ${STALE_HOURS} hours ago: the guard has stopped running.`;
 }
 
+// How long after the age check starts a rate limit's wait may end, for it to ask again: inside
+// its job's 3 minutes.
+const AGE_SECONDS = 90;
+
+// main's newest cache entry whose key starts with KEY_PREFIX. The list is asked once more when
+// the call fails, so one failed call files no issue, and after a rate limit only when GitHub's
+// wait ends before `until`.
+export async function newestSnapshot(ask: Ask, until: number): Promise<CacheEntry | undefined> {
+  const path = `actions/caches?ref=refs/heads/main&key=${KEY_PREFIX}&sort=created_at&direction=desc&per_page=1`;
+  const { actions_caches } = await twice(ask, path, CacheList, until);
+  return actions_caches[0];
+}
+
 async function ageStep(): Promise<void> {
-  const { actions_caches } = CacheList.parse(
-    await gh(
-      `actions/caches?ref=refs/heads/main&key=${KEY_PREFIX}&sort=created_at&direction=desc&per_page=1`,
-    ),
-  );
-  const [newest] = actions_caches;
+  const newest = await newestSnapshot(gh, Date.now() + AGE_SECONDS * 1000);
   const why = stale(newest, Date.now());
   if (why === null) {
     console.log(`The newest snapshot, ${newest?.key}, was saved at ${newest?.created_at}.`);
