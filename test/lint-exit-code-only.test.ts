@@ -19,7 +19,7 @@ new RuleTester().run("exit-code-only", local.rules["exit-code-only"]!, {
     // #366's kind of test, with what was printed checked too.
     `it("refuses a wrong argument", async () => {
       const { code, printed } = await ran(["main"]);
-      expect(printed).toBe("Usage: npm run ci:times <run>");
+      expect(printed).toBe("Usage: npm run ci:usage <run>");
       expect(code).toBe(2);
     });`,
     // No expect of its own: a helper does the checking.
