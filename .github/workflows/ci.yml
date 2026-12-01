@@ -5,7 +5,7 @@ name: CI
 # job the push started (checks chosen by the changed files included), hard stop
 # at 5, and Blacksmith's bill stays at or under $15 a month. CI is main's only required check (ruleset protect-main), so keep
 # this job's name and add no path filter. A new check warns first and blocks
-# once proven. Every job has timeout-minutes, 5 or less for a new one. Lint, typecheck, tests and build share one job: each
+# once proven. Every job has timeout-minutes, 5 or less for a new one that answers a push. Lint, typecheck, tests and build share one job: each
 # job is billed rounded up to a whole minute, so a second would add about a
 # minute a run to save about 30 s.
 on:
