@@ -4,10 +4,14 @@ name: Budget guard
 # Blacksmith jobs from GitHub's records and turns optional checks off, the lowest priority
 # first, until the 1st (src/tools/budget-guard.ts holds the rule and the checks it may turn
 # off). GitHub's own runner, so it spends none of the pool minutes it counts.
+#
+# Only its schedule starts it, and GitHub runs a scheduled workflow on the default branch, so
+# every run turns main's workflows off and on and keeps its snapshot in main's cache. No
+# workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
+# one back, as GitHub compares strings ignoring case and a branch named Main passes.
 on:
   schedule:
     - cron: "17 */6 * * *"
-  workflow_dispatch:
 
 permissions: {}
 
@@ -21,13 +25,17 @@ jobs:
     name: Budget guard
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # Turning workflows off and on takes actions: write.
+    # Turning workflows off and on, and dispatching one, takes actions: write.
     permissions:
       actions: write
       contents: read
     outputs:
-      events: ${{ steps.apply.outputs.events }}
+      events: ${{ steps.plan.outputs.events }}
     steps:
+      # The read stops 3 minutes after this, inside the job's timeout.
+      - name: Start the clock
+        run: echo "GUARD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,8 +58,7 @@ jobs:
         id: keys
         run: npx tsx src/tools/budget-guard.ts keys
 
-      # The newest snapshot of this month, or of last month on the 1st. A schedule runs on
-      # main, so its entries are main's.
+      # The newest snapshot of this month, or of last month on the 1st.
       - name: Restore the snapshot
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -61,25 +68,66 @@ jobs:
             guard-${{ steps.keys.outputs.month }}-
             guard-${{ steps.keys.outputs.previous }}-
 
-      # Only these two steps get the token, not the dependencies installed above.
-      - name: Decide
+      # Each decision is saved, and the save checked, before its changes are made, so a run
+      # stopped in between leaves them for the next run, not a stop it would take for a
+      # person's. actions/cache/save only warns when its upload fails: the lookup of the exact
+      # key after it fails the job instead. Only the steps that call GitHub get the token, not
+      # the dependencies installed above.
+      - name: Decide from the snapshot and the date
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts prepare
+
+      - name: Save that decision
+        if: steps.prepare.outputs.changes == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-1
+
+      - name: Check that save
+        if: steps.prepare.outputs.changes == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-1
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Make its changes
+        if: steps.prepare.outputs.changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts apply
+
+      - name: Read the month and decide
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: npx tsx src/tools/budget-guard.ts plan
 
-      # Saved before any workflow is turned off or on, so a run stopped in between leaves
-      # the change pending for the next run, not a stop it would take for a person's.
-      - name: Save the pending change
-        if: steps.plan.outputs.pending == 'true'
+      - name: Save the read's decision
+        if: steps.plan.outputs.changes == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}-pending
+          key: ${{ steps.keys.outputs.key }}-2
 
-      - name: Turn checks off or on
-        id: apply
+      - name: Check the decision's save
+        if: steps.plan.outputs.changes == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-2
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Make the read's changes
+        if: steps.plan.outputs.changes == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -91,8 +139,18 @@ jobs:
           path: .budget-guard
           key: ${{ steps.keys.outputs.key }}
 
-  # A check turned off, or turned back on after a lost snapshot, files a Linear issue in
-  # LCB's Triage, one per event (ci-failure-alert.yml). Only main can reach the key.
+      - name: Check the snapshot's save
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+  # Each event the guard raised in the last 7 days (a check turned off, a lost snapshot), on
+  # every run: ci-failure-alert.yml files an event's title once, in any state, so a run
+  # stopped before this or a Linear error delays its issue by a run. Only main can reach the
+  # key.
   tell:
     name: Tell Linear (${{ matrix.event.title }})
     needs: guard

@@ -447,14 +447,54 @@ export function report(input: {
 
 const call = promisify(execFile);
 
+// GitHub refused a call for its rate limit, so whatever reads more should stop for now.
+export class RateLimited extends Error {}
+
+// What GitHub said, from `gh api --include`: the status line, the headers, a blank line and
+// the body. A rate limit is 403 or 429 with no calls left or a Retry-After (GitHub's REST
+// docs, "Rate limits for the REST API"); any other refusal is not one.
+export function rateLimit(answer: string): string | null {
+  const [head = ""] = answer.split(/\r?\n\r?\n/);
+  const [status = "", ...lines] = head.split(/\r?\n/);
+  if (!/^HTTP\/\S+ (403|429)\b/.test(status)) return null;
+  const headers = new Map(
+    lines.map((line) => {
+      const at = line.indexOf(":");
+      return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
+    }),
+  );
+  const retry = headers.get("retry-after");
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  if (retry) return `GitHub's rate limit: asked to wait ${retry} s (${status.trim()}).`;
+  if (headers.get("x-ratelimit-remaining") !== "0") return null;
+  const until = Number.isFinite(reset) ? `, until ${new Date(reset * 1000).toISOString()}` : "";
+  return `GitHub's rate limit: no calls left${until} (${status.trim()}).`;
+}
+
 // GitHub's answer to one call on this repo; null when it answers with no body.
-export async function gh(path: string, method?: "PUT"): Promise<unknown> {
-  const flags = method ? ["-X", method] : [];
-  const { stdout } = await call("gh", ["api", `repos/{owner}/{repo}/${path}`, ...flags], {
-    // A page of 100 runs is a few megabytes, past Node's default of one.
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return stdout.trim() ? JSON.parse(stdout) : null;
+export async function gh(
+  path: string,
+  method?: "PUT" | "POST",
+  fields: Record<string, string> = {},
+): Promise<unknown> {
+  const flags = [
+    ...(method ? ["-X", method] : []),
+    ...Object.entries(fields).flatMap(([key, value]) => ["-f", `${key}=${value}`]),
+  ];
+  const args = ["api", "--include", `repos/{owner}/{repo}/${path}`, ...flags];
+  // A page of 100 runs is a few megabytes, past Node's default of one.
+  const answer = await call("gh", args, { maxBuffer: 64 * 1024 * 1024 }).then(
+    ({ stdout }) => stdout,
+    (error: Error & { stdout?: string }) => {
+      const limited = rateLimit(error.stdout ?? "");
+      throw limited ? new RateLimited(limited) : error;
+    },
+  );
+  const body = answer
+    .split(/\r?\n\r?\n/)
+    .slice(1)
+    .join("\n\n");
+  return body.trim() ? JSON.parse(body) : null;
 }
 
 // Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop.

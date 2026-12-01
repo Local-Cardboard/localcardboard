@@ -1,36 +1,47 @@
 // The budget guard (decision 21): every 6 hours, on GitHub's own runner, it keeps
 // Blacksmith's month under $15 by turning optional checks off until the 1st, the last in
-// GUARDED first. .github/workflows/budget-guard.yml runs it around saves of its snapshot to
-// the Actions cache:
-//   npx tsx src/tools/budget-guard.ts keys    names this run's cache keys
-//   npx tsx src/tools/budget-guard.ts plan    reads the snapshot and GitHub's job records,
-//                                             decides, and writes the snapshot with every
-//                                             change it decided pending
-//   npx tsx src/tools/budget-guard.ts apply   turns those workflows off or on, and writes
-//                                             the snapshot with nothing pending
-// The workflow saves the snapshot after each, so a run cancelled between them leaves its
-// change pending, and the next run makes it before anything else.
+// GUARDED first. .github/workflows/budget-guard.yml runs it in steps, saving its snapshot to
+// the Actions cache after each decision and again at the end:
+//   npx tsx src/tools/budget-guard.ts keys     names this run's cache keys
+//   npx tsx src/tools/budget-guard.ts prepare  decides, before any reading, what follows
+//                                              from the snapshot and the date alone: a
+//                                              change an earlier run saved, every check off
+//                                              when the snapshot is lost, the guard's own
+//                                              stops back on when a month begins
+//   npx tsx src/tools/budget-guard.ts plan     reads GitHub's job records and decides which
+//                                              checks go off
+//   npx tsx src/tools/budget-guard.ts apply    makes the changes the step before decided
+// A decision is saved with its changes before apply makes them, so a run stopped in between
+// leaves them for the next run, whose prepare makes them first.
 // - The rule, for each check still on, highest priority first: it stays on only while the
 //   month so far, plus the 7-day daily rate of the required work and of each
 //   higher-priority check still on times the days left, plus its own rate for 6 hours,
 //   plus the jobs in flight, is below 17,150 pool minutes ($15 buys 17,500; 2% is the
-//   reserve). At or above it, the check goes off until the 1st.
+//   reserve). At or above it, the check goes off until the 1st, and every lower one with it.
 // - Spend: every Blacksmith job priced as `npm run ci:usage` prices it, in the UTC month it
 //   started. A job queued or running counts as its timeout-minutes times vCPUs / 2, once.
-// - A workflow off that the snapshot doesn't list is a manual stop, left alone. One the
-//   guard turned off that someone turned back on is left on until the 1st.
-// - With no snapshot it can't tell its own stops from anyone's. It reads the month again,
-//   with every check off while that takes more than one run, then applies the rule to every
+// - "Still on" is the workflow's state in GitHub, read each run. A workflow off that the
+//   snapshot doesn't list is a manual stop, left alone. One the guard turned off that someone
+//   turned back on is theirs until the 1st: it stays on, its spend counts as any check's on
+//   does, and found off again it is a manual stop.
+// - The read stops 3 minutes into the job or at GitHub's rate limit, and the next run carries
+//   on from there. What it read is a lower bound on the month, so a stop decided on it stands;
+//   a check comes back on only on the 1st, or once a lost month is read in full.
+// - With no snapshot it can't tell its own stops from anyone's. It turns every check off,
+//   reads the month again over as many runs as that takes, then applies the rule to every
 //   check, so a manual stop needs redoing.
+// - It sends each event it raised (a check turned off, a lost snapshot) to the failure alert
+//   on every run for 7 days. The alert files a title once, in any state, so a stopped run or
+//   a Linear error delays the issue by a run, and never loses or doubles it.
 // For planted runs: GUARD_NOW (an ISO time) moves the clock, GUARD_LINE the line, and
-// GUARD_RUNS how many runs' jobs one run reads.
+// GUARD_READ_SECONDS how long into the job the read may go on.
 import { execFile } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -48,6 +59,7 @@ import {
   inTurns,
   listRuns,
   monthStart,
+  RateLimited,
   readJobs,
   RERUN_DAYS,
   runner,
@@ -61,11 +73,15 @@ const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
 const LINE = CAP * 0.98;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
-// The job's 5-minute timeout bounds a read, not GITHUB_TOKEN's calls (15,000 an hour here):
-// listing 38 days and 700 runs' jobs took 57 s on Dec 1, 2026.
-const RUNS_READ = 1_500;
+// How long into the job the read may go on, inside its 5-minute timeout: setup took 12 s and
+// the steps after the read 4 s on Dec 1, 2026, and listing 38 days and 700 runs' jobs 45 s.
+const READ_SECONDS = 180;
 // GitHub's updated_at can trail the change it records by a moment.
 const SLACK = 5 * 60_000;
+const RESEND = 7 * DAY;
+
+// A commit to run a check on, and the branch that names it.
+export type Head = { ref: string; sha: string };
 
 // An optional check the guard may turn off: a workflow that holds nothing but that check,
 // since turning it off stops all of it.
@@ -74,10 +90,10 @@ type Guarded = {
   workflow: string;
   // What a merge goes without while it is off, for the Linear issue.
   off: string;
-  // Called when the guard turns the check back on at the month's start, with when it went
-  // off, to run what it skipped. Deep on PRs (PR 10) dispatches deep here for each open
-  // ready PR whose head changed the prover's inputs since then.
-  catchUp?: (since: number) => Promise<string>;
+  // The heads to run the check on when the guard turns it back on at the month's start, from
+  // when it went off. Deep on PRs (PR 10) names each open ready PR whose head changed the
+  // prover's inputs since then.
+  catchUp?: (offSince: number) => Promise<Head[]>;
 };
 
 // Highest priority first: the guard turns the last off first. Deep on PRs (PR 10), then
@@ -92,14 +108,18 @@ const Change = z.object({
   to: z.enum(["on", "off"]),
   // When a check turned back on at the month's start went off.
   offSince: z.number().optional(),
+  // When the change was first saved, by the runner's clock: a dispatch for it made since
+  // then is one an earlier try made.
+  saved: z.number(),
 });
-const Event = z.object({ title: z.string(), text: z.string() });
+const Event = z.object({ title: z.string(), text: z.string(), at: z.number() });
+const Stop = z.object({ check: z.string(), workflow: z.string(), at: z.number() });
 const Snapshot = z.object({
-  version: z.literal(1),
-  // The UTC month `off` belongs to, as YYYY-MM.
+  version: z.literal(2),
+  // The UTC month `off` and `overridden` belong to, as YYYY-MM.
   month: z.string(),
-  // A lost snapshot's reading of the month is still under way.
-  rebuilding: z.boolean(),
+  // When a lost snapshot's month began to be read again, while that is under way.
+  rebuilding: z.number().nullable(),
   // Every run GitHub updated before this has been read.
   since: z.number(),
   // Every Blacksmith job that ended, started since the earlier of the month's start and 7
@@ -110,14 +130,19 @@ const Snapshot = z.object({
   // Blacksmith jobs queued or running when last seen, at their reservation.
   running: z.array(z.object({ id: z.number(), reserve: z.number(), seen: z.number() })),
   // The checks this guard turned off this month, and when.
-  off: z.array(z.object({ check: z.string(), workflow: z.string(), at: z.number() })),
-  // Changes decided and saved but maybe not made, with the Linear issues they file.
-  pending: z.object({ changes: z.array(Change), events: z.array(Event) }).nullable(),
+  off: z.array(Stop),
+  // Workflows it turned off this month that someone turned back on: theirs until the 1st.
+  overridden: z.array(z.string()),
+  // What it raised in the last 7 days, sent to the failure alert on every run.
+  events: z.array(Event),
+  // Changes decided and saved but maybe not made: the next step or run makes them.
+  changes: z.array(Change),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 type Change = z.infer<typeof Change>;
 type Event = z.infer<typeof Event>;
 type Reading = Pick<Snapshot, "since" | "jobs" | "running">;
+type Named = { check: string; workflow: string };
 
 const monthKey = (time: number) => new Date(time).toISOString().slice(0, 7);
 const lookFrom = (now: number) => Math.min(monthStart(now), now - 7 * DAY);
@@ -132,8 +157,16 @@ const dayName = (time: number) =>
   });
 const monthName = (time: number) =>
   new Date(time).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-const names = (checks: { check: string }[]) =>
-  checks.map((found) => found.check).join(checks.length === 2 ? " and " : ", ");
+const names = (checks: { name: string }[]) =>
+  checks.map((check) => check.name).join(checks.length === 2 ? " and " : ", ");
+const named = (check: Guarded): Named => ({ check: check.name, workflow: check.workflow });
+const change = (check: Named, to: "on" | "off", saved: number, offSince?: number): Change => ({
+  check: check.check,
+  workflow: check.workflow,
+  to,
+  saved,
+  ...(offSince === undefined ? {} : { offSince }),
+});
 
 // Each workflow's jobs, by the name GitHub gives them, with their timeout-minutes, from this
 // checkout. A job none matches takes its workflow's longest; a workflow not here, the
@@ -164,36 +197,57 @@ type Source = {
   jobs: (run: number) => Promise<GitHubJob[]>;
 };
 
-// Reads the jobs of every run GitHub updated since the last read, at most `most` runs, the
-// least recently updated first. A job is priced once, by its id.
+export type Read = Reading & {
+  // Every run due was read: what it found is the month, not a lower bound on it.
+  complete: boolean;
+  done: number;
+  due: number;
+  // Why it stopped short.
+  stopped: string | null;
+};
+
+// Reads the jobs of every run GitHub updated since the last read, the least recently updated
+// first, until `outOfTime` says stop or GitHub's rate limit refuses a call. The next read
+// carries on from the first run this one didn't read. A job is priced once, by its id.
 export async function read(
   prev: Reading,
   now: number,
-  most: number,
   source: Source,
   timeoutOf: (workflow: string, job: string) => number,
-): Promise<Reading & { done: number; due: number }> {
+  outOfTime: () => boolean,
+): Promise<Read> {
   const from = lookFrom(now);
-  const updated = (run: GitHubRun) => Date.parse(run.updated_at);
-  const listed = new Map(
-    (await source.runs(utcDays(from - RERUN_DAYS * DAY, now))).map((run) => [run.id, run]),
-  );
-  const due = [...listed.values()]
-    .filter((run) => updated(run) >= Math.max(prev.since, from))
-    .sort((a, b) => updated(a) - updated(b) || a.id - b.id);
-  const taken = due.slice(0, most);
   const jobs = new Map(prev.jobs.filter((job) => job.started >= from).map((job) => [job.id, job]));
   // A job not seen for two days is gone: GitHub fails a job that waits a day for a runner.
   const running = new Map(
     prev.running.filter((job) => job.seen > now - 2 * DAY).map((job) => [job.id, job]),
   );
-  const read = await inTurns(taken, async (run) => ({ run, jobs: await source.jobs(run.id) }));
-  for (const { run, jobs: found } of read) {
-    for (const job of found) {
-      const { vcpus, rate } = runner(job.labels);
+  let stopped: string | null = null;
+  const stop = () => {
+    if (stopped === null && outOfTime()) stopped = `its ${READ_SECONDS / 60} minutes ran out`;
+    return stopped !== null;
+  };
+  const limited = (error: unknown): null => {
+    if (!(error instanceof RateLimited)) throw error;
+    stopped ??= error.message;
+    return null;
+  };
+  const listed = stop()
+    ? null
+    : await source.runs(utcDays(from - RERUN_DAYS * DAY, now)).catch(limited);
+  const updated = (run: GitHubRun) => Date.parse(run.updated_at);
+  const due = [...new Map((listed ?? []).map((run) => [run.id, run])).values()]
+    .filter((run) => updated(run) >= Math.max(prev.since, from))
+    .sort((a, b) => updated(a) - updated(b) || a.id - b.id);
+  const found = await inTurns(due, (run) =>
+    stop() ? Promise.resolve(null) : source.jobs(run.id).catch(limited),
+  );
+  for (const [index, run] of due.entries()) {
+    for (const job of found[index] ?? []) {
+      const { vcpus } = runner(job.labels);
       if (vcpus === 0) continue;
       if (job.completed_at === null) {
-        const reserve = timeoutOf(run.path, job.name) * (vcpus / 2) * rate;
+        const reserve = timeoutOf(run.path, job.name) * (vcpus / 2);
         running.set(job.id, { id: job.id, reserve, seen: now });
         continue;
       }
@@ -204,13 +258,16 @@ export async function read(
       jobs.set(job.id, { id: job.id, workflow: run.path, started, pool });
     }
   }
-  const next = due[taken.length];
+  const next = found.findIndex((page) => page === null);
+  const unread = next < 0 ? undefined : due[next];
   return {
-    since: next ? updated(next) : now - SLACK,
+    since: listed === null ? prev.since : unread ? updated(unread) : now - SLACK,
     jobs: [...jobs.values()],
     running: [...running.values()],
-    done: taken.length,
+    complete: listed !== null && unread === undefined,
+    done: found.filter((page) => page !== null).length,
     due: due.length,
+    stopped,
   };
 }
 
@@ -241,152 +298,240 @@ export function spend(reading: Reading, now: number, checks: readonly Guarded[])
   return { soFar, inFlight, daysLeft: (nextMonth(now) - now) / DAY, required, rates };
 }
 
-// The rule, over the checks still on, highest priority first. Once one goes off, each after
-// it goes off too. ~/ci-bar/tools/model.mjs judges a check without the rate of a higher one
-// it has just turned off, so when both cross in one run it keeps the lower one on: never
-// in its scenarios, whose output this changes in no digit.
+export type Verdict = {
+  name: string;
+  forecast: number;
+  on: boolean;
+  // The higher check it went off with, when its own forecast was under the line.
+  with: string | null;
+};
+
+// The rule, over the checks still on, highest priority first. A check someone turned back on
+// after the guard turned it off (`kept`) stays on, and its rate counts below it as any check's
+// on does. Once one goes off, each after it goes off too. model.mjs judges a lower check
+// without the rate of a higher one it has just turned off, so it can keep every-word on when
+// deep crosses. That can only happen in a month's last 6 hours: every-word's forecast carries
+// deep's rate for every day left, deep's carries every-word's for none.
 export function rule(
   money: Spend,
-  checks: readonly { name: string }[],
+  checks: readonly { name: string; kept?: boolean }[],
   line: number,
-): { name: string; forecast: number; on: boolean }[] {
+): Verdict[] {
   let committed = money.required;
-  let stopped = false;
-  return checks.map(({ name }) => {
+  let first: string | null = null;
+  return checks.map(({ name, kept = false }) => {
     const own = money.rates.get(name) ?? 0;
     const forecast = money.soFar + committed * money.daysLeft + own * STEP_DAYS + money.inFlight;
-    const on = !stopped && forecast < line;
+    const on = kept || (first === null && forecast < line);
     if (on) committed += own;
-    else stopped = true;
-    return { name, forecast, on };
+    const verdict = { name, forecast, on, with: !on && forecast < line ? first : null };
+    if (!on) first ??= name;
+    return verdict;
   });
 }
 
 type Decision = { snapshot: Snapshot; lines: string[] };
 
-// What to turn off or on, from the restored snapshot (null when lost), this run's reading,
-// and GitHub's state of each workflow (true when active).
-export function decide(input: {
+// What follows from the restored snapshot (null when lost) and the date alone, decided before
+// any reading so a read that fails or runs short never holds it up: a change an earlier run
+// saved, every check off when the snapshot is lost, and the guard's own stops back on when a
+// month begins. `states` is GitHub's state of each workflow, true when active; `saved` is now
+// by the runner's clock.
+export function prepare(input: {
   restored: Snapshot | null;
-  reading: Reading & { done: number; due: number };
   states: ReadonlyMap<string, boolean>;
   now: number;
+  saved: number;
+  checks: readonly Guarded[];
+  runUrl: string;
+}): Decision {
+  const { restored, now, saved, checks, runUrl } = input;
+  const lines: string[] = [];
+  const active = new Map(input.states);
+  const changes = new Map<string, Change>();
+  for (const found of restored?.changes ?? []) {
+    active.set(found.workflow, found.to === "on");
+    changes.set(found.workflow, found);
+    lines.push(`Finishing a change an earlier run saved: ${found.check} ${found.to}.`);
+  }
+  const turn = (check: Named, to: "on" | "off", offSince?: number) => {
+    if ((active.get(check.workflow) ?? false) === (to === "on")) return false;
+    active.set(check.workflow, to === "on");
+    changes.set(check.workflow, change(check, to, saved, offSince));
+    return true;
+  };
+
+  if (restored === null) {
+    // The lowest priority first, so a run stopped halfway never leaves it on below one off.
+    const stopped = checks.toReversed().filter((check) => turn(named(check), "off"));
+    lines.push(
+      `No snapshot: reading the month again, every check off meanwhile.${stopped.length ? ` Turning off ${names(stopped.toReversed())}.` : ""}`,
+    );
+    const events = stopped.length ? [lostEvent(stopped.toReversed(), now, runUrl)] : [];
+    return {
+      snapshot: {
+        version: 2,
+        month: monthKey(now),
+        rebuilding: now,
+        since: 0,
+        jobs: [],
+        running: [],
+        off: [],
+        overridden: [],
+        events,
+        changes: [...changes.values()],
+      },
+      lines,
+    };
+  }
+
+  let { off, overridden } = restored;
+  if (restored.month !== monthKey(now) && restored.rebuilding === null) {
+    const rank = (stop: Named) => {
+      const at = checks.findIndex((check) => check.workflow === stop.workflow);
+      return at < 0 ? checks.length : at;
+    };
+    for (const stop of off.toSorted((a, b) => rank(a) - rank(b))) {
+      if (turn(stop, "on", stop.at)) lines.push(`${stop.check}: back on for ${monthName(now)}.`);
+    }
+    off = [];
+    overridden = [];
+  }
+  return {
+    snapshot: {
+      ...restored,
+      month: monthKey(now),
+      off,
+      overridden,
+      changes: [...changes.values()],
+    },
+    lines,
+  };
+}
+
+// Which checks go off, from this run's reading and GitHub's state of each workflow once
+// prepare's changes are made. Once a lost month is read in full, the rule is applied to every
+// check, and those it keeps on come back on.
+export function plan(input: {
+  restored: Snapshot;
+  reading: Read;
+  states: ReadonlyMap<string, boolean>;
+  now: number;
+  saved: number;
   line: number;
   checks: readonly Guarded[];
   runUrl: string;
 }): Decision {
-  const { restored, reading, now, line, checks, runUrl } = input;
+  const { restored, reading, now, saved, line, checks, runUrl } = input;
+  const isOn = (workflow: string) => input.states.get(workflow) ?? false;
   const lines: string[] = [];
-  // A restored pending change counts as made: this run makes it first.
-  const active = new Map(input.states);
-  const changes = new Map<string, Change>();
-  for (const change of restored?.pending?.changes ?? []) {
-    active.set(change.workflow, change.to === "on");
-    changes.set(change.workflow, change);
-    lines.push(`Finishing a change an earlier run left pending: ${change.check} ${change.to}.`);
-  }
-  const events = [...(restored?.pending?.events ?? [])];
-  const turn = (
-    check: { check: string; workflow: string },
-    to: "on" | "off",
-    offSince?: number,
-  ) => {
-    if (active.get(check.workflow) === (to === "on")) return false;
-    active.set(check.workflow, to === "on");
-    changes.set(check.workflow, { check: check.check, workflow: check.workflow, to, offSince });
-    return true;
-  };
-  const named = (check: Guarded) => ({ check: check.name, workflow: check.workflow });
-  let off = restored?.off ?? [];
-  let rebuilding = restored === null || restored.rebuilding;
-  if (restored === null) lines.push("No snapshot: reading the month again.");
-  if (restored && restored.month !== monthKey(now) && !restored.rebuilding) {
-    for (const stop of off) {
-      if (turn(stop, "on", stop.at)) lines.push(`${stop.check}: back on for ${monthName(now)}.`);
-    }
-    off = [];
+  // A stop of the guard's found on is someone's override.
+  const overrides = restored.off.filter((stop) => isOn(stop.workflow));
+  let off = restored.off.filter((stop) => !isOn(stop.workflow));
+  let overridden = [...restored.overridden, ...overrides.map((stop) => stop.workflow)];
+  for (const stop of overrides) {
+    lines.push(
+      `${stop.check}: turned off on ${dayName(stop.at)}, then back on by hand; left on until the 1st, its spend counted.`,
+    );
   }
 
   const money = spend(reading, now, checks);
-  const until = dayName(nextMonth(now));
   const rates = [...money.rates].map(([name, rate]) => `, ${name} ${rate.toFixed(1)}`).join("");
   const numbers = [
     `${monthName(now)} so far: ${count(money.soFar)} pool minutes from Blacksmith jobs that ended; in flight: ${count(money.inFlight)} reserved for ${reading.running.length} jobs.`,
     `7-day daily rates: required work ${money.required.toFixed(1)}${rates}; ${money.daysLeft.toFixed(2)} days left; line ${count(line)}.`,
   ];
   lines.push(
-    `Read ${reading.done} of ${reading.due} runs updated since the last read.`,
+    `Read the jobs of ${reading.done} of ${reading.due} runs GitHub updated since the last read.`,
+    ...(reading.stopped
+      ? [
+          `Stopped short: ${reading.stopped}. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
+        ]
+      : []),
     ...numbers,
   );
-  const facts = { numbers, runUrl, until, month: monthName(now), line };
+  const facts: Facts = {
+    numbers,
+    runUrl,
+    until: dayName(nextMonth(now)),
+    month: monthName(now),
+    line,
+  };
+  const changes: Change[] = [];
+  const events = restored.events.filter((event) => event.at > now - RESEND);
+  let rebuilding = restored.rebuilding;
 
-  if (rebuilding && reading.done < reading.due) {
-    const stopped = checks.filter((check) => turn(named(check), "off"));
-    off = checks.map(
-      (check) =>
-        off.find((stop) => stop.workflow === check.workflow) ?? { ...named(check), at: now },
+  if (rebuilding !== null && !reading.complete) {
+    lines.push("Still reading the month again: the checks it turned off stay off.");
+  } else if (rebuilding !== null) {
+    const judged = rule(money, checks, line).map((verdict, index) => ({
+      check: checks[index]!,
+      verdict,
+    }));
+    const kept = judged.filter(({ verdict }) => !verdict.on).map(({ check }) => check);
+    const back = judged
+      .filter(({ check, verdict }) => verdict.on && !isOn(check.workflow))
+      .map(({ check }) => check);
+    for (const { verdict } of judged) {
+      lines.push(
+        `${verdict.name}: forecast ${count(verdict.forecast)}, ${verdict.on ? "on" : "off"}.`,
+      );
+    }
+    changes.push(
+      ...kept
+        .filter((check) => isOn(check.workflow))
+        .toReversed()
+        .map((check) => change(named(check), "off", saved)),
+      ...back.map((check) => change(named(check), "on", saved)),
     );
-    const turned = names(stopped.map((check) => ({ check: check.name })));
-    lines.push(`Still reading: every check stays off.${turned ? ` Turned off ${turned}.` : ""}`);
-    if (stopped.length) events.push(rebuildingEvent(stopped, facts));
-  } else if (rebuilding) {
-    rebuilding = false;
-    const back: Guarded[] = [];
-    const kept: Guarded[] = [];
-    off = [];
-    for (const [index, verdict] of rule(money, checks, line).entries()) {
-      const check = checks[index]!;
-      lines.push(
-        `${check.name}: forecast ${count(verdict.forecast)}, ${verdict.on ? "on" : "off"}.`,
-      );
-      if (verdict.on) {
-        if (turn(named(check), "on")) back.push(check);
-      } else {
-        turn(named(check), "off");
-        off.push({ ...named(check), at: now });
-        kept.push(check);
-      }
-    }
-    if (back.length || kept.length) events.push(rebuiltEvent(back, kept, facts));
-  } else if (reading.done < reading.due) {
-    lines.push("The read isn't finished, so nothing changes until the next run.");
+    off = kept.map((check) => ({ ...named(check), at: now }));
+    overridden = [];
+    if (back.length || kept.length) events.push(rebuiltEvent(back, kept, rebuilding, now, facts));
+    rebuilding = null;
   } else {
-    const candidates = checks.filter((check) => {
-      const stop = off.find((found) => found.workflow === check.workflow);
-      const on = active.get(check.workflow) ?? false;
-      if (stop && on)
-        lines.push(
-          `${check.name}: turned off on ${dayName(stop.at)}, then back on by hand; left on until the 1st.`,
-        );
-      else if (stop) lines.push(`${check.name}: off until ${until}.`);
-      else if (!on) lines.push(`${check.name}: off by hand; left alone.`);
-      return !stop && on;
-    });
-    const stopped: { check: Guarded; forecast: number }[] = [];
-    for (const [index, verdict] of rule(money, candidates, line).entries()) {
-      const check = candidates[index]!;
+    for (const check of checks) {
+      if (isOn(check.workflow)) continue;
+      const stop = off.some((found) => found.workflow === check.workflow);
       lines.push(
-        `${check.name}: forecast ${count(verdict.forecast)}, ${verdict.on ? "stays on" : "turned off"}.`,
+        stop
+          ? `${check.name}: off until ${facts.until}.`
+          : `${check.name}: off by hand; left alone.`,
       );
-      if (verdict.on) continue;
-      turn(named(check), "off");
-      off = [...off, { ...named(check), at: now }];
-      stopped.push({ check, forecast: verdict.forecast });
     }
-    if (stopped.length) events.push(turnedOffEvent(stopped, facts));
+    const candidates = checks.filter((check) => isOn(check.workflow));
+    const verdicts = rule(
+      money,
+      candidates.map((check) => ({ name: check.name, kept: overridden.includes(check.workflow) })),
+      line,
+    );
+    const stopped: { check: Guarded; verdict: Verdict }[] = [];
+    for (const [index, verdict] of verdicts.entries()) {
+      const check = candidates[index]!;
+      const kept = overridden.includes(check.workflow);
+      lines.push(
+        `${check.name}: forecast ${count(verdict.forecast)}, ${kept ? "kept on by hand" : verdict.on ? "stays on" : verdict.with ? `turned off with ${verdict.with}` : "turned off"}.`,
+      );
+      if (!verdict.on) stopped.push({ check, verdict });
+    }
+    // The lowest priority first, so a run stopped halfway never leaves it on below one off.
+    for (const { check, verdict } of stopped.toReversed()) {
+      changes.push(change(named(check), "off", saved));
+      off = [...off, { ...named(check), at: now }];
+      events.push(stopEvent(check, verdict, now, facts));
+    }
   }
 
-  const pending = changes.size || events.length ? { changes: [...changes.values()], events } : null;
   return {
     snapshot: {
-      version: 1,
-      month: monthKey(now),
+      ...restored,
       rebuilding,
       since: reading.since,
       jobs: reading.jobs,
       running: reading.running,
       off,
-      pending,
+      overridden,
+      events,
+      changes,
     },
     lines,
   };
@@ -394,69 +539,128 @@ export function decide(input: {
 
 type Facts = { numbers: string[]; runUrl: string; until: string; month: string; line: number };
 
-const notes = (
-  facts: Facts,
-) => `**Found while:** Budget guard, run ${facts.runUrl}. Filed by: GitHub Actions (\`.github/workflows/budget-guard.yml\`)
+function notes(runUrl: string, numbers: string[]): string {
+  const facts = [
+    ...numbers,
+    "The rule and its 6-hourly runs: `src/tools/budget-guard.ts`, decision 21.",
+  ]
+    .map((line) => `- ${line}`)
+    .join("\n");
+  return `**Found while:** Budget guard, run ${runUrl}. Filed by: GitHub Actions (\`.github/workflows/budget-guard.yml\`)
 
 +++ Agent notes
 
-- ${facts.numbers.join("\n- ")}
-- The rule and its 6-hourly runs: \`src/tools/budget-guard.ts\`, decision 21.
+${facts}
 
 +++`;
+}
 
 const without = (checks: Guarded[]) =>
   checks.map((check) => `- ${check.name}: ${check.off}`).join("\n");
 
-function turnedOffEvent(stopped: { check: Guarded; forecast: number }[], facts: Facts): Event {
-  const list = names(stopped.map(({ check }) => ({ check: check.name })));
-  const forecasts = stopped.map(
-    ({ check, forecast }) => `${count(forecast)} pool minutes with ${check.name} on`,
-  );
+// One issue per check a month: the title names both.
+function stopEvent(check: Guarded, verdict: Verdict, at: number, facts: Facts): Event {
+  const forecast = `${facts.month}'s forecast with ${check.name} on`;
+  const why = verdict.with
+    ? `it turned ${verdict.with} off in the same run, and never leaves a lower-priority check on when it turns a higher one off. ${forecast} was ${count(verdict.forecast)} pool minutes, under its line of ${count(facts.line)}.`
+    : `${forecast} reached ${count(verdict.forecast)} pool minutes, at or past its line of ${count(facts.line)} ($${LIMIT_DOLLARS} buys ${count(CAP)}).`;
   return {
-    title: `Budget guard: ${list} off until ${facts.until}`,
-    text: `**What's wrong:** The budget guard turned ${list} off until ${facts.until}, 00:00 UTC: ${facts.month}'s forecast reached ${forecasts.join(", ")}, at or past its line of ${count(facts.line)} pool minutes ($${LIMIT_DOLLARS} buys ${count(CAP)}).
+    title: `Budget guard: ${check.name} off until ${facts.until}`,
+    text: `**What's wrong:** The budget guard turned ${check.name} off until ${facts.until}, 00:00 UTC: ${why}
 
 **Why it matters:** Until then a merge goes without:
-${without(stopped.map(({ check }) => check))}
+${without([check])}
 
-**Done when:** ${facts.until} begins and the guard turns it back on. A check turned back on by hand in GitHub's Actions tab stays on until then, and the month may pass $${LIMIT_DOLLARS}.
+**Done when:** ${facts.until} begins and the guard turns it back on. To keep it on anyway, turn its workflow back on in GitHub's Actions tab: the guard leaves it on until then and counts what it spends, so the month may pass $${LIMIT_DOLLARS}.
 
-${notes(facts)}`,
+${notes(facts.runUrl, facts.numbers)}`,
+    at,
   };
 }
 
-function rebuildingEvent(stopped: Guarded[], facts: Facts): Event {
-  const list = names(stopped.map((check) => ({ check: check.name })));
+function lostEvent(stopped: Guarded[], at: number, runUrl: string): Event {
+  const month = monthName(at);
   return {
-    title: `Budget guard: ${list} off while it reads ${facts.month} again`,
-    text: `**What's wrong:** The budget guard found no snapshot of ${facts.month}'s spend in the Actions cache, so it reads the month from GitHub's job records again, 1,500 runs' jobs a run. Until it has, it turned ${list} off.
+    title: `Budget guard: snapshot lost on ${dayName(at)}, checks off while it reads ${month} again`,
+    text: `**What's wrong:** The budget guard found no snapshot of ${month}'s spend in the Actions cache, so it reads the month from GitHub's job records again, as many runs as that takes. Until it has, it turned ${names(stopped)} off.
 
 **Why it matters:** Meanwhile a merge goes without:
 ${without(stopped)}
 
 **Done when:** The guard has read the month and applied its rule to every check. It files what it turned back on.
 
-${notes(facts)}`,
+${notes(runUrl, [])}`,
+    at,
   };
 }
 
-function rebuiltEvent(back: Guarded[], kept: Guarded[], facts: Facts): Event {
-  const list = (checks: Guarded[]) =>
-    names(checks.map((check) => ({ check: check.name }))) || "none";
+function rebuiltEvent(
+  back: Guarded[],
+  kept: Guarded[],
+  lost: number,
+  at: number,
+  facts: Facts,
+): Event {
+  const list = (checks: Guarded[]) => names(checks) || "none";
   return {
-    title: `Budget guard: read ${facts.month} again after a lost snapshot`,
-    text: `**What's wrong:** The budget guard lost its snapshot of ${facts.month}'s spend and read the month again. With no snapshot it can't tell its own stops from anyone's, so it applied its rule to every check. Turned back on: ${list(back)}. Off until ${facts.until}: ${list(kept)}.${kept.length ? `\n\nA merge goes without:\n${without(kept)}` : ""}
+    title: `Budget guard: read ${monthName(lost)} again after the snapshot lost on ${dayName(lost)}`,
+    text: `**What's wrong:** The budget guard lost its snapshot of ${monthName(lost)}'s spend and read the month again. With no snapshot it can't tell its own stops from anyone's, so it applied its rule to every check. Turned back on: ${list(back)}. Off until ${facts.until}: ${list(kept)}.${kept.length ? `\n\nA merge goes without:\n${without(kept)}` : ""}
 
 **Why it matters:** A check someone had turned off by hand may be back on.
 
 **Done when:** Each check stopped by hand before is off again, in GitHub's Actions tab.
 
-${notes(facts)}`,
+${notes(facts.runUrl, facts.numbers)}`,
+    at,
   };
 }
 
 const workflowPath = (workflow: string) => `actions/workflows/${basename(workflow)}`;
+
+export type Dispatcher = {
+  // Whether `workflow` has a run for `sha` that GitHub created at `since` or later.
+  ranSince: (workflow: string, sha: string, since: number) => Promise<boolean>;
+  dispatch: (workflow: string, ref: string) => Promise<void>;
+};
+
+// Dispatches `workflow` on each head with no run of it since `since`, the time its change was
+// first saved. A run stopped after some dispatches leaves that change saved, so the next run
+// dispatches only the rest.
+export async function dispatchMissing(
+  workflow: string,
+  heads: readonly Head[],
+  since: number,
+  github: Dispatcher,
+): Promise<string[]> {
+  const lines: string[] = [];
+  for (const head of heads) {
+    const at = `${head.ref} (${head.sha.slice(0, 8)})`;
+    if (await github.ranSince(workflow, head.sha, since)) {
+      lines.push(
+        `${basename(workflow)} already ran on ${at} since ${new Date(since).toISOString()}.`,
+      );
+      continue;
+    }
+    await github.dispatch(workflow, head.ref);
+    lines.push(`Dispatched ${basename(workflow)} on ${at}.`);
+  }
+  return lines;
+}
+
+const github: Dispatcher = {
+  async ranSince(workflow, sha, since) {
+    const created = encodeURIComponent(`>=${new Date(since).toISOString()}`);
+    const { total_count } = z
+      .object({ total_count: z.number() })
+      .parse(
+        await gh(`${workflowPath(workflow)}/runs?head_sha=${sha}&created=${created}&per_page=1`),
+      );
+    return total_count > 0;
+  },
+  async dispatch(workflow, ref) {
+    await gh(`${workflowPath(workflow)}/dispatches`, "POST", { ref });
+  },
+};
 
 async function workflowStates(workflows: Iterable<string>): Promise<Map<string, boolean>> {
   const states = new Map<string, boolean>();
@@ -467,12 +671,25 @@ async function workflowStates(workflows: Iterable<string>): Promise<Map<string, 
   return states;
 }
 
+// The workflows whose state a decision needs.
+const watched = (snapshot: Snapshot | null) => [
+  ...GUARDED.map((check) => check.workflow),
+  ...(snapshot?.off ?? []).map((stop) => stop.workflow),
+  ...(snapshot?.changes ?? []).map((found) => found.workflow),
+];
+
 function restore(): Snapshot | null {
   if (!existsSync(SNAPSHOT)) return null;
   const parsed = Snapshot.safeParse(JSON.parse(readFileSync(SNAPSHOT, "utf8")));
   if (!parsed.success)
     console.log(`The snapshot doesn't parse, so it counts as lost: ${parsed.error.message}`);
   return parsed.success ? parsed.data : null;
+}
+
+function restored(): Snapshot {
+  const snapshot = restore();
+  if (!snapshot) throw new Error("No snapshot: the prepare step writes one.");
+  return snapshot;
 }
 
 function save(snapshot: Snapshot): void {
@@ -488,12 +705,15 @@ function output(env: NodeJS.ProcessEnv, values: Record<string, string>): void {
 }
 
 function report(env: NodeJS.ProcessEnv, lines: string[]): void {
+  if (!lines.length) return;
   console.log(lines.join("\n"));
   const summary = lines.map((line) => `- ${line}\n`).join("");
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
 }
 
 const clock = (env: NodeJS.ProcessEnv) => (env.GUARD_NOW ? Date.parse(env.GUARD_NOW) : Date.now());
+const runUrl = (env: NodeJS.ProcessEnv) =>
+  `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
 
 function keys(env: NodeJS.ProcessEnv): void {
   const now = clock(env);
@@ -505,31 +725,45 @@ function keys(env: NodeJS.ProcessEnv): void {
   });
 }
 
-async function plan(env: NodeJS.ProcessEnv): Promise<void> {
+async function prepareStep(env: NodeJS.ProcessEnv): Promise<void> {
+  const snapshot = restore();
+  const decided = prepare({
+    restored: snapshot,
+    states: await workflowStates(watched(snapshot)),
+    now: clock(env),
+    saved: Date.now(),
+    checks: GUARDED,
+    runUrl: runUrl(env),
+  });
+  save(decided.snapshot);
+  report(env, decided.lines);
+  output(env, { changes: String(decided.snapshot.changes.length > 0) });
+}
+
+async function planStep(env: NodeJS.ProcessEnv): Promise<void> {
   const now = clock(env);
-  const restored = restore();
-  const start: Reading = restored ?? { since: 0, jobs: [], running: [] };
+  const snapshot = restored();
+  // GUARD_STARTED is when the job began, in seconds, from its first step.
+  const started = env.GUARD_STARTED ? Number(env.GUARD_STARTED) * 1000 : Date.now();
+  const until = started + Number(env.GUARD_READ_SECONDS ?? READ_SECONDS) * 1000;
   const reading = await read(
-    start,
+    snapshot,
     now,
-    Number(env.GUARD_RUNS ?? RUNS_READ),
     { runs: listRuns, jobs: readJobs },
     timeouts(join(ROOT, ".github/workflows")),
+    () => Date.now() >= until,
   );
-  const states = await workflowStates([
-    ...GUARDED.map((check) => check.workflow),
-    ...(restored?.off ?? []).map((stop) => stop.workflow),
-  ]);
-  const { snapshot, lines } = decide({
-    restored,
+  const decided = plan({
+    restored: snapshot,
     reading,
-    states,
+    states: await workflowStates(watched(snapshot)),
     now,
+    saved: Date.now(),
     line: Number(env.GUARD_LINE ?? LINE),
     checks: GUARDED,
-    runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
+    runUrl: runUrl(env),
   });
-  save(snapshot);
+  save(decided.snapshot);
   // Asking costs no call.
   const { stdout } = await promisify(execFile)("gh", ["api", "rate_limit"]);
   const { remaining, reset } = z
@@ -537,39 +771,41 @@ async function plan(env: NodeJS.ProcessEnv): Promise<void> {
       resources: z.object({ core: z.object({ remaining: z.number(), reset: z.number() }) }),
     })
     .parse(JSON.parse(stdout)).resources.core;
-  lines.push(
+  decided.lines.push(
     `GITHUB_TOKEN calls left this hour: ${remaining}, until ${new Date(reset * 1000).toISOString()}.`,
   );
-  report(env, lines);
-  output(env, { pending: String(snapshot.pending !== null) });
+  report(env, decided.lines);
+  const events = decided.snapshot.events.map(({ title, text }) => ({ title, text }));
+  output(env, {
+    changes: String(decided.snapshot.changes.length > 0),
+    events: JSON.stringify(events),
+  });
 }
 
 async function apply(env: NodeJS.ProcessEnv): Promise<void> {
-  const snapshot = restore();
-  if (!snapshot) throw new Error("No snapshot to apply: the plan step writes one.");
+  const snapshot = restored();
   const lines: string[] = [];
-  for (const change of snapshot.pending?.changes ?? []) {
-    await gh(
-      `${workflowPath(change.workflow)}/${change.to === "on" ? "enable" : "disable"}`,
-      "PUT",
-    );
-    lines.push(`Turned ${change.check} ${change.to}.`);
-    const catchUp = GUARDED.find((check) => check.workflow === change.workflow)?.catchUp;
-    if (change.offSince !== undefined && catchUp) lines.push(await catchUp(change.offSince));
+  for (const found of snapshot.changes) {
+    await gh(`${workflowPath(found.workflow)}/${found.to === "on" ? "enable" : "disable"}`, "PUT");
+    lines.push(`Turned ${found.check} ${found.to}.`);
+    const catchUp = GUARDED.find((check) => check.workflow === found.workflow)?.catchUp;
+    if (found.to === "on" && found.offSince !== undefined && catchUp) {
+      const heads = await catchUp(found.offSince);
+      lines.push(...(await dispatchMissing(found.workflow, heads, found.saved, github)));
+    }
   }
-  const events = snapshot.pending?.events ?? [];
-  save({ ...snapshot, pending: null });
-  if (lines.length) report(env, lines);
-  output(env, { events: JSON.stringify(events) });
+  save({ ...snapshot, changes: [] });
+  report(env, lines);
 }
 
 if (import.meta.main) {
   const command = process.argv[2];
   if (command === "keys") keys(process.env);
-  else if (command === "plan") await plan(process.env);
+  else if (command === "prepare") await prepareStep(process.env);
+  else if (command === "plan") await planStep(process.env);
   else if (command === "apply") await apply(process.env);
   else {
-    console.log("Usage: npx tsx src/tools/budget-guard.ts keys | plan | apply");
+    console.log("Usage: npx tsx src/tools/budget-guard.ts keys | prepare | plan | apply");
     process.exitCode = 2;
   }
 }

@@ -3,7 +3,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Bill, type Pull, report, type RunWithJobs, toRecords } from "../src/tools/ci-usage";
+import {
+  type Bill,
+  type Pull,
+  rateLimit,
+  report,
+  type RunWithJobs,
+  toRecords,
+} from "../src/tools/ci-usage";
 
 const folders: string[] = [];
 afterEach(() => folders.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -556,11 +563,13 @@ function command(
     gh,
     `#!/bin/sh
 ${ghFails ? 'printf "gh: not found\\nmore\\n" >&2; exit 1' : ""}
-file='${dir}'/$(printf %s "\${2%&page=1}" | tr -c 'A-Za-z0-9' '_')
-[ -f "$file" ] && exec cat "$file"
-case "$2" in
-  */actions/runs\\?created=*) echo '{"workflow_runs":[]}' ;;
-  */pulls\\?*) echo '[]' ;;
+[ "$1 $2" = "api --include" ] || exit 1
+file='${dir}'/$(printf %s "\${3%&page=1}" | tr -c 'A-Za-z0-9' '_')
+ok() { printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'; }
+[ -f "$file" ] && { ok; exec cat "$file"; }
+case "$3" in
+  */actions/runs\\?created=*) ok; echo '{"workflow_runs":[]}' ;;
+  */pulls\\?*) ok; echo '[]' ;;
   *) exit 1 ;;
 esac
 `,
@@ -711,5 +720,42 @@ describe("npm run ci:usage", () => {
 
     expect(status).toBe(1);
     expect(printed).toEqual(["Couldn't read CI's runs: gh: not found"]);
+  });
+});
+
+// `gh api --include` prints the status line and headers before the body, on a refusal too.
+describe("GitHub's rate limit", () => {
+  const answer = (status: string, headers: string[]) =>
+    [
+      `HTTP/2.0 ${status}`,
+      "Content-Type: application/json",
+      ...headers,
+      "",
+      '{"message":"m"}',
+    ].join("\r\n");
+
+  it("knows a primary limit: 403 or 429 with no calls left", () => {
+    const found = rateLimit(
+      answer("403 Forbidden", ["X-Ratelimit-Remaining: 0", "X-Ratelimit-Reset: 1796112000"]),
+    );
+    expect(found).toBe(
+      "GitHub's rate limit: no calls left, until 2026-12-01T08:00:00.000Z (HTTP/2.0 403 Forbidden).",
+    );
+    expect(rateLimit(answer("429 Too Many Requests", ["X-Ratelimit-Remaining: 0"]))).toContain(
+      "no calls left",
+    );
+  });
+
+  it("knows a secondary limit by its Retry-After", () => {
+    const found = rateLimit(
+      answer("403 Forbidden", ["Retry-After: 60", "X-Ratelimit-Remaining: 4000"]),
+    );
+    expect(found).toBe("GitHub's rate limit: asked to wait 60 s (HTTP/2.0 403 Forbidden).");
+  });
+
+  it("takes no other refusal for one", () => {
+    expect(rateLimit(answer("403 Forbidden", ["X-Ratelimit-Remaining: 4000"]))).toBeNull();
+    expect(rateLimit(answer("404 Not Found", ["X-Ratelimit-Remaining: 0"]))).toBeNull();
+    expect(rateLimit("")).toBeNull();
   });
 });

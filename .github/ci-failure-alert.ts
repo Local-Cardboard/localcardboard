@@ -10,6 +10,8 @@
 //   node .github/ci-failure-alert.ts file --dry-run prints the GraphQL, sends nothing
 // The name is the issue's title. While an issue with that title is open, the same failure
 // adds nothing: an issue is never a log that comments keep adding to (docs/agents/linear.md).
+// An event adds nothing once an issue in any state has its title: its caller sends it again
+// on every run until one gets through.
 // It lives beside its workflow, not in src: it never runs in the app, and src's server code
 // may not call fetch (decision 136), while the app's HTTP client only reads.
 import { execFileSync } from "node:child_process";
@@ -152,38 +154,47 @@ type Issue = {
 type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
 /** Files `failure` unless an open issue has its name, and says what it did. */
-export function fileFailure(failure: Failure, send: Send): Promise<string> {
-  return fileIssue(failure.title, LABELS, (before) => describe(failure, before), send);
+export async function fileFailure(failure: Failure, send: Send): Promise<string> {
+  const issues = await search(failure.title, send);
+  const open = issues.find((issue) => !CLOSED.includes(issue.state.type));
+  if (open)
+    return `${open.identifier} is open for this failure, so this run adds nothing: ${open.url}`;
+  const [before] = issues.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return fileIssue(failure.title, LABELS, describe(failure, before), before, send);
 }
 
-/** Files `event` with its own text unless an open issue has its title. */
-export function fileEvent(event: Event, send: Send): Promise<string> {
-  const describeEvent = (before: Issue | undefined) =>
-    before
-      ? `${event.text}\n\nThe same event was filed before as [${before.identifier}](${before.url}), now closed.`
-      : event.text;
-  return fileIssue(event.title, EVENT_LABELS, describeEvent, send);
+/**
+ * Files `event` with its own text unless an issue in any state has its title. The caller
+ * names one event once in its title and sends it on every run until a run gets through, so a
+ * closed issue with that title is this event, not a new one.
+ */
+export async function fileEvent(event: Event, send: Send): Promise<string> {
+  const [filed] = await search(event.title, send);
+  if (filed)
+    return `${filed.identifier} has this event's title, so this run adds nothing: ${filed.url}`;
+  return fileIssue(event.title, EVENT_LABELS, event.text, undefined, send);
+}
+
+async function search(title: string, send: Send): Promise<Issue[]> {
+  const { issues } = (await send(SEARCH, { team: TEAM, title })) as {
+    issues: { nodes: Issue[] };
+  };
+  return issues.nodes;
 }
 
 async function fileIssue(
   title: string,
   labelIds: string[],
-  describeIssue: (before: Issue | undefined) => string,
+  description: string,
+  before: Issue | undefined,
   send: Send,
 ): Promise<string> {
-  const { issues } = (await send(SEARCH, { team: TEAM, title })) as {
-    issues: { nodes: Issue[] };
-  };
-  const open = issues.nodes.find((issue) => !CLOSED.includes(issue.state.type));
-  if (open)
-    return `${open.identifier} is open for this failure, so this run adds nothing: ${open.url}`;
-  const [before] = issues.nodes.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
   const input = {
     teamId: TEAM,
     stateId: TRIAGE,
     labelIds,
     title,
-    description: describeIssue(before),
+    description,
   };
   const { issueCreate } = (await send(CREATE, { input })) as {
     issueCreate: {

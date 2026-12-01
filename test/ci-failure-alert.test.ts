@@ -219,17 +219,14 @@ describe("filing an event in Linear", () => {
     });
   });
 
-  it("adds nothing while an issue with its title is open, and links a closed one", async () => {
-    const open = linearStandIn([{ identifier: "LCB-5", createdAt: "2026-12-02", type: "triage" }]);
-    expect(await fileEvent(EVENT, open.send)).toContain("LCB-5 is open");
-    expect(open.sent).toHaveLength(1);
-
-    const closed = linearStandIn([
-      { identifier: "LCB-5", createdAt: "2026-11-02", type: "completed" },
-    ]);
-    expect(await fileEvent(EVENT, closed.send)).toContain("Filed LCB-9, linked to LCB-5");
-    const { description } = closed.sent[1]!.variables.input as { description: string };
-    expect(description).toContain("[LCB-5](https://linear.app/lcb/issue/LCB-5)");
+  // The guard sends an event on every run until one gets through, so an issue with its
+  // title, even one closed since, is that event filed already.
+  it("files an event once: nothing once an issue in any state has its title", async () => {
+    for (const type of ["triage", "completed", "canceled"]) {
+      const linear = linearStandIn([{ identifier: "LCB-5", createdAt: "2026-12-02", type }]);
+      expect(await fileEvent(EVENT, linear.send)).toContain("LCB-5 has this event's title");
+      expect(linear.sent).toHaveLength(1);
+    }
   });
 });
 

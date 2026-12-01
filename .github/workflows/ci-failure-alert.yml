@@ -11,8 +11,9 @@ on:
   workflow_call:
     inputs:
       # An event that isn't a failed job, which the caller names: a JSON object with the
-      # issue's title and text. The budget guard passes one when it turns a check off. It
-      # is filed by its title like a failure, labelled Improvement instead of Bug.
+      # issue's title and text. The budget guard passes one when it turns a check off, on
+      # every run until one gets through. It is filed once by its title, whatever state that
+      # issue is in, labelled Improvement instead of Bug.
       event:
         type: string
         default: ""
