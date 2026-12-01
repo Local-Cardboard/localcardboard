@@ -302,9 +302,26 @@ export default defineConfig({
         "design-system/no-template-classname": "error",
         "design-system/prefer-shorthand": "error",
         "design-system/primitive-naming": "error",
-        "design-system/wrapped-libraries": "error",
+        // outtrue's own list, and cmdk, which src/components/ui/command.tsx wraps.
+        "design-system/wrapped-libraries": [
+          "error",
+          {
+            libraries: [
+              "@base-ui/react",
+              "@base-ui-components/react",
+              "@radix-ui/",
+              "radix-ui",
+              "@headlessui/react",
+              "@ark-ui/react",
+              "react-aria-components",
+              "cmdk",
+            ],
+          },
+        ],
         // Beyond recommended: components read Tier 2 colour tokens only (decision 128), and
-        // a style object holds no fixed value.
+        // a style object holds no fixed value. Each token holds its own dark value, so a
+        // dark: colour at a call site goes around it.
+        "design-system/no-theme-overrides": "error",
         "design-system/semantic-tokens-only": "error",
         "design-system/no-inline-style": "error",
         // What @shadcn/lint caught and outtrue doesn't (decision 130).
@@ -316,6 +333,14 @@ export default defineConfig({
           "error",
           { layers: ["src/components/ui", "src/components", "src/app"] },
         ],
+      },
+    },
+    {
+      // The one outtrue rule that reads shadcn's source: each file in src/components/ui
+      // has its line in the component index, and each line there still has its file.
+      files: ["src/components/ui/**"],
+      rules: {
+        "design-system/index-in-sync": ["error", { index: "src/components/INDEX.md" }],
       },
     },
     {

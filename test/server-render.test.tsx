@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -401,10 +401,21 @@ const COMPONENTS: Record<
 };
 
 describe("each ready-made component", () => {
+  const files = readdirSync(new URL("../src/components/ui", import.meta.url)).map((file) =>
+    file.replace(/\.tsx$/, ""),
+  );
+
   it("has a drawing here for every file in src/components/ui", () => {
-    const files = readdirSync(new URL("../src/components/ui", import.meta.url));
-    expect(Object.keys(COMPONENTS).sort()).toEqual(
-      files.map((file) => file.replace(/\.tsx$/, "")).sort(),
+    expect(Object.keys(COMPONENTS).sort()).toEqual(files.toSorted());
+  });
+
+  // outtrue's index-in-sync counts a file named anywhere in the index, and checks only
+  // the last part of a row's path, so a row can go or name a wrong folder unseen.
+  it("has a row of its own in src/components/INDEX.md, ending with its import path", () => {
+    const index = readFileSync(new URL("../src/components/INDEX.md", import.meta.url), "utf8");
+    const rows = index.split("\n").filter((line) => /^- \w+: /.test(line));
+    expect(rows.map((row) => /`([^`]+)`$/.exec(row)?.[1]).sort()).toEqual(
+      files.map((file) => `@/components/ui/${file}`).sort(),
     );
   });
 
