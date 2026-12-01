@@ -63,7 +63,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}
+          key: ${{ steps.keys.outputs.key }}-final
           restore-keys: |
             guard-${{ steps.keys.outputs.month }}-
             guard-${{ steps.keys.outputs.previous }}-
@@ -71,8 +71,10 @@ jobs:
       # Each decision is saved, and the save checked, before its changes are made, so a run
       # stopped in between leaves them for the next run, not a stop it would take for a
       # person's. actions/cache/save only warns when its upload fails: the lookup of the exact
-      # key after it fails the job instead. Only the steps that call GitHub get the token, not
-      # the dependencies installed above.
+      # key after it fails the job instead. The lookup also takes a longer key that starts
+      # with it, and passes then with cache-hit false, so the step after it fails unless it
+      # found that key itself; and no key here starts with another. Only the steps that call
+      # GitHub get the token, not the dependencies installed above.
       - name: Decide from the snapshot and the date
         id: prepare
         env:
@@ -85,16 +87,23 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}-1
+          key: ${{ steps.keys.outputs.key }}-pending-1
 
       - name: Check that save
+        id: saved-1
         if: steps.prepare.outputs.changes == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}-1
+          key: ${{ steps.keys.outputs.key }}-pending-1
           lookup-only: true
           fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.saved-1.outcome == 'success' && steps.saved-1.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
 
       - name: Make its changes
         if: steps.prepare.outputs.changes == 'true'
@@ -115,16 +124,23 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}-2
+          key: ${{ steps.keys.outputs.key }}-pending-2
 
       - name: Check the decision's save
+        id: saved-2
         if: steps.plan.outputs.changes == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}-2
+          key: ${{ steps.keys.outputs.key }}-pending-2
           lookup-only: true
           fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.saved-2.outcome == 'success' && steps.saved-2.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
 
       - name: Make the read's changes
         if: steps.plan.outputs.changes == 'true'
@@ -137,25 +153,34 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}
+          key: ${{ steps.keys.outputs.key }}-final
 
       - name: Check the snapshot's save
+        id: saved-final
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
-          key: ${{ steps.keys.outputs.key }}
+          key: ${{ steps.keys.outputs.key }}-final
           lookup-only: true
           fail-on-cache-miss: true
 
-  # Each event the guard raised in the last 7 days (a check turned off, a lost snapshot), on
-  # every run: ci-failure-alert.yml files an event's title once, in any state, so a run
-  # stopped before this or a Linear error delays its issue by a run. Only main can reach the
-  # key.
+      - name: Fail unless it found that key itself
+        if: steps.saved-final.outcome == 'success' && steps.saved-final.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
+
+  # Each event the guard raised (a check turned off, a lost snapshot), on every run until a
+  # run's job for it succeeds: the next run reads this run's jobs by these names to see which
+  # did. ci-failure-alert.yml files an event's title once, in any state, so a run stopped
+  # before this or a Linear error delays its issue, and never doubles it. One event failing
+  # leaves the others to finish. Only main can reach the key.
   tell:
     name: Tell Linear (${{ matrix.event.title }})
     needs: guard
     if: needs.guard.outputs.events != '[]' && needs.guard.outputs.events != ''
     strategy:
+      fail-fast: false
       matrix:
         event: ${{ fromJSON(needs.guard.outputs.events) }}
     permissions:

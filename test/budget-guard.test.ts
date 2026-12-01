@@ -2,12 +2,16 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  applyChanges,
   type Dispatcher,
+  dispatcher,
   dispatchMissing,
+  type GitHub,
   plan,
   prepare,
   type Read,
   read,
+  readAndPlan,
   rule,
   type Snapshot,
   type Spend,
@@ -28,7 +32,8 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 // When a change is saved, by the runner's clock.
 const SAVED = Date.parse("2026-12-01T06:00:00Z");
-const RUN_URL = "https://github.com/o/r/actions/runs/9";
+const RUN_ID = 9;
+const RUN_URL = `https://github.com/o/r/actions/runs/${RUN_ID}`;
 
 const money = (over: Partial<Spend> = {}): Spend => ({
   soFar: 10_000,
@@ -47,8 +52,8 @@ describe("the rule", () => {
     // deep: 10,000 + 611 x 10 + 100 x 0.25 + 41 = 16,176. every-word: 10,000 + (611 + 100)
     // x 10 + 30 x 0.25 + 41 = 17,158.5, past 17,150.
     expect(rule(money(), CHECKS, 17_150)).toEqual([
-      { name: "deep", forecast: 16_176, on: true, with: null },
-      { name: "every-word", forecast: 17_158.5, on: false, with: null },
+      { name: "deep", forecast: 16_176, on: true },
+      { name: "every-word", forecast: 17_158.5, on: false },
     ]);
     expect(rule(money({ required: 610 }), CHECKS, 17_150).map((v) => v.on)).toEqual([true, true]);
   });
@@ -60,16 +65,18 @@ describe("the rule", () => {
     });
   });
 
-  it("turns each lower check off with a higher one, and says so when its own forecast was under", () => {
-    // deep's 6 hours alone cross: 13,050 + 4,000 + 400 x 0.25 + 41 = 17,191. Without deep's
-    // rate every-word would fit, 17,098.5, which model.mjs would keep on.
+  // model.mjs judges every-word without the rate of a deep it has just turned off. Turning
+  // every-word off with deep would cost it the rest of the month for nothing.
+  it("judges a lower check on its own forecast, without the rate of a higher one it turns off", () => {
+    // 10 days left. deep: 13,050 + 400 x 10 + 400 x 0.25 + 41 = 17,191, past 17,150.
+    // every-word without deep's rate: 13,050 + 4,000 + 30 x 0.25 + 41 = 17,098.5, under it.
     const rates = new Map([
       ["deep", 400],
       ["every-word", 30],
     ]);
     expect(rule(money({ soFar: 13_050, required: 400, rates }), CHECKS, 17_150)).toEqual([
-      { name: "deep", forecast: 17_191, on: false, with: null },
-      { name: "every-word", forecast: 17_098.5, on: false, with: "deep" },
+      { name: "deep", forecast: 17_191, on: false },
+      { name: "every-word", forecast: 17_098.5, on: true },
     ]);
   });
 
@@ -77,15 +84,15 @@ describe("the rule", () => {
     // deep kept: 16,176 past a line of 16,000. every-word carries deep's 100 a day: 17,158.5.
     const kept = [{ ...DEEP, kept: true }, EVERY_WORD];
     expect(rule(money(), kept, 16_000)).toEqual([
-      { name: "deep", forecast: 16_176, on: true, with: null },
-      { name: "every-word", forecast: 17_158.5, on: false, with: null },
+      { name: "deep", forecast: 16_176, on: true },
+      { name: "every-word", forecast: 17_158.5, on: false },
     ]);
   });
 
   it("leaves a check that is already off out of the forecasts after it", () => {
     // every-word alone: 13,000 + 400 x 10 + 7.5 + 41. With deep on it would add 1,000.
     const found = rule(money({ soFar: 13_000, required: 400 }), [EVERY_WORD], 17_150);
-    expect(found).toEqual([{ name: "every-word", forecast: 17_048.5, on: true, with: null }]);
+    expect(found).toEqual([{ name: "every-word", forecast: 17_048.5, on: true }]);
   });
 });
 
@@ -145,7 +152,7 @@ function source(
 
 const EMPTY = { since: 0, jobs: [], running: [] };
 const TEN = () => 10;
-const NEVER = () => false;
+const NEVER = () => null;
 
 describe("reading GitHub's job records", () => {
   it("prices each Blacksmith job that ended, once, and reserves those still running", async () => {
@@ -184,10 +191,12 @@ describe("reading GitHub's job records", () => {
     expect(found.running).toEqual([{ id: 11, reserve: 16, seen: NOW }]);
   });
 
-  it("stops when its time runs out, the least recently updated first, and the next read carries on", async () => {
+  it("stops when told to, the least recently updated first, and the next read carries on", async () => {
     const runs = [run(3, "a", 1), run(1, "a", 5), run(2, "a", 3)];
     const github = source(runs, { 3: [job(31, TWO, 1, 1)] });
-    const first = await read(EMPTY, NOW, github, TEN, () => github.asked.length >= 2);
+    const first = await read(EMPTY, NOW, github, TEN, () =>
+      github.asked.length >= 2 ? "its time ran out" : null,
+    );
     expect(github.asked).toEqual([1, 2]);
     expect(first).toMatchObject({ complete: false, done: 2, due: 3, since: NOW - HOUR });
     expect(first.stopped).toBe("its time ran out");
@@ -281,6 +290,7 @@ const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
   off: [],
   overridden: [],
   events: [],
+  sent: null,
   changes: [],
   ...over,
 });
@@ -315,12 +325,14 @@ const planned = (over: Partial<Parameters<typeof plan>[0]>) =>
     line: 17_150,
     checks: CHECKS,
     runUrl: RUN_URL,
+    runId: RUN_ID,
     ...over,
   });
 const prepared = (over: Partial<Parameters<typeof prepare>[0]>) =>
   prepare({
     restored: snapshot(),
     states: states(true, true),
+    sentJobs: [],
     now: NOW,
     saved: SAVED,
     checks: CHECKS,
@@ -335,7 +347,7 @@ const titles = (decided: { snapshot: Snapshot }) =>
 describe("turning checks off", () => {
   it("turns a check off until the 1st, saved before it is made, and files why", () => {
     const decided = planned({ line: 0 });
-    expect(decided.snapshot.off.map((stop) => stop.check)).toEqual(["every-word", "deep"]);
+    expect(decided.snapshot.off.map((stop) => stop.check)).toEqual(["deep", "every-word"]);
     expect(decided.snapshot.changes).toContainEqual({
       check: "deep",
       workflow: DEEP.workflow,
@@ -348,25 +360,32 @@ describe("turning checks off", () => {
     expect(deep.text).toContain(`run ${RUN_URL}`);
   });
 
-  // A run stopped between the two calls must leave every-word off and deep on, never the
-  // other way round.
+  // A run stopped between the two calls leaves deep, the higher priority, on.
   it("turns several checks off the lowest priority first", () => {
     expect(turns(planned({ line: 0 }))).toEqual(["every-word off", "deep off"]);
   });
 
-  it("files one issue per check, and says when one went off only with a higher one", () => {
-    // 11 days left. deep: 12,700 + 400 x 11 + 400 x 0.25 = 17,200, past 17,150 on its own 6
-    // hours. every-word, without deep's rate: 17,100, under it.
-    const reading = { ...DONE, jobs: jobsFor({ soFar: 12_700, required: 400, deep: 400 }) };
+  it("files one issue per check it turns off, each on its own forecast", () => {
+    // 11 days left. deep: 12,800 + 400 x 11 + 400 x 0.25 = 17,300. every-word, without deep's
+    // rate: 17,200. Both past 17,150.
+    const reading = { ...DONE, jobs: jobsFor({ soFar: 12_800, required: 400, deep: 400 }) };
     const decided = planned({ reading, now: DEC_21 });
-    expect(titles(decided).toSorted()).toEqual([
+    expect(titles(decided)).toEqual([
       "Budget guard: deep off until Jan 1, 2027",
       "Budget guard: every-word off until Jan 1, 2027",
     ]);
-    const [everyWord, deep] = decided.snapshot.events;
-    expect(deep!.text).toContain("forecast with deep on reached 17,200 pool minutes, at or past");
-    expect(everyWord!.text).toContain("it turned deep off in the same run");
-    expect(everyWord!.text).toContain("was 17,100 pool minutes, under its line");
+    const [deep, everyWord] = decided.snapshot.events;
+    expect(deep!.text).toContain("forecast with deep on reached 17,300 pool minutes, at or past");
+    expect(everyWord!.text).toContain("forecast with every-word on reached 17,200 pool minutes");
+  });
+
+  it("keeps every-word on when deep goes off and every-word's own forecast fits", () => {
+    // deep: 12,700 + 4,400 + 100 = 17,200. every-word without deep's rate: 17,100.
+    const reading = { ...DONE, jobs: jobsFor({ soFar: 12_700, required: 400, deep: 400 }) };
+    const decided = planned({ reading, now: DEC_21 });
+    expect(turns(decided)).toEqual(["deep off"]);
+    expect(titles(decided)).toEqual(["Budget guard: deep off until Jan 1, 2027"]);
+    expect(decided.lines).toContain("every-word: forecast 17,100, stays on.");
   });
 
   it("changes nothing under the line", () => {
@@ -410,6 +429,106 @@ function jobsFor({ soFar, required, deep }: { soFar: number; required: number; d
   ];
 }
 
+// GitHub with `calls` calls left this hour, shared with other workflows that take
+// `othersTake` after each of this run's calls, which it learns of only from its next answer.
+// With none left GitHub refuses as its rate limit does. A workflow is on until turned off.
+function limitedGitHub(calls: number, runs: GitHubRun[], othersTake = 0) {
+  let left = calls;
+  let answered: number | null = null;
+  const turned: string[] = [];
+  const take = () => {
+    if (left <= 0) throw new RateLimited("GitHub's rate limit: no calls left.");
+    left--;
+    answered = left;
+    left -= Math.min(left, othersTake);
+  };
+  const github: GitHub = {
+    left: () => answered,
+    states: async (workflows) => {
+      const found = new Map<string, boolean>();
+      for (const workflow of new Set(workflows)) {
+        take();
+        found.set(workflow, !turned.includes(workflow));
+      }
+      return found;
+    },
+    runs: async () => {
+      take();
+      return runs;
+    },
+    jobs: async () => {
+      take();
+      return [];
+    },
+    turn: async (workflow) => {
+      take();
+      turned.push(workflow);
+    },
+    ranSince: async () => {
+      take();
+      return false;
+    },
+    dispatch: async () => {
+      take();
+    },
+  };
+  return { github, turned };
+}
+
+describe("a read GitHub's rate limit cuts short", () => {
+  // 17,160 pool minutes known from earlier reads, past 17,150, and one check, on.
+  const restored = snapshot({
+    jobs: [{ id: 1, workflow: ".github/workflows/ci.yml", started: NOW - DAY, pool: 17_160 }],
+  });
+  const runs = [run(1, "a", 3), run(2, "a", 2), run(3, "a", 1)];
+  const decide = (github: GitHub, reserve: number) =>
+    readAndPlan({
+      restored,
+      now: NOW,
+      saved: SAVED,
+      line: 17_150,
+      checks: [DEEP],
+      runUrl: RUN_URL,
+      runId: RUN_ID,
+      github,
+      timeoutOf: TEN,
+      outOfTime: () => false,
+      reserve,
+    });
+
+  it("still decides when other workflows' calls run the hour out mid-read: the states come first", async () => {
+    // Reading deep's state leaves 299, which other workflows then take; listing the runs is
+    // refused.
+    const { github } = limitedGitHub(300, runs, 300);
+    const decided = await decide(github, 200);
+    expect(turns(decided)).toEqual(["deep off"]);
+    expect(decided.snapshot.since).toBe(restored.since);
+    expect(decided.lines).toContain(
+      "Stopped short: GitHub's rate limit: no calls left. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.",
+    );
+  });
+
+  it("stops with calls left for the rest of the run, and makes its changes with them", async () => {
+    // 5 calls: deep's state, the listing and run 1's jobs; the 2 left are kept, and turning
+    // deep off takes one.
+    const { github, turned } = limitedGitHub(5, runs);
+    const decided = await decide(github, 2);
+    expect(decided.lines).toContain(
+      "Read the jobs of 1 of 3 runs GitHub updated since the last read.",
+    );
+    expect(decided.lines).toContainEqual(
+      expect.stringContaining(
+        "Stopped short: GITHUB_TOKEN has 2 calls left this hour, within the 2 the run keeps",
+      ),
+    );
+    expect(decided.snapshot.since).toBe(NOW - 2 * HOUR);
+    expect(turns(decided)).toEqual(["deep off"]);
+    const applied = await applyChanges(decided.snapshot, github, [DEEP]);
+    expect(turned).toEqual([DEEP.workflow]);
+    expect(applied.snapshot.changes).toEqual([]);
+  });
+});
+
 describe("a check someone turned back on", () => {
   const restored = snapshot({ off: [stopOf(DEEP)] });
 
@@ -449,18 +568,50 @@ describe("a check someone turned back on", () => {
   });
 });
 
+// GitHub's record of the job that files an event, in the run that sent it.
+const fileJob = (title: string, conclusion: string | null): GitHubJob => ({
+  id: 1,
+  name: `Tell Linear (${title}) / File it in Linear`,
+  run_attempt: 1,
+  labels: ["ubuntu-24.04"],
+  runner_name: "GitHub Actions 1",
+  started_at: new Date(NOW).toISOString(),
+  completed_at: new Date(NOW + 60_000).toISOString(),
+  conclusion,
+});
+
 describe("events", () => {
-  it("sends each event on every run for 7 days, so a run stopped before Linear only delays it", () => {
-    const first = planned({ line: 0 }).snapshot;
-    // The next run: both stops hold, nothing new to decide.
-    const next = planned({ restored: { ...first, changes: [] }, states: states(false, false) });
-    expect(titles(next)).toEqual(titles({ snapshot: first }));
-    const week = planned({
+  const first = planned({ line: 0 }).snapshot;
+  const [deep, everyWord] = titles({ snapshot: first }) as [string, string];
+
+  it("records the run that sends them", () => {
+    expect(first.sent).toBe(RUN_ID);
+    expect(planned({}).snapshot.sent).toBeNull();
+  });
+
+  it("sends each event until a run's job for it succeeds, then no more", () => {
+    // Run 9 filed deep's event; every-word's job failed and its next try was cancelled.
+    const next = prepared({
       restored: { ...first, changes: [] },
       states: states(false, false),
-      now: NOW + 7 * DAY,
+      sentJobs: [fileJob(deep, "success"), fileJob(everyWord, "failure")],
     });
-    expect(titles(week)).toEqual([]);
+    expect(titles(next)).toEqual([everyWord]);
+    expect(next.lines).toEqual([
+      `Told Linear in run 9: ${deep}.`,
+      `Sending again, as run 9's job for it ended failure: ${everyWord}.`,
+    ]);
+    for (const conclusion of ["cancelled", "skipped", null]) {
+      const again = prepared({ restored: first, sentJobs: [fileJob(everyWord, conclusion)] });
+      expect(titles(again)).toEqual([deep, everyWord]);
+    }
+  });
+
+  it("keeps an event no job filed however long that takes", () => {
+    // Linear's key was rejected for a week and more: still sent on Dec 28.
+    const unfiled = { ...first, changes: [] };
+    const late = planned({ restored: unfiled, states: states(false, false), now: NOW + 8 * DAY });
+    expect(titles(late)).toEqual([deep, everyWord]);
   });
 
   it("still sends a stop's event from a run stopped after saving it", () => {
@@ -481,6 +632,8 @@ describe("before the read", () => {
     expect(decided.snapshot.changes).toEqual(saved.changes);
     expect(decided.snapshot.off).toEqual(saved.off);
   });
+
+  const JANUARY = Date.parse("2027-01-01T00:17:00Z");
 
   it("turns its own stops back on at the month's start, the highest priority first, and not a manual stop", () => {
     const november = snapshot({
@@ -518,6 +671,34 @@ describe("before the read", () => {
     expect(turns(prepared({ restored: manual, states: states(false, false), now }))).toEqual([
       "deep on",
     ]);
+  });
+
+  // A run cancelled once it saved every-word off, then deep off, before turning either off.
+  const cancelled = planned({ line: 0 }).snapshot;
+
+  it("drops a stop saved last month that never took effect, and its issue", () => {
+    const decided = prepared({ restored: cancelled, states: states(true, true), now: JANUARY });
+    expect(decided.snapshot).toMatchObject({ month: "2027-01", off: [], changes: [], events: [] });
+    expect(decided.lines).toEqual([
+      "deep: its stop of Dec 20, 2026 never took effect; dropped, and its issue with it.",
+      "every-word: its stop of Dec 20, 2026 never took effect; dropped, and its issue with it.",
+    ]);
+  });
+
+  it("turns back on only the stops that took effect, and keeps their issues", () => {
+    // every-word's stop was made; the run was stopped before deep's.
+    const decided = prepared({ restored: cancelled, states: states(true, false), now: JANUARY });
+    expect(turns(decided)).toEqual(["every-word on"]);
+    expect(titles(decided)).toEqual(["Budget guard: every-word off until Jan 1, 2027"]);
+  });
+
+  it("turns stops made but not yet cleared back on the highest priority first", () => {
+    // Both stops were made, and the run stopped before saving that. Listed every-word first,
+    // they still come back deep first.
+    const restored = { ...cancelled, off: cancelled.off.toReversed() };
+    const decided = prepared({ restored, states: states(false, false), now: JANUARY });
+    expect(turns(decided)).toEqual(["deep on", "every-word on"]);
+    expect(titles(decided)).toEqual(titles({ snapshot: cancelled }));
   });
 
   it("with no snapshot, turns every check off, the lowest priority first, and files it", () => {
@@ -562,9 +743,11 @@ describe("a lost snapshot", () => {
 });
 
 describe("dispatching what a check missed while it was off", () => {
-  // GitHub, with the runs each dispatch makes, created when it's made.
-  function stand() {
+  // GitHub, with the runs each dispatch makes. A dispatch's run shows up `lag` dispatches
+  // later, or at once.
+  function stand(lag = 0) {
     const runs: { workflow: string; sha: string; created: number }[] = [];
+    const coming: typeof runs = [];
     let clock = SAVED;
     const dispatched: string[] = [];
     const heads: Record<string, string> = { a: "aaaaaaaaaa", b: "bbbbbbbbbb", c: "cccccccccc" };
@@ -578,7 +761,8 @@ describe("dispatching what a check missed while it was off", () => {
         if (dispatched.length >= github.stopAfter) throw new Error("run stopped");
         clock += 1_000;
         dispatched.push(ref);
-        runs.push({ workflow, sha: heads[ref]!, created: clock });
+        coming.push({ workflow, sha: heads[ref] ?? heads.a!, created: clock });
+        runs.push(...coming.splice(0, coming.length - lag));
       },
     };
     const all = Object.entries(heads).map(([ref, sha]) => ({ ref, sha }));
@@ -602,6 +786,42 @@ describe("dispatching what a check missed while it was off", () => {
     expect(dispatched).toEqual(["a"]);
     expect(lines).toEqual(["Dispatched deep.yml on a (aaaaaaaa)."]);
   });
+
+  // GitHub lists a dispatch's run a moment after the dispatch.
+  it("dispatches a commit two heads share once", async () => {
+    const { github, dispatched } = stand(1);
+    const heads = [
+      { ref: "a", sha: "aaaaaaaaaa" },
+      { ref: "a-again", sha: "aaaaaaaaaa" },
+    ];
+    await dispatchMissing(DEEP.workflow, heads, SAVED, github);
+    expect(dispatched).toEqual(["a"]);
+  });
+
+  it("finds a run GitHub made in the second the change was saved", async () => {
+    const saved = Date.parse("2026-12-01T06:36:58.350Z");
+    const runs: { sha: string; created: number }[] = [];
+    const dispatched: string[] = [];
+    // GitHub records a run's creation in whole seconds and compares `created` at the
+    // precision it's given.
+    const call = async (path: string, method?: string, fields: Record<string, string> = {}) => {
+      if (method === "POST") {
+        dispatched.push(fields.ref!);
+        runs.push({ sha: "aaaaaaaaaa", created: Date.parse("2026-12-01T06:36:58Z") });
+        return null;
+      }
+      const query = new URL(path, "https://api.github.com/").searchParams;
+      const since = Date.parse(query.get("created")!.replace(/^>=/, ""));
+      const sha = query.get("head_sha");
+      return {
+        total_count: runs.filter((found) => found.sha === sha && found.created >= since).length,
+      };
+    };
+    const heads = [{ ref: "a", sha: "aaaaaaaaaa" }];
+    await dispatchMissing(DEEP.workflow, heads, saved, dispatcher(call));
+    await dispatchMissing(DEEP.workflow, heads, saved, dispatcher(call));
+    expect(dispatched).toEqual(["a"]);
+  });
 });
 
 describe("timeouts", () => {
@@ -612,26 +832,43 @@ describe("timeouts", () => {
     expect(timeoutOf(".github/workflows/ci.yml", "Tree check")).toBe(5);
   });
 
-  it("takes the workflow's longest for a job it can't name, and the longest of all for a workflow not here", () => {
+  // GitHub lists the nightly's full CI job, which nightly.yml runs by calling ci.yml, as
+  // `CI / CI`.
+  it("reads a called workflow's job as `<caller> / <called>`", () => {
+    expect(timeoutOf(".github/workflows/nightly.yml", "CI / CI")).toBe(10);
+    expect(timeoutOf(".github/workflows/nightly.yml", "PGlite")).toBe(7);
+  });
+
+  it("takes the longest of a workflow and those it calls for a job it can't name, and the longest of all for a workflow not here", () => {
     expect(timeoutOf(".github/workflows/ci.yml", "arm 2v")).toBe(10);
+    expect(timeoutOf(".github/workflows/nightly.yml", "CI / arm 2v")).toBe(10);
     expect(timeoutOf(".github/workflows/gone.yml", "x")).toBe(15);
   });
 });
 
 describe("the workflow", () => {
   type Step = {
+    id?: string;
     name: string;
     if?: string;
     uses?: string;
     run?: string;
     with?: Record<string, unknown>;
   };
-  const workflow = parse(readFileSync(".github/workflows/budget-guard.yml", "utf8")) as {
-    on: Record<string, unknown>;
-    permissions: object;
-    concurrency: { "cancel-in-progress": boolean };
-    jobs: Record<string, { permissions?: object; steps?: Step[] }>;
+  type Job = {
+    name?: string;
+    permissions?: object;
+    steps?: Step[];
+    strategy?: Record<string, unknown>;
   };
+  const read = (file: string) =>
+    parse(readFileSync(`.github/workflows/${file}`, "utf8")) as {
+      on: Record<string, unknown>;
+      permissions: object;
+      concurrency: { "cancel-in-progress": boolean };
+      jobs: Record<string, Job>;
+    };
+  const workflow = read("budget-guard.yml");
   const steps = workflow.jobs.guard!.steps!;
 
   // GitHub runs a scheduled workflow on the default branch. A run by hand could pick any
@@ -648,7 +885,7 @@ describe("the workflow", () => {
   });
 
   // test/nightly-workflow.test.ts checks that every workflow looks up each cache entry it
-  // saves, since a save only warns when its upload fails. Here: each decision is saved and
+  // saves, and fails unless it finds that key itself. Here: each decision is saved and
   // looked up before its changes are made. A step missing, moved or run on another condition
   // changes this list.
   it("saves each decision, and checks the save, before making its changes, then saves the end", () => {
@@ -663,6 +900,8 @@ describe("the workflow", () => {
         const kind = step.with?.["lookup-only"] ? "check" : "restore";
         return [`${kind} ${step.with?.key}${when}`];
       }
+      const exact = step.if?.match(/^steps\.([\w-]+)\.outcome == 'success' && /)?.[1];
+      if (exact) return [`exact ${exact}`];
       return [];
     });
     const prepared = " if steps.prepare.outputs.changes == 'true'";
@@ -670,17 +909,39 @@ describe("the workflow", () => {
     expect(kinds).toEqual([
       "clock",
       "keys",
-      `restore ${key}`,
+      `restore ${key}-final`,
       "prepare",
-      `save ${key}-1${prepared}`,
-      `check ${key}-1${prepared}`,
+      `save ${key}-pending-1${prepared}`,
+      `check ${key}-pending-1${prepared}`,
+      "exact saved-1",
       `apply${prepared}`,
       "plan",
-      `save ${key}-2${planned}`,
-      `check ${key}-2${planned}`,
+      `save ${key}-pending-2${planned}`,
+      `check ${key}-pending-2${planned}`,
+      "exact saved-2",
       `apply${planned}`,
-      `save ${key}`,
-      `check ${key}`,
+      `save ${key}-final`,
+      `check ${key}-final`,
+      "exact saved-final",
     ]);
+  });
+
+  // A lookup of a key also takes a longer key that starts with it.
+  it("saves under keys none of which starts with another", () => {
+    const saved = steps
+      .filter((step) => step.uses?.startsWith("actions/cache/save@"))
+      .map((step) => String(step.with?.key));
+    const prefixes = saved.flatMap((a) => saved.filter((b) => b !== a && b.startsWith(a)));
+    expect(saved).toHaveLength(3);
+    expect(prefixes).toEqual([]);
+  });
+
+  // The next run finds whether an event got through by its job's name: this job's, then the
+  // failure alert's job that files it.
+  it("names each event's job as the next run looks for it, and lets one fail without stopping the rest", () => {
+    const tell = workflow.jobs.tell!;
+    expect(tell.name).toBe("Tell Linear (${{ matrix.event.title }})");
+    expect(tell.strategy?.["fail-fast"]).toBe(false);
+    expect(read("ci-failure-alert.yml").jobs.file!.name).toBe("File it in Linear");
   });
 });

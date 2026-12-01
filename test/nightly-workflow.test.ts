@@ -5,7 +5,14 @@ import { parse } from "yaml";
 
 const WORKFLOWS = ".github/workflows";
 
-type Step = { name?: string; uses?: string; with?: Record<string, unknown> };
+type Step = {
+  id?: string;
+  name?: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, unknown>;
+};
 type Job = { steps?: Step[] };
 
 function workflow(file: string): { on: Record<string, unknown>; jobs: Record<string, Job> } {
@@ -21,8 +28,10 @@ it("starts the nightly only from its schedule", () => {
 
 // actions/cache/save warns and passes when its upload fails. A lookup of the exact key right
 // after, failing on a miss, makes that a failed job; it also passes when the entry was there
-// already and the save skipped.
-it("looks up every cache entry a workflow saves", () => {
+// already and the save skipped. The lookup also takes a longer key that starts with the one
+// it was given, and passes then with cache-hit false, so the step after it fails unless the
+// lookup found that key itself.
+it("looks up every cache entry a workflow saves, and fails unless it finds that exact key", () => {
   const saves: string[] = [];
   const unchecked: string[] = [];
   for (const file of readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name))) {
@@ -30,20 +39,30 @@ it("looks up every cache entry a workflow saves", () => {
       steps.forEach((save, index) => {
         if (!save.uses?.startsWith("actions/cache/save@")) return;
         saves.push(`${file}: ${id}`);
-        const check = steps[index + 1];
+        const [check, exact] = [steps[index + 1], steps[index + 2]];
         const looksUp =
           check?.uses === save.uses.replace("/save@", "/restore@") &&
+          check.if === save.if &&
           check.with?.path === save.with?.path &&
           check.with?.key === save.with?.key &&
           check.with?.["lookup-only"] === true &&
           check.with?.["fail-on-cache-miss"] === true;
-        if (!looksUp) unchecked.push(`${file}: ${id}: ${save.name}`);
+        const lookup = `steps.${check?.id}`;
+        const failsOnAnotherKey =
+          check?.id !== undefined &&
+          exact?.if === `${lookup}.outcome == 'success' && ${lookup}.outputs.cache-hit != 'true'` &&
+          /\bexit 1\s*$/.test(exact.run ?? "");
+        if (!looksUp || !failsOnAnotherKey) unchecked.push(`${file}: ${id}: ${save.name}`);
       });
     }
   }
 
   expect(saves).toEqual(
-    expect.arrayContaining(["nightly.yml: every-word", "nightly.yml: receipt"]),
+    expect.arrayContaining([
+      "nightly.yml: every-word",
+      "nightly.yml: receipt",
+      "budget-guard.yml: guard",
+    ]),
   );
   expect(unchecked).toEqual([]);
 });

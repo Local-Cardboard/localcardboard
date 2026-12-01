@@ -116,14 +116,23 @@ jobs:
           path: ~/every-word-db
           key: every-word-db-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The save only warns when its upload fails, so look the key up.
+      # The save only warns when its upload fails, so look the key up. The lookup also takes
+      # a longer key that starts with it, with cache-hit false, so the step after it fails
+      # unless it found that key itself.
       - name: Check the dump is saved
+        id: dump-saved
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/every-word-db
           key: every-word-db-${{ github.run_id }}-${{ github.run_attempt }}
           lookup-only: true
           fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.dump-saved.outcome == 'success' && steps.dump-saved.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
 
       - name: Run every word
         run: npm run search -- --every-word
@@ -189,14 +198,22 @@ jobs:
           key: deep-receipt-${{ needs.deep.outputs.inputs }}
 
       # The save only warns when its upload fails, so look the key up. A receipt saved before
-      # is found too.
+      # is found too. The lookup also takes a longer key that starts with it, with cache-hit
+      # false, so the step after it fails unless it found that key itself.
       - name: Check the receipt is saved
+        id: receipt-saved
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deep-receipt
           key: deep-receipt-${{ needs.deep.outputs.inputs }}
           lookup-only: true
           fail-on-cache-miss: true
+
+      - name: Fail unless it found that key itself
+        if: steps.receipt-saved.outcome == 'success' && steps.receipt-saved.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
+          exit 1
 
   pglite:
     name: PGlite

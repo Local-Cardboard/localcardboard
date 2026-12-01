@@ -452,19 +452,46 @@ const call = promisify(execFile);
 // GitHub refused a call for its rate limit, so whatever reads more should stop for now.
 export class RateLimited extends Error {}
 
-// What GitHub said, from `gh api --include`: the status line, the headers, a blank line and
-// the body. A rate limit is 403 or 429 with no calls left or a Retry-After (GitHub's REST
-// docs, "Rate limits for the REST API"); any other refusal is not one.
-export function rateLimit(answer: string): string | null {
-  const [head = ""] = answer.split(/\r?\n\r?\n/);
-  const [status = "", ...lines] = head.split(/\r?\n/);
-  if (!/^HTTP\/\S+ (403|429)\b/.test(status)) return null;
+// What GitHub said, from `gh api --include`: the status line, the headers by lowercase name,
+// then a blank line and the body.
+function head(answer: string): { status: string; headers: Map<string, string> } {
+  const [top = ""] = answer.split(/\r?\n\r?\n/);
+  const [status = "", ...lines] = top.split(/\r?\n/);
   const headers = new Map(
     lines.map((line) => {
       const at = line.indexOf(":");
       return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
     }),
   );
+  return { status, headers };
+}
+
+export type Calls = { remaining: number; reset: number };
+
+// The calls left this hour by GitHub's answer, and when its count starts again, in seconds.
+export function callsIn(answer: string): Calls | null {
+  const { headers } = head(answer);
+  const remaining = Number(headers.get("x-ratelimit-remaining"));
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  return Number.isFinite(remaining) && Number.isFinite(reset) ? { remaining, reset } : null;
+}
+
+// The fewest calls left any answer has given since GitHub's count last started again: calls
+// run several at once, so their answers can come back out of order.
+let calls: Calls | null = null;
+export const callsLeft = (): Calls | null => calls;
+function noteCalls(answer: string): void {
+  const found = callsIn(answer);
+  if (found && (!calls || found.reset > calls.reset || found.remaining < calls.remaining)) {
+    calls = found;
+  }
+}
+
+// A rate limit is 403 or 429 with no calls left or a Retry-After (GitHub's REST docs, "Rate
+// limits for the REST API"); any other refusal is not one.
+export function rateLimit(answer: string): string | null {
+  const { status, headers } = head(answer);
+  if (!/^HTTP\/\S+ (403|429)\b/.test(status)) return null;
   const retry = headers.get("retry-after");
   const reset = Number(headers.get("x-ratelimit-reset"));
   if (retry) return `GitHub's rate limit: asked to wait ${retry} s (${status.trim()}).`;
@@ -492,6 +519,7 @@ export async function gh(
       throw limited ? new RateLimited(limited) : error;
     },
   );
+  noteCalls(answer);
   const body = answer
     .split(/\r?\n\r?\n/)
     .slice(1)

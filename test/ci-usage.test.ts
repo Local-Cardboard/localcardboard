@@ -5,6 +5,7 @@ import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type Bill,
+  callsIn,
   type Pull,
   rateLimit,
   report,
@@ -773,5 +774,13 @@ describe("GitHub's rate limit", () => {
     expect(rateLimit(answer("403 Forbidden", ["X-Ratelimit-Remaining: 4000"]))).toBeNull();
     expect(rateLimit(answer("404 Not Found", ["X-Ratelimit-Remaining: 0"]))).toBeNull();
     expect(rateLimit("")).toBeNull();
+  });
+
+  // The budget guard stops its read while calls are still left, by this count.
+  it("reads the calls left this hour from any answer", () => {
+    const headers = ["X-Ratelimit-Remaining: 212", "X-Ratelimit-Reset: 1796112000"];
+    expect(callsIn(answer("200 OK", headers))).toEqual({ remaining: 212, reset: 1796112000 });
+    expect(callsIn(answer("200 OK", ["X-Ratelimit-Remaining: 212"]))).toBeNull();
+    expect(callsIn("")).toBeNull();
   });
 });
