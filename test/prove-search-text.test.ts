@@ -252,6 +252,7 @@ it.each([
   [["--text", "--a"], "--a"],
   [["--text", "-(-or)"], "-(-or)"],
   [["--text=-a"], "-a"],
+  [["--text", "pow>/!(power"], "pow>/!(power"],
 ])("checks exactly the text given by %j", async (args, text) => {
   const ran = await prove(...args);
 

@@ -698,7 +698,7 @@ function unclosedSlow(text: string, len: number): string {
           }
         }
         let end = valStart + 1;
-        let hasQuoteOrSlash = false;
+        let hasQuoteOrSlash = valFirst === 47;
         while (end < len) {
           const code = codeAt(s, end);
           if (code > 47 && code < 128) {
