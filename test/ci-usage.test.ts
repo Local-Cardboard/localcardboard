@@ -31,7 +31,8 @@ type FakeJob = {
 let ids = 1;
 
 // One workflow run as GitHub lists it, with every attempt's jobs. GitHub last updated it
-// when its last job ended, unless `updated` says when.
+// when its last job ended, unless `updated` says when. It's completed once every job ended,
+// unless `status` says otherwise.
 function fakeRun(fields: {
   workflow?: string;
   event?: string;
@@ -39,16 +40,22 @@ function fakeRun(fields: {
   branch?: string;
   created: number;
   updated?: number;
+  status?: string;
+  conclusion?: string;
   jobs: FakeJob[];
 }): RunWithJobs {
   const id = ids++;
   const ends = fields.jobs.map((job) => job.end ?? job.start ?? fields.created);
+  const status =
+    fields.status ?? (fields.jobs.some((job) => job.end === null) ? "in_progress" : "completed");
   return {
     id,
     path: `.github/workflows/${fields.workflow ?? "ci.yml"}`,
     event: fields.event ?? "pull_request",
     head_sha: fields.sha,
     head_branch: fields.branch ?? `t3/${fields.sha}`,
+    status,
+    conclusion: fields.conclusion ?? (status === "completed" ? "success" : null),
     created_at: at(fields.created),
     updated_at: at(fields.updated ?? Math.max(fields.created, ...ends)),
     html_url: `https://github.com/Local-Cardboard/localcardboard/actions/runs/${id}`,
@@ -175,6 +182,35 @@ describe("ci:usage's figures", () => {
     expect(line(printed, "Time to every answer")).toMatch(/: p90 140 s, p50 140 s /);
   });
 
+  it("counts a push GitHub cancelled before making its CI job, and one with a check GitHub hasn't made jobs for yet", () => {
+    const runs = [
+      fakeRun({
+        sha: "first",
+        branch: "t3/pr",
+        created: 0,
+        jobs: [{ start: 10, end: 65, conclusion: "cancelled" }],
+      }),
+      // GitHub lists no jobs for a run cancelled while it waited, as on PR #831.
+      fakeRun({ sha: "second", branch: "t3/pr", created: 60, conclusion: "cancelled", jobs: [] }),
+      fakeRun({ sha: "third", branch: "t3/pr", created: 120, jobs: [{ start: 130, end: 250 }] }),
+      ciPush("waiting", 1000, 1150),
+      fakeRun({
+        workflow: "every-word.yml",
+        sha: "waiting",
+        created: 1001,
+        status: "queued",
+        jobs: [],
+      }),
+    ];
+
+    const { lines: printed } = reportOf(runs);
+
+    expect(line(printed, "Pushes to ready PRs")).toBe(
+      "Pushes to ready PRs: 1 answered, 2 cancelled by a newer run for their PR, 1 still running",
+    );
+    expect(line(printed, "Time to every answer")).toMatch(/: p90 130 s, p50 130 s /);
+  });
+
   it("keeps a push whose job ran out of time when no newer run for its PR came before the end", () => {
     const runs = [
       fakeRun({ sha: "slow", created: 0, jobs: [{ start: 5, end: 605, conclusion: "cancelled" }] }),
@@ -245,6 +281,20 @@ describe("ci:usage's figures", () => {
     expect(line(printed, "Time to every answer")).toMatch(/: p90 120 s, p50 100 s /);
     expect(line(printed, "Pushes to ready PRs")).toMatch(/^Pushes to ready PRs: 2 answered, /);
     expect(line(printed, "  later CI runs")).toMatch(/: 1 /);
+  });
+
+  it("times a PR pushed back to an earlier commit as a new push", () => {
+    const runs = [
+      fakeRun({ sha: "a", branch: "t3/back", created: 0, jobs: [{ start: 10, end: 150 }] }),
+      fakeRun({ sha: "b", branch: "t3/back", created: 200, jobs: [{ start: 210, end: 350 }] }),
+      fakeRun({ sha: "a", branch: "t3/back", created: 600, jobs: [{ start: 610, end: 1000 }] }),
+    ];
+
+    const { lines: printed } = reportOf(runs);
+
+    expect(line(printed, "Pushes to ready PRs")).toMatch(/^Pushes to ready PRs: 3 answered, /);
+    expect(line(printed, "  later CI runs")).toMatch(/: 0 /);
+    expect(line(printed, "Time to every answer")).toMatch(/: p90 400 s, p50 150 s /);
   });
 
   it("matches a check's run to the push for its own PR when two PRs share a commit", () => {

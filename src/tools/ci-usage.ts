@@ -6,15 +6,17 @@
 //                                 usage` and exits 1 when they are more than 1% apart
 // It asks GitHub through `gh` and Blacksmith through ~/.local/bin/blacksmith, so it runs on
 // the server: CI can't run Blacksmith's CLI.
-// - A push is the first CI run GitHub made for a PR's commit. A later CI run on that commit
-//   (the PR reopened or marked ready for review) is counted apart and not timed.
+// - A push is a CI run for a PR whose commit differs from the PR's CI run before it. A later
+//   CI run on the same commit (the PR reopened or marked ready for review) is counted apart
+//   and not timed.
 // - An answer's time runs from GitHub creating a push's CI run to the end of the last job
 //   that push started, in CI or in a check its changed files chose, matched to the push by
 //   PR and commit, then by time. First attempts only, passes and failures both.
 // - A push is left out and counted when a newer run for its PR cancelled one of its jobs:
 //   a run of that job's workflow, created before the job ended, in a workflow whose
 //   concurrency cancels in progress. Any other cancelled job, a timeout among them, ends an
-//   answer like any other.
+//   answer like any other. A push GitHub cancelled before making its CI job counts as
+//   cancelled, and one with a run GitHub hasn't made jobs for yet as still running.
 // - A pool minute is one minute of 2 vCPU: each job's runtime rounded up to a whole minute,
 //   times vCPUs / 2, times 0.625 on ARM, as Blacksmith bills. A job that never got a runner
 //   isn't billed. 10,000 a month are free, then each costs $0.002.
@@ -70,6 +72,8 @@ const GitHubRun = z.object({
   event: z.string(),
   head_sha: z.string(),
   head_branch: z.string().nullable(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
   html_url: z.string(),
@@ -91,6 +95,8 @@ export type Run = {
   pr: string | null;
   push: number | null;
   created: number;
+  // GitHub lists no jobs for a run cancelled before its jobs were made, or still queued.
+  jobless: "cancelled" | "queued" | null;
   url: string;
 };
 
@@ -157,32 +163,50 @@ export function toRecords(listed: RunWithJobs[], pulls: Pull[]): { runs: Run[]; 
     const pr = prs.get(run.id);
     return pr ? `${pr} ${run.head_sha}` : null;
   };
-  // CI's runs for each PR's commit, oldest first: the first is the push.
-  const ciRuns = new Map<string, RunWithJobs[]>();
+  // CI's runs for each PR, oldest first. A run is a push when its commit differs from the
+  // PR's run before it, so a PR pushed back to an earlier commit pushes again.
+  const byPr = new Map<string, RunWithJobs[]>();
   for (const run of unique) {
-    const pair = pairOf(run);
-    if (pair && run.path === CI) ciRuns.set(pair, [...(ciRuns.get(pair) ?? []), run]);
+    const pr = prs.get(run.id);
+    if (pr && run.path === CI) byPr.set(pr, [...(byPr.get(pr) ?? []), run]);
   }
-  for (const found of ciRuns.values()) found.sort((a, b) => created(a) - created(b) || a.id - b.id);
+  const pushes = new Set<number>();
+  const ciRuns = new Map<string, RunWithJobs[]>();
+  for (const found of byPr.values()) {
+    found.sort((a, b) => created(a) - created(b) || a.id - b.id);
+    found.forEach((run, index) => {
+      if (found[index - 1]?.head_sha !== run.head_sha) pushes.add(run.id);
+      const pair = pairOf(run)!;
+      ciRuns.set(pair, [...(ciRuns.get(pair) ?? []), run]);
+    });
+  }
   // GitHub creates every workflow's run for one push within seconds, so a run answers the
-  // CI run for its PR's commit that GitHub created nearest to it, when that run is the push.
+  // CI run for its PR's commit that GitHub created nearest to it, when that run is a push.
   const pushOf = (run: RunWithJobs): number | null => {
     const pair = pairOf(run);
     const found = pair ? ciRuns.get(pair) : undefined;
     if (!found) return null;
     const apart = (ci: RunWithJobs) => Math.abs(created(ci) - created(run));
     const nearest = run.path === CI ? run : found.reduce((a, b) => (apart(b) < apart(a) ? b : a));
-    return nearest === found[0] ? nearest.id : null;
+    return pushes.has(nearest.id) ? nearest.id : null;
   };
   const seen = new Set<number>();
   const jobs: Job[] = [];
   const runs = unique.map((listedRun): Run => {
-    const run = {
+    const run: Run = {
       id: listedRun.id,
       workflow: listedRun.path,
       pr: prs.get(listedRun.id) ?? null,
       push: pushOf(listedRun),
       created: created(listedRun),
+      jobless:
+        listedRun.jobs.length > 0
+          ? null
+          : listedRun.conclusion === "cancelled"
+            ? "cancelled"
+            : listedRun.status === "completed"
+              ? null
+              : "queued",
       url: listedRun.html_url,
     };
     // A job GitHub lists on two pages is billed once.
@@ -232,18 +256,22 @@ function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlyS
   let kept = 0;
   let running = 0;
   let later = 0;
+  const queued = new Set(runs.filter((run) => run.jobless === "queued").map((run) => run.push));
   for (const run of runs) {
+    if (run.workflow !== CI || !run.pr || !within(run.created, window)) continue;
     // CI skips a draft PR's runs.
-    if (run.workflow !== CI || !run.pr || !within(run.created, window) || !ranCi.has(run.id)) {
-      continue;
-    }
+    if (!ranCi.has(run.id) && !run.jobless) continue;
     if (run.push !== run.id) {
       later++;
       continue;
     }
     const ran = ranFor.get(run.id) ?? [];
-    if (ran.some(superseded)) {
+    if (run.jobless === "cancelled" || ran.some(superseded)) {
       cancelled++;
+      continue;
+    }
+    if (queued.has(run.id)) {
+      running++;
       continue;
     }
     const last = ran.reduce((a, b) =>
