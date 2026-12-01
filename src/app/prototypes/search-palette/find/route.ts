@@ -6,20 +6,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import type { ShopEntry } from "@/lib/shop-file";
 
-type Shop = {
-  slug: string;
-  name: string;
-  street: string;
-  city: string;
-  state: string;
-  phone: string;
-  listed: boolean;
-  hours: Record<string, [string, string][]>;
-  timeZone: string;
-};
-
-const shopItem = (s: Shop) => ({
+const shopItem = (s: ShopEntry) => ({
   key: s.slug,
   name: s.name,
   street: s.street,
@@ -69,8 +58,8 @@ export async function GET(request: Request): Promise<Response> {
   return Response.json(found, { headers });
 }
 
-async function readShops(): Promise<Shop[]> {
-  return JSON.parse(await readFile(join(process.cwd(), "data/shops.json"), "utf8")) as Shop[];
+async function readShops(): Promise<ShopEntry[]> {
+  return JSON.parse(await readFile(join(process.cwd(), "data/shops.json"), "utf8")) as ShopEntry[];
 }
 
 async function recommended(scope: string | null) {

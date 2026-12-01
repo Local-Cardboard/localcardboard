@@ -25,14 +25,15 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
+import type { Hours, ShopEntry, Weekday, WeeklyEventEntry } from "@/lib/shop-file";
 
 type Scope = "cards" | "sets" | "shops";
 export type Anchor = { top: number; left: number; width: number; height: number };
 
 type CardInfo = { setCode: string; setName: string; image: string | null } | null;
-type Answer = { mode: "name" | "syntax"; names: Suggestion[]; text: string };
+type Answer = { mode: "name" | "syntax"; names: Suggestion[]; confident: boolean; text: string };
 
-const EMPTY_ANSWER: Answer = { mode: "name", names: [], text: "" };
+const EMPTY_ANSWER: Answer = { mode: "name", names: [], confident: false, text: "" };
 const cardCache = new Map<string, Promise<CardInfo>>();
 
 function loadCard(s: Suggestion): Promise<CardInfo> {
@@ -41,10 +42,17 @@ function loadCard(s: Suggestion): Promise<CardInfo> {
   if (!found) {
     const q = new URLSearchParams({ key: s.cardKey, face: s.face });
     found = fetch(`/prototypes/search-palette/card?${q}`)
-      .then((r) => r.json() as Promise<CardInfo>)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Card preview failed (${r.status})`);
+        return r.json() as Promise<CardInfo>;
+      })
       .then((card) => {
         if (card?.image) new Image().src = card.image;
         return card;
+      })
+      .catch((err) => {
+        cardCache.delete(id);
+        throw err;
       });
     cardCache.set(id, found);
   }
@@ -52,9 +60,9 @@ function loadCard(s: Suggestion): Promise<CardInfo> {
 }
 
 async function ask(text: string): Promise<SuggestResponse> {
-  return (
-    await fetch(`/api/suggest?q=${encodeURIComponent(text)}`)
-  ).json() as Promise<SuggestResponse>;
+  const response = await fetch(`/api/suggest?q=${encodeURIComponent(text)}`);
+  if (!response.ok) throw new Error(`Suggest failed (${response.status})`);
+  return response.json() as Promise<SuggestResponse>;
 }
 
 // Keep previous names on show between keystrokes so the list and card do not blink out.
@@ -68,8 +76,9 @@ function useSuggest(text: string): Answer {
       .then((body) => {
         if (!live || body.query !== text) return;
         const names = body.mode === "name" ? body.names : [];
-        names.slice(0, 4).forEach((s) => void loadCard(s));
-        setAnswer({ mode: body.mode, names, text });
+        const confident = body.mode === "name" ? body.confident : false;
+        names.slice(0, 4).forEach((s) => void loadCard(s).catch(() => {}));
+        setAnswer({ mode: body.mode, names, confident, text });
       })
       .catch(() => {});
     return () => {
@@ -85,7 +94,9 @@ function useCard(s: Suggestion | undefined): CardInfo | undefined {
   React.useEffect(() => {
     if (!s) return;
     let live = true;
-    void loadCard(s).then((info) => live && setCard({ id, info }));
+    void loadCard(s)
+      .then((info) => live && setCard({ id, info }))
+      .catch(() => {});
     return () => {
       live = false;
     };
@@ -101,7 +112,7 @@ type SetItem = {
   cards: number | null;
   symbol?: string;
 };
-type ShopItem = { key: string; name: string; street: string; place: string; phone: string };
+type ShopItem = { key: string; name: string; street: string; place: string; phone?: string };
 
 type SetDetail = {
   code: string;
@@ -109,16 +120,11 @@ type SetDetail = {
   cards: number;
   top: { name: string; image: string } | null;
 } | null;
-type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
-type WeeklyEvent = { day: Day; startsAt: string; name: string; feeCents?: number };
-type ShopDetail = {
-  postalCode: string;
-  website: string;
-  timeZone: string;
-  hours: Record<Day, [string, string][]>;
-  weeklyEvents: WeeklyEvent[];
-  scheduleCheckedOn: string;
-} | null;
+type Day = Weekday;
+type ShopDetail = Pick<
+  ShopEntry,
+  "postalCode" | "website" | "timeZone" | "hours" | "weeklyEvents" | "scheduleCheckedOn"
+> | null;
 
 const detailCache = new Map<string, Promise<unknown>>();
 
@@ -127,11 +133,18 @@ function loadDetail(kind: "set" | "shop", key: string): Promise<unknown> {
   let found = detailCache.get(id);
   if (!found) {
     found = fetch(`/prototypes/search-palette/detail?${kind}=${encodeURIComponent(key)}`)
-      .then((r) => r.json() as Promise<unknown>)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Detail preview failed (${r.status})`);
+        return r.json() as Promise<unknown>;
+      })
       .then((d) => {
         const image = (d as SetDetail)?.top?.image;
         if (image) new Image().src = image;
         return d;
+      })
+      .catch((err) => {
+        detailCache.delete(id);
+        throw err;
       });
     detailCache.set(id, found);
   }
@@ -143,7 +156,9 @@ function useDetail<T>(kind: "set" | "shop", key: string): T | undefined {
   const [got, setGot] = React.useState<{ id: string; value: T }>();
   React.useEffect(() => {
     let live = true;
-    void loadDetail(kind, key).then((value) => live && setGot({ id, value: value as T }));
+    void loadDetail(kind, key)
+      .then((value) => live && setGot({ id, value: value as T }))
+      .catch(() => {});
     return () => {
       live = false;
     };
@@ -151,46 +166,64 @@ function useDetail<T>(kind: "set" | "shop", key: string): T | undefined {
   return got && got.id === id ? got.value : undefined;
 }
 
-const EMPTY_FOUND: { text: string; items: (SetItem | ShopItem)[] } = { text: "", items: [] };
+type FoundState = { scope: Scope; text: string; items: (SetItem | ShopItem)[] };
+const EMPTY_FOUND: FoundState = { scope: "cards", text: "", items: [] };
 
 // Sets or shops for typed text from the prototype lookup route.
-function useFind(scope: Scope, text: string) {
-  const [found, setFound] = React.useState<{ text: string; items: (SetItem | ShopItem)[] }>(
-    EMPTY_FOUND,
-  );
+function useFind(scope: Scope, text: string): FoundState {
+  const [found, setFound] = React.useState<FoundState>(EMPTY_FOUND);
   const trimmed = text.trim();
   React.useEffect(() => {
     if (scope === "cards" || !trimmed) return;
     let live = true;
     void fetch(`/prototypes/search-palette/find?scope=${scope}&q=${encodeURIComponent(text)}`)
-      .then((r) => r.json() as Promise<(SetItem | ShopItem)[]>)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Find failed (${r.status})`);
+        return r.json() as Promise<(SetItem | ShopItem)[]>;
+      })
       .then((items) => {
-        items.slice(0, 4).forEach((i) => void loadDetail(scope === "sets" ? "set" : "shop", i.key));
-        if (live) setFound({ text, items });
+        items
+          .slice(0, 4)
+          .forEach(
+            (i) => void loadDetail(scope === "sets" ? "set" : "shop", i.key).catch(() => {}),
+          );
+        if (live) setFound({ scope, text, items });
       })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [scope, text, trimmed]);
-  return scope === "cards" || !trimmed ? EMPTY_FOUND : found;
+  return scope === "cards" || !trimmed || found.scope !== scope ? EMPTY_FOUND : found;
 }
 
 const recommendedCache = new Map<Scope, Promise<unknown[]>>();
+
+function loadRecommended(scope: Scope): Promise<unknown[]> {
+  let found = recommendedCache.get(scope);
+  if (!found) {
+    found = fetch(`/prototypes/search-palette/find?scope=${scope}&recommended=1`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Recommendations failed (${r.status})`);
+        return r.json() as Promise<unknown[]>;
+      })
+      .catch((err) => {
+        recommendedCache.delete(scope);
+        throw err;
+      });
+    recommendedCache.set(scope, found);
+  }
+  return found;
+}
 
 function useRecommended(scope: Scope): unknown[] {
   const [got, setGot] = React.useState<{ scope: Scope; items: unknown[] }>();
   React.useEffect(() => {
     if (scope === "cards") return;
-    let found = recommendedCache.get(scope);
-    if (!found) {
-      found = fetch(`/prototypes/search-palette/find?scope=${scope}&recommended=1`).then(
-        (r) => r.json() as Promise<unknown[]>,
-      );
-      recommendedCache.set(scope, found);
-    }
     let live = true;
-    void found.then((items) => live && setGot({ scope, items }));
+    void loadRecommended(scope)
+      .then((items) => live && setGot({ scope, items }))
+      .catch(() => {});
     return () => {
       live = false;
     };
@@ -225,12 +258,14 @@ const recentListeners = new Set<() => void>();
 let recentCacheRaw: string | null | undefined;
 let recentCacheParsed: Recent[] = EMPTY_RECENT;
 let recentSeedStarted = false;
+let recentMutated = false;
 
 function notifyRecentListeners() {
   for (const listener of recentListeners) listener();
 }
 
 function writeRecent(next: Recent[]) {
+  recentMutated = true;
   const raw = JSON.stringify(next);
   recentCacheRaw = raw;
   recentCacheParsed = next;
@@ -291,6 +326,12 @@ export function useRecentlyViewed() {
     recentSeedStarted = true;
     void Promise.all(["Lightning Bolt", "Sol Ring"].map(ask))
       .then((answers) => {
+        if (recentMutated || new URLSearchParams(location.search).get("recent") === "none") return;
+        try {
+          if (localStorage.getItem(RECENT_KEY) !== null) return;
+        } catch {
+          return;
+        }
         const cards = answers.flatMap((a) =>
           a.mode === "name" && a.names[0]
             ? [{ kind: "card" as const, text: a.names[0].name, card: a.names[0] }]
@@ -389,6 +430,7 @@ export function SlidingTabs<T extends string>({
   onChange: (v: T) => void;
 }) {
   const [animate, setAnimate] = React.useState(false);
+  const tabRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
   const activeIndex = Math.max(
     0,
     options.findIndex((o) => o.id === value),
@@ -396,6 +438,21 @@ export function SlidingTabs<T extends string>({
   const pick = (id: T) => {
     if (id !== value) setAnimate(true);
     onChange(id);
+  };
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (options.length === 0) return;
+    let nextIndex: number | undefined;
+    if (e.key === "ArrowRight") nextIndex = (index + 1) % options.length;
+    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + options.length) % options.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = options.length - 1;
+    if (nextIndex === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const nextOption = options[nextIndex];
+    if (!nextOption) return;
+    pick(nextOption.id);
+    tabRefs.current[nextIndex]?.focus();
   };
   const pillStyle: React.CSSProperties = {
     transform: `translateX(${TAB_TRACK_PAD_PX + activeIndex * TAB_WIDTH_PX}px)`,
@@ -408,14 +465,19 @@ export function SlidingTabs<T extends string>({
         style={pillStyle}
         aria-hidden="true"
       />
-      {options.map((o) => (
+      {options.map((o, index) => (
         <ButtonBase
           key={o.id}
+          ref={(el) => {
+            tabRefs.current[index] = el;
+          }}
           type="button"
           role="tab"
+          tabIndex={value === o.id ? 0 : -1}
           aria-selected={value === o.id}
           data-t-tab=""
           onMouseDown={(e) => e.preventDefault()}
+          onKeyDown={(e) => onTabKeyDown(e, index)}
           onClick={() => pick(o.id)}
         >
           {o.label}
@@ -579,7 +641,22 @@ function dayWord(now: number, at: number): string {
 
 type OpenState = { open: boolean; text: string; short: string; wait: number };
 
-function openLine(hours: Record<Day, [string, string][]>, now: number): OpenState {
+const EVENT_FORMAT_LABEL: Record<WeeklyEventEntry["format"], string> = {
+  commander: "Commander",
+  cedh: "cEDH",
+  standard: "Standard",
+  pioneer: "Pioneer",
+  modern: "Modern",
+  legacy: "Legacy",
+  vintage: "Vintage",
+  pauper: "Pauper",
+  draft: "Draft",
+  sealed: "Sealed",
+  other: "Event",
+};
+
+function openLine(hours: Hours | undefined, now: number): OpenState | undefined {
+  if (!hours) return undefined;
   const spans = DAYS.flatMap((day, i) =>
     (hours[day] ?? []).map(([a, b]) => {
       const start = i * 1440 + minutesOf(a);
@@ -613,20 +690,20 @@ function openLine(hours: Record<Day, [string, string][]>, now: number): OpenStat
   };
 }
 
-type RecommendedShop = ShopItem & { hours: Record<Day, [string, string][]>; timeZone: string };
+type RecommendedShop = ShopItem & { hours?: Hours; timeZone: string };
 
-function byOpenNow(shops: RecommendedShop[]): { shop: RecommendedShop; state: OpenState }[] {
+function byOpenNow(
+  shops: RecommendedShop[],
+): { shop: RecommendedShop; state: OpenState | undefined }[] {
+  const rankOf = (state: OpenState | undefined) => (!state ? 2 : state.open ? 0 : 1);
   return shops
     .map((shop) => ({ shop, state: openLine(shop.hours, weekMinute(shop.timeZone)) }))
-    .sort((a, b) =>
-      a.state.open !== b.state.open
-        ? a.state.open
-          ? -1
-          : 1
-        : a.state.open
-          ? b.state.wait - a.state.wait
-          : a.state.wait - b.state.wait,
-    );
+    .sort((a, b) => {
+      const rankDiff = rankOf(a.state) - rankOf(b.state);
+      if (rankDiff !== 0) return rankDiff;
+      if (!a.state || !b.state) return a.shop.name.localeCompare(b.shop.name);
+      return a.state.open ? b.state.wait - a.state.wait : a.state.wait - b.state.wait;
+    });
 }
 
 function fee(cents: number | undefined): string {
@@ -648,11 +725,13 @@ function ShopPane({ shop }: { shop: ShopItem }) {
   const d = useDetail<ShopDetail>("shop", shop.key);
   const now = d ? weekMinute(d.timeZone) : 0;
   const status = d ? openLine(d.hours, now) : undefined;
-  const events = d
-    ? d.weeklyEvents
-        .map((e) => ({ ...e, at: DAYS.indexOf(e.day) * 1440 + minutesOf(e.startsAt) }))
-        .sort((a, b) => ((a.at - now + WEEK) % WEEK) - ((b.at - now + WEEK) % WEEK))
-    : [];
+  const events = (d?.weeklyEvents ?? [])
+    .map((e) => ({
+      ...e,
+      label: e.name ?? EVENT_FORMAT_LABEL[e.format],
+      at: DAYS.indexOf(e.day) * 1440 + minutesOf(e.startsAt),
+    }))
+    .sort((a, b) => ((a.at - now + WEEK) % WEEK) - ((b.at - now + WEEK) % WEEK));
   return (
     <aside data-takeover="pane" className="flex flex-col gap-4 overflow-hidden">
       <div className="flex flex-col gap-1">
@@ -660,7 +739,7 @@ function ShopPane({ shop }: { shop: ShopItem }) {
         <p
           className={cn(
             "flex items-center gap-1.5 text-xs leading-4",
-            status?.open ? "text-success-text" : "text-muted-foreground",
+            status?.open ? "font-medium text-foreground" : "text-muted-foreground",
           )}
         >
           {status && (
@@ -668,11 +747,11 @@ function ShopPane({ shop }: { shop: ShopItem }) {
               aria-hidden="true"
               className={cn(
                 "size-1.5 rounded-full",
-                status.open ? "bg-success" : "bg-border-strong",
+                status.open ? "bg-foreground" : "bg-border-strong",
               )}
             />
           )}
-          {status?.text ?? " "}
+          {status?.text ?? (d ? "Hours not listed" : " ")}
         </p>
       </div>
       <div className="flex flex-col gap-0.5">
@@ -681,15 +760,15 @@ function ShopPane({ shop }: { shop: ShopItem }) {
           {shop.place}
           {d ? ` ${d.postalCode}` : ""}
         </p>
-        <p className={cn(meta, "tabular-nums")}>{shop.phone}</p>
+        {shop.phone && <p className={cn(meta, "tabular-nums")}>{shop.phone}</p>}
         {d && <p className={cn("truncate", meta)}>{siteName(d.website)}</p>}
       </div>
       {events.length > 0 && (
         <div className="flex min-h-0 flex-col gap-2 border-t border-border pt-3">
           <p className={meta}>Weekly events</p>
-          {events.slice(0, 3).map((e) => (
-            <div key={`${e.day}${e.startsAt}${e.name}`} className="flex flex-col">
-              <p data-takeover="event-title">{e.name}</p>
+          {events.slice(0, 3).map((e, i) => (
+            <div key={`${e.day}-${e.startsAt}-${e.label}-${i}`} className="flex flex-col">
+              <p data-takeover="event-title">{e.label}</p>
               <p className={cn(meta, "tabular-nums")}>
                 {dayWord(now, e.at)} · {clock(e.at)}
                 {fee(e.feeCents)}
@@ -1379,6 +1458,8 @@ function PaletteInner({
   const [typed, setTyped] = React.useState(initial);
   const [scope, setScope] = React.useState<Scope>("cards");
   const [selected, setSelected] = React.useState("");
+  const [noneTick, setNoneTick] = React.useState(0);
+  const userNavRef = React.useRef(false);
   const input = React.useRef<HTMLInputElement>(null);
   const clearWrapRef = React.useRef<HTMLDivElement>(null);
   const clearMirrorRef = React.useRef<HTMLDivElement>(null);
@@ -1464,7 +1545,29 @@ function PaletteInner({
         ? setRows.map((s) => `set:${s.key}`)
         : shopRows.map((s) => `shop:${s.key}`)),
   ];
-  const current = rowValues.includes(selected) ? selected : (rowValues[0] ?? "");
+  let defaultSelected = "";
+  if (!query) {
+    defaultSelected = rowValues[0] ?? "";
+  } else if (scope === "cards") {
+    if (answer.text === typed) {
+      if (answer.mode === "syntax") {
+        defaultSelected = syntaxRow
+          ? "syntax"
+          : recentShown[0]?.kind === "syntax" && recentShown[0].text.trim().toLowerCase() === query
+            ? "recent:0"
+            : "";
+      } else if (answer.confident && answer.names[0]) {
+        const topKey = answer.names[0].cardKey;
+        const recentIdx = recentShown.findIndex(
+          (r) => r.kind === "card" && r.card.cardKey === topKey,
+        );
+        defaultSelected = recentIdx >= 0 ? `recent:${recentIdx}` : `card:${topKey}`;
+      }
+    }
+  } else if (found.text === typed) {
+    defaultSelected = rowValues[0] ?? "";
+  }
+  const current = selected && rowValues.includes(selected) ? selected : defaultSelected;
   let showing: Showing;
   const pickedRecent = current.startsWith("recent:")
     ? recentShown[Number(current.slice(7))]
@@ -1560,9 +1663,22 @@ function PaletteInner({
   const handleClear = () => {
     if (!typed) return;
     const prev = typed;
+    userNavRef.current = false;
+    setSelected("");
     setTyped("");
     clearDissolve.trigger(prev);
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+  };
+  const handleScopeChange = (nextScope: Scope) => {
+    userNavRef.current = false;
+    setSelected("");
+    setScope(nextScope);
+  };
+  const armUserNav = () => {
+    userNavRef.current = true;
+    setTimeout(() => {
+      userNavRef.current = false;
+    }, 0);
   };
   const keepInputFocus = (e: React.SyntheticEvent) => {
     if (document.activeElement === input.current) e.preventDefault();
@@ -1574,8 +1690,31 @@ function PaletteInner({
     <>
       <CommandRoot
         shouldFilter={false}
-        value={current}
-        onValueChange={setSelected}
+        value={current || `__none__:${noneTick}`}
+        onValueChange={(next) => {
+          if (!userNavRef.current) {
+            if (!current) setNoneTick((n) => n + 1);
+            return;
+          }
+          userNavRef.current = false;
+          setSelected(next);
+        }}
+        onKeyDown={(e) => {
+          if (
+            e.key === "ArrowDown" ||
+            e.key === "ArrowUp" ||
+            e.key === "Home" ||
+            e.key === "End" ||
+            (e.ctrlKey && (e.key === "n" || e.key === "j" || e.key === "p" || e.key === "k"))
+          ) {
+            armUserNav();
+          }
+        }}
+        onPointerMoveCapture={(e) => {
+          if ((e.target as Element | null)?.closest("[cmdk-item]")) {
+            armUserNav();
+          }
+        }}
         loop
         className="relative z-10 flex size-full flex-col"
       >
@@ -1590,7 +1729,21 @@ function PaletteInner({
               value={typed}
               onValueChange={(value) => {
                 if (value) clearDissolve.stop();
+                userNavRef.current = false;
+                setSelected("");
                 setTyped(value);
+              }}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.nativeEvent.isComposing &&
+                  scope === "cards" &&
+                  !current &&
+                  query
+                ) {
+                  e.preventDefault();
+                  choose({ kind: "syntax", text: typed.trim() });
+                }
               }}
               placeholder={placeholderText}
               data-takeover="input"
@@ -1618,7 +1771,7 @@ function PaletteInner({
           <span data-takeover="divider" aria-hidden="true" />
           <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-              <Pills scope={scope} onScope={setScope} />
+              <Pills scope={scope} onScope={handleScopeChange} />
               <CommandItems data-takeover="group-2">
                 {recentShown.length > 0 && (
                   <CommandSection heading="Recently viewed" data-takeover="section">
@@ -1679,14 +1832,16 @@ function PaletteInner({
                         data-takeover="row"
                       >
                         <span className={plainText}>{shop.name}</span>
-                        <span
-                          className={cn(
-                            "ml-auto shrink-0 text-xs tabular-nums",
-                            state.open ? "text-success-text" : "text-muted-foreground",
-                          )}
-                        >
-                          {state.short}
-                        </span>
+                        {state && (
+                          <span
+                            className={cn(
+                              "ml-auto shrink-0 text-xs tabular-nums",
+                              state.open ? "text-foreground" : "text-muted-foreground",
+                            )}
+                          >
+                            {state.short}
+                          </span>
+                        )}
                       </CommandRow>
                     ))}
                   </CommandSection>

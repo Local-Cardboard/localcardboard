@@ -12,22 +12,26 @@ type Scheme = "light" | "dark";
 
 const KEY = "lcb-prototype-color-scheme";
 const storageListeners = new Set<() => void>();
+let storedChoice: Scheme | null | undefined;
 
 function readStored(): Scheme | null {
+  if (storedChoice !== undefined) return storedChoice;
   try {
     const v = localStorage.getItem(KEY);
-    return v === "light" || v === "dark" ? v : null;
+    storedChoice = v === "light" || v === "dark" ? v : null;
   } catch {
-    return null;
+    storedChoice = null;
   }
+  return storedChoice;
 }
 
 function writeStored(v: Scheme | null) {
+  storedChoice = v;
   try {
     if (v) localStorage.setItem(KEY, v);
     else localStorage.removeItem(KEY);
   } catch {
-    // Site data blocked: the theme still changes, it just isn't kept.
+    // Site data blocked: keep the choice in memory for this session.
   }
   for (const listener of storageListeners) listener();
 }
@@ -35,7 +39,10 @@ function writeStored(v: Scheme | null) {
 function subscribeStorage(onStoreChange: () => void) {
   storageListeners.add(onStoreChange);
   const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY) onStoreChange();
+    if (e.key === KEY) {
+      storedChoice = e.newValue === "light" || e.newValue === "dark" ? e.newValue : null;
+      onStoreChange();
+    }
   };
   window.addEventListener("storage", onStorage);
   return () => {

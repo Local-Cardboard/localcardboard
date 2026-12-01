@@ -5,38 +5,49 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { cardPrinting, cardSet } from "@/db/schema";
+import { heldAlone, isCurrent } from "@/db/search/set-lookup";
+import { cardKey, isShown } from "@/db/shown-printings";
+import type { ShopEntry } from "@/lib/shop-file";
 
 const headers = { "Cache-Control": "no-store" };
+
+const belongsToSet = sql`(${cardPrinting.setId} = ${cardSet.scryfallId}
+  OR (${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ${cardSet.code} AND ${heldAlone(cardSet)}))`;
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const shop = url.searchParams.get("shop");
   if (shop) {
-    const shops = JSON.parse(await readFile(join(process.cwd(), "data/shops.json"), "utf8")) as {
-      slug: string;
-    }[];
-    return Response.json(shops.find((s) => s.slug === shop) ?? null, { headers });
+    const shops = JSON.parse(
+      await readFile(join(process.cwd(), "data/shops.json"), "utf8"),
+    ) as ShopEntry[];
+    return Response.json(shops.find((s) => s.listed && s.slug === shop) ?? null, { headers });
   }
-  const code = url.searchParams.get("set") ?? "";
+  const code = (url.searchParams.get("set") ?? "").toLowerCase();
+  if (!code) return Response.json(null, { headers });
   const rows = await getDb().execute(sql`
-    SELECT s.code, s.name, s.released_at::text AS released, s.icon_svg_uri AS symbol,
-      (SELECT count(DISTINCT COALESCE(p.oracle_id, p.scryfall_id))::int FROM card_printing p
-        WHERE p.set_code = s.code) AS cards,
+    SELECT ${cardSet.code} AS code, ${cardSet.name} AS name,
+      ${cardSet.releasedAt}::text AS released, ${cardSet.iconSvgUri} AS symbol,
+      (SELECT count(DISTINCT ${cardKey})::int FROM ${cardPrinting}
+        WHERE ${isShown} AND ${belongsToSet}) AS cards,
       top.name AS top_name, top.image AS top_image
-    FROM card_set s
+    FROM ${cardSet}
     LEFT JOIN LATERAL (
-      SELECT p.data->>'name' AS name,
-        COALESCE(p.data->'image_uris'->>'grid', p.data->'card_faces'->0->'image_uris'->>'grid') AS image
-      FROM card_printing p
-      WHERE p.set_code = s.code AND p.lang = 'en' AND p.data ? 'edhrec_rank'
-        AND NOT COALESCE((p.data->>'reprint')::boolean, false)
-        AND p.data->>'type_line' NOT LIKE 'Basic%'
-      ORDER BY (p.data->>'edhrec_rank')::int,
-        COALESCE((p.data->>'promo')::boolean, false),
-        COALESCE((p.data->>'full_art')::boolean, false),
-        (p.data ? 'frame_effects')
+      SELECT ${cardPrinting.data}->>'name' AS name,
+        COALESCE(${cardPrinting.data}->'image_uris'->>'grid', ${cardPrinting.data}->'card_faces'->0->'image_uris'->>'grid') AS image
+      FROM ${cardPrinting}
+      WHERE ${isShown} AND ${belongsToSet} AND ${cardPrinting.lang} = 'en'
+        AND ${cardPrinting.data} ? 'edhrec_rank'
+        AND NOT COALESCE((${cardPrinting.data}->>'reprint')::boolean, false)
+        AND ${cardPrinting.data}->>'type_line' NOT LIKE 'Basic%'
+      ORDER BY (${cardPrinting.data}->>'edhrec_rank')::int,
+        COALESCE((${cardPrinting.data}->>'promo')::boolean, false),
+        COALESCE((${cardPrinting.data}->>'full_art')::boolean, false),
+        (${cardPrinting.data} ? 'frame_effects')
       LIMIT 1) top ON true
-    WHERE s.code = ${code}`);
+    WHERE ${cardSet.code} = ${code} AND ${isCurrent(cardSet)}
+    LIMIT 1`);
   const row = rows[0] as
     | {
         code: string;
