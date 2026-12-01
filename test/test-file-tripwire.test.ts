@@ -39,9 +39,9 @@ it("warns for each test file over 60 s, and names the slowest", () => {
     testFile("test/c.test.ts", 61),
   ]);
   expect(printed).toEqual([
-    "Slowest test file: test/b.test.ts, 75.0 s; the limit is 60 s.",
-    "::warning file=test/b.test.ts,title=Test file tripwire::test/b.test.ts took 75.0 s, over the 60 s limit.",
-    "::warning file=test/c.test.ts,title=Test file tripwire::test/c.test.ts took 61.0 s, over the 60 s limit.",
+    "Slowest test file: test/b.test.ts, 75040 ms; the limit is 60000 ms.",
+    "::warning file=test/b.test.ts,title=Test file tripwire::test/b.test.ts took 75040 ms, over the 60000 ms limit.",
+    "::warning file=test/c.test.ts,title=Test file tripwire::test/c.test.ts took 61000 ms, over the 60000 ms limit.",
   ]);
 });
 
@@ -50,14 +50,26 @@ it("warns for nothing when every file takes 60 s or less", () => {
     testFile("test/a.test.ts", 60),
     testFile("test/b.test.ts", 12.5),
   ]);
-  expect(printed).toEqual(["Slowest test file: test/a.test.ts, 60.0 s; the limit is 60 s."]);
+  expect(printed).toEqual(["Slowest test file: test/a.test.ts, 60000 ms; the limit is 60000 ms."]);
+});
+
+it("rounds a file's time as Vitest's default reporter prints it", () => {
+  // Vitest prints 60000.4 ms as 60000ms and 60000.5 ms as 60001ms.
+  new TestFileTripwire().onTestRunEnd([
+    testFile("test/a.test.ts", 60.0004),
+    testFile("test/b.test.ts", 60.0005),
+  ]);
+  expect(printed).toEqual([
+    "Slowest test file: test/b.test.ts, 60001 ms; the limit is 60000 ms.",
+    "::warning file=test/b.test.ts,title=Test file tripwire::test/b.test.ts took 60001 ms, over the 60000 ms limit.",
+  ]);
 });
 
 it("counts a file's beforeAll and afterAll hooks", () => {
   // 31 s in each hook around a 5.8 ms test, as the review's repro took.
   new TestFileTripwire().onTestRunEnd([testFile("test/hooks.test.ts", 62.022, 0.0058)]);
   expect(printed).toContain(
-    "::warning file=test/hooks.test.ts,title=Test file tripwire::test/hooks.test.ts took 62.0 s, over the 60 s limit.",
+    "::warning file=test/hooks.test.ts,title=Test file tripwire::test/hooks.test.ts took 62022 ms, over the 60000 ms limit.",
   );
 });
 
@@ -74,4 +86,20 @@ it("prints a notice instead of throwing when it can't measure a file", () => {
     "::notice title=Test file tripwire::Could not measure test files: Error: no diagnostic",
   ]);
   expect(process.exitCode).toBe(exitCode);
+});
+
+it("throws nothing when even its notice fails", () => {
+  const unprintable = {
+    toString() {
+      throw new Error("no string");
+    },
+  };
+  const broken = {
+    relativeModuleId: "test/a.test.ts",
+    diagnostic: () => {
+      throw unprintable;
+    },
+  } as unknown as TestModule;
+  expect(() => new TestFileTripwire().onTestRunEnd([broken])).not.toThrow();
+  expect(printed).toEqual([]);
 });
