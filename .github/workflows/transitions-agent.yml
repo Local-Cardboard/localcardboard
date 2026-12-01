@@ -9,9 +9,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # Only a PR that changes a file the checkout below takes, or this
-    # workflow, runs the score: any other PR's score is main's. No rule on
-    # main requires this check, so a PR the filter skips still merges
-    # (decision 21). test/motion-score-paths.test.ts fails when these paths
+    # workflow, runs the score: any other PR's score is main's. Main requires
+    # only CI, so a PR the filter skips still merges (decision 21).
+    # test/motion-score-paths.test.ts fails when these paths
     # and the checkout's patterns disagree.
     paths:
       - "src/app/**"

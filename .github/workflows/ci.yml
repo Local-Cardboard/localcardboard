@@ -1,10 +1,13 @@
 name: CI
 
-# The bar (decision 21): a PR's CI answers in under 5 minutes at p90, and a
-# month stays inside Blacksmith's 3,000 free minutes. It stays one job: each job
-# is billed rounded up to a whole minute, and splitting lint, typecheck and build
-# into a second job would save about 30 s of wall time for about a minute more
-# billed time a run.
+# The bar (decision 21): every CI answer for a push to a ready PR comes in
+# under 4 minutes at p90, from GitHub creating this run to the end of the last
+# job the push started (checks chosen by the changed files included), hard stop
+# at 5, and Blacksmith's bill stays at or under $15 a month. CI is main's only required check (ruleset protect-main), so keep
+# this job's name and add no path filter. A new check warns first and blocks
+# once proven. Every job has timeout-minutes, 5 or less for a new one. Lint, typecheck, tests and build share one job: each
+# job is billed rounded up to a whole minute, so a second would add about a
+# minute a run to save about 30 s.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -22,8 +25,8 @@ jobs:
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    # Blacksmith's smallest runner: its free 3,000 minutes a month are counted
-    # in 2-CPU minutes, so a bigger runner spends them faster (decision 21).
+    # Blacksmith's smallest runner: it bills in 2-CPU minutes, so a bigger
+    # runner spends the month's $15 faster (decision 21).
     # Test files run two at a time here, one per CPU. One trial on the 4-CPU
     # runner (Nov 18, 2026) took 111 s against 119 s, for twice the minutes.
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -56,9 +59,9 @@ jobs:
       # No path filter on the workflow. Every change runs every step but the
       # search text prover, so a PR, docs-only included, runs the full suite
       # before it reaches main. With no merge queue, a PR's own run is the only
-      # one before it merges (decision 21). If main ever requires this check
-      # again, a filter would also stop it reporting on a PR the filter skips,
-      # and that PR could not merge. The prover runs when the files the change
+      # one before it merges (decision 21). Main requires this check, so a
+      # filter would stop it reporting on a PR the filter skips, and that PR
+      # could not merge. The prover runs when the files the change
       # touches include code it loads, tsconfig.json, .nvmrc or this workflow,
       # and when there is no base to compare with.
       - name: Detect what changed
