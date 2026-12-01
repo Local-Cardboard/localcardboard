@@ -22,12 +22,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A shadow for now: on a push to main it records whether the merge commit's
-  # tree is a PR head's tree whose CI job passed, and changes nothing. The repo
-  # squash-merges, so a head that includes current main squashes to its own
-  # tree, and a pull_request run of that head tested that tree. A later change
-  # skips the ci job on a hit. A miss never fails main; count receipts with the
-  # command in docs/agents/git.md.
+  # A shadow for now: on a push to main it records whether a CI job on the
+  # merged PR's head passed on the exact tree that landed, and changes nothing.
+  # It trusts only the Tested tree notice the ci job writes last, which names
+  # the tree that job checked out, so a retargeted base, a rerun or the merge
+  # method can't make a hit. A later change skips the ci job on a hit. A miss
+  # never fails main; count receipts with the command in docs/agents/git.md.
   tree-check:
     name: Tree check
     if: github.event_name == 'push'
@@ -53,20 +53,34 @@ jobs:
             echo "::notice title=Tree check::$1: $2"
             exit 0
           }
-          pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
-            --jq '"\(length) \(.[0].number) \(.[0].head.sha)"') || receipt miss "lookup failed"
-          read -r count number head <<< "$pulls"
+          [ -n "$TREE" ] || receipt miss "no tree in the push"
+          # GitHub links a fresh merge to its PR seconds after the push.
+          for wait in 10 20 last; do
+            pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+              --jq '"\(length) \(.[0].number) \(.[0].head.sha)"') || receipt miss "lookup failed"
+            read -r count number head <<< "$pulls"
+            [ "$count" = 0 ] && [ "$wait" != last ] || break
+            sleep "$wait"
+          done
           [ "$count" != 0 ] || receipt miss "no PR"
           [ "$count" = 1 ] || receipt miss "more than one PR"
           pr="PR #$number head $head"
-          head_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha) \
-            || receipt miss "lookup failed, $pr"
-          [ "$head_tree" = "$TREE" ] || receipt miss "trees differ, $pr"
           # The job, not the workflow run: a draft's run skips the job.
-          green=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI" \
-            --jq 'any(.check_runs[]; .conclusion == "success")') || receipt miss "lookup failed, $pr"
-          [ "$green" = true ] || receipt miss "no green CI on the head, $pr"
-          receipt hit "same tree and green CI, $pr"
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .id') \
+            || receipt miss "lookup failed, $pr"
+          [ -n "$runs" ] || receipt miss "no green CI on the head, $pr"
+          recorded=
+          for run in $runs; do
+            # A second notice, say one a test printed, never matches.
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$run/annotations?per_page=100" \
+              --jq '[.[] | select(.title == "Tested tree") | .message] | join(" ")') \
+              || receipt miss "lookup failed, $pr"
+            [ "$tested" != "$TREE" ] || receipt hit "CI passed on this tree, $pr"
+            recorded+=$tested
+          done
+          [ -n "$recorded" ] || receipt miss "no tested tree recorded, $pr"
+          receipt miss "tested tree differs, $pr"
 
   ci:
     name: CI
@@ -198,3 +212,9 @@ jobs:
         env:
           DATABASE_URL: ""
         run: npm run build
+
+      # Main's Tree check reads this notice: the tree this job checked out,
+      # written only once every step before it passed.
+      - name: Record the tested tree
+        id: tested-tree
+        run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}')"
