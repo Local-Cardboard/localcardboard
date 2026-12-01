@@ -51,9 +51,17 @@ import {
 } from "@/components/ui/input-group";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 // The HTML Next sends from the server, read back as each element's tag, attributes and the
 // text right inside it. Keyboard handling and popups (a dialog, a drawer, a combobox's list)
@@ -316,6 +324,28 @@ const COMPONENTS: Record<
       ]);
     },
   },
+  popover: {
+    draws: "only the button that opens it while closed",
+    scene: (
+      <Popover>
+        <PopoverTrigger render={<Button />}>Search area</PopoverTrigger>
+        <PopoverContent>
+          <PopoverTitle>Search area</PopoverTitle>
+          <PopoverDescription>Only shops inside it count.</PopoverDescription>
+        </PopoverContent>
+      </Popover>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({
+          tag: "button",
+          "aria-haspopup": "dialog",
+          "aria-expanded": "false",
+          text: "Search area",
+        }),
+      ]);
+    },
+  },
   separator: {
     draws: "separators that say which way they run",
     scene: (
@@ -345,6 +375,26 @@ const COMPONENTS: Record<
     check: (page) => {
       expect(page).toEqual([
         expect.objectContaining({ tag: "textarea", "aria-label": "Deck list", text: "1 Sol Ring" }),
+      ]);
+    },
+  },
+  tooltip: {
+    draws: "only the button that opens it while closed",
+    scene: (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger render={<Button />}>Advanced search</TooltipTrigger>
+          <TooltipContent>Pick colours, format or price</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    ),
+    check: (page) => {
+      expect(page).toEqual([
+        expect.objectContaining({
+          tag: "button",
+          type: "button",
+          text: "Advanced search",
+        }),
       ]);
     },
   },

@@ -168,14 +168,45 @@ function CommandShortcut({ className, ...props }: React.ComponentProps<"span">) 
   );
 }
 
+function CommandRoot({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {
+  return <CommandPrimitive data-slot="command" className={className} {...props} />;
+}
+
+function CommandField({
+  className,
+  ...props
+}: React.ComponentProps<typeof CommandPrimitive.Input>) {
+  return <CommandPrimitive.Input data-slot="command-input" className={className} {...props} />;
+}
+
+function CommandItems({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.List>) {
+  return <CommandPrimitive.List data-slot="command-list" className={className} {...props} />;
+}
+
+function CommandSection({
+  className,
+  ...props
+}: React.ComponentProps<typeof CommandPrimitive.Group>) {
+  return <CommandPrimitive.Group data-slot="command-group" className={className} {...props} />;
+}
+
+function CommandRow({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Item>) {
+  return <CommandPrimitive.Item data-slot="command-item" className={className} {...props} />;
+}
+
 export {
   Command,
   CommandDialog,
-  CommandInput,
-  CommandList,
   CommandEmpty,
+  CommandField,
   CommandGroup,
+  CommandInput,
   CommandItem,
-  CommandShortcut,
+  CommandItems,
+  CommandList,
+  CommandRoot,
+  CommandRow,
+  CommandSection,
   CommandSeparator,
+  CommandShortcut,
 };
