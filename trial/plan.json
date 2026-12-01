@@ -1,61 +1,108 @@
 {
-  "push": "P05",
+  "push": "P06",
   "arms": [
     {
-      "label": "P05-a1-2v",
+      "label": "P06-a1-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P05-a1-4v",
+      "label": "P06-a1-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P05-a2-2v",
+      "label": "P06-a2-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P05-a2-4v",
+      "label": "P06-a2-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P05-a3-2v",
+      "label": "P06-a3-2v",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "workers": ""
     },
     {
-      "label": "P05-a3-4v",
+      "label": "P06-a3-4v",
       "runner": "blacksmith-4vcpu-ubuntu-2404",
       "workers": ""
     }
   ],
   "ew_run": [
     {
-      "label": "P05-ew1",
+      "label": "P06-ew1",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P05-ew2",
+      "label": "P06-ew2",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P05-ew3",
+      "label": "P06-ew3",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P05-ew4",
+      "label": "P06-ew4",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
       "db_run": "46541860420"
     },
     {
-      "label": "P05-ew5",
+      "label": "P06-ew5",
       "runner": "blacksmith-2vcpu-ubuntu-2404",
+      "db_run": "46541860420"
+    }
+  ],
+  "gh_replay_ew": [
+    {
+      "label": "re-02",
+      "shas": "54c4add7d7bedf725830141ae9e4933e97d794d5 d5a87918b83f770eb648dab21f9124987b3484b6 7332b7178a1b585a189ae85aa75986e0040d4750 85ef44d6d6dca0c91f580e0dd0b8ac349657b1ca 7eb604baa0cab3c824eeb6233a6a9bf293f9041e 62eb7447026174e60c1d86d1d412e29b87767989 86a375711a103fbf506627aea7b365e2f94c4f00 c2986fc02016cc89d1a0c840b4e2f420fbfadcf7 1f26ad76d4a0cd7a3c4f36f6363518e5f3ef60eb d50321f19afe5322fb20c0286214abd0867ff193",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-03",
+      "shas": "4dd470775b61d274d6721b7366b451a3ca1f5cf7 b5ecacfc2f92e122a08ae8f31db23a3a402b0939 6843e25cd236ce735751458d40dda1bc40e41180 64ca8056d986949be9b5732d6ee6dc09c6ed4250 06ac1cabdfc2c07da49c501966f7491ed98d7d64 c03a5eb82b992ba40a62f0df49cb2635fbf99bba 3f9f4c9c1a95f06dfe39f5a62de2be2184108762 1af0128317f4955d680d3d35d7532a911bcd4614 c0a58227b44e1185d01df76e792b327e37fc914c eafb189793be27c406531851f06798e35dfb3059",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-04",
+      "shas": "3144e4d11aa718b424433bba0641c578c48299b0 983e4945daa30f38aef761916b1fc799f50bf36a ad1877dfcbbc926b4a9acf68fe1a76c61a35e88b 23b07586f0876292bcc993a0927c61322c7824ff 8ff5377429635a35293cf27d4a4c376ac245ab51 9cd430625e574de5b440b96bab220bb1aa2fad9f 97f69af03aa73f337c0b2b6a90f7f9497cc77720 396736235d8b29c6139aee4c42bf20643a79f521 60947177a346471afd430217d837ff1824f1350d",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-05",
+      "shas": "ece28ed6e0304274e704ffac063cfd9b768f21e6 52785b0dd0331c9cfa71f9b4298c40a3acb0c548 2008bfd8d8dc890372bb2068ef64d3b03a972045 d6c3d5e3c2316815a42e902c965be077242260a0 a3ce315a625a825538cc568f14c778d5d5771959 222aafd4d615cf076a253c495ea530382a750649 59bd854153bd5a3dac1db5ddcf49a87a76a21925 0549bd179af9ae05d75c2c1fdb58b383bba6b7f6 82ffd84a6ad59954e15238cbb5c854a87dc8bd9a",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-06",
+      "shas": "0145fa3b746083904f8698138efecee441325cd0 94fedc1e8cba9f7f4d667b0b8dc7f3a3af399418 5134c36d672e6fe8ac2762e37fde659e28a103f7 5036bb3dc495b0efbb35dfe9e22715d63f4a9b63 a2449c3a9a82f78be195fa6b3e23535c4f00c17f a8dc62b7ccef7161e4ddabfca3e01476a97f814a c3cd05c54305efae4c69c5fe452728f44fde5f3c 52af80a9cf1548ae9e34296ff4d567db81b347b6 afd084c25a578d709e6708bc97a46f26f30e898e",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-07",
+      "shas": "38c1ce7bcf4f60632fef5089473449c1b62647a9 04fac2d99d90507d6f7508d166d637a53327c2ef 5c9c9412e4099d344fddd6f98ea12707655f6005 800b6185e5d1a961dfc74410525d92753553a80f 8df0943d6762c57f02116d174c0bb1d04be05b22 d4d9f471742256b83a16eaae6920a04c38f4fa4c c08cd026cc46f905d04d3c107cb2e1b4fe95ae32 38a38846cedb6e070e89269201c001e1cc9a2db3 0f6b6b069572ad6a6bce766d957b0dbe31d19d9a",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-08",
+      "shas": "9179ec4984a4f3b653cf779e451a77342dddb8f7 58216957ff6fe63ee032d1ef4c6f9f9497d63c7f c57328e8d0c25f889f2184ebe0eef31ff23b82f5 bb177b71a8ac4ed4e20c04fd7cdc13f55c86b9cc 02ddba047746657f603a0ecce2db278fddf36bd6 f6386cdc7c9a0da1a6e7f59c2d96485f7835ba14 b99d65f3b9c2720486f9c064106d6af16bed4ad2 87d9648d1f9fb47d77e73ea3a96096837f8875bc b99a3d4a900f5879935ac46ece8560316c34db53",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-09",
+      "shas": "f5a85a32a996d79d09064181ec4b6e88f9bef80d be30365058f9e2ee713c425bb316cd111e8010d0 fc1cf53af9250c988ee1b8a1bd9fada03d9a044e 7c2274cdbb0232456d0fd65f6a014fcff04d7967 7affb4ae23712d901052485b8328525bd522fae9 de6fb9695343936464efd0fe9a11e4b69537e50e 5e61df1a551a628e68201f4d514ec0b8c075cf9f 82d8d1bcce6acc8e182c2a2afe79b0ed67f313ae b1a3e11ce0ffffd257143d44998ff4f677138dcb",
+      "db_run": "46541860420"
+    },
+    {
+      "label": "re-10",
+      "shas": "b0ed8dd8d84fb552e9aa7606ee43581f692cdb85 29ddf2ed0bf3cb16c09fbefe453c26e182f9082a e800631fd36217e9df14cae19f666c9f15caac6c 91338ee3ae76ea8b1051fa6dce5857924eea36bd cf700e61dc0690968ad4f39d0353a92ef6d97b88 0b85f4ed6645c00fe835c83729cc7868d57fdbce 7be943d4dc030d02befc7ba97de23b0afaf43838 d7bf56248a6f46011439ec3d41a3d3ae052f0cdc ebeddb200faac39d8160a3c3ca301d6147ef9bee",
       "db_run": "46541860420"
     }
   ]
