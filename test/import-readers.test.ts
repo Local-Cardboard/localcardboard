@@ -3,13 +3,17 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGunzip, gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MtgjsonTally, readPrices } from "@/lib/mtgjson/csv";
 import { PrintingTally, readPrintings } from "@/lib/scryfall/printings";
 import { readTags, TagTally } from "@/lib/scryfall/tags";
 import { FIXTURE_DATE, priceLines, priceRow } from "./mtgjson-fixtures";
 import { syntheticId, syntheticLines } from "./scryfall-fixtures";
 import { changedTagLine, tagIds } from "./tag-fixtures";
+
+// Other files in this Vitest worker may have already loaded the uninstrumented readers.
+vi.hoisted(() => vi.resetModules());
+afterAll(() => vi.resetModules());
 
 vi.mock(import("node:fs"), async (load) => {
   const fs = await load();
