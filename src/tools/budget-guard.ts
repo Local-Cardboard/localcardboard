@@ -19,7 +19,7 @@
 // - The rule, for each check still on, highest priority first: it stays on only while the
 //   month so far, plus the 7-day daily rate of the required work and of each
 //   higher-priority check still on times the days left, plus its own rate for 6 hours,
-//   plus the jobs in flight, is below LINE, 16,819 pool minutes ($15 buys 17,500, less room
+//   plus the jobs in flight, is below LINE, 16,814 pool minutes ($15 buys 17,500, less room
 //   for one late run). At or above it, the check goes off until the 1st. Each check is judged
 //   on its own forecast, as the plan's model.mjs judges it.
 // - Spend: every Blacksmith job priced as `npm run ci:usage` prices it, in the UTC month it
@@ -115,16 +115,17 @@ const SNAPSHOT = join(ROOT, ".budget-guard/snapshot.json");
 const KEY_PREFIX = "guard-";
 const LIMIT_DOLLARS = 15;
 const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
-// The line keeps back what one late guard run can cost: a check left on 12 hours. At the
-// plan's 1.2 times the ready-PR pushes of Nov 24-30, 2026 that would run each check, the
-// busiest 12 hours bring 40 deep runs of 12 pool minutes and 42 every-word runs of 2.07:
-// 681, 3.9% of the cap. None of it is taken off for the 6 hours the forecast counts, as
-// that rate is a 7-day average and can be lower after a quiet week. So a run that
-// forecasts under the line leaves the month under the cap even when the next run is
-// missed, as long as required work runs at its forecast rate and no check's 12 hours pass
-// its busiest at 1.2 times.
+// The line keeps back what one late guard run can cost. A check left on by a missed run
+// starts jobs for 12 hours, then until the next run's switch: at most that run's longest
+// run, 1,190 s (`worstSeconds`). At the plan's 1.2 times the ready-PR pushes of Nov 24-30,
+// 2026 that would run each check, the busiest 12 hours and 1,190 s bring 40 deep runs of 12
+// pool minutes and 44 every-word runs of 2.07: 686, 3.9% of the cap. None of it is taken
+// off for the 6 hours the forecast counts, as that rate is a 7-day average and can be lower
+// after a quiet week. So a run that forecasts under the line leaves the month under the cap
+// even when the next run is missed, as long as required work runs at its forecast rate and
+// no check's 12 hours and 1,190 s pass its busiest at 1.2 times.
 // @internal Its test derives it from those pushes.
-export const LINE = CAP - 681;
+export const LINE = CAP - 686;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
 // How long after GitHub creates a run one of its jobs can start. A rerun is asked for up to
@@ -747,6 +748,7 @@ export function plan(input: {
   checks: readonly Guarded[];
   runUrl: string;
   runId: number;
+  runAttempt: number;
 }): Decision {
   const { restored, reading, now, saved, line, checks, runUrl } = input;
   const isOn = (workflow: string) => input.states.get(workflow) ?? false;
@@ -809,7 +811,12 @@ export function plan(input: {
     // lost. One found on, registered since or turned back on, goes off too, and files why.
     const found = checks.filter((check) => isOn(check.workflow));
     for (const check of found) {
-      const event = lostEvent([check], rebuilding, runUrl, input.runId);
+      const event = lostEvent(
+        [check],
+        rebuilding,
+        runUrl,
+        `${input.runId} attempt ${input.runAttempt}`,
+      );
       changes.push(change(named(check), "off", saved, { event: event.title }));
       if (!events.some((queued) => queued.title === event.title)) events.push(event);
     }
@@ -926,12 +933,12 @@ ${notes(facts.runUrl, facts.numbers)}`,
   };
 }
 
-// The rebuild's first stop, from prepare, has no `runId`. Each later stop names the run that
-// made it, so a check turned off again after someone turned it back on files again, and
-// another attempt of that run keeps the title.
-function lostEvent(stopped: Guarded[], at: number, runUrl: string, runId: number | null): Event {
+// The rebuild's first stop, from prepare, names no run. Each later stop names the run and
+// attempt that made it, so a check turned off again after someone turned it back on files
+// again, even from another attempt of one run. A resend keeps the title it was saved with.
+function lostEvent(stopped: Guarded[], at: number, runUrl: string, run: string | null): Event {
   const month = monthName(at);
-  const by = runId === null ? "" : ` in run ${runId}`;
+  const by = run === null ? "" : ` in run ${run}`;
   return {
     title: `Budget guard: snapshot lost on ${dayName(at)}, ${names(stopped)} off${by} while it reads ${month} again`,
     text: `**What's wrong:** The budget guard found no snapshot of ${month}'s spend in the Actions cache, so it reads the month from GitHub's job records again, as many runs as that takes. Until it has, it turned ${names(stopped)} off.
@@ -1248,6 +1255,7 @@ async function planStep(env: NodeJS.ProcessEnv): Promise<void> {
     checks: GUARDED,
     runUrl: runUrl(env),
     runId: Number(env.GITHUB_RUN_ID),
+    runAttempt: Number(env.GITHUB_RUN_ATTEMPT ?? 1),
     github,
     timeoutOf: timeouts(join(ROOT, ".github/workflows")),
     until: began(env) + Number(env.GUARD_READ_SECONDS ?? READ_SECONDS) * 1000,

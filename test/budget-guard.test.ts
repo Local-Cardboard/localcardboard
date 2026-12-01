@@ -39,6 +39,7 @@ import {
   tried,
   worstSeconds,
 } from "../src/tools/budget-guard";
+import { fileEvent } from "../.github/ci-failure-alert";
 import { CALL_SECONDS, type GitHubJob, type GitHubRun } from "../src/tools/ci-usage";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -691,6 +692,7 @@ const planned = (over: Partial<Parameters<typeof plan>[0]>) =>
     checks: CHECKS,
     runUrl: RUN_URL,
     runId: RUN_ID,
+    runAttempt: 1,
     ...over,
   });
 const prepared = (over: Partial<Parameters<typeof prepare>[0]>) =>
@@ -871,6 +873,7 @@ describe("a read GitHub's rate limit cuts short", () => {
       checks: [DEEP],
       runUrl: RUN_URL,
       runId: RUN_ID,
+      runAttempt: 1,
       github,
       timeoutOf: TEN,
       until: Infinity,
@@ -1100,6 +1103,7 @@ describe("a call that fails", () => {
       checks: [DEEP],
       runUrl: RUN_URL,
       runId: RUN_ID,
+      runAttempt: 1,
       github,
       timeoutOf: TEN,
       until: Date.now() + 30_000,
@@ -1178,6 +1182,7 @@ describe("a call that fails", () => {
       checks: [DEEP],
       runUrl: RUN_URL,
       runId: RUN_ID,
+      runAttempt: 1,
       github,
       timeoutOf: TEN,
       until: Infinity,
@@ -1539,6 +1544,7 @@ describe("a call that never answers", () => {
       checks: [DEEP],
       runUrl: RUN_URL,
       runId: RUN_ID,
+      runAttempt: 1,
       github,
       timeoutOf: TEN,
       until: Date.now() + readSeconds * 1000,
@@ -1755,6 +1761,7 @@ describe("a job whose every call takes just under CALL_SECONDS", () => {
         checks,
         runUrl: RUN_URL,
         runId: RUN_ID,
+        runAttempt: 1,
         github,
         timeoutOf: TEN,
         until: began + READ_SECONDS * 1000,
@@ -1873,6 +1880,7 @@ describe("a run whose own day's listing times out near the line", () => {
         checks: [DEEP],
         runUrl: RUN_URL,
         runId: RUN_ID,
+        runAttempt: 1,
         github,
         timeoutOf: TEN,
         until: now + 165_000,
@@ -1996,6 +2004,7 @@ describe("a month of the guard's runs", () => {
           checks: [DEEP],
           runUrl: RUN_URL,
           runId: RUN_ID,
+          runAttempt: 1,
           github,
           timeoutOf: TEN,
           // The read's 180 s, less the steps before it.
@@ -2139,6 +2148,7 @@ describe("a read at 1.2 times late November's runs, as GitHub recorded them", ()
       checks: [DEEP],
       runUrl: RUN_URL,
       runId: RUN_ID,
+      runAttempt: 1,
       github,
       timeoutOf: TEN,
       until,
@@ -2238,12 +2248,15 @@ const RUN_POOL: Record<string, number> = { deep: 12, "every-word": 2.07 };
 
 // #837's tenth review, finding 1: with one guard run missed on a busy last day, deep ran 6
 // hours more and the month passed 17,500. The eleventh review, finding 1: taking off the 6
-// hours the forecast counts at a week's average let a quiet week's month reach 17,525.
+// hours the forecast counts at a week's average let a quiet week's month reach 17,525. The
+// twelfth review, finding 1: a deep run started while the stopping run read, before its
+// switch, and the month reached 17,509.50.
 describe("the line", () => {
-  it("keeps back each check's busiest 12 hours at 1.2 times, in full", () => {
+  it("keeps back each check's busiest 12 hours, plus the stopping run's time, at 1.2 times, in full", () => {
+    const window = 12 * HOUR + worstSeconds(2, BEFORE, AFTER) * 1000;
     const busiest = (times: number[]) =>
       Math.max(
-        ...times.map((start) => times.filter((at) => at >= start && at < start + 12 * HOUR).length),
+        ...times.map((start) => times.filter((at) => at >= start && at < start + window).length),
       );
     const counts = Object.fromEntries(
       Object.entries(PUSHES).map(([name, pushes]) => [name, busiest(pushes.map(Date.parse))]),
@@ -2252,11 +2265,11 @@ describe("the line", () => {
       (sum, [name, runs]) => sum + 1.2 * RUN_POOL[name]! * runs,
       0,
     );
-    expect(counts).toEqual({ deep: 40, "every-word": 42 });
-    // 1.2 x 12 x 40 + 1.2 x 2.07 x 42 = 576 + 104.328.
-    expect(late).toBeCloseTo(680.328, 6);
-    expect(Math.ceil(late)).toBe(681);
-    expect(LINE).toBe(16_819);
+    expect(counts).toEqual({ deep: 40, "every-word": 44 });
+    // 1.2 x 12 x 40 + 1.2 x 2.07 x 44 = 576 + 109.296.
+    expect(late).toBeCloseTo(685.296, 6);
+    expect(Math.ceil(late)).toBe(686);
+    expect(LINE).toBe(16_814);
     expect(LINE).toBe(17_500 - Math.ceil(late));
   });
 });
@@ -2579,7 +2592,7 @@ describe("a lost snapshot", () => {
     expect(turns(decided)).toEqual(["every-word off"]);
     expect(titles(decided)).toEqual([
       "Budget guard: snapshot lost on Dec 20, 2026, deep off while it reads December 2026 again",
-      "Budget guard: snapshot lost on Dec 20, 2026, every-word off in run 9 while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, every-word off in run 9 attempt 1 while it reads December 2026 again",
     ]);
   });
 
@@ -2598,14 +2611,14 @@ describe("a lost snapshot", () => {
     const applied = await applyChanges(decided.snapshot, github, [DEEP], SAVED);
     expect(applied.lines).toEqual(["Turned deep off."]);
     expect(titles(applied)).toEqual([
-      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 attempt 1 while it reads December 2026 again",
     ]);
   });
 
   // #837's eleventh review, finding 2: deep, turned off twice in one rebuild and turned back on
   // by hand in between, took the first stop's title again, and the alert, which files a title
   // once, filed nothing for the second.
-  it("files each stop a rebuild makes under its own title, the same on another attempt of its run", () => {
+  it("files each stop a rebuild makes under its own title", () => {
     const told = { ...rebuilding, events: [] };
     const first = planned({ restored: told, reading: PARTIAL, states: states(true, false) });
     const again = { ...first.snapshot, changes: [], events: [] };
@@ -2615,20 +2628,68 @@ describe("a lost snapshot", () => {
       states: states(true, false),
       runId: 10,
     });
-    const retried = planned({
-      restored: again,
-      reading: PARTIAL,
-      states: states(true, false),
-      runId: 10,
-    });
     expect([...titles(first), ...titles(second)]).toEqual([
-      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 while it reads December 2026 again",
-      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 10 while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 attempt 1 while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 10 attempt 1 while it reads December 2026 again",
     ]);
     expect(titles({ snapshot: lost })).toEqual([
       "Budget guard: snapshot lost on Dec 20, 2026, deep off while it reads December 2026 again",
     ]);
-    expect(titles(retried)).toEqual(titles(second));
+  });
+
+  // #837's twelfth review, finding 2: attempt 1 of a run turned deep off and filed it. Someone
+  // turned deep back on, and attempt 2 of that run turned it off again under the same title,
+  // so the alert filed nothing for the second stop.
+  it("files a stop on another attempt of a run again, and each stop's resends once", async () => {
+    const filed: string[] = [];
+    // Linear as the alert sees it: an issue for each title filed, found by that exact title.
+    const send = async (query: string, variables: Record<string, unknown>) => {
+      if (query.includes("issueCreate(")) {
+        filed.push((variables.input as { title: string }).title);
+        return {
+          issueCreate: { success: true, issue: { id: "i", identifier: "LCB-1", url: "u" } },
+        };
+      }
+      const nodes = filed
+        .filter((title) => title === variables.title)
+        .map(() => ({
+          id: "i",
+          identifier: "LCB-1",
+          url: "u",
+          createdAt: "",
+          state: { type: "triage" },
+        }));
+      return { issues: { nodes } };
+    };
+    const tell = async (decided: { snapshot: Snapshot }) => {
+      for (const event of decided.snapshot.events) await fileEvent(event, send);
+    };
+
+    const told = { ...rebuilding, events: [] };
+    const first = planned({ restored: told, reading: PARTIAL, states: states(true, false) });
+    await tell(first);
+    // Deep turned back on by hand, then attempt 2 before attempt 1's event was known told.
+    const second = planned({
+      restored: { ...first.snapshot, changes: [] },
+      reading: PARTIAL,
+      states: states(true, false),
+      runAttempt: 2,
+    });
+    await tell(second);
+    // The next run finds deep off and sends both again.
+    const third = planned({
+      restored: { ...second.snapshot, changes: [] },
+      reading: PARTIAL,
+      states: states(false, false),
+      runId: 10,
+    });
+    await tell(third);
+
+    expect(titles(third)).toEqual(titles(second));
+    expect(filed).toEqual([
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 attempt 1 while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off in run 9 attempt 2 while it reads December 2026 again",
+    ]);
   });
 
   // Finding 1 of #837's fourth review.
