@@ -589,7 +589,7 @@ const firstLine = (error: unknown) => {
 };
 
 // The window as whole UTC days, `to` included, or null when the arguments don't parse.
-function readOptions(args: string[]): { window: Window; check: boolean } | null {
+export function readOptions(args: string[]): { window: Window; check: boolean } | null {
   let values;
   try {
     ({ values } = parseArgs({

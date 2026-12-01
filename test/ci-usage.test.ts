@@ -3,7 +3,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Bill, type Pull, report, type RunWithJobs, toRecords } from "../src/tools/ci-usage";
+import {
+  type Bill,
+  type Pull,
+  readOptions,
+  report,
+  type RunWithJobs,
+  toRecords,
+} from "../src/tools/ci-usage";
 
 const folders: string[] = [];
 afterEach(() => folders.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -688,6 +695,13 @@ describe("npm run ci:usage", () => {
   });
 
   it("refuses a day that isn't a YYYY-MM-DD date, a window ending before it starts, or another argument", () => {
+    // One start of the command shows a refusal's exit and usage line; starting it once per
+    // case ran past Vitest's 5 s with 3 workers on CI's 2 CPUs (#832).
+    const { status, lines: printed } = command(["--from", "2026-11-31"]);
+    expect(status).toBe(2);
+    expect(printed).toEqual([
+      "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]",
+    ]);
     for (const args of [
       ["--from", "2026-11-31"],
       ["--to", "yesterday"],
@@ -695,13 +709,9 @@ describe("npm run ci:usage", () => {
       ["--days", "7"],
       ["7"],
     ]) {
-      const { status, lines: printed } = command(args);
-
-      expect(status).toBe(2);
-      expect(printed).toEqual([
-        "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]",
-      ]);
+      expect(readOptions(args)).toBeNull();
     }
+    expect(readOptions(["--from", "2026-11-01", "--to", "2026-11-30"])).not.toBeNull();
   });
 
   it("reports the first line of gh's error", () => {
