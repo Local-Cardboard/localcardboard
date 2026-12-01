@@ -675,6 +675,31 @@
     {
       "description": "curl data containing a file URL",
       "argv": ["curl", "-d", "file:///sample/.env", "https://example.invalid"]
+    },
+    {
+      "description": "curl referer containing a file URL",
+      "argv": ["curl", "-e", "file:///example-fixture/.env", "https://example.invalid"]
+    },
+    {
+      "description": "curl request-target containing a file URL",
+      "argv": [
+        "curl",
+        "--request-target",
+        "file:///example-fixture/.env",
+        "https://example.invalid"
+      ]
+    },
+    {
+      "description": "curl file URL operand following referer and request-target data",
+      "argv": [
+        "curl",
+        "-e",
+        "sample",
+        "--request-target",
+        "/sample",
+        "file:///example-fixture/.env"
+      ],
+      "rule": "S1"
     }
   ]
 }

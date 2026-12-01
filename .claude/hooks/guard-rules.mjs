@@ -832,7 +832,7 @@ function partlySeenNamesSecret(field, state) {
 
 const CURL_OPTIONS = {
   values:
-    "-A -b -c -d -D -E -F -H -K -m -o -P -Q -r -T -u -U -w -x -X -y -Y -z --url --url-query --user-agent --cookie --cookie-jar --data --data-ascii --data-binary --data-raw --data-urlencode --dump-header --cert --form --form-string --header --config --max-time --output --output-dir --ftp-port --quote --range --upload-file --user --proxy-user --write-out --proxy --request --speed-time --speed-limit --time-cond --connect-timeout --retry --retry-delay --retry-max-time --cacert --capath --key --resolve --connect-to --referer --trace --trace-ascii",
+    "-A -b -c -d -D -e -E -F -H -K -m -o -P -Q -r -T -u -U -w -x -X -y -Y -z --url --url-query --user-agent --cookie --cookie-jar --data --data-ascii --data-binary --data-raw --data-urlencode --dump-header --cert --form --form-string --header --config --max-time --output --output-dir --ftp-port --quote --range --upload-file --user --proxy-user --write-out --proxy --request --request-target --speed-time --speed-limit --time-cond --connect-timeout --retry --retry-delay --retry-max-time --cacert --capath --key --resolve --connect-to --referer --trace --trace-ascii",
 };
 
 function curlReadsSecret(args, state) {
