@@ -30,16 +30,19 @@
 // - Each call to GitHub is one of two kinds (`GitHub`, below). The workflows' states and the
 //   switches must succeed: a failure fails the job, and the next run makes the change saved
 //   before it. Every other read is best effort: a failure of any kind never stops the run
-//   from deciding, saving and applying. Every call fails once CALL_SECONDS pass, and every
-//   call of the read by READ_SECONDS into the job, so no call can hold the job past its
-//   timeout (`worstSeconds`, below).
-// - The read stops 3 minutes into the job, when one of its calls fails, or with RESERVE of
+//   from deciding, saving and applying. Every call fails once CALL_SECONDS pass, every call
+//   of the read by READ_SECONDS into the job, and catch-up starts none after its deadline, so
+//   no call can hold the job past its timeout (`worstSeconds`, below).
+// - The read stops 3 minutes into the job, when a new run's jobs fail, or with RESERVE of
 //   GITHUB_TOKEN's calls left for the rest of the run, and the next run carries on from
-//   there. A run whose jobs couldn't be read is owed: every read asks for its jobs again,
-//   until they answer or GitHub last updated it before the month and the 7 days before now,
-//   and each run names the runs still owed in a warning. While a run is owed or a read
-//   stops short, what it read is a lower bound on the month, so a stop decided on it stands;
-//   a check comes back on only on the 1st, or once a lost month is read in full.
+//   there. Nothing that answered is dropped. A day whose runs don't all list keeps those
+//   that did, which are read, and the next read lists every day again from the same point.
+//   A run whose jobs don't all answer keeps those that did and is owed: every read asks for
+//   all its jobs again, until they answer or GitHub last updated it before the month and the
+//   7 days before now. Each run names in a warning the days not listed and the runs still
+//   owed. Until a read lists every day and owes no run, what it read is a lower bound on the
+//   month, so a stop decided on it stands; a check comes back on only on the 1st, or once a
+//   lost month is read in full.
 // - With no snapshot it can't tell its own stops from anyone's. It turns every check off,
 //   reads the month again over as many runs as that takes, then applies the rule to every
 //   check, so a manual stop needs redoing.
@@ -74,6 +77,7 @@ import {
   type GitHubRun,
   gh,
   inTurns,
+  type Listing,
   listRuns,
   monthStart,
   readJobs,
@@ -92,24 +96,34 @@ const STEP_DAYS = 0.25;
 // How long into the job the read may go on: every call it makes fails by then. Listing 38 days
 // and 700 runs' jobs took 45 s on Dec 1, 2026.
 const READ_SECONDS = 180;
+// The steps from the job's start to the read's, not counting the calls: 15 s measured Dec 1,
+// 2026.
+const STEPS_SECONDS = 15;
+
+// How long into the job catch-up may start a call, with `checks` guarded: its last dispatch,
+// the steps and plan's state reads after it still end by READ_SECONDS, so it never holds the
+// job longer than the read does. 135 s with 2 checks.
+const catchUpSeconds = (checks: number) =>
+  READ_SECONDS - STEPS_SECONDS - (checks + 1) * CALL_SECONDS;
 
 // The job's longest run, in seconds, with `checks` guarded, for its 5-minute timeout. It takes
 // every call at its full CALL_SECONDS: one that answers just inside it. A must-succeed call
-// that takes longer fails the job sooner, its change saved before it. Measured Dec 1, 2026:
-// 15 s of steps from the job's start to the read's, and 6 s from the read's end to the job's.
-// - Before the read: prepare reads each state and the last run's jobs, its changes read a
-//   state and switch for each check, and plan reads each state. With 2 checks, 9 calls: 90 s,
-//   105 s with the steps, inside READ_SECONDS. On the 1st, turning both back on takes 2 calls
-//   for 4, and their catch-up has the 95 s left before READ_SECONDS: 9 calls, its own reads
-//   and 2 for each head dispatched.
+// that takes longer fails the job sooner, its change saved before it. With 2 checks:
+// - Before catch-up: the steps, prepare's state for each check and the last run's jobs, and
+//   a state and a switch for each check: 15 + 30 + 40 = 85 s.
+// - Catch-up, however many heads: it starts no call after 135 s, so its last dispatch ends by
+//   145 s. Then the steps again, all 15 s of them taken here for a bound, and plan's state for
+//   each check: 180 s.
 // - The read: its calls end by READ_SECONDS, whenever they started.
-// - After it: a state and a switch for each check, 40 s, and 10 s of steps.
-// With 2 checks that's 180 + 40 + 10 = 230 s of the timeout's 300.
+// - After it: a state and a switch for each check, 40 s, and 10 s of steps (6 s measured).
+// That's 180 + 40 + 10 = 230 s of the timeout's 300.
 // @internal Only its test calls it, which holds it to the workflow's timeout-minutes.
 export function worstSeconds(checks: number): number {
-  const before = 15 + (checks + 1 + 2 * checks + checks) * CALL_SECONDS;
-  const after = 2 * checks * CALL_SECONDS + 10;
-  return Math.max(before, READ_SECONDS) + after;
+  const states = checks * CALL_SECONDS;
+  const switched = STEPS_SECONDS + states + CALL_SECONDS + 2 * states;
+  const caughtUp = catchUpSeconds(checks) + CALL_SECONDS + STEPS_SECONDS;
+  const planned = Math.max(switched, caughtUp) + states;
+  return Math.max(planned, READ_SECONDS) + 2 * states + 10;
 }
 
 // GITHUB_TOKEN's calls, shared by every workflow in the repo (15,000 an hour on Dec 1, 2026),
@@ -133,9 +147,10 @@ type Guarded = {
   off: string;
   // The heads to run the check on when the guard turns it back on at the month's start, from
   // when it went off. Deep on PRs (PR 10) names each open ready PR whose head changed the
-  // prover's inputs since then. Best effort: when it fails, the guard dispatches none, and
-  // each PR's next push runs the check.
-  catchUp?: (offSince: number) => Promise<Head[]>;
+  // prover's inputs since then. Best effort: when it fails, or doesn't answer by catch-up's
+  // deadline, the guard dispatches none, and each PR's next push runs the check. Each of its
+  // calls takes `signal`, which aborts at that deadline.
+  catchUp?: (offSince: number, signal: AbortSignal) => Promise<Head[]>;
 };
 
 // Highest priority first: the guard judges each check after those above it. Deep on PRs
@@ -227,11 +242,17 @@ export type GitHub = {
   // network or no answer in time, comes back as `failed`, never thrown, and the run decides,
   // saves and applies on what it has: the month read so far is a lower bound, an event whose
   // job can't be read counts as not told and is sent again, and a head that can't be checked
-  // counts as not run and is dispatched. A read's calls also fail at `until`.
-  runs: (days: string[], until?: number) => Promise<Tried<GitHubRun[]>>;
-  jobs: (run: number, until?: number) => Promise<Tried<GitHubJob[]>>;
+  // counts as not run and is dispatched. A list keeps every day and page that answered
+  // (`Listing`). A read's calls also fail at `until`.
+  runs: (days: string[], until?: number) => Promise<Listing<GitHubRun>>;
+  jobs: (run: number, until?: number) => Promise<Listing<GitHubJob>>;
   // Whether `workflow` has a run for `sha` that GitHub created at `since` or later.
-  ranSince: (workflow: string, sha: string, since: number) => Promise<Tried<boolean>>;
+  ranSince: (
+    workflow: string,
+    sha: string,
+    since: number,
+    until?: number,
+  ) => Promise<Tried<boolean>>;
   // The calls left this hour by GitHub's answers so far, null before any; it asks nothing.
   left: () => number | null;
 };
@@ -313,8 +334,10 @@ export function timeouts(dir: string): (workflow: string, job: string) => number
 }
 
 export type Read = Reading & {
-  // Every run due was read and none is owed: what it found is the month, not a lower bound on
-  // it.
+  // Why each day that didn't list in full failed: the next read lists every day again.
+  unlisted: string[];
+  // Every day listed, every run due read, and none owed: what it found is the month, not a
+  // lower bound on it.
   complete: boolean;
   done: number;
   due: number;
@@ -324,10 +347,12 @@ export type Read = Reading & {
 
 // Asks for the jobs of every run owed, then of every run GitHub updated since the last read,
 // the least recently updated first, until `shouldStop` names a reason or a call fails, each
-// call by `until` at the latest. A run whose jobs fail is owed, so the next read carries on
-// from the first run this one didn't ask about. A failure stops the read, but not one of a
-// run already owed: a run that never answers, one deleted after it was listed say, can't hold
-// the month still. A job is priced once, by its id.
+// call by `until` at the latest. What answered is kept. A run whose jobs don't all answer is
+// owed, so the next read carries on from the first run this one didn't ask about. While a day
+// fails to list, the next read starts where this one did, as that day's runs weren't asked
+// about. A new run's failure stops the read, but not one of a run already owed or of a day:
+// a run or a day that never answers, one deleted after it was listed say, can't hold the
+// month still. A job is priced once, by its id, however often its run is read.
 export async function read(
   prev: Reading,
   now: number,
@@ -353,10 +378,11 @@ export async function read(
     stopped ??= shouldStop() ?? `a read failed: ${why}`;
   };
   const listing = stop() ? null : await source.runs(utcDays(from - RERUN_DAYS * DAY, now), until);
-  if (listing && "failed" in listing) failed(listing.failed);
-  const listed = listing && "value" in listing ? listing.value : null;
+  const listedAll = listing !== null && listing.failed.length === 0;
+  // A day that fails doesn't stop the read, unless its time or its calls ran out meanwhile.
+  if (listing && !listedAll) stop();
   const runs = new Map(
-    (listed ?? []).map((run): [number, Due] => [
+    (listing?.found ?? []).map((run): [number, Due] => [
       run.id,
       { id: run.id, path: run.path, updated: Date.parse(run.updated_at), url: run.html_url },
     ]),
@@ -375,14 +401,14 @@ export async function read(
   const found = await inTurns(due, async (run): Promise<GitHubJob[]> => {
     if (stop()) return [];
     asked.add(run.id);
-    const page = await source.jobs(run.id, until);
-    if ("value" in page) {
-      owed.delete(run.id);
-      return page.value;
+    const answer = await source.jobs(run.id, until);
+    const [why] = answer.failed;
+    if (why === undefined) owed.delete(run.id);
+    else {
+      owed.set(run.id, { ...run, failed: why });
+      if (!before.has(run.id)) failed(why);
     }
-    owed.set(run.id, { ...run, failed: page.failed });
-    if (!before.has(run.id)) failed(page.failed);
-    return [];
+    return answer.found;
   });
   for (const [index, run] of due.entries()) {
     for (const job of found[index] ?? []) {
@@ -402,11 +428,12 @@ export async function read(
   }
   const unasked = fresh.find((run) => !asked.has(run.id));
   return {
-    since: listed === null ? prev.since : unasked ? unasked.updated : now - SLACK,
+    since: !listedAll ? prev.since : unasked ? unasked.updated : now - SLACK,
     owed: [...owed.values()],
     jobs: [...jobs.values()],
     running: [...running.values()],
-    complete: listed !== null && unasked === undefined && owed.size === 0,
+    unlisted: listing?.failed ?? [],
+    complete: listedAll && unasked === undefined && owed.size === 0,
     done: due.filter((run) => asked.has(run.id) && !owed.has(run.id)).length,
     due: due.length,
     stopped,
@@ -484,7 +511,7 @@ const fileJob = (title: string) => `Tell Linear (${title}) / File it in Linear`;
 export function prepare(input: {
   restored: Snapshot | null;
   states: ReadonlyMap<string, boolean>;
-  sentJobs: Tried<readonly GitHubJob[]>;
+  sentJobs: Listing<GitHubJob>;
   now: number;
   saved: number;
   checks: readonly Guarded[];
@@ -534,9 +561,8 @@ export function prepare(input: {
   }
   // Jobs that can't be read show no event told.
   const { sentJobs } = input;
-  const told = "value" in sentJobs ? sentJobs.value : [];
   const events = eventsLeft(restored.events, dropped).filter((event) => {
-    const job = told.find((found) => found.name === fileJob(event.title));
+    const job = sentJobs.found.find((found) => found.name === fileJob(event.title));
     if (job?.conclusion === "success") {
       lines.push(`Told Linear in run ${restored.sent}: ${event.title}.`);
       return false;
@@ -544,9 +570,11 @@ export function prepare(input: {
     const why =
       restored.sent === null
         ? "not sent yet"
-        : "failed" in sentJobs
-          ? `run ${restored.sent}'s jobs couldn't be read (${sentJobs.failed})`
-          : `run ${restored.sent}'s job for it ${job ? `ended ${job.conclusion ?? "unfinished"}` : "never ran"}`;
+        : job
+          ? `run ${restored.sent}'s job for it ended ${job.conclusion ?? "unfinished"}`
+          : sentJobs.failed.length
+            ? `run ${restored.sent}'s jobs couldn't be read (${sentJobs.failed[0]})`
+            : `run ${restored.sent}'s job for it never ran`;
     lines.push(`Sending again, as ${why}: ${event.title}.`);
     return true;
   });
@@ -618,10 +646,18 @@ export function plan(input: {
     `${monthName(now)} so far: ${count(money.soFar)} pool minutes from Blacksmith jobs that ended; in flight: ${count(money.inFlight)} reserved for ${reading.running.length} jobs.`,
     `7-day daily rates: required work ${money.required.toFixed(1)}${rates}; ${money.daysLeft.toFixed(2)} days left; line ${count(line)}.`,
   ];
-  const warnings = reading.owed.map(
-    (run) =>
-      `Run ${run.id} (${run.url}) is owed: its jobs couldn't be read (${run.failed}). Until a read gets them, its minutes are missing and the month is a lower bound.`,
-  );
+  const { unlisted } = reading;
+  const warnings = [
+    ...(unlisted.length
+      ? [
+          `${unlisted.length === 1 ? "One day's" : `${unlisted.length} days'`} runs couldn't all be listed (${unlisted[0]}). The next read lists every day again; until one lists them, their minutes are missing and the month is a lower bound.`,
+        ]
+      : []),
+    ...reading.owed.map(
+      (run) =>
+        `Run ${run.id} (${run.url}) is owed: its jobs couldn't all be read (${run.failed}). Until a read gets them, its minutes are missing and the month is a lower bound.`,
+    ),
+  ];
   lines.push(
     ...warnings,
     `Read the jobs of ${reading.done} of ${reading.due} runs: those owed, then those GitHub updated since the last read.`,
@@ -785,25 +821,36 @@ ${notes(facts.runUrl, facts.numbers)}`,
 const workflowPath = (workflow: string) => `actions/workflows/${basename(workflow)}`;
 
 // Dispatches `workflow` once on each commit in `heads` with no run of it since `since`, the
-// time its change was first saved. A run stopped after some dispatches leaves that change
-// saved, so the next run dispatches only the rest.
+// time its change was first saved, starting no call after `until`: the heads left then aren't
+// dispatched, and each PR's next push runs the check. A run stopped after some dispatches
+// leaves that change saved, so the next run dispatches only the rest.
 export async function dispatchMissing(
   workflow: string,
   heads: readonly Head[],
   since: number,
   github: Pick<GitHub, "ranSince" | "dispatch">,
+  until = Infinity,
 ): Promise<string[]> {
   const lines: string[] = [];
   const firsts = heads.filter(
     (head, index) => heads.findIndex((found) => found.sha === head.sha) === index,
   );
   const file = basename(workflow);
-  for (const head of firsts) {
-    const at = `${head.ref} (${head.sha.slice(0, 8)})`;
-    const ran = await github.ranSince(workflow, head.sha, since);
+  const name = (head: Head) => `${head.ref} (${head.sha.slice(0, 8)})`;
+  for (const [index, head] of firsts.entries()) {
+    const at = name(head);
+    // Past `until` this fails at once, without a call.
+    const ran = await github.ranSince(workflow, head.sha, since, until);
     if ("value" in ran && ran.value) {
       lines.push(`${file} already ran on ${at} since ${new Date(since).toISOString()}.`);
       continue;
+    }
+    if (Date.now() >= until) {
+      const left = firsts.slice(index).map(name).join(", ");
+      lines.push(
+        `Out of time to catch up: ${file} not dispatched on ${left}; each PR's next push runs it.`,
+      );
+      break;
     }
     await github.dispatch(workflow, head.ref);
     lines.push(
@@ -864,9 +911,9 @@ export function gitHub(unlimited: Ask, callMs = CALL_SECONDS * 1000): GitHub {
     async dispatch(workflow, ref) {
       await ask()(`${workflowPath(workflow)}/dispatches`, "POST", { ref });
     },
-    runs: (days, until) => tried(() => listRuns(days, ask(until))),
-    jobs: (run, until) => tried(() => readJobs(run, ask(until))),
-    ranSince: (workflow, sha, since) =>
+    runs: (days, until) => listRuns(days, ask(until)),
+    jobs: (run, until) => readJobs(run, ask(until)),
+    ranSince: (workflow, sha, since, until) =>
       tried(async () => {
         // GitHub records a run's creation to the second and compares at that precision, so a
         // bound with milliseconds misses a run made in the same second.
@@ -875,7 +922,7 @@ export function gitHub(unlimited: Ask, callMs = CALL_SECONDS * 1000): GitHub {
           .replace(".000Z", "Z");
         const created = encodeURIComponent(`>=${second}`);
         const path = `${workflowPath(workflow)}/runs?head_sha=${sha}&created=${created}&per_page=1`;
-        const { total_count } = z.object({ total_count: z.number() }).parse(await ask()(path));
+        const { total_count } = z.object({ total_count: z.number() }).parse(await ask(until)(path));
         return total_count > 0;
       }),
     left: () => callsLeft()?.remaining ?? null,
@@ -895,7 +942,8 @@ export async function readAndPrepare(
 ): Promise<Decision> {
   const { restored, github } = input;
   const states = await github.states(watched(restored, input.checks));
-  const sentJobs = restored?.sent == null ? { value: [] } : await github.jobs(restored.sent);
+  const sentJobs =
+    restored?.sent == null ? { found: [], failed: [] } : await github.jobs(restored.sent);
   return prepare({ ...input, states, sentJobs });
 }
 
@@ -928,8 +976,9 @@ export async function readAndPlan(
 // workflow's state again, and makes no call when it is already off. A change saved since this
 // job `began` had no earlier try, so the workflow was turned off by hand while the guard read:
 // that stop isn't the guard's, so the 1st leaves it off, and its issue goes. A change an
-// earlier try saved may have been made by that try, so its stop stays the guard's. On a check
-// turned back on at the month's start, it dispatches the heads the check missed while off.
+// earlier try saved may have been made by that try, so its stop stays the guard's. Once every
+// switch is made, on each check turned back on at the month's start it dispatches the heads
+// the check missed while off, until catch-up's deadline.
 export async function applyChanges(
   snapshot: Snapshot,
   github: GitHub,
@@ -938,6 +987,7 @@ export async function applyChanges(
 ): Promise<Decision> {
   const lines: string[] = [];
   let { off, events } = snapshot;
+  const back: Change[] = [];
   for (const found of snapshot.changes) {
     if (found.to === "off" && !(await github.states([found.workflow])).get(found.workflow)) {
       if (found.saved < began) {
@@ -951,18 +1001,24 @@ export async function applyChanges(
     }
     await github.turn(found.workflow, found.to);
     lines.push(`Turned ${found.check} ${found.to}.`);
+    if (found.to === "on") back.push(found);
+  }
+  const until = began + catchUpSeconds(checks.length) * 1000;
+  for (const found of back) {
     const catchUp = checks.find((check) => check.workflow === found.workflow)?.catchUp;
     const offSince = found.offSince;
-    if (found.to === "on" && offSince !== undefined && catchUp) {
-      const heads = await tried(() => catchUp(offSince));
-      lines.push(
-        ...("value" in heads
-          ? await dispatchMissing(found.workflow, heads.value, found.saved, github)
-          : [
-              `Couldn't read the heads ${found.check} missed while off, so none is dispatched; each PR's next push runs it (${heads.failed}).`,
-            ]),
-      );
-    }
+    if (offSince === undefined || !catchUp) continue;
+    const what = `the heads ${found.check} missed`;
+    const heads = await tried(() =>
+      within(until - Date.now(), what, (signal) => catchUp(offSince, signal)),
+    );
+    lines.push(
+      ...("value" in heads
+        ? await dispatchMissing(found.workflow, heads.value, found.saved, github, until)
+        : [
+            `Couldn't read the heads ${found.check} missed while off, so none is dispatched; each PR's next push runs it (${heads.failed}).`,
+          ]),
+    );
   }
   return { snapshot: { ...snapshot, off, events, changes: [] }, lines };
 }

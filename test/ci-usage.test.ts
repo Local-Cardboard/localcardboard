@@ -559,22 +559,28 @@ const pageFile = (path: string) => path.replace(/&page=1$/, "").replace(/[^A-Za-
 
 // Runs `npm run ci:usage` against a stand-in `gh` that answers `pages`, no run on any other
 // day and no PR, and a stand-in Blacksmith CLI that bills `billed` pool minutes on Nov 25, 2026.
+// `fail` makes a page's call fail, printing the error it names.
 function command(
   args: string[],
   {
     pages = {},
     billed = 0,
     ghFails = false,
+    fail = {},
   }: Partial<{
     pages: Record<string, unknown>;
     billed: number;
     ghFails: boolean;
+    fail: Record<string, string>;
   }> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ci-usage-"));
   folders.push(dir);
   for (const [path, page] of Object.entries(pages)) {
     writeFileSync(join(dir, pageFile(`repos/{owner}/{repo}/${path}`)), JSON.stringify(page));
+  }
+  for (const [path, error] of Object.entries(fail)) {
+    writeFileSync(join(dir, `${pageFile(`repos/{owner}/{repo}/${path}`)}.fail`), error);
   }
   const gh = join(dir, "gh");
   writeFileSync(
@@ -583,6 +589,7 @@ function command(
 ${ghFails ? 'printf "gh: not found\\nmore\\n" >&2; exit 1' : ""}
 [ "$1 $2" = "api --include" ] || exit 1
 file='${dir}'/$(printf %s "\${3%&page=1}" | tr -c 'A-Za-z0-9' '_')
+[ -f "$file.fail" ] && { cat "$file.fail" >&2; exit 1; }
 ok() { printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'; }
 [ -f "$file" ] && { ok; exec cat "$file"; }
 case "$3" in
@@ -729,6 +736,35 @@ describe("npm run ci:usage", () => {
         "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]",
       ]);
     }
+  });
+
+  // The budget guard keeps what answered of a list. ci:usage reports a window read in full, or
+  // says it couldn't read it.
+  it("says it couldn't read CI's runs when one day's runs or a page of a run's jobs fails", () => {
+    const wide = fakeRun({
+      event: "push",
+      sha: "wide",
+      branch: "main",
+      created: 0,
+      jobs: Array.from({ length: 101 }, () => ({ name: "Shard", start: 0, end: 60 })),
+    });
+    const pages = pagesOf([wide]);
+    const window = ["--from", "2026-11-25", "--to", "2026-11-25"];
+    const day =
+      "actions/runs?created=2026-11-24T00:00:00Z..2026-11-24T23:59:59Z&per_page=100&page=1";
+    const second = `actions/runs/${wide.id}/jobs?filter=all&per_page=100&page=2`;
+
+    const unlisted = command(window, { pages, fail: { [day]: "gh: Server Error (HTTP 502)" } });
+    const unread = command(window, { pages, fail: { [second]: "gh: Bad Gateway (HTTP 502)" } });
+
+    expect(unlisted).toEqual({
+      status: 1,
+      lines: ["Couldn't read CI's runs: gh: Server Error (HTTP 502)"],
+    });
+    expect(unread).toEqual({
+      status: 1,
+      lines: ["Couldn't read CI's runs: gh: Bad Gateway (HTTP 502)"],
+    });
   });
 
   it("reports the first line of gh's error", () => {

@@ -529,19 +529,36 @@ export const gh: Ask = async (
   return body.trim() ? JSON.parse(body) : null;
 };
 
-// Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop.
+// What GitHub answered of a list it gives in parts, pages or days, and why each part that
+// didn't come failed: none when all of it came.
+export type Listing<T> = { found: T[]; failed: string[] };
+
+// Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop, or
+// a page fails: the pages before it are kept.
 async function allPages<T>(
   path: string,
   read: (body: unknown) => T[],
   more: (page: T[]) => boolean = () => true,
   ask: Ask = gh,
-): Promise<T[]> {
+): Promise<Listing<T>> {
   const found: T[] = [];
   for (let page = 1; ; page++) {
-    const items = read(await ask(`${path}&per_page=100&page=${page}`));
+    let items: T[];
+    try {
+      items = read(await ask(`${path}&per_page=100&page=${page}`));
+    } catch (error) {
+      return { found, failed: [firstLine(error)] };
+    }
     found.push(...items);
-    if (items.length < 100 || !more(items)) return found;
+    if (items.length < 100 || !more(items)) return { found, failed: [] };
   }
+}
+
+// What a listing found, thrown away for its first failure when part of it didn't come:
+// ci:usage reports its window read in full or says it couldn't read it.
+function whole<T>({ found, failed }: Listing<T>): T[] {
+  if (failed.length) throw new Error(failed[0]);
+  return found;
 }
 
 // Calls `each` on every item, CALLS_AT_ONCE at a time. Once one fails, none starts after it.
@@ -575,10 +592,11 @@ export function utcDays(from: number, to: number): string[] {
   return days;
 }
 
-// Every run GitHub created on these UTC days.
-export async function listRuns(days: string[], ask: Ask = gh): Promise<GitHubRun[]> {
+// Every run GitHub created on these UTC days, from each page that answered. A day that fails
+// doesn't stop the others.
+export async function listRuns(days: string[], ask: Ask = gh): Promise<Listing<GitHubRun>> {
   // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
-  const runs = await inTurns(days, (day) =>
+  const listed = await inTurns(days, (day) =>
     allPages(
       `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z`,
       (body) => RunsPage.parse(body).workflow_runs,
@@ -586,11 +604,14 @@ export async function listRuns(days: string[], ask: Ask = gh): Promise<GitHubRun
       ask,
     ),
   );
-  return runs.flat();
+  return {
+    found: listed.flatMap((day) => day.found),
+    failed: listed.flatMap((day) => day.failed),
+  };
 }
 
-// Every attempt's jobs in one run.
-export function readJobs(run: number, ask: Ask = gh): Promise<GitHubJob[]> {
+// Every attempt's jobs in one run, from each page that answered.
+export function readJobs(run: number, ask: Ask = gh): Promise<Listing<GitHubJob>> {
   return allPages(
     `actions/runs/${run}/jobs?filter=all`,
     (body) => JobsPage.parse(body).jobs,
@@ -602,18 +623,20 @@ export function readJobs(run: number, ask: Ask = gh): Promise<GitHubJob[]> {
 // Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
 // updated the run at `jobsFrom` or later.
 async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
-  return inTurns(await listRuns(days), async (run) => ({
+  return inTurns(whole(await listRuns(days)), async (run) => ({
     ...run,
-    jobs: Date.parse(run.updated_at) < jobsFrom ? [] : await readJobs(run.id),
+    jobs: Date.parse(run.updated_at) < jobsFrom ? [] : whole(await readJobs(run.id)),
   }));
 }
 
 // Every PR GitHub updated at `from` or later, which every PR with a run since then is.
-function readPulls(from: number): Promise<Pull[]> {
-  return allPages(
-    "pulls?state=all&sort=updated&direction=desc",
-    (body) => PullsPage.parse(body),
-    (page) => Date.parse(page.at(-1)!.updated_at) >= from,
+async function readPulls(from: number): Promise<Pull[]> {
+  return whole(
+    await allPages(
+      "pulls?state=all&sort=updated&direction=desc",
+      (body) => PullsPage.parse(body),
+      (page) => Date.parse(page.at(-1)!.updated_at) >= from,
+    ),
   );
 }
 
