@@ -63,14 +63,16 @@ const CHECK_TOLERANCE = 0.01;
 const CALLS_AT_ONCE = 16;
 const USAGE = "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]";
 
+// A time GitHub gives: one that doesn't parse doesn't fit.
+const Time = z.string().refine((text) => Number.isFinite(Date.parse(text)), "not a time");
 const GitHubJob = z.object({
   id: z.number(),
   name: z.string(),
   run_attempt: z.number(),
   labels: z.array(z.string()),
   runner_name: z.string().nullable(),
-  started_at: z.string().nullable(),
-  completed_at: z.string().nullable(),
+  started_at: Time.nullable(),
+  completed_at: Time.nullable(),
   conclusion: z.string().nullable(),
 });
 const GitHubRun = z.object({
@@ -81,8 +83,8 @@ const GitHubRun = z.object({
   head_branch: z.string().nullable(),
   status: z.string(),
   conclusion: z.string().nullable(),
-  created_at: z.string(),
-  updated_at: z.string(),
+  created_at: Time,
+  updated_at: Time,
   html_url: z.string(),
 });
 const GitHubPull = z.object({
@@ -537,26 +539,12 @@ export const gh: Ask = async (path, method, fields = {}, signal) => {
 // didn't come failed: none when all of it came.
 export type Listing<T> = { found: T[]; failed: string[] };
 
-// GitHub's answer to a call that failed, as `gh api --include` printed it, and its HTTP
-// status: none when GitHub didn't answer.
-function refused(error: unknown): { answer: string; status: number | null } {
+// GitHub's HTTP status for a call that failed, from what `gh api --include` printed: null
+// when GitHub didn't answer.
+function statusOf(error: unknown): number | null {
   const answer = String((Object(error) as { stdout?: unknown }).stdout ?? "");
   const status = answer.match(/^HTTP\/\S+ (\d{3})/)?.[1];
-  return { answer, status: status ? Number(status) : null };
-}
-
-// How long GitHub asks before the next call, in ms, when it refused `error`'s call for a rate
-// limit: a 403 or 429 with Retry-After, or one whose answer says a rate limit was hit. Without
-// Retry-After that's until the hour's count starts again when no call is left, and otherwise
-// a minute, as GitHub's docs ask. Null for any other failure.
-function rateLimitWait(error: unknown, now: number): number | null {
-  const { answer, status } = refused(error);
-  if (status !== 403 && status !== 429) return null;
-  const after = Number(headers(answer).get("retry-after"));
-  if (Number.isFinite(after)) return after * 1000;
-  if (!/rate limit/i.test(answer)) return null;
-  const left = callsIn(answer);
-  return left?.remaining === 0 ? Math.max(0, left.reset * 1000 - now) : 60_000;
+  return status ? Number(status) : null;
 }
 
 // `body` as `schema` reads it. One that doesn't fit throws, naming the call and the first
@@ -571,24 +559,15 @@ function fit<T>(schema: z.ZodType<T>, body: unknown, path: string): T {
 }
 
 // GitHub's answer for `path`, read by `schema`, asked once more when the call fails or its
-// answer doesn't fit, so one failure leaves nothing unread. After a rate limit it asks again
-// only once the wait GitHub names is over, and only if that comes before `until`; with no
-// `until` it doesn't wait. A failure it doesn't ask again for, or a second one, throws.
-export async function twice<T>(
-  ask: Ask,
-  path: string,
-  schema: z.ZodType<T>,
-  until?: number,
-): Promise<T> {
+// answer doesn't fit, so one failure leaves nothing unread. A 403 or 429, as GitHub refuses a
+// rate limit, isn't asked again. A second failure throws.
+export async function twice<T>(ask: Ask, path: string, schema: z.ZodType<T>): Promise<T> {
   const once = async () => fit(schema, await ask(path), path);
   try {
     return await once();
   } catch (error) {
-    const wait = rateLimitWait(error, Date.now());
-    if (wait !== null) {
-      if (until === undefined || Date.now() + wait >= until) throw error;
-      await new Promise((done) => setTimeout(done, wait));
-    }
+    const status = statusOf(error);
+    if (status === 403 || status === 429) throw error;
     return once();
   }
 }
@@ -601,15 +580,14 @@ async function allPages<T>(
   schema: z.ZodType<T[]>,
   more: (page: T[]) => boolean = () => true,
   ask: Ask = gh,
-  until?: number,
 ): Promise<Listing<T> & { status: number | null }> {
   const found: T[] = [];
   for (let page = 1; ; page++) {
     let items: T[];
     try {
-      items = await twice(ask, `${path}&per_page=100&page=${page}`, schema, until);
+      items = await twice(ask, `${path}&per_page=100&page=${page}`, schema);
     } catch (error) {
-      return { found, failed: [firstLine(error)], status: refused(error).status };
+      return { found, failed: [firstLine(error)], status: statusOf(error) };
     }
     found.push(...items);
     if (items.length < 100 || !more(items)) return { found, failed: [], status: null };
@@ -662,16 +640,11 @@ const second = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$
 // halves, until each fits on one page. No listing reads a second page, which a run deleted
 // meanwhile would shift. A second that still doesn't fit fails, and so does a page that fails
 // twice. A range whose half fails keeps what its own page listed.
-async function listCreated(
-  from: number,
-  to: number,
-  ask: Ask,
-  until?: number,
-): Promise<Listing<GitHubRun>> {
+async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<GitHubRun>> {
   const range = `${second(from)}..${second(to)}`;
   let page: z.infer<typeof RunsPage>;
   try {
-    page = await twice(ask, `actions/runs?created=${range}&per_page=100&page=1`, RunsPage, until);
+    page = await twice(ask, `actions/runs?created=${range}&per_page=100&page=1`, RunsPage);
   } catch (error) {
     return { found: [], failed: [firstLine(error)] };
   }
@@ -686,10 +659,7 @@ async function listCreated(
     };
   }
   const middle = from + Math.floor((to - from) / 2_000) * 1_000;
-  const halves = [
-    await listCreated(from, middle, ask, until),
-    await listCreated(middle + 1_000, to, ask, until),
-  ];
+  const halves = [await listCreated(from, middle, ask), await listCreated(middle + 1_000, to, ask)];
   const found = halves.flatMap((half) => half.found);
   const failed = halves.flatMap((half) => half.failed);
   const listed = new Set(found.map((run) => run.id));
@@ -702,28 +672,22 @@ export type DayListing = Listing<GitHubRun> & { day: string };
 
 // Every run GitHub created on these UTC days, a day at a time. A day that fails doesn't stop
 // the others.
-export function listRuns(days: string[], ask: Ask = gh, until?: number): Promise<DayListing[]> {
+export function listRuns(days: string[], ask: Ask = gh): Promise<DayListing[]> {
   return inTurns(days, async (day) => {
     const start = Date.parse(`${day}T00:00:00Z`);
-    return { day, ...(await listCreated(start, start + DAY - 1_000, ask, until)) };
+    return { day, ...(await listCreated(start, start + DAY - 1_000, ask)) };
   });
 }
 
-// One run's jobs, from each page that answered. `gone` when GitHub no longer has the run, as
-// after a deletion: its jobs and then the run itself answer 404. A 404 for its jobs while the
-// run answers is a failure like any other.
+// One run's jobs, from each page that answered. `gone` when they answer 404: GitHub no longer
+// has the run, as after a deletion.
 export type Jobs = Listing<GitHubJob> & { gone: boolean };
 
 // Every attempt's jobs in one run.
-export async function readJobs(run: number, ask: Ask = gh, until?: number): Promise<Jobs> {
+export async function readJobs(run: number, ask: Ask = gh): Promise<Jobs> {
   const path = `actions/runs/${run}/jobs?filter=all`;
-  const { found, failed, status } = await allPages(path, JobsPage, undefined, ask, until);
-  const gone =
-    status === 404 &&
-    (await ask(`actions/runs/${run}`).then(
-      () => false,
-      (error) => refused(error).status === 404,
-    ));
+  const { found, failed, status } = await allPages(path, JobsPage, undefined, ask);
+  const gone = status === 404;
   return { found, failed: gone ? [] : failed, gone };
 }
 

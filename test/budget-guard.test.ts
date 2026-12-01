@@ -19,6 +19,7 @@ import {
   type GitHub,
   gitHub,
   type Head,
+  LINE,
   newestSnapshot,
   plan,
   prepare,
@@ -182,7 +183,6 @@ function source(
 
 const EMPTY = { seen: [], owed: [], listed: [], jobs: [], running: [] };
 const BAD_GATEWAY = "gh: Server Error (HTTP 502)";
-const NOT_FOUND = "gh: Not Found (HTTP 404)";
 const ids = (found: { jobs: { id: number }[] }) => found.jobs.map(({ id }) => id).toSorted();
 const owedWarning = (owed: GitHubRun) =>
   `Run ${owed.id} (${owed.html_url}) is owed: its jobs couldn't all be read (${BAD_GATEWAY}). Until a read gets them, its minutes are missing and the month is a lower bound.`;
@@ -301,11 +301,10 @@ describe("reading GitHub's job records", () => {
     expect(decided.warnings).toEqual([]);
   });
 
-  // A run whose jobs answer 404 every time while GitHub still has the run.
   it("asks again on every read for a run that never answers, without stopping for it, until it falls outside the month", async () => {
     const runs = [run(1, "a", 5), run(2, "a", 3), run(3, "a", 1)];
     const jobs = { 1: [job(11, TWO, 5, 1)], 3: [job(31, TWO, 1, 1)] };
-    const refuse = { 2: NOT_FOUND };
+    const refuse = { 2: BAD_GATEWAY };
     const first = await read(EMPTY, NOW, source(runs, jobs, refuse), TEN, NEVER);
 
     // An hour later, run 4 is new.
@@ -316,7 +315,7 @@ describe("reading GitHub's job records", () => {
     expect(second).toMatchObject({
       complete: false,
       stopped: null,
-      owed: [{ id: 2, failed: NOT_FOUND }],
+      owed: [{ id: 2, failed: BAD_GATEWAY }],
     });
     expect(ids(second)).toEqual([11, 31, 41]);
 
@@ -361,7 +360,11 @@ describe("reading GitHub's job records", () => {
 
     expect(reads.map((found) => found.asked)).toEqual([[1, 2], [2], [2], []]);
     expect(ids(reading)).toEqual([11, 21, 22]);
-    expect(reading).toMatchObject({ complete: false, unlisted: [why], stopped: null });
+    expect(reading).toMatchObject({
+      complete: false,
+      unlisted: [`Nov 3, 2026 (${why})`],
+      stopped: null,
+    });
   });
 
   it("reads a re-run again once GitHub updates the run, and prices each of its jobs once", async () => {
@@ -398,8 +401,12 @@ describe("reading GitHub's job records", () => {
     };
     const found = await read(prev, NOW, refused, TEN, NEVER);
     expect(found).toMatchObject({ ...prev, complete: false, done: 0 });
-    // Oct 29 to Dec 20.
-    expect(found.unlisted).toEqual(Array.from({ length: 53 }, () => BAD_GATEWAY));
+    // Oct 29 to Dec 20, the day listed an hour ago last.
+    expect(found.unlisted).toHaveLength(53);
+    expect([found.unlisted[0], found.unlisted.at(-1)]).toEqual([
+      `Oct 29, 2026 (${BAD_GATEWAY})`,
+      `Dec 20, 2026 (${BAD_GATEWAY})`,
+    ]);
   });
 
   // #837's seventh review, finding 3: GitHub reruns a run up to 30 days after creating it, and
@@ -583,7 +590,7 @@ describe("reading GitHub's job records", () => {
     expect(found).toMatchObject({
       complete: false,
       unlisted: [
-        "GitHub counts 101 runs created at 2026-12-20T09:00:00Z, more than the 100 a page lists",
+        "Dec 20, 2026 (GitHub counts 101 runs created at 2026-12-20T09:00:00Z, more than the 100 a page lists)",
       ],
       // Dec 20, never listed before: from its start to NOW.
       unseen: 0.5,
@@ -878,7 +885,7 @@ describe("a read GitHub's rate limit cuts short", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(decided.warnings).toEqual([
       expect.stringMatching(
-        `^53 days' runs couldn't all be listed \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\)\\. The next read lists every day again\\.`,
+        `^53 days' runs couldn't all be listed: Oct 29, 2026 \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\);.* The next read lists them first\\.`,
       ),
     ]);
   });
@@ -950,21 +957,24 @@ const THROTTLED = refusal(
   ["Retry-After: 60", "X-Ratelimit-Remaining: 4000"],
   "Too Many Requests",
 );
-// Every way a call fails, none of which the guard tells apart.
-const REFUSALS: [string, Error][] = [
-  ["a secondary rate limit: 403, calls left, no Retry-After", SECONDARY],
-  ["a 429 with Retry-After: 60", THROTTLED],
+// Every way a call fails, and how often a page is asked: a 403 or 429 once, as GitHub refuses
+// a rate limit, and anything else twice.
+const REFUSALS: [string, Error, number][] = [
+  ["a secondary rate limit: 403, calls left, no Retry-After", SECONDARY, 1],
+  ["a 429 with Retry-After: 60", THROTTLED, 1],
   [
     "the hour's calls run out",
     refusal("403 Forbidden", ["X-Ratelimit-Remaining: 0"], "API rate limit exceeded"),
+    1,
   ],
-  ["a 502", refusal("502 Bad Gateway", [], "Server Error")],
+  ["a 502", refusal("502 Bad Gateway", [], "Server Error"), 2],
   [
     "the network",
     Object.assign(new Error("Command failed: gh api"), {
       stdout: "",
       stderr: "error connecting to api.github.com\n",
     }),
+    2,
   ],
 ];
 const said = (error: Error) => (error as Error & { stderr: string }).stderr.trim();
@@ -1046,9 +1056,6 @@ function world(over: {
     }
     const run = path.match(/^actions\/runs\/(\d+)\/jobs/)?.[1];
     if (run) return { jobs: paged(over.jobs?.[Number(run)] ?? []) };
-    const one = Number(path.match(/^actions\/runs\/(\d+)$/)?.[1]);
-    const kept = (over.runs ?? []).find(({ id }) => id === one);
-    if (kept) return kept;
     throw new Error(`No answer for ${path}`);
   };
   return { github: gitHub(ask), active, switches, dispatched, calls };
@@ -1061,14 +1068,17 @@ const JAN_1 = Date.parse("2027-01-01T00:17:00Z");
 
 describe("a call that fails", () => {
   it.each(REFUSALS)(
-    "on %s: a best-effort read comes back failed, and a state read or a switch throws",
-    async (_, error) => {
-      const github = gitHub(async () => {
+    "on %s: a best-effort read comes back failed, its page asked %i times, and a state read or a switch throws",
+    async (_, error, asks) => {
+      const asked: string[] = [];
+      const github = gitHub(async (path) => {
+        asked.push(path);
         throw error;
       });
       expect(await github.runs(["2026-12-20"])).toEqual([
         { day: "2026-12-20", found: [], failed: [said(error)] },
       ]);
+      expect(asked).toHaveLength(asks);
       expect(await github.jobs(1)).toEqual({ found: [], failed: [said(error)], gone: false });
       expect(await github.ranSince(DEEP.workflow, "abc", NOW)).toEqual({ failed: said(error) });
       await expect(github.states([DEEP.workflow])).rejects.toBe(error);
@@ -1264,8 +1274,7 @@ describe("a call that fails", () => {
   // read and stayed owed. The read that met it stopped there, so the runs after the 16 in
   // flight went unread.
   it("drops a run deleted after it was listed, prices the other 29, and says so", async () => {
-    const ofRun1 = (path: string) =>
-      path === "actions/runs/1" || path.startsWith("actions/runs/1/");
+    const ofRun1 = (path: string) => path.startsWith("actions/runs/1/");
     const { github, calls } = world({
       active: {},
       runs: thirty,
@@ -1273,7 +1282,7 @@ describe("a call that fails", () => {
       refuse: (path) => (ofRun1(path) ? GONE : undefined),
     });
     const found = await read(EMPTY, NOW, github, TEN, NEVER);
-    expect(calls.filter(ofRun1)).toEqual([firstJobs, firstJobs, "actions/runs/1"]);
+    expect(calls.filter(ofRun1)).toEqual([firstJobs, firstJobs]);
     expect(found).toMatchObject({
       complete: true,
       done: 29,
@@ -1285,25 +1294,96 @@ describe("a call that fails", () => {
     expect(found.seen.map(({ id }) => id)).not.toContain(1);
     expect(spend(found, NOW, []).soFar).toBe(29);
     expect(planned({ reading: found }).lines).toContain(
-      `Run 1 (${thirty[0]!.html_url}) is gone: GitHub no longer has it, so it's dropped. A read that lists it again asks again.`,
+      `Run 1 (${thirty[0]!.html_url}) is gone: GitHub no longer has it, so its minutes are lost to the guard.`,
     );
   });
 
-  it("owes a run whose jobs answer 404 while GitHub still has the run, and stops there", async () => {
+  // #837's tenth review, finding 3: a run owed when it was deleted, never listed again, kept a
+  // lost month's rebuild open into January.
+  it("drops a run owed that a listing of every day no longer shows, so a rebuild ends by the 1st", async () => {
+    const at = Date.parse("2026-12-31T18:17:00Z");
+    const deleted = {
+      ...run(7, "a", 0),
+      created_at: "2026-12-31T17:00:00Z",
+      updated_at: "2026-12-31T17:10:00Z",
+    };
+    const lost = prepared({ restored: null, now: at, states: states(false, false) }).snapshot;
+    const first = await read(EMPTY, at, source([deleted], {}, { 7: BAD_GATEWAY }), TEN, NEVER);
+    expect(first).toMatchObject({ complete: false, owed: [{ id: 7 }] });
+
+    const second = await read(first, JAN_1, source([], {}), TEN, NEVER);
+    expect(second).toMatchObject({
+      complete: true,
+      owed: [],
+      gone: [{ id: 7, url: deleted.html_url }],
+    });
+    const decided = planned({
+      restored: { ...lost, changes: [] },
+      reading: second,
+      states: states(false, false),
+      now: JAN_1,
+      saved: JAN_1,
+    });
+    expect(decided.snapshot.rebuilding).toBeNull();
+    expect(turns(decided)).toEqual(["deep on", "every-word on"]);
+    expect(decided.lines).toContain(
+      `Run 7 (${deleted.html_url}) is gone: GitHub no longer has it, so its minutes are lost to the guard.`,
+    );
+  });
+
+  // #837's tenth review, finding 5: a time that didn't parse passed, and priced a job as NaN.
+  it("fails an answer whose times don't parse, asked twice, and prices nothing from it", async () => {
     const { github, calls } = world({
       active: {},
-      runs: thirty,
-      jobs: ofThirty,
-      refuse: (path) => (path.startsWith("actions/runs/1/") ? GONE : undefined),
+      runs: [run(1, "a", 1)],
+      jobs: { 1: [{ ...job(11, EIGHT, 1, 1), completed_at: "soon" }] },
     });
     const found = await read(EMPTY, NOW, github, TEN, NEVER);
-    expect(calls).toContain("actions/runs/1");
+    expect(calls.filter((path) => path === firstJobs)).toHaveLength(2);
     expect(found).toMatchObject({
       complete: false,
-      gone: [],
-      owed: [{ id: 1, failed: NOT_FOUND }],
-      stopped: `a read failed: ${NOT_FOUND}`,
+      jobs: [],
+      owed: [
+        {
+          id: 1,
+          failed: `GitHub's answer to ${firstJobs} doesn't fit: jobs.0.completed_at: not a time`,
+        },
+      ],
     });
+    expect(spend(found, NOW, []).soFar).toBe(0);
+
+    const badRun = { ...run(1, "a", 1), updated_at: "Invalid Date" };
+    const listed = await gitHub(async () => ({ total_count: 1, workflow_runs: [badRun] })).runs([
+      "2026-12-20",
+    ]);
+    expect(listed[0]!.failed).toEqual([
+      "GitHub's answer to actions/runs?created=2026-12-20T00:00:00Z..2026-12-20T23:59:59Z&per_page=100&page=1 doesn't fit: workflow_runs.0.updated_at: not a time",
+    ]);
+  });
+
+  // #837's tenth review, finding 6: a 429 on Dec 20's listing left a warning that named no day,
+  // and the next read listed Dec 20 last.
+  it("names the day a 429 refused, asked once, and lists it first on the next read", async () => {
+    const dec20 =
+      "actions/runs?created=2026-12-20T00:00:00Z..2026-12-20T23:59:59Z&per_page=100&page=1";
+    const { github, calls } = world({
+      active: {},
+      runs: [run(1, "a", 1)],
+      jobs: { 1: [job(11, TWO, 1, 1)] },
+      refuse: once((path) => path === dec20, THROTTLED),
+    });
+    const first = await read(EMPTY, NOW, github, TEN, NEVER);
+    expect(calls.filter((path) => path === dec20)).toHaveLength(1);
+    expect(planned({ reading: first }).warnings).toEqual([
+      expect.stringMatching(
+        /^One day's runs couldn't all be listed: Dec 20, 2026 \(gh: Too Many Requests \(HTTP 429\)\)\. The next read lists them first\./,
+      ),
+    ]);
+
+    calls.length = 0;
+    const second = await read(first, NOW + 6 * HOUR, github, TEN, NEVER);
+    expect(calls[0]).toBe(dec20);
+    expect(second).toMatchObject({ complete: true, unlisted: [], jobs: [{ id: 11 }] });
   });
 
   // #837's ninth review, finding 2: an answer that didn't fit its shape failed at once, never
@@ -1400,61 +1480,6 @@ async function by<T>(seconds: number, pending: Promise<T>): Promise<T> {
   return pending;
 }
 
-// #837's ninth review, finding 3: a call a rate limit refused was asked again at once, inside
-// the wait GitHub asked for.
-describe("a call a rate limit refuses", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ now: NOW });
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-  const first = "actions/runs/1/jobs?filter=all&per_page=100&page=1";
-  const refusedOnce = (error: Error) =>
-    world({
-      active: {},
-      jobs: { 1: [job(11, TWO, 1, 1)] },
-      refuse: once((path) => path === first, error),
-    });
-
-  it.each([
-    ["a 429 with Retry-After: 60", THROTTLED],
-    ["a secondary rate limit: 403, calls left, no Retry-After", SECONDARY],
-  ])(
-    "on %s: fails at once when the read's time ends inside the wait, and asks again after it when it doesn't",
-    async (_, error) => {
-      const short = refusedOnce(error);
-      expect(await by(1, short.github.jobs(1, Date.now() + 59_000))).toEqual({
-        found: [],
-        failed: [said(error)],
-        gone: false,
-      });
-      expect(short.calls).toEqual([first]);
-
-      const long = refusedOnce(error);
-      const answer = long.github.jobs(1, Date.now() + 120_000);
-      await vi.advanceTimersByTimeAsync(59_000);
-      expect(long.calls).toEqual([first]);
-      expect(await by(1, answer)).toMatchObject({ found: [{ id: 11 }], failed: [] });
-      expect(long.calls).toEqual([first, first]);
-    },
-  );
-
-  it("waits for the hour's count to start again when the calls run out, if the read's time allows", async () => {
-    const reset = Math.floor(NOW / 1000) + 30;
-    const out = refusal(
-      "403 Forbidden",
-      ["X-Ratelimit-Remaining: 0", `X-Ratelimit-Reset: ${reset}`],
-      "API rate limit exceeded",
-    );
-    const { github, calls } = refusedOnce(out);
-    const answer = github.jobs(1, Date.now() + 60_000);
-    await vi.advanceTimersByTimeAsync(29_000);
-    expect(calls).toEqual([first]);
-    expect(await by(1, answer)).toMatchObject({ found: [{ id: 11 }], failed: [] });
-  });
-});
-
 // Finding 3 of #837's fourth review: a call that never answered held the run until the job's
 // timeout, before it saved or made its switch.
 describe("a call that never answers", () => {
@@ -1528,7 +1553,7 @@ describe("a call that never answers", () => {
       "the listing",
       (path: string) => path.startsWith("actions/runs?"),
       8,
-      "53 days' runs couldn't all be listed (GitHub didn't answer actions/runs?created=2026-10-29",
+      "53 days' runs couldn't all be listed: Oct 29, 2026 (GitHub didn't answer actions/runs?created=2026-10-29",
     ],
     [
       "a run's jobs",
@@ -1579,7 +1604,7 @@ describe("a call that never answers", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(novemberHangs).toMatchObject({ complete: false, owed: [] });
     expect(decided.warnings).toEqual([
-      `One day's runs couldn't all be listed (${late(listing)}). The next read lists every day again. Until one lists them, the forecast adds 0 pool minutes for the runs created on them this month since each last listed (0.0 hours), at the 7-day rate of all work.`,
+      `One day's runs couldn't all be listed: Nov 3, 2026 (${late(listing)}). The next read lists them first. Until one lists them, the forecast adds 0 pool minutes for the runs created on them this month since each last listed (0.0 hours), at the 7-day rate of all work.`,
     ]);
   });
 
@@ -1874,7 +1899,7 @@ describe("a run whose own day's listing times out near the line", () => {
       "December 2026 so far: 16,850 pool minutes from Blacksmith jobs that ended; in flight: 0 reserved for 0 jobs. Not listed: 229 estimated, in the forecast only.",
     );
     expect(timedOut.lines).toContain(
-      `One day's runs couldn't all be listed (GitHub didn't answer ${DEC_31} in ${CALL_SECONDS} s). The next read lists every day again. Until one lists them, the forecast adds 229 pool minutes for the runs created on them this month since each last listed (18.3 hours), at the 7-day rate of all work.`,
+      `One day's runs couldn't all be listed: Dec 31, 2026 (GitHub didn't answer ${DEC_31} in ${CALL_SECONDS} s). The next read lists them first. Until one lists them, the forecast adds 229 pool minutes for the runs created on them this month since each last listed (18.3 hours), at the 7-day rate of all work.`,
     );
   });
 });
@@ -2192,7 +2217,7 @@ describe("a read at 1.2 times late November's runs, as GitHub recorded them", ()
     expect({ missed: missed.length, seconds, budget }).toEqual({
       missed: 317,
       seconds: 151.2,
-      budget: 355,
+      budget: 365,
     });
     expect(2 * seconds).toBeLessThanOrEqual(budget);
     const asked = calls
@@ -2201,6 +2226,36 @@ describe("a read at 1.2 times late November's runs, as GitHub recorded them", ()
     expect(asked.slice(0, missed.length).toSorted()).toEqual(
       missed.map((one) => one.id).toSorted(),
     );
+  });
+});
+
+// The ready-PR pushes of Nov 24-30, 2026 that would run each check, as the CI bar plan
+// estimates them (`~/ci-bar/tools/paths-receipt-count.sh`), and each run's pool minutes in its
+// trial: deep on 8 vCPU, every-word from the saved copy on 2.
+const PUSHES = JSON.parse(
+  readFileSync(join(ROOT, "test/fixtures/optional-check-pushes-nov-24-30.json"), "utf8"),
+) as Record<string, string[]>;
+const RUN_POOL: Record<string, number> = { deep: 12, "every-word": 2.07 };
+
+// #837's tenth review, finding 1: with one guard run missed on a busy last day, deep ran 6
+// hours more and the month passed 17,500.
+describe("the line", () => {
+  it("keeps back each check's busiest 12 hours at 1.2 times, less the 6 hours its forecast counts", () => {
+    const busiest = (times: number[]) =>
+      Math.max(
+        ...times.map((start) => times.filter((at) => at >= start && at < start + 12 * HOUR).length),
+      );
+    const counts = Object.fromEntries(
+      Object.entries(PUSHES).map(([name, pushes]) => [name, busiest(pushes.map(Date.parse))]),
+    );
+    // The forecast counts a check's 7-day rate for 6 hours: a week's runs over 28.
+    const late = Object.entries(PUSHES).reduce(
+      (sum, [name, pushes]) => sum + 1.2 * RUN_POOL[name]! * (counts[name]! - pushes.length / 28),
+      0,
+    );
+    expect(counts).toEqual({ deep: 40, "every-word": 42 });
+    expect(Math.ceil(late)).toBe(624);
+    expect(LINE).toBe(17_500 - Math.ceil(late));
   });
 });
 
@@ -2422,7 +2477,7 @@ describe("before the read", () => {
     expect(decided.snapshot.rebuilding).toBe(NOW);
     expect(turns(decided)).toEqual(["every-word off", "deep off"]);
     expect(titles(decided)).toEqual([
-      "Budget guard: snapshot lost on Dec 20, 2026, checks off while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, deep and every-word off while it reads December 2026 again",
     ]);
   });
 });
@@ -2520,12 +2575,35 @@ describe("a lost snapshot", () => {
       states: states(false, true),
     });
     expect(turns(decided)).toEqual(["every-word off"]);
+    expect(titles(decided)).toEqual([
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off while it reads December 2026 again",
+      "Budget guard: snapshot lost on Dec 20, 2026, every-word off while it reads December 2026 again",
+    ]);
+  });
+
+  // #837's tenth review, finding 4: deep, registered after a snapshot lost with no check
+  // listed, went off with no issue.
+  it("files a check registered since the snapshot was lost when it turns it off", async () => {
+    const empty = prepared({ restored: null, checks: [] });
+    expect(titles(empty)).toEqual([]);
+    const decided = planned({
+      restored: { ...empty.snapshot, changes: [] },
+      reading: PARTIAL,
+      states: states(true, false),
+      checks: [DEEP],
+    });
+    const { github } = world({ active: { "deep.yml": true } });
+    const applied = await applyChanges(decided.snapshot, github, [DEEP], SAVED);
+    expect(applied.lines).toEqual(["Turned deep off."]);
+    expect(titles(applied)).toEqual([
+      "Budget guard: snapshot lost on Dec 20, 2026, deep off while it reads December 2026 again",
+    ]);
   });
 
   // Finding 1 of #837's fourth review.
   it("keeps every check off while a run is owed, however much else it read", async () => {
     const runs = [run(2, "a", 3), run(3, "a", 2)];
-    const refuse = { 2: NOT_FOUND };
+    const refuse = { 2: BAD_GATEWAY };
     const first = await read(EMPTY, NOW, source(runs, {}, refuse), TEN, NEVER);
     const second = await read(first, NOW, source(runs, {}, refuse), TEN, NEVER);
     const decided = planned({
@@ -2671,10 +2749,37 @@ describe("the nightly's check that the guard still runs", () => {
       if (refused) throw refused;
       return { actions_caches: [newest] };
     };
-    const found = await newestSnapshot(ask, Date.now() + 90_000);
+    const found = await newestSnapshot(ask);
     expect(asked).toHaveLength(2);
     expect(stale(found, saved + HOUR)).toBeNull();
   });
+
+  // #837's tenth review, finding 7: one 429 failed the nightly as if the guard had stopped.
+  it("says it couldn't read the cache list, asked once, when GitHub answers 429", () => {
+    const bin = mkdtempSync(join(tmpdir(), "budget-guard-"));
+    const asked = join(bin, "asked");
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\necho "$3" >> "${asked}"\nprintf 'HTTP/2.0 429 Too Many Requests\\r\\n\\r\\n{}'\necho "gh: Too Many Requests (HTTP 429)" >&2\nexit 1\n`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    const age = spawnSync(
+      process.execPath,
+      [join(ROOT, "node_modules/tsx/dist/cli.mjs"), "src/tools/budget-guard.ts", "age"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+      },
+    );
+    const calls = readFileSync(asked, "utf8").trim().split("\n");
+    rmSync(bin, { recursive: true });
+    expect(age.status).toBe(1);
+    expect(age.stdout).toBe(
+      "::error::Couldn't read main's cache list, so the guard's age is unknown: gh: Too Many Requests (HTTP 429)\n",
+    );
+    expect(calls).toHaveLength(1);
+  }, 30_000);
 
   it("fails when main's newest snapshot is over 12 hours old, or there is none", () => {
     expect(stale(newest, saved + 12 * HOUR + 60_000)).toBe(
