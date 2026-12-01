@@ -6,6 +6,8 @@ import { loadGoldenList } from "@/tools/suggest-eval";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 
+const goldenNames = (await loadGoldenList()).filter(({ mode }) => mode === "name");
+
 // Card-name autocomplete on the golden list's test cards: real printings of every card
 // its answers name. Each test only reads them, so they load once.
 let database: TestDatabase;
@@ -349,23 +351,19 @@ describe("a confident first name", () => {
 });
 
 describe("names that fit by more than a typo", () => {
-  it("are each a card the name search of the same text finds", async () => {
-    const golden = await loadGoldenList();
-    const problems: string[] = [];
-    for (const { text, mode } of golden) {
-      if (mode !== "name") continue;
+  it.each(goldenNames)(
+    "are each a card the name search of the same text finds for $text",
+    async ({ text }) => {
       const fits = (await names(text)).filter(({ tier }) => tier !== "fuzzy");
-      if (fits.length === 0) continue;
+      if (fits.length === 0) return;
       const result = await search(database.db, {
         text: `${text} include:unstocked`,
         pageSize: 1000,
       });
       if (!result.ok) throw new Error(`${text}: refused`);
       const found = new Set(result.cards.map(({ cardKey }) => cardKey));
-      for (const { name, cardKey } of fits) {
-        if (!found.has(cardKey)) problems.push(`${text}: ${name}`);
-      }
-    }
-    expect(problems).toEqual([]);
-  });
+      const missing = fits.filter(({ cardKey }) => !found.has(cardKey)).map(({ name }) => name);
+      expect(missing).toEqual([]);
+    },
+  );
 });
