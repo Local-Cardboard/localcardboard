@@ -1,6 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { type Failure, fileFailure, linear, nameFailure } from "../.github/ci-failure-alert";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Event,
+  type Failure,
+  fileEvent,
+  fileFailure,
+  linear,
+  nameFailure,
+} from "../.github/ci-failure-alert";
 
 const RUN = {
   name: "CI",
@@ -187,6 +197,69 @@ describe("filing a failure in Linear", () => {
   );
 });
 
+const EVENT: Event = {
+  title: "Budget guard: deep off until Jan 1, 2027",
+  text: "**What's wrong:** The budget guard turned deep off.",
+};
+
+describe("filing an event in Linear", () => {
+  it("files the caller's title and text in Triage, labelled Improvement, tooling and backend", async () => {
+    const linear = linearStandIn([]);
+    expect(await fileEvent(EVENT, linear.send)).toBe("Filed LCB-9: u");
+    expect(linear.sent[0]!.variables.title).toBe(EVENT.title);
+    expect(linear.sent[1]!.variables.input).toMatchObject({
+      title: EVENT.title,
+      description: EVENT.text,
+      stateId: "b909cdf1-b30b-47aa-ad31-e1c764eebe35",
+      labelIds: [
+        "58daeebf-c179-484a-82b7-be93492227d0",
+        "10f0f46f-a69b-4044-989b-62e977d0765b",
+        "66849860-6faa-48d0-a798-7cb07c4ac24a",
+      ],
+    });
+  });
+
+  it("adds nothing while an issue with its title is open, and links a closed one", async () => {
+    const open = linearStandIn([{ identifier: "LCB-5", createdAt: "2026-12-02", type: "triage" }]);
+    expect(await fileEvent(EVENT, open.send)).toContain("LCB-5 is open");
+    expect(open.sent).toHaveLength(1);
+
+    const closed = linearStandIn([
+      { identifier: "LCB-5", createdAt: "2026-11-02", type: "completed" },
+    ]);
+    expect(await fileEvent(EVENT, closed.send)).toContain("Filed LCB-9, linked to LCB-5");
+    const { description } = closed.sent[1]!.variables.input as { description: string };
+    expect(description).toContain("[LCB-5](https://linear.app/lcb/issue/LCB-5)");
+  });
+});
+
+describe("the event command", () => {
+  function nameEvent(event: string) {
+    const dir = mkdtempSync(join(tmpdir(), "alert-"));
+    const output = join(dir, "output");
+    const result = spawnSync(process.execPath, [".github/ci-failure-alert.ts", "event"], {
+      encoding: "utf8",
+      env: { ...process.env, EVENT: event, GITHUB_OUTPUT: output },
+    });
+    const written = existsSync(output) ? readFileSync(output, "utf8") : "";
+    rmSync(dir, { recursive: true, force: true });
+    return { result, written };
+  }
+
+  it("hands the file job the event, keyed by its title", () => {
+    const { result, written } = nameEvent(JSON.stringify(EVENT, null, 2));
+    expect(result.status).toBe(0);
+    expect(written).toMatch(/^file=true\nkey=[0-9a-f]{16}\nfailure=/);
+    expect(JSON.parse(written.split("failure=")[1]!)).toEqual(EVENT);
+  });
+
+  it("fails red on an event with no text", () => {
+    const { result } = nameEvent(JSON.stringify({ title: EVENT.title }));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("::error::EVENT needs a title and a text.");
+  });
+});
+
 describe("Linear's answers", () => {
   const answer = (status: number, body: unknown) => async () =>
     new Response(JSON.stringify(body), { status });
@@ -223,6 +296,13 @@ describe("the file command", () => {
     const result = file({ LINEAR_API_KEY: "" });
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("::error::LINEAR_API_KEY is missing");
+  });
+
+  it("files an event the event command named, by its own path", () => {
+    const result = file({ FAILURE: JSON.stringify(EVENT) }, "--dry-run");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("58daeebf-c179-484a-82b7-be93492227d0");
+    expect(result.stdout).not.toContain("6de5a7a3-fb5a-4334-82e4-b02f08a741b5");
   });
 
   it("prints the GraphQL it would send on a dry run, with no key", () => {

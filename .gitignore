@@ -5,6 +5,9 @@ coverage/
 *.tsbuildinfo
 next-env.d.ts
 
+# The budget guard's snapshot, which its workflow keeps in the Actions cache.
+.budget-guard/
+
 # Agent worktrees: whole copies of the repo, one per agent.
 .claude/worktrees/
 

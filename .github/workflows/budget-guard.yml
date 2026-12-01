@@ -1,0 +1,125 @@
+name: Budget guard
+
+# Keeps Blacksmith's month under $15 (decision 21): every 6 hours it prices the month's
+# Blacksmith jobs from GitHub's records and turns optional checks off, the lowest priority
+# first, until the 1st (src/tools/budget-guard.ts holds the rule and the checks it may turn
+# off). GitHub's own runner, so it spends none of the pool minutes it counts.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Runs never overlap, and none is cancelled for a newer one.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Budget guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Turning workflows off and on takes actions: write.
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      events: ${{ steps.apply.outputs.events }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Name the snapshot's keys
+        id: keys
+        run: npx tsx src/tools/budget-guard.ts keys
+
+      # The newest snapshot of this month, or of last month on the 1st. A schedule runs on
+      # main, so its entries are main's.
+      - name: Restore the snapshot
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}
+          restore-keys: |
+            guard-${{ steps.keys.outputs.month }}-
+            guard-${{ steps.keys.outputs.previous }}-
+
+      # Only these two steps get the token, not the dependencies installed above.
+      - name: Decide
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts plan
+
+      # Saved before any workflow is turned off or on, so a run stopped in between leaves
+      # the change pending for the next run, not a stop it would take for a person's.
+      - name: Save the pending change
+        if: steps.plan.outputs.pending == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}-pending
+
+      - name: Turn checks off or on
+        id: apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: npx tsx src/tools/budget-guard.ts apply
+
+      - name: Save the snapshot
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .budget-guard
+          key: ${{ steps.keys.outputs.key }}
+
+  # A check turned off, or turned back on after a lost snapshot, files a Linear issue in
+  # LCB's Triage, one per event (ci-failure-alert.yml). Only main can reach the key.
+  tell:
+    name: Tell Linear
+    needs: guard
+    if: needs.guard.outputs.events != '[]' && needs.guard.outputs.events != ''
+    strategy:
+      matrix:
+        event: ${{ fromJSON(needs.guard.outputs.events) }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/ci-failure-alert.yml
+    with:
+      event: ${{ toJSON(matrix.event) }}
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+
+  # The guard failing or hitting its timeout files too. Its runs are never cancelled for a
+  # newer one, so a cancelled job here ran past its timeout or was stopped by hand.
+  alert:
+    name: Failure alert
+    needs: guard
+    if: "!cancelled() && (needs.guard.result == 'failure' || needs.guard.result == 'cancelled')"
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/ci-failure-alert.yml
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}

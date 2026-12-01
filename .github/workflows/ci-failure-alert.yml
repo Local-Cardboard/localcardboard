@@ -3,11 +3,19 @@ name: CI failure alert
 # Files a Linear issue in LCB's Triage when a job on main or in a scheduled run fails or
 # runs past its timeout (decision 21, LCB-202): one issue per distinct failure, named by
 # workflow, job, failing step and first failing test (.github/ci-failure-alert.ts).
-# ci.yml and every-word.yml call it from a job that needs theirs. A run a newer run
-# cancelled files nothing; a job that hit its timeout ends cancelled too, and files.
+# ci.yml, every-word.yml and budget-guard.yml call it from a job that needs theirs. A run a
+# newer run cancelled files nothing; a job that hit its timeout ends cancelled too, and
+# files. The budget guard also calls it with an event, when it turns a check off.
 # GitHub's own runner, so it spends none of CI's Blacksmith minutes.
 on:
   workflow_call:
+    inputs:
+      # An event that isn't a failed job, which the caller names: a JSON object with the
+      # issue's title and text. The budget guard passes one when it turns a check off. It
+      # is filed by its title like a failure, labelled Improvement instead of Bug.
+      event:
+        type: string
+        default: ""
     secrets:
       # The caller passes it by name, and only the job below, in the ci-alerts environment,
       # gets its value. GitHub turns an environment secret the caller didn't pass into an
@@ -28,9 +36,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
-      file: ${{ steps.name.outputs.file }}
-      key: ${{ steps.name.outputs.key }}
-      failure: ${{ steps.name.outputs.failure }}
+      file: ${{ steps.event.outputs.file || steps.name.outputs.file }}
+      key: ${{ steps.event.outputs.key || steps.name.outputs.key }}
+      failure: ${{ steps.event.outputs.failure || steps.name.outputs.failure }}
     steps:
       - name: Check out the alert
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,10 +55,18 @@ jobs:
           node-version-file: .nvmrc
 
       - name: Name the failure
+        if: inputs.event == ''
         id: name
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/ci-failure-alert.ts name
+
+      - name: Name the event
+        if: inputs.event != ''
+        id: event
+        env:
+          EVENT: ${{ inputs.event }}
+        run: node .github/ci-failure-alert.ts event
 
   file:
     name: File it in Linear

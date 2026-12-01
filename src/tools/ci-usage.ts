@@ -50,12 +50,12 @@ const OPTIONAL_CHECKS = {
 type Check = keyof typeof OPTIONAL_CHECKS;
 const CHECKS = Object.keys(OPTIONAL_CHECKS) as Check[];
 
-const DAY = 86_400_000;
-const RERUN_DAYS = 30;
+export const DAY = 86_400_000;
+export const RERUN_DAYS = 30;
 const BAR_SECONDS = 240;
 const STOP_SECONDS = 300;
-const FREE_POOL_MINUTES = 10_000;
-const DOLLARS_PER_POOL_MINUTE = 0.002;
+export const FREE_POOL_MINUTES = 10_000;
+export const DOLLARS_PER_POOL_MINUTE = 0.002;
 const CHECK_TOLERANCE = 0.01;
 // gh calls in flight at once: a month is about 2,000 of them.
 const CALLS_AT_ONCE = 16;
@@ -89,7 +89,9 @@ const GitHubPull = z.object({
   updated_at: z.string(),
   head: z.object({ ref: z.string() }),
 });
-export type RunWithJobs = z.infer<typeof GitHubRun> & { jobs: z.infer<typeof GitHubJob>[] };
+export type GitHubRun = z.infer<typeof GitHubRun>;
+export type GitHubJob = z.infer<typeof GitHubJob>;
+export type RunWithJobs = GitHubRun & { jobs: GitHubJob[] };
 export type Pull = z.infer<typeof GitHubPull>;
 
 // One run as GitHub records it. `pr` names the PR a pull_request run is for, null on main
@@ -123,7 +125,7 @@ type Storage = { gbHours: number; dollars: number };
 export type Bill = { month: Usage; storage: Storage | null; window: Usage | null };
 
 // Blacksmith's labels name the vCPUs; GitHub's own runners bill no pool minutes.
-function runner(labels: string[]): { vcpus: number; rate: number } {
+export function runner(labels: string[]): { vcpus: number; rate: number } {
   for (const label of labels) {
     const vcpus = label.match(/^blacksmith-(\d+)vcpu-/)?.[1];
     if (vcpus) return { vcpus: Number(vcpus), rate: label.endsWith("-arm") ? 0.625 : 1 };
@@ -131,23 +133,25 @@ function runner(labels: string[]): { vcpus: number; rate: number } {
   return { vcpus: 0, rate: 0 };
 }
 
-function toJob(run: Run, job: RunWithJobs["jobs"][number]): Job {
+// What Blacksmith bills a job that ended, in pool minutes.
+export function billed(job: GitHubJob): number {
   const { vcpus, rate } = runner(job.labels);
-  const started = job.started_at === null ? null : Date.parse(job.started_at);
-  const completed = job.completed_at === null ? null : Date.parse(job.completed_at);
-  let pool = 0;
-  if (job.runner_name && job.conclusion !== "skipped" && started !== null && completed !== null) {
-    pool = Math.ceil(Math.max(0, completed - started) / 60_000) * (vcpus / 2) * rate;
-  }
+  if (!job.runner_name || job.conclusion === "skipped") return 0;
+  if (job.started_at === null || job.completed_at === null) return 0;
+  const runtime = Math.max(0, Date.parse(job.completed_at) - Date.parse(job.started_at));
+  return Math.ceil(runtime / 60_000) * (vcpus / 2) * rate;
+}
+
+function toJob(run: Run, job: GitHubJob): Job {
   return {
     run,
     name: job.name,
     attempt: job.run_attempt,
-    vcpus,
-    started,
-    completed,
+    vcpus: runner(job.labels).vcpus,
+    started: job.started_at === null ? null : Date.parse(job.started_at),
+    completed: job.completed_at === null ? null : Date.parse(job.completed_at),
     conclusion: job.conclusion,
-    pool,
+    pool: billed(job),
   };
 }
 
@@ -310,7 +314,7 @@ function percentile(values: number[], q: number): number | undefined {
 const poolMinutes = (jobs: Job[], window: Window) =>
   jobs.reduce((sum, job) => sum + (within(job.started, window) ? job.pool : 0), 0);
 
-const monthStart = (now: number) => {
+export const monthStart = (now: number) => {
   const day = new Date(now);
   return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1);
 };
@@ -443,12 +447,14 @@ export function report(input: {
 
 const call = promisify(execFile);
 
-async function gh(path: string): Promise<unknown> {
-  const { stdout } = await call("gh", ["api", `repos/{owner}/{repo}/${path}`], {
+// GitHub's answer to one call on this repo; null when it answers with no body.
+export async function gh(path: string, method?: "PUT"): Promise<unknown> {
+  const flags = method ? ["-X", method] : [];
+  const { stdout } = await call("gh", ["api", `repos/{owner}/{repo}/${path}`, ...flags], {
     // A page of 100 runs is a few megabytes, past Node's default of one.
     maxBuffer: 64 * 1024 * 1024,
   });
-  return JSON.parse(stdout);
+  return stdout.trim() ? JSON.parse(stdout) : null;
 }
 
 // Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop.
@@ -465,7 +471,7 @@ async function allPages<T>(
   }
 }
 
-async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
+export async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
   const worker = async () => {
@@ -482,7 +488,7 @@ const JobsPage = z.object({ jobs: z.array(GitHubJob) });
 const PullsPage = z.array(GitHubPull);
 
 // The UTC days, as YYYY-MM-DD, that overlap [from, to).
-function utcDays(from: number, to: number): string[] {
+export function utcDays(from: number, to: number): string[] {
   const days: string[] = [];
   for (let day = Math.floor(from / DAY) * DAY; day < to; day += DAY) {
     days.push(new Date(day).toISOString().slice(0, 10));
@@ -490,9 +496,8 @@ function utcDays(from: number, to: number): string[] {
   return days;
 }
 
-// Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
-// updated the run at `jobsFrom` or later.
-async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
+// Every run GitHub created on these UTC days.
+export async function listRuns(days: string[]): Promise<GitHubRun[]> {
   // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
   const runs = await inTurns(days, (day) =>
     allPages(
@@ -500,15 +505,20 @@ async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]
       (body) => RunsPage.parse(body).workflow_runs,
     ),
   );
-  return inTurns(runs.flat(), async (run) => ({
+  return runs.flat();
+}
+
+// Every attempt's jobs in one run.
+export function readJobs(run: number): Promise<GitHubJob[]> {
+  return allPages(`actions/runs/${run}/jobs?filter=all`, (body) => JobsPage.parse(body).jobs);
+}
+
+// Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
+// updated the run at `jobsFrom` or later.
+async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
+  return inTurns(await listRuns(days), async (run) => ({
     ...run,
-    jobs:
-      Date.parse(run.updated_at) < jobsFrom
-        ? []
-        : await allPages(
-            `actions/runs/${run.id}/jobs?filter=all`,
-            (body) => JobsPage.parse(body).jobs,
-          ),
+    jobs: Date.parse(run.updated_at) < jobsFrom ? [] : await readJobs(run.id),
   }));
 }
 

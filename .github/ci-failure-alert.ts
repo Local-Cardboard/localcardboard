@@ -3,6 +3,9 @@
 // failure. .github/workflows/ci-failure-alert.yml runs it in two jobs:
 //   node .github/ci-failure-alert.ts name           names the failure in this run from
 //                                                   GitHub's records (gh, GH_TOKEN)
+//   node .github/ci-failure-alert.ts event          names an event that isn't a failed job,
+//                                                   such as the budget guard turning a check
+//                                                   off, from the caller's title and text (EVENT)
 //   node .github/ci-failure-alert.ts file           files it (FAILURE, LINEAR_API_KEY)
 //   node .github/ci-failure-alert.ts file --dry-run prints the GraphQL, sends nothing
 // The name is the issue's title. While an issue with that title is open, the same failure
@@ -39,6 +42,9 @@ export type Failure = {
   branch: string;
   sha: string;
 };
+
+// An event a caller names, filed with its own text. No job failed, so it isn't a Bug.
+export type Event = { title: string; text: string };
 
 type Verdict = { file: true; failure: Failure } | { file: false; reason: string };
 
@@ -117,6 +123,11 @@ const LABELS = [
   "10f0f46f-a69b-4044-989b-62e977d0765b", // tooling (Area)
   "66849860-6faa-48d0-a798-7cb07c4ac24a", // backend (Visibility)
 ];
+const EVENT_LABELS = [
+  "58daeebf-c179-484a-82b7-be93492227d0", // Improvement (Type)
+  "10f0f46f-a69b-4044-989b-62e977d0765b", // tooling (Area)
+  "66849860-6faa-48d0-a798-7cb07c4ac24a", // backend (Visibility)
+];
 const CLOSED = ["completed", "canceled", "duplicate"];
 
 const SEARCH = `query Search($team: ID!, $title: String!) {
@@ -141,8 +152,26 @@ type Issue = {
 type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
 /** Files `failure` unless an open issue has its name, and says what it did. */
-export async function fileFailure(failure: Failure, send: Send): Promise<string> {
-  const { issues } = (await send(SEARCH, { team: TEAM, title: failure.title })) as {
+export function fileFailure(failure: Failure, send: Send): Promise<string> {
+  return fileIssue(failure.title, LABELS, (before) => describe(failure, before), send);
+}
+
+/** Files `event` with its own text unless an open issue has its title. */
+export function fileEvent(event: Event, send: Send): Promise<string> {
+  const describeEvent = (before: Issue | undefined) =>
+    before
+      ? `${event.text}\n\nThe same event was filed before as [${before.identifier}](${before.url}), now closed.`
+      : event.text;
+  return fileIssue(event.title, EVENT_LABELS, describeEvent, send);
+}
+
+async function fileIssue(
+  title: string,
+  labelIds: string[],
+  describeIssue: (before: Issue | undefined) => string,
+  send: Send,
+): Promise<string> {
+  const { issues } = (await send(SEARCH, { team: TEAM, title })) as {
     issues: { nodes: Issue[] };
   };
   const open = issues.nodes.find((issue) => !CLOSED.includes(issue.state.type));
@@ -152,9 +181,9 @@ export async function fileFailure(failure: Failure, send: Send): Promise<string>
   const input = {
     teamId: TEAM,
     stateId: TRIAGE,
-    labelIds: LABELS,
-    title: failure.title,
-    description: describe(failure, before),
+    labelIds,
+    title,
+    description: describeIssue(before),
   };
   const { issueCreate } = (await send(CREATE, { input })) as {
     issueCreate: {
@@ -281,8 +310,23 @@ function name(env: NodeJS.ProcessEnv): void {
   );
 }
 
+// The caller's event, as a failure the file command takes, named like one.
+function nameEvent(env: NodeJS.ProcessEnv): number {
+  const { title, text } = JSON.parse(env.EVENT ?? "") as Partial<Event>;
+  if (typeof title !== "string" || !title || typeof text !== "string") {
+    console.log("::error::EVENT needs a title and a text.");
+    return 1;
+  }
+  const event: Event = { title, text };
+  const key = createHash("sha256").update(title).digest("hex").slice(0, 16);
+  if (env.GITHUB_OUTPUT)
+    appendFileSync(env.GITHUB_OUTPUT, `file=true\nkey=${key}\nfailure=${JSON.stringify(event)}\n`);
+  console.log(`Event: ${title}\n${text}`);
+  return 0;
+}
+
 async function file(env: NodeJS.ProcessEnv, dry: boolean): Promise<number> {
-  const failure = JSON.parse(env.FAILURE ?? "") as Failure;
+  const failure = JSON.parse(env.FAILURE ?? "") as Failure | Event;
   const key = env.LINEAR_API_KEY ?? "";
   if (!dry && !key) {
     console.log(
@@ -291,7 +335,10 @@ async function file(env: NodeJS.ProcessEnv, dry: boolean): Promise<number> {
     return 1;
   }
   try {
-    console.log(`::notice::${await fileFailure(failure, dry ? dryRun : linear(key))}`);
+    const send = dry ? dryRun : linear(key);
+    const filed =
+      "text" in failure ? await fileEvent(failure, send) : await fileFailure(failure, send);
+    console.log(`::notice::${filed}`);
     return 0;
   } catch (error) {
     console.log(`::error::${(error as Error).message}`);
@@ -302,10 +349,11 @@ async function file(env: NodeJS.ProcessEnv, dry: boolean): Promise<number> {
 if (import.meta.main) {
   const [command, flag] = process.argv.slice(2);
   if (command === "name" && !flag) name(process.env);
+  else if (command === "event" && !flag) process.exitCode = nameEvent(process.env);
   else if (command === "file" && (!flag || flag === "--dry-run")) {
     process.exitCode = await file(process.env, flag === "--dry-run");
   } else {
-    console.log("Usage: node .github/ci-failure-alert.ts name | file [--dry-run]");
+    console.log("Usage: node .github/ci-failure-alert.ts name | event | file [--dry-run]");
     process.exitCode = 2;
   }
 }
