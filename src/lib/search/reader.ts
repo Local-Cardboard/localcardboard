@@ -718,8 +718,9 @@ function unclosedSlow(text: string, len: number): string {
 }
 
 // `not:x` is `-is:x`, so the word itself negates the term.
-export function isNegatingWord(typed: string): boolean {
+export function isNegatingWord(typed: string, comparison: Comparison): boolean {
   return (
+    (comparison === ":" || comparison === "=") &&
     typed.length === 3 &&
     (codeAt(typed, 0) | 32) === 110 &&
     (codeAt(typed, 1) | 32) === 111 &&
@@ -931,14 +932,12 @@ class Reader {
               }
             }
             let flipped = negated;
-            if (word === "is") {
-              if (isNegatingWord(typed)) flipped = !negated;
-              if (comparison === ":" || comparison === "=") {
-                const cutEnd = cutIsValueEnd(value, 0, value.length);
-                if (cutEnd !== value.length) {
-                  end -= value.length - cutEnd;
-                  value = cutIsValue(value, cutEnd);
-                }
+            if (word === "is" && (comparison === ":" || comparison === "=")) {
+              if (isNegatingWord(typed, comparison)) flipped = !negated;
+              const cutEnd = cutIsValueEnd(value, 0, value.length);
+              if (cutEnd !== value.length) {
+                end -= value.length - cutEnd;
+                value = cutIsValue(value, cutEnd);
               }
             }
             const treatment =
@@ -1112,7 +1111,11 @@ class Reader {
     // t:creature date<2026-11-01 t>/goblin/ gives the 97 cards of t /goblin/, -t>/goblin/
     // the 113 of -t /goblin/, o>/ath/ 301 and pow>/er/ 19, and t>=/goblin/ and
     // kw>/fly/ nothing (Nov 27, 2026; LOC-167).
-    if (form === "regex" && spec && compiledReadsAsName(spec, "", "plain", comparison)) {
+    if (
+      form === "regex" &&
+      (spec?.splitsComparisonPatterns || spec?.comparesNumbers) &&
+      compiledReadsAsName(spec, "", "plain", comparison)
+    ) {
       this.pos = opEnd;
       return this.makeTerm(
         start,
@@ -1142,7 +1145,7 @@ class Reader {
       }
       if (comparison !== ":") {
         const runOn = sliceOf(this.text, opEnd, this.pos);
-        if (!spec || !compiledReadsAsName(spec, runOn, "plain", comparison)) {
+        if (!compiledReadsAsName(spec, runOn, "plain", comparison)) {
           return this.skip(start, this.pos, "has no value");
         }
         return this.makeTerm(
@@ -1175,7 +1178,7 @@ class Reader {
     // as a name word (compiledReadsAsName): t:creature date<2026-11-01 pow>"" gives the name
     // word pow's 19 cards on Scryfall, as pow>"." does, and t>"" the 12,053 of t, and
     // pow:"", pow="", t:"" and date>"" are ignored there (Nov 27, 2026; LOC-70, LOC-138).
-    if (rawValue === "" && !(spec && compiledReadsAsName(spec, rawValue, form, comparison))) {
+    if (rawValue === "" && !compiledReadsAsName(spec, rawValue, form, comparison)) {
       return this.skip(start, this.pos, "has no value");
     }
     // A number word's plain value ends early (leadingValue), as Scryfall's reader
@@ -1190,11 +1193,9 @@ class Reader {
     if (leading !== undefined) this.pos -= rawValue.length - leading.length;
     let value = leading ?? rawValue;
     let flipped = negated;
-    if (word === "is") {
-      if (isNegatingWord(typed)) flipped = !negated;
-      // With any other comparison Scryfall's is: finds nothing, so where its value
-      // ends can't be seen: (is>zz. or t:legendary) gives t:legendary's 137 cards.
-      if (form === "plain" && (comparison === ":" || comparison === "=")) {
+    if (word === "is" && (comparison === ":" || comparison === "=")) {
+      if (isNegatingWord(typed, comparison)) flipped = !negated;
+      if (form === "plain") {
         const cutEnd = cutIsValueEnd(value, 0, value.length);
         if (cutEnd !== value.length) {
           this.pos -= value.length - cutEnd;

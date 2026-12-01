@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
-import { database, expectIgnored, find, names, printings, searchData } from "./search-data";
+import {
+  database,
+  expectIgnored,
+  expectNameSearch,
+  find,
+  names,
+  printings,
+  searchData,
+} from "./search-data";
 import { editedLine, loadPrintings, searchLine, searchLines, statsLines } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
@@ -401,7 +409,7 @@ describe("order: and direction: as search words", () => {
     await expectIgnored("order:foo", 'unknown value "foo" for order:');
     await expectIgnored("direction:foo", 'unknown value "foo" for direction:');
     await expectIgnored("order=cmc", 'order: takes only ":"');
-    await expectIgnored("order>cmc", 'order: takes only ":"');
+    await expectNameSearch("order>cmc", "ordercmc");
     await expectIgnored("direction=desc", 'direction: takes only ":"');
   });
 

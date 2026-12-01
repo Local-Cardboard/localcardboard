@@ -11,7 +11,7 @@ The search screens' controls will rewrite the player's own search text: the sort
 
 It is `npm run prove:search-text` (`src/tools/prove-search-text.ts`). It runs the real functions; there is no separate model to keep true to the code.
 
-**The tool.** The check builds every text of up to 4 pieces from a list of 41 pieces (2,896,405 generated texts). The pieces cover reader syntax and display options, including a zero-width space, which the reader reads as a space, a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat and after another number word (`pow>tou`, `usd>tou`), which ends its value too, a quote right after a number word's comparison (`pow>"`), a quoted value it keeps even when empty, a word search doesn't know before `<` (`x<`), a name word up to the next space or bracket, a colon (`:`), which after a word's own makes a name word of two colons (`o::`), `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
+**The tool.** The check builds every text of up to 4 pieces from a list of 42 pieces (3,187,591 generated texts). The pieces cover reader syntax and display options, including a zero-width space, which the reader reads as a space, a colour word (`c:`), whose value is plain text from a slash too, a non-breaking hyphen, which the reader reads as a hyphen, a lone X and a bare dot after a number word (`pow=x`, `pow=.`), which end its value as a number does, a stat's name after a stat and after another number word (`pow>tou`, `usd>tou`), which ends its value too, a quote right after a number word's comparison (`pow>"`), a quoted value it keeps even when empty, a word search doesn't know before `<` (`x<`), a name word up to the next space or bracket, a colon (`:`), which after a word's own makes a name word of two colons (`o::`), `direction:desc`, `prefer:oldest`, and `order:` with a quoted value and with a pattern, which text can follow with no space. The piece `order>""` checks that an edit keeps a name search that starts with a display option word (LCB-168). Clearing either runs the same checks as clearing `order:`: remove its terms, preserve the remaining search and display options, and leave the result alone on a second clear.
 
 **The properties**, each with the harm it guards against:
 
@@ -47,7 +47,7 @@ The scope and properties were last audited against `0a33003fa7d95b80a3198ec3c73c
 - `--check-record` runs no proof: it compares the current inputs hash with the usual entry (with `--deep`, the deep entry). If the hash differs or there is no entry, it lists the inputs and exits 1. `npm test` checks the usual entry, so a change to the hash requires a new usual entry.
 - `--inputs-hash` prints the hash alone, in about a tenth of a second. A run of a whole scope prints it too, as `inputs:`.
 
-`coverage.json` holds both a `usual` entry (2,896,405 texts of up to 4 of 41 pieces) and a `deep` entry (118,752,606 texts of up to 5 of 41 pieces).
+`coverage.json` holds the last passing entry for each scope. The usual scope checks 3,187,591 texts of up to 4 of 42 pieces. The deep scope checks 133,878,823 texts of up to 5 of 42 pieces.
 
 ## Run it
 

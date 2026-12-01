@@ -16,6 +16,7 @@ import {
   database,
   everyPrinting,
   expectIgnored,
+  expectNameSearch,
   find,
   names,
   printings,
@@ -99,9 +100,9 @@ describe("s (set)", () => {
     expect(await printings('"pestilence demon" -s:proe')).toEqual(["Pestilence Demon roe 124"]);
   });
 
-  it("takes only : and =, and no pattern", async () => {
-    await expectIgnored("s>roe", 's: takes only ":", "="');
-    await expectIgnored("set!=roe", 's: takes only ":", "="');
+  it("searches a name for another comparison and warns on a pattern", async () => {
+    await expectNameSearch("s>roe", "sroe");
+    await expectNameSearch("set!=roe", "set=roe");
     await expectIgnored("s:/ro/", "s: takes no pattern");
   });
 });
@@ -460,8 +461,8 @@ describe("st (set type)", () => {
     await expectIgnored("st:zzz", 'unknown value "zzz" for st:');
   });
 
-  it("takes only : and =, and no pattern", async () => {
-    await expectIgnored("st>core", 'st: takes only ":", "="');
+  it("searches a name for another comparison and warns on a pattern", async () => {
+    await expectNameSearch("st>core", "stcore");
     await expectIgnored("st:/core/", "st: takes no pattern");
   });
 });
@@ -486,7 +487,7 @@ describe("oracleid", () => {
   it("ignores a value that isn't an oracle ID, with a warning", async () => {
     // Scryfall: `oracleid:abc` warns "You must provide a valid v4 UUID." (Oct 30, 2026).
     await expectIgnored("oracleid:abc", 'oracleid: "abc" isn\'t an oracle ID');
-    await expectIgnored(`oracleid!=${PESTILENCE_DEMON}`, 'oracleid: takes only ":", "="');
+    await expectNameSearch(`oracleid!=${PESTILENCE_DEMON}`, `oracleid=${PESTILENCE_DEMON}`);
   });
 });
 

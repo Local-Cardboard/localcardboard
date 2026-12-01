@@ -317,13 +317,29 @@ describe("searching names", () => {
     ]);
   });
 
+  it("searches names for comparisons a search word doesn't take", async () => {
+    const cases = {
+      "is>land": "island",
+      "f>ire": "fire",
+      'order>""': "order",
+      "(dir>e or f>ire) order:name": "(dire or fire) order:name",
+      'not>""': "not",
+      '-not>""': "-not",
+    };
+    for (const [text, bare] of Object.entries(cases)) {
+      const expected = await find(bare);
+      const result = await find(text);
+      expect(result.cards, text).toEqual(expected.cards);
+      expect(result.warnings, text).toEqual([]);
+    }
+  });
+
   // Scryfall reads a word it doesn't know, then < or >, as a name word, and drops the < or
   // >: t:dragon date<2026-11-01 drag<on, dragon<, drag>on, dragon>, drag<<on, drag<>on,
   // DRAG<ON and drag<"on" give the 151 cards of dragon, drag<"on ancient" the 5 of dragon
   // ancient, -drag<on the 278 of -dragon and (drag<on or t:legendary) the 273 of (dragon
   // or t:legendary), each with no warning. drag:on and drag=on are ignored there,
-  // "Unknown keyword “drag”", and drag<=on, drag>=on and drag!=on find nothing with no
-  // warning, which ours ignores with a warning (Nov 27, 2026; #650).
+  // "Unknown keyword “drag”" (Nov 27, 2026; #650).
   it("reads a word it doesn't know, then < or >, as a name word", async () => {
     for (const text of [
       "bo<lt",
@@ -347,7 +363,7 @@ describe("searching names", () => {
     );
     expect(await names("bolt -fire<bolt")).toEqual(BOLTS.filter((name) => name !== "Firebolt"));
     expect(await names("(fire<bolt or shock)")).toEqual(["Firebolt", "Shock"]);
-    for (const text of ["bo:lt", "bo=lt", "bo<=lt", "bo>=lt", "bo!=lt"]) {
+    for (const text of ["bo:lt", "bo=lt"]) {
       const result = await find(`shock ${text}`);
       expect(
         result.cards.map((card) => card.name),
@@ -357,6 +373,13 @@ describe("searching names", () => {
         result.warnings.map((warning) => warning.reason),
         text,
       ).toEqual(['unknown search word "bo"']);
+    }
+  });
+
+  it("keeps the equals sign in name searches from unknown words", async () => {
+    for (const text of ["drag<=on", "def>=5", "def!=5", "dragon<="]) {
+      expect(await find(`shock ${text}`), text).toMatchObject({ total: 0, warnings: [] });
+      expect(await names(`(shock or ${text})`), text).toEqual(["Shock"]);
     }
   });
 

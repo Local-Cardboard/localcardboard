@@ -517,6 +517,23 @@ describe("turning the switch off", () => {
 describe("setting the sort", () => {
   const sort = (text: string, order = "usd") => setDisplayOption(text, "order", order);
 
+  it("keeps a name search made with an unsupported comparison", () => {
+    const names = '(order>"" or dir>e)';
+    expect(sort(`${names} order:cmc`)).toBe(`${names} order:usd`);
+    expect(clearDisplayOption(`${names} order:cmc`, "order")).toBe(names);
+    expect(readDisplayOptions("f>ire order:cmc order>name")).toMatchObject({
+      order: "cmc",
+      replaced: [],
+    });
+    expect(readDisplayOptions("f>ire unique>art include>extras")).toMatchObject({
+      unique: "cards",
+      extrasShown: false,
+    });
+    expect(clearDisplayOption("f>ire include>extras include:extras", "include", "extras")).toBe(
+      "f>ire include>extras",
+    );
+  });
+
   it("rewrites the first order: as word:value, with a colon and no minus sign", () => {
     expect(sort("bolt order=cmc")).toBe("bolt order:usd");
     expect(sort("bolt -order:cmc")).toBe("bolt order:usd");

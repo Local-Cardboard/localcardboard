@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EMERITUS, expectIgnored, find, names, printings, searchSetData } from "./search-set-data";
+import {
+  EMERITUS,
+  expectIgnored,
+  expectNameSearch,
+  find,
+  names,
+  printings,
+  searchSetData,
+} from "./search-set-data";
 
 // Formats and games (#73), as Scryfall matches them (research note §1.11 and §2).
 // Each expected list is worked out by hand from the fixture printings' Scryfall
@@ -86,7 +94,7 @@ describe("f (format)", () => {
     expect(await names("legal:edh")).toEqual(NOT_TOKENS);
     expect(await names("legal:vintage")).toEqual(NOT_TOKENS);
     await expectIgnored("legal:zzz", 'unknown value "zzz" for f:');
-    await expectIgnored("legal!=modern", 'f: takes only ":", "="');
+    await expectNameSearch("legal!=modern", "legal=modern");
   });
 
   it("is rejected by a minus sign", async () => {
@@ -95,12 +103,12 @@ describe("f (format)", () => {
     expect(await names("-f:modern t:token")).toEqual(["Elemental", "Elk"]);
   });
 
-  it("ignores an unknown format, another comparison or a pattern, with a warning", async () => {
+  it("searches a name for another comparison and warns on an unknown format or a pattern", async () => {
     // Scryfall: `t:pest f:zzz` finds the Pests and warns "Unknown game format “zzz”";
     // f!=modern and f>modern find nothing; f:/modern/ is ignored (Oct 30, 2026).
     await expectIgnored("f:zzz", 'unknown value "zzz" for f:');
     await expectIgnored("f:extended", 'unknown value "extended" for f:');
-    await expectIgnored("f!=modern", 'f: takes only ":", "="');
+    await expectNameSearch("f!=modern", "f=modern");
     await expectIgnored("f:/modern/", "f: takes no pattern");
   });
 });
@@ -121,7 +129,7 @@ describe("banned and restricted", () => {
     // Scryfall: `t:pest banned:zzz` warns "Unknown constructed format “zzz”" (Oct 30, 2026).
     await expectIgnored("banned:zzz", 'unknown value "zzz" for banned:');
     await expectIgnored("restricted:zzz", 'unknown value "zzz" for restricted:');
-    await expectIgnored("banned!=modern", 'banned: takes only ":", "="');
+    await expectNameSearch("banned!=modern", "banned=modern");
     await expectIgnored("restricted:/vintage/", "restricted: takes no pattern");
   });
 });
@@ -160,10 +168,10 @@ describe("game", () => {
     expect((await find("game:sega")).warnings).toEqual([]);
   });
 
-  it("ignores an unknown game, another comparison or a pattern, with a warning", async () => {
+  it("searches a name for another comparison and warns on an unknown game or a pattern", async () => {
     // Scryfall: `t:pest game:zzz` warns "Unknown game `zzz`" (Oct 30, 2026).
     await expectIgnored("game:zzz", 'unknown value "zzz" for game:');
-    await expectIgnored("game!=arena", 'game: takes only ":", "="');
+    await expectNameSearch("game!=arena", "game=arena");
     await expectIgnored("game:/arena/", "game: takes no pattern");
   });
 });

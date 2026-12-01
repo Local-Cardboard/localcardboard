@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { database, expectIgnored, find, searchData } from "./search-data";
+import { database, expectIgnored, expectNameSearch, find, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -184,7 +184,7 @@ describe("unique:", () => {
     // unique=prints, and nothing, with no warning, for unique>prints (Nov 2, 2026).
     await expectIgnored("unique:foo", 'unknown value "foo" for unique:');
     await expectIgnored("unique=prints", 'unique: takes only ":"');
-    await expectIgnored("unique>prints", 'unique: takes only ":"');
+    await expectNameSearch("unique>prints", "uniqueprints");
   });
 });
 

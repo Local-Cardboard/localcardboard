@@ -22,7 +22,7 @@ import {
   readStatValue,
   STAT_WORDS,
 } from "./stats";
-import type { Comparison, Term } from "./reader";
+import type { Comparison, SyntaxTerm, Term } from "./reader";
 
 // What a search word is: a test of the printing or of a copy a shop has, or a display
 // option, which changes how results are shown. A copy word (the fitting copy rule, decisions 65 and 68)
@@ -72,13 +72,8 @@ interface WordSpec extends ValueSpec {
   // with a plus sign too, where Scryfall takes any other such value as no number
   // (readsNoNumber).
   readsAsText?: (value: string, comparison: Comparison) => boolean;
-  // Whether a comparison it doesn't take makes the term a name word of its whole text
-  // (asNameWord), a plain or quoted value and all, as Scryfall reads it: t:creature
-  // date<2026-11-01 t>goblin gives the 6 cards of tgoblin, t>"" the 12,053 of t and
-  // name>"" 21, and t>="" nothing, as no name holds t= (Nov 27, 2026; LOC-138). With no
-  // value, t> is the name word t, and t>/goblin/ the name word t, then /goblin/, as the
-  // reader reads them (keyedSlow; LOC-167).
-  readsOtherComparisonsAsName?: true;
+  // In t>/goblin/, the reader splits the name word t from the pattern /goblin/ (LOC-167).
+  splitsComparisonPatterns?: true;
   // Whether a display option's values are switches that each count, wherever they sit,
   // with a minus sign or without (include:), rather than the last term counting.
   switches?: boolean;
@@ -163,7 +158,7 @@ const statWords = Object.fromEntries(
 
 // The type line and text words, with their aliases. Scryfall gives t=pest the same 8
 // cards as t:pest (Oct 30, 2026), and so too o=, fo=, kw= and ft=, and reads any other
-// comparison as part of a name word (readsOtherComparisonsAsName). It takes flavour:,
+// comparison as part of a name word. It takes flavour:,
 // flavortext: and flavourtext: as ft: (Nov 23, 2026).
 const textWords = Object.fromEntries(
   Object.entries({
@@ -178,7 +173,7 @@ const textWords = Object.fromEntries(
       aliases,
       built: true,
       comparisons: EQUALS,
-      readsOtherComparisonsAsName: true,
+      splitsComparisonPatterns: true,
       patterns: word !== "kw",
       dropsFromName: true,
     },
@@ -448,7 +443,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   name: {
     built: true,
     comparisons: EQUALS,
-    readsOtherComparisonsAsName: true,
+    splitsComparisonPatterns: true,
     patterns: true,
     dropsFromName: true,
   },
@@ -682,11 +677,16 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // `shop:"gaming hoard"`.
   shop: { built: true, comparisons: EQUALS },
   // No data for these
-  cube: { noData: "Scryfall doesn't publish its cube lists", dropsFromName: true },
+  cube: {
+    noData: "Scryfall doesn't publish its cube lists",
+    comparisons: EQUALS,
+    dropsFromName: true,
+  },
   // Scryfall's lore: reads names, rules text, flavour text and the type line (#559;
   // research note §2, "layout:, usdfoil, the other promo types and lore:").
   lore: {
     noData: "we can't answer it as Scryfall does: it reads card names otherwise than name: does",
+    comparisons: EQUALS,
     dropsFromName: true,
   },
   eur: { noData: NO_EUROS, comparesNumbers: true },
@@ -797,6 +797,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   display: {
     kind: "display-option",
     noData: "it only changes the layout of Scryfall's own pages",
+    comparisons: [":"],
   },
 };
 
@@ -868,7 +869,7 @@ export interface CompiledWord {
   plainValue: boolean;
   comparesNumbers: boolean;
   readsAsText: ((value: string, comparison: Comparison) => boolean) | undefined;
-  readsOtherComparisonsAsName: boolean;
+  splitsComparisonPatterns: boolean;
   valueProblem: ((value: string, comparison: Comparison) => string | undefined) | undefined;
   values: ValueTable | undefined;
   otherValues: boolean;
@@ -955,7 +956,7 @@ for (const [word, spec] of Object.entries(searchWords)) {
     plainValue: spec.plainValue === true,
     comparesNumbers,
     readsAsText: spec.readsAsText,
-    readsOtherComparisonsAsName: spec.readsOtherComparisonsAsName === true,
+    splitsComparisonPatterns: spec.splitsComparisonPatterns === true,
     valueProblem: spec.valueProblem,
     values,
     otherValues: spec.otherValues === true,
@@ -1131,20 +1132,28 @@ function compiledReadsNoNumber(
   return !spec.readsAsText?.(value, comparison);
 }
 
-// Whether Scryfall reads a term as the name word of its whole text (asNameWord): with
-// any comparison but : and =, a text or name word's plain or quoted value (LOC-138), and
-// a number word's value in quotes (#641) or plain and no number or stat (LOC-69), unless
-// the word reads that value as text (readsAsText). A plain value with a plus sign before
-// a number, a dot, a star or an X, Y or Z (PLUS_SIGNED) is none: it finds nothing
-// (readsNoNumber), as pow>+1 does on Scryfall, where pow>+er is the name word pow+er.
+function acceptsComparison(spec: CompiledWord, comparison: Comparison): boolean {
+  if (spec.comparisonKind === COMP_ANY) return true;
+  if (spec.comparisonKind === COMP_EQUALS) return comparison === ":" || comparison === "=";
+  if (spec.comparisonKind === COMP_COLON) return comparison === ":";
+  return spec.comparisons!.includes(comparison);
+}
+
+// Scryfall searches the whole term as a name when the word doesn't take the comparison
+// (LCB-168), or when a number word has no number or stat (LOC-69, #641).
 export function compiledReadsAsName(
-  spec: CompiledWord,
+  spec: CompiledWord | undefined,
   value: string,
   form: Term["form"],
   comparison: Comparison,
 ): boolean {
   if (comparison === ":" || comparison === "=" || form === "regex") return false;
-  if (spec.readsOtherComparisonsAsName) return true;
+  if (!spec) return true;
+  if (!acceptsComparison(spec, comparison)) {
+    return (
+      spec.word !== "shop" && !(spec.word === "include" && value.toLowerCase() === "unstocked")
+    );
+  }
   if (!spec.comparesNumbers || spec.readsAsText?.(value, comparison)) return false;
   if (form === "quoted") return true;
   return !PLUS_SIGNED.test(value) && !readNumberValue(value).ok;
@@ -1165,8 +1174,7 @@ export function readsNoNumber(term: Pick<Term, "word" | "value" | "form" | "comp
 // t>="" nothing, as no name holds pow= or t= (Nov 26 and 27, 2026; research note §2,
 // "Numbers in quotes").
 export function asNameWord(term: Term): Term | undefined {
-  const spec = compiledWords.get(term.word);
-  if (!spec || !compiledReadsAsName(spec, term.value, term.form, term.comparison)) return undefined;
+  if (!readsComparisonAsName(term)) return undefined;
   return {
     ...term,
     word: "name",
@@ -1176,6 +1184,10 @@ export function asNameWord(term: Term): Term | undefined {
     form: "plain",
     exact: false,
   };
+}
+
+export function readsComparisonAsName({ word, value, form, comparison }: SyntaxTerm): boolean {
+  return compiledReadsAsName(compiledWords.get(word), value, form, comparison);
 }
 
 // Where the reader ends a number word's plain value, or undefined where it keeps it
@@ -1195,20 +1207,11 @@ export function treatTerm(
   value: string,
   form: Term["form"],
 ): Treatment {
+  if (compiledReadsAsName(spec, value, form, comparison)) return SEARCHED;
   if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
   if (spec.alwaysSearchedOnEquals && (comparison === ":" || comparison === "=")) return SEARCHED;
-  // A name word (asNameWord) needs none of the word's data: eur>"." too.
-  if (compiledReadsAsName(spec, value, form, comparison)) return SEARCHED;
   if (spec.noData) return spec.defaultTreatment;
-  if (spec.comparisonKind !== COMP_ANY) {
-    const accepted =
-      spec.comparisonKind === COMP_EQUALS
-        ? comparison === ":" || comparison === "="
-        : spec.comparisonKind === COMP_COLON
-          ? comparison === ":"
-          : spec.comparisons!.includes(comparison);
-    if (!accepted) return spec.badComparison!;
-  }
+  if (!acceptsComparison(spec, comparison)) return spec.badComparison!;
   if (form !== "plain") {
     if (form === "regex" && !spec.patterns) return spec.noPattern;
     if (form === "quoted" && !spec.takesQuotes) return spec.noQuotes;

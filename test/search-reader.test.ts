@@ -782,8 +782,19 @@ describe("search words", () => {
     }
   });
 
-  it("ignores a comparison the word doesn't take", () => {
-    for (const text of ["s>roe", "a<avon", "is!=contentwarning", "s>/roe/"]) {
+  it("searches a name for an unsupported comparison and keeps the warnings for shops and patterns", () => {
+    for (const text of [
+      "s>roe",
+      "a<avon",
+      "is!=contentwarning",
+      'display>""',
+      "cube>foo",
+      "lore>bar",
+    ]) {
+      expect(only(text).treatment.kind, text).toBe("searched");
+      expect(writeSearch(read(text).root), text).toBe(text);
+    }
+    for (const text of ["shop>okc", "s>/roe/"]) {
       const { treatment } = only(text);
       expect(treatment.kind, text).toBe("unknown");
       expect(treatment.kind !== "searched" && treatment.reason, text).toMatch(/only ":"/);
@@ -820,10 +831,23 @@ describe("search words", () => {
   // gives the 12,053 cards of t, -t> the 6,281 of -t, name> 21 and pow> 19; t>/goblin/
   // the 97 of t /goblin/, -t>/goblin/ the 113 of -t /goblin/, (t>/goblin/ or
   // t:legendary) 3,646, o>/ath/ 301 and pow>/er/ 19; and t>=/goblin/ and kw>/fly/
-  // nothing, as no name holds t= (Nov 27, 2026; LOC-167). goblin t= and goblin s> find
-  // nothing there, which ours ignores with a warning.
+  // nothing, as no name holds t= (Nov 27, 2026; LOC-167).
   it("reads such a word and comparison with no value as a name word, and a pattern after them as a name word of its own", () => {
-    for (const text of ["t>", "T>", "-t>", "name>", "o<", "kw!=", "t>=", "pow>", "pow>=", "cn>"]) {
+    for (const text of [
+      "t>",
+      "T>",
+      "-t>",
+      "name>",
+      "o<",
+      "kw!=",
+      "t>=",
+      "pow>",
+      "pow>=",
+      "cn>",
+      "s>",
+      "is>",
+      "not>",
+    ]) {
       expect(read(text).skipped, text).toEqual([]);
       expect(only(text), text).toMatchObject({
         comparison: text.replace(/^-?[a-zA-Z]+/, ""),
@@ -846,12 +870,9 @@ describe("search words", () => {
       const kinds = read(text).terms.map((term) => term.treatment.kind);
       expect(new Set(kinds), text).toEqual(new Set(["searched"]));
     }
-    for (const text of ["t=", "s>", "is>"]) {
-      expect(
-        read(text).skipped.map(({ text, reason }) => [text, reason]),
-        text,
-      ).toEqual([[text, "has no value"]]);
-    }
+    expect(read("t=").skipped.map(({ text, reason }) => [text, reason])).toEqual([
+      ["t=", "has no value"],
+    ]);
     expect(only("t:/goblin/")).toMatchObject({ comparison: ":", value: "goblin", form: "regex" });
     expect(only("s>/roe/")).toMatchObject({ comparison: ">", value: "roe", form: "regex" });
   });
@@ -1604,15 +1625,11 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
     // is:.surgefoil is ignored whole ("Unknown keyword “is”"), and is:--surgefoil as
     // “is:—surgefoil”; (is>zz. or t:legendary) and (is!=zz. or t:legendary) give
     // t:legendary's 137, with no warning.
-    for (const text of [
-      "is:.surgefoil",
-      "is:--surgefoil",
-      "is:--surge__foil--",
-      "is>zz.",
-      "is!=zz.",
-    ]) {
+    for (const text of ["is:.surgefoil", "is:--surgefoil", "is:--surge__foil--"]) {
       expect(only(text).treatment.kind, text).toBe("unknown");
     }
+    expect(only("is>zz.")).toMatchObject({ value: "zz.", treatment: { kind: "searched" } });
+    expect(only("is!=zz.")).toMatchObject({ value: "zz.", treatment: { kind: "searched" } });
   });
 });
 
@@ -1880,20 +1897,17 @@ describe("marks after a word that make it a name word (#650, #651)", () => {
     }
   });
 
-  // Scryfall: t:dragon date<2026-11-01 drag:on and drag=on are ignored, "Unknown keyword
-  // “drag”", and drag<=on, drag>=on, drag!=on and dragon<= find nothing with no warning,
-  // which ours ignores with a warning, as docs/agents/search-words.md step 2 has (Nov 27,
-  // 2026).
-  it("still ignores a word it doesn't know with any other comparison, and reads a word it knows as before", () => {
-    for (const text of ["drag:on", "drag=on", "drag<=on", "drag>=on", "drag!=on"]) {
+  it("warns on unknown words with : and = and searches for names with the other comparisons", () => {
+    for (const text of ["drag:on", "drag=on"]) {
       expect(only(text).treatment, text).toEqual({
         kind: "unknown",
         reason: 'unknown search word "drag"',
       });
     }
-    expect(read("dragon<=").skipped.map(({ text, reason }) => [text, reason])).toEqual([
-      ["dragon<=", "has no value"],
-    ]);
+    for (const text of ["drag<=on", "drag>=on", "drag!=on", "dragon<="]) {
+      expect(only(text).treatment.kind, text).toBe("searched");
+      expect(writeSearch(read(text).root), text).toBe(text);
+    }
     expect(only("pow<3")).toMatchObject({ word: "pow", comparison: "<", value: "3" });
     expect(only("usd>1")).toMatchObject({ word: "usd", comparison: ">", value: "1" });
   });
