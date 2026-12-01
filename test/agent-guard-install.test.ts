@@ -126,7 +126,7 @@ describe("guard:install", () => {
   });
 
   it("changes nothing when origin/main's guard is already installed, and mends a changed copy", () => {
-    const { home, paths, sha, current } = setUp();
+    const { home, paths, sha, current } = setUp({ smallTable: true });
     install(paths);
     const codex = readFileSync(join(home, ".codex/hooks.json"), "utf8");
     const release = readFileSync(join(current, "release.json"), "utf8");
@@ -251,7 +251,7 @@ describe("guard:install", () => {
   });
 
   it("refuses a guard that fails its own table, and changes nothing", () => {
-    const { repo, home, paths, sha, current } = setUp();
+    const { repo, home, paths, sha, current } = setUp({ smallTable: true });
     install(paths);
     const rules = join(repo, "test/fixtures/agent-guard/rules.json");
     const table = readJson(rules);
