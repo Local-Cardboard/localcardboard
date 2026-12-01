@@ -43,4 +43,4 @@ Keep implementation detail out of the map: user paths, commands, required state 
 - [Deck check](./deck.md): a saved Moxfield deck's or a pasted deck list's cards found, and the counted shops ranked by the copies they cover, in any or exact printings, with optional boards and a search area.
 - [Imports](./imports.md): the shop file import with its weekly events, the nightly imports' loads, `--check`, `--force` and safety brake, and the run log.
 - [Site pages](./pages.md): the home screen and a missing page, on the dev site and from a production build.
-- [Change checks](./tools.md): `db:generate`, `stock-reads`, `bench:suggest` and `ci:times`, run on a change rather than by a player.
+- [Change checks](./tools.md): `db:generate`, `stock-reads`, `bench:suggest` and `ci:usage`, run on a change rather than by a player.
