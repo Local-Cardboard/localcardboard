@@ -82,6 +82,33 @@ describe("naming a failure", () => {
     });
   });
 
+  // The nightly run calls the alert once per failed job, each call naming its job.
+  it("names the failure of the job it's given, so two failed jobs make two names", () => {
+    const deep = {
+      ...job("failure", [["Prove search text, deep scope", "failure", "2026-11-30T10:02:00Z"]]),
+      id: 8,
+      name: "Deep scope",
+    };
+    const jobs = [{ ...job("success", []), name: "PGlite" }, TEST_FAILED, deep];
+    const names = ["CI", "Deep scope"].map((only) => nameFailure(RUN, jobs, reader([]), only));
+    expect(names).toMatchObject([
+      {
+        file: true,
+        failure: { title: "CI failure: CI / CI / Test / test/a.test.ts > reads printings" },
+      },
+      {
+        file: true,
+        failure: { title: "CI failure: CI / Deep scope / Prove search text, deep scope" },
+      },
+    ]);
+  });
+
+  it("files nothing for a job it's given that passed or isn't in the run", () => {
+    const jobs = [{ ...job("success", []), name: "PGlite" }, TEST_FAILED];
+    expect(nameFailure(RUN, jobs, reader([]), "PGlite")).toMatchObject({ file: false });
+    expect(nameFailure(RUN, jobs, reader([]), "Every word")).toMatchObject({ file: false });
+  });
+
   it("files nothing for a run a newer push cancelled", () => {
     const superseded = job("cancelled", [["Test", "cancelled"]]);
     const verdict = nameFailure(
