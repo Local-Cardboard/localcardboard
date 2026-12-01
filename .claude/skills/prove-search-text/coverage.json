@@ -10,10 +10,10 @@
   },
   "deep": {
     "date": "2026-12-01",
-    "inputsSha256": "c92ebaf44cb303719dabcbbb32e7b18b0faab8ce6b9792b4d386da6aeb6f00b1",
-    "pieces": 42,
+    "inputsSha256": "b2e10b96d17ad1abc82affeae44f0958adb159468fc87eead003e57a490ccefd",
+    "pieces": 43,
     "maxPieces": 5,
-    "texts": 133878823,
+    "texts": 150508644,
     "properties": 8,
     "knownBreaks": 0
   }
