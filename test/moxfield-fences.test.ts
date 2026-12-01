@@ -28,7 +28,7 @@ describe("Moxfield's fences", () => {
       expect.arrayContaining([
         TRANSPORT,
         CALLER,
-        "src/tools/ci-times.ts",
+        "src/tools/ci-usage.ts",
         "test/db.ts",
         "test/fixtures/moxfield-deck.json",
       ]),
