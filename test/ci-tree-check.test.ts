@@ -119,6 +119,14 @@ it.each([
     says: "miss: no green CI on the head, PR #7 head head",
   },
   {
+    when: "the green CI job is on a later page of the head's checks",
+    answers: {
+      ...green,
+      [checkRuns]: { pages: [{ check_runs: [ciRun(2, "failure")] }, { check_runs: [ciRun(1)] }] },
+    },
+    says: "hit: CI passed on this tree, PR #7 head head",
+  },
+  {
     when: "the green CI check comes from another app",
     answers: { ...green, [checkRuns]: { check_runs: [ciRun(1, "success", "other-ci")] } },
     says: "miss: no green CI on the head, PR #7 head head",
