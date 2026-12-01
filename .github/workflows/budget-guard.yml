@@ -94,7 +94,7 @@ jobs:
   # A check turned off, or turned back on after a lost snapshot, files a Linear issue in
   # LCB's Triage, one per event (ci-failure-alert.yml). Only main can reach the key.
   tell:
-    name: Tell Linear
+    name: Tell Linear (${{ matrix.event.title }})
     needs: guard
     if: needs.guard.outputs.events != '[]' && needs.guard.outputs.events != ''
     strategy:

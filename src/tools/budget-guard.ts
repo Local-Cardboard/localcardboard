@@ -61,9 +61,9 @@ const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
 const LINE = CAP * 0.98;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
-// GITHUB_TOKEN may make 1,000 calls an hour. Listing takes one or two a day of the 37 to 61
-// days listed, and each run's jobs one more.
-const RUNS_READ = 700;
+// The job's 5-minute timeout bounds a read, not GITHUB_TOKEN's calls (15,000 an hour here):
+// listing 38 days and 700 runs' jobs took 57 s on Dec 1, 2026.
+const RUNS_READ = 1_500;
 // GitHub's updated_at can trail the change it records by a moment.
 const SLACK = 5 * 60_000;
 
@@ -430,7 +430,7 @@ function rebuildingEvent(stopped: Guarded[], facts: Facts): Event {
   const list = names(stopped.map((check) => ({ check: check.name })));
   return {
     title: `Budget guard: ${list} off while it reads ${facts.month} again`,
-    text: `**What's wrong:** The budget guard found no snapshot of ${facts.month}'s spend in the Actions cache, so it reads the month from GitHub's job records again, over as many runs as GITHUB_TOKEN's 1,000 calls an hour need. Until it has, it turned ${list} off.
+    text: `**What's wrong:** The budget guard found no snapshot of ${facts.month}'s spend in the Actions cache, so it reads the month from GitHub's job records again, 1,500 runs' jobs a run. Until it has, it turned ${list} off.
 
 **Why it matters:** Meanwhile a merge goes without:
 ${without(stopped)}
