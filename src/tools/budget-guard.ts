@@ -420,7 +420,7 @@ function turnedOffEvent(stopped: { check: Guarded; forecast: number }[], facts: 
 **Why it matters:** Until then a merge goes without:
 ${without(stopped.map(({ check }) => check))}
 
-**Done when:** The guard turns it back on on ${facts.until}. Turned back on by hand in GitHub's Actions tab, it stays on until then, and the month may pass $${LIMIT_DOLLARS}.
+**Done when:** ${facts.until} begins and the guard turns it back on. A check turned back on by hand in GitHub's Actions tab stays on until then, and the month may pass $${LIMIT_DOLLARS}.
 
 ${notes(facts)}`,
   };
