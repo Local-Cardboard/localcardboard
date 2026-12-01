@@ -23,9 +23,10 @@
 //   reopened on a branch that another PR used since is counted as the newer PR's, and a
 //   reopen that cancels its commit's first run leaves that push out as cancelled.
 // - A pool minute is one minute of 2 vCPU: each job's runtime rounded up to a whole minute,
-//   times vCPUs / 2, times 0.625 on ARM and 0.6 on flex (`;scheduling=flex`), as Blacksmith
-//   bills. A job that never got a runner isn't billed. 10,000 a month are free, then each
-//   costs $0.002.
+//   times vCPUs / 2, times 0.625 on ARM, as Blacksmith bills. A job that never got a runner
+//   isn't billed. 10,000 a month are free, then each costs $0.002. A flex job
+//   (`;scheduling=flex`) counts in full, as `blacksmith usage` reports it (Dec 1, 2026),
+//   though Blacksmith's price page says flex costs 60%: the invoice will say which.
 // - A job is billed when it started, whichever run it belongs to: runs are read from 30
 //   days before the window, as long as GitHub lets a run be re-run, and their jobs when
 //   GitHub last updated the run in the window or later.
@@ -123,14 +124,11 @@ type Usage = { jobs: number; pool: number };
 type Storage = { gbHours: number; dollars: number };
 export type Bill = { month: Usage; storage: Storage | null; window: Usage | null };
 
-// Blacksmith's labels name the vCPUs, and options follow a semicolon; GitHub's own runners
-// bill no pool minutes.
+// Blacksmith's labels name the vCPUs; GitHub's own runners bill no pool minutes.
 function runner(labels: string[]): { vcpus: number; rate: number } {
   for (const label of labels) {
-    const [size = "", ...options] = label.split(";");
-    const vcpus = size.match(/^blacksmith-(\d+)vcpu-/)?.[1];
-    const flex = options.includes("scheduling=flex") ? 0.6 : 1;
-    if (vcpus) return { vcpus: Number(vcpus), rate: (size.endsWith("-arm") ? 0.625 : 1) * flex };
+    const vcpus = label.match(/^blacksmith-(\d+)vcpu-/)?.[1];
+    if (vcpus) return { vcpus: Number(vcpus), rate: label.endsWith("-arm") ? 0.625 : 1 };
   }
   return { vcpus: 0, rate: 0 };
 }

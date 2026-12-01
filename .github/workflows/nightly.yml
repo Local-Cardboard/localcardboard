@@ -10,8 +10,9 @@ name: Nightly
 # prefix. And a receipt for main's prover inputs, in GitHub's own cache as
 # deep-receipt-<inputs hash> at path deep-receipt, saved when the deep scope holds.
 #
-# Deep and PGlite run on flex, at 60% of the price, which Blacksmith starts within 24 hours,
-# so a break they find can show up a day late. timeout-minutes counts from a job's start.
+# Deep and PGlite run on flex, which Blacksmith starts within 24 hours and its price page
+# puts at 60% of the price, so a break they find can show up a day late. timeout-minutes
+# counts from a job's start.
 on:
   schedule:
     # Daily, after Scryfall's morning card file (near 10:00 UTC).
@@ -36,8 +37,8 @@ jobs:
   every-word:
     name: Every word
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    # 161 s on this runner in the trial (Nov 30, 2026), most of it the card file; a slow
-    # Scryfall download has taken 3 minutes on GitHub's runner.
+    # 146 to 161 s on this runner (Nov 30, 2026), most of it the card file; loading it has
+    # taken 3 minutes on GitHub's runner.
     timeout-minutes: 8
     env:
       # Throwaway credentials for the service container below; nothing real.
@@ -108,8 +109,8 @@ jobs:
   deep:
     name: Deep scope
     runs-on: blacksmith-8vcpu-ubuntu-2404;scheduling=flex
-    # The job took 160 to 171 s on this runner in the trial; 118,752,606 texts, which grew
-    # by two thirds in the three days to Nov 29, 2026.
+    # The job took 160 to 184 s on this runner for 118,752,606 texts (Nov 30, 2026), and
+    # the scope grew by two thirds in the three days before.
     timeout-minutes: 6
     outputs:
       inputs: ${{ steps.inputs.outputs.inputs }}
@@ -168,7 +169,7 @@ jobs:
   pglite:
     name: PGlite
     runs-on: blacksmith-4vcpu-ubuntu-2404;scheduling=flex
-    # 285 s on this runner in the trial.
+    # 285 to 310 s on this runner (Nov 30, 2026).
     timeout-minutes: 10
     env:
       TEST_DATABASE: pglite
