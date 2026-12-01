@@ -485,33 +485,56 @@ function noteCalls(answer: string): void {
   }
 }
 
-// GitHub's answer to one call on this repo; null when it answers with no body.
-export async function gh(
+// How long one call to GitHub may take. The largest answer, a page of 100 runs (1.4 MB), took
+// 2.4 s from the homelab on Dec 1, 2026.
+export const CALL_SECONDS = 10;
+
+export type Ask = (
   path: string,
   method?: "PUT" | "POST",
-  fields: Record<string, string> = {},
-): Promise<unknown> {
+  fields?: Record<string, string>,
+  signal?: AbortSignal,
+) => Promise<unknown>;
+
+// GitHub's answer to one call on this repo; null when it answers with no body. Once `signal`
+// aborts, CALL_SECONDS after the call by default, gh's process is killed and the call fails.
+export const gh: Ask = async (
+  path,
+  method,
+  fields = {},
+  signal = AbortSignal.timeout(CALL_SECONDS * 1000),
+) => {
   const flags = [
     ...(method ? ["-X", method] : []),
     ...Object.entries(fields).flatMap(([key, value]) => ["-f", `${key}=${value}`]),
   ];
   const args = ["api", "--include", `repos/{owner}/{repo}/${path}`, ...flags];
-  // A page of 100 runs is a few megabytes, past Node's default of one.
-  const { stdout: answer } = await call("gh", args, { maxBuffer: 64 * 1024 * 1024 });
+  let answer: string;
+  try {
+    // A page of 100 runs is a few megabytes, past Node's default of one.
+    ({ stdout: answer } = await call("gh", args, {
+      maxBuffer: 64 * 1024 * 1024,
+      signal,
+      killSignal: "SIGKILL",
+    }));
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    throw new Error(`gh api ${path}: ${firstLine(signal.reason)}`);
+  }
   noteCalls(answer);
   const body = answer
     .split(/\r?\n\r?\n/)
     .slice(1)
     .join("\n\n");
   return body.trim() ? JSON.parse(body) : null;
-}
+};
 
 // Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop.
 async function allPages<T>(
   path: string,
   read: (body: unknown) => T[],
   more: (page: T[]) => boolean = () => true,
-  ask: typeof gh = gh,
+  ask: Ask = gh,
 ): Promise<T[]> {
   const found: T[] = [];
   for (let page = 1; ; page++) {
@@ -553,7 +576,7 @@ export function utcDays(from: number, to: number): string[] {
 }
 
 // Every run GitHub created on these UTC days.
-export async function listRuns(days: string[], ask: typeof gh = gh): Promise<GitHubRun[]> {
+export async function listRuns(days: string[], ask: Ask = gh): Promise<GitHubRun[]> {
   // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
   const runs = await inTurns(days, (day) =>
     allPages(
@@ -567,7 +590,7 @@ export async function listRuns(days: string[], ask: typeof gh = gh): Promise<Git
 }
 
 // Every attempt's jobs in one run.
-export function readJobs(run: number, ask: typeof gh = gh): Promise<GitHubJob[]> {
+export function readJobs(run: number, ask: Ask = gh): Promise<GitHubJob[]> {
   return allPages(
     `actions/runs/${run}/jobs?filter=all`,
     (body) => JobsPage.parse(body).jobs,

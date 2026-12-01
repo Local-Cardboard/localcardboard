@@ -30,12 +30,16 @@
 // - Each call to GitHub is one of two kinds (`GitHub`, below). The workflows' states and the
 //   switches must succeed: a failure fails the job, and the next run makes the change saved
 //   before it. Every other read is best effort: a failure of any kind never stops the run
-//   from deciding, saving and applying.
+//   from deciding, saving and applying. Every call fails once CALL_SECONDS pass, and every
+//   call of the read by READ_SECONDS into the job, so no call can hold the job past its
+//   timeout (`worstSeconds`, below).
 // - The read stops 3 minutes into the job, when one of its calls fails, or with RESERVE of
 //   GITHUB_TOKEN's calls left for the rest of the run, and the next run carries on from
-//   there. A run whose jobs fail in two reads in a row is read past without them, with a
-//   warning. What it read is a lower bound on the month, so a stop decided on it stands; a
-//   check comes back on only on the 1st, or once a lost month is read in full.
+//   there. A run whose jobs couldn't be read is owed: every read asks for its jobs again,
+//   until they answer or GitHub last updated it before the month and the 7 days before now,
+//   and each run names the runs still owed in a warning. While a run is owed or a read
+//   stops short, what it read is a lower bound on the month, so a stop decided on it stands;
+//   a check comes back on only on the 1st, or once a lost month is read in full.
 // - With no snapshot it can't tell its own stops from anyone's. It turns every check off,
 //   reads the month again over as many runs as that takes, then applies the rule to every
 //   check, so a manual stop needs redoing.
@@ -58,7 +62,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import {
+  type Ask,
   billed,
+  CALL_SECONDS,
   callsLeft,
   DAY,
   DOLLARS_PER_POOL_MINUTE,
@@ -83,9 +89,29 @@ const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
 const LINE = CAP * 0.98;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
-// How long into the job the read may go on, inside its 5-minute timeout: setup took 12 s and
-// the steps after the read 4 s on Dec 1, 2026, and listing 38 days and 700 runs' jobs 45 s.
+// How long into the job the read may go on: every call it makes fails by then. Listing 38 days
+// and 700 runs' jobs took 45 s on Dec 1, 2026.
 const READ_SECONDS = 180;
+
+// The job's longest run, in seconds, with `checks` guarded, for its 5-minute timeout. It takes
+// every call at its full CALL_SECONDS: one that answers just inside it. A must-succeed call
+// that takes longer fails the job sooner, its change saved before it. Measured Dec 1, 2026:
+// 15 s of steps from the job's start to the read's, and 6 s from the read's end to the job's.
+// - Before the read: prepare reads each state and the last run's jobs, its changes read a
+//   state and switch for each check, and plan reads each state. With 2 checks, 9 calls: 90 s,
+//   105 s with the steps, inside READ_SECONDS. On the 1st, turning both back on takes 2 calls
+//   for 4, and their catch-up has the 95 s left before READ_SECONDS: 9 calls, its own reads
+//   and 2 for each head dispatched.
+// - The read: its calls end by READ_SECONDS, whenever they started.
+// - After it: a state and a switch for each check, 40 s, and 10 s of steps.
+// With 2 checks that's 180 + 40 + 10 = 230 s of the timeout's 300.
+// @internal Only its test calls it, which holds it to the workflow's timeout-minutes.
+export function worstSeconds(checks: number): number {
+  const before = 15 + (checks + 1 + 2 * checks + checks) * CALL_SECONDS;
+  const after = 2 * checks * CALL_SECONDS + 10;
+  return Math.max(before, READ_SECONDS) + after;
+}
+
 // GITHUB_TOKEN's calls, shared by every workflow in the repo (15,000 an hour on Dec 1, 2026),
 // that the read leaves. After it, the run reads each check's state again and turns it off, two
 // calls per check, and the failure alert reads a few of the run's records. Before the read
@@ -127,28 +153,31 @@ const Change = z.object({
   // When the change was first saved, by the runner's clock: a dispatch for it made since
   // then is one an earlier try made.
   saved: z.number(),
-  // The title of the event a stop raised: it goes with the stop if someone made it by hand.
+  // The title of the event a stop raised, the one event that goes when the stop is dropped
+  // (`eventsLeft`).
   event: z.string().optional(),
 });
-const Event = z.object({
-  title: z.string(),
-  text: z.string(),
-  // The workflow a stop turned off: its event goes with the stop if that never took effect.
-  workflow: z.string().optional(),
-});
+const Event = z.object({ title: z.string(), text: z.string() });
 const Stop = z.object({ check: z.string(), workflow: z.string(), at: z.number() });
+// A run whose jobs a read asked for and didn't get, and why.
+const Owed = z.object({
+  id: z.number(),
+  path: z.string(),
+  updated: z.number(),
+  url: z.string(),
+  failed: z.string(),
+});
 const Snapshot = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   // The UTC month `off` and `overridden` belong to, as YYYY-MM.
   month: z.string(),
   // When a lost snapshot's month began to be read again, while that is under way.
   rebuilding: z.number().nullable(),
-  // Every run GitHub updated before this has been read, but one whose jobs failed in two reads
-  // in a row.
+  // Every run GitHub updated before this has been read or is owed.
   since: z.number(),
-  // The run whose jobs failed when the last read stopped there, until a read asks again: a
-  // second failure skips it.
-  stuck: z.number().nullable(),
+  // Runs whose jobs couldn't be read: every read asks again until they answer, or until
+  // GitHub last updated them before the month and the 7 days before now.
+  owed: z.array(Owed),
   // Every Blacksmith job that ended, started since the earlier of the month's start and 7
   // days ago, priced in pool minutes.
   jobs: z.array(
@@ -170,7 +199,9 @@ const Snapshot = z.object({
 export type Snapshot = z.infer<typeof Snapshot>;
 type Change = z.infer<typeof Change>;
 type Event = z.infer<typeof Event>;
-type Reading = Pick<Snapshot, "since" | "stuck" | "jobs" | "running">;
+type Owed = z.infer<typeof Owed>;
+type Due = Omit<Owed, "failed">;
+type Reading = Pick<Snapshot, "since" | "owed" | "jobs" | "running">;
 type Named = { check: string; workflow: string };
 
 // A best-effort read: what GitHub answered, or why it didn't.
@@ -192,13 +223,13 @@ export type GitHub = {
   states: (workflows: Iterable<string>) => Promise<Map<string, boolean>>;
   turn: (workflow: string, to: "on" | "off") => Promise<void>;
   dispatch: (workflow: string, ref: string) => Promise<void>;
-  // Best effort: every other read. Any failure, a rate limit of either kind, a 5xx or the
-  // network, comes back as `failed`, never thrown, and the run decides, saves and applies on
-  // what it has: the month read so far is a lower bound, an event whose job can't be read
-  // counts as not told and is sent again, and a head that can't be checked counts as not run
-  // and is dispatched.
-  runs: (days: string[]) => Promise<Tried<GitHubRun[]>>;
-  jobs: (run: number) => Promise<Tried<GitHubJob[]>>;
+  // Best effort: every other read. Any failure, a rate limit of either kind, a 5xx, the
+  // network or no answer in time, comes back as `failed`, never thrown, and the run decides,
+  // saves and applies on what it has: the month read so far is a lower bound, an event whose
+  // job can't be read counts as not told and is sent again, and a head that can't be checked
+  // counts as not run and is dispatched. A read's calls also fail at `until`.
+  runs: (days: string[], until?: number) => Promise<Tried<GitHubRun[]>>;
+  jobs: (run: number, until?: number) => Promise<Tried<GitHubJob[]>>;
   // Whether `workflow` has a run for `sha` that GitHub created at `since` or later.
   ranSince: (workflow: string, sha: string, since: number) => Promise<Tried<boolean>>;
   // The calls left this hour by GitHub's answers so far, null before any; it asks nothing.
@@ -282,27 +313,28 @@ export function timeouts(dir: string): (workflow: string, job: string) => number
 }
 
 export type Read = Reading & {
-  // Every run due was read: what it found is the month, not a lower bound on it.
+  // Every run due was read and none is owed: what it found is the month, not a lower bound on
+  // it.
   complete: boolean;
   done: number;
   due: number;
   // Why it stopped short.
   stopped: string | null;
-  // A run whose jobs failed in this read and the last, read past without them.
-  skipped: { run: GitHubRun; failed: string } | null;
 };
 
-// Reads the jobs of every run GitHub updated since the last read, the least recently updated
-// first, until `shouldStop` names a reason or a call fails. The next read carries on from the
-// first run this one didn't read, unless its jobs failed in the last read too: then it reads
-// past it, so one run that never answers can't hold the month still. A job is priced once, by
-// its id.
+// Asks for the jobs of every run owed, then of every run GitHub updated since the last read,
+// the least recently updated first, until `shouldStop` names a reason or a call fails, each
+// call by `until` at the latest. A run whose jobs fail is owed, so the next read carries on
+// from the first run this one didn't ask about. A failure stops the read, but not one of a
+// run already owed: a run that never answers, one deleted after it was listed say, can't hold
+// the month still. A job is priced once, by its id.
 export async function read(
   prev: Reading,
   now: number,
   source: Pick<GitHub, "runs" | "jobs">,
   timeoutOf: (workflow: string, job: string) => number,
   shouldStop: () => string | null,
+  until = Infinity,
 ): Promise<Read> {
   const from = lookFrom(now);
   const jobs = new Map(prev.jobs.filter((job) => job.started >= from).map((job) => [job.id, job]));
@@ -310,36 +342,47 @@ export async function read(
   const running = new Map(
     prev.running.filter((job) => job.seen > now - 2 * DAY).map((job) => [job.id, job]),
   );
+  // A run GitHub last updated before `from` started every job it has before it too.
+  const owed = new Map(prev.owed.filter((run) => run.updated >= from).map((run) => [run.id, run]));
   let stopped: string | null = null;
   const stop = () => {
     stopped ??= shouldStop();
     return stopped !== null;
   };
-  // A call that fails stops the read where it is, as any other stop does.
-  const answer = <T>(found: Tried<T>): T | null => {
-    if ("value" in found) return found.value;
-    stopped ??= `a read failed: ${found.failed}`;
-    return null;
+  const failed = (why: string) => {
+    stopped ??= shouldStop() ?? `a read failed: ${why}`;
   };
-  const listed = stop() ? null : answer(await source.runs(utcDays(from - RERUN_DAYS * DAY, now)));
-  const updated = (run: GitHubRun) => Date.parse(run.updated_at);
-  const due = [...new Map((listed ?? []).map((run) => [run.id, run])).values()]
-    .filter((run) => updated(run) >= Math.max(prev.since, from))
-    .sort((a, b) => updated(a) - updated(b) || a.id - b.id);
+  const listing = stop() ? null : await source.runs(utcDays(from - RERUN_DAYS * DAY, now), until);
+  if (listing && "failed" in listing) failed(listing.failed);
+  const listed = listing && "value" in listing ? listing.value : null;
+  const runs = new Map(
+    (listed ?? []).map((run): [number, Due] => [
+      run.id,
+      { id: run.id, path: run.path, updated: Date.parse(run.updated_at), url: run.html_url },
+    ]),
+  );
+  // An owed run listed again takes GitHub's newer record of it.
+  for (const [id, run] of runs) {
+    const known = owed.get(id);
+    if (known) owed.set(id, { ...known, ...run });
+  }
+  const before = new Set(owed.keys());
+  const fresh = [...runs.values()]
+    .filter((run) => !before.has(run.id) && run.updated >= Math.max(prev.since, from))
+    .sort((a, b) => a.updated - b.updated || a.id - b.id);
+  const due: Due[] = [...owed.values(), ...fresh];
   const asked = new Set<number>();
-  const failed = new Set<number>();
-  let skipped: Read["skipped"] = null;
-  const found = await inTurns(due, async (run): Promise<GitHubJob[] | null> => {
-    if (stop()) return null;
+  const found = await inTurns(due, async (run): Promise<GitHubJob[]> => {
+    if (stop()) return [];
     asked.add(run.id);
-    const page = await source.jobs(run.id);
-    if ("value" in page) return page.value;
-    if (run.id === prev.stuck) {
-      skipped = { run, failed: page.failed };
-      return [];
+    const page = await source.jobs(run.id, until);
+    if ("value" in page) {
+      owed.delete(run.id);
+      return page.value;
     }
-    failed.add(run.id);
-    return answer(page);
+    owed.set(run.id, { ...run, failed: page.failed });
+    if (!before.has(run.id)) failed(page.failed);
+    return [];
   });
   for (const [index, run] of due.entries()) {
     for (const job of found[index] ?? []) {
@@ -357,21 +400,16 @@ export async function read(
       jobs.set(job.id, { id: job.id, workflow: run.path, started, pool });
     }
   }
-  const next = found.findIndex((page) => page === null);
-  const unread = next < 0 ? undefined : due[next];
-  const complete = listed !== null && unread === undefined;
-  // A failure this read stopped at, or the last read's while no read has asked that run again.
-  const carried = prev.stuck !== null && !asked.has(prev.stuck) ? prev.stuck : null;
+  const unasked = fresh.find((run) => !asked.has(run.id));
   return {
-    since: listed === null ? prev.since : unread ? updated(unread) : now - SLACK,
-    stuck: unread && failed.has(unread.id) ? unread.id : complete ? null : carried,
+    since: listed === null ? prev.since : unasked ? unasked.updated : now - SLACK,
+    owed: [...owed.values()],
     jobs: [...jobs.values()],
     running: [...running.values()],
-    complete,
-    done: found.filter((page) => page !== null).length,
+    complete: listed !== null && unasked === undefined && owed.size === 0,
+    done: due.filter((run) => asked.has(run.id) && !owed.has(run.id)).length,
     due: due.length,
     stopped,
-    skipped,
   };
 }
 
@@ -426,6 +464,13 @@ export function rule(
 // `warnings` also show as annotations on the run.
 type Decision = { snapshot: Snapshot; lines: string[]; warnings?: string[] };
 
+// The events left once `dropped`, changes that will never be made, are dropped: each takes
+// the event it raised, by its exact title, and no other, such as an untold one from an older
+// stop of the same workflow. Every change dropped drops its events here.
+function eventsLeft(events: readonly Event[], dropped: readonly Change[]): Event[] {
+  return events.filter((event) => !dropped.some((found) => found.event === event.title));
+}
+
 // GitHub's name for the job that files an event: budget-guard.yml's tell job, named by the
 // event's title, then ci-failure-alert.yml's file job.
 const fileJob = (title: string) => `Tell Linear (${title}) / File it in Linear`;
@@ -452,11 +497,11 @@ export function prepare(input: {
     const stopped = checks.filter((check) => isOn(check.workflow));
     return {
       snapshot: {
-        version: 2,
+        version: 3,
         month: monthKey(now),
         rebuilding: now,
         since: 0,
-        stuck: null,
+        owed: [],
         jobs: [],
         running: [],
         off: [],
@@ -478,13 +523,10 @@ export function prepare(input: {
   const rollover = restored.month !== monthKey(now) && restored.rebuilding === null;
   // At a month's start, a stop saved last month whose workflow is still on never took
   // effect: it never happened, so neither its turn-on nor its issue follows.
-  const never = new Set(
-    rollover
-      ? restored.changes
-          .filter((found) => found.to === "off" && isOn(found.workflow))
-          .map((found) => found.workflow)
-      : [],
-  );
+  const dropped = rollover
+    ? restored.changes.filter((found) => found.to === "off" && isOn(found.workflow))
+    : [];
+  const never = new Set(dropped.map((found) => found.workflow));
   for (const stop of restored.off.filter((found) => never.has(found.workflow))) {
     lines.push(
       `${stop.check}: its stop of ${dayName(stop.at)} never took effect; dropped, and its issue with it.`,
@@ -493,8 +535,7 @@ export function prepare(input: {
   // Jobs that can't be read show no event told.
   const { sentJobs } = input;
   const told = "value" in sentJobs ? sentJobs.value : [];
-  const events = restored.events.filter((event) => {
-    if (never.has(event.workflow ?? "")) return false;
+  const events = eventsLeft(restored.events, dropped).filter((event) => {
     const job = told.find((found) => found.name === fileJob(event.title));
     if (job?.conclusion === "success") {
       lines.push(`Told Linear in run ${restored.sent}: ${event.title}.`);
@@ -518,7 +559,7 @@ export function prepare(input: {
   const changes = ordered(
     [
       ...restored.changes.filter(
-        (found) => !never.has(found.workflow) && !back.some((on) => on.workflow === found.workflow),
+        (found) => !dropped.includes(found) && !back.some((on) => on.workflow === found.workflow),
       ),
       ...back,
     ],
@@ -577,15 +618,13 @@ export function plan(input: {
     `${monthName(now)} so far: ${count(money.soFar)} pool minutes from Blacksmith jobs that ended; in flight: ${count(money.inFlight)} reserved for ${reading.running.length} jobs.`,
     `7-day daily rates: required work ${money.required.toFixed(1)}${rates}; ${money.daysLeft.toFixed(2)} days left; line ${count(line)}.`,
   ];
-  const { skipped } = reading;
-  const warnings = skipped
-    ? [
-        `Skipped run ${skipped.run.id} (${skipped.run.html_url}): its jobs failed in this read and the last (${skipped.failed}). Its minutes are missing from the month, which stays a lower bound.`,
-      ]
-    : [];
+  const warnings = reading.owed.map(
+    (run) =>
+      `Run ${run.id} (${run.url}) is owed: its jobs couldn't be read (${run.failed}). Until a read gets them, its minutes are missing and the month is a lower bound.`,
+  );
   lines.push(
     ...warnings,
-    `Read the jobs of ${reading.done} of ${reading.due} runs GitHub updated since the last read.`,
+    `Read the jobs of ${reading.done} of ${reading.due} runs: those owed, then those GitHub updated since the last read.`,
     ...(reading.stopped
       ? [
           `Stopped short: ${reading.stopped.replace(/\.$/, "")}. The next run carries on from there. What's read so far is a lower bound on the month, so a stop decided on it stands.`,
@@ -664,7 +703,7 @@ export function plan(input: {
       ...restored,
       rebuilding,
       since: reading.since,
-      stuck: reading.stuck,
+      owed: reading.owed,
       jobs: reading.jobs,
       running: reading.running,
       off,
@@ -711,7 +750,6 @@ ${without([check])}
 **Done when:** ${facts.until} begins and the guard turns it back on. To keep it on anyway, turn its workflow back on in GitHub's Actions tab: the guard leaves it on until then and counts what it spends, so the month may pass $${LIMIT_DOLLARS}.
 
 ${notes(facts.runUrl, facts.numbers)}`,
-    workflow: check.workflow,
   };
 }
 
@@ -777,25 +815,57 @@ export async function dispatchMissing(
   return lines;
 }
 
-// GitHub, through `ask` (`gh`, or a test's stand-in), sorted into the two kinds of call.
-export function gitHub(ask: typeof gh): GitHub {
+// What `call` answers, or a failure once `ms` pass, whether or not it ends: its signal aborts
+// then, which kills gh's process, and a stand-in that ignores it is left behind.
+async function within<T>(ms: number, what: string, call: (signal: AbortSignal) => Promise<T>) {
+  if (ms <= 0) throw new Error(`no time left to ask GitHub for ${what}`);
+  const controller = new AbortController();
+  const answer = call(controller.signal);
+  answer.catch(() => {});
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(`GitHub didn't answer ${what} in ${ms / 1000} s`);
+      controller.abort(error);
+      reject(error);
+    }, ms);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// GitHub, through `unlimited` (`gh`, or a test's stand-in), sorted into the two kinds of call.
+// Every call goes through `ask`, which fails it once `callMs` pass, or at `until` when a read
+// gives one and that comes first.
+export function gitHub(unlimited: Ask, callMs = CALL_SECONDS * 1000): GitHub {
+  const ask =
+    (until = Infinity): Ask =>
+    (path, method, fields) =>
+      within(Math.min(callMs, until - Date.now()), path, (signal) =>
+        unlimited(path, method, fields, signal),
+      );
   return {
     async states(workflows) {
       const states = new Map<string, boolean>();
       for (const workflow of new Set(workflows)) {
-        const { state } = z.object({ state: z.string() }).parse(await ask(workflowPath(workflow)));
+        const { state } = z
+          .object({ state: z.string() })
+          .parse(await ask()(workflowPath(workflow)));
         states.set(workflow, state === "active");
       }
       return states;
     },
     async turn(workflow, to) {
-      await ask(`${workflowPath(workflow)}/${to === "on" ? "enable" : "disable"}`, "PUT");
+      await ask()(`${workflowPath(workflow)}/${to === "on" ? "enable" : "disable"}`, "PUT");
     },
     async dispatch(workflow, ref) {
-      await ask(`${workflowPath(workflow)}/dispatches`, "POST", { ref });
+      await ask()(`${workflowPath(workflow)}/dispatches`, "POST", { ref });
     },
-    runs: (days) => tried(() => listRuns(days, ask)),
-    jobs: (run) => tried(() => readJobs(run, ask)),
+    runs: (days, until) => tried(() => listRuns(days, ask(until))),
+    jobs: (run, until) => tried(() => readJobs(run, ask(until))),
     ranSince: (workflow, sha, since) =>
       tried(async () => {
         // GitHub records a run's creation to the second and compares at that precision, so a
@@ -805,7 +875,7 @@ export function gitHub(ask: typeof gh): GitHub {
           .replace(".000Z", "Z");
         const created = encodeURIComponent(`>=${second}`);
         const path = `${workflowPath(workflow)}/runs?head_sha=${sha}&created=${created}&per_page=1`;
-        const { total_count } = z.object({ total_count: z.number() }).parse(await ask(path));
+        const { total_count } = z.object({ total_count: z.number() }).parse(await ask()(path));
         return total_count > 0;
       }),
     left: () => callsLeft()?.remaining ?? null,
@@ -836,18 +906,21 @@ export async function readAndPlan(
   input: Omit<Parameters<typeof plan>[0], "reading" | "states"> & {
     github: GitHub;
     timeoutOf: (workflow: string, job: string) => number;
-    outOfTime: () => boolean;
+    // When the read's time runs out, by the runner's clock: its calls fail then.
+    until: number;
     reserve: number;
   },
 ): Promise<Decision> {
   const states = await input.github.states(watched(input.restored, input.checks));
-  const reading = await read(input.restored, input.now, input.github, input.timeoutOf, () => {
-    if (input.outOfTime()) return "its time ran out";
+  const shouldStop = () => {
+    if (Date.now() >= input.until) return "its time ran out";
     const left = input.github.left();
     return left !== null && left <= input.reserve
       ? `GITHUB_TOKEN has ${left} calls left this hour, within the ${input.reserve} the run keeps for the rest of its work`
       : null;
-  });
+  };
+  const { restored, now, github, timeoutOf, until } = input;
+  const reading = await read(restored, now, github, timeoutOf, shouldStop, until);
   return plan({ ...input, reading, states });
 }
 
@@ -872,7 +945,7 @@ export async function applyChanges(
         continue;
       }
       off = off.filter((stop) => stop.workflow !== found.workflow);
-      events = events.filter((event) => event.title !== found.event);
+      events = eventsLeft(events, [found]);
       lines.push(`${found.check}: turned off by hand since its state was read; left alone.`);
       continue;
     }
@@ -961,7 +1034,6 @@ async function prepareStep(env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 async function planStep(env: NodeJS.ProcessEnv): Promise<void> {
-  const until = began(env) + Number(env.GUARD_READ_SECONDS ?? READ_SECONDS) * 1000;
   const decided = await readAndPlan({
     restored: restored(),
     now: clock(env),
@@ -972,7 +1044,7 @@ async function planStep(env: NodeJS.ProcessEnv): Promise<void> {
     runId: Number(env.GITHUB_RUN_ID),
     github,
     timeoutOf: timeouts(join(ROOT, ".github/workflows")),
-    outOfTime: () => Date.now() >= until,
+    until: began(env) + Number(env.GUARD_READ_SECONDS ?? READ_SECONDS) * 1000,
     reserve: Number(env.GUARD_RESERVE ?? RESERVE),
   });
   save(decided.snapshot);
@@ -992,8 +1064,7 @@ async function applyStep(env: NodeJS.ProcessEnv): Promise<void> {
   const applied = await applyChanges(restored(), github, GUARDED, began(env));
   save(applied.snapshot);
   report(env, applied.lines);
-  const events = applied.snapshot.events.map(({ title, text }) => ({ title, text }));
-  output(env, { events: JSON.stringify(events) });
+  output(env, { events: JSON.stringify(applied.snapshot.events) });
 }
 
 if (import.meta.main) {

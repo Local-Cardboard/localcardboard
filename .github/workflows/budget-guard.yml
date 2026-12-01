@@ -24,6 +24,8 @@ jobs:
   guard:
     name: Budget guard
     runs-on: ubuntu-24.04
+    # Every call to GitHub fails after 10 s and the read's by 3 minutes in, so the job's longest
+    # run is 230 s with two checks guarded: worstSeconds in src/tools/budget-guard.ts.
     timeout-minutes: 5
     # Turning workflows off and on, and dispatching one, takes actions: write.
     permissions:

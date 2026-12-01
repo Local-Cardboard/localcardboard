@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type Bill,
   callsIn,
+  gh,
   inTurns,
   type Pull,
   report,
@@ -757,6 +758,40 @@ describe("GitHub's count of calls left", () => {
     expect(callsIn(answer("200 OK", headers))).toEqual({ remaining: 212, reset: 1796112000 });
     expect(callsIn(answer("200 OK", ["X-Ratelimit-Remaining: 212"]))).toBeNull();
     expect(callsIn("")).toBeNull();
+  });
+});
+
+describe("a call to GitHub", () => {
+  // gh as a process that never answers: it notes its process id, then waits.
+  it("kills gh's process and fails once its signal aborts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ci-usage-"));
+    folders.push(dir);
+    const pidFile = join(dir, "pid");
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${dir}${delimiter}${path}`;
+    try {
+      const started = Date.now();
+      await expect(
+        gh("actions/runs/1/jobs", undefined, {}, AbortSignal.timeout(500)),
+      ).rejects.toThrow("gh api actions/runs/1/jobs: The operation was aborted due to timeout");
+      expect(Date.now() - started).toBeLessThan(3_000);
+      // Killed, it is gone once Node reaps it, a moment after.
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      const alive = () => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      for (let wait = 0; alive() && wait < 20; wait++)
+        await new Promise((done) => setTimeout(done, 50));
+      expect(alive()).toBe(false);
+    } finally {
+      process.env.PATH = path;
+    }
   });
 });
 
