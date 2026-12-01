@@ -1261,7 +1261,8 @@ describe("a call that fails", () => {
   });
 
   // #837's ninth review, finding 1: run 1, deleted after it was listed, answered 404 on every
-  // read. It stayed owed and stopped each read, so the runs after the 16 in flight went unread.
+  // read and stayed owed. The read that met it stopped there, so the runs after the 16 in
+  // flight went unread.
   it("drops a run deleted after it was listed, prices the other 29, and says so", async () => {
     const ofRun1 = (path: string) =>
       path === "actions/runs/1" || path.startsWith("actions/runs/1/");
