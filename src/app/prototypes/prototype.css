@@ -4,13 +4,29 @@
    Hooks use data-* attributes so JSX classNames hold only design-system Tailwind classes. */
 @layer components {
   :root {
-    --search-takeover-ease: cubic-bezier(0.22, 1, 0.36, 1);
-    --search-takeover-fade-ease: ease-out;
-    --search-takeover-move-dur: 260ms;
-    --search-takeover-drop-delay: 80ms;
-    --search-takeover-total-dur: 320ms;
-    --search-takeover-close-dur: 210ms;
-    --search-takeover-close-total: 235ms;
+    /* transitions.dev motion-token scale (transitions-polish). */
+    --duration-stagger: 40ms;
+    --duration-micro: 80ms;
+    --duration-quick: 150ms;
+    --duration-fast: 250ms;
+    --duration-medium: 350ms;
+    --duration-slow: 400ms;
+    --duration-very-slow: 500ms;
+    --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-out: ease-in-out;
+    --ease-out: ease-out;
+    --ease-linear: linear;
+
+    --search-takeover-ease: var(--ease-smooth-out);
+    --search-takeover-fade-ease: var(--ease-out);
+    --search-takeover-close-dur: calc(var(--duration-fast) - var(--duration-stagger));
+    --search-takeover-close-total: var(--duration-fast);
+    --search-takeover-border-delay: calc(var(--duration-fast) - var(--duration-stagger));
+    --search-takeover-group-exit-dur: calc(var(--duration-micro) + var(--duration-stagger));
+    --search-takeover-delay-1: calc(var(--duration-micro) + var(--duration-stagger) * 0.5);
+    --search-takeover-delay-2: calc(var(--duration-micro) + var(--duration-stagger) * 1.5);
+    --search-takeover-delay-3: calc(var(--duration-micro) + var(--duration-stagger) * 2.25);
+    --search-takeover-delay-4: calc(var(--duration-micro) + var(--duration-stagger) * 2.75);
 
     /* transitions-pro gooey-plus-menu filter knobs (unitless, mirrored onto SVG filter). */
     --goo-blur: 6.2;
@@ -18,39 +34,39 @@
 
     /* transitions-dev 13-input-clear-dissolve tokens. */
     --clear-dur: 850ms;
-    --clear-out-dur: 380ms;
-    --clear-in-dur: 380ms;
+    --clear-out-dur: var(--duration-slow);
+    --clear-in-dur: var(--duration-slow);
     --clear-out-fly: 12px;
     --clear-in-fly: 12px;
-    --clear-out-ease: cubic-bezier(0.22, 1, 0.36, 1);
-    --clear-in-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --clear-out-ease: var(--ease-smooth-out);
+    --clear-in-ease: var(--ease-smooth-out);
     --clear-blur: 2px;
-    --glow-delay: 40ms;
+    --glow-delay: var(--duration-stagger);
     --glow-peak-at: 0.16;
     --glow-opacity: 0.42;
     --glow-spread: 1.5;
 
     /* transitions-dev 05-menu-dropdown tokens. */
-    --dropdown-open-dur: 250ms;
-    --dropdown-close-dur: 150ms;
+    --dropdown-open-dur: var(--duration-fast);
+    --dropdown-close-dur: var(--duration-quick);
     --dropdown-pre-scale: 0.97;
     --dropdown-closing-scale: 0.99;
-    --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --dropdown-ease: var(--ease-smooth-out);
 
     /* transitions-dev 16-tabs-sliding tokens. */
-    --tabs-dur: 250ms;
-    --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --tabs-dur: var(--duration-fast);
+    --tabs-ease: var(--ease-smooth-out);
     --tabs-text-muted: var(--muted-foreground);
     --tabs-text-active: var(--foreground);
     --tabs-bar-bg: color-mix(in oklab, var(--foreground) 6%, transparent);
     --tabs-pill-bg: var(--accent);
 
     /* transitions-dev 09-icon-swap & 27-toggle tokens. */
-    --icon-swap-dur: 250ms;
+    --icon-swap-dur: var(--duration-fast);
     --icon-swap-blur: 2px;
     --icon-swap-start-scale: 0.25;
-    --icon-swap-ease: ease-in-out;
-    --toggle-dur: 350ms;
+    --icon-swap-ease: var(--ease-in-out);
+    --toggle-dur: var(--duration-medium);
     --toggle-travel: 16px;
     --toggle-ov1: 1px;
     --toggle-ov2: 0px;
@@ -130,7 +146,7 @@
     text-align: left;
     outline: none;
     cursor: pointer;
-    transition: background-color 150ms ease-out;
+    transition: background-color var(--duration-quick) var(--ease-out);
   }
 
   @media (width >= 40rem) {
@@ -174,9 +190,9 @@
     outline: none;
     cursor: pointer;
     transition:
-      color 150ms ease-out,
-      background-color 150ms ease-out,
-      transform 150ms ease-out;
+      color var(--duration-quick) var(--ease-out),
+      background-color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   @media (width >= 40rem) {
@@ -210,7 +226,7 @@
     color: var(--foreground);
     outline: none;
     cursor: pointer;
-    transition: background-color 150ms ease-out;
+    transition: background-color var(--duration-quick) var(--ease-out);
   }
 
   @media (width >= 40rem) {
@@ -238,7 +254,7 @@
     font-size: 0.875rem;
     outline: none;
     cursor: pointer;
-    transition: background-color 150ms ease-out;
+    transition: background-color var(--duration-quick) var(--ease-out);
   }
 
   @media (width >= 40rem) {
@@ -311,7 +327,7 @@
     inset: 0;
     z-index: 50;
     background-color: var(--overlay-scrim);
-    transition: opacity 150ms ease-out;
+    transition: opacity var(--duration-quick) var(--ease-out);
   }
 
   @supports (backdrop-filter: blur(1px)) {
@@ -341,8 +357,8 @@
       0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
     outline: none;
     transition:
-      opacity 250ms cubic-bezier(0.22, 1, 0.36, 1),
-      transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+      opacity var(--duration-fast) var(--ease-smooth-out),
+      transform var(--duration-fast) var(--ease-smooth-out);
   }
 
   [data-proto="advanced-popup"][data-starting-style] {
@@ -353,7 +369,7 @@
   [data-proto="advanced-popup"][data-ending-style] {
     opacity: 0;
     transform: translate(-50%, -50%) scale(0.96);
-    transition-duration: 150ms;
+    transition-duration: var(--duration-quick);
   }
 
   /* ------------------------------------------------------------------ */
@@ -610,7 +626,7 @@
     z-index: 50;
     background-color: rgb(0 0 0 / 0.6);
     opacity: 1;
-    transition: opacity 280ms var(--search-takeover-fade-ease);
+    transition: opacity var(--duration-fast) var(--search-takeover-fade-ease);
   }
 
   [data-takeover="backdrop"][data-starting-style] {
@@ -684,7 +700,7 @@
 
   [data-takeover="goo-shapes"] {
     fill: var(--popover);
-    transition: fill 100ms var(--search-takeover-fade-ease) 0ms;
+    transition: fill var(--duration-micro) var(--search-takeover-fade-ease) 0ms;
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="goo-shapes"] {
@@ -719,7 +735,8 @@
     border: 1px solid var(--border-default);
     pointer-events: none;
     opacity: 1;
-    transition: opacity 105ms var(--search-takeover-fade-ease) 215ms;
+    transition: opacity var(--duration-micro) var(--search-takeover-fade-ease)
+      var(--search-takeover-border-delay);
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="border"] {
@@ -728,7 +745,7 @@
 
   [data-takeover="popup"][data-ending-style] [data-takeover="border"] {
     opacity: 0;
-    transition: opacity 50ms var(--search-takeover-fade-ease) 0ms;
+    transition: opacity var(--duration-stagger) var(--search-takeover-fade-ease) 0ms;
   }
 
   [data-takeover="header"] {
@@ -788,7 +805,7 @@
     pointer-events: none;
     background-color: var(--bar-resting-bg);
     opacity: 0;
-    transition: opacity 100ms var(--search-takeover-fade-ease) 0ms;
+    transition: opacity var(--duration-micro) var(--search-takeover-fade-ease) 0ms;
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="resting-tint"] {
@@ -812,7 +829,7 @@
     outline: none;
     -webkit-tap-highlight-color: transparent;
     will-change: transform;
-    transition: background-color 150ms ease-out;
+    transition: background-color var(--duration-quick) var(--ease-out);
   }
 
   [data-takeover="advanced"]:hover {
@@ -825,7 +842,7 @@
 
   [data-takeover="advanced-icon"] {
     display: inline-flex;
-    transition: transform 120ms ease-out;
+    transition: transform var(--duration-micro) var(--ease-out);
   }
 
   [data-takeover="advanced"]:active [data-takeover="advanced-icon"] {
@@ -841,7 +858,7 @@
     align-items: center;
     gap: 4px;
     opacity: 1;
-    transition: opacity 140ms var(--search-takeover-fade-ease);
+    transition: opacity var(--duration-quick) var(--search-takeover-fade-ease);
   }
 
   [data-takeover="clear-wrap"][data-empty="true"] {
@@ -855,7 +872,7 @@
 
   [data-takeover="popup"][data-ending-style] [data-takeover="clear-wrap"] {
     opacity: 0;
-    transition: opacity 110ms var(--search-takeover-fade-ease) 0ms;
+    transition: opacity var(--duration-micro) var(--search-takeover-fade-ease) 0ms;
   }
 
   [data-takeover="clear-btn"] {
@@ -870,9 +887,9 @@
     outline: none;
     transform: scale(1);
     transition:
-      color 140ms ease-out,
-      background-color 140ms ease-out,
-      transform 140ms var(--search-takeover-ease);
+      color var(--duration-quick) var(--ease-out),
+      background-color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--search-takeover-ease);
   }
 
   @media (width >= 40rem) {
@@ -970,7 +987,7 @@
     flex-shrink: 0;
     background-color: var(--border);
     opacity: 1;
-    transition: opacity 140ms var(--search-takeover-fade-ease) 85ms;
+    transition: opacity var(--duration-quick) var(--search-takeover-fade-ease) var(--duration-micro);
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="divider"] {
@@ -979,15 +996,15 @@
 
   [data-takeover="popup"][data-ending-style] [data-takeover="divider"] {
     opacity: 0;
-    transition: opacity 120ms var(--search-takeover-fade-ease) 0ms;
+    transition: opacity var(--search-takeover-group-exit-dur) var(--search-takeover-fade-ease) 0ms;
   }
 
   [data-takeover="group-1"] {
     opacity: 1;
     transform: translateY(0);
     transition:
-      opacity 150ms var(--search-takeover-fade-ease) 95ms,
-      transform 160ms var(--search-takeover-ease) 95ms;
+      opacity var(--duration-quick) var(--search-takeover-fade-ease) var(--search-takeover-delay-1),
+      transform var(--duration-quick) var(--search-takeover-ease) var(--search-takeover-delay-1);
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="group-1"] {
@@ -1006,8 +1023,8 @@
     opacity: 1;
     transform: translateY(0);
     transition:
-      opacity 165ms var(--search-takeover-fade-ease) 135ms,
-      transform 175ms var(--search-takeover-ease) 135ms;
+      opacity var(--duration-quick) var(--search-takeover-fade-ease) var(--search-takeover-delay-2),
+      transform var(--duration-quick) var(--search-takeover-ease) var(--search-takeover-delay-2);
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="group-2"] {
@@ -1063,7 +1080,8 @@
     container-type: size;
     padding: 1rem 22px 1rem 1rem;
     opacity: 1;
-    transition: opacity 165ms var(--search-takeover-fade-ease) 165ms;
+    transition: opacity var(--duration-quick) var(--search-takeover-fade-ease)
+      var(--search-takeover-delay-3);
   }
 
   @media (width < 40rem) {
@@ -1074,7 +1092,8 @@
 
   [data-takeover="pane"] > * {
     transform: translateY(0);
-    transition: transform 175ms var(--search-takeover-ease) 165ms;
+    transition: transform var(--duration-quick) var(--search-takeover-ease)
+      var(--search-takeover-delay-3);
   }
 
   [data-takeover="popup"][data-starting-style] [data-takeover="pane"] {
@@ -1158,7 +1177,8 @@
     font-size: 0.75rem;
     color: var(--muted-foreground);
     opacity: 1;
-    transition: opacity 140ms var(--search-takeover-fade-ease) 185ms;
+    transition: opacity var(--duration-quick) var(--search-takeover-fade-ease)
+      var(--search-takeover-delay-4);
   }
 
   @media (width < 40rem), (pointer: coarse) {
@@ -1177,23 +1197,23 @@
     opacity: 0;
     transform: translateY(-3px);
     transition:
-      opacity 120ms var(--search-takeover-fade-ease) 0ms,
-      transform 120ms var(--search-takeover-ease) 0ms;
+      opacity var(--search-takeover-group-exit-dur) var(--search-takeover-fade-ease) 0ms,
+      transform var(--search-takeover-group-exit-dur) var(--search-takeover-ease) 0ms;
   }
 
   [data-takeover="popup"][data-ending-style] [data-takeover="pane"] {
     opacity: 0;
-    transition: opacity 120ms var(--search-takeover-fade-ease) 0ms;
+    transition: opacity var(--search-takeover-group-exit-dur) var(--search-takeover-fade-ease) 0ms;
   }
 
   [data-takeover="popup"][data-ending-style] [data-takeover="pane"] > * {
     transform: translateY(-3px);
-    transition: transform 120ms var(--search-takeover-ease) 0ms;
+    transition: transform var(--search-takeover-group-exit-dur) var(--search-takeover-ease) 0ms;
   }
 
   [data-takeover="popup"][data-ending-style] [data-takeover="hints"] {
     opacity: 0;
-    transition: opacity 120ms var(--search-takeover-fade-ease) 0ms;
+    transition: opacity var(--search-takeover-group-exit-dur) var(--search-takeover-fade-ease) 0ms;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1208,14 +1228,14 @@
 
     [data-takeover="backdrop"],
     [data-takeover="backdrop"][data-ending-style] {
-      transition: opacity 100ms ease-out;
+      transition: opacity var(--duration-micro) var(--ease-out);
     }
 
     [data-takeover="popup"] {
       opacity: 1;
       transition:
-        opacity 100ms ease-out,
-        visibility 100ms linear;
+        opacity var(--duration-micro) var(--ease-out),
+        visibility var(--duration-micro) var(--ease-linear);
     }
 
     [data-takeover="popup"][data-starting-style],
@@ -1293,8 +1313,8 @@
 /* Theme change cross-fade view transition (150ms ease-in-out). */
 [data-theme-fading="true"]::view-transition-old(root),
 [data-theme-fading="true"]::view-transition-new(root) {
-  animation-duration: 150ms;
-  animation-timing-function: ease-in-out;
+  animation-duration: var(--duration-quick);
+  animation-timing-function: var(--ease-in-out);
 }
 [data-theme-fading="true"]::view-transition-old(theme-switch) {
   display: none;
