@@ -484,8 +484,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   ...statWords,
   ...textWords,
   // Sets, rarity, formats and dates (#40, built in five parts: #70 to #74), one
-  // part at a time. Sets, collector numbers, set types and oracle IDs (#70): Scryfall
-  // finds nothing for s, st and oracleid with any other comparison (Oct 30, 2026).
+  // part at a time. Sets, collector numbers, set types and oracle IDs (#70).
   s: {
     aliases: ["e", "set", "edition"],
     built: true,
@@ -533,9 +532,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     valueProblem: numberProblem,
   },
 
-  // Formats and games (#73): Scryfall finds nothing for these with any other
-  // comparison (f!=modern, game>arena; Oct 30, 2026). It takes legal: as f: (Nov 23,
-  // 2026).
+  // Formats and games (#73). Scryfall takes legal: as f: (Nov 23, 2026).
   f: {
     aliases: ["format", "legal"],
     values: formats,
@@ -556,12 +553,10 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   date: { built: true, valueProblem: dateProblem },
 
   // Who drew a printing and how it looks (#41, built in three parts from #78). Artists
-  // (#78): Scryfall finds nothing for a with any other comparison (a>avon; Oct 30,
-  // 2026), and ignores artists:abc.
+  // (#78): Scryfall ignores artists:abc.
   a: { aliases: ["artist"], built: true, comparisons: EQUALS, dropsFromName: true },
   artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
-  // Watermarks, borders and stamps (#79): Scryfall finds nothing for these with any
-  // other comparison (wm!=orzhov, border>black, stamp!=oval; Oct 30, 2026).
+  // Watermarks, borders and stamps (#79).
   wm: {
     aliases: ["watermark"],
     built: true,
@@ -570,8 +565,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   // Scryfall finds nothing for an unknown border, with no warning (border:pink).
   border: { built: true, comparisons: EQUALS, dropsFromName: true },
-  // Frames (#80): Scryfall finds nothing for frame with any other comparison
-  // (frame!=2015, frame>2003; Oct 30, 2026).
+  // Frames (#80).
   frame: {
     values: { ...frameEditions, ...frameEras, ...frameEffects },
     built: true,
@@ -606,7 +600,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   // can't answer. Scryfall finds nothing for in!=lea, and ignores a pattern ("Unknown
   // regular expression keyword “in”"). It reads in>rare and in<rare as a name holding
   // "inrare", as the plain word inrare is: 1 card, Shinra Reinforcements (and in>lea
-  // Jurin, Leading the Charge; Nov 2, 2026). We ignore them, with a warning.
+  // Jurin, Leading the Charge; Nov 2, 2026).
   in: {
     values: languages,
     otherValues: true,
@@ -626,7 +620,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
   },
   // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130; Ronny,
-  // Nov 2, 2026: match it), and finds nothing for is!=, is> and is<.
+  // Nov 2, 2026: match it).
   is: {
     aliases: ["has", "not"],
     values: isValues,
@@ -635,16 +629,14 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     dropsFromValue: UNDERSCORES_AND_LONE_HYPHENS,
   },
   // Tags
-  // Art tags (#118): as function tags, Scryfall finds nothing for art!=, art> and
-  // art<, and ignores a pattern ("Unknown regular expression keyword “art”"; Nov 2, 2026).
+  // Art tags (#118): Scryfall ignores a pattern ("Unknown regular expression keyword “art”"; Nov 2, 2026).
   art: {
     aliases: ["atag", "arttag"],
     built: true,
     comparisons: EQUALS,
     dropsFromName: true,
   },
-  // Function tags (#117): Scryfall finds nothing for otag!=, otag> and otag<, and
-  // ignores a pattern ("Unknown regular expression keyword “otag”"; Nov 2, 2026).
+  // Function tags (#117): Scryfall ignores a pattern ("Unknown regular expression keyword “otag”"; Nov 2, 2026).
   function: {
     aliases: ["otag", "oracletag"],
     built: true,
@@ -653,8 +645,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   },
   // Copy words (the fitting copy rule, docs/agents/search-words.md), our own `shop:` and
   // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
-  // Scryfall's lang: finds nothing with any other comparison (lang!=ja, lang>ja) and
-  // ignores a pattern ("Unknown regular expression keyword “lang”"; Nov 1, 2026).
+  // Scryfall ignores a lang: pattern ("Unknown regular expression keyword “lang”"; Nov 1, 2026).
   lang: {
     aliases: ["language"],
     built: true,
@@ -696,8 +687,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     aliases: ["sort"],
     kind: "display-option",
     takesQuotes: false,
-    // Scryfall ignores order=cmc ("Unknown keyword “order”") and finds nothing for
-    // order>cmc, with no warning (Nov 2, 2026).
+    // Scryfall ignores order=cmc ("Unknown keyword “order”"; Nov 2, 2026).
     comparisons: [":"],
     values: {
       // By name, mana value and release date (#140): research note §2, "order: and
@@ -738,8 +728,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   prefer: {
     kind: "display-option",
     dropsFromValue: DOTS_DASHES_AND_QUOTE_MARKS,
-    // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
-    // prefer>oldest, with no warning (Nov 2, 2026).
+    // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”"; Nov 2, 2026).
     comparisons: [":"],
     values: {
       // `best`, the form's default, is no preference: as if `prefer:` were left out.
@@ -760,8 +749,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   unique: {
     kind: "display-option",
     takesQuotes: false,
-    // Scryfall ignores unique=prints ("Unknown keyword “unique”") and finds nothing for
-    // unique>prints, with no warning (Nov 2, 2026).
+    // Scryfall ignores unique=prints ("Unknown keyword “unique”"; Nov 2, 2026).
     comparisons: [":"],
     values: {
       // One result per card, the default, or per printing (#138): research note §2,
@@ -785,10 +773,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     kind: "display-option",
     switches: true,
     takesQuotes: false,
-    // Scryfall ignores include=extras ("Unknown keyword “include”"; Oct 30, 2026), and
-    // reads an option word with any comparison but : as no option (Nov 2, 2026; research
-    // note §2, "Display options inside brackets"), so each is ignored with a warning and
-    // switches nothing on.
+    // Scryfall ignores include=extras ("Unknown keyword “include”"; Oct 30, 2026).
     comparisons: [":"],
     // include:extras (#99) can't be negated: -include:extras is include:extras, as on
     // Scryfall.
