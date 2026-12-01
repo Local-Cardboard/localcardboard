@@ -358,10 +358,10 @@ describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arri
   it("is refused while the pool's only connection is in use", async () => {
     await database.db.transaction(async () => {
       const start = performance.now();
-      const waiting = checkDeck(database.db, oneShock, { timeLimitMs: 1_500 });
+      const waiting = checkDeck(database.db, oneShock, { timeLimitMs: 500 });
       const result = await Promise.race([waiting, delay(3_000, "still waiting", { ref: false })]);
       expect(result).toEqual({ ok: false, refusal: "timed-out" });
-      expect(performance.now() - start).toBeGreaterThanOrEqual(1_200);
+      expect(performance.now() - start).toBeGreaterThanOrEqual(400);
     });
   });
 });

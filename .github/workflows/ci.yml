@@ -219,7 +219,10 @@ jobs:
           # next push.
           VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: npm test
+        # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
+        # names them again. The third warns for each test file over 60 s on this runner
+        # (test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
+        run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts
 
       - name: Restore Next.js build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
