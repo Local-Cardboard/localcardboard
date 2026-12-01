@@ -583,7 +583,7 @@ export async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): 
   return results;
 }
 
-const RunsPage = z.object({ workflow_runs: z.array(GitHubRun) });
+const RunsPage = z.object({ total_count: z.number(), workflow_runs: z.array(GitHubRun) });
 const JobsPage = z.object({ jobs: z.array(GitHubJob) });
 const PullsPage = z.array(GitHubPull);
 
@@ -596,22 +596,60 @@ export function utcDays(from: number, to: number): string[] {
   return days;
 }
 
-// Every run GitHub created on these UTC days, from each page that answered. A day that fails
-// doesn't stop the others.
-export async function listRuns(days: string[], ask: Ask = gh): Promise<Listing<GitHubRun>> {
-  // GitHub lists at most 1,000 runs for one query, so ask a day at a time.
-  const listed = await inTurns(days, (day) =>
-    allPages(
-      `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z`,
-      (body) => RunsPage.parse(body).workflow_runs,
-      undefined,
-      ask,
-    ),
-  );
-  return {
-    found: listed.flatMap((day) => day.found),
-    failed: listed.flatMap((day) => day.failed),
-  };
+// GitHub lists at most this many runs for one query, however many it counts in `total_count`.
+const MOST_LISTED = 1_000;
+
+// A time as GitHub's `created` filter takes it, to the second.
+const second = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+// Every run GitHub created from `from` to `to`, whole seconds both included, from each page
+// that answered. A range GitHub counts more runs in than it lists is listed again as two
+// halves, until each fits. A range of one second that still doesn't fit fails, keeping what
+// it listed.
+async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<GitHubRun>> {
+  const range = `${second(from)}..${second(to)}`;
+  const found: GitHubRun[] = [];
+  for (let page = 1; ; page++) {
+    let body: z.infer<typeof RunsPage>;
+    try {
+      body = RunsPage.parse(await ask(`actions/runs?created=${range}&per_page=100&page=${page}`));
+    } catch (error) {
+      return { found, failed: [firstLine(error)] };
+    }
+    if (body.total_count > MOST_LISTED) {
+      if (from === to) {
+        return {
+          found: [...found, ...body.workflow_runs],
+          failed: [
+            `GitHub counts ${body.total_count} runs created at ${second(from)}, more than the ${MOST_LISTED} it lists`,
+          ],
+        };
+      }
+      const middle = from + Math.floor((to - from) / 2_000) * 1_000;
+      const halves = [
+        await listCreated(from, middle, ask),
+        await listCreated(middle + 1_000, to, ask),
+      ];
+      return {
+        found: halves.flatMap((half) => half.found),
+        failed: halves.flatMap((half) => half.failed),
+      };
+    }
+    found.push(...body.workflow_runs);
+    if (body.workflow_runs.length < 100) return { found, failed: [] };
+  }
+}
+
+// One UTC day's runs, as YYYY-MM-DD, from each page that answered.
+export type DayListing = Listing<GitHubRun> & { day: string };
+
+// Every run GitHub created on these UTC days, a day at a time. A day that fails doesn't stop
+// the others.
+export function listRuns(days: string[], ask: Ask = gh): Promise<DayListing[]> {
+  return inTurns(days, async (day) => {
+    const start = Date.parse(`${day}T00:00:00Z`);
+    return { day, ...(await listCreated(start, start + DAY - 1_000, ask)) };
+  });
 }
 
 // Every attempt's jobs in one run, from each page that answered.
@@ -627,7 +665,12 @@ export function readJobs(run: number, ask: Ask = gh): Promise<Listing<GitHubJob>
 // Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
 // updated the run at `jobsFrom` or later.
 async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
-  return inTurns(whole(await listRuns(days)), async (run) => ({
+  const listed = await listRuns(days);
+  const runs = whole({
+    found: listed.flatMap((day) => day.found),
+    failed: listed.flatMap((day) => day.failed),
+  });
+  return inTurns(runs, async (run) => ({
     ...run,
     jobs: Date.parse(run.updated_at) < jobsFrom ? [] : whole(await readJobs(run.id)),
   }));

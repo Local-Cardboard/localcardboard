@@ -544,7 +544,8 @@ function pagesOf(runs: RunWithJobs[]): Record<string, unknown> {
     const day = run.created_at.slice(0, 10);
     const list = `actions/runs?created=${day}T00:00:00Z..${day}T23:59:59Z&per_page=100&page=1`;
     const listed = (pages[list] ?? { workflow_runs: [] }) as { workflow_runs: unknown[] };
-    pages[list] = { workflow_runs: [...listed.workflow_runs, run] };
+    const workflow_runs = [...listed.workflow_runs, run];
+    pages[list] = { total_count: workflow_runs.length, workflow_runs };
     for (let page = 1; page === 1 || jobs.length > (page - 1) * 100; page++) {
       pages[`actions/runs/${run.id}/jobs?filter=all&per_page=100&page=${page}`] = {
         jobs: jobs.slice((page - 1) * 100, page * 100),
@@ -594,7 +595,7 @@ file='${dir}'/$(printf %s "\${3%&page=1}" | tr -c 'A-Za-z0-9' '_')
 ok() { printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'; }
 [ -f "$file" ] && { ok; exec cat "$file"; }
 case "$3" in
-  */actions/runs\\?created=*) ok; echo '{"workflow_runs":[]}' ;;
+  */actions/runs\\?created=*) ok; echo '{"total_count":0,"workflow_runs":[]}' ;;
   */pulls\\?*) ok; echo '[]' ;;
   *) exit 1 ;;
 esac

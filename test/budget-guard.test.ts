@@ -1,12 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
   applyChanges,
-  confirmLost,
   dispatchMissing,
   type GitHub,
   gitHub,
@@ -52,6 +59,7 @@ const money = (over: Partial<Spend> = {}): Spend => ({
     ["deep", 100],
     ["every-word", 30],
   ]),
+  unlisted: 0,
   ...over,
 });
 
@@ -140,18 +148,23 @@ const TWO = "blacksmith-2vcpu-ubuntu-2404";
 const EIGHT = "blacksmith-8vcpu-ubuntu-2404";
 const EIGHT_ARM = "blacksmith-8vcpu-ubuntu-2404-arm";
 
-// GitHub's answers, failing a call to a run in `refuse` with what it names, and listing
-// `unlisted`'s days as failed.
+// GitHub's answers, every run listed on the last day asked, failing a call to a run in
+// `refuse` with what it names, and each day in `unlisted` with why.
 function source(
   runs: GitHubRun[],
   jobs: Record<number, GitHubJob[]>,
   refuse: Record<number, string> = {},
-  unlisted: string[] = [],
+  unlisted: Record<string, string> = {},
 ) {
   const asked: number[] = [];
   return {
     asked,
-    runs: async () => ({ found: runs, failed: unlisted }),
+    runs: async (days: string[]) =>
+      days.map((day) => ({
+        day,
+        found: day === days.at(-1) ? runs : [],
+        failed: unlisted[day] ? [unlisted[day]] : [],
+      })),
     jobs: async (id: number) => {
       asked.push(id);
       return refuse[id]
@@ -161,7 +174,7 @@ function source(
   };
 }
 
-const EMPTY = { seen: [], owed: [], jobs: [], running: [] };
+const EMPTY = { seen: [], owed: [], listed: [], jobs: [], running: [] };
 const BAD_GATEWAY = "gh: Server Error (HTTP 502)";
 const NOT_FOUND = "gh: Not Found (HTTP 404)";
 const ids = (found: { jobs: { id: number }[] }) => found.jobs.map(({ id }) => id).toSorted();
@@ -322,26 +335,27 @@ describe("reading GitHub's job records", () => {
   // #837's sixth review, finding 1: while a day failed to list, every read asked again for the
   // jobs of every run since that day's, oldest first, until its time ran out.
   it("asks about a run again, while a day fails to list, only once GitHub updates it or while a job in it hasn't ended", async () => {
-    const day = "GitHub didn't answer actions/runs?created=2026-11-03…";
+    const why = "GitHub didn't answer actions/runs?created=2026-11-03…";
+    const day = { "2026-11-03": why };
     // Run 1 ended; run 2 has a job still running.
     const runs = [run(1, "a", 5), run(2, "a", 3)];
     const jobs = { 1: [job(11, TWO, 5, 1)], 2: [job(21, TWO, 3, 1), job(22, TWO, 2, null)] };
-    const reads = [source(runs, jobs, {}, [day])];
+    const reads = [source(runs, jobs, {}, day)];
     let reading = await read(EMPTY, NOW, reads[0]!, TEN, NEVER);
     // 6 hours on, nothing changed: only run 2 is asked about again.
-    reads.push(source(runs, jobs, {}, [day]));
+    reads.push(source(runs, jobs, {}, day));
     reading = await read(reading, NOW + 6 * HOUR, reads[1]!, TEN, NEVER);
     // Run 2's job ends, and GitHub updates the run.
     const ended = { ...run(2, "a", 3), updated_at: new Date(NOW + 7 * HOUR).toISOString() };
     const done = { ...jobs, 2: [job(21, TWO, 3, 1), job(22, TWO, 2, 3)] };
-    reads.push(source([runs[0]!, ended], done, {}, [day]));
+    reads.push(source([runs[0]!, ended], done, {}, day));
     reading = await read(reading, NOW + 12 * HOUR, reads[2]!, TEN, NEVER);
-    reads.push(source([runs[0]!, ended], done, {}, [day]));
+    reads.push(source([runs[0]!, ended], done, {}, day));
     reading = await read(reading, NOW + 18 * HOUR, reads[3]!, TEN, NEVER);
 
     expect(reads.map((found) => found.asked)).toEqual([[1, 2], [2], [2], []]);
     expect(ids(reading)).toEqual([11, 21, 22]);
-    expect(reading).toMatchObject({ complete: false, unlisted: [day], stopped: null });
+    expect(reading).toMatchObject({ complete: false, unlisted: [why], stopped: null });
   });
 
   it("reads a re-run again once GitHub updates the run, and prices each of its jobs once", async () => {
@@ -368,14 +382,87 @@ describe("reading GitHub's job records", () => {
     const prev = {
       ...EMPTY,
       seen: [{ id: 1, updated: NOW - HOUR, ended: true }],
+      listed: [{ day: "2026-12-20", at: NOW - HOUR }],
       jobs: [{ id: 11, workflow: "a", started: NOW - HOUR, pool: 4 }],
     };
     const refused = {
-      runs: async () => ({ found: [], failed: [BAD_GATEWAY] }),
+      runs: async (days: string[]) =>
+        days.map((day) => ({ day, found: [], failed: [BAD_GATEWAY] })),
       jobs: async () => ({ found: [], failed: [] }),
     };
     const found = await read(prev, NOW, refused, TEN, NEVER);
-    expect(found).toMatchObject({ ...prev, complete: false, done: 0, unlisted: [BAD_GATEWAY] });
+    expect(found).toMatchObject({ ...prev, complete: false, done: 0 });
+    // Oct 31 to Dec 20.
+    expect(found.unlisted).toEqual(Array.from({ length: 51 }, () => BAD_GATEWAY));
+  });
+
+  // #837's seventh review, finding 3: GitHub reruns a run up to 30 days after creating it, and
+  // the nightly's flex job starts up to a day after that. A Dec 12 rebuild listed from Nov 1.
+  it("prices, on a rebuild, an Oct 31 nightly re-run whose flex job started Dec 1", async () => {
+    const nightly = {
+      ...run(44, ".github/workflows/nightly.yml", 0),
+      created_at: "2026-10-31T11:23:00Z",
+      updated_at: "2026-12-01T05:25:00Z",
+    };
+    const flex = {
+      ...job(55, EIGHT, 0, 3),
+      run_attempt: 2,
+      started_at: "2026-12-01T05:22:00Z",
+      completed_at: "2026-12-01T05:25:00Z",
+    };
+    const { github } = world({ active: {}, runs: [nightly], jobs: { 44: [flex] } });
+    const rebuilt = await read(EMPTY, Date.parse("2026-12-12T00:17:00Z"), github, TEN, NEVER);
+    expect(rebuilt).toMatchObject({ complete: true, jobs: [{ id: 55, pool: 12 }] });
+  });
+
+  // #837's seventh review, finding 4: GitHub lists at most 1,000 runs for one query, so a day
+  // of 1,100 runs left 100 out and still counted as listed.
+  it("lists a day of 1,100 runs in full, in halves GitHub lists whole", async () => {
+    const day = Date.parse("2026-12-19T00:00:00Z");
+    const runs = Array.from({ length: 1_100 }, (_, index) => {
+      const at = day + Math.floor((index * DAY) / 1_100);
+      return {
+        ...run(index + 1, ".github/workflows/ci.yml", 0),
+        created_at: new Date(at).toISOString(),
+        updated_at: new Date(at + 60_000).toISOString(),
+      };
+    });
+    // One minute on 2 vCPU each: a pool minute.
+    const jobs = Object.fromEntries(
+      runs.map((one) => [
+        one.id,
+        [
+          {
+            ...job(one.id * 10, TWO, 0, 1),
+            started_at: one.created_at,
+            completed_at: one.updated_at,
+          },
+        ],
+      ]),
+    );
+    const { github } = world({ active: {}, runs, jobs });
+    const found = await read(EMPTY, NOW, github, TEN, NEVER);
+    expect(found).toMatchObject({ complete: true, unlisted: [], due: 1_100, done: 1_100 });
+    expect(spend(found, NOW, []).soFar).toBe(1_100);
+  });
+
+  it("counts a second of more than 1,000 runs as not listed, and the forecast covers that day", async () => {
+    const at = "2026-12-20T09:00:00.000Z";
+    const runs = Array.from({ length: 1_001 }, (_, index) => ({
+      ...run(index + 1, ".github/workflows/ci.yml", 0),
+      created_at: at,
+      updated_at: at,
+    }));
+    const { github } = world({ active: {}, runs });
+    const found = await read(EMPTY, NOW, github, TEN, NEVER);
+    expect(found).toMatchObject({
+      complete: false,
+      unlisted: [
+        "GitHub counts 1001 runs created at 2026-12-20T09:00:00Z, more than the 1000 it lists",
+      ],
+      // Dec 20, never listed before: from its start to NOW.
+      unseen: 0.5,
+    });
   });
 
   it("forgets jobs from before the month and the 7 days before now", async () => {
@@ -407,18 +494,25 @@ describe("spend", () => {
       },
     ];
     const running = [{ id: 4, reserve: 20, seen: now }];
-    const found = spend({ seen: [], owed: [], jobs, running }, now, CHECKS);
-    expect(found).toMatchObject({ soFar: 84, inFlight: 20, daysLeft: 29, required: 11 });
+    const found = spend({ jobs, running, unseen: 0 }, now, CHECKS);
+    expect(found).toMatchObject({
+      soFar: 84,
+      inFlight: 20,
+      daysLeft: 29,
+      required: 11,
+      unlisted: 0,
+    });
     expect(found.rates.get("deep")).toBe(2);
   });
 });
 
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
-  version: 4,
+  version: 5,
   month: "2026-12",
   rebuilding: null,
   seen: [],
   owed: [],
+  listed: [],
   jobs: [],
   running: [],
   off: [],
@@ -432,9 +526,11 @@ const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
 const DONE: Read = {
   seen: [],
   owed: [],
+  listed: [],
   jobs: [],
   running: [],
   unlisted: [],
+  unseen: 0,
   complete: true,
   done: 4,
   due: 4,
@@ -593,12 +689,13 @@ function limitedGitHub(calls: number, runs: GitHubRun[], othersTake = 0) {
       }
       return found;
     },
-    runs: async () => {
+    // The whole listing in one call.
+    runs: async (days) => {
       try {
         take();
-        return { found: runs, failed: [] };
+        return days.map((day) => ({ day, found: day === days.at(-1) ? runs : [], failed: [] }));
       } catch (error) {
-        return { found: [], failed: [(error as Error).message] };
+        return days.map((day) => ({ day, found: [], failed: [(error as Error).message] }));
       }
     },
     jobs: async () => {
@@ -621,10 +718,6 @@ function limitedGitHub(calls: number, runs: GitHubRun[], othersTake = 0) {
       }),
     dispatch: async () => {
       take();
-    },
-    snapshotKey: async () => {
-      take();
-      return null;
     },
   };
   return { github, turned, attempts };
@@ -658,7 +751,9 @@ describe("a read GitHub's rate limit cuts short", () => {
     const decided = await decide(github, 200);
     expect(turns(decided)).toEqual(["deep off"]);
     expect(decided.warnings).toEqual([
-      `One day's runs couldn't all be listed (${EXHAUSTED}). The next read lists every day again; until one lists them, their minutes are missing and the month is a lower bound.`,
+      expect.stringMatching(
+        `^51 days' runs couldn't all be listed \\(${EXHAUSTED.replace(/[().]/g, "\\$&")}\\)\\. The next read lists every day again\\.`,
+      ),
     ]);
   });
 
@@ -750,22 +845,22 @@ const said = (error: Error) => (error as Error & { stderr: string }).stderr.trim
 const BAD_GATEWAY_REFUSAL = REFUSALS[3]![1];
 
 // GitHub as `gh` answers the guard, through the guard's own `gitHub`: each workflow's state by
-// file name, the runs listed by the day GitHub made them and each run's jobs, 100 to a page,
-// no run of a workflow for any commit, dispatches, and the cache keys `caches` holds by ref.
-// `refuse` fails a call by its path, `hang` leaves it unanswered for good, `seconds` is how
-// long each call takes, and `during` runs as each call is asked, before its answer. `calls`
-// lists every call asked, in order.
+// file name, the runs GitHub created in the seconds asked for, counted in full and listed 100
+// to a page up to 1,000, as GitHub does, each run's jobs 100 to a page, no run of a workflow
+// for any commit, and dispatches. `refuse` fails a call by its path, `hang` leaves it
+// unanswered for good, `seconds` is how long each call takes, and `during` runs as each call
+// is asked, before its answer. `calls` lists every call asked, in order.
 function world(over: {
   active: Record<string, boolean>;
   runs?: GitHubRun[];
   jobs?: Record<number, GitHubJob[]>;
-  caches?: Record<string, string[]>;
   refuse?: (path: string) => Error | undefined;
   hang?: (path: string) => boolean;
   seconds?: number;
   during?: (path: string, active: Map<string, boolean>) => void;
 }) {
   const active = new Map(Object.entries(over.active));
+  const created = (over.runs ?? []).map((one) => ({ run: one, at: Date.parse(one.created_at) }));
   const switches: string[] = [];
   const dispatched: string[] = [];
   const calls: string[] = [];
@@ -794,21 +889,14 @@ function world(over: {
       return null;
     }
     if (/^actions\/workflows\/[^/]+\/runs\?/.test(path)) return { total_count: 0 };
-    const cached = path.match(/^actions\/caches\?(.*)$/)?.[1];
-    if (cached) {
-      const query = new URLSearchParams(cached);
-      const keys = (over.caches?.[query.get("ref")!] ?? []).filter((key) =>
-        key.startsWith(query.get("key")!),
-      );
-      return { actions_caches: keys.slice(0, 1).map((key) => ({ key })) };
-    }
     const workflow = path.match(/^actions\/workflows\/([^/]+)$/)?.[1];
     if (workflow) return { state: active.get(workflow) ? "active" : "disabled_manually" };
-    const day = path.match(/^actions\/runs\?created=(\d{4}-\d{2}-\d{2})T/)?.[1];
-    if (day) {
-      return {
-        workflow_runs: paged((over.runs ?? []).filter((found) => found.created_at.startsWith(day))),
-      };
+    const range = path.match(/^actions\/runs\?created=([^.]+)\.\.([^&]+)&/);
+    if (range) {
+      const from = Date.parse(range[1]!);
+      const to = Date.parse(range[2]!) + 999;
+      const found = created.filter(({ at }) => at >= from && at <= to).map(({ run }) => run);
+      return { total_count: found.length, workflow_runs: page > 10 ? [] : paged(found) };
     }
     const run = path.match(/^actions\/runs\/(\d+)\/jobs/)?.[1];
     if (run) return { jobs: paged(over.jobs?.[Number(run)] ?? []) };
@@ -829,13 +917,14 @@ describe("a call that fails", () => {
       const github = gitHub(async () => {
         throw error;
       });
-      expect(await github.runs(["2026-12-20"])).toEqual({ found: [], failed: [said(error)] });
+      expect(await github.runs(["2026-12-20"])).toEqual([
+        { day: "2026-12-20", found: [], failed: [said(error)] },
+      ]);
       expect(await github.jobs(1)).toEqual({ found: [], failed: [said(error)] });
       expect(await github.ranSince(DEEP.workflow, "abc", NOW)).toEqual({ failed: said(error) });
       await expect(github.states([DEEP.workflow])).rejects.toBe(error);
       await expect(github.turn(DEEP.workflow, "off")).rejects.toBe(error);
       await expect(github.dispatch(DEEP.workflow, "main")).rejects.toBe(error);
-      await expect(github.snapshotKey("refs/heads/main")).rejects.toBe(error);
     },
   );
 
@@ -1047,12 +1136,17 @@ describe("a call that never answers", () => {
     const github = gitHub(() => new Promise(() => {}));
     const jobsPath = "actions/runs/1/jobs?filter=all&per_page=100&page=1";
     expect(await by(CALL_SECONDS, github.jobs(1))).toEqual({ found: [], failed: [late(jobsPath)] });
-    expect(await by(CALL_SECONDS, github.runs(["2026-12-20"]))).toEqual({
-      found: [],
-      failed: [
-        late("actions/runs?created=2026-12-20T00:00:00Z..2026-12-20T23:59:59Z&per_page=100&page=1"),
-      ],
-    });
+    expect(await by(CALL_SECONDS, github.runs(["2026-12-20"]))).toEqual([
+      {
+        day: "2026-12-20",
+        found: [],
+        failed: [
+          late(
+            "actions/runs?created=2026-12-20T00:00:00Z..2026-12-20T23:59:59Z&per_page=100&page=1",
+          ),
+        ],
+      },
+    ]);
     expect(await by(CALL_SECONDS, github.ranSince(DEEP.workflow, "abc", NOW))).toMatchObject({
       failed: expect.stringContaining("GitHub didn't answer actions/workflows/deep.yml/runs?"),
     });
@@ -1064,9 +1158,6 @@ describe("a call that never answers", () => {
     );
     await expect(by(CALL_SECONDS, github.dispatch(DEEP.workflow, "main"))).rejects.toThrow(
       late("actions/workflows/deep.yml/dispatches"),
-    );
-    await expect(by(CALL_SECONDS, github.snapshotKey("refs/heads/main"))).rejects.toThrow(
-      late("actions/caches?ref=refs%2Fheads%2Fmain&key=guard-&per_page=1"),
     );
   });
 
@@ -1089,13 +1180,13 @@ describe("a call that never answers", () => {
       reserve: 200,
     });
 
-  // The listing asks for 50 days, Nov 1 to Dec 20, 16 at a time: 4 rounds.
+  // The listing asks for 51 days, Oct 31 to Dec 20, 16 at a time: 4 rounds.
   it.each([
     [
       "the listing",
       (path: string) => path.startsWith("actions/runs?"),
       4,
-      "50 days' runs couldn't all be listed (GitHub didn't answer actions/runs?created=2026-11-01",
+      "51 days' runs couldn't all be listed (GitHub didn't answer actions/runs?created=2026-10-31",
     ],
     [
       "a run's jobs",
@@ -1146,7 +1237,7 @@ describe("a call that never answers", () => {
     expect(turns(decided)).toEqual(["deep off"]);
     expect(novemberHangs).toMatchObject({ complete: false, owed: [] });
     expect(decided.warnings).toEqual([
-      `One day's runs couldn't all be listed (${late(listing)}). The next read lists every day again; until one lists them, their minutes are missing and the month is a lower bound.`,
+      `One day's runs couldn't all be listed (${late(listing)}). The next read lists every day again. Until one lists them, the forecast adds 0 pool minutes for the runs created on them this month since each last listed (0.0 hours), at the 7-day rate of all work.`,
     ]);
   });
 
@@ -1355,6 +1446,92 @@ describe("a job whose every call takes just under CALL_SECONDS", () => {
       expect(seconds).toBeLessThanOrEqual(worstSeconds(2, restore));
     },
   );
+});
+
+// #837's seventh review, finding 1, as its replay: the last two December runs, each from the
+// same snapshot of 16,850 pool minutes priced, with 155 CI jobs of 4 pool minutes in the last
+// 6 hours. When December 31's first listing page timed out, the read counted none of them and
+// deep stayed on: the month ended at 17,526, past the 17,500 $15 buys.
+describe("a run whose own day's listing times out near the line", () => {
+  const AT = Date.parse("2026-12-31T18:17:00Z");
+  const CI = ".github/workflows/ci.yml";
+  const DEC_31 =
+    "actions/runs?created=2026-12-31T00:00:00Z..2026-12-31T23:59:59Z&per_page=100&page=1";
+  const iso = (time: number) => new Date(time).toISOString();
+  const base = snapshot({
+    jobs: [
+      { id: 1, workflow: CI, started: Date.parse("2026-12-01T08:00:00Z"), pool: 14_750 },
+      { id: 2, workflow: CI, started: Date.parse("2026-12-29T08:00:00Z"), pool: 1_960 },
+      { id: 3, workflow: DEEP.workflow, started: Date.parse("2026-12-29T10:00:00Z"), pool: 140 },
+    ],
+  });
+  // A CI run every 2 minutes from 12:18, each one job of 4 minutes on 2 vCPU.
+  const jobs = Array.from({ length: 155 }, (_, index) => {
+    const started = AT - 6 * HOUR + 60_000 + index * 120_000;
+    return {
+      ...job(1_000 + index, TWO, 0, 4),
+      started_at: iso(started),
+      completed_at: iso(started + 4 * 60_000),
+    };
+  });
+  const runs = jobs.map((one) => ({
+    ...run(one.id, CI, 0),
+    created_at: one.started_at,
+    updated_at: one.completed_at,
+  }));
+  beforeEach(() => {
+    vi.useFakeTimers({ now: AT });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function guard(now: number, hang?: (path: string) => boolean) {
+    vi.setSystemTime(now);
+    const { github, active } = world({
+      active: { "deep.yml": true },
+      runs: runs.filter((one) => Date.parse(one.created_at) <= now),
+      jobs: Object.fromEntries(jobs.map((one) => [one.id, [one]])),
+      hang,
+    });
+    const decided = await by(
+      2 * CALL_SECONDS,
+      readAndPlan({
+        restored: base,
+        now,
+        saved: now,
+        line: 17_150,
+        checks: [DEEP],
+        runUrl: RUN_URL,
+        runId: RUN_ID,
+        github,
+        timeoutOf: TEN,
+        until: now + 165_000,
+        reserve: RESERVE,
+      }),
+    );
+    await by(CALL_SECONDS, applyChanges(decided.snapshot, github, [DEEP], now));
+    return { lines: decided.lines, on: active.get("deep.yml") };
+  }
+
+  it("turns deep off on the 18:17 run, as it does when that day lists", async () => {
+    const before = await guard(AT - 6 * HOUR);
+    const listed = await guard(AT);
+    const timedOut = await guard(AT, (path) => path === DEC_31);
+
+    expect(before.lines).toContain("deep: forecast 16,992, stays on.");
+    expect(listed.lines).toContain("deep: forecast 17,563, turned off.");
+    // 16,850, plus 280 a day of required work for 0.24 days, deep's 20 for 6 hours, and the
+    // 300 a day of all work for the 18.3 hours of Dec 31 the read couldn't see.
+    expect(timedOut.lines).toContain("deep: forecast 17,150, turned off.");
+    expect([before.on, listed.on, timedOut.on]).toEqual([true, false, false]);
+    expect(timedOut.lines).toContain(
+      "December 2026 so far: 16,850 pool minutes from Blacksmith jobs that ended; in flight: 0 reserved for 0 jobs. Not listed: 229 estimated, in the forecast only.",
+    );
+    expect(timedOut.lines).toContain(
+      `One day's runs couldn't all be listed (GitHub didn't answer ${DEC_31} in ${CALL_SECONDS} s). The next read lists every day again. Until one lists them, the forecast adds 229 pool minutes for the runs created on them this month since each last listed (18.3 hours), at the 7-day rate of all work.`,
+    );
+  });
 });
 
 // #837's sixth review, finding 1, as its month replay: every run of the guard from Nov 30 to the
@@ -1587,7 +1764,7 @@ describe("a read at 1.2 times late November's runs", () => {
       reserve: RESERVE,
     });
 
-  it("lists 62 days and reads 6 hours of runs in 304 calls and 55 s, its listing inside the reserve", async () => {
+  it("lists 62 days and reads 6 hours of runs in 306 calls and 58 s, its listing inside the reserve", async () => {
     const before = AT - 6 * HOUR;
     vi.useFakeTimers({ now: before });
     const earlier = world({ active: { "deep.yml": true }, ...records(before) });
@@ -1610,10 +1787,10 @@ describe("a read at 1.2 times late November's runs", () => {
       expect.stringMatching(/^Read the jobs of (\d+) of \1 runs due/),
     ]);
     expect({ pages, jobs, calls: calls.length, seconds }).toEqual({
-      pages: 149,
+      pages: 151,
       jobs: 154,
-      calls: 304,
-      seconds: 55.2,
+      calls: 306,
+      seconds: 57.6,
     });
     // Past the reserve's check: the listing, or 16 calls in flight; then 2 per check and the
     // failure alert's few reads.
@@ -1628,7 +1805,7 @@ describe("a read at 1.2 times late November's runs", () => {
     }).toEqual({
       seen: 6_265,
       jobs: 5_025,
-      size: 814_495,
+      size: 816_986,
     });
   });
 });
@@ -1856,66 +2033,70 @@ describe("before the read", () => {
   });
 });
 
-// #837's sixth review, finding 2: actions/cache reports a restore that fails or times out as a
-// miss, which read the month again with every check off.
-describe("a restore that leaves no snapshot", () => {
-  const key = "guard-2026-12-46620289830-1-final";
-
-  it("fails the job when GitHub's cache holds a snapshot for the branch: the restore failed", async () => {
-    const { github } = world({ active: {}, caches: { "refs/heads/main": [key] } });
-    await expect(confirmLost(github, "refs/heads/main")).rejects.toThrow(
-      `No snapshot was restored, but the cache holds ${key}: its restore failed. The next run restores it.`,
-    );
-  });
-
-  it("lets the month be read again when the cache holds none for the branch", async () => {
-    const { github, calls } = world({
-      active: {},
-      caches: { "refs/heads/ci-guard-planted": [key], "refs/heads/main": ["deep-receipt-1"] },
-    });
-    await expect(confirmLost(github, "refs/heads/main")).resolves.toBeUndefined();
-    expect(calls).toEqual(["actions/caches?ref=refs%2Fheads%2Fmain&key=guard-&per_page=1"]);
-  });
-
-  // The prepare step itself, as the workflow runs it after a restore that left nothing, with a
-  // gh that lists a snapshot in the cache and refuses every other call.
-  it("fails the prepare step before it decides anything", () => {
-    const folder = join(ROOT, ".budget-guard");
-    const before = existsSync(folder);
-    const bin = mkdtempSync(join(tmpdir(), "budget-guard-"));
-    writeFileSync(
-      join(bin, "gh"),
-      [
-        "#!/bin/sh",
-        'case "$3" in',
-        `  */actions/caches\?*) printf 'HTTP/2.0 200 OK\r\n\r\n{"actions_caches":[{"key":"${key}"}]}' ;;`,
-        '  *) echo "refused: $3" >&2; exit 1 ;;',
-        "esac",
-      ].join("\n"),
-    );
+// #837's seventh review, finding 2: a cache entry the restore couldn't use, listed in GitHub's
+// cache, failed the job red on every run, as each restore took the same entry again. A restore
+// that leaves no snapshot the guard can use now counts as lost.
+describe("a restore that leaves no snapshot it can use", () => {
+  const file = join(ROOT, ".budget-guard/snapshot.json");
+  let kept: string | null = null;
+  let bin = "";
+  beforeEach(() => {
+    kept = existsSync(file) ? readFileSync(file, "utf8") : null;
+    bin = mkdtempSync(join(tmpdir(), "budget-guard-"));
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\necho "refused: $3" >&2\nexit 1\n');
     chmodSync(join(bin, "gh"), 0o755);
-    try {
-      const ran = spawnSync(
-        process.execPath,
-        [join(ROOT, "node_modules/tsx/dist/cli.mjs"), "src/tools/budget-guard.ts", "prepare"],
-        {
-          cwd: ROOT,
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            PATH: `${bin}${delimiter}${process.env.PATH}`,
-            GITHUB_REF: "refs/heads/main",
-          },
+  });
+  afterEach(() => {
+    rmSync(bin, { recursive: true });
+    if (kept === null) rmSync(dirname(file), { recursive: true, force: true });
+    else writeFileSync(file, kept);
+  });
+
+  // The prepare step as the workflow runs it after the restore, at `now`, with a gh that
+  // refuses every call and nowhere to write the step's outputs.
+  const prepareStep = (now: number) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "node_modules/tsx/dist/cli.mjs"), "src/tools/budget-guard.ts", "prepare"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_OUTPUT: undefined,
+          GITHUB_STEP_SUMMARY: undefined,
+          PATH: `${bin}${delimiter}${process.env.PATH}`,
+          GUARD_NOW: new Date(now).toISOString(),
         },
+      },
+    );
+
+  it.each([
+    ["cut short", '{"version":5,"month":"2026-12","rebuil'],
+    ["of an older version", JSON.stringify({ ...snapshot(), version: 4 })],
+  ])(
+    "reads the month again from a snapshot %s, and the next run goes on from the rebuild's",
+    (_, text) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      const first = prepareStep(NOW);
+      expect(first.stderr).toBe("");
+      expect(first.status).toBe(0);
+      expect(first.stdout).toContain("The snapshot restored can't be used, so it counts as lost:");
+      expect(first.stdout).toContain(
+        "No snapshot: reading the month again, every check off meanwhile.",
       );
-      expect(ran.stderr).toContain(`the cache holds ${key}: its restore failed`);
-      expect(ran.status).not.toBe(0);
-      expect(existsSync(folder)).toBe(before);
-    } finally {
-      rmSync(bin, { recursive: true });
-      if (!before) rmSync(folder, { recursive: true, force: true });
-    }
-  }, 30_000);
+      const rebuilt = JSON.parse(readFileSync(file, "utf8")) as Snapshot;
+      expect(rebuilt).toMatchObject({ version: 5, rebuilding: NOW });
+
+      // The rebuild's save is the newest key, which the next restore takes.
+      const next = prepareStep(NOW + 6 * HOUR);
+      expect(next.status).toBe(0);
+      expect(next.stdout).not.toContain("counts as lost");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(rebuilt);
+    },
+    30_000,
+  );
 });
 
 describe("a lost snapshot", () => {
@@ -2125,6 +2306,25 @@ describe("the workflow", () => {
     const download = Number(GUARD_JOB.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS) * 60;
     expect(download).toBeGreaterThan(0);
     expect(download).toBeLessThan(RESTORE_SECONDS);
+  });
+
+  // #837's seventh review, finding 2. A restore that runs out its minute goes on to prepare,
+  // which reads the month again, rather than failing the job and leaving the next run the same
+  // entry. The rebuild's key names its run, and the restore takes the newest key by prefix.
+  it("goes on to prepare from a restore that fails or runs out its minute", () => {
+    const restore = steps.find((step) => step.name === "Restore the snapshot")!;
+    expect(restore).toMatchObject({
+      "timeout-minutes": 1,
+      "continue-on-error": true,
+      with: {
+        key: "${{ steps.keys.outputs.key }}-final",
+        "restore-keys":
+          "guard-${{ steps.keys.outputs.month }}-\nguard-${{ steps.keys.outputs.previous }}-\n",
+      },
+    });
+    expect(steps.find((step) => step.id === "keys")).toMatchObject({
+      run: "npx tsx src/tools/budget-guard.ts keys",
+    });
   });
 
   // GitHub runs a scheduled workflow on the default branch. A run by hand could pick any

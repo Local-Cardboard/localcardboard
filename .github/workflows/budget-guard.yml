@@ -15,7 +15,8 @@ on:
 
 permissions: {}
 
-# Runs never overlap, and none is cancelled for a newer one.
+# Runs never overlap: a run in progress is never cancelled for a newer one. A newer run does
+# replace one still pending, which never started; the next 6-hourly run reads what it missed.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -37,7 +38,7 @@ jobs:
       actions: write
       contents: read
     # A cache download gives up after 30 s, inside its step's minute. actions/cache then
-    # reports a miss, which prepare checks against GitHub's list of the cache.
+    # reports a miss.
     env:
       SEGMENT_DOWNLOAD_TIMEOUT_MINS: "0.5"
     outputs:
@@ -73,10 +74,15 @@ jobs:
         id: keys
         run: npx tsx src/tools/budget-guard.ts keys
 
-      # The newest snapshot of this month, or of last month on the 1st. A restore that fails
-      # leaves none, as a miss does: prepare tells them apart.
+      # The newest snapshot of this month, or of last month on the 1st. A restore that leaves
+      # none the guard can use, a miss, a download that failed or timed out, or a file cut
+      # short, counts as lost: prepare reads the month again, and the rebuild saves a newer
+      # key, which the next restore takes over the bad entry. So a restore that runs out its
+      # minute goes on to prepare too: failing the job would leave the next run the same
+      # entry.
       - name: Restore the snapshot
         timeout-minutes: 1
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .budget-guard
@@ -219,8 +225,9 @@ jobs:
     secrets:
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
 
-  # The guard failing or hitting its timeout files too. Its runs are never cancelled for a
-  # newer one, so a cancelled job here ran past its timeout or was stopped by hand.
+  # The guard failing or hitting its timeout files too. A run in progress is never cancelled
+  # for a newer one, so a cancelled job here ran past its timeout or was stopped by hand. A
+  # pending run a newer one replaced never started, and files nothing.
   alert:
     name: Failure alert
     needs: guard
