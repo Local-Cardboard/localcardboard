@@ -1,0 +1,62 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "e33ee1ab-968c-4e61-857f-592aa5a52da2",
+  "prevIds": [
+    "c1f29904-e804-4a39-bfee-bc5995737414"
+  ],
+  "footprints": [
+    {
+      "statementType": "recreate_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "card_printing",
+        "folded_artist"
+      ],
+      "writes": [
+        "s|col|public.card_printing.folded_artist",
+        "n|col|public.card_printing.folded_artist",
+        "e|col|public.card_printing.folded_artist"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sqlHash": "21334791bdd0ce31"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_folded_artist_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_folded_artist_idx",
+        "n|idx|public.card_printing_folded_artist_idx",
+        "e|idx|public.card_printing_folded_artist_idx",
+        "n|rel|public.card_printing_folded_artist_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.folded_artist"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"card_printing\",\"folded_artist\"]",
+      "set": {
+        "generated": {
+          "as": "regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(COALESCE(data->>'artist', ''), 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g')",
+          "type": "stored"
+        }
+      }
+    }
+  ]
+}
