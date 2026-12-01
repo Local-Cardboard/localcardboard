@@ -289,6 +289,7 @@ describe("the docs' names", () => {
     "AGENTS.md",
     "DESIGN.md",
     "docs/architecture.md",
+    "src/components/INDEX.md",
     ...filesUnder("docs/agents"),
     ...filesUnder("docs/adr"),
     ...filesUnder(".claude/skills").filter(

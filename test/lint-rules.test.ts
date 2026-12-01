@@ -190,10 +190,11 @@ describe("single-owner database boundaries", () => {
 
 // The design-system rules in oxlint.config.ts (decision 130), outtrue's and the
 // design-gaps ones in oxlint-design-rules.mjs: which ones run, where, and that
-// src/components/ui is left out.
+// src/components/ui is left out. The one rule that runs there, index-in-sync, reads the
+// real folder from the run's working folder, so `npm run lint` checks it, not a sample.
 
 const onPage = (element: string) =>
-  `import { cn } from "@/lib/utils";\nimport { Button } from "@/components/ui/button";\nimport { Combobox } from "@ui-sdk/react/combobox";\nexport const Probe = (props: { tone: string; wide: boolean; className?: string }) => <>{props.tone}<Button /><Combobox />${element}</>;\n`;
+  `import { cn } from "cn";\nimport { Button } from "@/components/ui/button";\nimport { Combobox } from "@ui-sdk/react/combobox";\nexport const Probe = (props: { tone: string; wide: boolean; className?: string }) => <>{props.tone}<Button /><Combobox />${element}</>;\n`;
 
 const refusedElements: [string, string][] = [
   ['<div className="p-[13px]" />', "design-system(no-raw-values)"],
@@ -204,6 +205,7 @@ const refusedElements: [string, string][] = [
   ["<button>Search</button>", "design-system(no-rebuilt-primitives)"],
   ['<Button className="rounded-none" />', "design-system(layout-only-classname)"],
   ['<Combobox className="rounded-none" />', "design-system(layout-only-classname)"],
+  ['<div className="dark:bg-card" />', "design-system(no-theme-overrides)"],
   // What @shadcn/lint refused and outtrue lets through.
   ['<div className="w-[calc(100%-1rem)]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="leading-[1.3]" />', "design-gaps(no-arbitrary-values)"],
@@ -225,11 +227,20 @@ const allowedElements = [
 ];
 const shadcnSource = 'export const Probe = () => <div className="text-[0.8rem] rounded-huge" />;\n';
 
+// A library a primitive wraps: Base UI from outtrue's own list, and cmdk, which
+// oxlint.config.ts adds to it.
+const refusedImports = [
+  'import { Command } from "cmdk";\nexport { Command };',
+  'import { Dialog } from "@base-ui/react/dialog";\nexport { Dialog };',
+];
+const allowedImports = ['import type { Command } from "cmdk";\nexport type { Command };'];
+
 const designCases = [
   ...[...refusedElements.map(([element]) => element), ...allowedElements].map((element) => ({
     path: "src/app/probe.tsx",
     code: onPage(element),
   })),
+  ...[...refusedImports, ...allowedImports].map((code) => ({ path: "src/app/probe.tsx", code })),
   { path: "src/components/ui/probe.tsx", code: shadcnSource },
 ];
 
@@ -247,6 +258,14 @@ describe("the design-system rules on the site's code", () => {
 
   it.each(allowedElements)("allows %s", (element) => {
     expect(designRules("src/app/probe.tsx", onPage(element))).toEqual([]);
+  });
+
+  it.each(refusedImports)("refuses %s", (code) => {
+    expect(designRules("src/app/probe.tsx", code)).toEqual(["design-system(wrapped-libraries)"]);
+  });
+
+  it.each(allowedImports)("allows %s", (code) => {
+    expect(designRules("src/app/probe.tsx", code)).toEqual([]);
   });
 
   it("leaves shadcn's own source in src/components/ui alone", () => {
