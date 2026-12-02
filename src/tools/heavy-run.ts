@@ -16,9 +16,9 @@ function lockStatus(lockPath: string): string {
 
   try {
     if (!fstatSync(fd).isFile()) throw new Error("expected a regular lock file");
-    // Pass the open descriptor so flock cannot create the file. A distinct exit code
-    // keeps a failed probe from looking like a held lock.
-    const probe = spawnSync("flock", ["-n", "-E", String(LOCK_CONFLICT), "3"], {
+    // An open descriptor avoids creating the file. Shared probes can overlap while
+    // a heavy run's exclusive lock still produces a distinct conflict exit code.
+    const probe = spawnSync("flock", ["-sn", "-E", String(LOCK_CONFLICT), "3"], {
       stdio: ["ignore", "ignore", "pipe", fd],
       encoding: "utf8",
     });

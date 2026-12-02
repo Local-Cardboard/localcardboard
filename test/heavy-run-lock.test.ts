@@ -210,6 +210,26 @@ describe("heavy-run", slow, () => {
     expect(existsSync(lockFile)).toBe(false);
   });
 
+  it.skipIf(!hasFlock)("reports idle while another status check holds a shared lock", () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    writeFileSync(lockFile, "stale note\n");
+    const result = spawnSync(
+      "flock",
+      ["-s", lockFile, process.execPath, "--import", "tsx", "src/tools/heavy-run.ts"],
+      {
+        env: { ...process.env, HEAVY_RUN_LOCK_FILE: lockFile },
+        encoding: "utf8",
+        timeout: 5_000,
+      },
+    );
+    if (result.error) throw result.error;
+    expect({ code: result.status, stdout: result.stdout, stderr: result.stderr }).toEqual({
+      code: 0,
+      stdout: idle,
+      stderr: "",
+    });
+  });
+
   it.skipIf(!hasFlock)(
     "reports progress while the lock is held, then ignores the stale note",
     async () => {
@@ -243,8 +263,8 @@ describe("heavy-run", slow, () => {
   it("lists an older run separately from the idle lock", async () => {
     const lockFile = join(scratchDir(), "heavy-run.lock");
     vi.stubEnv("HEAVY_RUN_LOCK_FILE", undefined);
-    vi.doMock(import("../src/tools/machine-lock"), async (original) => ({
-      ...(await original()),
+    vi.doMock("../src/tools/machine-lock", async (original) => ({
+      ...(await original<typeof import("../src/tools/machine-lock")>()),
       heavyRunLockPath: () => lockFile,
       runningProcesses: () => processes([NO_SUCH_PID, 1, DEEP]),
     }));
