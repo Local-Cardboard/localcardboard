@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig, type TestProject } from "vitest/node";
 import { acquireMachineLock, isFlockAvailable } from "../src/tools/machine-lock";
 import { hasRealPostgres } from "./db";
+import * as localPostgresLock from "./local-postgres-lock";
 import type { TestDatabaseChoice } from "./test-database";
 import setup, {
   createDatabase,
@@ -219,7 +220,14 @@ describe("the global setup's worker limit", () => {
   ) {
     return {
       config: { maxWorkers },
-      getProvidedContext: () => ({ testDatabase, allowedLocalWorkers }),
+      getProvidedContext: () => ({
+        testDatabase,
+        allowedLocalWorkers,
+        localWorkerCapacity: {
+          cap: 6,
+          summary: "Other sessions hold 0 of the 57 Postgres connections",
+        },
+      }),
     } as unknown as TestProject;
   }
 
@@ -238,6 +246,24 @@ describe("the global setup's worker limit", () => {
       message: refusal(8, 6),
       stack: refusal(8, 6),
     });
+  });
+
+  it("reports Vitest's resolved worker count before waiting for the lock", async () => {
+    vi.stubEnv("VITEST_MAX_WORKERS", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const { test } = await resolveConfig({ config: false, maxWorkers: 2 });
+    const stop = new Error("Stop before database setup");
+    const acquire = vi.spyOn(localPostgresLock, "acquireLocalPostgresLock").mockRejectedValue(stop);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    cleanups.push(
+      () => acquire.mockRestore(),
+      () => stderr.mockRestore(),
+    );
+
+    await expect(setup(project(local(), 6, test!.maxWorkers))).rejects.toBe(stop);
+    expect(stderr).toHaveBeenCalledWith(
+      "This run can start up to 2 of 6 workers. Other sessions hold 0 of the 57 Postgres connections\n",
+    );
   });
 
   it.runIf(availableParallelism() > 1)("refuses a percent once Vitest counts it", async () => {
