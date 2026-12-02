@@ -104,8 +104,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   async function request(url: string, accept: string, answers: readonly number[] = []) {
     const headers = { "User-Agent": userAgent, Accept: accept };
-    validateRequestHeaders(headers);
     if (!isScryfall(url)) return send(url, headers, answers);
+    validateRequestHeaders(headers);
     const turn = previousScryfallRequest.then(() => send(url, headers, answers));
     previousScryfallRequest = turn.catch(() => undefined);
     return turn;
@@ -118,10 +118,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops = 0,
   ): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
-    if (real && isScryfall(url) && refusesScryfall()) throw new Error(TEST_REFUSAL);
+    const scryfall = isScryfall(url);
+    if (real && scryfall && refusesScryfall()) throw new Error(TEST_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
-    const paced = isScryfall(url) ? pace : undefined;
+    const paced = scryfall ? pace : undefined;
     // One try, one request, sent at once in the tick that checked the turn. Scryfall's goes
     // through its transport, which opens its connection first, out of turn, and never
     // sends a request again by itself as fetch does after a 421. A network error comes back
@@ -132,7 +133,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       let send: () => Promise<Response>;
       try {
         send =
-          !fake && isScryfall(url)
+          !fake && scryfall
             ? await scryfallTransport.open(url, headers, scryfallStandIn, unsent.signal)
             : () => (fake ?? fetch)(url, { headers, redirect: "manual" });
       } catch (error) {
@@ -165,7 +166,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       if (location) {
         await response.body?.cancel();
         if (hops >= MAX_REDIRECTS) throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
-        return send(new URL(location, url).href, headers, answers, hops + 1);
+        const target = new URL(location, url).href;
+        if (!scryfall && isScryfall(target)) validateRequestHeaders(headers);
+        return send(target, headers, answers, hops + 1);
       }
       if (response.ok || answers.includes(response.status)) return response;
       const limited = response.status === 429;

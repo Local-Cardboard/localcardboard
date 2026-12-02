@@ -5,6 +5,7 @@ const cases: Record<string, string>[] = [
   { Accept: "text/html\u007f" },
   { "Bad Name": "value" },
   { Accept: "text/\u0080\u00ff;\tq=0.9" },
+  { "Accept-Encoding": "\u007f" },
 ];
 
 for (const headers of cases) {

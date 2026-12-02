@@ -36,6 +36,10 @@ export function validateRequestHeaders(headers: Record<string, string>): void {
   }
 }
 
+export function scryfallRequestHeaders(headers: Record<string, string>): Record<string, string> {
+  return { ...headers, "Accept-Encoding": "identity" };
+}
+
 // A test's own server on this machine, in place of Scryfall: the request is the one sent
 // to Scryfall, its host name and headers included; only the address it connects to and
 // the certificate it trusts change.
@@ -104,7 +108,7 @@ export const scryfallTransport = {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
     const sent = request(target, {
-      headers: { ...headers, "Accept-Encoding": "identity" },
+      headers: scryfallRequestHeaders(headers),
       agent: agents[target.protocol],
       signal: unsent,
       ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),

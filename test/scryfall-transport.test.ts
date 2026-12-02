@@ -209,8 +209,36 @@ describe("Scryfall's transport", () => {
     expect(ran).toEqual({
       status: 0,
       stderr: "",
-      stdout: "refused ERR_INVALID_CHAR\nrefused ERR_INVALID_HTTP_TOKEN\nanswered 200\n",
+      stdout:
+        "refused ERR_INVALID_CHAR\nrefused ERR_INVALID_HTTP_TOKEN\nanswered 200\nanswered 200\n",
     });
+  });
+
+  it("lets Fetch normalize Accept and checks the original value before following a redirect to Scryfall", async () => {
+    const loopback = await scryfallStandIn(
+      [
+        json({ object: "card" }),
+        (_request, response) => response.writeHead(302, { location: sets }).end(),
+      ],
+      false,
+    );
+    const { pace, turns } = countedPace();
+    const waits: number[] = [];
+    const client = createHttpClient({
+      scryfallStandIn: loopback.standIn,
+      scryfallPace: pace,
+      sleep: async (ms) => void waits.push(ms),
+    });
+    const local = `http://127.0.0.1:${loopback.standIn.port}`;
+    const accept = "\r\ntext/plain\r\n";
+
+    await expect(client.getText(local, accept)).resolves.toBe('{"object":"card"}');
+    await expect(client.getText(local, accept)).rejects.toHaveProperty("code", "ERR_INVALID_CHAR");
+    expect(loopback.arrivals.map((request) => request.accept)).toEqual([
+      "text/plain",
+      "text/plain",
+    ]);
+    expect({ turns: turns.taken, waits }).toEqual({ turns: 0, waits: [] });
   });
 
   it("sends one request for a 421, in one turn, and the client stops there", async () => {
