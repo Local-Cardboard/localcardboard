@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasNulCharacter, hasUnpairedSurrogate } from "./parse";
+import { hasNulCharacter, hasUnpairedSurrogate } from "@/lib/parse";
 
 // The shape of data/shops.json, the source of truth for shops (docs/agents/data-sources.md).
 
