@@ -8,7 +8,7 @@ Four rows also name parts with no look of their own, which only the Home screen 
 
 ## Actions
 
-- Button: runs an action. Its `variant` is `default`, `outline`, `secondary`, `ghost`, `destructive` or `link`, and its `size` is `default`, `xs`, `sm`, `lg` or one of the `icon` sizes. For the prototype only, `ButtonBase` in `src/components/ui/button.tsx` is the same button with no look. `@/components/ui/button`
+- Button: runs an action. Its `variant` is `default`, `outline`, `secondary`, `ghost`, `destructive` or `link`, and its `size` is `default`, `xs`, `sm`, `lg` or one of the `icon` sizes. The `default` look carries the `shadow-primary-action` edge. For the prototype only, `ButtonBase` in `src/components/ui/button.tsx` is the same button with no look. `@/components/ui/button`
 
 ## Text entry
 
@@ -38,4 +38,4 @@ Four rows also name parts with no look of their own, which only the Home screen 
 
 - AspectRatio: keeps what it holds at one width-to-height ratio, such as a card's image. `@/components/ui/aspect-ratio`
 - Separator: a horizontal or vertical hairline between groups. `@/components/ui/separator`
-- Kbd: a keyboard key in text, such as a shortcut hint. `KbdGroup` joins the keys of one shortcut. `@/components/ui/kbd`
+- Kbd: a keyboard key in text, such as a shortcut hint, drawn as a keycap (`shadow-kbd`, `tracking-kbd`) that lies flat inside a tooltip. `KbdGroup` joins the keys of one shortcut. `@/components/ui/kbd`

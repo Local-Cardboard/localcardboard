@@ -5,7 +5,14 @@
 // morph, small-group staggered entrance with smooth fade-out, and transitions-dev clear
 // dissolve and sliding scope tabs.
 import * as React from "react";
-import { ClockIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ClockIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  XIcon,
+} from "lucide-react";
 import { cn } from "cn";
 import { ButtonBase } from "@/components/ui/button";
 import {
@@ -22,39 +29,67 @@ import {
   DialogPortal,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import type { Hours, ShopEntry, Weekday, WeeklyEventEntry } from "@/lib/shop-file";
+import type { CardPrintingOption, CardPrintingsResponse, PaletteDistance } from "./printings-types";
+import {
+  FoilShimmer,
+  isFoilOnly,
+  PrintingHeader,
+  PrintingsDrillIn,
+  pickDefaultPrinting,
+  ShimmerWarpFilter,
+} from "./printings-view";
 
 type Scope = "cards" | "sets" | "shops";
 export type Anchor = { top: number; left: number; width: number; height: number };
 
-type CardInfo = { setCode: string; setName: string; image: string | null } | null;
 type Answer = { mode: "name" | "syntax"; names: Suggestion[]; confident: boolean; text: string };
 
 const EMPTY_ANSWER: Answer = { mode: "name", names: [], confident: false, text: "" };
-const cardCache = new Map<string, Promise<CardInfo>>();
+// Stock and shop prices change, so a card's printings are asked for again once they are five
+// minutes old. The old answer shows until the new one arrives.
+const PRINTINGS_LIFETIME_MS = 5 * 60_000;
+const printingsCache = new Map<string, Promise<CardPrintingsResponse | null>>();
+const printingsValueCache = new Map<string, { data: CardPrintingsResponse | null; at: number }>();
 
-function loadCard(s: Suggestion): Promise<CardInfo> {
-  const id = `${s.cardKey}|${s.face}`;
-  let found = cardCache.get(id);
+function printingsKey(s: Suggestion, distance: PaletteDistance): string {
+  return `${s.cardKey}|${s.face}|${distance}`;
+}
+
+function loadPrintings(
+  s: Suggestion,
+  distance: PaletteDistance,
+): Promise<CardPrintingsResponse | null> {
+  const id = printingsKey(s, distance);
+  const known = printingsValueCache.get(id);
+  if (known && Date.now() - known.at > PRINTINGS_LIFETIME_MS) printingsCache.delete(id);
+  let found = printingsCache.get(id);
   if (!found) {
-    const q = new URLSearchParams({ key: s.cardKey, face: s.face });
-    found = fetch(`/prototypes/search-palette/card?${q}`)
+    const q = new URLSearchParams({ key: s.cardKey, face: s.face, distance });
+    found = fetch(`/prototypes/search-palette/printings?${q}`)
       .then((r) => {
-        if (!r.ok) throw new Error(`Card preview failed (${r.status})`);
-        return r.json() as Promise<CardInfo>;
+        if (!r.ok) throw new Error(`Card printings failed (${r.status})`);
+        return r.json() as Promise<CardPrintingsResponse | null>;
       })
-      .then((card) => {
-        if (card?.image) new Image().src = card.image;
-        return card;
+      .then((data) => {
+        printingsValueCache.set(id, { data, at: Date.now() });
+        const top = pickDefaultPrinting(data);
+        if (top?.image) new Image().src = top.image;
+        if (data) {
+          for (const p of data.printings.slice(0, 6)) {
+            if (p.thumb) new Image().src = p.thumb;
+          }
+        }
+        return data;
       })
       .catch((err) => {
-        cardCache.delete(id);
+        printingsCache.delete(id);
         throw err;
       });
-    cardCache.set(id, found);
+    printingsCache.set(id, found);
   }
   return found;
 }
@@ -66,7 +101,7 @@ async function ask(text: string): Promise<SuggestResponse> {
 }
 
 // Keep previous names on show between keystrokes so the list and card do not blink out.
-function useSuggest(text: string): Answer {
+function useSuggest(text: string, distance: PaletteDistance): Answer {
   const [answer, setAnswer] = React.useState<Answer>(EMPTY_ANSWER);
   const trimmed = text.trim();
   React.useEffect(() => {
@@ -77,31 +112,60 @@ function useSuggest(text: string): Answer {
         if (!live || body.query !== text) return;
         const names = body.mode === "name" ? body.names : [];
         const confident = body.mode === "name" ? body.confident : false;
-        names.slice(0, 4).forEach((s) => void loadCard(s).catch(() => {}));
+        names.slice(0, 4).forEach((s) => void loadPrintings(s, distance).catch(() => {}));
         setAnswer({ mode: body.mode, names, confident, text });
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [text, trimmed]);
+  }, [text, trimmed, distance]);
   return trimmed ? answer : EMPTY_ANSWER;
 }
 
-function useCard(s: Suggestion | undefined): CardInfo | undefined {
-  const [card, setCard] = React.useState<{ id: string; info: CardInfo }>();
-  const id = s ? `${s.cardKey}|${s.face}` : "";
+type CardPrintingsState = {
+  data: CardPrintingsResponse | null | undefined;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+};
+
+function useCardPrintings(
+  s: Suggestion | undefined,
+  distance: PaletteDistance,
+): CardPrintingsState {
+  const id = s ? printingsKey(s, distance) : "";
+  const [attempt, setAttempt] = React.useState(0);
+  const [settled, setSettled] = React.useState<{ id: string; failed: boolean } | null>(null);
+
   React.useEffect(() => {
     if (!s) return;
     let live = true;
-    void loadCard(s)
-      .then((info) => live && setCard({ id, info }))
-      .catch(() => {});
+    loadPrintings(s, distance).then(
+      () => {
+        if (live) setSettled({ id, failed: false });
+      },
+      () => {
+        if (live) setSettled({ id, failed: true });
+      },
+    );
     return () => {
       live = false;
     };
-  }, [s, id]);
-  return card?.id === id ? card.info : undefined;
+  }, [s, distance, id, attempt]);
+
+  const retry = React.useCallback(() => {
+    setSettled(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  if (!s) return { data: undefined, loading: false, failed: false, retry };
+  const known = printingsValueCache.get(id);
+  if (known) return { data: known.data, loading: false, failed: false, retry };
+  if (settled?.id === id && settled.failed) {
+    return { data: undefined, loading: false, failed: true, retry };
+  }
+  return { data: undefined, loading: true, failed: false, retry };
 }
 
 type SetItem = {
@@ -386,25 +450,31 @@ export function barTextOf(r: Recent): string {
 function Hints() {
   return (
     <div data-takeover="hints">
-      <span className="flex items-center gap-1.5">
-        <Kbd>↑</Kbd>
-        <Kbd>↓</Kbd>
-        Move
+      <span className="flex items-center gap-2">
+        <KbdGroup>
+          <Kbd aria-label="Up arrow">
+            <ArrowUpIcon />
+          </Kbd>
+          <Kbd aria-label="Down arrow">
+            <ArrowDownIcon />
+          </Kbd>
+        </KbdGroup>
+        <span>Move</span>
       </span>
-      <span className="flex items-center gap-1.5">
+      <span className="flex items-center gap-2">
         <Kbd>Enter</Kbd>
-        Open
+        <span>Open</span>
       </span>
-      <span className="flex items-center gap-1.5">
+      <span className="flex items-center gap-2">
         <Kbd>Esc</Kbd>
-        Close
+        <span>Close</span>
       </span>
     </div>
   );
 }
 
 const plainText = "min-w-0 truncate text-sm";
-const note = "px-3 py-2 text-sm text-muted-foreground";
+const note = "px-2 py-2 text-sm text-muted-foreground";
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: "cards", label: "Cards" },
@@ -413,8 +483,8 @@ const SCOPES: { id: Scope; label: string }[] = [
 ];
 
 // Sliding tabs (transitions.dev Tabs sliding) for small option sets: scope pills here,
-// distance in the Home screen's search area. Fixed 66px tabs inside 2px track padding so
-// the thumb moves via CSS transform with zero DOM reads or forced reflows on mount.
+// distance in the Home screen's search area. Fixed-geometry tracks let the thumb move
+// via CSS transform with zero DOM reads or forced reflows on mount.
 const TAB_WIDTH_PX = 66;
 const TAB_TRACK_PAD_PX = 2;
 
@@ -423,11 +493,13 @@ export function SlidingTabs<T extends string>({
   options,
   value,
   onChange,
+  mode = "compact",
 }: {
   label: string;
   options: readonly { id: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
+  mode?: "compact" | "palette";
 }) {
   const [animate, setAnimate] = React.useState(false);
   const tabRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
@@ -454,11 +526,22 @@ export function SlidingTabs<T extends string>({
     pick(nextOption.id);
     tabRefs.current[nextIndex]?.focus();
   };
-  const pillStyle: React.CSSProperties = {
-    transform: `translateX(${TAB_TRACK_PAD_PX + activeIndex * TAB_WIDTH_PX}px)`,
-  };
+  const trackStyle =
+    mode === "palette"
+      ? ({ "--tab-count": options.length, "--tab-index": activeIndex } as React.CSSProperties)
+      : undefined;
+  const pillStyle: React.CSSProperties | undefined =
+    mode === "compact"
+      ? { transform: `translateX(${TAB_TRACK_PAD_PX + activeIndex * TAB_WIDTH_PX}px)` }
+      : undefined;
   return (
-    <div role="tablist" aria-label={label} data-t-tabs="">
+    <div
+      role="tablist"
+      aria-label={label}
+      data-t-tabs=""
+      data-tabs-mode={mode === "palette" ? "palette" : undefined}
+      style={trackStyle}
+    >
       <span
         data-t-tabs-pill=""
         data-animate={animate ? "true" : undefined}
@@ -489,8 +572,14 @@ export function SlidingTabs<T extends string>({
 
 function Pills({ scope, onScope }: { scope: Scope; onScope: (s: Scope) => void }) {
   return (
-    <div data-takeover="group-1" className="shrink-0 px-3 pt-3 pb-1">
-      <SlidingTabs label="Search for" options={SCOPES} value={scope} onChange={onScope} />
+    <div data-takeover="group-1">
+      <SlidingTabs
+        label="Search for"
+        options={SCOPES}
+        value={scope}
+        onChange={onScope}
+        mode="palette"
+      />
     </div>
   );
 }
@@ -526,26 +615,31 @@ type Showing =
   | { kind: "shop"; shop: ShopItem }
   | undefined;
 
-function CardPane({ card, info }: { card: Suggestion; info: CardInfo | undefined }) {
+function CardPane({
+  card,
+  printing,
+}: {
+  card: Suggestion;
+  printing: CardPrintingOption | undefined;
+}) {
   return (
-    <aside data-takeover="pane">
-      <div data-takeover="card-column">
+    <aside data-takeover="pane" data-pane-kind="card">
+      <PrintingHeader printing={printing} />
+      <div data-takeover="card-preview-area">
         <div data-takeover="card-picture">
-          {info?.image && (
+          {printing?.image && (
             <>
               {/* Original Scryfall image keeps artist and copyright line intact. */}
               {/* oxlint-disable-next-line next-plugin/no-img-element */}
               <img
-                src={info.image}
+                src={printing.image}
                 alt={card.name}
                 className="absolute inset-0 size-full object-contain"
               />
             </>
           )}
+          {printing && isFoilOnly(printing) && <FoilShimmer />}
         </div>
-        <p className={cn("truncate", meta)}>
-          {info ? `${info.setName} · ${info.setCode.toUpperCase()}` : " "}
-        </p>
       </div>
     </aside>
   );
@@ -785,13 +879,13 @@ function ShopPane({ shop }: { shop: ShopItem }) {
 function Pane({
   showing,
   scope,
-  card,
+  printing,
 }: {
   showing: Showing;
   scope: Scope;
-  card: CardInfo | undefined;
+  printing: CardPrintingOption | undefined;
 }) {
-  if (showing?.kind === "card") return <CardPane card={showing.card} info={card} />;
+  if (showing?.kind === "card") return <CardPane card={showing.card} printing={printing} />;
   if (showing?.kind === "set") return <SetPane set={showing.set} />;
   if (showing?.kind === "shop") return <ShopPane shop={showing.shop} />;
   return (
@@ -866,30 +960,46 @@ function makeCubicBezier(x1: number, y1: number, x2: number, y2: number) {
   };
 }
 
-const smoothOut = makeCubicBezier(0.22, 1, 0.36, 1);
-const openSpring = makeCubicBezier(0.34, 1.22, 0.64, 1);
-const openAdvEase = makeCubicBezier(0.34, 1.16, 0.64, 1);
-const closeBarSpring = makeCubicBezier(0.34, 1.18, 0.64, 1);
-const closeAdvSpring = makeCubicBezier(0.34, 1.15, 0.64, 1);
-
 const OVERSHOOT_PAD = 6;
-const OPEN_WIDEN_MS = 260;
-const OPEN_ADV_MS = 215;
-const OPEN_DROP_DELAY_MS = 80;
-const OPEN_DROP_MS = 240;
-const OPEN_TOTAL_MS = OPEN_DROP_DELAY_MS + OPEN_DROP_MS; // 320ms
-const CLOSE_BAR_MS = 210;
-const CLOSE_DROP_MS = 200;
-const CLOSE_ADV_MS = 235;
 
-const OPEN_STOPS_MS = [
-  0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
-  200, 210, 220, 232, 245, 260, 275, 290, 305, 320,
-];
-const CLOSE_STOPS_MS = [
-  0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
-  200, 210, 222, 235,
-];
+// WAAPI interpolates linearly between keyframes, so a stop every 8 ms traces the curves.
+const FRAME_STEP_MS = 8;
+
+function frameTimes(totalMs: number): number[] {
+  const times: number[] = [];
+  for (let t = 0; t < totalMs; t += FRAME_STEP_MS) times.push(t);
+  times.push(totalMs);
+  return times;
+}
+
+// The takeover's timing, read from the motion tokens (prototype.css, "Search takeover
+// choreography") as each open or close starts, so CSS and the WAAPI clock share one source.
+type TakeoverMotion = {
+  // The bar widens over openMs; the body drops over openMs after dropDelayMs.
+  openMs: number;
+  dropDelayMs: number;
+  // One stagger before the bar lands: the Advanced button lands and the shadow is full.
+  settleMs: number;
+  staggerMs: number;
+  closeMs: number;
+  // Open only: the subtle horizontal bounce. The close never overshoots.
+  spring: (p: number) => number;
+  ease: (p: number) => number;
+};
+
+function readTakeoverMotion(): TakeoverMotion {
+  const openMs = readCssNum("--search-takeover-open-dur", 250);
+  const staggerMs = readCssNum("--duration-stagger", 40);
+  return {
+    openMs,
+    dropDelayMs: readCssNum("--search-takeover-drop-delay", 80),
+    settleMs: openMs - staggerMs,
+    staggerMs,
+    closeMs: readCssNum("--search-takeover-close-total", 150),
+    spring: readBezierVar("--search-takeover-spring", makeCubicBezier(0.34, 1.22, 0.64, 1)),
+    ease: readBezierVar("--search-takeover-ease", makeCubicBezier(0.22, 1, 0.36, 1)),
+  };
+}
 
 function readCssNum(name: string, fallback: number): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1032,9 +1142,13 @@ function TakeoverStage({
     const totalH = barH + b0;
     const run: Animation[] = [];
     const WALL_H = 36;
+    const m = readTakeoverMotion();
 
     if (open) {
       cancelAll();
+      const openTotal = m.dropDelayMs + m.openMs;
+      // The goo layer fades out over one stagger, half a stagger before the button lands.
+      const gooFadeEnd = m.settleMs - m.staggerMs / 2;
 
       const clipFrames: Keyframe[] = [];
       const shadowXFrames: Keyframe[] = [];
@@ -1045,10 +1159,10 @@ function TakeoverStage({
       const advFrames: Keyframe[] = [];
       const gooVisFrames: Keyframe[] = [];
 
-      for (const t of OPEN_STOPS_MS) {
-        const offset = t / OPEN_TOTAL_MS;
-        const wp = openSpring(t / OPEN_WIDEN_MS);
-        const hp = smoothOut((t - OPEN_DROP_DELAY_MS) / OPEN_DROP_MS);
+      for (const t of frameTimes(openTotal)) {
+        const offset = t / openTotal;
+        const wp = m.spring(t / m.openMs);
+        const hp = m.ease((t - m.dropDelayMs) / m.openMs);
         const l = l0 * (1 - wp);
         const r = r0 * (1 - wp);
         const padL = Math.max(0, OVERSHOOT_PAD + l);
@@ -1062,7 +1176,7 @@ function TakeoverStage({
 
         const visibleW = Math.max(1, targetW - l - r);
         const visibleH = Math.max(1, totalH - b);
-        const shadowOp = Math.min(1, t / 200);
+        const shadowOp = Math.min(1, t / m.settleMs);
         shadowXFrames.push({
           offset,
           transform: `translateX(${l.toFixed(2)}px) scaleX(${(visibleW / targetW).toFixed(4)})`,
@@ -1080,33 +1194,28 @@ function TakeoverStage({
             offset,
             transform: `translate(${(-r).toFixed(2)}px, ${g.pillR}px) scaleY(${wallSy.toFixed(4)})`,
           });
-          const ap = openAdvEase(t / OPEN_ADV_MS);
+          const ap = m.spring(t / m.settleMs);
           const baseAdvX = -g.advTravelX * (1 - ap);
           const advX = r < 0 ? Math.max(baseAdvX, -r) : baseAdvX;
           advFrames.push({ offset, transform: `translateX(${advX.toFixed(2)}px)` });
-          const gooOpacity = t <= 155 ? 1 : t >= 185 ? 0 : 1 - (t - 155) / 30;
+          const gooOpacity = Math.min(1, Math.max(0, (gooFadeEnd - t) / m.staggerMs));
           gooVisFrames.push({ offset, opacity: gooOpacity });
         }
       }
 
-      const clipAnim = clipEl.animate(clipFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" });
+      const timing: KeyframeAnimationOptions = { duration: openTotal, fill: "forwards" };
+      const clipAnim = clipEl.animate(clipFrames, timing);
       run.push(clipAnim);
-      if (shadowXEl) {
-        run.push(shadowXEl.animate(shadowXFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-      }
-      if (shadowYEl) {
-        run.push(shadowYEl.animate(shadowYFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-      }
-      if (headerEl) {
-        run.push(headerEl.animate(headerFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-      }
+      if (shadowXEl) run.push(shadowXEl.animate(shadowXFrames, timing));
+      if (shadowYEl) run.push(shadowYEl.animate(shadowYFrames, timing));
+      if (headerEl) run.push(headerEl.animate(headerFrames, timing));
       if (g && gooSvgEl && gooRectEl && gooWallEl && gooCircleEl && advBtnEl) {
         gooSvgEl.style.opacity = "1";
-        run.push(gooRectEl.animate(rectFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-        run.push(gooWallEl.animate(wallFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-        run.push(gooCircleEl.animate(advFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-        run.push(advBtnEl.animate(advFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
-        run.push(gooSvgEl.animate(gooVisFrames, { duration: OPEN_TOTAL_MS, fill: "forwards" }));
+        run.push(gooRectEl.animate(rectFrames, timing));
+        run.push(gooWallEl.animate(wallFrames, timing));
+        run.push(gooCircleEl.animate(advFrames, timing));
+        run.push(advBtnEl.animate(advFrames, timing));
+        run.push(gooSvgEl.animate(gooVisFrames, timing));
       }
 
       animsRef.current = run;
@@ -1127,7 +1236,6 @@ function TakeoverStage({
       const liveShadowOp = shadowXEl ? Number(getComputedStyle(shadowXEl).opacity) || 0 : 1;
       cancelAll();
 
-      const totalClose = g ? CLOSE_ADV_MS : CLOSE_BAR_MS;
       const clipFrames: Keyframe[] = [];
       const shadowXFrames: Keyframe[] = [];
       const shadowYFrames: Keyframe[] = [];
@@ -1136,21 +1244,19 @@ function TakeoverStage({
       const wallFrames: Keyframe[] = [];
       const advFrames: Keyframe[] = [];
 
-      for (const t of CLOSE_STOPS_MS) {
-        if (t > totalClose) continue;
-        const offset = t / totalClose;
-        const pbX = closeBarSpring(t / CLOSE_BAR_MS);
-        const pbY = smoothOut(t / CLOSE_DROP_MS);
-        const l = liveL + (l0 - liveL) * pbX;
-        const r = liveR + (r0 - liveR) * pbX;
+      for (const t of frameTimes(m.closeMs)) {
+        const offset = t / m.closeMs;
+        const p = m.ease(offset);
+        const l = liveL + (l0 - liveL) * p;
+        const r = liveR + (r0 - liveR) * p;
         const padL = Math.max(0, OVERSHOOT_PAD + l);
         const padR = Math.max(0, OVERSHOOT_PAD + r);
-        const b = Math.max(0, liveB + (b0 - liveB) * pbY);
+        const b = Math.max(0, liveB + (b0 - liveB) * p);
         clipFrames.push({
           offset,
           clipPath: `inset(0px ${padR.toFixed(2)}px ${b.toFixed(2)}px ${padL.toFixed(2)}px round 20px)`,
         });
-        const hx = liveHeaderX + (l0 - liveHeaderX) * pbX;
+        const hx = liveHeaderX + (l0 - liveHeaderX) * p;
         headerFrames.push({ offset, transform: `translateX(${hx.toFixed(2)}px)` });
 
         const visibleW = Math.max(1, targetW - l - r);
@@ -1158,7 +1264,7 @@ function TakeoverStage({
         shadowXFrames.push({
           offset,
           transform: `translateX(${l.toFixed(2)}px) scaleX(${(visibleW / targetW).toFixed(4)})`,
-          opacity: Math.max(0, liveShadowOp * (1 - t / CLOSE_BAR_MS)),
+          opacity: Math.max(0, liveShadowOp * (1 - offset)),
         });
         shadowYFrames.push({
           offset,
@@ -1166,35 +1272,29 @@ function TakeoverStage({
         });
 
         if (g) {
-          const rx = liveRectX + (-r0 - liveRectX) * pbX;
+          const rx = liveRectX + (-r0 - liveRectX) * p;
           rectFrames.push({ offset, transform: `translateX(${rx.toFixed(2)}px)` });
           const wallSy = Math.max(0, Math.min(1, (visibleH - g.pillR * 2) / WALL_H));
           wallFrames.push({
             offset,
             transform: `translate(${rx.toFixed(2)}px, ${g.pillR}px) scaleY(${wallSy.toFixed(4)})`,
           });
-          const pa = closeAdvSpring(t / CLOSE_ADV_MS);
-          const ax = liveAdvX + (-g.advTravelX - liveAdvX) * pa;
+          const ax = liveAdvX + (-g.advTravelX - liveAdvX) * p;
           advFrames.push({ offset, transform: `translateX(${ax.toFixed(2)}px)` });
         }
       }
 
-      run.push(clipEl.animate(clipFrames, { duration: totalClose, fill: "forwards" }));
-      if (shadowXEl) {
-        run.push(shadowXEl.animate(shadowXFrames, { duration: totalClose, fill: "forwards" }));
-      }
-      if (shadowYEl) {
-        run.push(shadowYEl.animate(shadowYFrames, { duration: totalClose, fill: "forwards" }));
-      }
-      if (headerEl) {
-        run.push(headerEl.animate(headerFrames, { duration: totalClose, fill: "forwards" }));
-      }
+      const timing: KeyframeAnimationOptions = { duration: m.closeMs, fill: "forwards" };
+      run.push(clipEl.animate(clipFrames, timing));
+      if (shadowXEl) run.push(shadowXEl.animate(shadowXFrames, timing));
+      if (shadowYEl) run.push(shadowYEl.animate(shadowYFrames, timing));
+      if (headerEl) run.push(headerEl.animate(headerFrames, timing));
       if (g && gooSvgEl && gooRectEl && gooWallEl && gooCircleEl && advBtnEl) {
         gooSvgEl.style.opacity = "1";
-        run.push(gooRectEl.animate(rectFrames, { duration: totalClose, fill: "forwards" }));
-        run.push(gooWallEl.animate(wallFrames, { duration: totalClose, fill: "forwards" }));
-        run.push(gooCircleEl.animate(advFrames, { duration: totalClose, fill: "forwards" }));
-        run.push(advBtnEl.animate(advFrames, { duration: totalClose, fill: "forwards" }));
+        run.push(gooRectEl.animate(rectFrames, timing));
+        run.push(gooWallEl.animate(wallFrames, timing));
+        run.push(gooCircleEl.animate(advFrames, timing));
+        run.push(advBtnEl.animate(advFrames, timing));
       }
       animsRef.current = run;
     }
@@ -1352,8 +1452,8 @@ function useClearDissolve({
         canvasRef.current ??
         (canvasRef.current = document.createElement("canvas").getContext("2d"));
       const total = readCssNum("--clear-dur", 850);
-      const outDur = readCssNum("--clear-out-dur", 380);
-      const inDur = readCssNum("--clear-in-dur", 380);
+      const outDur = readCssNum("--clear-out-dur", 400);
+      const inDur = readCssNum("--clear-in-dur", 400);
       const outFly = readCssNum("--clear-out-fly", 12);
       const inFly = readCssNum("--clear-in-fly", 12);
       const blur = readCssNum("--clear-blur", 2);
@@ -1440,7 +1540,10 @@ function PaletteInner({
   open,
   initial,
   selectInitial,
+  distance,
   recent,
+  drillCard,
+  onDrillCardChange,
   headerRef,
   goo,
   onOpenChange,
@@ -1449,7 +1552,10 @@ function PaletteInner({
   open: boolean;
   initial: string;
   selectInitial: boolean;
+  distance: PaletteDistance;
   recent: Recent[];
+  drillCard: Suggestion | null;
+  onDrillCardChange: (card: Suggestion | null) => void;
   headerRef: React.RefObject<HTMLDivElement | null>;
   goo: GooMetrics | null;
   onOpenChange: (open: boolean) => void;
@@ -1476,20 +1582,21 @@ function PaletteInner({
   const cancelClearDom = clearDissolve.cancelDom;
 
   React.useEffect(() => {
-    if (!open) {
+    if (!open || drillCard) {
       cancelClearDom();
       return;
     }
     const id = requestAnimationFrame(() => {
       const el = input.current;
       if (!el) return;
+      el.focus({ preventScroll: true });
       if (selectInitial) el.select();
       else el.setSelectionRange(el.value.length, el.value.length);
     });
     return () => cancelAnimationFrame(id);
-  }, [open, selectInitial, cancelClearDom]);
+  }, [open, drillCard, selectInitial, cancelClearDom]);
 
-  const answer = useSuggest(scope === "cards" ? typed : "");
+  const answer = useSuggest(scope === "cards" ? typed : "", distance);
   const found = useFind(scope, typed);
   const recommended = useRecommended(scope);
   const query = typed.trim().toLowerCase();
@@ -1508,7 +1615,13 @@ function PaletteInner({
   const choose = (r: Recent) => {
     setTyped(barTextOf(r));
     onChoose(r);
+    onDrillCardChange(null);
     onOpenChange(false);
+  };
+
+  const openPrintings = (card: Suggestion) => {
+    void loadPrintings(card, distance).catch(() => {});
+    onDrillCardChange(card);
   };
 
   const sets = (found.items as SetItem[]).filter((s) => !inRecent.has(`set:${s.key}`));
@@ -1586,7 +1699,31 @@ function PaletteInner({
     const s = shopRows.find((x) => `shop:${x.key}` === current);
     if (s) showing = { kind: "shop", shop: s };
   }
-  const card = useCard(showing?.kind === "card" ? showing.card : undefined);
+
+  const previewCard = drillCard ?? (showing?.kind === "card" ? showing.card : undefined);
+  const printingsState = useCardPrintings(previewCard, distance);
+  const previewPrinting = pickDefaultPrinting(printingsState.data);
+
+  if (drillCard) {
+    return (
+      <PrintingsDrillIn
+        key={`${drillCard.cardKey}|${drillCard.face}|${distance}`}
+        cardName={drillCard.name}
+        data={printingsState.data}
+        loading={printingsState.loading}
+        failed={printingsState.failed}
+        onRetry={printingsState.retry}
+        distance={distance}
+        headerRef={headerRef}
+        hasAdvanced={Boolean(goo)}
+        onBack={() => onDrillCardChange(null)}
+        onConfirmPrinting={(_printing: CardPrintingOption) =>
+          choose({ kind: "card", text: drillCard.name, card: drillCard })
+        }
+        onViewAllPrintings={() => choose({ kind: "card", text: drillCard.name, card: drillCard })}
+      />
+    );
+  }
 
   let results: React.ReactNode = null;
   if (query) {
@@ -1612,7 +1749,7 @@ function PaletteInner({
           <CommandRow
             key={s.cardKey}
             value={`card:${s.cardKey}`}
-            onSelect={() => choose({ kind: "card", text: s.name, card: s })}
+            onSelect={() => openPrintings(s)}
             data-takeover="row"
           >
             <span data-takeover="card-name">{s.name}</span>
@@ -1683,7 +1820,7 @@ function PaletteInner({
   const keepInputFocus = (e: React.SyntheticEvent) => {
     if (document.activeElement === input.current) e.preventDefault();
   };
-  const clearRight = OVERSHOOT_PAD + (goo ? goo.advBtnSize + 8 : 4);
+  const clearRight = OVERSHOOT_PAD + (goo ? goo.advBtnSize + 12 : 8);
   const clearWrapStyle: React.CSSProperties = { right: `${clearRight}px` };
 
   return (
@@ -1719,7 +1856,7 @@ function PaletteInner({
         className="relative z-10 flex size-full flex-col"
       >
         <div ref={headerRef} data-takeover="header" data-has-advanced={goo ? "true" : undefined}>
-          <SearchIcon className="size-4 shrink-0 opacity-50" />
+          <SearchIcon aria-hidden="true" className="size-4 shrink-0 opacity-50" />
           <div ref={clearWrapRef} data-t-clear="">
             <CommandField
               ref={input}
@@ -1768,9 +1905,8 @@ function PaletteInner({
           </div>
         </div>
         <div data-takeover="body">
-          <span data-takeover="divider" aria-hidden="true" />
-          <div className="flex min-h-0 flex-1">
-            <div className="flex min-w-0 flex-1 flex-col">
+          <div data-takeover="split">
+            <div data-takeover="main-col">
               <Pills scope={scope} onScope={handleScopeChange} />
               <CommandItems data-takeover="group-2">
                 {recentShown.length > 0 && (
@@ -1779,10 +1915,12 @@ function PaletteInner({
                       <CommandRow
                         key={keyOf(r)}
                         value={`recent:${i}`}
-                        onSelect={() => choose(r)}
+                        onSelect={() => (r.kind === "card" ? openPrintings(r.card) : choose(r))}
                         data-takeover="row"
                       >
-                        <ClockIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span data-takeover="recent-icon" aria-hidden="true">
+                          <ClockIcon className="size-3.5" />
+                        </span>
                         {r.kind === "card" ? (
                           <span data-takeover="card-name">{r.text}</span>
                         ) : (
@@ -1857,7 +1995,7 @@ function PaletteInner({
                     recShops.length === 0 && <p className={note}>{EMPTY[scope]}</p>}
               </CommandItems>
             </div>
-            <Pane showing={showing} scope={scope} card={card} />
+            <Pane showing={showing} scope={scope} printing={previewPrinting} />
           </div>
           <Hints />
         </div>
@@ -1893,6 +2031,7 @@ export function Palette({
   openKey,
   initial,
   selectInitial,
+  distance = "25",
   anchor,
   advancedAnchor,
   recent,
@@ -1905,6 +2044,7 @@ export function Palette({
   openKey: number;
   initial: string;
   selectInitial: boolean;
+  distance?: PaletteDistance;
   anchor: Anchor | undefined;
   advancedAnchor?: Anchor;
   recent: Recent[];
@@ -1914,6 +2054,15 @@ export function Palette({
   onAdvanced?: () => void;
 }) {
   const headerRef = React.useRef<HTMLDivElement>(null);
+  const [drillState, setDrillState] = React.useState<{
+    openKey: number;
+    card: Suggestion | null;
+  }>({ openKey, card: null });
+  const drillCard = drillState.openKey === openKey ? drillState.card : null;
+  const setDrillCard = React.useCallback(
+    (card: Suggestion | null) => setDrillState({ openKey, card }),
+    [openKey],
+  );
   const viewport = useViewport(open);
 
   const defaultWidth = Math.min(392, viewport.width - 16);
@@ -1923,7 +2072,7 @@ export function Palette({
     width: defaultWidth,
     height: 40,
   };
-  const targetWidth = Math.min(720, viewport.width - 16);
+  const targetWidth = Math.min(600, viewport.width - 16);
   const targetLeft = Math.round((viewport.width - targetWidth) / 2);
   const bodyHeight = Math.min(440, Math.max(200, viewport.height - bar.top - bar.height - 16));
   const totalHeight = bar.height + bodyHeight;
@@ -1941,8 +2090,8 @@ export function Palette({
       advR,
       Math.min(bar.height - advR, advancedAnchor.top - bar.top + advancedAnchor.height / 2),
     );
-    const advEndCx = targetWidth - bar.height / 2;
     const advBtnSize = Math.max(32, bar.height - 8);
+    const advEndCx = targetWidth - 8 - advBtnSize / 2;
     const filterX = Math.max(0, Math.floor(barRightLocal - pillRectW - 28));
     const filterW = Math.ceil(targetWidth - filterX + 36);
     return {
@@ -1971,9 +2120,10 @@ export function Palette({
   ]);
 
   const handleAdvancedClick = React.useCallback(() => {
+    setDrillCard(null);
     onOpenChange(false);
     onAdvanced?.();
-  }, [onOpenChange, onAdvanced]);
+  }, [onOpenChange, onAdvanced, setDrillCard]);
 
   const sheetStyle = {
     "--bar-top": `${bar.top}px`,
@@ -1989,13 +2139,21 @@ export function Palette({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => onOpenChange(next)}
+      onOpenChange={(next, eventDetails) => {
+        if (!next && drillCard && eventDetails?.reason === "escape-key") {
+          setDrillCard(null);
+          return;
+        }
+        if (!next) setDrillCard(null);
+        onOpenChange(next);
+      }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogPortal>
         <DialogBackdrop data-takeover="backdrop" />
         <DialogPopup aria-label="Search" data-takeover="popup" style={sheetStyle}>
           <DialogTitle className="sr-only">Search</DialogTitle>
+          <ShimmerWarpFilter />
           <TakeoverStage
             open={open}
             clipL={clipL}
@@ -2014,7 +2172,10 @@ export function Palette({
               open={open}
               initial={initial}
               selectInitial={selectInitial}
+              distance={distance}
               recent={recent}
+              drillCard={drillCard}
+              onDrillCardChange={setDrillCard}
               headerRef={headerRef}
               goo={goo}
               onOpenChange={onOpenChange}
