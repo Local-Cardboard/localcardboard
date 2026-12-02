@@ -15,6 +15,7 @@ type Step = {
 };
 type Job = {
   name?: string;
+  uses?: string;
   "runs-on"?: string;
   "timeout-minutes"?: number;
   permissions?: Record<string, string>;
@@ -23,7 +24,10 @@ type Job = {
   steps?: (Step & { env?: Record<string, string> })[];
 };
 
-function workflow(file: string): { on: Record<string, unknown>; jobs: Record<string, Job> } {
+function workflow(file: string): {
+  on: Record<string, unknown>;
+  jobs: Record<string, Job>;
+} {
   return parse(readFileSync(join(WORKFLOWS, file), "utf8"));
 }
 
@@ -93,9 +97,41 @@ it("checks that the budget guard still runs, on GitHub's runner, and files a fai
 });
 
 // The alert files nothing for a job it doesn't wait on, and needs a name for each job it does.
-it("calls the failure alert for every other nightly job", () => {
+it("calls the failure alert for every nightly job except the wake, which reports its own failure", () => {
   const { jobs } = workflow("nightly.yml");
-  const others = Object.keys(jobs).filter((id) => id !== "alert");
+  const others = Object.keys(jobs).filter((id) => id !== "alert" && id !== "wake-guard");
   expect(jobs.alert!.needs).toEqual(others);
   expect(jobs.alert!.strategy!.matrix.job).toHaveLength(others.length);
+});
+
+it("checks the snapshot after billed jobs finish and reports a failed dispatch by its job name", () => {
+  const { jobs } = workflow("nightly.yml");
+  const wake = {
+    uses: "./.github/workflows/wake-budget-guard.yml",
+    permissions: { actions: "read", checks: "read", contents: "write" },
+    secrets: { LINEAR_API_KEY: "${{ secrets.LINEAR_API_KEY }}" },
+  };
+  expect(jobs.guard).toMatchObject({
+    needs: ["ci", "every-word", "deep", "receipt", "pglite"],
+    if: "!cancelled()",
+    outputs: { "snapshot-age": "${{ steps.age.outputs.age }}" },
+  });
+  expect(jobs["wake-guard"]).toMatchObject({
+    ...wake,
+    needs: "guard",
+    if: "!cancelled()",
+    with: { "snapshot-age": "${{ fromJSON(needs.guard.outputs.snapshot-age || '-1') }}" },
+  });
+  const main = workflow("ci.yml").jobs;
+  expect(main["wake-guard"]).toMatchObject(wake);
+  expect(jobs.ci!.permissions?.contents).toBe("write");
+  expect(main.alert).toMatchObject({ needs: "ci", with: { job: "CI" } });
+  const sender = workflow("wake-budget-guard.yml").jobs;
+  expect(sender.alert).toMatchObject({
+    needs: "dispatch",
+    if: "!cancelled() && (needs.dispatch.result == 'failure' || needs.dispatch.result == 'cancelled')",
+    uses: "./.github/workflows/ci-failure-alert.yml",
+    with: { job: `${main["wake-guard"]!.name} / ${sender.dispatch!.name}` },
+  });
+  expect(jobs["wake-guard"]!.name).toBe(main["wake-guard"]!.name);
 });

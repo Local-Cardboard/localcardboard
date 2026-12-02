@@ -45,7 +45,7 @@ jobs:
     permissions:
       actions: read
       checks: read
-      contents: read
+      contents: write
       pull-requests: read
     uses: ./.github/workflows/ci.yml
 
@@ -252,6 +252,10 @@ jobs:
   # main's cache every 6 hours, so this fails when the newest is over 12 hours old.
   guard:
     name: Budget guard snapshot
+    needs: [ci, every-word, deep, receipt, pglite]
+    if: "!cancelled()"
+    outputs:
+      snapshot-age: ${{ steps.age.outputs.age }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     # Reading main's cache list takes actions: read.
@@ -278,10 +282,25 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Check the newest snapshot's age
+        id: age
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: npx tsx src/tools/budget-guard.ts age
+
+  wake-guard:
+    name: Wake the budget guard
+    needs: guard
+    if: "!cancelled()"
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+    uses: ./.github/workflows/wake-budget-guard.yml
+    with:
+      snapshot-age: ${{ fromJSON(needs.guard.outputs.snapshot-age || '-1') }}
+    secrets:
+      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
 
   # One call per job: the alert names the job it's given, and files nothing for one that
   # passed. A run cancelled as a whole files nothing; a job that hit its timeout files.

@@ -2918,7 +2918,7 @@ describe("the workflow", () => {
     parse(readFileSync(`.github/workflows/${file}`, "utf8")) as {
       on: Record<string, unknown>;
       permissions: object;
-      concurrency: { "cancel-in-progress": boolean };
+      concurrency: { group: string; "cancel-in-progress": boolean };
       jobs: Record<string, Job>;
     };
   const workflow = read("budget-guard.yml");
@@ -2966,17 +2966,35 @@ describe("the workflow", () => {
     });
   });
 
-  // GitHub runs a scheduled workflow on the default branch. A run by hand could pick any
-  // branch, change main's workflows from there and keep its snapshot in that branch's cache,
-  // and a guard on github.ref can't stop it: GitHub compares strings ignoring case.
-  it("starts only from its schedule", () => {
-    expect(Object.keys(workflow.on)).toEqual(["schedule"]);
+  // GitHub runs a scheduled workflow, and one a repository_dispatch starts, on the default
+  // branch. A run by hand could pick any branch, change main's workflows from there and keep
+  // its snapshot in that branch's cache, and a guard on github.ref can't stop it: GitHub
+  // compares strings ignoring case.
+  it("starts only from its schedule and the budget-guard-due dispatch", () => {
+    expect(workflow.on).toEqual({
+      schedule: [{ cron: "17 */6 * * *" }],
+      repository_dispatch: { types: ["budget-guard-due"] },
+    });
+  });
+
+  it("takes nothing from the event that started it", () => {
+    expect(readFileSync(".github/workflows/budget-guard.yml", "utf8")).not.toMatch(
+      /github\.event\b|client_payload/,
+    );
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"))!;
+    expect(checkout.with).toEqual({ "persist-credentials": false });
   });
 
   it("turns workflows off and on with actions: write and reads source, nothing more", () => {
     expect(workflow.permissions).toEqual({});
     expect(workflow.jobs.guard!.permissions).toEqual({ actions: "write", contents: "read" });
-    expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  });
+
+  it("runs one at a time and never cancels a run in progress", () => {
+    expect(workflow.concurrency).toEqual({
+      group: "${{ github.workflow }}",
+      "cancel-in-progress": false,
+    });
   });
 
   // test/nightly-workflow.test.ts checks that every workflow looks up each cache entry it
