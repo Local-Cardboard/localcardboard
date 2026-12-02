@@ -507,6 +507,40 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     ]);
   });
 
+  it.each(["2026-11-02", "2026-11-04"])(
+    "names the malformed printing in stock arriving on %s and keeps the latest stock",
+    async (date) => {
+      const latest = day("2026-11-03");
+      const prior = [shock({ quantity: 3 })];
+      await write(prior, latest);
+      const before = await stored();
+
+      const message = await write(
+        [firebolt(), shock({ scryfallId: "not-a-uuid", condition: "lightly_played" }), shock()],
+        day(date),
+      ).then(() => undefined, errorMessage);
+
+      expect(await stored()).toEqual(before);
+      expect(await database.rows(sql`SELECT FROM dropped_stock_line`)).toEqual([]);
+      expect(await write(prior, latest)).toEqual({ kind: "unchanged" });
+      expect(message).toBe(
+        "a stock line's printing must be a UUID (test-downtown's stock line of printing " +
+          "not-a-uuid: nonfoil, lightly_played, en)",
+      );
+    },
+  );
+
+  it("treats PostgreSQL's alternate UUID spellings as the same printing", async () => {
+    const line = shock();
+    const alternate = `{${line.scryfallId.replaceAll("-", "").toUpperCase()}}`;
+    const latest = day("2026-11-03");
+    await write([line], latest);
+
+    expect(await write([{ ...line, scryfallId: alternate }], latest)).toEqual({
+      kind: "unchanged",
+    });
+  });
+
   it("takes stock written before the migration as each source's latest", async () => {
     await write([shock({ quantity: 2 }), firebolt({ shopPrice: "0.50" })], day("2026-11-02"));
     await write([shock()], { shop: "test-midtown", source: "a-file", ...day("2026-11-01") });
@@ -820,6 +854,11 @@ describe("the stock table's rules, on a write", () => {
         "heavily_played or damaged, not mint",
     ],
     ["language", shock({ lang: "xx" }), "a stock line's language must be a Scryfall code, not xx"],
+    [
+      "missing language",
+      shock({ lang: undefined as never }),
+      "a stock line's language must be a Scryfall code, not undefined",
+    ],
     ["count", shock({ quantity: -1 }), "a stock line's count must be 0 or more, not -1"],
     [
       "printing",
