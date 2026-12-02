@@ -183,7 +183,62 @@ describe("a doc's names", () => {
     expect(cited("Scripts go through `npm run` and `npx`.")).toEqual([]);
   });
 
-  it("leaves out fenced code blocks", () => {
+  it("finds a missing script in a fenced command, with its file and line", () => {
+    const file = ".claude/skills/example/SKILL.md";
+    const text = [
+      "# Example",
+      "",
+      "```sh",
+      "npm run search",
+      "$V run test -- env -u DATABASE_URL npm run -s motion:frames -- --check",
+      "```",
+    ].join("\n");
+    expect(docReferences(file, text).filter((reference) => isMissing(reference, example))).toEqual([
+      {
+        kind: "script",
+        file,
+        line: 5,
+        raw: "npm run -s motion:frames",
+        name: "motion:frames",
+      },
+    ]);
+  });
+
+  it("checks shell commands inside fences and skips placeholders and illustrative text", () => {
+    const text = [
+      "~~~bash",
+      "npm run <name> -- args",
+      "npm run import:*",
+      "npm run …",
+      "npm run $SCRIPT",
+      "# npm run motion:frames",
+      "echo npm run motion:frames",
+      "printf '%s\\n' 'A command example:",
+      "npm run motion:frames'",
+      "cat <<'EXAMPLE'",
+      "npm run motion:frames",
+      "EXAMPLE",
+      "npm \\",
+      "  run deck",
+      `sh -c 'npm run -s search'`,
+      "~~~",
+      "",
+      "````markdown",
+      "```sh",
+      "npm run motion:frames",
+      "```",
+      "````",
+    ].join("\n");
+    expect(cited(text)).toEqual(["npm run deck", "npm run -s search"]);
+    expect(missing(text)).toEqual([]);
+  });
+
+  it("keeps fenced scripts out of ADRs", () => {
+    const text = adr("```sh\nnpm run motion:frames\n```", "Inline `npm run pr:ready`.");
+    expect(cited(text, "docs/adr/0999-example.md")).toEqual(["npm run pr:ready"]);
+  });
+
+  it("leaves fenced paths and symbols out of the check", () => {
     const text = [
       "```sh",
       "cat `src/lib/gone.ts` # `nonExistentRepoHelper()`",
@@ -348,6 +403,8 @@ describe("the docs' names", () => {
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",
         "docs/agents/search-words.md: searchSetData()",
+        "docs/agents/search-words.md: npm run -s scryfall:search",
+        ".claude/skills/modern-web-guidance/SKILL.md: npm run -s web:guidance",
         ".claude/skills/verify-localcardboard/SKILL.md: src/db/search/command.ts",
         ".claude/skills/verify-localcardboard/features/deck.md: npm run -s deck",
       ]),
