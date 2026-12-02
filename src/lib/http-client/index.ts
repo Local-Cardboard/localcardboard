@@ -11,7 +11,11 @@ import { errorMessage } from "@/lib/error-message";
 import { appVersion } from "@/lib/version";
 import { isScryfall, scryfallPace, type ScryfallPace } from "./scryfall-pace";
 import { refusesScryfall } from "./scryfall-refusal";
-import { scryfallTransport, type ScryfallStandIn } from "./scryfall-transport";
+import {
+  scryfallTransport,
+  validateRequestHeaders,
+  type ScryfallStandIn,
+} from "./scryfall-transport";
 
 // Every request to Scryfall and MTGJSON, API and file download alike, names the
 // app, its version and a way to reach us (decision 36), and every one to Scryfall waits
@@ -99,15 +103,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
   async function request(url: string, accept: string, answers: readonly number[] = []) {
-    if (!isScryfall(url)) return send(url, accept, answers);
-    const turn = previousScryfallRequest.then(() => send(url, accept, answers));
+    const headers = { "User-Agent": userAgent, Accept: accept };
+    validateRequestHeaders(headers);
+    if (!isScryfall(url)) return send(url, headers, answers);
+    const turn = previousScryfallRequest.then(() => send(url, headers, answers));
     previousScryfallRequest = turn.catch(() => undefined);
     return turn;
   }
 
   async function send(
     url: string,
-    accept: string,
+    headers: Record<string, string>,
     answers: readonly number[],
     hops = 0,
   ): Promise<Response> {
@@ -121,7 +127,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // sends a request again by itself as fetch does after a 421. A network error comes back
     // as a value, so a failure of the pace itself, which nothing retries, is all that
     // rejects.
-    const headers = { "User-Agent": userAgent, Accept: accept };
     const sendOnce = async (): Promise<Sent> => {
       const unsent = new AbortController();
       let send: () => Promise<Response>;
@@ -160,7 +165,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       if (location) {
         await response.body?.cancel();
         if (hops >= MAX_REDIRECTS) throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
-        return send(new URL(location, url).href, accept, answers, hops + 1);
+        return send(new URL(location, url).href, headers, answers, hops + 1);
       }
       if (response.ok || answers.includes(response.status)) return response;
       const limited = response.status === 429;
