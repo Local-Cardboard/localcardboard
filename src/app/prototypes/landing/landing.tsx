@@ -218,6 +218,7 @@ export function HomeScreenPrototype({
           openKey={openKey}
           initial={initial.text}
           selectInitial={initial.select}
+          distance={distance}
           anchor={anchor}
           advancedAnchor={advancedAnchor}
           recent={recent}

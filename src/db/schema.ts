@@ -333,12 +333,22 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
 
 const FACE_BREAK = sql.raw("E'\\x1f'");
 
-// Each face's name and the whole name as an exact name (`!`) matches them (nameAsMatched),
-// a card with several faces being named after them joined by " // " (Fire // Ice). The
-// exact names index is built on it, so a condition that spells it any other way misses
-// the index (decision 123).
-export function exactNamesOf(printing: { name: SQLWrapper }): SQL {
-  const faces = sql`replace(${printing.name}, ' // ', ${FACE_BREAK})`;
+// A face can itself contain " // " on a printing with more than one face.
+// Read the face JSON only for names with at least two separators, so scans for
+// negated exact names usually need only the stored name.
+export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }): SQL {
+  const { name, data } = printing;
+  const parts = sql`replace(${name}, ' // ', ${FACE_BREAK})`;
+  const recordedFaces = data
+    ? Array.from({ length: MOST_FACES }, (_, number) => {
+        const face = sql.raw(String(number));
+        return sql`COALESCE(${FACE_BREAK} || (${data}->'card_faces'->${face}->>'name'), '')`;
+      })
+    : [];
+  const faces = data
+    ? sql`${parts} || CASE WHEN ${name} LIKE '% // % // %'
+        THEN ${sql.join(recordedFaces, sql` || `)} ELSE '' END`
+    : parts;
   return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
 }
 

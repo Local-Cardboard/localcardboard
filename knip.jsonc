@@ -25,6 +25,7 @@
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
+    "test/probe-scryfall-headers.ts",
     "test/scryfall-pace-sender.ts",
     "test/scryfall-tripwire.ts",
     "test/scryfall-waiting-command.ts",

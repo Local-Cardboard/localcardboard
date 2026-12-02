@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { cardPrinting, cardSet } from "@/db/schema";
+import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
 import type { Part, Term } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, setsNamed } from "@/lib/search/words";
@@ -7,8 +7,8 @@ import { blockCondition, setGroupCondition } from "./blocks";
 import { inList } from "./compare";
 import { funnyPrinting } from "./joke-printings";
 import { layoutIn, token } from "./layout-lookup";
-import { isCurrent, setTypeIs } from "./set-lookup";
-import { collectorNumberCompared, setNamed } from "./sets";
+import { setTypeIs } from "./set-lookup";
+import { anyPrintingInSetsNamedByCode, collectorNumberCompared } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
 // 55; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
@@ -191,11 +191,6 @@ function hasExtra(matches: SQL): SQL {
 // 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088; t:pest s:"stx, tstx" gives 2
 // cards, as s:stx,tstx does, and s:" tstx" 1 (Nov 24, 2026; #635).
 function setCodesShow(value: string): SQL[] {
-  return readValue(setsNamed(value), "s").map((typed) => {
-    const code = sql`lower(${typed})`;
-    const byCode = sql`(EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = ${code} AND ${isCurrent(cardSet)})
-      OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = ${code}))`;
-    const shows = hasExtra(setNamed(typed));
-    return sql`(${byCode} AND ${shows})`;
-  });
+  const typed = readValue(setsNamed(value), "s");
+  return [anyPrintingInSetsNamedByCode(typed, extraPrinting)];
 }

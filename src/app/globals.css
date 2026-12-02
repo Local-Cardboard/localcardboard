@@ -156,7 +156,86 @@
   --out-of-stock-border: var(--sand-7);
   --out-of-stock-text: var(--sand-11);
 
-  --radius: 0.625rem;
+  /* Spacing ladder mirrored in Paper (4px base; matches Tailwind spacing 0.5..12). */
+  --space-0-5: 0.125rem;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-7: 1.75rem;
+  --space-8: 2rem;
+  --space-9: 2.25rem;
+  --space-10: 2.5rem;
+  --space-11: 2.75rem;
+  --space-12: 3rem;
+
+  /* Corner radius ladder codified from the Search Palette and Search Palette Printings boards. */
+  --radius: 0.5rem;
+  --radius-xs: 0.125rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 0.875rem;
+  --radius-4xl: 1rem;
+  --radius-5xl: 1.25rem;
+
+  /* Search palette container geometry (600x480 shell; 348px main + 252px detail). */
+  --search-palette-width: 37.5rem;
+  --search-palette-height: 30rem;
+  --search-palette-header-height: var(--space-10);
+  --search-palette-footer-height: var(--space-9);
+  --search-palette-main-width: 21.75rem;
+  --search-palette-detail-width: 15.75rem;
+  --search-palette-tabs-width: 12.625rem;
+
+  /* Surface elevation, selection rings and image outlines (light). */
+  --shadow-popover: 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);
+  --shadow-card:
+    inset 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 6px -2px rgb(0 0 0 / 0.04);
+  --shadow-card-hover:
+    inset 0 0 0 1px rgb(0 0 0 / 0.14), 0 2px 4px rgb(0 0 0 / 0.07),
+    0 4px 10px -2px rgb(0 0 0 / 0.06);
+  --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 0 0 / 0.12);
+  --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
+  /* A keycap's label, a touch wider than body text. */
+  --tracking-kbd: 0.01em;
+  --shadow-tab-active:
+    inset 0 0 0 1px color-mix(in oklab, var(--accent-border) 40%, transparent),
+    0 1px 3px rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-selection-ring: 0 0 0 2px var(--popover), 0 0 0 4px var(--accent-border);
+  --image-outline: rgb(0 0 0 / 0.1);
+
+  /* Motion scale: transitions.dev's motion tokens (transitions-polish). Pick a token by what
+     the motion does, never by the nearest number (DESIGN.md, "Motion"). */
+  --duration-stagger: 40ms; /* per-item stagger offset */
+  --duration-micro: 80ms; /* intent delay, sequencing beat, shake segment */
+  --duration-quick: 150ms; /* modal/dropdown close, text swap, tooltip appear */
+  --duration-fast: 250ms; /* icon swap, modal/dropdown open, tabs sliding, page slide */
+  --duration-medium: 350ms; /* panel close, toast close */
+  --duration-slow: 400ms; /* panel open, skeleton reveal, input clear */
+  --duration-very-slow: 500ms; /* emphasis, badge appear, text reveal, success check */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1); /* surface open + close, slide, resize */
+  --ease-in-out: ease-in-out; /* icon swap, text swap, text reveal */
+  --ease-out: ease-out; /* tooltip, hover and press colour changes */
+  --ease-linear: linear; /* shimmer, spinner, discrete visibility */
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1); /* badge pop open; entrances only */
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1); /* bouncy hover-out return */
+  --distance-micro: 4px; /* text swap, small group entrance */
+  --distance-small: 6px; /* error shake (small segment) */
+  --distance-base: 8px; /* page slide, badge reveal, error shake (large segment) */
+  --distance-medium: 12px; /* text reveal, input clear */
+  --distance-large: 30px; /* check badge appear */
+  --scale-large: 0.96; /* modal open / close */
+  --scale-medium: 0.97; /* dropdown open */
+  --scale-small: 0.98; /* tooltip open */
+  --scale-tiny: 0.99; /* dropdown close */
+  --blur-small: 2px; /* icon swap, text swap, input clear */
+  --blur-medium: 3px; /* page slide, text reveal */
+  --blur-large: 8px; /* success check open */
 }
 
 body {
@@ -224,13 +303,24 @@ body {
   --color-out-of-stock-border: var(--out-of-stock-border);
   --color-out-of-stock-text: var(--out-of-stock-text);
 
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-2xl: var(--radius-2xl);
+  --radius-3xl: var(--radius-3xl);
+  --radius-4xl: var(--radius-4xl);
+  --radius-5xl: var(--radius-5xl);
+
+  --shadow-popover: var(--shadow-popover);
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
+  --shadow-primary-action: var(--shadow-primary-action);
+  --shadow-kbd: var(--shadow-kbd);
+  --tracking-kbd: var(--tracking-kbd);
+  --shadow-tab-active: var(--shadow-tab-active);
+  --shadow-selection-ring: var(--shadow-selection-ring);
 }
 
 .dark {
@@ -287,6 +377,15 @@ body {
   --out-of-stock-bg: var(--sand-2);
   --out-of-stock-border: var(--sand-7);
   --out-of-stock-text: var(--sand-11);
+
+  /* Dark surfaces collapse stacked light shadows to crisp low-opacity white rings. */
+  --shadow-popover: 0 20px 50px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
+  --shadow-card: inset 0 0 0 1px rgb(255 255 255 / 0.09);
+  --shadow-card-hover: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.28);
+  --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
+  --shadow-tab-active: inset 0 0 0 1px color-mix(in oklab, var(--accent-border) 55%, transparent);
+  --image-outline: rgb(255 255 255 / 0.1);
 }
 
 /* Separate increased-contrast overrides per appearance (.dark wins after :root).

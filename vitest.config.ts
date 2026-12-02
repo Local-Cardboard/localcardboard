@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-import { maxWorkersFor } from "./test/local-postgres-workers.js";
+import { workerBudgetFor } from "./test/local-postgres-workers.js";
 import { chooseTestDatabase, LOCAL_SOCKET } from "./test/test-database.js";
 
 const checkout = fileURLToPath(new URL(".", import.meta.url));
@@ -15,7 +15,7 @@ export default defineConfig(async () => {
   // give 1. At most 6, and on this machine's Postgres no more than the connections other
   // sessions leave free allow (test/local-postgres-workers.ts). The global setup refuses a
   // --maxWorkers above that count there.
-  const allowedLocalWorkers = await maxWorkersFor(testDatabase, process.env);
+  const { limit, capacity } = await workerBudgetFor(testDatabase, process.env);
   return {
     resolve: {
       alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
@@ -33,7 +33,7 @@ export default defineConfig(async () => {
       hookTimeout: 60_000,
       // On Postgres each worker gets a database of its own (test/worker-databases.ts);
       // on PGlite each file has its own. Either way files run in parallel.
-      provide: { testDatabase, allowedLocalWorkers },
+      provide: { testDatabase, allowedLocalWorkers: limit, localWorkerCapacity: capacity },
       // No test sends to Scryfall (decision 139): with this set, in every test and every
       // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
       // once, in a command started with an environment of its own too, as each worker is
@@ -57,7 +57,7 @@ export default defineConfig(async () => {
       globalSetup: ["test/worker-databases.ts"],
       // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
       setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],
-      ...(testDatabase.kind !== "pglite" && { maxWorkers: allowedLocalWorkers }),
+      ...(testDatabase.kind !== "pglite" && { maxWorkers: limit }),
     },
   };
 });

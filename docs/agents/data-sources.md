@@ -5,7 +5,7 @@
 - Obtain stock only through routes the shop agreed to. Never scrape TCGplayer, Shopify or any storefront.
 - `data/shops.json` is the shop list. Change it through a PR and load it with `npm run import:shops` (usage comment in `src/imports/shops.ts`). It and the database hold public shop details only. Outreach notes and private contacts stay in the shop tracker. A shop leaves the site with `"listed": false` and is never deleted (glossary, "Listed"). List Magic events only.
 - After running `import:shops` by hand, read its warnings. The run loads the whole file even when a shop loses its hours, weekly events or listing, and prints one line for each kind of loss with the shops' slugs. To undo an unintended loss, load the last good file.
-- Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them. Card images are linked from Scryfall (decision 4).
+- Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them. The one exception is the search palette's foil shimmer over foil printings ([decision 156](../adr/0156-foil-shimmer-over-scryfall-images.md)). Card images are linked from Scryfall (decision 4).
 - Show set and card symbols from our own copy, not Scryfall's links. Scryfall advises against hotlinking set symbols because it redraws them. The nightly Scryfall import is to download a symbol only when it is new or redrawn (not built yet; `src/lib/scryfall/import.ts`). The search palette prototype still links them.
 - Keep shop API keys and the database URL in server environment variables. Keep secrets out of the repository.
 
