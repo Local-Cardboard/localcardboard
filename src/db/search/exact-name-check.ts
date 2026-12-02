@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
-import { readSearch } from "@/lib/search/reader";
+import { readSearch, unpairedBracket } from "@/lib/search/reader";
 import { exactNameCondition, exactNameInput } from "./exact-name";
 
 interface NamedPrinting {
@@ -20,7 +20,7 @@ function readExactName(name: string) {
   const quote = /["“”]/u.test(name) ? "'" : '"';
   for (const text of [`!${quote}${name}${quote}`, `!${name}`]) {
     const reading = readSearch(text);
-    if (!reading.ok || reading.unclosed !== "" || reading.skipped.length > 0) continue;
+    if (!reading.ok || reading.skipped.length > 0 || unpairedBracket(reading)) continue;
     const term = reading.root;
     if (
       term?.type === "term" &&
