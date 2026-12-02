@@ -6,7 +6,7 @@ export const UNSTORABLE_PROBLEM =
   "has U+0000 or half of a surrogate pair, which Postgres can't store";
 
 export function hasNulCharacter(text: string): boolean {
-  return text.includes("\0");
+  return /\0/.test(text);
 }
 
 export function hasUnpairedSurrogate(text: string): boolean {

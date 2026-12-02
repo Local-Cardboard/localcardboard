@@ -854,6 +854,11 @@ describe("the stock table's rules, on a write", () => {
         "heavily_played or damaged, not mint",
     ],
     ["language", shock({ lang: "xx" }), "a stock line's language must be a Scryfall code, not xx"],
+    [
+      "missing language",
+      shock({ lang: undefined as never }),
+      "a stock line's language must be a Scryfall code, not undefined",
+    ],
     ["count", shock({ quantity: -1 }), "a stock line's count must be 0 or more, not -1"],
     [
       "printing",
