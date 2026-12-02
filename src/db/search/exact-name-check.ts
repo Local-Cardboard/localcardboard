@@ -3,7 +3,7 @@ import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { readSearch } from "@/lib/search/reader";
-import { exactNameCondition, exactNameInput } from "./names";
+import { exactNameCondition, exactNameInput } from "./exact-name";
 
 interface NamedPrinting {
   id: string;

@@ -11,11 +11,12 @@ import {
   phraseCaseFolded,
 } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
-import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
+import { cardPrinting, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, readSearch, type Part, type Term } from "@/lib/search/reader";
 import { asNameWord } from "@/lib/search/words";
+import { exactNameCondition, exactNameInput } from "./exact-name";
 import type { WordGroup } from "./word-group";
 
 // Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
@@ -104,40 +105,11 @@ function foundOnce(condition: SQL): SQL {
 
 const flavorName = flavorNameOf(cardPrinting);
 
-export function exactNameInput(value: string) {
-  const read = marksAsRead(value);
-  return { matched: nameWordAsMatched(read), letters: nameLettersAsRead(read) };
-}
-
-export function exactNameCondition({
-  matched,
-  letters,
-}: {
-  matched: string | SQL;
-  letters: string | SQL;
-}): SQL {
-  if (matched === "") return sql`TRUE`;
-  const isName = sql`${exactNamesOf(cardPrinting)} @> ARRAY[${matched}::text]`;
-  const isFlavorName = sql`${nameAsMatched(flavorName.whole)} = ${matched}`;
-  const inFlavorName = flavorNameIs(foldName(sql`${letters}::text`), isFlavorName);
-  const empty = typeof matched === "string" ? sql`` : sql`${matched} = '' OR `;
-  return sql`(${empty}${isName} OR ${inFlavorName})`;
-}
-
 // The first two tests are the ones the folded flavour name index answers; every flavour
 // name that `test` accepts passes them too.
 function flavorNameHolds(folded: SQL, test: SQL): SQL {
   return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
     AND ${test})`;
-}
-
-// For an exact name: the flavour name folds to `folded` whole, which the folded flavour
-// name index answers however short it is, where its LIKE read all 711 flavour names for
-// one of under three letters (`!x` took 25 ms; LOC-156). Every flavour name `test`
-// accepts passes it too: foldName keeps the letters and digits of what nameAsMatched
-// keeps.
-function flavorNameIs(folded: SQL, test: SQL): SQL {
-  return sql`(${flavorName.present} AND ${flavorName.folded} = ${folded} AND ${test})`;
 }
 
 // "Did you mean" (spec #35 user story 4). The search's typed name words:
