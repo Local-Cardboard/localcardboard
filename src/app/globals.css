@@ -201,6 +201,8 @@
     0 4px 10px -2px rgb(0 0 0 / 0.06);
   --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 0 0 / 0.12);
   --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
+  /* A keycap's label, a touch wider than body text. */
+  --tracking-kbd: 0.01em;
   --shadow-tab-active:
     inset 0 0 0 1px color-mix(in oklab, var(--accent-border) 40%, transparent),
     0 1px 3px rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
@@ -316,6 +318,7 @@ body {
   --shadow-card-hover: var(--shadow-card-hover);
   --shadow-primary-action: var(--shadow-primary-action);
   --shadow-kbd: var(--shadow-kbd);
+  --tracking-kbd: var(--tracking-kbd);
   --shadow-tab-active: var(--shadow-tab-active);
   --shadow-selection-ring: var(--shadow-selection-ring);
 }

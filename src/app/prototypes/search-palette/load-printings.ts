@@ -41,7 +41,6 @@ type RawPrintingRow = {
   collector_number: string;
   released_at: string;
   artist: string;
-  lang: string;
   finishes: string[] | null;
   image: string | null;
   thumb: string | null;
@@ -137,7 +136,7 @@ export async function loadPalettePrintings(
   const area = areaOf(distance);
   const ofCard = isOfCard(key);
 
-  const [rawRows, shopStock] = await Promise.all([
+  const [rows, shopStock] = await Promise.all([
     db.execute<RawPrintingRow>(
       sql`
         SELECT
@@ -154,7 +153,6 @@ export async function loadPalettePrintings(
             NULLIF(${cardPrinting.data}->'card_faces'->0->>'artist', ''),
             'Unknown artist'
           ) AS artist,
-          ${cardPrinting.lang} AS lang,
           CASE
             WHEN jsonb_typeof(${cardPrinting.data}->'finishes') = 'array'
               THEN ARRAY(SELECT jsonb_array_elements_text(${cardPrinting.data}->'finishes'))
@@ -200,10 +198,7 @@ export async function loadPalettePrintings(
     cardStock(db, key, { area }),
   ]);
 
-  if (rawRows.length === 0) return null;
-
-  const hasEnglish = rawRows.some((r) => r.lang === "en");
-  const visibleRows = hasEnglish ? rawRows.filter((r) => r.lang === "en") : rawRows;
+  if (rows.length === 0) return null;
 
   const linesByPrinting = new Map<string, CardStockLine[]>();
   for (const line of shopStock) {
@@ -213,13 +208,13 @@ export async function loadPalettePrintings(
   }
 
   const allShops = summarizeShops(shopStock);
-  const firstRow = visibleRows[0]!;
+  const firstRow = rows[0]!;
   let representative = firstRow;
-  for (const row of visibleRows) {
+  for (const row of rows) {
     if (row.rep_rank < representative.rep_rank) representative = row;
   }
 
-  const printings: CardPrintingOption[] = visibleRows.map((row) => {
+  const printings: CardPrintingOption[] = rows.map((row) => {
     const shops = summarizeShops(linesByPrinting.get(row.scryfall_id) ?? []);
     let lowestCents: number | null = null;
     for (const shop of shops) {

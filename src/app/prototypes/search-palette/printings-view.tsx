@@ -21,6 +21,7 @@ import type {
 } from "./printings-types";
 
 type StockGroup = "in-stock" | "no-stock";
+const STOCK_GROUPS: readonly StockGroup[] = ["in-stock", "no-stock"];
 
 const CONDITION_LABEL: Record<string, string> = {
   NM: "NM",
@@ -122,10 +123,12 @@ function printingMetaLine(printing: CardPrintingOption): string {
   return parts.join(" · ");
 }
 
+// A shop's copies can differ in finish and condition, so the line names every one, and
+// the price reads as the lowest of them.
 function shopDetailLine(shop: PrintingShopSummary): string {
   const parts: string[] = [];
-  if (shop.finishes[0]) parts.push(formatFinish(shop.finishes[0]));
-  if (shop.conditions[0]) parts.push(formatCondition(shop.conditions[0]));
+  if (shop.finishes.length > 0) parts.push(shop.finishes.map(formatFinish).join(" / "));
+  if (shop.conditions.length > 0) parts.push(shop.conditions.map(formatCondition).join(" / "));
   if (shop.copies !== null) {
     parts.push(shop.copies === 1 ? "1 copy" : `${shop.copies} copies`);
   }
@@ -133,6 +136,18 @@ function shopDetailLine(shop: PrintingShopSummary): string {
     parts.push(`${shop.distanceMiles.toFixed(1)} mi`);
   }
   return parts.join(" · ");
+}
+
+function shopPriceLabel(shop: PrintingShopSummary): string | null {
+  if (!shop.lowestPrice) return null;
+  const mixed = shop.finishes.length > 1 || shop.conditions.length > 1;
+  return mixed ? `from ${shop.lowestPrice}` : shop.lowestPrice;
+}
+
+// checkVisibility() came in Safari 17.4. On Safari 16.4 (decision 91), a tile with no box is hidden.
+function isRendered(el: HTMLElement): boolean {
+  const checkable = el as Partial<Pick<HTMLElement, "checkVisibility">>;
+  return checkable.checkVisibility ? el.checkVisibility() : el.getClientRects().length > 0;
 }
 
 function areaLabel(distance: PaletteDistance): string {
@@ -161,7 +176,7 @@ function findSpatialNeighbor(
   const fallback: { el: HTMLElement; score: number }[] = [];
 
   for (const el of candidates) {
-    if (el === current || !el.checkVisibility()) continue;
+    if (el === current || !isRendered(el)) continue;
     const rect = el.getBoundingClientRect();
     let gap: number;
     let overlaps: boolean;
@@ -238,6 +253,8 @@ export function PrintingsDrillIn({
   cardName,
   data,
   loading,
+  failed,
+  onRetry,
   distance,
   headerRef,
   hasAdvanced,
@@ -248,6 +265,8 @@ export function PrintingsDrillIn({
   cardName: string;
   data: CardPrintingsResponse | null | undefined;
   loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
   distance: PaletteDistance;
   headerRef: React.RefObject<HTMLDivElement | null>;
   hasAdvanced: boolean;
@@ -284,8 +303,9 @@ export function PrintingsDrillIn({
   const group: StockGroup = groupOverride ?? defaultGroup;
   const shown = group === "in-stock" ? inStock : noStock;
 
-  const activePrinting =
-    shown.find((p) => p.scryfallId === selectedId) ?? shown[0] ?? pickDefaultPrinting(data);
+  // Nothing is selected when the filter or group shows no printings.
+  const activePrinting: CardPrintingOption | undefined =
+    shown.find((p) => p.scryfallId === selectedId) ?? shown[0];
 
   const switchGroup = React.useCallback((next: StockGroup) => {
     setGroupOverride((prev) => {
@@ -317,8 +337,15 @@ export function PrintingsDrillIn({
       const root = rootRef.current;
       const popup = root?.closest('[role="dialog"]');
       if (!popup) return;
+      // Tab switches the group from the filter. From the grid, the shops and the actions,
+      // it moves focus as usual.
       const active = document.activeElement;
-      if (active && active !== document.body && !popup.contains(active)) return;
+      const fromFilter =
+        !active ||
+        active === document.body ||
+        active === popup ||
+        active === filterInputRef.current;
+      if (!fromFilter) return;
       e.preventDefault();
       e.stopPropagation();
       toggleGroup();
@@ -341,13 +368,6 @@ export function PrintingsDrillIn({
       e.preventDefault();
       e.stopPropagation();
       onBack();
-      return;
-    }
-
-    if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleGroup();
       return;
     }
 
@@ -397,6 +417,22 @@ export function PrintingsDrillIn({
         onConfirmPrinting(activePrinting);
       }
     }
+  };
+
+  const handleTabsKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const index = STOCK_GROUPS.indexOf(group);
+    let nextIndex: number | undefined;
+    if (e.key === "ArrowRight") nextIndex = (index + 1) % STOCK_GROUPS.length;
+    else if (e.key === "ArrowLeft")
+      nextIndex = (index - 1 + STOCK_GROUPS.length) % STOCK_GROUPS.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = STOCK_GROUPS.length - 1;
+    const next = nextIndex === undefined ? undefined : STOCK_GROUPS[nextIndex];
+    if (nextIndex === undefined || !next) return;
+    e.preventDefault();
+    e.stopPropagation();
+    switchGroup(next);
+    tabRefs.current[nextIndex]?.focus();
   };
 
   const activeTabIndex = group === "in-stock" ? 0 : 1;
@@ -481,6 +517,7 @@ export function PrintingsDrillIn({
                   data-t-tabs=""
                   data-tabs-mode="palette"
                   style={pillStyle}
+                  onKeyDown={handleTabsKeyDown}
                 >
                   <span
                     data-t-tabs-pill=""
@@ -530,7 +567,19 @@ export function PrintingsDrillIn({
                 aria-label={`${cardName} printings`}
                 data-takeover="printings-grid-scroll"
               >
-                {loading && allPrintings.length === 0 ? (
+                {failed ? (
+                  <div data-takeover="grid-empty">
+                    <p className="text-sm font-medium text-foreground">
+                      Couldn’t load the printings.
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Check your connection and try again.
+                    </p>
+                    <ButtonBase type="button" data-takeover="empty-action" onClick={onRetry}>
+                      Try again
+                    </ButtonBase>
+                  </div>
+                ) : loading && allPrintings.length === 0 ? (
                   <div data-takeover="printings-grid">
                     {Array.from({ length: 6 }, (_, idx) => (
                       <div key={idx} data-takeover="printing-skeleton" aria-hidden="true" />
@@ -651,12 +700,21 @@ export function PrintingsDrillIn({
                         <span data-takeover="shop-card-top">
                           <span data-takeover="shop-card-name">{shop.name}</span>
                           {shop.lowestPrice && (
-                            <span data-takeover="shop-card-price">{shop.lowestPrice}</span>
+                            <span data-takeover="shop-card-price">{shopPriceLabel(shop)}</span>
                           )}
                         </span>
                         <span data-takeover="shop-card-detail">{shopDetailLine(shop)}</span>
                       </ButtonBase>
                     ))}
+                  </div>
+                ) : !activePrinting ? (
+                  <div data-takeover="stock-empty-card">
+                    <p className="text-xs leading-4 font-medium text-foreground">
+                      No printing selected
+                    </p>
+                    <p className="text-xs leading-4 text-muted-foreground">
+                      Clear the filter or switch groups to pick a printing.
+                    </p>
                   </div>
                 ) : (
                   <div data-takeover="stock-empty-card">

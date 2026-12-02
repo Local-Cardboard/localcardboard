@@ -49,8 +49,11 @@ export type Anchor = { top: number; left: number; width: number; height: number 
 type Answer = { mode: "name" | "syntax"; names: Suggestion[]; confident: boolean; text: string };
 
 const EMPTY_ANSWER: Answer = { mode: "name", names: [], confident: false, text: "" };
+// Stock and shop prices change, so a card's printings are asked for again once they are five
+// minutes old. The old answer shows until the new one arrives.
+const PRINTINGS_LIFETIME_MS = 5 * 60_000;
 const printingsCache = new Map<string, Promise<CardPrintingsResponse | null>>();
-const printingsValueCache = new Map<string, CardPrintingsResponse | null>();
+const printingsValueCache = new Map<string, { data: CardPrintingsResponse | null; at: number }>();
 
 function printingsKey(s: Suggestion, distance: PaletteDistance): string {
   return `${s.cardKey}|${s.face}|${distance}`;
@@ -61,6 +64,8 @@ function loadPrintings(
   distance: PaletteDistance,
 ): Promise<CardPrintingsResponse | null> {
   const id = printingsKey(s, distance);
+  const known = printingsValueCache.get(id);
+  if (known && Date.now() - known.at > PRINTINGS_LIFETIME_MS) printingsCache.delete(id);
   let found = printingsCache.get(id);
   if (!found) {
     const q = new URLSearchParams({ key: s.cardKey, face: s.face, distance });
@@ -70,7 +75,7 @@ function loadPrintings(
         return r.json() as Promise<CardPrintingsResponse | null>;
       })
       .then((data) => {
-        printingsValueCache.set(id, data);
+        printingsValueCache.set(id, { data, at: Date.now() });
         const top = pickDefaultPrinting(data);
         if (top?.image) new Image().src = top.image;
         if (data) {
@@ -118,37 +123,49 @@ function useSuggest(text: string, distance: PaletteDistance): Answer {
   return trimmed ? answer : EMPTY_ANSWER;
 }
 
+type CardPrintingsState = {
+  data: CardPrintingsResponse | null | undefined;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+};
+
 function useCardPrintings(
   s: Suggestion | undefined,
   distance: PaletteDistance,
-): { data: CardPrintingsResponse | null | undefined; loading: boolean } {
+): CardPrintingsState {
   const id = s ? printingsKey(s, distance) : "";
-  const [state, setState] = React.useState<{
-    id: string;
-    data: CardPrintingsResponse | null;
-  } | null>(() => {
-    if (!id || !printingsValueCache.has(id)) return null;
-    return { id, data: printingsValueCache.get(id) ?? null };
-  });
+  const [attempt, setAttempt] = React.useState(0);
+  const [settled, setSettled] = React.useState<{ id: string; failed: boolean } | null>(null);
 
   React.useEffect(() => {
     if (!s) return;
-    if (printingsValueCache.has(id)) return;
     let live = true;
-    void loadPrintings(s, distance)
-      .then((data) => live && setState({ id, data }))
-      .catch(() => {});
+    loadPrintings(s, distance).then(
+      () => {
+        if (live) setSettled({ id, failed: false });
+      },
+      () => {
+        if (live) setSettled({ id, failed: true });
+      },
+    );
     return () => {
       live = false;
     };
-  }, [s, distance, id]);
+  }, [s, distance, id, attempt]);
 
-  if (!s) return { data: undefined, loading: false };
-  if (state?.id === id) return { data: state.data, loading: false };
-  if (printingsValueCache.has(id)) {
-    return { data: printingsValueCache.get(id) ?? null, loading: false };
+  const retry = React.useCallback(() => {
+    setSettled(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  if (!s) return { data: undefined, loading: false, failed: false, retry };
+  const known = printingsValueCache.get(id);
+  if (known) return { data: known.data, loading: false, failed: false, retry };
+  if (settled?.id === id && settled.failed) {
+    return { data: undefined, loading: false, failed: true, retry };
   }
-  return { data: undefined, loading: true };
+  return { data: undefined, loading: true, failed: false, retry };
 }
 
 type SetItem = {
@@ -1694,6 +1711,8 @@ function PaletteInner({
         cardName={drillCard.name}
         data={printingsState.data}
         loading={printingsState.loading}
+        failed={printingsState.failed}
+        onRetry={printingsState.retry}
         distance={distance}
         headerRef={headerRef}
         hasAdvanced={Boolean(goo)}
