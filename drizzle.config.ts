@@ -7,7 +7,6 @@ export default defineConfig({
   schema: ["./src/db/schema.ts", "./src/db/card-names.ts"],
   out: "./drizzle",
   dbCredentials: {
-    // Only db:migrate connects; db:generate works without it.
     url: process.env.DATABASE_URL ?? "",
   },
 });
