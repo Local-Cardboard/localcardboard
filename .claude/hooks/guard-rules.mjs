@@ -241,12 +241,63 @@ function variantsOf(lists, hits) {
 }
 
 const RUNS_A_COMMAND = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+const PATH_TESTS = new Set(["-path", "-ipath", "-wholename", "-iwholename"]);
+const FIND_WITH_ARGUMENT = new Set([
+  ...PATH_TESTS,
+  "-name",
+  "-iname",
+  "-D",
+  "-amin",
+  "-anewer",
+  "-atime",
+  "-cmin",
+  "-cnewer",
+  "-context",
+  "-ctime",
+  "-files0-from",
+  "-fls",
+  "-fprint",
+  "-fprint0",
+  "-fstype",
+  "-gid",
+  "-group",
+  "-ilname",
+  "-inum",
+  "-iregex",
+  "-links",
+  "-lname",
+  "-maxdepth",
+  "-mindepth",
+  "-mmin",
+  "-mtime",
+  "-perm",
+  "-printf",
+  "-regex",
+  "-regextype",
+  "-samefile",
+  "-size",
+  "-type",
+  "-uid",
+  "-used",
+  "-user",
+  "-xtype",
+]);
+
+function* findTerms(args) {
+  for (let i = 0; i < args.length; i++) {
+    const test = args[i];
+    yield i;
+    if (RUNS_A_COMMAND.has(test)) i = commandEnd(args, i);
+    else if (test === "-fprintf") i += 2;
+    else if (FIND_WITH_ARGUMENT.has(test) || test.startsWith("-newer")) i++;
+  }
+}
 
 // Each command find runs (-exec … ; or +) is checked as a command of its own, once for
 // each path find hands {} (`foundPaths`). Only the tests before it narrow those paths, as
 // find runs it before the tests after it.
 function checkFoundCommands(args, fields, state, depth, hits) {
-  for (let i = 0; i < args.length; i++) {
+  for (const i of findTerms(args)) {
     if (!RUNS_A_COMMAND.has(args[i])) continue;
     const end = commandEnd(args, i);
     const runs = new Map();
@@ -258,7 +309,6 @@ function checkFoundCommands(args, fields, state, depth, hits) {
       const command = { words: each.map(wordOf), redirects: [], pipeline: -1 };
       checkSimple(command, [], [copyOf(state)], depth, hits);
     }
-    i = end;
   }
 }
 
@@ -269,59 +319,50 @@ function commandEnd(args, i) {
   return end;
 }
 
-// find's words past the commands it runs (-exec … ;), so none of theirs reads as a test.
-function findTests(args) {
-  const tests = [];
-  for (let i = 0; i < args.length; i++) {
-    if (RUNS_A_COMMAND.has(args[i])) i = commandEnd(args, i);
-    else tests.push(args[i]);
-  }
-  return tests;
-}
-
-const PATH_TESTS = new Set(["-path", "-ipath", "-wholename", "-iwholename"]);
-
-function findTakes(tests) {
-  if (tests.some((test) => UNFILTERED_FIND_OPERATORS.has(test))) return () => true;
+function findTakes(args, fields, home) {
+  const names = [];
+  let hasPath = false;
+  let unfiltered = false;
   const alternatives = [[]];
-  for (let i = 0; i < tests.length; i++) {
-    const test = tests[i];
-    if (test === "-o" || test === "-or") alternatives.push([]);
+  for (const i of findTerms(args)) {
+    const test = args[i];
+    if (UNFILTERED_FIND_OPERATORS.has(test)) unfiltered = true;
+    else if (test === "-o" || test === "-or") alternatives.push([]);
     else if (test === "-name" || test === "-iname" || PATH_TESTS.has(test)) {
-      const value = tests[++i] ?? "*";
-      if (value.includes(UNKNOWN) || /\[[:.=]/.test(value)) continue;
       const fullPath = PATH_TESTS.has(test);
+      if (fullPath) hasPath = true;
+      else names.push(fields[i + 1] ?? "*");
+      const value = args[i + 1] ?? "*";
+      if (value.includes(UNKNOWN) || /\[(?:[:.=]|[!^]?\]|[^\]]*\\)/.test(value)) continue;
       const pattern = globRegex(value, {
         dots: true,
         fold: test.startsWith("-i"),
         slashes: fullPath,
       });
-      alternatives.at(-1).push({ fullPath, pattern });
+      const name = basename(value).toLowerCase();
+      const safeName = /^[\w-][\w.-]*$/.test(name) && !isSecret(join(home, name), home);
+      alternatives.at(-1).push({ fullPath, pattern, safeName });
     }
   }
-  return (name, printed) =>
-    alternatives.some((tests) =>
-      tests.every(({ fullPath, pattern }) => {
-        const candidate = fullPath ? printed : name;
-        return candidate === undefined || pattern.test(candidate);
-      }),
-    );
+  const branches = unfiltered ? [[]] : alternatives;
+  return {
+    names,
+    checkNestedNames: hasPath && branches.some((branch) => !branch.some((test) => test.safeName)),
+    takes: (name, printed) =>
+      branches.some((branch) =>
+        branch.every(({ fullPath, pattern }) => {
+          const candidate = fullPath ? printed : name;
+          return candidate === undefined || pattern.test(candidate);
+        }),
+      ),
+  };
 }
 
 // The paths find hands {}: each start folder, unless every -name test misses it, and what
 // below it the tests can take: the start's own entries and each secret the guard knows of at
 // any depth.
 function foundPaths(args, fields, state) {
-  const names = args.flatMap((arg, index) =>
-    arg === "-name" || arg === "-iname" ? [fields[index + 1] ?? "*"] : [],
-  );
-  const tests = findTests(args);
-  const takesPrinted = findTakes(tests);
-  const checkNestedNames = tests.some((test, i) => {
-    if (!PATH_TESTS.has(test)) return false;
-    const name = basename(tests[i + 1] ?? "*").toLowerCase();
-    return !/^[\w-][\w.-]*$/.test(name) || isSecret(join(state.home, name), state.home);
-  });
+  const { names, checkNestedNames, takes: takesPrinted } = findTakes(args, fields, state.home);
   return findStarts(args, fields).flatMap((start) => {
     const itself = findKeeps(args, start) ? [] : [start];
     const folders = startFolders(start, state);
@@ -1034,11 +1075,12 @@ const UNFILTERED_FIND_OPERATORS = new Set(["!", "-not", ","]);
 const FIND_OPERATORS = new Set([...UNFILTERED_FIND_OPERATORS, "-o", "-or"]);
 
 function findKeeps(args, start) {
-  const tests = findTests(args);
-  if (tests.some((test) => FIND_OPERATORS.has(test))) return false;
-  const patterns = tests.flatMap((test, index) =>
-    test === "-name" || test === "-iname" ? [namePattern(test, tests[index + 1])] : [],
-  );
+  const patterns = [];
+  for (const i of findTerms(args)) {
+    const test = args[i];
+    if (FIND_OPERATORS.has(test)) return false;
+    if (test === "-name" || test === "-iname") patterns.push(namePattern(test, args[i + 1]));
+  }
   const names = [basename(unescape(start)), ".git"];
   return (
     patterns.length > 0 && patterns.every((pattern) => !names.some((name) => pattern.test(name)))
