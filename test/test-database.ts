@@ -14,7 +14,8 @@ export const LOCAL_SOCKET_DIRECTORY = "/var/run/postgresql";
 export const LOCAL_SOCKET = `${LOCAL_SOCKET_DIRECTORY}/.s.PGSQL.5432`;
 
 // Postgres cuts names at 63 bytes; leave room for a worker's _w<n>.
-const MAX_BASE_NAME = 59;
+export const MAX_DATABASE_NAME_BYTES = 63;
+const MAX_BASE_NAME = MAX_DATABASE_NAME_BYTES - 4;
 const PREFIX = "lcb_test_";
 
 export function localBaseDatabaseName(checkoutFolder: string): string {

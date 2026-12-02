@@ -6,6 +6,7 @@ import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgr
 import {
   databaseName,
   LOCAL_SOCKET_DIRECTORY,
+  MAX_DATABASE_NAME_BYTES,
   staleTestDatabases,
   type TestDatabaseChoice,
 } from "./test-database.js";
@@ -31,7 +32,13 @@ function withDatabaseName(url: URL, name: string): string {
 
 export function workerDatabaseUrl(base: string, poolId: string): string {
   const url = new URL(base);
-  return withDatabaseName(url, `${databaseName(url)}_w${poolId}`);
+  const name = `${databaseName(url)}_w${poolId}`;
+  if (Buffer.byteLength(name) > MAX_DATABASE_NAME_BYTES) {
+    throw new Error(
+      `The worker database name exceeds PostgreSQL's ${MAX_DATABASE_NAME_BYTES}-byte limit. Name a shorter throwaway database in DATABASE_URL.`,
+    );
+  }
+  return withDatabaseName(url, name);
 }
 
 async function onBase(base: string, work: (sql: postgres.Sql) => Promise<unknown>) {
