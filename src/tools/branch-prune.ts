@@ -400,6 +400,11 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
         `Could not check or restore all branches after archiving under ${space}/. ${bundle} holds them all.\n${message}\nTo restore them:\n${restore}`,
       );
     }
+    if (archived < branches.length) {
+      console.log(
+        `The archive holds snapshots of all ${branches.length} bundled branches, including kept branches. The restore command recreates any of those heads that are missing when you run it.`,
+      );
+    }
     console.log(
       `Archived ${archived} ${archived === 1 ? "branch" : "branches"} under ${space}/. To restore them:`,
     );
