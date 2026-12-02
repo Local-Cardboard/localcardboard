@@ -351,7 +351,7 @@ export function VariantLedger({
   );
 
   const handleOpenRow = React.useCallback(
-    (card: Suggestion, data: CardPrintingsResponse | null | undefined) => {
+    (card: Suggestion, data: CardPrintingsResponse | null) => {
       if (!data) return;
       onNavigate({
         card,
@@ -437,6 +437,7 @@ export function VariantLedger({
         data-pv="visual-tile"
         data-selected={isSelected ? "true" : undefined}
         onMouseEnter={() => setGridIndex(flatIdx)}
+        onFocus={() => setGridIndex(flatIdx)}
         onClick={() => confirmSelection(p)}
       >
         <div data-pv="visual-tile-art">

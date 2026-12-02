@@ -11,11 +11,19 @@ import {
   CommandRow,
   CommandSection,
 } from "@/components/ui/command";
+import { Dialog, DialogBackdrop, DialogPopup, DialogPortal } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Suggestion } from "@/lib/search/suggest-types";
 import { SlidingTabs } from "../search-palette/palette";
-import { useCardPrintings, useDetail, useFind, useRecommended, useSuggest } from "./data";
+import {
+  prefetchCardPrintings,
+  useCardPrintings,
+  useDetail,
+  useFind,
+  useRecommended,
+  useSuggest,
+} from "./data";
 import type {
   CardPrintingOption,
   CardPrintingsResponse,
@@ -334,6 +342,8 @@ export type CardPaneContext = {
   card: Suggestion;
   data: CardPrintingsResponse | null | undefined;
   loading: boolean;
+  failed: boolean;
+  retry: () => void;
   distance: Distance;
   openCard: (
     printing: CardPrintingOption | null,
@@ -386,7 +396,7 @@ export function PaletteShell({
     card: Suggestion | undefined,
     data: CardPrintingsResponse | null | undefined,
   ) => void;
-  onOpenCardRow: (card: Suggestion, data: CardPrintingsResponse | null | undefined) => void;
+  onOpenCardRow: (card: Suggestion, data: CardPrintingsResponse | null) => void;
   onChooseOther: (r: Recent) => void;
   onAdvanced: () => void;
   onClose: () => void;
@@ -398,6 +408,8 @@ export function PaletteShell({
   const [noneTick, setNoneTick] = React.useState(0);
   const userNavRef = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const popupRef = React.useRef<HTMLDivElement>(null);
+  const openingRef = React.useRef("");
 
   React.useEffect(() => {
     if (!open || !autoFocusInput) return;
@@ -412,15 +424,10 @@ export function PaletteShell({
 
   React.useEffect(() => {
     if (!open) return;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        e.preventDefault();
-        onClose();
-      }
+    return () => {
+      openingRef.current = "";
     };
-    document.addEventListener("keydown", onEsc);
-    return () => document.removeEventListener("keydown", onEsc);
-  }, [open, onClose]);
+  }, [open]);
 
   const answer = useSuggest(scope === "cards" ? typed : "", distance, seed.query, seed.suggestions);
   const found = useFind(scope, typed);
@@ -527,11 +534,26 @@ export function PaletteShell({
   }
 
   const activeCard = showing?.kind === "card" ? showing.card : undefined;
-  const { data: printingsData, loading: printingsLoading } = useCardPrintings(activeCard, distance);
+  const printings = useCardPrintings(activeCard, distance);
+  const printingsData = printings.data;
 
   React.useEffect(() => {
     onActiveCardChange?.(activeCard, printingsData);
   }, [activeCard, printingsData, onActiveCardChange]);
+
+  // The chosen row becomes the preview, so a pending or failed request shows there.
+  const openCardRow = (value: string, card: Suggestion) => {
+    setSelected(value);
+    openingRef.current = card.cardKey;
+    prefetchCardPrintings(card, distance).then(
+      (data) => {
+        if (openingRef.current !== card.cardKey) return;
+        openingRef.current = "";
+        onOpenCardRow(card, data);
+      },
+      () => {},
+    );
+  };
 
   const chooseNonCard = (r: Recent) => {
     onChooseOther(r);
@@ -587,9 +609,7 @@ export function PaletteShell({
           <CommandRow
             key={s.cardKey}
             value={`card:${s.cardKey}`}
-            onSelect={() =>
-              onOpenCardRow(s, s.cardKey === activeCard?.cardKey ? printingsData : undefined)
-            }
+            onSelect={() => openCardRow(`card:${s.cardKey}`, s)}
             data-takeover="row"
           >
             <span data-takeover="card-name">{s.name}</span>
@@ -644,256 +664,276 @@ export function PaletteShell({
   const shownHints = hints ?? defaultHints;
   const placeholderText = `Search for ${scope === "cards" ? "a card" : scope === "sets" ? "a set" : "a shop"}`;
 
-  if (!open) return null;
-
   return (
-    <div data-pv="overlay-root" role="dialog" aria-modal="true" aria-label="Search palette">
-      <div data-pv="scrim" onClick={onClose} aria-hidden="true" />
-      <div
-        data-pv="palette"
-        data-pane-size={paneSize}
-        onKeyDown={(e) => {
-          onPaletteKeyDown?.(e, {
-            card: activeCard,
-            data: printingsData,
-            inputFocused: document.activeElement === inputRef.current,
-          });
-        }}
-      >
-        <CommandRoot
-          shouldFilter={false}
-          value={current || `__none__:${noneTick}`}
-          onValueChange={(next) => {
-            if (!userNavRef.current) {
-              if (!current) setNoneTick((n) => n + 1);
-              return;
+    // trap-focus keeps the variant picker above the scrim clickable while the palette is open.
+    <Dialog
+      open={open}
+      modal="trap-focus"
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogPortal>
+        <DialogBackdrop data-pv="scrim" />
+        <DialogPopup
+          ref={popupRef}
+          aria-label="Search palette"
+          initialFocus={autoFocusInput ? inputRef : popupRef}
+          data-pv="palette"
+          data-pane-size={paneSize}
+          // A focused button keeps its own Enter: cmdk's root would cancel it to choose a row, and a
+          // variant would open its highlighted printing. Printing tiles still open their printing.
+          onKeyDownCapture={(e) => {
+            if (
+              e.key === "Enter" &&
+              e.target instanceof HTMLButtonElement &&
+              !e.target.closest('[data-pv="visual-tile"]')
+            ) {
+              e.stopPropagation();
             }
-            userNavRef.current = false;
-            setSelected(next);
           }}
           onKeyDown={(e) => {
-            if (overrideLeftBody) return;
-            if (
-              e.key === "ArrowDown" ||
-              e.key === "ArrowUp" ||
-              e.key === "Home" ||
-              e.key === "End" ||
-              (e.ctrlKey && (e.key === "n" || e.key === "j" || e.key === "p" || e.key === "k"))
-            ) {
-              armUserNav();
-            }
+            onPaletteKeyDown?.(e, {
+              card: activeCard,
+              data: printingsData,
+              inputFocused: document.activeElement === inputRef.current,
+            });
           }}
-          onPointerMoveCapture={(e) => {
-            if (overrideLeftBody) return;
-            if ((e.target as Element | null)?.closest("[cmdk-item]")) {
-              armUserNav();
-            }
-          }}
-          loop
-          className="relative flex size-full flex-col"
         >
-          {overrideHeader ?? (
-            <div data-pv="header">
-              <SearchIcon className="size-4 shrink-0 opacity-50" />
-              <CommandField
-                ref={inputRef}
-                spellCheck={false}
-                autoComplete="off"
-                value={typed}
-                onValueChange={(value) => {
-                  userNavRef.current = false;
-                  setSelected("");
-                  setTyped(value);
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.nativeEvent.isComposing &&
-                    scope === "cards" &&
-                    !current &&
-                    query
-                  ) {
-                    e.preventDefault();
-                    chooseNonCard({ kind: "syntax", text: typed.trim() });
-                  }
-                }}
-                placeholder={placeholderText}
-                data-takeover="input"
-              />
-              <div data-pv="header-trailing">
-                {typed.length > 0 && (
-                  <ButtonBase
-                    type="button"
-                    aria-label="Clear search"
-                    data-pv="header-icon-btn"
-                    onPointerDown={keepInputFocus}
-                    onMouseDown={keepInputFocus}
-                    onClick={handleClear}
-                  >
-                    <XIcon className="size-4" />
-                  </ButtonBase>
-                )}
-                {typed.length > 0 && <span aria-hidden="true" className="h-4 w-px bg-border" />}
-                <Tooltip>
-                  <TooltipTrigger
-                    type="button"
-                    aria-label="Advanced search"
-                    data-pv="header-icon-btn"
-                    onClick={onAdvanced}
-                  >
-                    <SlidersHorizontalIcon className="size-4" />
-                  </TooltipTrigger>
-                  <TooltipContent sideOffset={8}>Advanced search</TooltipContent>
-                </Tooltip>
-              </div>
-            </div>
-          )}
-
-          <span data-pv="header-divider" aria-hidden="true" />
-
-          <div className="flex min-h-0 flex-1">
-            {overrideLeftBody ?? (
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="shrink-0 px-3 pt-3 pb-1">
-                  <SlidingTabs
-                    label="Search for"
-                    options={SCOPES}
-                    value={scope}
-                    onChange={handleScopeChange}
-                  />
+          <CommandRoot
+            shouldFilter={false}
+            value={current || `__none__:${noneTick}`}
+            onValueChange={(next) => {
+              if (!userNavRef.current) {
+                if (!current) setNoneTick((n) => n + 1);
+                return;
+              }
+              userNavRef.current = false;
+              setSelected(next);
+            }}
+            onKeyDown={(e) => {
+              if (overrideLeftBody) return;
+              if (
+                e.key === "ArrowDown" ||
+                e.key === "ArrowUp" ||
+                e.key === "Home" ||
+                e.key === "End" ||
+                (e.ctrlKey && (e.key === "n" || e.key === "j" || e.key === "p" || e.key === "k"))
+              ) {
+                armUserNav();
+              }
+            }}
+            onPointerMoveCapture={(e) => {
+              if (overrideLeftBody) return;
+              if ((e.target as Element | null)?.closest("[cmdk-item]")) {
+                armUserNav();
+              }
+            }}
+            loop
+            className="relative flex size-full flex-col"
+          >
+            {overrideHeader ?? (
+              <div data-pv="header">
+                <SearchIcon className="size-4 shrink-0 opacity-50" />
+                <CommandField
+                  ref={inputRef}
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={typed}
+                  onValueChange={(value) => {
+                    userNavRef.current = false;
+                    setSelected("");
+                    setTyped(value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.nativeEvent.isComposing &&
+                      scope === "cards" &&
+                      !current &&
+                      query
+                    ) {
+                      e.preventDefault();
+                      chooseNonCard({ kind: "syntax", text: typed.trim() });
+                    }
+                  }}
+                  placeholder={placeholderText}
+                  data-takeover="input"
+                />
+                <div data-pv="header-trailing">
+                  {typed.length > 0 && (
+                    <ButtonBase
+                      type="button"
+                      aria-label="Clear search"
+                      data-pv="header-icon-btn"
+                      onPointerDown={keepInputFocus}
+                      onMouseDown={keepInputFocus}
+                      onClick={handleClear}
+                    >
+                      <XIcon className="size-4" />
+                    </ButtonBase>
+                  )}
+                  {typed.length > 0 && <span aria-hidden="true" className="h-4 w-px bg-border" />}
+                  <Tooltip>
+                    <TooltipTrigger
+                      type="button"
+                      aria-label="Advanced search"
+                      data-pv="header-icon-btn"
+                      onClick={onAdvanced}
+                    >
+                      <SlidersHorizontalIcon className="size-4" />
+                    </TooltipTrigger>
+                    <TooltipContent sideOffset={8}>Advanced search</TooltipContent>
+                  </Tooltip>
                 </div>
-                <CommandItems data-pv="list">
-                  {recentShown.length > 0 && (
-                    <CommandSection heading="Recently viewed" data-takeover="section">
-                      {recentShown.map((r, i) => (
-                        <CommandRow
-                          key={keyOf(r)}
-                          value={`recent:${i}`}
-                          onSelect={() => {
-                            if (r.kind === "card") {
-                              onOpenCardRow(
-                                r.card,
-                                r.card.cardKey === activeCard?.cardKey ? printingsData : undefined,
-                              );
-                            } else {
-                              chooseNonCard(r);
-                            }
-                          }}
-                          data-takeover="row"
-                        >
-                          <ClockIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                          {r.kind === "card" ? (
-                            <span data-takeover="card-name">{r.text}</span>
-                          ) : (
-                            <span className={plainText}>{r.text}</span>
-                          )}
-                        </CommandRow>
-                      ))}
-                    </CommandSection>
-                  )}
-                  {recSets.length > 0 && (
-                    <CommandSection heading="Recommended" data-takeover="section">
-                      {recSets.map((s) => (
-                        <CommandRow
-                          key={s.key}
-                          value={`set:${s.key}`}
-                          onSelect={() => chooseNonCard({ kind: "set", text: s.name, set: s })}
-                          data-takeover="row"
-                        >
-                          <span className="flex size-4 shrink-0 items-center justify-center">
-                            {s.symbol && (
-                              <>
-                                {/* Original Scryfall set symbol SVG. */}
-                                {/* oxlint-disable-next-line next-plugin/no-img-element */}
-                                <img src={s.symbol} alt="" data-pv="set-symbol" />
-                              </>
-                            )}
-                          </span>
-                          <span className={plainText}>{s.name}</span>
-                          <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-                            {monthOf(s.released)}
-                          </span>
-                        </CommandRow>
-                      ))}
-                    </CommandSection>
-                  )}
-                  {recShops.length > 0 && (
-                    <CommandSection heading="Recommended" data-takeover="section">
-                      {recShops.map(({ shop, state }) => (
-                        <CommandRow
-                          key={shop.key}
-                          value={`shop:${shop.key}`}
-                          onSelect={() => chooseNonCard({ kind: "shop", text: shop.name, shop })}
-                          data-takeover="row"
-                        >
-                          <span className={plainText}>{shop.name}</span>
-                          {state && (
-                            <span
-                              className={cn(
-                                "ml-auto shrink-0 text-xs tabular-nums",
-                                state.open ? "text-foreground" : "text-muted-foreground",
-                              )}
-                            >
-                              {state.short}
-                            </span>
-                          )}
-                        </CommandRow>
-                      ))}
-                    </CommandSection>
-                  )}
-                  {query
-                    ? results && (
-                        <CommandSection heading="Search results" data-takeover="section">
-                          {results}
-                        </CommandSection>
-                      )
-                    : recentShown.length === 0 &&
-                      recSets.length === 0 &&
-                      recShops.length === 0 && <p className={note}>{EMPTY[scope]}</p>}
-                </CommandItems>
               </div>
             )}
 
-            {showing?.kind === "card" ? (
-              renderCardPane({
-                card: showing.card,
-                data: printingsData,
-                loading: printingsLoading,
-                distance,
-                openCard: (printing, mode) => {
-                  if (!printingsData) return;
-                  onOpenCardRow(showing.card, {
-                    ...printingsData,
-                    representativeId:
-                      mode === "specific-printing" && printing
-                        ? printing.scryfallId
-                        : printingsData.representativeId,
-                  });
-                },
-              })
-            ) : showing?.kind === "set" ? (
-              <SetPane set={showing.set} />
-            ) : showing?.kind === "shop" ? (
-              <ShopPane shop={showing.shop} />
-            ) : (
-              <aside data-pv="pane" className="flex items-center justify-center">
-                <p data-takeover="pane-hint">{HINT[scope]}</p>
-              </aside>
-            )}
-          </div>
+            <span data-pv="header-divider" aria-hidden="true" />
 
-          <div data-pv="hints">
-            {shownHints.map((hint, idx) => (
-              <span key={`${hint.label}-${idx}`} className="flex items-center gap-1.5">
-                {hint.keys.map((k) => (
-                  <Kbd key={k}>{k}</Kbd>
-                ))}
-                <span>{hint.label}</span>
-              </span>
-            ))}
-          </div>
-        </CommandRoot>
-      </div>
-    </div>
+            <div className="flex min-h-0 flex-1">
+              {overrideLeftBody ?? (
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="shrink-0 px-3 pt-3 pb-1">
+                    <SlidingTabs
+                      label="Search for"
+                      options={SCOPES}
+                      value={scope}
+                      onChange={handleScopeChange}
+                    />
+                  </div>
+                  <CommandItems data-pv="list">
+                    {recentShown.length > 0 && (
+                      <CommandSection heading="Recently viewed" data-takeover="section">
+                        {recentShown.map((r, i) => (
+                          <CommandRow
+                            key={keyOf(r)}
+                            value={`recent:${i}`}
+                            onSelect={() => {
+                              if (r.kind === "card") {
+                                openCardRow(`recent:${i}`, r.card);
+                              } else {
+                                chooseNonCard(r);
+                              }
+                            }}
+                            data-takeover="row"
+                          >
+                            <ClockIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            {r.kind === "card" ? (
+                              <span data-takeover="card-name">{r.text}</span>
+                            ) : (
+                              <span className={plainText}>{r.text}</span>
+                            )}
+                          </CommandRow>
+                        ))}
+                      </CommandSection>
+                    )}
+                    {recSets.length > 0 && (
+                      <CommandSection heading="Recommended" data-takeover="section">
+                        {recSets.map((s) => (
+                          <CommandRow
+                            key={s.key}
+                            value={`set:${s.key}`}
+                            onSelect={() => chooseNonCard({ kind: "set", text: s.name, set: s })}
+                            data-takeover="row"
+                          >
+                            <span className="flex size-4 shrink-0 items-center justify-center">
+                              {s.symbol && (
+                                <>
+                                  {/* Original Scryfall set symbol SVG. */}
+                                  {/* oxlint-disable-next-line next-plugin/no-img-element */}
+                                  <img src={s.symbol} alt="" data-pv="set-symbol" />
+                                </>
+                              )}
+                            </span>
+                            <span className={plainText}>{s.name}</span>
+                            <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                              {monthOf(s.released)}
+                            </span>
+                          </CommandRow>
+                        ))}
+                      </CommandSection>
+                    )}
+                    {recShops.length > 0 && (
+                      <CommandSection heading="Recommended" data-takeover="section">
+                        {recShops.map(({ shop, state }) => (
+                          <CommandRow
+                            key={shop.key}
+                            value={`shop:${shop.key}`}
+                            onSelect={() => chooseNonCard({ kind: "shop", text: shop.name, shop })}
+                            data-takeover="row"
+                          >
+                            <span className={plainText}>{shop.name}</span>
+                            {state && (
+                              <span
+                                className={cn(
+                                  "ml-auto shrink-0 text-xs tabular-nums",
+                                  state.open ? "text-foreground" : "text-muted-foreground",
+                                )}
+                              >
+                                {state.short}
+                              </span>
+                            )}
+                          </CommandRow>
+                        ))}
+                      </CommandSection>
+                    )}
+                    {query
+                      ? results && (
+                          <CommandSection heading="Search results" data-takeover="section">
+                            {results}
+                          </CommandSection>
+                        )
+                      : recentShown.length === 0 &&
+                        recSets.length === 0 &&
+                        recShops.length === 0 && <p className={note}>{EMPTY[scope]}</p>}
+                  </CommandItems>
+                </div>
+              )}
+
+              {showing?.kind === "card" ? (
+                renderCardPane({
+                  card: showing.card,
+                  data: printingsData,
+                  loading: printings.loading,
+                  failed: printings.failed,
+                  retry: printings.retry,
+                  distance,
+                  openCard: (printing, mode) => {
+                    if (!printingsData) return;
+                    onOpenCardRow(showing.card, {
+                      ...printingsData,
+                      representativeId:
+                        mode === "specific-printing" && printing
+                          ? printing.scryfallId
+                          : printingsData.representativeId,
+                    });
+                  },
+                })
+              ) : showing?.kind === "set" ? (
+                <SetPane set={showing.set} />
+              ) : showing?.kind === "shop" ? (
+                <ShopPane shop={showing.shop} />
+              ) : (
+                <aside data-pv="pane" className="flex items-center justify-center">
+                  <p data-takeover="pane-hint">{HINT[scope]}</p>
+                </aside>
+              )}
+            </div>
+
+            <div data-pv="hints">
+              {shownHints.map((hint, idx) => (
+                <span key={`${hint.label}-${idx}`} className="flex items-center gap-1.5">
+                  {hint.keys.map((k) => (
+                    <Kbd key={k}>{k}</Kbd>
+                  ))}
+                  <span>{hint.label}</span>
+                </span>
+              ))}
+            </div>
+          </CommandRoot>
+        </DialogPopup>
+      </DialogPortal>
+    </Dialog>
   );
 }

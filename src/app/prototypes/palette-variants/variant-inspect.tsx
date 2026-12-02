@@ -339,7 +339,7 @@ export function VariantInspect({
   );
 
   const handleOpenRow = React.useCallback(
-    (card: Suggestion, data: CardPrintingsResponse | null | undefined) => {
+    (card: Suggestion, data: CardPrintingsResponse | null) => {
       if (!data) return;
       onNavigate({
         card,
@@ -425,6 +425,7 @@ export function VariantInspect({
         data-pv="visual-tile"
         data-selected={isSelected ? "true" : undefined}
         onClick={() => setSelectedIndex(flatIdx)}
+        onFocus={() => setSelectedIndex(flatIdx)}
         onDoubleClick={() => confirmSelection(p)}
       >
         <div data-pv="visual-tile-art">

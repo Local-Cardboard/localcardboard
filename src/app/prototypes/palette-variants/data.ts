@@ -76,39 +76,50 @@ export function prefetchCardPrintings(
   return found;
 }
 
+type CardPrintingsRequest = {
+  data: CardPrintingsResponse | null | undefined;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+};
+
 export function useCardPrintings(
   card: Suggestion | undefined,
   distance: Distance,
-): { data: CardPrintingsResponse | null | undefined; loading: boolean } {
+): CardPrintingsRequest {
   const key = card ? cacheKey(card.cardKey, card.face, distance) : "";
-  const [state, setState] = React.useState<{
-    key: string;
-    data: CardPrintingsResponse | null;
-  } | null>(() => {
-    if (!key || !printingsValueCache.has(key)) return null;
-    return { key, data: printingsValueCache.get(key) ?? null };
-  });
+  // Loaded data lives in printingsValueCache; this only records how the latest request ended.
+  const [settled, setSettled] = React.useState<{ key: string; failed: boolean }>();
+  const [attempt, setAttempt] = React.useState(0);
+  const retry = React.useCallback(() => {
+    setSettled(undefined);
+    setAttempt((n) => n + 1);
+  }, []);
 
   React.useEffect(() => {
-    if (!card) return;
-    if (printingsValueCache.has(key)) return;
+    if (!card || printingsValueCache.has(key)) return;
     let live = true;
-    void prefetchCardPrintings(card, distance)
-      .then((data) => {
-        if (live) setState({ key, data });
-      })
-      .catch(() => {});
+    prefetchCardPrintings(card, distance).then(
+      () => {
+        if (live) setSettled({ key, failed: false });
+      },
+      () => {
+        if (live) setSettled({ key, failed: true });
+      },
+    );
     return () => {
       live = false;
     };
-  }, [card, distance, key]);
+  }, [card, distance, key, attempt]);
 
-  if (!card) return { data: undefined, loading: false };
-  if (state?.key === key) return { data: state.data, loading: false };
+  if (!card) return { data: undefined, loading: false, failed: false, retry };
   if (printingsValueCache.has(key)) {
-    return { data: printingsValueCache.get(key) ?? null, loading: false };
+    return { data: printingsValueCache.get(key) ?? null, loading: false, failed: false, retry };
   }
-  return { data: undefined, loading: true };
+  if (settled?.key === key && settled.failed) {
+    return { data: undefined, loading: false, failed: true, retry };
+  }
+  return { data: undefined, loading: true, failed: false, retry };
 }
 
 export type SuggestAnswer = {

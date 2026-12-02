@@ -8,7 +8,7 @@ import type { Suggestion } from "@/lib/search/suggest-types";
 import { AdvancedDialog, NavBar } from "../landing/nav-bar";
 import { ThemeSwitch, fade, useScheme } from "../theme-switch/theme";
 import { CardDetailPreview } from "./card-detail-sheet";
-import { seedCardPrintings } from "./data";
+import { prefetchCardPrintings, representativeOf, seedCardPrintings } from "./data";
 import { ProtoPicker, VARIANT_OPTIONS } from "./picker";
 import type {
   CardExample,
@@ -23,6 +23,24 @@ import { VariantInspect } from "./variant-inspect";
 import { VariantLedger } from "./variant-ledger";
 import { VariantTabs } from "./variant-tabs";
 import { VariantWide } from "./variant-wide";
+
+// page.tsx loads the seed's printings at this distance.
+const SEED_DISTANCE: Distance = "25";
+
+// A card detail preview shows data loaded at one distance, so its area labels name that distance.
+type Destination = { selection: CardSelection; distance: Distance };
+
+function atDistance(selection: CardSelection, data: CardPrintingsResponse): CardSelection {
+  const displayPrinting =
+    data.printings.find((p) => p.scryfallId === selection.displayPrinting.scryfallId) ??
+    representativeOf(data);
+  return {
+    ...selection,
+    data,
+    displayPrinting,
+    printing: selection.printing ? displayPrinting : null,
+  };
+}
 
 function initialDrillFromSeed(
   seed: InitialPaletteSeed,
@@ -53,7 +71,7 @@ export function PaletteVariantsHarness({
 
   const [variantIndex, setVariantIndex] = React.useState(initialVariantIndex);
   const [replayCount, setReplayCount] = React.useState(0);
-  const [distance, setDistance] = React.useState<Distance>("25");
+  const [distance, setDistance] = React.useState<Distance>(SEED_DISTANCE);
   const [paletteOpen, setPaletteOpen] = React.useState(true);
   const [autoFocusInput, setAutoFocusInput] = React.useState(false);
   const [paletteSeed, setPaletteSeed] = React.useState<InitialPaletteSeed>(seed);
@@ -64,19 +82,35 @@ export function PaletteVariantsHarness({
   } | null>(() => initialDrillFromSeed(seed));
   const [recent, setRecent] = React.useState<Recent[]>(initialRecent);
   const [chosen, setChosen] = React.useState<Recent | undefined>();
-  const [destination, setDestination] = React.useState<CardSelection | null>(null);
+  const [destination, setDestination] = React.useState<Destination | null>(null);
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
 
   const anchorRef = React.useRef<HTMLDivElement>(null);
   const advancedRef = React.useRef<HTMLButtonElement>(null);
 
   // Seed client cache synchronously so first paint renders Lightning Bolt printings immediately.
-  seedCardPrintings(seed.highlightedCard, "25", seed.highlightedPrintings);
+  seedCardPrintings(seed.highlightedCard, SEED_DISTANCE, seed.highlightedPrintings);
 
   const handleDistanceChange = React.useCallback((next: Distance) => {
     setDistance(next);
     setDrilledState(null);
   }, []);
+
+  // Reload a shown card detail preview at the new distance; until then it keeps its own labels.
+  React.useEffect(() => {
+    if (!destination || destination.distance === distance) return;
+    let live = true;
+    prefetchCardPrintings(destination.selection.card, distance).then(
+      (data) => {
+        if (!live || !data) return;
+        setDestination({ selection: atDistance(destination.selection, data), distance });
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [destination, distance]);
 
   const selectVariant = React.useCallback(
     (nextIndex: number) => {
@@ -95,6 +129,7 @@ export function PaletteVariantsHarness({
   );
 
   const replayVariant = React.useCallback(() => {
+    setDistance(SEED_DISTANCE);
     setDestination(null);
     setPaletteSeed(seed);
     setDrilledState(initialDrillFromSeed(seed));
@@ -123,20 +158,23 @@ export function PaletteVariantsHarness({
     [seed],
   );
 
-  const handleNavigateCard = React.useCallback((selection: CardSelection) => {
-    const recentEntry: Recent = {
-      kind: "card",
-      text: selection.card.name,
-      card: selection.card,
-    };
-    setChosen(recentEntry);
-    setRecent((prev) => [
-      recentEntry,
-      ...prev.filter((r) => !(r.kind === "card" && r.card.cardKey === selection.card.cardKey)),
-    ]);
-    setDestination(selection);
-    setPaletteOpen(false);
-  }, []);
+  const handleNavigateCard = React.useCallback(
+    (selection: CardSelection) => {
+      const recentEntry: Recent = {
+        kind: "card",
+        text: selection.card.name,
+        card: selection.card,
+      };
+      setChosen(recentEntry);
+      setRecent((prev) => [
+        recentEntry,
+        ...prev.filter((r) => !(r.kind === "card" && r.card.cardKey === selection.card.cardKey)),
+      ]);
+      setDestination({ selection, distance });
+      setPaletteOpen(false);
+    },
+    [distance],
+  );
 
   const handleChooseOther = React.useCallback((r: Recent) => {
     setChosen(r);
@@ -203,9 +241,9 @@ export function PaletteVariantsHarness({
         {destination ? (
           <main className="grow">
             <CardDetailPreview
-              key={`${destination.card.cardKey}-${destination.displayPrinting.scryfallId}-${destination.handoffMode}-${destination.selectedShopSlug ?? ""}`}
-              selection={destination}
-              distance={distance}
+              key={`${destination.selection.card.cardKey}-${destination.selection.displayPrinting.scryfallId}-${destination.selection.handoffMode}-${destination.selection.selectedShopSlug ?? ""}`}
+              selection={destination.selection}
+              distance={destination.distance}
               onBackToSearch={handleBackToSearch}
             />
           </main>
