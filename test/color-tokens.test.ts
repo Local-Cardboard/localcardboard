@@ -13,8 +13,8 @@ const P3_SUPPORTS = "@supports (color: color(display-p3 1 1 1))";
 const P3_MEDIA = "@media (color-gamut: p3)";
 const MORE_CONTRAST = "@media (prefers-contrast: more)";
 const P3_VALUE = /^color\(display-p3 [\d.]+ [\d.]+ [\d.]+( \/ [\d.]+)?\)$/;
-// A scale step: --sand-11, --broadwater-9, --black-a8.
-const STEP = /^--([a-z]+-a?)(\d+)$/;
+// A colour scale step: --sand-11, --broadwater-9, --black-a8 (excludes length tokens like --space-4).
+const STEP = /^--(?!space-)([a-z]+-a?)(\d+)$/;
 
 type Declaration = { file: string; block: string; at: string[]; name: string; value: string };
 
