@@ -183,7 +183,202 @@ describe("a doc's names", () => {
     expect(cited("Scripts go through `npm run` and `npx`.")).toEqual([]);
   });
 
-  it("leaves out fenced code blocks", () => {
+  it("finds a missing script in a fenced command, with its file and line", () => {
+    const file = ".claude/skills/example/SKILL.md";
+    const text = [
+      "# Example",
+      "",
+      "```sh",
+      "npm run search",
+      "$V run test -- env -u DATABASE_URL npm run -s motion:frames -- --check",
+      "```",
+    ].join("\n");
+    expect(docReferences(file, text).filter((reference) => isMissing(reference, example))).toEqual([
+      {
+        kind: "script",
+        file,
+        line: 5,
+        raw: "npm run -s motion:frames",
+        name: "motion:frames",
+      },
+    ]);
+  });
+
+  it("checks shell commands inside fences and skips placeholders and illustrative text", () => {
+    const text = [
+      "~~~bash",
+      "npm run <name> -- args",
+      "npm run --prefix . <script> -- --flag argument",
+      "npm run import:*",
+      "npm run import:...",
+      "npm run …",
+      "npm run $SCRIPT",
+      "# npm run motion:frames",
+      "echo npm run motion:frames",
+      "printf '%s\\n' 'A command example:",
+      "npm run motion:frames'",
+      "cat <<'EXAMPLE'",
+      "npm run motion:frames",
+      "EXAMPLE",
+      "npm \\",
+      "  run deck",
+      `sh -c 'npm run -s search'`,
+      "~~~",
+      "",
+      "````markdown",
+      "```sh",
+      "npm run motion:frames",
+      "```",
+      "````",
+    ].join("\n");
+    expect(cited(text)).toEqual(["npm run deck", "npm run -s search"]);
+    expect(missing(text)).toEqual([]);
+  });
+
+  it("keeps fenced scripts out of ADRs", () => {
+    const text = adr("```sh\nnpm run motion:frames\n```", "Inline `npm run pr:ready`.");
+    expect(cited(text, "docs/adr/0999-example.md")).toEqual(["npm run pr:ready"]);
+  });
+
+  it("reads fenced script names past npm options and the run-script alias", () => {
+    const text = [
+      "```bash",
+      "npm run --prefix web deck",
+      "npm run -w pkg deck",
+      "npm run --workspace=web deck",
+      "npm run --include optional deck",
+      "npm run --include dev motion:frames",
+      "npm --loglevel silent run motion:frames",
+      "npm -s run motion:frames",
+      "npm run-script motion:frames",
+      "```",
+    ].join("\n");
+    expect(missing(text)).toEqual([
+      "npm run --include dev motion:frames",
+      "npm --loglevel silent run motion:frames",
+      "npm -s run motion:frames",
+      "npm run-script motion:frames",
+    ]);
+  });
+
+  it("locates scripts after a shell prompt or in a shell's heredoc", () => {
+    const text = [
+      "```bash",
+      "$ npm run first:removed",
+      "bash <<'SCRIPT'",
+      "  npm run second:removed",
+      "SCRIPT",
+      "env \\",
+      "  npm run third:removed",
+      "sh -c \\",
+      "  'npm run fourth:removed'",
+      "sh -c $'echo hi\\nnpm run fifth:removed'",
+      "$V run label npm run sixth:removed",
+      "./lcb-verify.sh run label -- npm run seventh:removed",
+      "flock /tmp/example.lock -c 'npm run eighth:removed'",
+      "```",
+    ].join("\n");
+    expect(
+      docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
+    ).toEqual([
+      [2, "npm run first:removed"],
+      [4, "npm run second:removed"],
+      [7, "npm run third:removed"],
+      [9, "npm run fourth:removed"],
+      [10, "npm run fifth:removed"],
+      [11, "npm run sixth:removed"],
+      [12, "npm run seventh:removed"],
+      [13, "npm run eighth:removed"],
+    ]);
+  });
+
+  it("keeps placeholders distinct from shell redirections", () => {
+    const text = [
+      "```sh",
+      "$V run <label> -- env -u DATABASE_URL npm run -s first:removed",
+      "DATABASE_URL=postgresql:///<db> npm run second:removed",
+      "timeout <seconds> npm run third:removed",
+      "npm run </dev/null>/dev/null fourth:removed",
+      "npm run -s import:<source> -- --check",
+      "npm run \\",
+      "  <name> -- argument",
+      "```",
+    ].join("\n");
+    expect(missing(text)).toEqual([
+      "npm run -s first:removed",
+      "npm run second:removed",
+      "npm run third:removed",
+      "npm run fourth:removed",
+    ]);
+  });
+
+  it("checks quoted fences and skips fences inside HTML comments", () => {
+    const text = [
+      "<!--",
+      "```sh",
+      "npm run commented:removed",
+      "```",
+      "-->",
+      "> ```sh",
+      "> npm run quoted:removed",
+      "> ```",
+    ].join("\n");
+    expect(
+      docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
+    ).toEqual([[7, "npm run quoted:removed"]]);
+  });
+
+  it("checks list fences without swallowing the inline references below them", () => {
+    const text = [
+      "- ```sh",
+      "  cat <<'EXAMPLE'",
+      "  npm run printed:removed",
+      "  EXAMPLE",
+      "  npm run first:removed",
+      "  ```",
+      "",
+      "Inline `npm run second:removed`.",
+    ].join("\n");
+    expect(missing(text)).toEqual(["npm run first:removed", "npm run second:removed"]);
+    expect(missing(text, "docs/adr/0999-example.md")).toEqual(["npm run second:removed"]);
+  });
+
+  it("keeps checking after a truncated shell example", () => {
+    const text = ["```bash", "echo $'truncated\\", "```", "", "`npm run removed`"].join("\n");
+    expect(missing(text)).toEqual(["npm run removed"]);
+  });
+
+  it("reads commands after literal fence markers, redirects, and wrapper placeholders", () => {
+    const text = [
+      "```sh",
+      "cat <<'DOC'",
+      "    ```",
+      "DOC",
+      "npm run -C . first:removed",
+      "<input.txt npm run second:removed> out.txt",
+      "npm run <deck.txt>/dev/null third:removed",
+      "FILE=<path/to/file> npm run fourth:removed",
+      "timeout <n>s npm run fifth:removed",
+      "bash <<< 'npm run sixth:removed'",
+      "$ time npm run seventh:removed",
+      "(npm run import:<source>); npm run test:<group>-only",
+      "printf '%s\\n' deck | xargs -I {} npm run {}",
+      "```",
+      "`npm run inline:removed`",
+    ].join("\n");
+    expect(missing(text)).toEqual([
+      "npm run -C . first:removed",
+      "npm run second:removed",
+      "npm run third:removed",
+      "npm run fourth:removed",
+      "npm run fifth:removed",
+      "npm run sixth:removed",
+      "npm run seventh:removed",
+      "npm run inline:removed",
+    ]);
+  });
+
+  it("leaves fenced paths and symbols out of the check", () => {
     const text = [
       "```sh",
       "cat `src/lib/gone.ts` # `nonExistentRepoHelper()`",
@@ -348,6 +543,8 @@ describe("the docs' names", () => {
         "docs/agents/domain.md: test/decision-references.test.ts",
         "docs/agents/search-words.md: stockSummaryOfShown",
         "docs/agents/search-words.md: searchSetData()",
+        "docs/agents/search-words.md: npm run -s scryfall:search",
+        ".claude/skills/modern-web-guidance/SKILL.md: npm run -s web:guidance",
         ".claude/skills/verify-localcardboard/SKILL.md: src/db/search/command.ts",
         ".claude/skills/verify-localcardboard/features/deck.md: npm run -s deck",
       ]),

@@ -41,8 +41,13 @@ export function isCurrent(set: typeof cardSet | typeof named | typeof member): S
 // (s:duskmournhouseofhorror finds dsk, s:urlconventionpromos purl, and
 // s:"thelist(unfinityfoiledition)" ulst, but s:thelistunfinityfoiledition nothing;
 // Nov 3, 2026).
-const squashedName = (set: typeof cardSet | typeof named): SQL =>
+export const squashedName = (set: typeof cardSet | typeof named): SQL =>
   sql`regexp_replace(lower(${set.name}), '[ &'',./:-]', '', 'g')`;
+
+export function setLookupValue(value: string) {
+  const code = straightQuoteMarks(value);
+  return { code, name: squashed(code), nicknameCode: setNicknameOf(code) };
+}
 
 // A set's whole name matches only squashed (#167; set-nicknames.ts), so not as typed
 // when it holds a mark the squashed name drops and a typed value keeps: t:elf b:"Duel
@@ -52,14 +57,14 @@ const squashedName = (set: typeof cardSet | typeof named): SQL =>
 // values names the set, each way a list, so a set code compares once with all of them:
 // 230 set codes in s:, each compared on its own, took 2.6 s (LOC-155).
 function isNamed(set: typeof cardSet | typeof named, values: readonly string[]): SQL {
-  const straight = values.map(straightQuoteMarks);
+  const lookups = values.map(setLookupValue);
   const codes = sql.join(
-    straight.map((value) => sql`lower(${value})`),
+    lookups.map(({ code }) => sql`lower(${code})`),
     sql`, `,
   );
-  const squashedValues = inList(straight.map(squashed));
+  const squashedValues = inList(lookups.map(({ name }) => name));
   const byName = sql`${set.code} IN (${codes}) OR ${squashedName(set)} IN (${squashedValues})`;
-  const nicknamed = straight.flatMap((value) => setNicknameOf(value) ?? []);
+  const nicknamed = lookups.flatMap(({ nicknameCode }) => nicknameCode ?? []);
   if (nicknamed.length === 0) return sql`(${byName})`;
   const nicknameCodes = inList(nicknamed);
   return sql`(${byName} OR ${set.code} IN (${nicknameCodes}))`;

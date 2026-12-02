@@ -21,6 +21,7 @@ import {
   readFoundShop,
 } from "./shops";
 import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
+import { isStorableText, shownText } from "@/lib/parse";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
 
 // The stock module: the only code that names the stock table besides the schema
@@ -85,12 +86,12 @@ export type StockWrite =
 // Every stock's lines are checked first, a stale one's too, whichever of them would be
 // written. A line the stock table refuses (its checks: condition, finish, language, a count
 // of 0 or more, a shop price that is a number above 0), a count that isn't a whole number, a
-// shop price that isn't text, a printing that isn't stored, one line listed twice, or U+0000
+// shop price that isn't text, a malformed or unstored printing ID, one line listed twice, or U+0000
 // or half of a surrogate pair in the shop's slug, the source or a line's text fails the whole
 // write, and nothing changes. A refused line is named with its value, the slug or source with
 // its value, and a refused shop price is shown up to its first 40 characters. Of several
-// refused lines, the first in the stock's order is named, though a line refused for its
-// values comes before one listed twice or of a printing that isn't stored.
+// refused lines, the first in the stock's order is named, checking line values before
+// UUID syntax, then repeated lines and printings that aren't stored.
 export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWrite> {
   const unstorableStock =
     unstorableTextRefusal("a shop's slug", stock.shop) ??
@@ -102,7 +103,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
       line.finish,
       line.condition,
       line.lang,
-    ].map(quoteUnstorable);
+    ].map(shownText);
     return new Error(
       `${problem} (${stock.shop}'s stock line of printing ${printing}: ` +
         `${finish}, ${condition}, ${lang})`,
@@ -114,7 +115,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
       "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
         `to the cent, not ${shownPrice(price)}`,
     );
-  const refusedPriceIndex = await firstRefusedShopPrice(db, stock.lines);
+  const refused = await firstRefusedInputs(db, stock.lines);
   // JSON would turn a count that isn't a whole number into no count at all, so the
   // write would quietly keep the line as just "in stock" (Greptile on #188), and a
   // price passed as the number NaN into no price (#583).
@@ -149,12 +150,12 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
     if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
       throw refuse(line, `a stock line's shop price must be text, not ${line.shopPrice}`);
     }
-    if (
-      line.shopPrice !== null &&
-      (UNSTORABLE_TEXT.test(line.shopPrice) || index === refusedPriceIndex)
-    ) {
+    if (line.shopPrice !== null && (!isStorableText(line.shopPrice) || index === refused.price)) {
       throw refusePrice(line, line.shopPrice);
     }
+  }
+  if (refused.printing !== null) {
+    throw refuse(stock.lines[refused.printing]!, "a stock line's printing must be a UUID");
   }
   const lines = stock.lines.map((line) => {
     const quantity = "quantity" in line ? line.quantity : null;
@@ -370,17 +371,10 @@ const takesOver = (
   sql`(${arrivedAt} > ${listedAt}
     OR (${arrivedAt} = ${listedAt} AND ${source} COLLATE "C" < ${listedBy}))`;
 
-// Postgres's text and jsonb refuse U+0000, its jsonb refuses half of a surrogate pair,
-// and Node's UTF-8 encoding turns half a pair sent as text into U+FFFD.
-const UNSTORABLE_TEXT = /[\0\p{Surrogate}]/u;
-
 function unstorableTextRefusal(what: string, text: string): string | undefined {
-  if (!UNSTORABLE_TEXT.test(text)) return undefined;
+  if (isStorableText(text)) return undefined;
   return `${what} must be text without U+0000 or an unpaired surrogate, not ${JSON.stringify(text)}`;
 }
-
-const quoteUnstorable = (text: string) =>
-  UNSTORABLE_TEXT.test(text) ? JSON.stringify(text) : text;
 
 const SHOWN_PRICE_CHARACTERS = 40;
 
@@ -392,37 +386,34 @@ function shownPrice(price: string): string {
   const cut = characters.length > SHOWN_PRICE_CHARACTERS;
   const firstCharacters = characters.slice(0, SHOWN_PRICE_CHARACTERS).join("");
   const head = cut ? `${firstCharacters}…` : price;
-  const shown = UNSTORABLE_TEXT.test(price) ? JSON.stringify(head) : head;
+  const shown = isStorableText(price) ? head : JSON.stringify(head);
   return cut ? `${shown} (${characters.length} characters)` : shown;
 }
 
-// The place of the first of the lines whose shop price the stock table would refuse: text
-// Postgres can't read as the column's type, or a value its check refuses. The table's own
-// refusal reaches the caller as drizzle's failed statement, naming neither the line nor the
-// price. A price that isn't text, or holds a character jsonb refuses, is left out here:
-// writeShopStock refuses it by itself.
-async function firstRefusedShopPrice(
+// Leave unstorable text for writeShopStock to report before any UUID or price cast.
+async function firstRefusedInputs(
   db: Db,
   lines: readonly ShopStockLine[],
-): Promise<number | undefined> {
-  const prices = JSON.stringify(
-    lines.map(({ shopPrice }) =>
-      typeof shopPrice === "string" && !UNSTORABLE_TEXT.test(shopPrice) ? shopPrice : null,
-    ),
+): Promise<{ price: number | null; printing: number | null }> {
+  const inputs = JSON.stringify(
+    lines.map(({ scryfallId, shopPrice }) => ({
+      printing: isStorableText(scryfallId) ? scryfallId : null,
+      price: typeof shopPrice === "string" && isStorableText(shopPrice) ? shopPrice : null,
+    })),
   );
   const columnType = stockLine.shopPrice.getSQLType();
   const asColumnType = sql.raw(columnType);
   const taken = takesShopPrice(sql`price::${asColumnType}`);
-  const [refused] = await rows<{ index: number }>(
+  const [refused] = await rows<{ price: number | null; printing: number | null }>(
     db,
-    sql`SELECT (place - 1)::int AS index
-      FROM jsonb_array_elements_text(${prices}::text::jsonb) WITH ORDINALITY AS line (price, place)
-      WHERE price IS NOT NULL
-        AND NOT CASE WHEN pg_input_is_valid(price, ${columnType}) THEN ${taken} ELSE false END
-      ORDER BY place
-      LIMIT 1`,
+    sql`SELECT (min(place) FILTER (WHERE price IS NOT NULL
+          AND NOT CASE WHEN pg_input_is_valid(price, ${columnType}) THEN ${taken} ELSE false END)
+        - 1)::int AS price,
+      (min(place) FILTER (WHERE NOT pg_input_is_valid(printing, 'uuid')) - 1)::int AS printing
+      FROM ROWS FROM (jsonb_to_recordset(${inputs}::text::jsonb) AS (printing text, price text))
+      WITH ORDINALITY AS line (printing, price, place)`,
   );
-  return refused?.index;
+  return refused!;
 }
 
 // The stock lines that count (decisions 49, 60, 73 and 33) of the printings `printings`
