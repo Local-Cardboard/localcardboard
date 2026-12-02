@@ -4,20 +4,23 @@ import { Client } from "pg";
 import { getDatabaseUrl } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 
-async function needsPrintingVacuum(client: Client): Promise<boolean> {
-  const { rows } = await client.query<{ needs_vacuum: boolean }>(`
-    SELECT CASE WHEN relallvisible = 0
+async function needsPrintingVacuum(client: Client, retry = false): Promise<boolean> {
+  const { rows } = await client.query<{ needs_vacuum: boolean }>(
+    `
+    SELECT CASE WHEN $1 OR relallvisible = 0
       THEN EXISTS (SELECT FROM public.card_printing)
       ELSE false
     END AS needs_vacuum
     FROM pg_catalog.pg_class
     WHERE oid = 'public.card_printing'::regclass
-  `);
+  `,
+    [retry],
+  );
   return rows[0]?.needs_vacuum === true;
 }
 
-async function restorePrintingVisibility(client: Client) {
-  if (!(await needsPrintingVacuum(client))) return;
+async function restorePrintingVisibility(client: Client, retry: boolean) {
+  if (!(await needsPrintingVacuum(client, retry))) return;
 
   // PostgreSQL warns and returns success when the role cannot vacuum the table.
   await client.query("SET client_min_messages = WARNING");
@@ -33,9 +36,11 @@ async function restorePrintingVisibility(client: Client) {
 }
 
 async function main() {
-  if (process.argv.length > 2) {
+  const args = process.argv.slice(2);
+  const retry = args.length === 1 && args[0] === "--retry-vacuum";
+  if (args.length > 0 && !retry) {
     throw new Error(
-      "db:migrate takes no arguments. Use npx drizzle-kit migrate for Drizzle flags.",
+      "db:migrate accepts only --retry-vacuum. Use npx drizzle-kit migrate for Drizzle flags.",
     );
   }
 
@@ -56,10 +61,10 @@ async function main() {
   });
   try {
     await client.connect();
-    await restorePrintingVisibility(client);
+    await restorePrintingVisibility(client, retry);
   } catch (error) {
     throw new Error(
-      `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
+      `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate -- --retry-vacuum to retry.\n${errorMessage(disconnect ?? error)}`,
     );
   } finally {
     await client.end();

@@ -5,8 +5,13 @@ import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } f
 import { loadPrintings, searchLine } from "./search-fixtures";
 
 async function printingStats(database: TestDatabase) {
-  const [printing] = await database.rows<{ relallvisible: number; analyze_count: number }>(sql`
-    SELECT relallvisible, pg_stat_get_analyze_count(oid)::int AS analyze_count
+  const [printing] = await database.rows<{
+    relallvisible: number;
+    analyze_count: number;
+    vacuum_count: number;
+  }>(sql`
+    SELECT relallvisible, pg_stat_get_analyze_count(oid)::int AS analyze_count,
+      pg_stat_get_vacuum_count(oid)::int AS vacuum_count
     FROM pg_class WHERE oid = 'public.card_printing'::regclass
   `);
   return printing;
@@ -39,6 +44,14 @@ it.skipIf(!hasRealPostgres)(
       expect(await database.rows(sql`SELECT test_folded_name FROM card_printing`)).toEqual([
         { test_folded_name: "lightning bolt" },
       ]);
+
+      execFileSync("npm", ["run", "db:migrate", "--", "--retry-vacuum"], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      const retried = await printingStats(database);
+      expect(retried?.vacuum_count).toBe((repaired?.vacuum_count ?? 0) + 1);
+      expect(retried?.analyze_count).toBe(repaired?.analyze_count);
     } finally {
       try {
         await database.rows(sql`ALTER TABLE card_printing DROP COLUMN IF EXISTS test_folded_name`);
