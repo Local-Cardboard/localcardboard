@@ -31,6 +31,7 @@ export function commandWords(line) {
   return parseShell(line).map((command) => command.words.map(plainWord));
 }
 
+/** @internal The repository documentation check uses the command's source line. */
 export function locatedCommandWords(source) {
   const commands = [];
   scan(source, 0, undefined, commands, { next: 0 }, sourceLine(source, 1));
