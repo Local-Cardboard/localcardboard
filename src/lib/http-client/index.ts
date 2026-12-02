@@ -11,7 +11,11 @@ import { errorMessage } from "@/lib/error-message";
 import { appVersion } from "@/lib/version";
 import { isScryfall, scryfallPace, type ScryfallPace } from "./scryfall-pace";
 import { refusesScryfall } from "./scryfall-refusal";
-import { scryfallTransport, type ScryfallStandIn } from "./scryfall-transport";
+import {
+  scryfallTransport,
+  validateRequestHeaders,
+  type ScryfallStandIn,
+} from "./scryfall-transport";
 
 // Every request to Scryfall and MTGJSON, API and file download alike, names the
 // app, its version and a way to reach us (decision 36), and every one to Scryfall waits
@@ -99,35 +103,37 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const backoff = (attempt: number) => 1000 * 2 ** attempt;
 
   async function request(url: string, accept: string, answers: readonly number[] = []) {
-    if (!isScryfall(url)) return send(url, accept, answers);
-    const turn = previousScryfallRequest.then(() => send(url, accept, answers));
+    const headers = { "User-Agent": userAgent, Accept: accept };
+    if (!isScryfall(url)) return send(url, headers, answers);
+    validateRequestHeaders(headers);
+    const turn = previousScryfallRequest.then(() => send(url, headers, answers));
     previousScryfallRequest = turn.catch(() => undefined);
     return turn;
   }
 
   async function send(
     url: string,
-    accept: string,
+    headers: Record<string, string>,
     answers: readonly number[],
     hops = 0,
   ): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
-    if (real && isScryfall(url) && refusesScryfall()) throw new Error(TEST_REFUSAL);
+    const scryfall = isScryfall(url);
+    if (real && scryfall && refusesScryfall()) throw new Error(TEST_REFUSAL);
     if (stoppedBy429)
       throw new Error(`${url}: not sent, an HTTP 429 stopped the job (${stoppedBy429})`);
-    const paced = isScryfall(url) ? pace : undefined;
+    const paced = scryfall ? pace : undefined;
     // One try, one request, sent at once in the tick that checked the turn. Scryfall's goes
     // through its transport, which opens its connection first, out of turn, and never
     // sends a request again by itself as fetch does after a 421. A network error comes back
     // as a value, so a failure of the pace itself, which nothing retries, is all that
     // rejects.
-    const headers = { "User-Agent": userAgent, Accept: accept };
     const sendOnce = async (): Promise<Sent> => {
       const unsent = new AbortController();
       let send: () => Promise<Response>;
       try {
         send =
-          !fake && isScryfall(url)
+          !fake && scryfall
             ? await scryfallTransport.open(url, headers, scryfallStandIn, unsent.signal)
             : () => (fake ?? fetch)(url, { headers, redirect: "manual" });
       } catch (error) {
@@ -160,7 +166,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       if (location) {
         await response.body?.cancel();
         if (hops >= MAX_REDIRECTS) throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
-        return send(new URL(location, url).href, accept, answers, hops + 1);
+        const target = new URL(location, url).href;
+        if (!scryfall && isScryfall(target)) validateRequestHeaders(headers);
+        return send(target, headers, answers, hops + 1);
       }
       if (response.ok || answers.includes(response.status)) return response;
       const limited = response.status === 429;

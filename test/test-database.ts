@@ -14,7 +14,8 @@ export const LOCAL_SOCKET_DIRECTORY = "/var/run/postgresql";
 export const LOCAL_SOCKET = `${LOCAL_SOCKET_DIRECTORY}/.s.PGSQL.5432`;
 
 // Postgres cuts names at 63 bytes; leave room for a worker's _w<n>.
-const MAX_BASE_NAME = 59;
+export const MAX_DATABASE_NAME_BYTES = 63;
+const MAX_BASE_NAME = MAX_DATABASE_NAME_BYTES - 4;
 const PREFIX = "lcb_test_";
 
 export function localBaseDatabaseName(checkoutFolder: string): string {
@@ -50,10 +51,13 @@ export function staleTestDatabases(
 const CARD_DATABASE = "localcardboard";
 const VERIFY_COPY = /^lcb_verify(?:_|$)/;
 
-// Checks the name postgres.js connects to: the last database= parameter wins over the path.
+// postgres.js uses the last database= parameter when it is present.
+export function databaseName({ pathname, searchParams }: URL): string {
+  return searchParams.getAll("database").at(-1) ?? decodeURIComponent(pathname.slice(1));
+}
+
 export function assertSafeTestDatabase(url: string): void {
-  const { pathname, searchParams } = new URL(url);
-  const name = searchParams.getAll("database").at(-1) ?? decodeURIComponent(pathname.slice(1));
+  const name = databaseName(new URL(url));
   if (!name) {
     throw new Error(
       "DATABASE_URL names no database, so Postgres would pick one: name a throwaway database, or leave DATABASE_URL unset and npm test makes one of its own",
