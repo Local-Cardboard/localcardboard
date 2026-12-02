@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clearDisplayOption,
   defaultDirection,
-  readDisplayOptions,
+  displayOptionsOf,
   setDisplayOption,
   withoutDisplayOptions,
 } from "@/lib/search/display-options";
@@ -12,6 +12,10 @@ import { everyBuiltListedValue } from "@/lib/search/words";
 // The display options module's rules (spec #174), with no database. That the engine
 // follows them is shown through search() in search-stock.test.ts, search-extras.test.ts
 // and search-display-options.test.ts.
+
+function readDisplayOptions(text: string) {
+  return displayOptionsOf(readAnyLength(text));
+}
 
 // The terms the module reports inside brackets: each word as typed, with its value, or
 // the shorthand.

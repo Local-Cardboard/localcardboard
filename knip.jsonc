@@ -63,11 +63,7 @@
     // Reading a deck from a Moxfield link: nothing but tests calls it yet (LOC-58).
     "src/lib/http-client/moxfield.ts": ["files"],
     "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
-    // One export each that only tests call, in a file another thread had open when
-    // LOC-71 landed, so no @internal tag beside it yet: readDisplayOptions (LOC-218),
-    // isFlockAvailable (LOC-219) and CHECKED_DISPLAY_OPTION_KEYS, a type guard (LOC-220).
-    "src/lib/search/display-options.ts": ["exports"],
+    // Only tests call isFlockAvailable (LOC-219).
     "src/tools/machine-lock.ts": ["exports"],
-    "src/tools/prove-search-text.ts": ["exports"],
   },
 }
