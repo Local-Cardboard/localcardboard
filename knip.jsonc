@@ -19,6 +19,7 @@
     ".github/ci-failure-alert.ts!",
     "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
+    "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
     "src/tools/{agent-guard-install,branch-prune,budget-guard,ci-usage,graph-extract,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
@@ -58,6 +59,8 @@
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
   "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],
   "ignoreIssues": {
+    // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
+    "src/db/migrate.ts": ["binaries"],
     // The types for the hooks' modules, which TypeScript finds by name: their
     // callers import the .mjs, so Knip sees neither the file nor its exports used.
     ".claude/hooks/*.d.mts": ["files", "exports"],
