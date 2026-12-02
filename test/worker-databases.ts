@@ -25,7 +25,7 @@ declare module "vitest" {
 }
 
 function withDatabaseName(url: URL, name: string): string {
-  url.pathname = `/${encodeURIComponent(name)}`;
+  url.pathname = `/${encodeURI(name)}`;
   url.searchParams.delete("database");
   return url.href;
 }
@@ -38,7 +38,13 @@ export function workerDatabaseUrl(base: string, poolId: string): string {
       `The worker database name exceeds PostgreSQL's ${MAX_DATABASE_NAME_BYTES}-byte limit. Name a shorter throwaway database in DATABASE_URL.`,
     );
   }
-  return withDatabaseName(url, name);
+  const worker = withDatabaseName(url, name);
+  if (decodeURI(url.pathname.slice(1)) !== name) {
+    throw new Error(
+      "Both PostgreSQL clients must be able to read the worker database name from the URL path. Name another throwaway database in DATABASE_URL.",
+    );
+  }
+  return worker;
 }
 
 async function onBase(base: string, work: (sql: postgres.Sql) => Promise<unknown>) {
