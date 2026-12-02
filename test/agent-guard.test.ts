@@ -54,6 +54,26 @@ describe("the shell guard's rules", () => {
     expect(RULES.G2).toContain("git merge origin/main");
   });
 
+  it("keeps a known secret when a find path search exceeds the listing limit", () => {
+    const start = mkdtempSync(join(home, "find-limit-"));
+    const files = join(start, "files");
+    const rules = (pattern: string) => {
+      const call = payload("codex", `find . -path '${pattern}' -exec cat {} +`, start);
+      return decide("codex", call, { home, mode: ENFORCE }).hits.map((hit) => hit.rule);
+    };
+    try {
+      mkdirSync(files);
+      writeFileSync(join(start, "api-key"), "placeholder");
+      for (let i = 0; i < 4_998; i++) writeFileSync(join(files, String(i)), "");
+      expect(rules("*/cache/*")).toEqual([]);
+      writeFileSync(join(files, "one-more"), "");
+      expect(rules("*/cache/*")).toEqual(["S1"]);
+      expect(rules("*/poteto-mode/worker.md")).toEqual([]);
+    } finally {
+      rmSync(start, { recursive: true, force: true });
+    }
+  });
+
   it("still checks later command variants after visiting more than 64 folders", () => {
     const folders = Array.from({ length: 64 }, (_, i) => `folder${i}`).join(" ");
     const checks = [
