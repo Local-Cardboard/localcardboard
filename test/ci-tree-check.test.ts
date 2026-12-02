@@ -2,14 +2,26 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { snapshotAgeSeconds } from "../src/tools/budget-guard";
 
-type Step = { id?: string; if?: string; run?: string };
-const { jobs } = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as {
-  jobs: Record<string, { steps: Step[] }>;
+type Step = { id?: string; if?: string; run?: string; uses?: string };
+type Job = {
+  if?: string;
+  needs?: string[];
+  permissions?: Record<string, string>;
+  "timeout-minutes"?: number;
+  outputs?: Record<string, string>;
+  steps: Step[];
+};
+const read = (file: string) => parse(readFileSync(`.github/workflows/${file}`, "utf8"));
+const { jobs, permissions } = read("ci.yml") as {
+  jobs: Record<string, Job>;
+  permissions: Record<string, string>;
 };
 const script = jobs["tree-check"]?.steps.find((step) => step.id === "receipt")?.run;
+const guardScript = jobs["tree-check"]?.steps.find((step) => step.id === "guard")?.run;
 const ciSteps = jobs.ci?.steps ?? [];
 const record = ciSteps.find((step) => step.id === "tested-tree");
 
@@ -241,4 +253,115 @@ it("gives a hit on the tree the ci job checked out, recorded only once every ste
   expect(
     treeCheck({ ...green, [annotations(1)]: [{ ...testedTree(""), title, message }] }, tree).output,
   ).toBe("receipt=hit\n");
+});
+
+describe("the budget guard wake", () => {
+  const caches =
+    "repos/o/r/actions/caches?ref=refs/heads/main&key=guard-&sort=created_at&direction=desc&per_page=1";
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  const final = "guard-2026-12-46676297680-1-final";
+  const time = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  const entry = (key: string, created_at: string) => ({ key, created_at });
+
+  function guardOutput(answers: object, timedOut = false) {
+    if (!guardScript) throw new Error("Read the tree-check job's guard step from ci.yml");
+    writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
+    if (timedOut)
+      writeFileSync(join(dir, "timeout"), "#!/bin/bash\nexit 124\n", {
+        mode: 0o755,
+      });
+    writeFileSync(
+      join(dir, "date"),
+      `#!/bin/sh\nif [ "$1" = '+%s' ]; then echo ${now / 1000}; else exec /usr/bin/date "$@"; fi\n`,
+      { mode: 0o755 },
+    );
+    const output = join(dir, "output");
+    execFileSync("bash", ["-e", "-c", guardScript], {
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        ANSWERS: join(dir, "answers.json"),
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "o/r",
+      },
+    });
+    return readFileSync(output, "utf8");
+  }
+
+  it.each([
+    {
+      when: "one second before six hours",
+      newest: entry(final, new Date(now - 21_599_000).toISOString()),
+      expected: 21_599,
+    },
+    { when: "exactly six hours", newest: entry(final, time(6)), expected: 21_600 },
+    { when: "missing", newest: undefined, expected: -1 },
+    { when: "pending", newest: entry("guard-2026-12-1-1-pending-2", time(1)), expected: -1 },
+    {
+      when: "last month's key",
+      newest: entry("guard-2026-11-1-1-final", time(1)),
+      expected: -1,
+    },
+    { when: "malformed key", newest: entry("guard-2026-12-x-final", time(1)), expected: -1 },
+    { when: "malformed timestamp", newest: entry(final, "today"), expected: -1 },
+    { when: "future timestamp", newest: entry(final, time(-1)), expected: -1 },
+  ])(
+    "both CI and the nightly report an age of $expected seconds when $when",
+    ({ newest, expected }) => {
+      expect(guardOutput({ [caches]: { actions_caches: newest ? [newest] : [] } })).toBe(
+        `age=${expected}\n`,
+      );
+      expect(snapshotAgeSeconds(newest, now)).toBe(expected);
+    },
+  );
+
+  it.each([false, true])("requests a run on an unsuccessful read (timeout %s)", (timedOut) => {
+    expect(guardOutput({}, timedOut)).toBe("age=-1\n");
+  });
+
+  it("checks in the existing main job and can wake after failed CI", () => {
+    const treeCheck = jobs["tree-check"]!;
+    expect(read("ci.yml").on.push.branches).toEqual(["main"]);
+    expect(treeCheck.if).toBe("github.event_name == 'push'");
+    expect(treeCheck.steps[0]!.id).toBe("guard");
+    expect(treeCheck.outputs?.["snapshot-age"]).toBe("${{ steps.guard.outputs.age }}");
+    expect(jobs["wake-guard"]).toMatchObject({
+      needs: ["tree-check", "ci"],
+      if: "!cancelled() && github.event_name == 'push'",
+      with: { "snapshot-age": "${{ fromJSON(needs.tree-check.outputs.snapshot-age || '-1') }}" },
+      uses: "./.github/workflows/wake-budget-guard.yml",
+    });
+  });
+
+  it("isolates the payload-free dispatch in the one job that needs write access", () => {
+    const writers = Object.entries(jobs)
+      .filter(([, job]) => Object.values(job.permissions ?? permissions).includes("write"))
+      .map(([id]) => id);
+    expect(writers).toEqual(["wake-guard"]);
+    const wake = read("wake-budget-guard.yml").jobs.dispatch;
+    expect(wake.if).toBe("inputs.snapshot-age < 0 || inputs.snapshot-age >= 21600");
+    expect(wake.permissions).toEqual({ contents: "write" });
+    expect(wake["timeout-minutes"]).toBe(1);
+    expect(wake.steps).toHaveLength(1);
+    expect(wake.steps[0]!.uses).toBeUndefined();
+
+    writeFileSync(join(dir, "gh"), '#!/bin/bash\necho "$@" >> "$CALLS"\n', {
+      mode: 0o755,
+    });
+    const calls = join(dir, "calls");
+    execFileSync("bash", ["-e", "-c", wake.steps[0]!.run!], {
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        CALLS: calls,
+        GITHUB_REPOSITORY: "o/r",
+      },
+    });
+    const { types } = read("budget-guard.yml").on.repository_dispatch;
+    expect(types).toEqual(["budget-guard-due"]);
+    expect(readFileSync(calls, "utf8")).toBe(
+      `api repos/o/r/dispatches -f event_type=${types[0]}\n`,
+    );
+  });
 });

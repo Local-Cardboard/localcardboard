@@ -1,5 +1,4 @@
-// The budget guard (decision 152): every 6 hours, on GitHub's own runner, it keeps
-// Blacksmith's month under $15 by turning optional checks off until the 1st.
+// The budget guard (decision 152) turns optional checks off until the 1st.
 // .github/workflows/budget-guard.yml runs it in steps, saving its snapshot to the Actions
 // cache after each decision and again at the end:
 //   npx tsx src/tools/budget-guard.ts keys     names this run's cache keys
@@ -1280,6 +1279,14 @@ const CacheList = z.object({
 });
 type CacheEntry = z.infer<typeof CacheList>["actions_caches"][number];
 
+export function snapshotAgeSeconds(newest: CacheEntry | undefined, now: number): number {
+  const key = new RegExp(`^${KEY_PREFIX}${monthKey(now)}-\\d+-\\d+-final$`);
+  if (!newest || !key.test(newest.key) || !z.iso.datetime().safeParse(newest.created_at).success)
+    return -1;
+  const age = Math.floor(now / 1000) - Math.floor(Date.parse(newest.created_at) / 1000);
+  return Math.max(-1, age);
+}
+
 // Why the guard has stopped running, from the newest cache entry on main whose key starts with
 // KEY_PREFIX, or null when one was saved at most STALE_HOURS before `now`. GitHub can stop a
 // schedule with no job that fails, so the nightly checks this.
@@ -1307,7 +1314,9 @@ async function ageStep(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const why = stale(newest.value, Date.now());
+  const now = Date.now();
+  output(process.env, { age: String(snapshotAgeSeconds(newest.value, now)) });
+  const why = stale(newest.value, now);
   if (why === null) {
     console.log(
       `The newest snapshot, ${newest.value?.key}, was saved at ${newest.value?.created_at}.`,

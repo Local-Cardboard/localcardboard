@@ -5,18 +5,18 @@ name: Budget guard
 # first, until the 1st (src/tools/budget-guard.ts holds the rule and the checks it may turn
 # off). GitHub's own runner, so it spends none of the pool minutes it counts.
 #
-# Only its schedule starts it, and GitHub runs a scheduled workflow on the default branch, so
-# every run turns main's workflows off and on and keeps its snapshot in main's cache. No
-# workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
-# one back, as GitHub compares strings ignoring case and a branch named Main passes.
+# GitHub can delay a scheduled run by hours. A repository dispatch always runs default-branch
+# code.
 on:
   schedule:
     - cron: "17 */6 * * *"
+  repository_dispatch:
+    types: [budget-guard-due]
 
 permissions: {}
 
 # Runs never overlap: a run in progress is never cancelled for a newer one. A newer run does
-# replace one still pending, which never started; the next 6-hourly run reads what it missed.
+# replace one still pending, which never started; the newer run reads what it missed.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
