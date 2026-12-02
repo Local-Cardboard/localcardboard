@@ -22,13 +22,7 @@ function readExactName(name: string) {
     const reading = readSearch(text);
     if (!reading.ok || reading.skipped.length > 0 || unpairedBracket(reading)) continue;
     const term = reading.root;
-    if (
-      term?.type === "term" &&
-      term.word === "name" &&
-      term.exact &&
-      !term.negated &&
-      term.span.end === text.length
-    ) {
+    if (term?.type === "term" && term.word === "name" && term.exact && !term.negated) {
       const input = exactNameInput(term.value);
       if (input.matched === expected) return input;
     }
