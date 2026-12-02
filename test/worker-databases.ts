@@ -26,7 +26,14 @@ declare module "vitest" {
 
 function withDatabaseName(url: URL, name: string): string {
   url.pathname = `/${encodeURI(name)}`;
-  url.searchParams.delete("database");
+  if (url.searchParams.has("database")) {
+    const options = url.search
+      .slice(1)
+      .split("&")
+      .filter((option) => !new URLSearchParams(`?${option}`).has("database"))
+      .join("&");
+    url.search = options ? `?${options}` : "";
+  }
   return url.href;
 }
 
@@ -62,7 +69,7 @@ export async function createDatabase(base: string, url: string): Promise<void> {
   await onBase(base, async (sql) => {
     const [found] = await sql`SELECT 1 FROM pg_database WHERE datname = ${name}`;
     if (found) return;
-    const database = sql(name);
+    const database = sql.identifier(name);
     await sql`CREATE DATABASE ${database}`;
   });
 }
@@ -86,7 +93,7 @@ export async function dropDatabase(sql: postgres.Sql, name: string): Promise<voi
   await sql`
     SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
     WHERE datname = ${name} AND usename = current_user`;
-  const database = sql(name);
+  const database = sql.identifier(name);
   await sql`DROP DATABASE IF EXISTS ${database}`;
 }
 
