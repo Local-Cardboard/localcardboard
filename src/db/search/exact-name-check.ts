@@ -1,5 +1,4 @@
 import { sql } from "drizzle-orm";
-import { marksAsRead } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
@@ -17,6 +16,7 @@ interface PrintingName {
 }
 
 function readExactName(name: string) {
+  const expected = exactNameInput(name).matched;
   const quote = /["“”]/u.test(name) ? "'" : '"';
   for (const text of [`!${quote}${name}${quote}`, `!${name}`]) {
     const reading = readSearch(text);
@@ -27,10 +27,10 @@ function readExactName(name: string) {
       term.word === "name" &&
       term.exact &&
       !term.negated &&
-      marksAsRead(term.value) === marksAsRead(name) &&
       term.span.end === text.length
     ) {
-      return exactNameInput(term.value);
+      const input = exactNameInput(term.value);
+      if (input.matched === expected) return input;
     }
   }
   return null;

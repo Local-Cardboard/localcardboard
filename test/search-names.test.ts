@@ -827,6 +827,13 @@ describe("searching names", () => {
     expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
   });
 
+  it("checks a name whose outer quotes can delimit the exact term", async () => {
+    const name = "“Bob’s Non\u2011Breaking Bot”";
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    expect(await names(`!${name}`)).toContain(name);
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
   it("reports the expected printing when its exact name only finds another card", async () => {
     const name = "Lightning\u00a0Bolt";
     const printing = editedLine(searchLine("Shock"), 30, {
