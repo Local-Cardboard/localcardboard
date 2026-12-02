@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -86,6 +86,9 @@ const BOOT_LOG = ".t3/userdata/logs/boot-service.log";
 const NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
 const NOTION_APP_OFF = `[apps.${NOTION_APP}]\nenabled = false\n`;
 const CODEX_TOML = `[plugins."mem0@mem0-plugins"]
+enabled = true
+
+[plugins."t3-pstack@t3-pstack"]
 enabled = true
 
 [mcp_servers.linear]
@@ -533,6 +536,77 @@ describe("host:check", () => {
     ]);
   });
 
+  describe.each([
+    ["t3-pstack", "t3-pstack@t3-pstack"],
+    ["mem0", "mem0@mem0-plugins"],
+  ])("H7 checks %s enablement as well as its version", (plugin, id) => {
+    it.each([
+      [
+        "Claude",
+        () =>
+          settings((value) => {
+            value.enabledPlugins = {
+              "t3-pstack@t3-pstack": true,
+              "mem0@mem0-plugins": true,
+              [id]: false,
+            };
+          }),
+      ],
+      [
+        "Codex",
+        () =>
+          inHome(
+            ".codex/config.toml",
+            CODEX_TOML.replace(
+              `[plugins."${id}"]\nenabled = true`,
+              `[plugins."${id}"]\nenabled = false`,
+            ),
+          ),
+      ],
+      [
+        "Antigravity",
+        () =>
+          inInstance(
+            "config/config.json",
+            json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: false } } }),
+          ),
+      ],
+    ])(
+      "fails a disabled plugin in %s even when every version matches",
+      async (provider, disable) => {
+        await disable();
+        const { all, failed } = await findings();
+        expect(all.filter(({ id }) => id === "H7")).toContainEqual({
+          ...fails("H7", plugin),
+          text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*${provider})`)),
+        });
+        expect(all).not.toContainEqual({
+          verdict: "ok",
+          id: "H7",
+          text: expect.stringMatching(new RegExp(`^${plugin} `)),
+        });
+        expect(failed).toBe(true);
+      },
+    );
+
+    it("names the T3 Antigravity instance missing the plugin", async () => {
+      const instanceId = "ab".repeat(32);
+      const other = join(dirname(instance), instanceId);
+      await mkdir(other);
+      await cp(join(instance, "config"), join(other, "config"), { recursive: true });
+      const enabled = (await findings()).all.filter(({ id }) => id === "H7");
+      expect(enabled.map(({ verdict }) => verdict)).toEqual(["ok", "ok", "ok"]);
+
+      await rm(join(other, "config/plugins", plugin), { recursive: true });
+      const { all, failed } = await findings();
+      expect(all.filter(({ id }) => id === "H7")).toContainEqual({
+        ...fails("H7", plugin),
+        text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*Antigravity)(?=.*abababab…)`)),
+      });
+      expect(failed).toBe(true);
+    });
+  });
+
   it("fails a plugin version it can't read, without printing what the manifest holds", async () => {
     await mkdir(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.2"));
     await inInstance("config/plugins/mem0/plugin-build.json", json({ version: "sekrit value" }));
@@ -929,18 +1003,80 @@ describe("host:check", () => {
     );
   });
 
+  describe.each([
+    ["standalone Antigravity", (body: string) => inHome(".gemini/config/mcp_config.json", body)],
+    ["T3 Antigravity", (body: string) => inInstance("config/mcp_config.json", body)],
+  ])("H14 checks the disabled field in %s", (provider, writeConfig) => {
+    const file = provider === "T3 Antigravity" ? "0f0f0f0f…/config" : "~/.gemini/config";
+    it.each([
+      ["omitted", undefined, false],
+      ["false", false, false],
+      ["true", true, true],
+      ['"true"', "true", true],
+      ['"false"', "false", true],
+      ["1", 1, true],
+      ["null", null, true],
+      ["object", {}, true],
+      ["array", [], true],
+    ])("handles disabled %s", async (_, disabled, shouldFail) => {
+      await writeConfig(
+        json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, disabled } } }),
+      );
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(
+        shouldFail
+          ? [fails("H14", `${file}/mcp_config.json lacks or turns off the MCP servers paper`)]
+          : [],
+      );
+      expect(failed).toBe(shouldFail);
+    });
+  });
+
   describe("ChatGPT's Notion app in Codex", () => {
     const notion = ".codex/plugins/cache/openai-curated-remote/notion";
     const NEWER = "asdk_app_newer";
     const OLDER = "asdk_app_older";
     const noCache = () => rm(join(home, notion), { recursive: true });
-    const release = (version: string, app: string) =>
-      inHome(`${notion}/${version}/.app.json`, json({ apps: { notion: { id: app } } }));
+    const release = (version: string, app: string, folder = notion) =>
+      inHome(`${folder}/${version}/.app.json`, json({ apps: { notion: { id: app } } }));
     const apps = (enabled: Record<string, boolean>) => {
       const tables = Object.entries(enabled).map(([app, on]) => `[apps.${app}]\nenabled = ${on}\n`);
       return inHome(".codex/config.toml", CODEX_TOML.replace(NOTION_APP_OFF, tables.join("\n")));
     };
     const appOn = [fails("H14", "~/.codex/config.toml leaves ChatGPT's Notion app on")];
+
+    it.each([
+      ["only the prerelease off", { asdk_app_beta: false }, true],
+      ["only the stable release off", { [NEWER]: false }, false],
+      [
+        "the stable release off and the prerelease explicitly on",
+        { [NEWER]: false, asdk_app_beta: true },
+        true,
+      ],
+      [
+        "the stable release off and a non-version cache ID explicitly on",
+        { [NEWER]: false, asdk_app_latest: true },
+        true,
+      ],
+    ] as const)("handles %s across two marketplaces", async (_, enabled, shouldFail) => {
+      const second = ".codex/plugins/cache/another-marketplace/notion";
+      await release("3.0.10", NEWER);
+      await release("3.0.10-beta", "asdk_app_beta", second);
+      await release("latest", "asdk_app_latest", second);
+      await apps(enabled);
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(shouldFail ? appOn : []);
+      expect(failed).toBe(shouldFail);
+    });
+
+    it("requires the stable release off when only its same-version prerelease is off", async () => {
+      await release("3.0.10", NEWER);
+      await release("3.0.10-beta", OLDER);
+      await apps({ [OLDER]: false });
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(appOn);
+      expect(failed).toBe(true);
+    });
 
     it.each<[string, () => Promise<unknown>, unknown[]]>([
       [
@@ -1269,7 +1405,14 @@ describe("host:check", () => {
         0,
       ],
       ["fails", AGY_MCP_LIST, 1],
-      ["lacks linear", AGY_MCP_LIST.replace(/^linear .*\n/m, ""), 0],
+      ...SERVER_NAMES.map(
+        (name) =>
+          [
+            `lacks ${name}`,
+            AGY_MCP_LIST.replace(new RegExp(`^${name} .*\\n`, "m"), ""),
+            0,
+          ] as const,
+      ),
       [
         "shows linear disabled",
         AGY_MCP_LIST.replace("linear          http   enabled ", "linear          http   disabled"),
