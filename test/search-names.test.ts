@@ -837,7 +837,8 @@ describe("searching names", () => {
   it("checks a name whose opening double quote runs to the end of the exact term", async () => {
     const name = `"Foo's Bar`;
     await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
-    expect(await names(`!${name}`)).toContain(name);
+    const result = await search(database.db, { text: `include:unstocked !${name}` });
+    expect(result).toMatchObject({ ok: true, cards: [{ name }] });
     expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
   });
 
