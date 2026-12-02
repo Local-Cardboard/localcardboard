@@ -952,6 +952,19 @@ describe("searching flavour names", () => {
     });
   }
 
+  it("reports a whole flavour name hidden by an empty top-level flavour name", async () => {
+    const withNamedFaces = withFaceFlavorNames(searchLine("Fire // Ice"), 24, [
+      "First Flavour",
+      "Second Flavour",
+    ]);
+    await loadPrintings(database, [editedLine(withNamedFaces, 24, { flavor_name: "" })]);
+    const name = "First Flavour // Second Flavour";
+    expect(await names(`!"${name}"`)).toEqual([]);
+    expect(await checkExactNames(database.db)).toMatchObject({
+      missed: [{ id: syntheticId(24), name }],
+    });
+  });
+
   it("matches a plain word, a quoted phrase and name: inside it, ignoring accents and capitals", async () => {
     const bridge = editedLine(searchLine("Wasteland"), 21, { flavor_name: "Bridge of Khazad-dûm" });
     await loadPrintings(database, [felix, bridge]);

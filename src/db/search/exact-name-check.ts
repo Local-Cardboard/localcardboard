@@ -42,11 +42,11 @@ export async function checkExactNames(db: Db) {
     db,
     sql`SELECT ${cardPrinting.scryfallId} AS id,
       ARRAY[${cardPrinting.data}->>'name',
-        COALESCE(${cardPrinting.data}->>'flavor_name', faces.flavor)] || faces.names AS names
+        COALESCE(NULLIF(${cardPrinting.data}->>'flavor_name', ''), faces.flavor)] || faces.names AS names
       FROM ${cardPrinting}
       CROSS JOIN LATERAL (
         SELECT array_agg(face->>'name') AS names,
-          string_agg(face->>'flavor_name', ' // ' ORDER BY position) AS flavor
+          string_agg(NULLIF(face->>'flavor_name', ''), ' // ' ORDER BY position) AS flavor
         FROM jsonb_array_elements(NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb))
           WITH ORDINALITY AS faces(face, position)
       ) AS faces
