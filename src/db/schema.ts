@@ -333,9 +333,9 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
 
 const FACE_BREAK = sql.raw("E'\\x1f'");
 
-// Match the whole name, its parts, and each recorded face name. A face on a Room's
-// art-series printing can itself be "Mirror Room // Fractured Realm". The exact
-// names index uses this expression (decision 123).
+// A face can itself contain " // " on a printing with more than one face.
+// Read the face JSON only for names with at least two separators, so scans for
+// negated exact names usually need only the stored name.
 export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }): SQL {
   const { name, data } = printing;
   const parts = sql`replace(${name}, ' // ', ${FACE_BREAK})`;
@@ -345,7 +345,10 @@ export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }):
         return sql`COALESCE(${FACE_BREAK} || (${data}->'card_faces'->${face}->>'name'), '')`;
       })
     : [];
-  const faces = sql.join([parts, ...recordedFaces], sql` || `);
+  const faces = data
+    ? sql`${parts} || CASE WHEN ${name} LIKE '% // % // %'
+        THEN ${sql.join(recordedFaces, sql` || `)} ELSE '' END`
+    : parts;
   return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
 }
 
