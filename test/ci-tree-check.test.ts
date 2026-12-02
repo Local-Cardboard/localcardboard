@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { snapshotAgeSeconds } from "../src/tools/budget-guard";
+import dispatch from "./fixtures/budget-guard-dispatch.json";
 
 type Step = { id?: string; if?: string; run?: string; uses?: string };
 type Job = {
@@ -346,7 +347,7 @@ describe("the budget guard wake", () => {
     expect(wake.steps).toHaveLength(1);
     expect(wake.steps[0]!.uses).toBeUndefined();
 
-    writeFileSync(join(dir, "gh"), '#!/bin/bash\necho "$@" >> "$CALLS"\n', {
+    writeFileSync(join(dir, "gh"), '#!/bin/bash\nprintf "%s\\n" "$@" >> "$CALLS"\n', {
       mode: 0o755,
     });
     const calls = join(dir, "calls");
@@ -359,9 +360,12 @@ describe("the budget guard wake", () => {
       },
     });
     const { types } = read("budget-guard.yml").on.repository_dispatch;
-    expect(types).toEqual(["budget-guard-due"]);
-    expect(readFileSync(calls, "utf8")).toBe(
-      `api repos/o/r/dispatches -f event_type=${types[0]}\n`,
-    );
+    expect(types).toEqual(Object.values(dispatch));
+    const fields = Object.entries(dispatch).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
+    expect(readFileSync(calls, "utf8").trimEnd().split("\n")).toEqual([
+      "api",
+      "repos/o/r/dispatches",
+      ...fields,
+    ]);
   });
 });
