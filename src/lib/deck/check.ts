@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { Area } from "@/db/geography";
+import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { isTimedOut, readsBefore, rows, type Db } from "@/db/query";
 import { countedShopsJson, readCountedShops, type FoundShop } from "@/db/shops";
 import { cardsStockJson } from "@/db/stock";
@@ -47,6 +47,14 @@ export async function checkDeck(
     mostStockLines,
   }: DeckCheckOptions = {},
 ): Promise<DeckCheck> {
+  if (area && !isOnEarth(area.place)) {
+    const { lat, lng } = area.place;
+    throw new RangeError(`a search area around ${lat},${lng} isn't on the earth`);
+  }
+  if (area && !isDistance(area.miles)) {
+    throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
+  }
+
   const deadline = performance.now() + timeLimitMs;
   const read = readsBefore(db, deadline);
   const sections = includedSections(include);
