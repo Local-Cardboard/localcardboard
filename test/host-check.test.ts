@@ -1377,7 +1377,7 @@ describe("host:check", () => {
   });
 
   describe("live", () => {
-    it.each([
+    it.each<[string, string, number]>([
       [
         "shows Notion",
         "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✔ Connected\nnotion: z - ✔ Connected\n",
@@ -1414,14 +1414,11 @@ describe("host:check", () => {
         0,
       ],
       ["fails", AGY_MCP_LIST, 1],
-      ...SERVER_NAMES.map(
-        (name) =>
-          [
-            `lacks ${name}`,
-            AGY_MCP_LIST.replace(new RegExp(`^${name} .*\\n`, "m"), ""),
-            0,
-          ] as const,
-      ),
+      ...SERVER_NAMES.map<[string, string, number]>((name) => [
+        `lacks ${name}`,
+        AGY_MCP_LIST.replace(new RegExp(`^${name} .*\\n`, "m"), ""),
+        0,
+      ]),
       [
         "shows linear disabled",
         AGY_MCP_LIST.replace("linear          http   enabled ", "linear          http   disabled"),
