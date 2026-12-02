@@ -348,6 +348,36 @@ describe("a doc's names", () => {
     expect(missing(text)).toEqual(["npm run removed"]);
   });
 
+  it("reads commands after literal fence markers, redirects, and wrapper placeholders", () => {
+    const text = [
+      "```sh",
+      "cat <<'DOC'",
+      "    ```",
+      "DOC",
+      "npm run -C . first:removed",
+      "<input.txt npm run second:removed> out.txt",
+      "npm run <deck.txt>/dev/null third:removed",
+      "FILE=<path/to/file> npm run fourth:removed",
+      "timeout <n>s npm run fifth:removed",
+      "bash <<< 'npm run sixth:removed'",
+      "$ time npm run seventh:removed",
+      "(npm run import:<source>); npm run test:<group>-only",
+      "printf '%s\\n' deck | xargs -I {} npm run {}",
+      "```",
+      "`npm run inline:removed`",
+    ].join("\n");
+    expect(missing(text)).toEqual([
+      "npm run -C . first:removed",
+      "npm run second:removed",
+      "npm run third:removed",
+      "npm run fourth:removed",
+      "npm run fifth:removed",
+      "npm run sixth:removed",
+      "npm run seventh:removed",
+      "npm run inline:removed",
+    ]);
+  });
+
   it("leaves fenced paths and symbols out of the check", () => {
     const text = [
       "```sh",

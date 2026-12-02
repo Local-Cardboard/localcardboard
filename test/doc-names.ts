@@ -53,12 +53,13 @@ const CODE_SPAN = /(`+)(.+?)(?<!`)\1(?!`)/g;
 const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const LIST_MARKER = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const QUOTE_PREFIX = /^ {0,3}>[ \t]?/;
-const SHELL_PLACEHOLDER = /(?<!<)<([A-Za-z][\w.:-]*(?: [A-Za-z][\w.:-]*)*)>(?=[\s:/]|$)/g;
+const SHELL_PLACEHOLDER = /(?<!<)<([A-Za-z][\w:/-]*(?: [A-Za-z][\w:/-]*)*)>/g;
 const SHELL_LANGUAGES = new Set(["", "sh", "shell", "bash", "dash", "ksh", "zsh"]);
 const NPM_OPTIONS_WITH_VALUE = new Set([
   "--cache",
   "--globalconfig",
   "--include",
+  "--location",
   "--loglevel",
   "--omit",
   "--prefix",
@@ -67,6 +68,8 @@ const NPM_OPTIONS_WITH_VALUE = new Set([
   "--tag",
   "--userconfig",
   "--workspace",
+  "-C",
+  "-L",
   "-w",
 ]);
 const SENTENCE_END = /[.!?](?=\s)/g;
@@ -109,14 +112,18 @@ export function docReferences(file: string, text: string): DocReference[] {
     const listPrefix = fence ? "" : (LIST_MARKER.exec(line)?.[0] ?? "");
     const fenceLine = line.slice(listPrefix.length);
     const [, marker, info = ""] = FENCE.exec(fenceLine) ?? [];
+    const leadingSpace = /^[ \t]*/.exec(line)?.[0].length ?? 0;
     if (fence) {
       if (inComment && line.includes("-->")) {
         inComment = false;
         finishFence();
-      } else if (marker?.startsWith(fence.marker) && !info.trim()) {
+      } else if (
+        marker?.startsWith(fence.marker) &&
+        !info.trim() &&
+        leadingSpace <= fence.indent + 3
+      ) {
         finishFence();
       } else {
-        const leadingSpace = /^[ \t]*/.exec(line)?.[0].length ?? 0;
         fence.body?.push(line.slice(Math.min(fence.indent, leadingSpace)));
       }
     } else if (marker && !(marker.startsWith("`") && info.includes("`"))) {
@@ -211,52 +218,51 @@ function scriptReferences(file: string, line: number, raw: string): DocReference
 
 function fencedScripts(file: string, firstLine: number, source: string): DocReference[] {
   // Shell syntax treats `<script>` as redirections, which can hide the placeholder in argv.
-  const shell = source.replace(
-    SHELL_PLACEHOLDER,
-    (_, name: string) => `*${name.replaceAll(" ", "-")}*`,
+  const shell = source.replace(SHELL_PLACEHOLDER, (placeholder, name: string) =>
+    /\bnpm[ \t]+run\b/.test(name) ? placeholder : `*${name.replaceAll(" ", "-")}*`,
   );
-  return locatedCommandWords(shell).flatMap(
-    ({ lines, endLines, words, heredoc }): DocReference[] => {
-      let run = unwrap(words[0] === "$" ? words.slice(1) : words);
-      const program = run.words[0];
-      if (
-        (program === "$V" || program?.endsWith("/lcb-verify.sh") || program === "lcb-verify.sh") &&
-        run.words[1] === "run"
-      ) {
-        run = unwrap(run.words.slice(run.words[3] === "--" ? 4 : 3));
-      }
-      const command = run.words;
-      const programIndex = words.length - command.length;
-      const programLine = words[programIndex] === command[0] ? lines[programIndex] : undefined;
-      const nested = run.line ?? shellLine(command);
-      if (nested !== undefined) {
-        const nestedIndex = words.indexOf(
-          nested,
-          run.line === undefined ? Math.max(0, programIndex) + 1 : 0,
-        );
-        const nestedStart = firstLine + (lines[nestedIndex] ?? programLine ?? lines[0] ?? 1) - 1;
-        const nestedEnd = endLines[nestedIndex];
-        return fencedScripts(file, nestedStart, nested).map((ref) =>
-          nestedEnd === undefined
-            ? ref
-            : { ...ref, line: Math.min(ref.line, firstLine + nestedEnd - 1) },
-        );
-      }
-      if (heredoc && readsStdin(command)) {
-        return fencedScripts(file, firstLine + heredoc.line - 1, heredoc.body);
-      }
-      if (command[0] !== "npm") return [];
+  return locatedCommandWords(shell).flatMap(({ lines, endLines, words, stdin }): DocReference[] => {
+    let start = words[0] === "$" ? 1 : 0;
+    while (words[start] === "time" || words[start] === "!") start++;
+    let run = unwrap(words.slice(start));
+    const program = run.words[0];
+    if (
+      (program === "$V" || program?.endsWith("/lcb-verify.sh") || program === "lcb-verify.sh") &&
+      run.words[1] === "run"
+    ) {
+      run = unwrap(run.words.slice(run.words[3] === "--" ? 4 : 3));
+    }
+    const command = run.words;
+    const programIndex = words.length - command.length;
+    const programLine = words[programIndex] === command[0] ? lines[programIndex] : undefined;
+    const nested = run.line ?? shellLine(command);
+    if (nested !== undefined) {
+      const nestedIndex = words.indexOf(
+        nested,
+        run.line === undefined ? Math.max(0, programIndex) + 1 : 0,
+      );
+      const nestedStart = firstLine + (lines[nestedIndex] ?? programLine ?? lines[0] ?? 1) - 1;
+      const nestedEnd = endLines[nestedIndex];
+      return fencedScripts(file, nestedStart, nested).map((ref) =>
+        nestedEnd === undefined
+          ? ref
+          : { ...ref, line: Math.min(ref.line, firstLine + nestedEnd - 1) },
+      );
+    }
+    if (stdin && readsStdin(command)) {
+      return fencedScripts(file, firstLine + stdin.line - 1, stdin.body);
+    }
+    if (command[0] !== "npm") return [];
 
-      const verb = npmOperand(command, 1);
-      if (command[verb] !== "run" && command[verb] !== "run-script") return [];
-      const scriptIndex = npmOperand(command, verb + 1);
-      const name = command[scriptIndex];
-      if (!name || SCRIPT_PATTERN.test(name) || /[$…]|\.\.\./.test(name)) return [];
-      const raw = command.slice(0, scriptIndex + 1).join(" ");
-      const line = firstLine + (programLine ?? lines[0] ?? 1) - 1;
-      return [{ kind: "script", file, line, raw, name }];
-    },
-  );
+    const verb = npmOperand(command, 1);
+    if (command[verb] !== "run" && command[verb] !== "run-script") return [];
+    const scriptIndex = npmOperand(command, verb + 1);
+    const name = command[scriptIndex];
+    if (!name || name === "{}" || SCRIPT_PATTERN.test(name) || /[$…]|\.\.\./.test(name)) return [];
+    const raw = command.slice(0, scriptIndex + 1).join(" ");
+    const line = firstLine + (programLine ?? lines[0] ?? 1) - 1;
+    return [{ kind: "script", file, line, raw, name }];
+  });
 }
 
 function npmOperand(words: string[], start: number): number {

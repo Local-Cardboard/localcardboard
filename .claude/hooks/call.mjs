@@ -37,12 +37,17 @@ export function locatedCommandWords(source) {
   scan(source, 0, undefined, commands, { next: 0 }, sourceLine(source, 1));
   return commands.map(({ words, redirects }) => {
     const input = redirects.findLast(({ fd }) => fd === 0);
-    const heredoc = input?.body === undefined ? undefined : { body: input.body, line: input.line };
+    const stdin =
+      input?.op === "<<<" && input.word?.line !== undefined
+        ? { body: plainWord(input.word), line: input.word.line }
+        : input?.body === undefined
+          ? undefined
+          : { body: input.body, line: input.line };
     return {
       words: words.map(plainWord),
       lines: words.map((word) => word.line),
       endLines: words.map((word) => word.endLine),
-      heredoc,
+      stdin,
     };
   });
 }
