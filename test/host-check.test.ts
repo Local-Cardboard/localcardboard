@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -86,6 +86,9 @@ const BOOT_LOG = ".t3/userdata/logs/boot-service.log";
 const NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
 const NOTION_APP_OFF = `[apps.${NOTION_APP}]\nenabled = false\n`;
 const CODEX_TOML = `[plugins."mem0@mem0-plugins"]
+enabled = true
+
+[plugins."t3-pstack@t3-pstack"]
 enabled = true
 
 [mcp_servers.linear]
@@ -446,6 +449,7 @@ describe("host:check", () => {
       const refused = "could not run: ~/.claude/settings.json leads to a key or token file";
       expect(lines.filter((line) => line.includes(refused))).toEqual([
         expect.stringMatching(/^FAIL\s+H6\s/),
+        expect.stringMatching(/^FAIL\s+H7\s/),
         expect.stringMatching(/^FAIL\s+H14\s/),
       ]);
       expect(lines.join("\n")).not.toMatch(/sekrit|EACCES/);
@@ -533,6 +537,132 @@ describe("host:check", () => {
     ]);
   });
 
+  describe.each([
+    ["t3-pstack", "t3-pstack@t3-pstack"],
+    ["mem0", "mem0@mem0-plugins"],
+  ])("H7 checks %s enablement as well as its version", (plugin, id) => {
+    it.each([false, true])(
+      "honors a disabled manifest with an enablement override: %s",
+      async (override) => {
+        const manifest = plugin === "mem0" ? "plugin.json" : ".antigravity-plugin/plugin.json";
+        await inInstance(
+          `config/plugins/${plugin}/${manifest}`,
+          json({ name: plugin, version: plugin === "mem0" ? "0.3.3" : "2.8.1", disabled: true }),
+        );
+        if (override) {
+          await inInstance(
+            "config/config.json",
+            json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: true } } }),
+          );
+        }
+        const { all } = await findings();
+        expect(all.filter(({ id, text }) => id === "H7" && text.startsWith(`${plugin} `))).toEqual([
+          override
+            ? {
+                id: "H7",
+                verdict: "ok",
+                text: expect.stringContaining("on Claude, Codex and Antigravity"),
+              }
+            : fails("H7", `${plugin} is not enabled in Antigravity`),
+        ]);
+      },
+    );
+
+    it.each([false, null, []])("rejects a malformed Antigravity plugin entry %j", async (entry) => {
+      await inInstance(
+        "config/config.json",
+        json({ plugins: { swarm: { enabled: false }, [plugin]: entry } }),
+      );
+      expect((await findings()).all).toContainEqual(
+        fails("H7", `${plugin} is not enabled in Antigravity`),
+      );
+    });
+
+    it("accepts an installed Codex plugin configured without an enabled field", async () => {
+      const table = `[plugins."${id}"]`;
+      await inHome(".codex/config.toml", CODEX_TOML.replace(`${table}\nenabled = true`, table));
+      expect((await findings()).all).toContainEqual({
+        id: "H7",
+        verdict: "ok",
+        text: expect.stringMatching(new RegExp(`^${plugin} .* on Claude, Codex and Antigravity$`)),
+      });
+    });
+
+    it.each([
+      [
+        "Claude",
+        () =>
+          settings((value) => {
+            value.enabledPlugins = {
+              "t3-pstack@t3-pstack": true,
+              "mem0@mem0-plugins": true,
+              [id]: false,
+            };
+          }),
+      ],
+      [
+        "Codex",
+        () =>
+          inHome(
+            ".codex/config.toml",
+            CODEX_TOML.replace(
+              `[plugins."${id}"]\nenabled = true`,
+              `[plugins."${id}"]\nenabled = false`,
+            ),
+          ),
+      ],
+      [
+        "Antigravity",
+        () =>
+          inInstance(
+            "config/config.json",
+            json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: false } } }),
+          ),
+      ],
+    ])(
+      "fails a disabled plugin in %s even when every version matches",
+      async (provider, disable) => {
+        await disable();
+        const { all, failed } = await findings();
+        expect(all.filter(({ id }) => id === "H7")).toContainEqual({
+          ...fails("H7", plugin),
+          text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*${provider})`)),
+        });
+        expect(all).not.toContainEqual({
+          verdict: "ok",
+          id: "H7",
+          text: expect.stringMatching(new RegExp(`^${plugin} `)),
+        });
+        expect(failed).toBe(true);
+      },
+    );
+
+    it("names the T3 Antigravity instance missing the plugin", async () => {
+      const instanceId = "ab".repeat(32);
+      const other = join(dirname(instance), instanceId);
+      await mkdir(other);
+      await cp(join(instance, "config"), join(other, "config"), { recursive: true });
+      const enabled = (await findings()).all.filter(({ id }) => id === "H7");
+      expect(enabled.map(({ verdict }) => verdict)).toEqual(["ok", "ok", "ok"]);
+
+      await rm(join(other, "config/plugins", plugin), { recursive: true });
+      const { all, failed } = await findings();
+      expect(all.filter(({ id }) => id === "H7")).toContainEqual({
+        ...fails("H7", plugin),
+        text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*Antigravity)(?=.*abababab…)`)),
+      });
+      expect(failed).toBe(true);
+    });
+  });
+
+  it("refuses a t3-pstack build record without an Antigravity manifest", async () => {
+    await rm(join(instance, "config/plugins/t3-pstack/.antigravity-plugin"), { recursive: true });
+    await inInstance("config/plugins/t3-pstack/plugin-build.json", json({ version: "2.8.1" }));
+    expect((await findings()).all).toContainEqual(
+      fails("H7", "t3-pstack is not enabled in Antigravity"),
+    );
+  });
+
   it("fails a plugin version it can't read, without printing what the manifest holds", async () => {
     await mkdir(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.2"));
     await inInstance("config/plugins/mem0/plugin-build.json", json({ version: "sekrit value" }));
@@ -546,7 +676,9 @@ describe("host:check", () => {
       {
         verdict: "FAIL",
         id: "H7",
-        text: "mem0 versions differ: Claude 0.3.3, Codex 0.3.3, Antigravity none",
+        text: expect.stringMatching(
+          /^mem0 versions differ: Claude 0\.3\.3, Codex 0\.3\.3, Antigravity none; .*0f0f0f0f…/,
+        ),
       },
     ]);
     expect(JSON.stringify(all)).not.toContain("sekrit");
@@ -567,7 +699,9 @@ describe("host:check", () => {
       {
         verdict: "FAIL",
         id: "H7",
-        text: "t3-pstack versions differ: Claude none, Codex none, Antigravity none",
+        text: expect.stringMatching(
+          /^t3-pstack versions differ: Claude none, Codex none, Antigravity none; .*0f0f0f0f…/,
+        ),
       },
     ]);
   });
@@ -723,6 +857,7 @@ describe("host:check", () => {
         ),
       [
         ["H5", "agy plugin list does not show the Mobbin plugin on"],
+        ["H7", "mem0 is not enabled in standalone Antigravity"],
         ["H14", "agy plugin list does not show the mem0 plugin on"],
       ],
     ],
@@ -909,7 +1044,18 @@ describe("host:check", () => {
             { name: "mobbin", enabled: true },
           ]),
         ),
-      [["H14", "agy plugin list does not show the mem0 plugin on"]],
+      [
+        ["H7", "mem0 is not enabled in standalone Antigravity"],
+        ["H14", "agy plugin list does not show the mem0 plugin on"],
+      ],
+    ],
+    [
+      "a T3 Antigravity Mem0 build with no plugin registration",
+      () => rm(join(instance, "config/plugins/mem0/plugin.json")),
+      [
+        ["H7", "mem0 is not enabled in Antigravity"],
+        ["H14", "0f0f0f0f… does not load the mem0 plugin"],
+      ],
     ],
     [
       "Mem0 off in the instance's config",
@@ -918,7 +1064,10 @@ describe("host:check", () => {
           "config/config.json",
           json({ plugins: { swarm: { enabled: false }, mem0: { enabled: false } } }),
         ),
-      [["H14", "0f0f0f0f… does not load the mem0 plugin"]],
+      [
+        ["H7", "mem0 is not enabled in Antigravity"],
+        ["H14", "0f0f0f0f… does not load the mem0 plugin"],
+      ],
     ],
   ];
 
@@ -929,18 +1078,128 @@ describe("host:check", () => {
     );
   });
 
+  describe.each([
+    ["standalone Antigravity", (body: string) => inHome(".gemini/config/mcp_config.json", body)],
+    ["T3 Antigravity", (body: string) => inInstance("config/mcp_config.json", body)],
+  ])("H14 checks the disabled field in %s", (provider, writeConfig) => {
+    const file = provider === "T3 Antigravity" ? "0f0f0f0f…/config" : "~/.gemini/config";
+    it.each([
+      ["omitted", undefined, false],
+      ["false", false, false],
+      ["true", true, true],
+      ['"true"', "true", true],
+      ['"false"', "false", true],
+      ["1", 1, true],
+      ["null", null, true],
+      ["object", {}, true],
+      ["array", [], true],
+    ])("handles disabled %s", async (_, disabled, shouldFail) => {
+      await writeConfig(
+        json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, disabled } } }),
+      );
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(
+        shouldFail
+          ? [fails("H14", `${file}/mcp_config.json lacks or turns off the MCP servers paper`)]
+          : [],
+      );
+      expect(failed).toBe(shouldFail);
+    });
+
+    it.each([
+      ["Disabled", true],
+      ["DISABLED", true],
+      ["Disabled", false],
+    ])("handles %s: %s", async (key, disabled) => {
+      await writeConfig(
+        json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, [key]: disabled } } }),
+      );
+      expect((await findings()).problems).toEqual(
+        disabled
+          ? [fails("H14", `${file}/mcp_config.json lacks or turns off the MCP servers paper`)]
+          : [],
+      );
+    });
+  });
+
   describe("ChatGPT's Notion app in Codex", () => {
     const notion = ".codex/plugins/cache/openai-curated-remote/notion";
     const NEWER = "asdk_app_newer";
     const OLDER = "asdk_app_older";
     const noCache = () => rm(join(home, notion), { recursive: true });
-    const release = (version: string, app: string) =>
-      inHome(`${notion}/${version}/.app.json`, json({ apps: { notion: { id: app } } }));
-    const apps = (enabled: Record<string, boolean>) => {
+    const release = (version: string, app: string, folder = notion) =>
+      inHome(`${folder}/${version}/.app.json`, json({ apps: { notion: { id: app } } }));
+    const apps = (enabled: Record<string, boolean>, plugins = "") => {
       const tables = Object.entries(enabled).map(([app, on]) => `[apps.${app}]\nenabled = ${on}\n`);
-      return inHome(".codex/config.toml", CODEX_TOML.replace(NOTION_APP_OFF, tables.join("\n")));
+      return inHome(
+        ".codex/config.toml",
+        CODEX_TOML.replace(NOTION_APP_OFF, tables.join("\n")) + plugins,
+      );
     };
     const appOn = [fails("H14", "~/.codex/config.toml leaves ChatGPT's Notion app on")];
+
+    it.each([
+      ["only the prerelease off", { asdk_app_beta: false }, true],
+      ["only the stable release off", { [NEWER]: false }, false],
+      [
+        "the stable release off and the prerelease explicitly on",
+        { [NEWER]: false, asdk_app_beta: true },
+        true,
+      ],
+      [
+        "the stable release off and a non-version cache ID explicitly on",
+        { [NEWER]: false, asdk_app_latest: true },
+        true,
+      ],
+    ] as const)("handles %s across two marketplaces", async (_, enabled, shouldFail) => {
+      const second = ".codex/plugins/cache/another-marketplace/notion";
+      await release("3.0.10", NEWER);
+      await release("3.0.10-beta", "asdk_app_beta", second);
+      await release("latest", "asdk_app_latest", second);
+      await apps(enabled);
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(shouldFail ? appOn : []);
+      expect(failed).toBe(shouldFail);
+    });
+
+    it("requires the stable release off when only its same-version prerelease is off", async () => {
+      await release("3.0.10", NEWER);
+      await release("3.0.10-beta", OLDER);
+      await apps({ [OLDER]: false });
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(appOn);
+      expect(failed).toBe(true);
+    });
+
+    it.each([
+      ["only the obsolete release off", { [NEWER]: false }, true],
+      ["only the active local install off", { [OLDER]: false }, false],
+    ] as const)("handles %s in a configured marketplace", async (_, enabled, shouldFail) => {
+      await release("3.0.10", NEWER);
+      await release("local", OLDER);
+      await apps(enabled, '\n[plugins."notion@openai-curated-remote"]\n');
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(shouldFail ? appOn : []);
+      expect(failed).toBe(shouldFail);
+    });
+
+    it.each([false, true])("requires both configured marketplaces off: %s", async (bothOff) => {
+      const second = ".codex/plugins/cache/another-marketplace/notion";
+      await release("3.0.10", NEWER);
+      await release("3.0.8", OLDER, second);
+      await apps(
+        bothOff ? { [NEWER]: false, [OLDER]: false } : { [NEWER]: false },
+        '\n[plugins."notion@openai-curated-remote"]\n[plugins."notion@another-marketplace"]\n',
+      );
+      expect((await findings()).problems).toEqual(bothOff ? [] : appOn);
+    });
+
+    it.each([false, true])("checks a cache with only a non-version folder: %s", async (off) => {
+      await noCache();
+      await release("latest", NEWER);
+      await apps(off ? { [NOTION_APP]: false, [NEWER]: false } : { [NOTION_APP]: false });
+      expect((await findings()).problems).toEqual(off ? [] : appOn);
+    });
 
     it.each<[string, () => Promise<unknown>, unknown[]]>([
       [
@@ -1047,11 +1306,12 @@ describe("host:check", () => {
 
   it("fails Mem0 off in Claude, Codex or Antigravity", async () => {
     await settings((value) => {
-      value.enabledPlugins = { "mem0@mem0-plugins": false };
+      value.enabledPlugins = { "t3-pstack@t3-pstack": true, "mem0@mem0-plugins": false };
     });
     await inHome(".codex/config.toml", CODEX_TOML.replace("enabled = true", "enabled = false"));
     await rm(join(instance, "config/plugins/mem0/plugin.json"));
     expect((await findings()).problems.map(({ id, text }) => [id, text])).toEqual([
+      ["H7", expect.stringContaining("mem0 is not enabled in Claude, Codex, Antigravity")],
       ["H14", "Claude does not have the mem0 plugin installed and on"],
       ["H14", "~/.codex/config.toml does not turn the mem0 plugin on"],
       ["H14", expect.stringContaining("0f0f0f0f… does not load the mem0 plugin")],
@@ -1232,7 +1492,7 @@ describe("host:check", () => {
   });
 
   describe("live", () => {
-    it.each([
+    it.each<[string, string, number]>([
       [
         "shows Notion",
         "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✔ Connected\nnotion: z - ✔ Connected\n",
@@ -1269,7 +1529,16 @@ describe("host:check", () => {
         0,
       ],
       ["fails", AGY_MCP_LIST, 1],
-      ["lacks linear", AGY_MCP_LIST.replace(/^linear .*\n/m, ""), 0],
+      ...SERVER_NAMES.map<[string, string, number]>((name) => [
+        `lacks ${name}`,
+        AGY_MCP_LIST.replace(new RegExp(`^${name} .*\\n`, "m"), ""),
+        0,
+      ]),
+      [
+        "splits a server across two rows",
+        AGY_MCP_LIST.replace("paper           http", "paper\nhttp"),
+        0,
+      ],
       [
         "shows linear disabled",
         AGY_MCP_LIST.replace("linear          http   enabled ", "linear          http   disabled"),
@@ -1291,6 +1560,18 @@ transitions-ui  http   disabled  https://transitions-ui.example/mcp
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "agy mcp list"),
       ]);
+    });
+
+    it.each([
+      ["LF", "\n"],
+      ["CRLF", "\r\n"],
+    ])("accepts an enabled agy row without a URL with %s line endings", async (_, ending) => {
+      const output = AGY_MCP_LIST.replace("  https://paper.example/mcp", "").replaceAll(
+        "\n",
+        ending,
+      );
+      await reply("agy mcp list", output);
+      expect((await findings({ live: true })).problems).toEqual([]);
     });
 
     it.each(["mcp__linear", "mcp__mem0"])("fails a Codex prompt without %s", async (missing) => {
