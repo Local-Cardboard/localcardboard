@@ -40,6 +40,16 @@ describe("workerDatabaseUrl", () => {
     }
   });
 
+  it.for(["", "&database=base&%64atabase=base"])(
+    "preserves URL-encoded connection options when removing %s",
+    (override) => {
+      const options = "application_name=review%20%2B%20tag&options=-c%20search_path%3Dpublic";
+      const url = new URL(workerDatabaseUrl(`postgresql:///base?${options}${override}`, "1"));
+
+      expect(url.search).toBe(`?${options}`);
+    },
+  );
+
   it("refuses a worker name that pg cannot read from the URL path", () => {
     expect(() => workerDatabaseUrl("postgresql:///?database=run%23cards", "1")).toThrow(
       "Both PostgreSQL clients must be able to read the worker database name",
@@ -91,7 +101,7 @@ describe.runIf(hasRealPostgres)("dropDatabase", { timeout: 60_000 }, () => {
   it("ends this role's sessions in the database and drops it", async () => {
     const base = process.env.DATABASE_URL!;
     const sql = connect(base);
-    const name = `lcb_test_drop_${process.pid}`;
+    const name = `lcb_test_drop_${process.pid}.worker`;
     const url = new URL(base);
     url.pathname = `/${name}`;
     await createDatabase(base, url.href);
