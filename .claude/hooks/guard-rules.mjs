@@ -5,7 +5,7 @@
 // A value set outside the line, such as a variable from an earlier tool call, can't be
 // seen (docs/agents/agent-guard.md).
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { basename, dirname, join, normalize, resolve } from "node:path";
+import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
 
@@ -243,13 +243,14 @@ function variantsOf(lists, hits) {
 const RUNS_A_COMMAND = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 
 // Each command find runs (-exec … ; or +) is checked as a command of its own, once for
-// each path find hands {} (`foundPaths`).
+// each path find hands {} (`foundPaths`). Only the tests before it narrow those paths, as
+// find runs it before the tests after it.
 function checkFoundCommands(args, fields, state, depth, hits) {
   for (let i = 0; i < args.length; i++) {
     if (!RUNS_A_COMMAND.has(args[i])) continue;
     const end = commandEnd(args, i);
     const runs = new Map();
-    for (const path of foundPaths(args, fields, state)) {
+    for (const path of foundPaths(args.slice(0, i), fields.slice(0, i), state)) {
       const each = fields.slice(i + 1, end).map((field) => field.replaceAll("{}", () => path));
       runs.set(JSON.stringify(each), each);
     }
@@ -278,8 +279,11 @@ function findTests(args) {
   return tests;
 }
 
-// Whether a name can pass find's -name tests: all of them, or with -o all of one
-// alternative's; any name with !, -not or ,.
+const PATH_TESTS = new Set(["-path", "-ipath", "-wholename", "-iwholename"]);
+
+// Whether a path can pass find's -name and -path tests: all of them, or with -o all of one
+// alternative's; any path with !, -not or ,. A -name test reads the path's last part and a
+// -path test the path as find prints it, which it takes when that is unknown.
 function findTakes(args) {
   const tests = findTests(args);
   if (tests.some((test) => ANY_NAME.has(test))) return () => true;
@@ -287,26 +291,35 @@ function findTakes(args) {
   for (let i = 0; i < tests.length; i++) {
     if (tests[i] === "-o" || tests[i] === "-or") alternatives.push([]);
     else if (tests[i] === "-name" || tests[i] === "-iname") {
-      alternatives.at(-1).push(namePattern(tests[i], tests[++i]));
+      const pattern = namePattern(tests[i], tests[++i]);
+      alternatives.at(-1).push((name) => pattern.test(name));
+    } else if (PATH_TESTS.has(tests[i])) {
+      const pattern = pathPattern(tests[i], tests[++i]);
+      alternatives.at(-1).push((_, printed) => printed === undefined || pattern.test(printed));
     }
   }
-  return (name) => alternatives.some((patterns) => patterns.every((pattern) => pattern.test(name)));
+  return (name, printed) =>
+    alternatives.some((tests) => tests.every((test) => test(name, printed)));
 }
 
 // The paths find hands {}: each start folder, unless every -name test misses it, and what
 // below it the tests can take: the start's own entries and each secret the guard knows of at
-// any depth.
+// any depth. find prints a path below a start as the start's word, a slash unless the word
+// ends in one, and the rest; the shell spells a glob's matches its own way, so a -path test
+// can't narrow those.
 function foundPaths(args, fields, state) {
   const names = args.flatMap((arg, index) =>
     arg === "-name" || arg === "-iname" ? [fields[index + 1] ?? "*"] : [],
   );
-  const takesName = findTakes(args);
-  const takes = (path) => takesName(basename(path));
+  const takesPrinted = findTakes(args);
   return findStarts(args, fields).flatMap((start) => {
     const itself = findKeeps(args, start) ? [] : [start];
     const folders = startFolders(start, state);
     if (!folders) return [...itself, ...names.map((name) => `${start}/${name}`)];
+    const prefix = hasGlob(start) ? undefined : unescape(start).replace(/(?<!\/)$/, "/");
     const below = folders.flatMap((folder) => {
+      const takes = (path) =>
+        takesPrinted(basename(path), prefix && prefix + relative(folder, path));
       const entries = listing(folder, false);
       const own = entries
         ? entries.filter(takes).map(escapeGlob)
@@ -1021,6 +1034,17 @@ function namePattern(test, value = "*") {
   return globRegex(value, { dots: true, fold: test === "-iname" });
 }
 
+// A -path test's wildcards match a slash too. A part the guard can't see, or a bracket class
+// such as [[:alpha:]] that globRegex can't read, could match anything.
+function pathPattern(test, value = "*") {
+  if (/\[[:.=]/.test(value)) return /^/;
+  return globRegex(value.replaceAll(UNKNOWN, "*"), {
+    dots: true,
+    fold: test.startsWith("-i"),
+    slashes: true,
+  });
+}
+
 function deletesProtected(field, state, within) {
   if (field.startsWith(UNKNOWN)) return true;
   if (field.includes(UNKNOWN)) {
@@ -1342,13 +1366,13 @@ function exists(path) {
   }
 }
 
-function globRegex(segment, { dots = false, fold = false } = {}) {
+function globRegex(segment, { dots = false, fold = false, slashes = false } = {}) {
   let source = dots || segment.startsWith(".") ? "" : "(?!\\.)";
   for (let i = 0; i < segment.length; i++) {
     const c = segment[i];
     if (c === "\\") source += escapeRegex(segment[++i] ?? "");
-    else if (c === "*") source += "[^/]*";
-    else if (c === "?") source += "[^/]";
+    else if (c === "*") source += slashes ? ".*" : "[^/]*";
+    else if (c === "?") source += slashes ? "." : "[^/]";
     else if (c === "[") {
       const close = segment.indexOf("]", i + 2);
       if (close < 0) source += "\\[";
