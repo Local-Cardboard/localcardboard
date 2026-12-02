@@ -1,12 +1,20 @@
 import { sql, type SQL } from "drizzle-orm";
 import { escapesAsRead, foldAeLigature } from "@/db/fold";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardSet } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
 import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import { compared } from "./compare";
-import { member, named, setsOf, setTypeIs } from "./set-lookup";
+import {
+  isCurrent,
+  member,
+  named,
+  setLookupValue,
+  setsOf,
+  setTypeIs,
+  squashedName,
+} from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
 // Sets, collector numbers, set types and oracle IDs (#70), as Scryfall matches them
@@ -25,10 +33,7 @@ function setCodeCondition(term: Term): SQL {
   return setsNamedBy(readValue(setsNamed(term.value), "s"));
 }
 
-// The printings in a set of an s: value (setsNamed).
-export function setNamed(typed: string): SQL {
-  return setsNamedBy([typed]);
-}
+const setValueAsRead = (typed: string): string => foldAeLigature(valueAsRead("s", typed));
 
 // The printings in any of these sets of an s: value, each read without the marks s:
 // drops, whatever its capitals: by its code, its name squashed or one of Scryfall's
@@ -37,13 +42,46 @@ export function setNamed(typed: string): SQL {
 // warning, as on Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026). Each
 // way of naming a set is one list, compared once (LOC-155).
 function setsNamedBy(typed: readonly string[]): SQL {
-  const values = typed.map((set) => foldAeLigature(valueAsRead("s", set)));
+  const values = typed.map(setValueAsRead);
   const codes = sql.join(
     values.map((value) => sql`lower(${value})`),
     sql`, `,
   );
   const byName = setsOf(values, sql`${member.code} = ${named.code}`);
   return sql`(${cardPrinting.setCode} IN (${codes}) OR ${byName})`;
+}
+
+// The extras rule qualifies each value by its code as typed before applying the
+// ordinary set lookup to that value. Printings can supply a code with no current set.
+export function anyPrintingInSetsNamedByCode(
+  typed: readonly string[],
+  printingCondition: SQL,
+): SQL {
+  const values = typed.map((value) => {
+    const printingCode = setValueAsRead(value);
+    const { code, name, nicknameCode } = setLookupValue(printingCode);
+    return sql`(lower(${value}), lower(${printingCode}), lower(${code}), ${name}::text, ${nicknameCode ?? null}::text)`;
+  });
+  const inputs = sql.join(values, sql`, `);
+  return sql`EXISTS (
+    WITH eligible AS MATERIALIZED (
+      SELECT input.* FROM (VALUES ${inputs}) AS input
+        (typed_code, printing_code, set_code, set_name, nickname_code)
+      WHERE EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = input.typed_code AND ${isCurrent(cardSet)})
+        OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = input.typed_code)
+    )
+    SELECT FROM ${cardPrinting}
+    WHERE EXISTS (SELECT FROM eligible) AND (${printingCondition}) AND (
+      ${cardPrinting.setCode} IN (SELECT printing_code FROM eligible)
+      OR ${cardPrinting.setCode} IN (
+        SELECT ${cardSet.code} FROM ${cardSet} WHERE ${isCurrent(cardSet)} AND (
+          ${cardSet.code} IN (SELECT set_code FROM eligible)
+          OR ${squashedName(cardSet)} IN (SELECT set_name FROM eligible)
+          OR ${cardSet.code} IN (SELECT nickname_code FROM eligible)
+        )
+      )
+    )
+  )`;
 }
 
 // `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,

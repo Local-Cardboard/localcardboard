@@ -1,6 +1,10 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { createScryfallPace, scryfallPace } from "@/lib/http-client/scryfall-pace";
-import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
+import {
+  scryfallRequestHeaders,
+  scryfallTransport,
+  validateRequestHeaders,
+} from "@/lib/http-client/scryfall-transport";
 import { savedScryfallAnswers } from "@/lib/scryfall/saved-answers";
 import type { FakeDownloads } from "./command";
 import { fakeMtgjson } from "./mtgjson-fixtures";
@@ -40,7 +44,11 @@ const answer: typeof fetch = async (input, init) => {
   return new Response("not found", { status: 404 });
 };
 globalThis.fetch = answer;
-scryfallTransport.open = async (url, headers) => () => answer(url, { headers });
+scryfallTransport.open = async (url, requestHeaders) => {
+  const headers = scryfallRequestHeaders(requestHeaders);
+  validateRequestHeaders(headers);
+  return () => answer(url, { headers });
+};
 // The fakes stand in for Scryfall here, so the client may send to its hosts.
 delete process.env.REFUSE_SCRYFALL;
 

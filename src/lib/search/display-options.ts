@@ -1,5 +1,4 @@
 import {
-  readAnyLength,
   readSyntax,
   SHORTHANDS,
   SPACE,
@@ -89,10 +88,6 @@ export function defaultDirection(order: string): Direction {
     : undefined;
   if (!direction) throw new Error(`order:${order} has no direction`);
   return direction;
-}
-
-export function readDisplayOptions(text: string): DisplayOptions {
-  return displayOptionsOf(readAnyLength(text));
 }
 
 function spellingPattern(text: string): string {

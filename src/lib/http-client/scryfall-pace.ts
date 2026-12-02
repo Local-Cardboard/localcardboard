@@ -5,17 +5,13 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // At most one request a second from this machine to Scryfall, its API and its file hosts
 // alike, whichever process sends it (Ronny, Nov 27, 2026; decision 139).
-// @internal Only tests read it: the turns below are longer (LOC-215).
 export const SCRYFALL_GAP_MS = 1000;
 
-// Turns start every TURN_MS, and a turn's request goes out in its first SEND_WINDOW_MS or
-// not at all: one that wakes later takes another turn. So two calls in turns are more
-// than 1,200 ms apart however late a process wakes. The 200 to spare are for what comes
-// after the call: Scryfall's transport writes the request at the call, on a connection it
-// opened before the turn, but the system may stop a process between the check and the
-// write, and the network may hold a request on its way.
-const TURN_MS = 1250;
+// A send may start at the first reserved turn and must start before the last reserved
+// turn's send window closes. The shortest gap is from that window's end to the next
+// turn's start. The extra 200 ms allow for delays before the write and on the network.
 const SEND_WINDOW_MS = 50;
+const TURN_MS = SCRYFALL_GAP_MS + SEND_WINDOW_MS + 200;
 
 // The machine holds its requests for at most a minute after a 429; a job asked to wait
 // longer stops instead (decision 139). So a pause further off than this is left from
