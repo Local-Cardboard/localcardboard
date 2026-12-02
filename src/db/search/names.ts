@@ -42,6 +42,7 @@ export const nameWords: WordGroup = {
 // every face's, and a quoted phrase inside the front face's alone; an exact name is the
 // whole flavour name, not one face's.
 function nameCondition(term: Term): SQL {
+  if (term.exact) return exactNameCondition(exactNameInput(term.value));
   const read = marksAsRead(term.value);
   if (term.form === "regex") {
     const pattern = postgresPattern(read);
@@ -54,12 +55,6 @@ function nameCondition(term: Term): SQL {
   // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall
   // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards (Nov 24, 2026; #620).
   if (matched === "") return sql`TRUE`;
-  if (term.exact) {
-    const isName = sql`${exactNamesOf(cardPrinting)} @> ARRAY[${matched}::text]`;
-    const isFlavorName = sql`${nameAsMatched(flavorName.whole)} = ${matched}`;
-    const inFlavorName = flavorNameIs(foldName(value), isFlavorName);
-    return sql`(${isName} OR ${inFlavorName})`;
-  }
   if (holdsControlCharacter(read)) return sql`FALSE`;
   const folded = foldName(value);
   const holdsMoreThanLettersAndDigits = /[^a-z0-9]/.test(matched);
@@ -108,6 +103,26 @@ function foundOnce(condition: SQL): SQL {
 }
 
 const flavorName = flavorNameOf(cardPrinting);
+
+export function exactNameInput(value: string) {
+  const read = marksAsRead(value);
+  return { matched: nameWordAsMatched(read), letters: nameLettersAsRead(read) };
+}
+
+export function exactNameCondition({
+  matched,
+  letters,
+}: {
+  matched: string | SQL;
+  letters: string | SQL;
+}): SQL {
+  if (matched === "") return sql`TRUE`;
+  const isName = sql`${exactNamesOf(cardPrinting)} @> ARRAY[${matched}::text]`;
+  const isFlavorName = sql`${nameAsMatched(flavorName.whole)} = ${matched}`;
+  const inFlavorName = flavorNameIs(foldName(sql`${letters}::text`), isFlavorName);
+  const empty = typeof matched === "string" ? sql`` : sql`${matched} = '' OR `;
+  return sql`(${empty}${isName} OR ${inFlavorName})`;
+}
 
 // The first two tests are the ones the folded flavour name index answers; every flavour
 // name that `test` accepts passes them too.

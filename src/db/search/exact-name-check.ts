@@ -1,0 +1,87 @@
+import { sql } from "drizzle-orm";
+import { rows, type Db } from "@/db/query";
+import { cardPrinting } from "@/db/schema";
+import { isShown } from "@/db/shown-printings";
+import { readSearch } from "@/lib/search/reader";
+import { exactNameCondition, exactNameInput } from "./names";
+
+interface NamedPrinting {
+  id: string;
+  names: (string | null)[];
+}
+
+interface PrintingName {
+  id: string;
+  name: string;
+}
+
+function readExactName(name: string) {
+  const quote = /["“”]/u.test(name) ? "'" : '"';
+  const text = `!${quote}${name}${quote}`;
+  const reading = readSearch(text);
+  if (!reading.ok) return null;
+  const term = reading.root;
+  if (
+    term?.type !== "term" ||
+    term.word !== "name" ||
+    !term.exact ||
+    term.negated ||
+    term.form !== "quoted" ||
+    reading.unclosed !== "" ||
+    term.span.end !== text.length
+  ) {
+    return null;
+  }
+  return exactNameInput(term.value);
+}
+
+// Read the spellings from Scryfall's data. Keep each printing's identity so a match
+// for a different printing with the same spelling cannot hide a miss.
+export async function checkExactNames(db: Db) {
+  const printings = await rows<NamedPrinting>(
+    db,
+    sql`SELECT ${cardPrinting.scryfallId} AS id,
+      ARRAY[${cardPrinting.data}->>'name',
+        COALESCE(${cardPrinting.data}->>'flavor_name', faces.flavor)] || faces.names AS names
+      FROM ${cardPrinting}
+      CROSS JOIN LATERAL (
+        SELECT array_agg(face->>'name') AS names,
+          string_agg(face->>'flavor_name', ' // ' ORDER BY position) AS flavor
+        FROM jsonb_array_elements(NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb))
+          WITH ORDINALITY AS faces(face, position)
+      ) AS faces
+      WHERE ${isShown}`,
+  );
+
+  const spellings = new Map<string, ReturnType<typeof readExactName>>();
+  const unread: PrintingName[] = [];
+  const checks: (PrintingName & ReturnType<typeof exactNameInput>)[] = [];
+  for (const { id, names } of printings) {
+    for (const name of new Set(names)) {
+      if (!name) continue;
+      if (!spellings.has(name)) spellings.set(name, readExactName(name));
+      const input = spellings.get(name);
+      if (input) checks.push({ id, name, ...input });
+      else unread.push({ id, name });
+    }
+  }
+
+  const matches = exactNameCondition({
+    matched: sql`checks.matched`,
+    letters: sql`checks.letters`,
+  });
+  const missed = await rows<PrintingName>(
+    db,
+    sql`SELECT checks.id, checks.name
+      FROM jsonb_to_recordset(${JSON.stringify(checks)}::text::jsonb)
+        AS checks(id uuid, name text, matched text, letters text)
+      LEFT JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = checks.id
+      WHERE (${isShown} AND ${matches}) IS NOT TRUE
+      ORDER BY checks.name, checks.id`,
+  );
+  return {
+    names: spellings.size,
+    checked: checks.length + unread.length,
+    missed: [...unread, ...missed],
+  };
+}

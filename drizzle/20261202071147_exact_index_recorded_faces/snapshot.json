@@ -1,0 +1,49 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "4c605840-cefa-4fd1-b062-833e9f522c59",
+  "prevIds": [
+    "e33ee1ab-968c-4e61-857f-592aa5a52da2"
+  ],
+  "footprints": [
+    {
+      "statementType": "recreate_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_exact_names_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_exact_names_idx",
+        "n|idx|public.card_printing_exact_names_idx",
+        "e|idx|public.card_printing_exact_names_idx",
+        "n|rel|public.card_printing_exact_names_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sharedWrites": [],
+      "sqlHash": "7320cdd1bfd4460f"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"card_printing_exact_names_idx\"]",
+      "set": {
+        "columns": [
+          {
+            "value": "(string_to_array(translate(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(replace(\"name\", ' // ', E'\\x1f') || COALESCE(E'\\x1f' || (\"data\"->'card_faces'->0->>'name'), '') || COALESCE(E'\\x1f' || (\"data\"->'card_faces'->1->>'name'), '') || COALESCE(E'\\x1f' || (\"data\"->'card_faces'->2->>'name'), '') || COALESCE(E'\\x1f' || (\"data\"->'card_faces'->3->>'name'), '') || COALESCE(E'\\x1f' || (\"data\"->'card_faces'->4->>'name'), ''), 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), ' !\"$%&''()*,-./:;<>?@[\\]_`{|}…«»¿¡®꞉、–—‘’“”​‑', ''), E'\\x1f') || translate(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(\"name\", 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), ' !\"$%&''()*,-./:;<>?@[\\]_`{|}…«»¿¡®꞉、–—‘’“”​‑', ''))",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ]
+      }
+    }
+  ]
+}
