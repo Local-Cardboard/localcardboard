@@ -12,8 +12,8 @@ import { rows } from "@/db/query";
 import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
 import { checkExactNames } from "@/db/search/exact-name-check";
 import { nameWords } from "@/db/search/names";
-import { readDisplayOptions } from "@/lib/search/display-options";
-import { readSearch } from "@/lib/search/reader";
+import { displayOptionsOf } from "@/lib/search/display-options";
+import { readAnyLength, readSearch } from "@/lib/search/reader";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -1397,8 +1397,9 @@ describe("did you mean", () => {
     // #549.
     it("keeps the display options as typed, in their place, those a later one replaces too", async () => {
       const shownAs = (text: string) => {
-        const { order, direction, prefer, unique, unstockedShown, extrasShown } =
-          readDisplayOptions(text);
+        const { order, direction, prefer, unique, unstockedShown, extrasShown } = displayOptionsOf(
+          readAnyLength(text),
+        );
         return { order, direction, prefer, unique, unstockedShown, extrasShown };
       };
       const offered = {
