@@ -318,6 +318,7 @@
       "find ~/.claude -path \"$X\" -exec cat {} +",
       "find ~/.claude -path '*[[:alpha:]]pi-key' -exec cat {} +",
       "find . -path './.env*' -exec cat {} +",
+      "find . -path '*/.env.profile' -exec cat {} +",
       "cd ~ && find ./.cl* -path './.claude/*' -exec cat {} +",
       "find ~/.claude -exec cat {} \\; -path '*/cache/*'",
       "find ~/.claude -exec cat {} \\; -name '*.md'",
