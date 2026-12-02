@@ -82,7 +82,13 @@ export function docReferences(file: string, text: string): DocReference[] {
   let section: string | undefined;
   let inComment = false;
   let fence:
-    | { marker: string; firstLine: number; quotes: number; body: string[] | undefined }
+    | {
+        marker: string;
+        firstLine: number;
+        quotes: number;
+        indent: number;
+        body: string[] | undefined;
+      }
     | undefined;
   const finishFence = () => {
     if (fence?.body) {
@@ -100,7 +106,9 @@ export function docReferences(file: string, text: string): DocReference[] {
       quotes++;
     }
     if (fence && fence.quotes > quotes) finishFence();
-    const [, marker, info = ""] = FENCE.exec(fence ? line : line.replace(LIST_MARKER, "")) ?? [];
+    const listPrefix = fence ? "" : (LIST_MARKER.exec(line)?.[0] ?? "");
+    const fenceLine = line.slice(listPrefix.length);
+    const [, marker, info = ""] = FENCE.exec(fenceLine) ?? [];
     if (fence) {
       if (inComment && line.includes("-->")) {
         inComment = false;
@@ -108,12 +116,14 @@ export function docReferences(file: string, text: string): DocReference[] {
       } else if (marker?.startsWith(fence.marker) && !info.trim()) {
         finishFence();
       } else {
-        fence.body?.push(line);
+        const leadingSpace = /^[ \t]*/.exec(line)?.[0].length ?? 0;
+        fence.body?.push(line.slice(Math.min(fence.indent, leadingSpace)));
       }
     } else if (marker && !(marker.startsWith("`") && info.includes("`"))) {
       const language = info.trim().split(/\s/, 1)[0]?.toLowerCase() ?? "";
       const body = !isAdr && !inComment && SHELL_LANGUAGES.has(language) ? [] : undefined;
-      fence = { marker, firstLine: index + 2, quotes, body };
+      const indent = listPrefix.length + fenceLine.length - fenceLine.trimStart().length;
+      fence = { marker, firstLine: index + 2, quotes, indent, body };
     } else {
       for (const [boundary] of line.replace(CODE_SPAN, "").matchAll(/<!--|-->/g)) {
         inComment = boundary === "<!--";

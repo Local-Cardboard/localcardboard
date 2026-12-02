@@ -331,6 +331,9 @@ describe("a doc's names", () => {
   it("checks list fences without swallowing the inline references below them", () => {
     const text = [
       "- ```sh",
+      "  cat <<'EXAMPLE'",
+      "  npm run printed:removed",
+      "  EXAMPLE",
       "  npm run first:removed",
       "  ```",
       "",
