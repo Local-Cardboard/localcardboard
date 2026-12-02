@@ -32,6 +32,7 @@ import {
   type ScryfallPace,
 } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
+import { runCommand } from "./command";
 import { paceFolder } from "./fake-machine";
 import { refusedPort } from "./moxfield-server";
 import { selfSigned } from "./self-signed";
@@ -173,6 +174,45 @@ const json =
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
 
 describe("Scryfall's transport", () => {
+  it("refuses a malformed Accept header before opening a connection, taking a turn or retrying", async () => {
+    const scryfall = await scryfallStandIn([json({ object: "card" })]);
+    const { pace, turns } = countedPace();
+    const waits: number[] = [];
+    const client = createHttpClient({
+      scryfallStandIn: scryfall.standIn,
+      scryfallPace: pace,
+      sleep: async (ms) => void waits.push(ms),
+    });
+
+    const outcome = await client.getText(sets, "text/html\u007f").catch((error: unknown) => error);
+    expect({
+      outcome,
+      waits,
+      turns: turns.taken,
+      connections: scryfall.connections.opened,
+    }).toEqual({
+      outcome: expect.objectContaining({ code: "ERR_INVALID_CHAR" }),
+      waits: [],
+      turns: 0,
+      connections: 0,
+    });
+
+    const valid = "text/\u0080\u00ff;\tq=0.9";
+    await expect(client.getText(sets, valid)).resolves.toBe('{"object":"card"}');
+    expect(scryfall.arrivals.map((request) => request.accept)).toEqual([valid]);
+    expect(turns.taken).toBe(1);
+  });
+
+  it("makes the command-test fake refuse the same malformed request headers as Node", async () => {
+    const ran = await runCommand("test/probe-scryfall-headers.ts", [], { downloads: {} });
+
+    expect(ran).toEqual({
+      status: 0,
+      stderr: "",
+      stdout: "refused ERR_INVALID_CHAR\nrefused ERR_INVALID_HTTP_TOKEN\nanswered 200\n",
+    });
+  });
+
   it("sends one request for a 421, in one turn, and the client stops there", async () => {
     const scryfall = await scryfallStandIn([(_request, response) => response.writeHead(421).end()]);
     const { pace, turns } = countedPace();
