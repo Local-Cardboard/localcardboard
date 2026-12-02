@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 // lock when that process ends, killed included: the pipe closes, the read returns, and
 // the shell and flock exit. A process waiting for it waits in flock.
 
+/** @internal Only lock tests use this probe to skip on hosts without flock (LCB-219). */
 export function isFlockAvailable(flockBin = "flock"): boolean {
   return spawnSync(flockBin, ["--version"]).error === undefined;
 }
