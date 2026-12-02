@@ -820,6 +820,13 @@ describe("searching names", () => {
     expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
   });
 
+  it("checks a name whose non-breaking hyphen the reader turns into a hyphen", async () => {
+    const name = "Foo\u2011Bar";
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    expect(await names(`!"${name}"`)).toContain(name);
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
   it("reports the expected printing when its exact name only finds another card", async () => {
     const name = "Lightning\u00a0Bolt";
     const printing = editedLine(searchLine("Shock"), 30, {

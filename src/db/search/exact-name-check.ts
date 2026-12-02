@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { marksAsRead } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
@@ -26,7 +27,7 @@ function readExactName(name: string) {
       term.word === "name" &&
       term.exact &&
       !term.negated &&
-      term.value === name &&
+      marksAsRead(term.value) === marksAsRead(name) &&
       term.span.end === text.length
     ) {
       return exactNameInput(term.value);
