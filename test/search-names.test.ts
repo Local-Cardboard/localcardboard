@@ -10,6 +10,7 @@ import {
 } from "@/db/fold";
 import { rows } from "@/db/query";
 import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
+import { checkExactNames } from "@/db/search/exact-name-check";
 import { nameWords } from "@/db/search/names";
 import { readDisplayOptions } from "@/lib/search/display-options";
 import { readSearch } from "@/lib/search/reader";
@@ -37,6 +38,7 @@ import {
   tulsaArea,
 } from "./search-fixtures";
 import { researchNoteIsWords, researchNoteWords } from "./search-words";
+import { syntheticId } from "./scryfall-fixtures";
 
 let database: TestDatabase;
 let writes: WatchedDatabase;
@@ -805,7 +807,79 @@ describe("searching names", () => {
       }
     }
     expect(missed).toEqual([]);
+    expect(await checkExactNames(database.db)).toMatchObject({
+      checked: printings.reduce((count, printing) => count + namesOf(printing).size, 0),
+      missed: [],
+    });
   }, 30_000);
+
+  it("checks a name with both quote characters when it can be typed without outer quotes", async () => {
+    const name = `Bob"Bob's"Bot`;
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    expect(await names(`!${name}`)).toContain(name);
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
+  it("checks a name whose non-breaking hyphen the reader turns into a hyphen", async () => {
+    const name = "Foo\u2011Bar";
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    expect(await names(`!"${name}"`)).toContain(name);
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
+  it("checks a name whose outer quotes can delimit the exact term", async () => {
+    const name = "“Bob’s Non\u2011Breaking Bot”";
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    expect(await names(`!${name}`)).toContain(name);
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
+  it("checks a name whose opening double quote runs to the end of the exact term", async () => {
+    const name = `"Foo's Bar`;
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    const result = await search(database.db, { text: `include:unstocked !${name}` });
+    expect(result).toMatchObject({ ok: true, cards: [{ name }] });
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
+  it.each([`"Bob's"/`, `Bob"Bob's"Bot `])(
+    "checks a name with a trailing reader separator (%s)",
+    async (name) => {
+      await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+      expect(await names(`!${name}`)).toContain(name);
+      expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+    },
+  );
+
+  it("reports the expected printing when its exact name only finds another card", async () => {
+    const name = "Lightning\u00a0Bolt";
+    const printing = editedLine(searchLine("Shock"), 30, {
+      name,
+      oracle_id: "ad184ae3-d678-4b84-b917-d99e43e21101",
+    });
+    await loadPrintings(database, [printing]);
+    expect(await names(`!"${name}"`)).toContain("Lightning Bolt");
+    expect(await checkExactNames(database.db)).toMatchObject({
+      missed: [{ id: syntheticId(30), name }],
+    });
+  });
+
+  it("finds an art-series printing by a face name that contains a face separator", async () => {
+    const face = "Mirror Room // Fractured Realm";
+    const printing = editedLine(searchLine("Shock"), 30, {
+      layout: "art_series",
+      name: `${face} // ${face}`,
+      flavor_text: null,
+      card_faces: [
+        { name: face, oracle_text: "" },
+        { name: face, oracle_text: "" },
+      ],
+    });
+    await loadPrintings(database, [printing]);
+    const found = await find(`!"${face}" include:extras unique:prints`);
+    expect(found.cards.map((card) => card.printing.scryfallId)).toContain(syntheticId(30));
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
 
   // Scryfall matches a quoted phrase inside the name with its marks and accents as
   // written, capitals aside: "lim-dûl" and "LIM-DÛL" find the 8 Lim-Dûl cards, and
@@ -915,6 +989,19 @@ describe("searching flavour names", () => {
       card_faces: faces.map((face, index) => ({ ...face, flavor_name: flavorNames[index] })),
     });
   }
+
+  it("reports a whole flavour name hidden by an empty top-level flavour name", async () => {
+    const withNamedFaces = withFaceFlavorNames(searchLine("Fire // Ice"), 24, [
+      "First Flavour",
+      "Second Flavour",
+    ]);
+    await loadPrintings(database, [editedLine(withNamedFaces, 24, { flavor_name: "" })]);
+    const name = "First Flavour // Second Flavour";
+    expect(await names(`!"${name}"`)).toEqual([]);
+    expect(await checkExactNames(database.db)).toMatchObject({
+      missed: [{ id: syntheticId(24), name }],
+    });
+  });
 
   it("matches a plain word, a quoted phrase and name: inside it, ignoring accents and capitals", async () => {
     const bridge = editedLine(searchLine("Wasteland"), 21, { flavor_name: "Bridge of Khazad-dûm" });
