@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -190,6 +190,78 @@ const DEEP = "node --enable-source-maps src/tools/prove-search-text.mjs --deep -
 const BENCH = "node /c/node_modules/tsx/dist/cli.mjs src/tools/suggest-bench.ts";
 // Above Linux's largest pid.
 const NO_SUCH_PID = 2_147_483_647;
+
+describe("heavy-run", slow, () => {
+  const idle = "Heavy-run lock idle.\n";
+
+  function status(lockFile: string, path = process.env.PATH) {
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/tools/heavy-run.ts"], {
+      env: { ...process.env, HEAVY_RUN_LOCK_FILE: lockFile, PATH: path },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    if (result.error) throw result.error;
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  it("reports a missing lock as idle without creating the file", () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    expect(status(lockFile)).toEqual({ code: 0, stdout: idle, stderr: "" });
+    expect(existsSync(lockFile)).toBe(false);
+  });
+
+  it.skipIf(!hasFlock)(
+    "reports progress while the lock is held, then ignores the stale note",
+    async () => {
+      const lockFile = join(scratchDir(), "heavy-run.lock");
+      const lock = await acquireMachineLock({ lockPath: lockFile, onWait: () => {} });
+      cleanups.push(() => lock.release());
+      const note = "Fixture proof, 2 of 5 units of work done, ends about 4:10 PM\n";
+      writeFileSync(lockFile, note);
+
+      expect(status(lockFile)).toEqual({
+        code: 0,
+        stdout: `Heavy-run lock held: ${note}`,
+        stderr: "",
+      });
+      await lock.release();
+      expect(status(lockFile)).toEqual({ code: 0, stdout: idle, stderr: "" });
+      expect(readFileSync(lockFile, "utf8")).toBe(note);
+    },
+  );
+
+  it("reports a missing flock as an error when it cannot check an existing lock file", () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    writeFileSync(lockFile, "stale note\n");
+    expect(status(lockFile, scratchDir())).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: expect.stringMatching(/^heavy-run: could not check .*spawnSync flock ENOENT\n$/),
+    });
+  });
+
+  it("lists an older run separately from the idle lock", async () => {
+    const lockFile = join(scratchDir(), "heavy-run.lock");
+    vi.stubEnv("HEAVY_RUN_LOCK_FILE", undefined);
+    vi.doMock(import("../src/tools/machine-lock"), async (original) => ({
+      ...(await original()),
+      heavyRunLockPath: () => lockFile,
+      runningProcesses: () => processes([NO_SUCH_PID, 1, DEEP]),
+    }));
+    const output = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      await import("../src/tools/heavy-run");
+      expect(output.mock.calls).toEqual([
+        [idle],
+        [`Legacy heavy run without the lock: pid ${NO_SUCH_PID}, ${DEEP}\n`],
+      ]);
+    } finally {
+      output.mockRestore();
+      vi.doUnmock("../src/tools/machine-lock");
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 describe("unlockedHeavyRuns", () => {
   it("lists a deep proof and a bench:suggest of older code, each by its first process", () => {
