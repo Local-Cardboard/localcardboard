@@ -1517,6 +1517,18 @@ transitions-ui  http   disabled  https://transitions-ui.example/mcp
       ]);
     });
 
+    it.each([
+      ["LF", "\n"],
+      ["CRLF", "\r\n"],
+    ])("accepts an enabled agy row without a URL with %s line endings", async (_, ending) => {
+      const output = AGY_MCP_LIST.replace("  https://paper.example/mcp", "").replaceAll(
+        "\n",
+        ending,
+      );
+      await reply("agy mcp list", output);
+      expect((await findings({ live: true })).problems).toEqual([]);
+    });
+
     it.each(["mcp__linear", "mcp__mem0"])("fails a Codex prompt without %s", async (missing) => {
       await reply(
         "codex --no-daemon debug",

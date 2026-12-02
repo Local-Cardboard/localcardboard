@@ -964,7 +964,7 @@ const CHECKS: Check[] = [
           passes: lists(
             await run("agy", ["mcp", "list"], 60),
             ANTIGRAVITY_SERVERS.map(
-              (name) => new RegExp(`^${name}[ \\t]+\\S+[ \\t]+enabled[ \\t]`, "m"),
+              (name) => new RegExp(`^${name}[ \\t]+\\S+[ \\t]+enabled(?:[ \\t]|\\r?$)`, "m"),
             ),
             /notion/i,
           ),
