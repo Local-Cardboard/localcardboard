@@ -499,6 +499,32 @@ describe("npm run branches:prune", () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it("keeps a branch checked out just before the archive transaction", () => {
+    const late = join(root, "late");
+    const branch = "t3/squashed";
+    const others = ARCHIVED.filter((name) => name !== branch);
+
+    const { status, stdout, stderr } = prune(
+      ["--apply", "--bundle", join(root, "branches.bundle")],
+      {
+        BEFORE: "update-ref --stdin",
+        THEN: `'${REAL_GIT}' worktree add -q '${late}' ${branch}`,
+      },
+    );
+
+    expect(status, stderr).toBe(0);
+    expect(git("-C", late, "symbolic-ref", "HEAD")).toBe(`refs/heads/${branch}`);
+    const head = gitIn(late, "rev-parse", "--verify", "HEAD^{commit}");
+    expect(head.status, head.stderr).toBe(0);
+    expect(head.stdout.trim()).toBe(tips[branch]);
+    expect(stdout).toContain(`Archived ${others.length} branches`);
+    const space = namespace(stdout);
+    expect(refs("refs/lcb-archive")).toBe(
+      others.map((name) => `${space}/${name} ${tips[name]}`).join("\n"),
+    );
+    expect(refs(...others.map((name) => `refs/heads/${name}`))).toBe("");
+  });
+
   it("archives nothing when a branch is checked out after the bundle is proven", () => {
     const file = join(root, "branches.bundle");
 
