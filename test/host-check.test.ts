@@ -541,6 +541,43 @@ describe("host:check", () => {
     ["t3-pstack", "t3-pstack@t3-pstack"],
     ["mem0", "mem0@mem0-plugins"],
   ])("H7 checks %s enablement as well as its version", (plugin, id) => {
+    it.each([false, true])(
+      "honors a disabled manifest with an enablement override: %s",
+      async (override) => {
+        const manifest = plugin === "mem0" ? "plugin.json" : ".antigravity-plugin/plugin.json";
+        await inInstance(
+          `config/plugins/${plugin}/${manifest}`,
+          json({ name: plugin, version: plugin === "mem0" ? "0.3.3" : "2.8.1", disabled: true }),
+        );
+        if (override) {
+          await inInstance(
+            "config/config.json",
+            json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: true } } }),
+          );
+        }
+        const { all } = await findings();
+        expect(all.filter(({ id, text }) => id === "H7" && text.startsWith(`${plugin} `))).toEqual([
+          override
+            ? {
+                id: "H7",
+                verdict: "ok",
+                text: expect.stringContaining("on Claude, Codex and Antigravity"),
+              }
+            : fails("H7", `${plugin} is not enabled in Antigravity`),
+        ]);
+      },
+    );
+
+    it.each([false, null, []])("rejects a malformed Antigravity plugin entry %j", async (entry) => {
+      await inInstance(
+        "config/config.json",
+        json({ plugins: { swarm: { enabled: false }, [plugin]: entry } }),
+      );
+      expect((await findings()).all).toContainEqual(
+        fails("H7", `${plugin} is not enabled in Antigravity`),
+      );
+    });
+
     it("accepts an installed Codex plugin configured without an enabled field", async () => {
       const table = `[plugins."${id}"]`;
       await inHome(".codex/config.toml", CODEX_TOML.replace(`${table}\nenabled = true`, table));
@@ -616,6 +653,14 @@ describe("host:check", () => {
       });
       expect(failed).toBe(true);
     });
+  });
+
+  it("refuses a t3-pstack build record without an Antigravity manifest", async () => {
+    await rm(join(instance, "config/plugins/t3-pstack/.antigravity-plugin"), { recursive: true });
+    await inInstance("config/plugins/t3-pstack/plugin-build.json", json({ version: "2.8.1" }));
+    expect((await findings()).all).toContainEqual(
+      fails("H7", "t3-pstack is not enabled in Antigravity"),
+    );
   });
 
   it("fails a plugin version it can't read, without printing what the manifest holds", async () => {

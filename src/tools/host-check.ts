@@ -521,10 +521,7 @@ async function antigravityNotionAndMem0({
   for (const instance of instances) {
     const folder = join(instance, "config");
     const config = await json(join(folder, "config.json"));
-    if (
-      !(await antigravityMem0Registered(folder)) ||
-      get(config, "plugins", "mem0", "enabled") === false
-    ) {
+    if (!(await antigravityPlugin({ folder, config, name: "mem0", json })).on) {
       problems.push(fail(`${shortPath(home, instance)} does not load the mem0 plugin`));
     }
   }
@@ -739,17 +736,23 @@ const CHECKS: Check[] = [
         const antigravityVersions = await Promise.all(
           antigravity.map(async ({ folder, config }) => {
             const provider = `Antigravity (${shortPath(home, folder)})`;
-            const enabled = get(config, "plugins", plugin.name, "enabled");
-            const found = await manifestVersion(
+            const { manifest, on } = await antigravityPlugin({
+              folder,
+              config,
+              name: plugin.name,
               json,
-              join(folder, "plugins", plugin.name),
-              ANTIGRAVITY_MANIFESTS,
-            );
-            const registered = plugin.name !== "mem0" || (await antigravityMem0Registered(folder));
+            });
+            const found =
+              version(get(manifest, "version")) ??
+              (await manifestVersion(
+                json,
+                join(folder, "plugins", plugin.name),
+                ANTIGRAVITY_MANIFESTS,
+              ));
             return {
               provider,
               found,
-              on: registered && (enabled === undefined || enabled === true),
+              on,
             };
           }),
         );
@@ -1009,9 +1012,37 @@ function validates(output: string): boolean {
   );
 }
 
-async function antigravityMem0Registered(configFolder: string): Promise<boolean> {
-  const manifest = await orMissing(stat(join(configFolder, "plugins", "mem0", "plugin.json")));
-  return manifest?.isFile() === true;
+async function antigravityPlugin({
+  folder,
+  config,
+  name,
+  json,
+}: {
+  folder: string;
+  config: unknown;
+  name: string;
+  json: Reader["json"];
+}): Promise<{ manifest: unknown; on: boolean }> {
+  const preference = get(config, "plugins", name);
+  const validPreference =
+    preference === undefined ||
+    (typeof preference === "object" && preference !== null && !Array.isArray(preference));
+  const enabled = get(preference, "enabled");
+  for (const file of [
+    "plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".gemini-plugin/plugin.json",
+  ]) {
+    const path = join(folder, "plugins", name, file);
+    if (!(await orMissing(stat(path)))?.isFile()) continue;
+    const manifest = await json(path);
+    const disabled = get(manifest, "disabled");
+    const on =
+      validPreference &&
+      (enabled === undefined ? disabled === undefined || disabled === false : enabled === true);
+    return { manifest, on };
+  }
+  return { manifest: undefined, on: false };
 }
 
 async function agyPluginOn(run: Context["run"], name: string): Promise<boolean> {
