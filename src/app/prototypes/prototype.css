@@ -2006,6 +2006,7 @@
     text-underline-position: from-font;
     cursor: pointer;
     outline: none;
+    transition: color var(--duration-quick) var(--ease-out);
   }
 
   [data-takeover="link-cta"]:hover {

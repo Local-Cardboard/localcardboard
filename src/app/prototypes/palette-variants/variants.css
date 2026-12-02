@@ -13,7 +13,7 @@
     position: fixed;
     inset: 0;
     background-color: var(--overlay-scrim);
-    animation: pv-fade-in 160ms ease-out both;
+    animation: pv-fade-in var(--duration-fast) var(--ease-out) both;
   }
 
   [data-pv="palette"] {
@@ -31,7 +31,7 @@
       0 20px 50px -12px rgb(0 0 0 / 0.25),
       0 4px 16px -4px rgb(0 0 0 / 0.1);
     overflow: hidden;
-    animation: pv-palette-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: pv-palette-in var(--duration-fast) var(--ease-smooth-out) both;
   }
 
   @keyframes pv-fade-in {
@@ -82,9 +82,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 150ms ease-out,
-      color 150ms ease-out,
-      transform 140ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="header-icon-btn"]:hover {
@@ -180,7 +180,7 @@
     border-radius: 10px;
     cursor: pointer;
     outline: none;
-    transition: transform 150ms ease-out;
+    transition: transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="card-click"]:active {
@@ -294,9 +294,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 150ms ease-out,
-      border-color 150ms ease-out,
-      transform 140ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      border-color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="drill-trigger"]:hover {
@@ -324,7 +324,7 @@
     align-items: center;
     gap: 8px;
     padding: 0 8px 0 10px;
-    animation: pv-drill-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: pv-drill-in var(--duration-fast) var(--ease-smooth-out) both;
   }
 
   [data-pv="drill-back-btn"] {
@@ -340,9 +340,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 140ms ease-out,
-      color 140ms ease-out,
-      transform 140ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="drill-back-btn"]:hover {
@@ -362,7 +362,7 @@
   @keyframes pv-drill-in {
     from {
       opacity: 0;
-      transform: translateX(8px);
+      transform: translateX(var(--distance-base));
     }
     to {
       opacity: 1;
@@ -380,7 +380,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 8px 10px 10px;
-    animation: pv-drill-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: pv-drill-in var(--duration-fast) var(--ease-smooth-out) both;
   }
 
   [data-pv="visual-grid-wrap"][data-sticky="true"] {
@@ -412,7 +412,7 @@
     font-variant-numeric: tabular-nums;
     cursor: pointer;
     outline: none;
-    transition: background-color 130ms ease-out;
+    transition: background-color var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="group-jump-btn"]:hover {
@@ -453,8 +453,8 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 140ms ease-out,
-      color 140ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      color var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="collapse-group-btn"]:hover {
@@ -499,9 +499,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 150ms ease-out,
-      color 150ms ease-out,
-      box-shadow 150ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      color var(--duration-quick) var(--ease-out),
+      box-shadow var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="filter-tab"]:hover {
@@ -540,9 +540,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 130ms ease-out,
-      box-shadow 130ms ease-out,
-      transform 130ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      box-shadow var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="visual-tile"]:hover {
@@ -700,8 +700,8 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 130ms ease-out,
-      color 130ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      color var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="mini-sort-btn"]:hover {
@@ -764,9 +764,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 140ms ease-out,
-      border-color 140ms ease-out,
-      transform 130ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      border-color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="inspect-shop-btn"]:hover {
@@ -806,7 +806,7 @@
     color: var(--foreground);
     cursor: pointer;
     outline: none;
-    transition: background-color 140ms ease-out;
+    transition: background-color var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="empty-switch-btn"]:hover {
@@ -846,9 +846,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 150ms ease-out,
-      border-color 150ms ease-out,
-      transform 140ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      border-color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="gallery-cta"]:hover {
@@ -890,9 +890,9 @@
     cursor: pointer;
     outline: none;
     transition:
-      background-color 140ms ease-out,
-      color 140ms ease-out,
-      transform 130ms ease-out;
+      background-color var(--duration-quick) var(--ease-out),
+      color var(--duration-quick) var(--ease-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-pv="peek-all-link"]:hover {
@@ -913,7 +913,7 @@
   /* Simulated Card Detail destination preview                          */
   /* ------------------------------------------------------------------ */
   [data-pv="detail-stage"] {
-    animation: pv-fade-in 180ms ease-out both;
+    animation: pv-fade-in var(--duration-fast) var(--ease-out) both;
   }
 
   [data-pv="detail-url"] {
@@ -1077,8 +1077,8 @@
 /* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
 .proto-picker[data-ready] .proto-picker-highlight {
   transition:
-    transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
-    width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+    transform var(--duration-fast) var(--ease-smooth-out),
+    width var(--duration-fast) var(--ease-smooth-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1100,8 +1100,8 @@
   font: inherit;
   cursor: pointer;
   transition:
-    color 150ms ease-out,
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    color var(--duration-quick) var(--ease-out),
+    transform var(--duration-quick) var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
