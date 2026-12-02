@@ -541,6 +541,16 @@ describe("host:check", () => {
     ["t3-pstack", "t3-pstack@t3-pstack"],
     ["mem0", "mem0@mem0-plugins"],
   ])("H7 checks %s enablement as well as its version", (plugin, id) => {
+    it("accepts an installed Codex plugin configured without an enabled field", async () => {
+      const table = `[plugins."${id}"]`;
+      await inHome(".codex/config.toml", CODEX_TOML.replace(`${table}\nenabled = true`, table));
+      expect((await findings()).all).toContainEqual({
+        id: "H7",
+        verdict: "ok",
+        text: expect.stringMatching(new RegExp(`^${plugin} .* on Claude, Codex and Antigravity$`)),
+      });
+    });
+
     it.each([
       [
         "Claude",
@@ -1050,6 +1060,21 @@ describe("host:check", () => {
       );
       expect(failed).toBe(shouldFail);
     });
+
+    it.each([
+      ["Disabled", true],
+      ["DISABLED", true],
+      ["Disabled", false],
+    ])("handles %s: %s", async (key, disabled) => {
+      await writeConfig(
+        json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, [key]: disabled } } }),
+      );
+      expect((await findings()).problems).toEqual(
+        disabled
+          ? [fails("H14", `${file}/mcp_config.json lacks or turns off the MCP servers paper`)]
+          : [],
+      );
+    });
   });
 
   describe("ChatGPT's Notion app in Codex", () => {
@@ -1059,9 +1084,12 @@ describe("host:check", () => {
     const noCache = () => rm(join(home, notion), { recursive: true });
     const release = (version: string, app: string, folder = notion) =>
       inHome(`${folder}/${version}/.app.json`, json({ apps: { notion: { id: app } } }));
-    const apps = (enabled: Record<string, boolean>) => {
+    const apps = (enabled: Record<string, boolean>, plugins = "") => {
       const tables = Object.entries(enabled).map(([app, on]) => `[apps.${app}]\nenabled = ${on}\n`);
-      return inHome(".codex/config.toml", CODEX_TOML.replace(NOTION_APP_OFF, tables.join("\n")));
+      return inHome(
+        ".codex/config.toml",
+        CODEX_TOML.replace(NOTION_APP_OFF, tables.join("\n")) + plugins,
+      );
     };
     const appOn = [fails("H14", "~/.codex/config.toml leaves ChatGPT's Notion app on")];
 
@@ -1096,6 +1124,36 @@ describe("host:check", () => {
       const { failed, problems } = await findings();
       expect(problems).toEqual(appOn);
       expect(failed).toBe(true);
+    });
+
+    it.each([
+      ["only the obsolete release off", { [NEWER]: false }, true],
+      ["only the active local install off", { [OLDER]: false }, false],
+    ] as const)("handles %s in a configured marketplace", async (_, enabled, shouldFail) => {
+      await release("3.0.10", NEWER);
+      await release("local", OLDER);
+      await apps(enabled, '\n[plugins."notion@openai-curated-remote"]\n');
+      const { failed, problems } = await findings();
+      expect(problems).toEqual(shouldFail ? appOn : []);
+      expect(failed).toBe(shouldFail);
+    });
+
+    it.each([false, true])("requires both configured marketplaces off: %s", async (bothOff) => {
+      const second = ".codex/plugins/cache/another-marketplace/notion";
+      await release("3.0.10", NEWER);
+      await release("3.0.8", OLDER, second);
+      await apps(
+        bothOff ? { [NEWER]: false, [OLDER]: false } : { [NEWER]: false },
+        '\n[plugins."notion@openai-curated-remote"]\n[plugins."notion@another-marketplace"]\n',
+      );
+      expect((await findings()).problems).toEqual(bothOff ? [] : appOn);
+    });
+
+    it.each([false, true])("checks a cache with only a non-version folder: %s", async (off) => {
+      await noCache();
+      await release("latest", NEWER);
+      await apps(off ? { [NOTION_APP]: false, [NEWER]: false } : { [NOTION_APP]: false });
+      expect((await findings()).problems).toEqual(off ? [] : appOn);
     });
 
     it.each<[string, () => Promise<unknown>, unknown[]]>([
@@ -1431,6 +1489,11 @@ describe("host:check", () => {
         AGY_MCP_LIST.replace(new RegExp(`^${name} .*\\n`, "m"), ""),
         0,
       ]),
+      [
+        "splits a server across two rows",
+        AGY_MCP_LIST.replace("paper           http", "paper\nhttp"),
+        0,
+      ],
       [
         "shows linear disabled",
         AGY_MCP_LIST.replace("linear          http   enabled ", "linear          http   disabled"),

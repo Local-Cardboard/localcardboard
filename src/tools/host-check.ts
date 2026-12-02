@@ -379,31 +379,60 @@ async function claudeNotionAndMem0({ home, json }: Context): Promise<Finding[]> 
 // home whose plugin cache is gone.
 const KNOWN_NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
 
+function codexPluginOn(config: unknown, id: string): boolean {
+  const plugin = get(config, "plugins", id);
+  const enabled = get(plugin, "enabled");
+  return (
+    typeof plugin === "object" &&
+    plugin !== null &&
+    !Array.isArray(plugin) &&
+    (enabled === undefined || enabled === true)
+  );
+}
+
+type NotionRelease = { version: SemVer; app: string };
+
+function newestNotionApps(releases: NotionRelease[]): string[] {
+  const newest = releases.toSorted((a, b) => b.version.compare(a.version))[0]?.version;
+  return newest
+    ? releases.filter(({ version }) => version.compare(newest) === 0).map(({ app }) => app)
+    : [];
+}
+
 // Codex's Notion plugin, once installed, names its ChatGPT app in .app.json and ships its
 // skills, so config.toml must keep that app and each skill off.
-async function codexNotionPlugin({ home, json }: Context) {
+async function codexNotionPlugin({ home, json }: Context, codex: unknown) {
   const cache = join(home, ".codex", "plugins", "cache");
   const apps: string[] = [];
-  const releases: { version: SemVer; app: string }[] = [];
+  const cached: NotionRelease[] = [];
+  const active: string[] = [];
   const skills: string[] = [];
   for (const marketplace of await names(cache)) {
     const plugin = join(cache, marketplace, "notion");
+    const marketplaceApps: string[] = [];
+    const releases: NotionRelease[] = [];
+    let local: string | undefined;
     for (const release of await names(plugin)) {
       const app = get(await json(join(plugin, release, ".app.json")), "apps", "notion", "id");
       if (typeof app === "string") {
-        apps.push(app);
+        marketplaceApps.push(app);
         const version = parseSemver(release);
         if (version) releases.push({ version, app });
+        if (release === "local") local = app;
       }
       const shipped = await names(join(plugin, release, "skills"));
       skills.push(...shipped.map((skill) => `notion:${skill}`));
     }
+    if (codexPluginOn(codex, `notion@${marketplace}`)) {
+      const newest = newestNotionApps(releases);
+      if (local !== undefined) active.push(local);
+      else active.push(...(newest.length > 0 ? newest : marketplaceApps));
+    }
+    apps.push(...marketplaceApps);
+    cached.push(...releases);
   }
-  releases.sort((a, b) => b.version.compare(a.version));
-  const newest = releases[0]?.version;
-  const current = newest
-    ? releases.filter(({ version }) => version.compare(newest) === 0).map(({ app }) => app)
-    : [KNOWN_NOTION_APP];
+  const newest = newestNotionApps(cached);
+  const current = [active, newest, apps].find((ids) => ids.length > 0) ?? [KNOWN_NOTION_APP];
   return { apps, current, skills };
 }
 
@@ -414,7 +443,7 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
   if (keysOf(get(codex, "mcp_servers")).some((name) => /notion/i.test(name))) {
     problems.push(fail("~/.codex/config.toml configures a Notion MCP server"));
   }
-  const notion = await codexNotionPlugin(context);
+  const notion = await codexNotionPlugin(context, codex);
   const appEnabled = (app: string) => get(codex, "apps", app, "enabled");
   if (
     [KNOWN_NOTION_APP, ...notion.apps].some((app) => appEnabled(app) === true) ||
@@ -437,7 +466,7 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
     const skills = on.length === 1 ? "a Notion skill" : `${on.length} Notion skills`;
     problems.push(fail(`~/.codex/config.toml leaves ${skills} on`));
   }
-  if (get(codex, "plugins", "mem0@mem0-plugins", "enabled") !== true) {
+  if (!codexPluginOn(codex, "mem0@mem0-plugins")) {
     problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
   }
   const listing = await run("codex", ["mcp", "list"]);
@@ -462,12 +491,13 @@ async function antigravityNotionAndMem0({
     const servers = get(await json(config), "mcpServers");
     const off = ANTIGRAVITY_SERVERS.filter((name) => {
       const server = get(servers, name);
-      const disabled = get(server, "disabled");
       return (
         typeof server !== "object" ||
         server === null ||
         Array.isArray(server) ||
-        (disabled !== undefined && disabled !== false)
+        Object.entries(server).some(
+          ([key, value]) => key.toLowerCase() === "disabled" && value !== false,
+        )
       );
     });
     if (off.length > 0) {
@@ -702,7 +732,7 @@ const CHECKS: Check[] = [
         const codexCache = join(home, ".codex", "plugins", "cache", plugin.codexCache);
         const off: string[] = [];
         if (get(claude, "enabledPlugins", plugin.id) !== true) off.push("Claude");
-        if (get(codex, "plugins", plugin.id, "enabled") !== true) off.push("Codex");
+        if (!codexPluginOn(codex, plugin.id)) off.push("Codex");
         if (plugin.name === "mem0" && !(await agyPluginOn(run, plugin.name))) {
           off.push("standalone Antigravity");
         }
@@ -933,7 +963,9 @@ const CHECKS: Check[] = [
           shows: `agy mcp list shows ${ANTIGRAVITY_SERVERS.join(", ")} enabled, and no Notion`,
           passes: lists(
             await run("agy", ["mcp", "list"], 60),
-            ANTIGRAVITY_SERVERS.map((name) => new RegExp(`^${name}\\s+\\S+\\s+enabled\\s`, "m")),
+            ANTIGRAVITY_SERVERS.map(
+              (name) => new RegExp(`^${name}[ \\t]+\\S+[ \\t]+enabled[ \\t]`, "m"),
+            ),
             /notion/i,
           ),
         },
