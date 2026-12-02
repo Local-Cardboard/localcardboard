@@ -449,6 +449,7 @@ describe("host:check", () => {
       const refused = "could not run: ~/.claude/settings.json leads to a key or token file";
       expect(lines.filter((line) => line.includes(refused))).toEqual([
         expect.stringMatching(/^FAIL\s+H6\s/),
+        expect.stringMatching(/^FAIL\s+H7\s/),
         expect.stringMatching(/^FAIL\s+H14\s/),
       ]);
       expect(lines.join("\n")).not.toMatch(/sekrit|EACCES/);
@@ -620,7 +621,9 @@ describe("host:check", () => {
       {
         verdict: "FAIL",
         id: "H7",
-        text: "mem0 versions differ: Claude 0.3.3, Codex 0.3.3, Antigravity none",
+        text: expect.stringMatching(
+          /^mem0 versions differ: Claude 0\.3\.3, Codex 0\.3\.3, Antigravity none; .*0f0f0f0f…/,
+        ),
       },
     ]);
     expect(JSON.stringify(all)).not.toContain("sekrit");
@@ -641,7 +644,9 @@ describe("host:check", () => {
       {
         verdict: "FAIL",
         id: "H7",
-        text: "t3-pstack versions differ: Claude none, Codex none, Antigravity none",
+        text: expect.stringMatching(
+          /^t3-pstack versions differ: Claude none, Codex none, Antigravity none; .*0f0f0f0f…/,
+        ),
       },
     ]);
   });
@@ -992,7 +997,10 @@ describe("host:check", () => {
           "config/config.json",
           json({ plugins: { swarm: { enabled: false }, mem0: { enabled: false } } }),
         ),
-      [["H14", "0f0f0f0f… does not load the mem0 plugin"]],
+      [
+        ["H7", "mem0 is not enabled in Antigravity"],
+        ["H14", "0f0f0f0f… does not load the mem0 plugin"],
+      ],
     ],
   ];
 
@@ -1183,11 +1191,12 @@ describe("host:check", () => {
 
   it("fails Mem0 off in Claude, Codex or Antigravity", async () => {
     await settings((value) => {
-      value.enabledPlugins = { "mem0@mem0-plugins": false };
+      value.enabledPlugins = { "t3-pstack@t3-pstack": true, "mem0@mem0-plugins": false };
     });
     await inHome(".codex/config.toml", CODEX_TOML.replace("enabled = true", "enabled = false"));
     await rm(join(instance, "config/plugins/mem0/plugin.json"));
     expect((await findings()).problems.map(({ id, text }) => [id, text])).toEqual([
+      ["H7", "mem0 is not enabled in Claude, Codex"],
       ["H14", "Claude does not have the mem0 plugin installed and on"],
       ["H14", "~/.codex/config.toml does not turn the mem0 plugin on"],
       ["H14", expect.stringContaining("0f0f0f0f… does not load the mem0 plugin")],

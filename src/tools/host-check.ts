@@ -18,6 +18,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { parse as parseSemver, type SemVer } from "semver";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { type GuardStatus, pathsFor, status } from "./agent-guard-install";
@@ -246,8 +247,8 @@ const READ_DENIES = [
 const BROAD_DENIES = ["Read(./.env.*)", "Read(~/.config/localcardboard/**)"];
 
 const PLUGINS = [
-  { name: "t3-pstack", claude: "t3-pstack@t3-pstack", codexCache: "t3-pstack/t3-pstack" },
-  { name: "mem0", claude: "mem0@mem0-plugins", codexCache: "mem0-plugins/mem0" },
+  { name: "t3-pstack", id: "t3-pstack@t3-pstack", codexCache: "t3-pstack/t3-pstack" },
+  { name: "mem0", id: "mem0@mem0-plugins", codexCache: "mem0-plugins/mem0" },
 ];
 
 const version = (value: unknown) =>
@@ -382,20 +383,28 @@ const KNOWN_NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
 // skills, so config.toml must keep that app and each skill off.
 async function codexNotionPlugin({ home, json }: Context) {
   const cache = join(home, ".codex", "plugins", "cache");
-  const releases: { release: string; app: unknown }[] = [];
+  const apps: string[] = [];
+  const releases: { version: SemVer; app: string }[] = [];
   const skills: string[] = [];
   for (const marketplace of await names(cache)) {
     const plugin = join(cache, marketplace, "notion");
     for (const release of await names(plugin)) {
       const app = get(await json(join(plugin, release, ".app.json")), "apps", "notion", "id");
-      releases.push({ release, app });
+      if (typeof app === "string") {
+        apps.push(app);
+        const version = parseSemver(release);
+        if (version) releases.push({ version, app });
+      }
       const shipped = await names(join(plugin, release, "skills"));
       skills.push(...shipped.map((skill) => `notion:${skill}`));
     }
   }
-  releases.sort((a, b) => a.release.localeCompare(b.release, "en", { numeric: true }));
-  const apps = strings(releases.map(({ app }) => app));
-  return { apps, current: apps.at(-1) ?? KNOWN_NOTION_APP, skills };
+  releases.sort((a, b) => b.version.compare(a.version));
+  const newest = releases[0]?.version;
+  const current = newest
+    ? releases.filter(({ version }) => version.compare(newest) === 0).map(({ app }) => app)
+    : [KNOWN_NOTION_APP];
+  return { apps, current, skills };
 }
 
 async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
@@ -409,7 +418,7 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
   const appEnabled = (app: string) => get(codex, "apps", app, "enabled");
   if (
     [KNOWN_NOTION_APP, ...notion.apps].some((app) => appEnabled(app) === true) ||
-    appEnabled(notion.current) !== false
+    notion.current.some((app) => appEnabled(app) !== false)
   ) {
     problems.push(fail("~/.codex/config.toml leaves ChatGPT's Notion app on"));
   }
@@ -453,7 +462,13 @@ async function antigravityNotionAndMem0({
     const servers = get(await json(config), "mcpServers");
     const off = ANTIGRAVITY_SERVERS.filter((name) => {
       const server = get(servers, name);
-      return typeof server !== "object" || server === null || get(server, "disabled") === true;
+      const disabled = get(server, "disabled");
+      return (
+        typeof server !== "object" ||
+        server === null ||
+        Array.isArray(server) ||
+        (disabled !== undefined && disabled !== false)
+      );
     });
     if (off.length > 0) {
       problems.push(
@@ -672,12 +687,38 @@ const CHECKS: Check[] = [
   },
   {
     id: "H7",
-    async run({ home, instances, run, json }) {
+    async run({ home, instances, run, json, toml }) {
       const findings: Finding[] = [];
       const installed = await json(installedPlugins(home));
+      const claude = await json(claudeSettings(home));
+      const codex = await toml(join(home, ".codex", "config.toml"));
+      const antigravity = await Promise.all(
+        instances.map(async (instance) => {
+          const folder = join(instance, "config");
+          return { folder, config: await json(join(folder, "config.json")) };
+        }),
+      );
       for (const plugin of PLUGINS) {
-        const claudeEntries = get(installed, "plugins", plugin.claude);
+        const claudeEntries = get(installed, "plugins", plugin.id);
         const codexCache = join(home, ".codex", "plugins", "cache", plugin.codexCache);
+        const off: string[] = [];
+        if (get(claude, "enabledPlugins", plugin.id) !== true) off.push("Claude");
+        if (get(codex, "plugins", plugin.id, "enabled") !== true) off.push("Codex");
+        const antigravityVersions = await Promise.all(
+          antigravity.map(async ({ folder, config }) => {
+            const provider = `Antigravity (${shortPath(home, folder)})`;
+            const enabled = get(config, "plugins", plugin.name, "enabled");
+            const found = await manifestVersion(
+              json,
+              join(folder, "plugins", plugin.name),
+              ANTIGRAVITY_MANIFESTS,
+            );
+            return { provider, found, on: enabled === undefined || enabled === true };
+          }),
+        );
+        for (const { provider, on } of antigravityVersions) {
+          if (!on) off.push(provider);
+        }
         const versions = {
           Claude: Array.isArray(claudeEntries)
             ? claudeEntries.map((entry) => version(get(entry, "version")))
@@ -687,15 +728,7 @@ const CHECKS: Check[] = [
               manifestVersion(json, join(codexCache, folder), CODEX_MANIFESTS),
             ),
           ),
-          Antigravity: await Promise.all(
-            instances.map((instance) =>
-              manifestVersion(
-                json,
-                join(instance, "config", "plugins", plugin.name),
-                ANTIGRAVITY_MANIFESTS,
-              ),
-            ),
-          ),
+          Antigravity: antigravityVersions.map(({ found }) => found),
         };
         const each = Object.entries(versions).map(
           ([provider, found]) =>
@@ -703,11 +736,21 @@ const CHECKS: Check[] = [
         );
         const all = new Set(Object.values(versions).flat());
         const [only] = all;
-        findings.push(
-          all.size === 1 && only && Object.values(versions).every((found) => found.length > 0)
-            ? ok(`${plugin.name} ${only} on Claude, Codex and Antigravity`)
-            : fail(`${plugin.name} versions differ: ${each.join(", ")}`),
-        );
+        if (off.length > 0)
+          findings.push(fail(`${plugin.name} is not enabled in ${off.join(", ")}`));
+        if (
+          all.size !== 1 ||
+          !only ||
+          Object.values(versions).some((found) => found.length === 0)
+        ) {
+          const missing = antigravityVersions
+            .filter(({ found }) => !found)
+            .map(({ provider }) => provider);
+          const detail = missing.length > 0 ? `; no readable version in ${missing.join(", ")}` : "";
+          findings.push(fail(`${plugin.name} versions differ: ${each.join(", ")}${detail}`));
+        } else if (off.length === 0) {
+          findings.push(ok(`${plugin.name} ${only} on Claude, Codex and Antigravity`));
+        }
       }
       const plugins: { name: string; path: string }[] = [];
       for (const instance of instances) {
