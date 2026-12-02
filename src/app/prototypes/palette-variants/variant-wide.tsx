@@ -265,14 +265,14 @@ export function VariantWide({
   );
 
   const showUnstocked = unstockedExpanded || stockedPrintings.length === 0;
-  const visiblePrintings = React.useMemo(
+  const shownPrintings = React.useMemo(
     () => (showUnstocked ? [...stockedPrintings, ...unstockedPrintings] : stockedPrintings),
     [showUnstocked, stockedPrintings, unstockedPrintings],
   );
 
-  const clampedIndex = Math.min(gridIndex, Math.max(0, visiblePrintings.length - 1));
+  const clampedIndex = Math.min(gridIndex, Math.max(0, shownPrintings.length - 1));
   const highlightedPrinting: CardPrintingOption | null =
-    drilledCard && visiblePrintings.length > 0 ? (visiblePrintings[clampedIndex] ?? null) : null;
+    drilledCard && shownPrintings.length > 0 ? (shownPrintings[clampedIndex] ?? null) : null;
 
   React.useEffect(() => {
     if (!drilledCard) return;
@@ -323,19 +323,19 @@ export function VariantWide({
           : [stockedPrintings.length];
         const editingText =
           document.activeElement === drillInputRef.current && drillQuery.length > 0;
-        if (e.key === "ArrowRight" && !editingText && visiblePrintings.length > 0) {
+        if (e.key === "ArrowRight" && !editingText && shownPrintings.length > 0) {
           e.preventDefault();
           setGridIndex((i) => moveSectionedGridIndex(sectionLengths, i, "right", GRID_COLS));
-        } else if (e.key === "ArrowLeft" && !editingText && visiblePrintings.length > 0) {
+        } else if (e.key === "ArrowLeft" && !editingText && shownPrintings.length > 0) {
           e.preventDefault();
           setGridIndex((i) => moveSectionedGridIndex(sectionLengths, i, "left", GRID_COLS));
-        } else if (e.key === "ArrowDown" && visiblePrintings.length > 0) {
+        } else if (e.key === "ArrowDown" && shownPrintings.length > 0) {
           e.preventDefault();
           setGridIndex((i) => moveSectionedGridIndex(sectionLengths, i, "down", GRID_COLS));
-        } else if (e.key === "ArrowUp" && visiblePrintings.length > 0) {
+        } else if (e.key === "ArrowUp" && shownPrintings.length > 0) {
           e.preventDefault();
           setGridIndex((i) => moveSectionedGridIndex(sectionLengths, i, "up", GRID_COLS));
-        } else if (e.key === "Enter" && visiblePrintings.length > 0) {
+        } else if (e.key === "Enter" && shownPrintings.length > 0) {
           e.preventDefault();
           confirmSelection(highlightedPrinting);
         } else if (e.key === "Backspace" && drillQuery.length === 0) {
@@ -361,7 +361,7 @@ export function VariantWide({
       showUnstocked,
       stockedPrintings.length,
       unstockedPrintings.length,
-      visiblePrintings.length,
+      shownPrintings.length,
       drillQuery,
       confirmSelection,
       highlightedPrinting,

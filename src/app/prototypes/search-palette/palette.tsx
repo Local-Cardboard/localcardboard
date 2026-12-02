@@ -1891,7 +1891,7 @@ function PaletteInner({
               <Pills scope={scope} onScope={handleScopeChange} />
               <CommandItems data-takeover="group-2">
                 {recentShown.length > 0 && (
-                  <CommandSection heading="Recent searches" data-takeover="section">
+                  <CommandSection heading="Recently viewed" data-takeover="section">
                     {recentShown.map((r, i) => (
                       <CommandRow
                         key={keyOf(r)}

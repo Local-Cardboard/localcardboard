@@ -145,7 +145,7 @@ export async function loadCardPrintings(
   const area = areaOf(distance);
   const ofCard = isOfCard(key);
 
-  const [rawRows, stockLines] = await Promise.all([
+  const [rawRows, shopStock] = await Promise.all([
     db.execute<RawPrintingRow>(
       sql`
         SELECT
@@ -212,13 +212,13 @@ export async function loadCardPrintings(
   const visibleRows = hasEnglish ? rawRows.filter((r) => r.lang === "en") : rawRows;
 
   const linesByPrinting = new Map<string, CardStockLine[]>();
-  for (const line of stockLines) {
+  for (const line of shopStock) {
     const bucket = linesByPrinting.get(line.scryfallId);
     if (bucket) bucket.push(line);
     else linesByPrinting.set(line.scryfallId, [line]);
   }
 
-  const allShops = summarizeShops(stockLines);
+  const allShops = summarizeShops(shopStock);
   const firstRow = visibleRows[0]!;
   let representative = firstRow;
   for (const row of visibleRows) {
