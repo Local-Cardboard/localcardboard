@@ -14,8 +14,7 @@ import { createHttpClient } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
 
 // node:http, which sends the request, refuses a header holding anything but tab,
-// printable ASCII and U+0080 to U+00FF, such as a line break. The client would count
-// that a failed try, and wait and try again three times.
+// printable ASCII and U+0080 to U+00FF. Name the bad character in the command's error.
 const UNSENDABLE = /[^\t\x20-\x7e\x80-\xff]/;
 
 try {

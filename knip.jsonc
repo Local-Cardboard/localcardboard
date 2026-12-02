@@ -22,10 +22,11 @@
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{agent-guard-install,branch-prune,budget-guard,ci-usage,graph-extract,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/{agent-guard-install,branch-prune,budget-guard,ci-usage,graph-extract,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
+    "test/probe-scryfall-headers.ts",
     "test/scryfall-pace-sender.ts",
     "test/scryfall-tripwire.ts",
     "test/scryfall-waiting-command.ts",
@@ -50,6 +51,8 @@
     "post-merge",
     "post-rewrite",
     "openssl",
+    // heavy-run reads the machine lock with the system's flock.
+    "flock",
     "codex",
   ],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
@@ -66,11 +69,5 @@
     // Reading a deck from a Moxfield link: nothing but tests calls it yet (LOC-58).
     "src/lib/http-client/moxfield.ts": ["files"],
     "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
-    // One export each that only tests call, in a file another thread had open when
-    // LOC-71 landed, so no @internal tag beside it yet: readDisplayOptions (LOC-218),
-    // isFlockAvailable (LOC-219) and CHECKED_DISPLAY_OPTION_KEYS, a type guard (LOC-220).
-    "src/lib/search/display-options.ts": ["exports"],
-    "src/tools/machine-lock.ts": ["exports"],
-    "src/tools/prove-search-text.ts": ["exports"],
   },
 }
