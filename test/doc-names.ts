@@ -1,10 +1,5 @@
 import ts from "typescript";
-import {
-  locatedCommandWords,
-  readsStdin,
-  shellLine,
-  withoutWrappers,
-} from "../.claude/hooks/call.mjs";
+import { locatedCommandWords, readsStdin, shellLine, unwrap } from "../.claude/hooks/call.mjs";
 import { adrSection } from "./adr-format";
 
 // A repository path, code name or `npm run` script a doc writes in backticks, and where.
@@ -56,16 +51,20 @@ const SCRIPT_PATTERN = /[<*]/;
 
 const CODE_SPAN = /(`+)(.+?)(?<!`)\1(?!`)/g;
 const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const LIST_MARKER = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const QUOTE_PREFIX = /^ {0,3}>[ \t]?/;
 const SHELL_PLACEHOLDER = /(?<!<)<([A-Za-z][\w.:-]*(?: [A-Za-z][\w.:-]*)*)>(?=[\s:/]|$)/g;
 const SHELL_LANGUAGES = new Set(["", "sh", "shell", "bash", "dash", "ksh", "zsh"]);
 const NPM_OPTIONS_WITH_VALUE = new Set([
   "--cache",
   "--globalconfig",
+  "--include",
   "--loglevel",
+  "--omit",
   "--prefix",
   "--registry",
   "--script-shell",
+  "--tag",
   "--userconfig",
   "--workspace",
   "-w",
@@ -86,8 +85,11 @@ export function docReferences(file: string, text: string): DocReference[] {
     | { marker: string; firstLine: number; quotes: number; body: string[] | undefined }
     | undefined;
   const finishFence = () => {
-    if (fence?.body)
-      references.push(...fencedScripts(file, fence.firstLine, fence.body.join("\n")));
+    if (fence?.body) {
+      const scripts = fencedScripts(file, fence.firstLine, fence.body.join("\n"));
+      const unique = new Map(scripts.map((script) => [`${script.line}:${script.raw}`, script]));
+      references.push(...unique.values());
+    }
     fence = undefined;
   };
   for (const [index, original] of lines.entries()) {
@@ -98,7 +100,7 @@ export function docReferences(file: string, text: string): DocReference[] {
       quotes++;
     }
     if (fence && fence.quotes > quotes) finishFence();
-    const [, marker, info = ""] = FENCE.exec(line) ?? [];
+    const [, marker, info = ""] = FENCE.exec(fence ? line : line.replace(LIST_MARKER, "")) ?? [];
     if (fence) {
       if (inComment && line.includes("-->")) {
         inComment = false;
@@ -203,43 +205,57 @@ function fencedScripts(file: string, firstLine: number, source: string): DocRefe
     SHELL_PLACEHOLDER,
     (_, name: string) => `*${name.replaceAll(" ", "-")}*`,
   );
-  return locatedCommandWords(shell).flatMap(({ lines, words, heredoc }): DocReference[] => {
-    let command = withoutWrappers(words[0] === "$" ? words.slice(1) : words);
-    if (command[0] === "$V" && command[1] === "run" && command[3] === "--") {
-      command = withoutWrappers(command.slice(4));
-    }
-    const programIndex = words.length - command.length;
-    const programLine = words[programIndex] === command[0] ? lines[programIndex] : undefined;
-    const nested = shellLine(command);
-    if (nested !== undefined) {
-      const nestedLine = lines[words.indexOf(nested, Math.max(0, programIndex) + 1)];
-      return fencedScripts(
-        file,
-        firstLine + (nestedLine ?? programLine ?? lines[0] ?? 1) - 1,
-        nested,
-      );
-    }
-    if (heredoc && readsStdin(command)) {
-      return fencedScripts(file, firstLine + heredoc.line - 1, heredoc.body);
-    }
-    if (command[0] !== "npm") return [];
+  return locatedCommandWords(shell).flatMap(
+    ({ lines, endLines, words, heredoc }): DocReference[] => {
+      let run = unwrap(words[0] === "$" ? words.slice(1) : words);
+      const program = run.words[0];
+      if (
+        (program === "$V" || program?.endsWith("/lcb-verify.sh") || program === "lcb-verify.sh") &&
+        run.words[1] === "run"
+      ) {
+        run = unwrap(run.words.slice(run.words[3] === "--" ? 4 : 3));
+      }
+      const command = run.words;
+      const programIndex = words.length - command.length;
+      const programLine = words[programIndex] === command[0] ? lines[programIndex] : undefined;
+      const nested = run.line ?? shellLine(command);
+      if (nested !== undefined) {
+        const nestedIndex = words.indexOf(
+          nested,
+          run.line === undefined ? Math.max(0, programIndex) + 1 : 0,
+        );
+        const nestedStart = firstLine + (lines[nestedIndex] ?? programLine ?? lines[0] ?? 1) - 1;
+        const nestedEnd = endLines[nestedIndex];
+        return fencedScripts(file, nestedStart, nested).map((ref) =>
+          nestedEnd === undefined
+            ? ref
+            : { ...ref, line: Math.min(ref.line, firstLine + nestedEnd - 1) },
+        );
+      }
+      if (heredoc && readsStdin(command)) {
+        return fencedScripts(file, firstLine + heredoc.line - 1, heredoc.body);
+      }
+      if (command[0] !== "npm") return [];
 
-    const verb = npmOperand(command, 1);
-    if (command[verb] !== "run" && command[verb] !== "run-script") return [];
-    const scriptIndex = npmOperand(command, verb + 1);
-    const name = command[scriptIndex];
-    if (!name || SCRIPT_PATTERN.test(name) || /[$…]|^\.\.\.$/.test(name)) return [];
-    const raw = command.slice(0, scriptIndex + 1).join(" ");
-    const line = firstLine + (programLine ?? lines[0] ?? 1) - 1;
-    return [{ kind: "script", file, line, raw, name }];
-  });
+      const verb = npmOperand(command, 1);
+      if (command[verb] !== "run" && command[verb] !== "run-script") return [];
+      const scriptIndex = npmOperand(command, verb + 1);
+      const name = command[scriptIndex];
+      if (!name || SCRIPT_PATTERN.test(name) || /[$…]|\.\.\./.test(name)) return [];
+      const raw = command.slice(0, scriptIndex + 1).join(" ");
+      const line = firstLine + (programLine ?? lines[0] ?? 1) - 1;
+      return [{ kind: "script", file, line, raw, name }];
+    },
+  );
 }
 
 function npmOperand(words: string[], start: number): number {
   let index = start;
   for (let option = words[index]; option?.startsWith("-"); option = words[index]) {
     if (option === "--") return index + 1;
-    index += NPM_OPTIONS_WITH_VALUE.has(option) ? 2 : 1;
+    const colorValue =
+      option === "--color" && /^(?:always|true|false)$/.test(words[index + 1] ?? "");
+    index += NPM_OPTIONS_WITH_VALUE.has(option) || colorValue ? 2 : 1;
   }
   return index;
 }

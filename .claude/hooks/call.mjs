@@ -38,7 +38,12 @@ export function locatedCommandWords(source) {
   return commands.map(({ words, redirects }) => {
     const input = redirects.findLast(({ fd }) => fd === 0);
     const heredoc = input?.body === undefined ? undefined : { body: input.body, line: input.line };
-    return { words: words.map(plainWord), lines: words.map((word) => word.line), heredoc };
+    return {
+      words: words.map(plainWord),
+      lines: words.map((word) => word.line),
+      endLines: words.map((word) => word.endLine),
+      heredoc,
+    };
   });
 }
 
@@ -350,6 +355,7 @@ function scan(src, i, closer, out, pipelines, lineAt) {
 
   const endWord = () => {
     if (!word) return;
+    if (lineAt) word.endLine = lineAt(i - 1);
     if (redirect) command.redirects.push(redirectWithOperand(redirect, word));
     else command.words.push(word);
     word = undefined;

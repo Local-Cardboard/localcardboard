@@ -210,6 +210,7 @@ describe("a doc's names", () => {
       "npm run <name> -- args",
       "npm run --prefix . <script> -- --flag argument",
       "npm run import:*",
+      "npm run import:...",
       "npm run …",
       "npm run $SCRIPT",
       "# npm run motion:frames",
@@ -245,12 +246,15 @@ describe("a doc's names", () => {
       "npm run --prefix web deck",
       "npm run -w pkg deck",
       "npm run --workspace=web deck",
+      "npm run --include optional deck",
+      "npm run --include dev motion:frames",
       "npm --loglevel silent run motion:frames",
       "npm -s run motion:frames",
       "npm run-script motion:frames",
       "```",
     ].join("\n");
     expect(missing(text)).toEqual([
+      "npm run --include dev motion:frames",
       "npm --loglevel silent run motion:frames",
       "npm -s run motion:frames",
       "npm run-script motion:frames",
@@ -268,6 +272,10 @@ describe("a doc's names", () => {
       "  npm run third:removed",
       "sh -c \\",
       "  'npm run fourth:removed'",
+      "sh -c $'echo hi\\nnpm run fifth:removed'",
+      "$V run label npm run sixth:removed",
+      "./lcb-verify.sh run label -- npm run seventh:removed",
+      "flock /tmp/example.lock -c 'npm run eighth:removed'",
       "```",
     ].join("\n");
     expect(
@@ -277,6 +285,10 @@ describe("a doc's names", () => {
       [4, "npm run second:removed"],
       [7, "npm run third:removed"],
       [9, "npm run fourth:removed"],
+      [10, "npm run fifth:removed"],
+      [11, "npm run sixth:removed"],
+      [12, "npm run seventh:removed"],
+      [13, "npm run eighth:removed"],
     ]);
   });
 
@@ -314,6 +326,18 @@ describe("a doc's names", () => {
     expect(
       docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
     ).toEqual([[7, "npm run quoted:removed"]]);
+  });
+
+  it("checks list fences without swallowing the inline references below them", () => {
+    const text = [
+      "- ```sh",
+      "  npm run first:removed",
+      "  ```",
+      "",
+      "Inline `npm run second:removed`.",
+    ].join("\n");
+    expect(missing(text)).toEqual(["npm run first:removed", "npm run second:removed"]);
+    expect(missing(text, "docs/adr/0999-example.md")).toEqual(["npm run second:removed"]);
   });
 
   it("leaves fenced paths and symbols out of the check", () => {
