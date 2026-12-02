@@ -31,6 +31,31 @@ export function commandWords(line) {
   return parseShell(line).map((command) => command.words.map(plainWord));
 }
 
+/** @internal The repository documentation check uses the command's source line. */
+export function locatedCommandWords(source) {
+  const commands = [];
+  scan(source, 0, undefined, commands, { next: 0 }, sourceLine(source, 1));
+  return commands.map(({ words, redirects }) => {
+    const input = redirects.findLast(({ fd }) => fd === 0);
+    const stdin =
+      input?.op === "<<<" && input.word?.line !== undefined
+        ? { body: plainWord(input.word), line: input.word.line }
+        : input?.body === undefined
+          ? undefined
+          : { body: input.body, line: input.line };
+    return {
+      words: words.map(plainWord),
+      lines: words.map((word) => word.line),
+      endLines: words.map((word) => word.endLine),
+      stdin,
+    };
+  });
+}
+
+function sourceLine(source, firstLine) {
+  return (index) => firstLine + (source.slice(0, index).match(/\n/g)?.length ?? 0);
+}
+
 /** A word's text with its quotes taken out, a variable as `$NAME` and a substitution as `$()`. */
 export function plainWord(word) {
   return word.parts
@@ -325,7 +350,7 @@ export function isShell(program) {
   return /^(\S*\/)?(r?ba|da|z)?sh$/.test(program ?? "");
 }
 
-function scan(src, i, closer, out, pipelines) {
+function scan(src, i, closer, out, pipelines, lineAt) {
   let command = newCommand();
   let word;
   let redirect;
@@ -335,6 +360,7 @@ function scan(src, i, closer, out, pipelines) {
 
   const endWord = () => {
     if (!word) return;
+    if (lineAt) word.endLine = lineAt(i - 1);
     if (redirect) command.redirects.push(redirectWithOperand(redirect, word));
     else command.words.push(word);
     word = undefined;
@@ -353,7 +379,7 @@ function scan(src, i, closer, out, pipelines) {
     command = newCommand();
   };
   const part = (next) => {
-    word ??= { parts: [] };
+    word ??= lineAt ? { parts: [], line: lineAt(i) } : { parts: [] };
     const last = word.parts.at(-1);
     if ("text" in next && last && "text" in last && last.quoted === next.quoted)
       last.text += next.text;
@@ -370,12 +396,12 @@ function scan(src, i, closer, out, pipelines) {
       part({ text: src.slice(i + 1, close < 0 ? src.length : close), quoted: true });
       i = close < 0 ? src.length : close + 1;
     } else if (c === '"') {
-      i = doubleQuoted(src, i + 1, part, out, pipelines);
+      i = doubleQuoted(src, i + 1, part, out, pipelines, lineAt);
     } else if (c === "$" || c === "`") {
-      i = dollar(src, i, false, part, out, pipelines);
+      i = dollar(src, i, false, part, out, pipelines, lineAt);
     } else if ((c === "<" || c === ">") && src[i + 1] === "(") {
       const from = out.length;
-      i = scan(src, i + 2, ")", out, pipelines);
+      i = scan(src, i + 2, ")", out, pipelines, lineAt);
       part({ commands: out.slice(from), quoted: false });
     } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
       const op = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/.exec(src.slice(i))[0];
@@ -408,7 +434,7 @@ function scan(src, i, closer, out, pipelines) {
       }
     } else if (c === "\n") {
       endCommand(";");
-      i = heredocBodies(src, i + 1, heredocs, out, pipelines);
+      i = heredocBodies(src, i + 1, heredocs, out, pipelines, lineAt);
       heredocs = [];
     } else if (c === "#" && !word) {
       const next = src.indexOf("\n", i);
@@ -431,7 +457,7 @@ function scan(src, i, closer, out, pipelines) {
     }
   }
   endCommand(";");
-  heredocBodies(src, src.length, heredocs, out, pipelines);
+  heredocBodies(src, src.length, heredocs, out, pipelines, lineAt);
   return i;
 }
 
@@ -458,13 +484,13 @@ function isKeyword(word) {
   return KEYWORDS.has(word.parts[0].text) || GROUPING.has(word.parts[0].text);
 }
 
-function doubleQuoted(src, i, part, out, pipelines, close = '"') {
+function doubleQuoted(src, i, part, out, pipelines, lineAt, close = '"') {
   while (i < src.length && src[i] !== close) {
     if (src[i] === "\\" && `$\`${close ?? ""}\\\n`.includes(src[i + 1] ?? "")) {
       if (src[i + 1] !== "\n") part({ text: src[i + 1], quoted: true });
       i += 2;
     } else if (src[i] === "$" || src[i] === "`") {
-      i = dollar(src, i, true, part, out, pipelines);
+      i = dollar(src, i, true, part, out, pipelines, lineAt);
     } else {
       part({ text: src[i], quoted: true });
       i++;
@@ -473,13 +499,13 @@ function doubleQuoted(src, i, part, out, pipelines, close = '"') {
   return i + 1;
 }
 
-function dollar(src, i, quoted, part, out, pipelines) {
+function dollar(src, i, quoted, part, out, pipelines, lineAt) {
   if (src[i] === "`") {
     let close = i + 1;
     while (close < src.length && src[close] !== "`") close += src[close] === "\\" ? 2 : 1;
     const inner = src.slice(i + 1, close).replace(/\\([`$\\])/g, "$1");
     const from = out.length;
-    scan(inner, 0, undefined, out, pipelines);
+    scan(inner, 0, undefined, out, pipelines, lineAt && sourceLine(inner, lineAt(i + 1)));
     part({ commands: out.slice(from), quoted });
     return close + 1;
   }
@@ -496,7 +522,7 @@ function dollar(src, i, quoted, part, out, pipelines) {
   }
   if (next === "(") {
     const from = out.length;
-    const end = scan(src, i + 2, ")", out, pipelines);
+    const end = scan(src, i + 2, ")", out, pipelines, lineAt);
     part({ commands: out.slice(from), quoted });
     return end;
   }
@@ -526,7 +552,8 @@ function dollar(src, i, quoted, part, out, pipelines) {
     while (j < src.length && src[j] !== "'") {
       let char = src[j++];
       if (char === "\\") {
-        const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))[1];
+        const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))?.[1];
+        if (escaped === undefined) break;
         char = ansiC(escaped);
         j += escaped.length;
       }
@@ -536,7 +563,7 @@ function dollar(src, i, quoted, part, out, pipelines) {
     part({ text, quoted: true });
     return j + 1;
   }
-  if (!quoted && next === '"') return doubleQuoted(src, i + 2, part, out, pipelines);
+  if (!quoted && next === '"') return doubleQuoted(src, i + 2, part, out, pipelines, lineAt);
   part({ text: "$", quoted });
   return i + 1;
 }
@@ -554,9 +581,10 @@ function ansiC(escaped) {
   return ANSI_C[escaped] ?? escaped;
 }
 
-function heredocBodies(src, i, heredocs, out, pipelines) {
+function heredocBodies(src, i, heredocs, out, pipelines, lineAt) {
   for (const heredoc of heredocs) {
     const lines = [];
+    const bodyStart = i;
     while (i < src.length) {
       const next = src.indexOf("\n", i);
       const text = src.slice(i, next < 0 ? src.length : next);
@@ -566,7 +594,18 @@ function heredocBodies(src, i, heredocs, out, pipelines) {
     }
     const body = lines.join("\n");
     heredoc.target.body = body;
-    if (!heredoc.quoted) doubleQuoted(body, 0, () => {}, out, pipelines, null);
+    if (lineAt) heredoc.target.line = lineAt(bodyStart);
+    if (!heredoc.quoted) {
+      doubleQuoted(
+        body,
+        0,
+        () => {},
+        out,
+        pipelines,
+        lineAt && sourceLine(body, lineAt(bodyStart)),
+        null,
+      );
+    }
   }
   return Math.min(i, src.length);
 }

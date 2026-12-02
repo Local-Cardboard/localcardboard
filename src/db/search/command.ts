@@ -27,9 +27,10 @@
 // for taking too long or comes near the 5-second limit; run it when a change touches
 // what every search runs, the modules that step 6 of
 // docs/agents/search-words.md lists. It also names each card on a land list
-// (data/land-lists.json) that matches no card, a typo or a renamed card, which the
-// test cards are too few to catch. A refused search, or with --every-word a slow one
-// or a land list name matching no card, exits with 1, as does a flag it doesn't know,
+// (data/land-lists.json) that matches no card, and checks that each shown printing's
+// name, face names and flavour name match that printing with an exact-name search.
+// A refused search, or with --every-word a slow search or a name that misses, exits
+// with 1, as does a flag it doesn't know,
 // a --hide that isn't a tag ID or a --place that isn't on the earth. --hide, once for each tag ID,
 // hides those tags instead of data/hidden-tags.json's, to try a tag hidden before
 // listing it there (decision 57).
@@ -50,6 +51,7 @@ import {
   type SearchResult,
   type SearchWarning,
 } from "./engine";
+import { checkExactNames } from "./exact-name-check";
 import { landNamesMatchingNoCard } from "./land-lists";
 import { errorMessage } from "@/lib/error-message";
 
@@ -209,6 +211,14 @@ export async function runSearchCommand(args: string[], { withDb, print }: Search
         }
         unmatched = missing.length;
         print(`land lists: ${unmatched} names matching no card`);
+        const exact = await checkExactNames(db);
+        for (const { id, name } of exact.missed) {
+          print(`exact name ${JSON.stringify(name)} does not find printing ${id}`);
+        }
+        print(
+          `exact names: ${exact.names} names, ${exact.checked} name and printing pairs, ${exact.missed.length} missed`,
+        );
+        unmatched += exact.missed.length;
       }
       return refused > 0 || (values["every-word"] && slow + unmatched > 0) ? 1 : 0;
     }

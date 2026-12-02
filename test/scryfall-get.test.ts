@@ -75,7 +75,6 @@ describe("npm run scryfall:get", { timeout: 30_000 }, () => {
     });
   });
 
-  // node:http refuses these in a header, and the client would wait and try each again.
   it.each([
     ["text/html\r\nX-Test: 1", "U+000D"],
     ["text/html\u007f", "U+007F"],

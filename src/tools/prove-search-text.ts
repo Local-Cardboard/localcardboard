@@ -632,8 +632,9 @@ function sameOtherTerms(
   }
 }
 
-// Exhaustiveness guard: adding a field to DisplayOptions fails typecheck here until
-// sameOptionsBesides compares it too.
+/**
+ * @internal The prover's test reads this list. Typecheck requires a key for every display option.
+ */
 export const CHECKED_DISPLAY_OPTION_KEYS = {
   order: true,
   direction: true,
