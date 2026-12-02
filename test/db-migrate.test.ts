@@ -4,11 +4,12 @@ import { expect, it } from "vitest";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, searchLine } from "./search-fixtures";
 
-async function visiblePages(database: TestDatabase) {
-  const [printing] = await database.rows<{ relallvisible: number }>(sql`
-    SELECT relallvisible FROM pg_class WHERE oid = 'public.card_printing'::regclass
+async function printingStats(database: TestDatabase) {
+  const [printing] = await database.rows<{ relallvisible: number; analyze_count: number }>(sql`
+    SELECT relallvisible, pg_stat_get_analyze_count(oid)::int AS analyze_count
+    FROM pg_class WHERE oid = 'public.card_printing'::regclass
   `);
-  return printing?.relallvisible;
+  return printing;
 }
 
 it.skipIf(!hasRealPostgres)(
@@ -20,18 +21,21 @@ it.skipIf(!hasRealPostgres)(
       await resetScryfall(database);
       await loadPrintings(database, [searchLine("Lightning Bolt", "m11")]);
       await database.rows(sql`ALTER TABLE card_printing SET (autovacuum_enabled = false)`);
-      await database.rows(sql`VACUUM (ANALYZE) card_printing`);
-      expect(await visiblePages(database)).toBeGreaterThan(0);
+      await database.rows(sql`VACUUM card_printing`);
+      expect((await printingStats(database))?.relallvisible).toBeGreaterThan(0);
 
       await database.rows(sql`
       ALTER TABLE card_printing ADD COLUMN test_folded_name text
       GENERATED ALWAYS AS (lower(data->>'name')) STORED
     `);
-      expect(await visiblePages(database)).toBe(0);
+      const rewritten = await printingStats(database);
+      expect(rewritten?.relallvisible).toBe(0);
 
       execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
 
-      expect(await visiblePages(database)).toBeGreaterThan(0);
+      const repaired = await printingStats(database);
+      expect(repaired?.relallvisible).toBeGreaterThan(0);
+      expect(repaired?.analyze_count).toBe(rewritten?.analyze_count);
       expect(await database.rows(sql`SELECT test_folded_name FROM card_printing`)).toEqual([
         { test_folded_name: "lightning bolt" },
       ]);

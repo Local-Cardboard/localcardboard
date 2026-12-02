@@ -1,11 +1,10 @@
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { spawnSync } from "node:child_process";
+import { constants } from "node:os";
 import { Client } from "pg";
-import config from "../../drizzle.config";
 import { getDatabaseUrl } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 
-async function restorePrintingVisibility(client: Client) {
+async function needsPrintingVacuum(client: Client): Promise<boolean> {
   const { rows } = await client.query<{ needs_vacuum: boolean }>(`
     SELECT CASE WHEN relallvisible = 0
       THEN EXISTS (SELECT FROM public.card_printing)
@@ -14,7 +13,11 @@ async function restorePrintingVisibility(client: Client) {
     FROM pg_catalog.pg_class
     WHERE oid = 'public.card_printing'::regclass
   `);
-  if (!rows[0]?.needs_vacuum) return;
+  return rows[0]?.needs_vacuum === true;
+}
+
+async function restorePrintingVisibility(client: Client) {
+  if (!(await needsPrintingVacuum(client))) return;
 
   // PostgreSQL warns and returns success when the role cannot vacuum the table.
   await client.query("SET client_min_messages = WARNING");
@@ -22,8 +25,11 @@ async function restorePrintingVisibility(client: Client) {
   client.on("notice", (notice) => {
     if (notice.severity === "WARNING" || notice.code === "01000") warning ??= notice.message;
   });
-  await client.query("VACUUM (ANALYZE, TRUNCATE FALSE) public.card_printing");
+  await client.query("VACUUM (TRUNCATE FALSE) public.card_printing");
   if (warning) throw new Error(warning);
+  if (await needsPrintingVacuum(client)) {
+    throw new Error("card_printing still has no all-visible pages after VACUUM.");
+  }
 }
 
 async function main() {
@@ -33,26 +39,27 @@ async function main() {
     );
   }
 
-  const client = new Client({ connectionString: getDatabaseUrl() });
+  const databaseUrl = getDatabaseUrl();
+  const migration = spawnSync("node_modules/.bin/drizzle-kit", ["migrate"], { stdio: "inherit" });
+  if (migration.error) throw migration.error;
+  if (migration.status !== 0) {
+    process.exitCode = migration.signal
+      ? 128 + constants.signals[migration.signal]
+      : (migration.status ?? 1);
+    return;
+  }
+
+  const client = new Client({ connectionString: databaseUrl });
   let disconnect: Error | undefined;
   client.on("error", (error) => {
     disconnect ??= error;
   });
-  let committed = false;
   try {
     await client.connect();
-    await migrate(drizzle({ client }), {
-      migrationsFolder: config.out ?? "./drizzle",
-      migrationsSchema: config.migrations?.schema,
-      migrationsTable: config.migrations?.table,
-    });
-    committed = true;
     await restorePrintingVisibility(client);
   } catch (error) {
-    const reason = disconnect ?? error;
-    if (!committed) throw reason;
     throw new Error(
-      `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate to retry.\n${errorMessage(reason)}`,
+      `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
     );
   } finally {
     await client.end();
