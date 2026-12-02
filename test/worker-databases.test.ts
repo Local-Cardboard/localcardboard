@@ -37,6 +37,21 @@ describe("workerDatabaseUrl", () => {
       ]);
     }
   });
+
+  it("allows a worker name that fits in PostgreSQL's 63 bytes", () => {
+    const name = "é".repeat(30);
+    const url = new URL(workerDatabaseUrl(`postgresql:///?database=${name}`, "1"));
+
+    expect(decodeURIComponent(url.pathname)).toBe(`/${name}_w1`);
+  });
+
+  it("refuses a worker name that PostgreSQL would truncate", () => {
+    const name = "é".repeat(31);
+
+    expect(() => workerDatabaseUrl(`postgresql:///?database=${name}`, "1")).toThrow(
+      "worker database name exceeds PostgreSQL's 63-byte limit",
+    );
+  });
 });
 
 describe("maintenanceUrl", () => {
