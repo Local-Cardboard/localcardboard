@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "pg";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig, type TestProject } from "vitest/node";
@@ -13,12 +14,71 @@ import setup, {
   dropDatabase,
   dropStaleTestDatabases,
   listedCheckouts,
+  maintenanceUrl,
   refuseWorkersOverLimit,
+  workerDatabaseUrl,
 } from "./worker-databases";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+describe("workerDatabaseUrl", () => {
+  it("names each worker for the last database query value", () => {
+    const base =
+      "postgresql:///other?host=/var/run/postgresql&database=first&database=run%2Bcards&application_name=tests";
+
+    for (const poolId of ["1", "2"]) {
+      const url = new URL(workerDatabaseUrl(base, poolId));
+      expect(decodeURIComponent(url.pathname)).toBe(`/run+cards_w${poolId}`);
+      expect(new Client({ connectionString: url.href }).database).toBe(`run+cards_w${poolId}`);
+      expect([...url.searchParams]).toEqual([
+        ["host", "/var/run/postgresql"],
+        ["application_name", "tests"],
+      ]);
+    }
+  });
+
+  it.for(["", "&database=base&%64atabase=base"])(
+    "preserves URL-encoded connection options when removing %s",
+    (override) => {
+      const options = "application_name=review%20%2B%20tag&options=-c%20search_path%3Dpublic";
+      const url = new URL(workerDatabaseUrl(`postgresql:///base?${options}${override}`, "1"));
+
+      expect(url.search).toBe(`?${options}`);
+    },
+  );
+
+  it("refuses a worker name that pg cannot read from the URL path", () => {
+    expect(() => workerDatabaseUrl("postgresql:///?database=run%23cards", "1")).toThrow(
+      "Both PostgreSQL clients must be able to read the worker database name",
+    );
+  });
+
+  it("allows a worker name that fits in PostgreSQL's 63 bytes", () => {
+    const name = "é".repeat(30);
+    const url = new URL(workerDatabaseUrl(`postgresql:///?database=${name}`, "1"));
+
+    expect(decodeURIComponent(url.pathname)).toBe(`/${name}_w1`);
+  });
+
+  it("refuses a worker name that PostgreSQL would truncate", () => {
+    const name = "é".repeat(31);
+
+    expect(() => workerDatabaseUrl(`postgresql:///?database=${name}`, "1")).toThrow(
+      "worker database name exceeds PostgreSQL's 63-byte limit",
+    );
+  });
+});
+
+describe("maintenanceUrl", () => {
+  it("connects to postgres even when the base has a database query override", () => {
+    const base = "postgresql:///other?host=/var/run/postgresql&database=base";
+    const url = new URL(maintenanceUrl(base));
+    expect(url.pathname).toBe("/postgres");
+    expect([...url.searchParams]).toEqual([["host", "/var/run/postgresql"]]);
+  });
 });
 
 function connect(url: string) {
@@ -41,7 +101,7 @@ describe.runIf(hasRealPostgres)("dropDatabase", { timeout: 60_000 }, () => {
   it("ends this role's sessions in the database and drops it", async () => {
     const base = process.env.DATABASE_URL!;
     const sql = connect(base);
-    const name = `lcb_test_drop_${process.pid}`;
+    const name = `lcb_test_drop_${process.pid}.worker`;
     const url = new URL(base);
     url.pathname = `/${name}`;
     await createDatabase(base, url.href);
