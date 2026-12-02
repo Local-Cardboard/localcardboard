@@ -489,16 +489,16 @@ async function antigravityNotionAndMem0({
     }
   }
   for (const instance of instances) {
-    const manifest = await orMissing(
-      stat(join(instance, "config", "plugins", "mem0", "plugin.json")),
-    );
-    const config = await json(join(instance, "config", "config.json"));
-    if (!manifest || get(config, "plugins", "mem0", "enabled") === false) {
+    const folder = join(instance, "config");
+    const config = await json(join(folder, "config.json"));
+    if (
+      !(await antigravityMem0Registered(folder)) ||
+      get(config, "plugins", "mem0", "enabled") === false
+    ) {
       problems.push(fail(`${shortPath(home, instance)} does not load the mem0 plugin`));
     }
   }
-  const plugins = await run("agy", ["plugin", "list", "--json"]);
-  if (plugins.status !== 0 || !pluginOn(plugins.stdout, "mem0")) {
+  if (!(await agyPluginOn(run, "mem0"))) {
     problems.push(fail("agy plugin list does not show the mem0 plugin on"));
   }
   return problems;
@@ -644,8 +644,7 @@ const CHECKS: Check[] = [
           problems.push(fail(`${shortPath(home, folder)} does not load the Mobbin plugin`));
         }
       }
-      const plugins = await run("agy", ["plugin", "list", "--json"]);
-      if (plugins.status !== 0 || !pluginOn(plugins.stdout, "mobbin")) {
+      if (!(await agyPluginOn(run, "mobbin"))) {
         problems.push(fail("agy plugin list does not show the Mobbin plugin on"));
       }
       return problemsOr(
@@ -704,6 +703,9 @@ const CHECKS: Check[] = [
         const off: string[] = [];
         if (get(claude, "enabledPlugins", plugin.id) !== true) off.push("Claude");
         if (get(codex, "plugins", plugin.id, "enabled") !== true) off.push("Codex");
+        if (plugin.name === "mem0" && !(await agyPluginOn(run, plugin.name))) {
+          off.push("standalone Antigravity");
+        }
         const antigravityVersions = await Promise.all(
           antigravity.map(async ({ folder, config }) => {
             const provider = `Antigravity (${shortPath(home, folder)})`;
@@ -713,11 +715,16 @@ const CHECKS: Check[] = [
               join(folder, "plugins", plugin.name),
               ANTIGRAVITY_MANIFESTS,
             );
-            return { provider, found, on: enabled === undefined || enabled === true };
+            const registered = plugin.name !== "mem0" || (await antigravityMem0Registered(folder));
+            return {
+              provider,
+              found,
+              on: registered && (enabled === undefined || enabled === true),
+            };
           }),
         );
-        for (const { provider, on } of antigravityVersions) {
-          if (!on) off.push(provider);
+        for (const { provider, on, found } of antigravityVersions) {
+          if (found && !on) off.push(provider);
         }
         const versions = {
           Claude: Array.isArray(claudeEntries)
@@ -970,9 +977,16 @@ function validates(output: string): boolean {
   );
 }
 
-function pluginOn(output: string, name: string): boolean {
-  const plugins = parsed(output);
+async function antigravityMem0Registered(configFolder: string): Promise<boolean> {
+  const manifest = await orMissing(stat(join(configFolder, "plugins", "mem0", "plugin.json")));
+  return manifest?.isFile() === true;
+}
+
+async function agyPluginOn(run: Context["run"], name: string): Promise<boolean> {
+  const listed = await run("agy", ["plugin", "list", "--json"]);
+  const plugins = parsed(listed.stdout);
   return (
+    listed.status === 0 &&
     Array.isArray(plugins) &&
     plugins.some((plugin) => get(plugin, "name") === name && get(plugin, "enabled") === true)
   );

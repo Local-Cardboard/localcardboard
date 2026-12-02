@@ -802,6 +802,7 @@ describe("host:check", () => {
         ),
       [
         ["H5", "agy plugin list does not show the Mobbin plugin on"],
+        ["H7", "mem0 is not enabled in standalone Antigravity"],
         ["H14", "agy plugin list does not show the mem0 plugin on"],
       ],
     ],
@@ -988,7 +989,18 @@ describe("host:check", () => {
             { name: "mobbin", enabled: true },
           ]),
         ),
-      [["H14", "agy plugin list does not show the mem0 plugin on"]],
+      [
+        ["H7", "mem0 is not enabled in standalone Antigravity"],
+        ["H14", "agy plugin list does not show the mem0 plugin on"],
+      ],
+    ],
+    [
+      "a T3 Antigravity Mem0 build with no plugin registration",
+      () => rm(join(instance, "config/plugins/mem0/plugin.json")),
+      [
+        ["H7", "mem0 is not enabled in Antigravity"],
+        ["H14", "0f0f0f0f… does not load the mem0 plugin"],
+      ],
     ],
     [
       "Mem0 off in the instance's config",
@@ -1196,7 +1208,7 @@ describe("host:check", () => {
     await inHome(".codex/config.toml", CODEX_TOML.replace("enabled = true", "enabled = false"));
     await rm(join(instance, "config/plugins/mem0/plugin.json"));
     expect((await findings()).problems.map(({ id, text }) => [id, text])).toEqual([
-      ["H7", "mem0 is not enabled in Claude, Codex"],
+      ["H7", expect.stringContaining("mem0 is not enabled in Claude, Codex, Antigravity")],
       ["H14", "Claude does not have the mem0 plugin installed and on"],
       ["H14", "~/.codex/config.toml does not turn the mem0 plugin on"],
       ["H14", expect.stringContaining("0f0f0f0f… does not load the mem0 plugin")],
