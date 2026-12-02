@@ -21,6 +21,9 @@ const TEST_DATABASE_PREFIX = "lcb_test_";
 type Holder = { database: string; application: string; sessions: number };
 type ConnectionCount = { slots: number; holders: Holder[] };
 
+export type LocalWorkerCapacity = { cap: number; summary: string };
+type WorkerBudget = { limit: number; capacity?: LocalWorkerCapacity };
+
 export function workersFor(freeConnections: number, cap: number): number {
   const fit = Math.floor((freeConnections - LEFT_FREE) / CONNECTIONS_PER_WORKER);
   return Math.max(1, Math.min(cap, fit));
@@ -49,34 +52,33 @@ export async function countConnections(url: string): Promise<ConnectionCount> {
 }
 
 // Counts only when Vitest starts a run (it sets VITEST first): knip loads this config too.
-export async function maxWorkersFor(
+export async function workerBudgetFor(
   choice: TestDatabaseChoice,
   env: Record<string, string | undefined>,
-): Promise<number> {
+): Promise<WorkerBudget> {
   const cap = Math.min(availableParallelism(), MAX_WORKERS);
-  if (!env.VITEST || choice.kind === "pglite" || !needsLocalPostgresLock(choice, env)) return cap;
+  const fallback = { limit: cap };
+  if (!env.VITEST || choice.kind === "pglite" || !needsLocalPostgresLock(choice, env)) {
+    return fallback;
+  }
   let count: ConnectionCount;
   try {
     count = await countConnections(choice.url);
   } catch {
     // Postgres refused. The global setup says so, and names TEST_DATABASE=pglite.
-    return cap;
+    return fallback;
   }
   const held = count.holders.reduce((sum, { sessions }) => sum + sessions, 0);
-  const workers = workersFor(count.slots - held, cap);
-  // Every counted run says how many workers it starts (LOC-146), and who holds the
-  // connections when it starts fewer than its cap.
-  if (workers < cap) {
-    const who = count.holders
-      .map(({ database, application, sessions }) => `${database} ${application || "-"} ${sessions}`)
-      .join(", ");
-    process.stderr.write(
-      `Other sessions hold ${held} of the ${count.slots} Postgres connections (${who}), so this run starts ${workers} of ${cap} workers\n`,
-    );
-  } else {
-    process.stderr.write(
-      `This run starts ${workers} of ${cap} workers: other sessions hold ${held} of the ${count.slots} Postgres connections\n`,
-    );
-  }
-  return workers;
+  const limit = workersFor(count.slots - held, cap);
+  const holders =
+    limit < cap
+      ? count.holders
+          .map(
+            ({ database, application, sessions }) =>
+              `${database} ${application || "-"} ${sessions}`,
+          )
+          .join(", ")
+      : "";
+  const summary = `Other sessions hold ${held} of the ${count.slots} Postgres connections`;
+  return { limit, capacity: { cap, summary: holders ? `${summary} (${holders})` : summary } };
 }
