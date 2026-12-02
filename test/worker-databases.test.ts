@@ -13,12 +13,39 @@ import setup, {
   dropDatabase,
   dropStaleTestDatabases,
   listedCheckouts,
+  maintenanceUrl,
   refuseWorkersOverLimit,
+  workerDatabaseUrl,
 } from "./worker-databases";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+describe("workerDatabaseUrl", () => {
+  it("names each worker for the last database query value", () => {
+    const base =
+      "postgresql:///other?host=/var/run/postgresql&database=first&database=run%2Bcards&application_name=tests";
+
+    for (const poolId of ["1", "2"]) {
+      const url = new URL(workerDatabaseUrl(base, poolId));
+      expect(decodeURIComponent(url.pathname)).toBe(`/run+cards_w${poolId}`);
+      expect([...url.searchParams]).toEqual([
+        ["host", "/var/run/postgresql"],
+        ["application_name", "tests"],
+      ]);
+    }
+  });
+});
+
+describe("maintenanceUrl", () => {
+  it("connects to postgres even when the base has a database query override", () => {
+    const base = "postgresql:///other?host=/var/run/postgresql&database=base";
+    const url = new URL(maintenanceUrl(base));
+    expect(url.pathname).toBe("/postgres");
+    expect([...url.searchParams]).toEqual([["host", "/var/run/postgresql"]]);
+  });
 });
 
 function connect(url: string) {
