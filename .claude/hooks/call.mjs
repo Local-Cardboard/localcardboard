@@ -35,7 +35,11 @@ export function commandWords(line) {
 export function locatedCommandWords(source) {
   const commands = [];
   scan(source, 0, undefined, commands, { next: 0 }, sourceLine(source, 1));
-  return commands.map(({ words }) => ({ line: words[0]?.line ?? 1, words: words.map(plainWord) }));
+  return commands.map(({ words, redirects }) => {
+    const input = redirects.findLast(({ fd }) => fd === 0);
+    const heredoc = input?.body === undefined ? undefined : { body: input.body, line: input.line };
+    return { words: words.map(plainWord), lines: words.map((word) => word.line), heredoc };
+  });
 }
 
 function sourceLine(source, firstLine) {
@@ -578,6 +582,7 @@ function heredocBodies(src, i, heredocs, out, pipelines, lineAt) {
     }
     const body = lines.join("\n");
     heredoc.target.body = body;
+    if (lineAt) heredoc.target.line = lineAt(bodyStart);
     if (!heredoc.quoted) {
       doubleQuoted(
         body,

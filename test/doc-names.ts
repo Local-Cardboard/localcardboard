@@ -1,5 +1,10 @@
 import ts from "typescript";
-import { locatedCommandWords, shellLine, withoutWrappers } from "../.claude/hooks/call.mjs";
+import {
+  locatedCommandWords,
+  readsStdin,
+  shellLine,
+  withoutWrappers,
+} from "../.claude/hooks/call.mjs";
 import { adrSection } from "./adr-format";
 
 // A repository path, code name or `npm run` script a doc writes in backticks, and where.
@@ -50,8 +55,21 @@ const QUOTED = /(\b(?:ba)?sh -c )?(['"])(.*?)\2/g;
 const SCRIPT_PATTERN = /[<*]/;
 
 const CODE_SPAN = /(`+)(.+?)(?<!`)\1(?!`)/g;
-const FENCE = /^ *(`{3,}|~{3,})(.*)$/;
+const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const QUOTE_PREFIX = /^ {0,3}>[ \t]?/;
+const SHELL_PLACEHOLDER = /(?<!<)<([A-Za-z][\w.:-]*(?: [A-Za-z][\w.:-]*)*)>(?=[\s:/]|$)/g;
 const SHELL_LANGUAGES = new Set(["", "sh", "shell", "bash", "dash", "ksh", "zsh"]);
+const NPM_OPTIONS_WITH_VALUE = new Set([
+  "--cache",
+  "--globalconfig",
+  "--loglevel",
+  "--prefix",
+  "--registry",
+  "--script-shell",
+  "--userconfig",
+  "--workspace",
+  "-w",
+]);
 const SENTENCE_END = /[.!?](?=\s)/g;
 export function isCodeFile(path: string): boolean {
   return CODE_EXTENSIONS.some((extension) => path.endsWith(extension));
@@ -63,31 +81,47 @@ export function docReferences(file: string, text: string): DocReference[] {
   const lines = text.split(/\r?\n/);
   const references: DocReference[] = [];
   let section: string | undefined;
-  let fence: { marker: string; firstLine: number; shell: boolean } | undefined;
-  for (const [index, line] of lines.entries()) {
+  let inComment = false;
+  let fence:
+    | { marker: string; firstLine: number; quotes: number; body: string[] | undefined }
+    | undefined;
+  const finishFence = () => {
+    if (fence?.body)
+      references.push(...fencedScripts(file, fence.firstLine, fence.body.join("\n")));
+    fence = undefined;
+  };
+  for (const [index, original] of lines.entries()) {
+    let line = original;
+    let quotes = 0;
+    while (quotes < (fence?.quotes ?? Infinity) && QUOTE_PREFIX.test(line)) {
+      line = line.replace(QUOTE_PREFIX, "");
+      quotes++;
+    }
+    if (fence && fence.quotes > quotes) finishFence();
     const [, marker, info = ""] = FENCE.exec(line) ?? [];
     if (fence) {
-      if (marker?.startsWith(fence.marker) && !info.trim()) {
-        if (fence.shell) {
-          const source = lines.slice(fence.firstLine - 1, index).join("\n");
-          references.push(...fencedScripts(file, fence.firstLine, source));
-        }
-        fence = undefined;
+      if (inComment && line.includes("-->")) {
+        inComment = false;
+        finishFence();
+      } else if (marker?.startsWith(fence.marker) && !info.trim()) {
+        finishFence();
+      } else {
+        fence.body?.push(line);
       }
     } else if (marker && !(marker.startsWith("`") && info.includes("`"))) {
       const language = info.trim().split(/\s/, 1)[0]?.toLowerCase() ?? "";
-      fence = { marker, firstLine: index + 2, shell: !isAdr && SHELL_LANGUAGES.has(language) };
+      const body = !isAdr && !inComment && SHELL_LANGUAGES.has(language) ? [] : undefined;
+      fence = { marker, firstLine: index + 2, quotes, body };
     } else {
-      if (isAdr) section = adrSection(line) ?? section;
+      for (const [boundary] of line.replace(CODE_SPAN, "").matchAll(/<!--|-->/g)) {
+        inComment = boundary === "<!--";
+      }
+      if (isAdr) section = adrSection(original) ?? section;
       if (section !== "considered options")
-        references.push(...lineReferences(file, index + 1, line));
+        references.push(...lineReferences(file, index + 1, original));
     }
   }
-  if (fence?.shell) {
-    references.push(
-      ...fencedScripts(file, fence.firstLine, lines.slice(fence.firstLine - 1).join("\n")),
-    );
-  }
+  finishFence();
   return references;
 }
 
@@ -164,24 +198,50 @@ function scriptReferences(file: string, line: number, raw: string): DocReference
 }
 
 function fencedScripts(file: string, firstLine: number, source: string): DocReference[] {
-  // In these examples, `<script>` is a placeholder rather than a pair of redirections.
-  const shell = source.replace(/(\bnpm\s+run\s+(?:-\S+\s+)*)<([^<>\n]+)>/g, "$1*$2*");
-  return locatedCommandWords(shell).flatMap(({ line, words }): DocReference[] => {
-    const commandLine = firstLine + line - 1;
-    let command = withoutWrappers(words);
+  // Shell syntax treats `<script>` as redirections, which can hide the placeholder in argv.
+  const shell = source.replace(
+    SHELL_PLACEHOLDER,
+    (_, name: string) => `*${name.replaceAll(" ", "-")}*`,
+  );
+  return locatedCommandWords(shell).flatMap(({ lines, words, heredoc }): DocReference[] => {
+    let command = withoutWrappers(words[0] === "$" ? words.slice(1) : words);
     if (command[0] === "$V" && command[1] === "run" && command[3] === "--") {
       command = withoutWrappers(command.slice(4));
     }
+    const programIndex = words.length - command.length;
+    const programLine = words[programIndex] === command[0] ? lines[programIndex] : undefined;
     const nested = shellLine(command);
-    if (nested !== undefined) return fencedScripts(file, commandLine, nested);
-    if (command[0] !== "npm" || command[1] !== "run") return [];
+    if (nested !== undefined) {
+      const nestedLine = lines[words.indexOf(nested, Math.max(0, programIndex) + 1)];
+      return fencedScripts(
+        file,
+        firstLine + (nestedLine ?? programLine ?? lines[0] ?? 1) - 1,
+        nested,
+      );
+    }
+    if (heredoc && readsStdin(command)) {
+      return fencedScripts(file, firstLine + heredoc.line - 1, heredoc.body);
+    }
+    if (command[0] !== "npm") return [];
 
-    const scriptIndex = command.findIndex((word, index) => index >= 2 && !word.startsWith("-"));
+    const verb = npmOperand(command, 1);
+    if (command[verb] !== "run" && command[verb] !== "run-script") return [];
+    const scriptIndex = npmOperand(command, verb + 1);
     const name = command[scriptIndex];
     if (!name || SCRIPT_PATTERN.test(name) || /[$…]|^\.\.\.$/.test(name)) return [];
     const raw = command.slice(0, scriptIndex + 1).join(" ");
-    return [{ kind: "script", file, line: commandLine, raw, name }];
+    const line = firstLine + (programLine ?? lines[0] ?? 1) - 1;
+    return [{ kind: "script", file, line, raw, name }];
   });
+}
+
+function npmOperand(words: string[], start: number): number {
+  let index = start;
+  for (let option = words[index]; option?.startsWith("-"); option = words[index]) {
+    if (option === "--") return index + 1;
+    index += NPM_OPTIONS_WITH_VALUE.has(option) ? 2 : 1;
+  }
+  return index;
 }
 
 // A path may leave off a code file's extension: "either `src/tools/prove-search-text`

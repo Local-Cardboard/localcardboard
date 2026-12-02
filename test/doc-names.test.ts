@@ -208,6 +208,7 @@ describe("a doc's names", () => {
     const text = [
       "~~~bash",
       "npm run <name> -- args",
+      "npm run --prefix . <script> -- --flag argument",
       "npm run import:*",
       "npm run …",
       "npm run $SCRIPT",
@@ -236,6 +237,83 @@ describe("a doc's names", () => {
   it("keeps fenced scripts out of ADRs", () => {
     const text = adr("```sh\nnpm run motion:frames\n```", "Inline `npm run pr:ready`.");
     expect(cited(text, "docs/adr/0999-example.md")).toEqual(["npm run pr:ready"]);
+  });
+
+  it("reads fenced script names past npm options and the run-script alias", () => {
+    const text = [
+      "```bash",
+      "npm run --prefix web deck",
+      "npm run -w pkg deck",
+      "npm run --workspace=web deck",
+      "npm --loglevel silent run motion:frames",
+      "npm -s run motion:frames",
+      "npm run-script motion:frames",
+      "```",
+    ].join("\n");
+    expect(missing(text)).toEqual([
+      "npm --loglevel silent run motion:frames",
+      "npm -s run motion:frames",
+      "npm run-script motion:frames",
+    ]);
+  });
+
+  it("locates scripts after a shell prompt or in a shell's heredoc", () => {
+    const text = [
+      "```bash",
+      "$ npm run first:removed",
+      "bash <<'SCRIPT'",
+      "  npm run second:removed",
+      "SCRIPT",
+      "env \\",
+      "  npm run third:removed",
+      "sh -c \\",
+      "  'npm run fourth:removed'",
+      "```",
+    ].join("\n");
+    expect(
+      docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
+    ).toEqual([
+      [2, "npm run first:removed"],
+      [4, "npm run second:removed"],
+      [7, "npm run third:removed"],
+      [9, "npm run fourth:removed"],
+    ]);
+  });
+
+  it("keeps placeholders distinct from shell redirections", () => {
+    const text = [
+      "```sh",
+      "$V run <label> -- env -u DATABASE_URL npm run -s first:removed",
+      "DATABASE_URL=postgresql:///<db> npm run second:removed",
+      "timeout <seconds> npm run third:removed",
+      "npm run </dev/null>/dev/null fourth:removed",
+      "npm run -s import:<source> -- --check",
+      "npm run \\",
+      "  <name> -- argument",
+      "```",
+    ].join("\n");
+    expect(missing(text)).toEqual([
+      "npm run -s first:removed",
+      "npm run second:removed",
+      "npm run third:removed",
+      "npm run fourth:removed",
+    ]);
+  });
+
+  it("checks quoted fences and skips fences inside HTML comments", () => {
+    const text = [
+      "<!--",
+      "```sh",
+      "npm run commented:removed",
+      "```",
+      "-->",
+      "> ```sh",
+      "> npm run quoted:removed",
+      "> ```",
+    ].join("\n");
+    expect(
+      docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
+    ).toEqual([[7, "npm run quoted:removed"]]);
   });
 
   it("leaves fenced paths and symbols out of the check", () => {
