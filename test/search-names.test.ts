@@ -813,6 +813,13 @@ describe("searching names", () => {
     });
   }, 30_000);
 
+  it("checks a name with both quote characters when it can be typed without outer quotes", async () => {
+    const name = `Bob"Bob's"Bot`;
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 30, { name })]);
+    expect(await names(`!${name}`)).toContain(name);
+    expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
   it("reports the expected printing when its exact name only finds another card", async () => {
     const name = "Lightning\u00a0Bolt";
     const printing = editedLine(searchLine("Shock"), 30, {

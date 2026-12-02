@@ -17,22 +17,22 @@ interface PrintingName {
 
 function readExactName(name: string) {
   const quote = /["“”]/u.test(name) ? "'" : '"';
-  const text = `!${quote}${name}${quote}`;
-  const reading = readSearch(text);
-  if (!reading.ok) return null;
-  const term = reading.root;
-  if (
-    term?.type !== "term" ||
-    term.word !== "name" ||
-    !term.exact ||
-    term.negated ||
-    term.form !== "quoted" ||
-    reading.unclosed !== "" ||
-    term.span.end !== text.length
-  ) {
-    return null;
+  for (const text of [`!${quote}${name}${quote}`, `!${name}`]) {
+    const reading = readSearch(text);
+    if (!reading.ok || reading.unclosed !== "" || reading.skipped.length > 0) continue;
+    const term = reading.root;
+    if (
+      term?.type === "term" &&
+      term.word === "name" &&
+      term.exact &&
+      !term.negated &&
+      term.value === name &&
+      term.span.end === text.length
+    ) {
+      return exactNameInput(term.value);
+    }
   }
-  return exactNameInput(term.value);
+  return null;
 }
 
 // Read the spellings from Scryfall's data. Keep each printing's identity so a match
