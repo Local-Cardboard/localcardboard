@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "pg";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig, type TestProject } from "vitest/node";
@@ -31,11 +32,18 @@ describe("workerDatabaseUrl", () => {
     for (const poolId of ["1", "2"]) {
       const url = new URL(workerDatabaseUrl(base, poolId));
       expect(decodeURIComponent(url.pathname)).toBe(`/run+cards_w${poolId}`);
+      expect(new Client({ connectionString: url.href }).database).toBe(`run+cards_w${poolId}`);
       expect([...url.searchParams]).toEqual([
         ["host", "/var/run/postgresql"],
         ["application_name", "tests"],
       ]);
     }
+  });
+
+  it("refuses a worker name that pg cannot read from the URL path", () => {
+    expect(() => workerDatabaseUrl("postgresql:///?database=run%23cards", "1")).toThrow(
+      "Both PostgreSQL clients must be able to read the worker database name",
+    );
   });
 
   it("allows a worker name that fits in PostgreSQL's 63 bytes", () => {
