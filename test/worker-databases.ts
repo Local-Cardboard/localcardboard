@@ -4,6 +4,7 @@ import type { TestProject } from "vitest/node";
 import { takeHeavyRunLock } from "../src/tools/machine-lock.js";
 import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock.js";
 import {
+  databaseName,
   LOCAL_SOCKET_DIRECTORY,
   staleTestDatabases,
   type TestDatabaseChoice,
@@ -22,14 +23,15 @@ declare module "vitest" {
   }
 }
 
-function databaseName(url: string): string {
-  return decodeURIComponent(new URL(url).pathname.slice(1));
+function withDatabaseName(url: URL, name: string): string {
+  url.pathname = `/${encodeURIComponent(name)}`;
+  url.searchParams.delete("database");
+  return url.href;
 }
 
 export function workerDatabaseUrl(base: string, poolId: string): string {
   const url = new URL(base);
-  url.pathname = `/${encodeURIComponent(`${databaseName(base)}_w${poolId}`)}`;
-  return url.href;
+  return withDatabaseName(url, `${databaseName(url)}_w${poolId}`);
 }
 
 async function onBase(base: string, work: (sql: postgres.Sql) => Promise<unknown>) {
@@ -43,7 +45,7 @@ async function onBase(base: string, work: (sql: postgres.Sql) => Promise<unknown
 
 // Makes the database at url from template1, as createdb does, unless it is there.
 export async function createDatabase(base: string, url: string): Promise<void> {
-  const name = databaseName(url);
+  const name = databaseName(new URL(url));
   await onBase(base, async (sql) => {
     const [found] = await sql`SELECT 1 FROM pg_database WHERE datname = ${name}`;
     if (found) return;
@@ -54,7 +56,7 @@ export async function createDatabase(base: string, url: string): Promise<void> {
 
 // Drops this base's worker databases, an earlier run's that was killed midway too.
 async function dropWorkerDatabases(base: string): Promise<void> {
-  const prefix = `${databaseName(base)}_w`;
+  const prefix = `${databaseName(new URL(base))}_w`;
   await onBase(base, async (sql) => {
     const named = await sql<{ datname: string }[]>`
       SELECT datname FROM pg_database WHERE starts_with(datname, ${prefix})`;
@@ -77,9 +79,7 @@ export async function dropDatabase(sql: postgres.Sql, name: string): Promise<voi
 
 // The maintenance database, where a "local" run makes and drops its base.
 export function maintenanceUrl(base: string): string {
-  const url = new URL(base);
-  url.pathname = "/postgres";
-  return url.href;
+  return withDatabaseName(new URL(base), "postgres");
 }
 
 // One line, and Vitest 5 crashes mapping this module's stack frames.
@@ -108,7 +108,7 @@ export function refuseWorkersOverLimit(requested: number, allowed: number): void
 }
 
 async function dropLocalBase(base: string): Promise<void> {
-  await onBase(maintenanceUrl(base), (sql) => dropDatabase(sql, databaseName(base)));
+  await onBase(maintenanceUrl(base), (sql) => dropDatabase(sql, databaseName(new URL(base))));
 }
 
 // The folder of every checkout of the repository at root, or undefined when git can't say.
@@ -138,7 +138,7 @@ export async function dropStaleTestDatabases(base: string, root: string): Promis
     const owned = await sql<{ datname: string }[]>`
       SELECT datname FROM pg_database WHERE pg_get_userbyid(datdba) = current_user`;
     const names = owned.map(({ datname }) => datname);
-    const stale = staleTestDatabases(names, checkouts, databaseName(base));
+    const stale = staleTestDatabases(names, checkouts, databaseName(new URL(base)));
     if (stale.length === 0) return;
     process.stderr.write(`Dropping test databases of removed checkouts: ${stale.join(", ")}\n`);
     for (const name of stale) await dropDatabase(sql, name);
