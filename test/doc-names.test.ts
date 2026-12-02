@@ -340,6 +340,11 @@ describe("a doc's names", () => {
     expect(missing(text, "docs/adr/0999-example.md")).toEqual(["npm run second:removed"]);
   });
 
+  it("keeps checking after a truncated shell example", () => {
+    const text = ["```bash", "echo $'truncated\\", "```", "", "`npm run removed`"].join("\n");
+    expect(missing(text)).toEqual(["npm run removed"]);
+  });
+
   it("leaves fenced paths and symbols out of the check", () => {
     const text = [
       "```sh",

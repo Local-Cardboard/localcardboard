@@ -547,7 +547,8 @@ function dollar(src, i, quoted, part, out, pipelines, lineAt) {
     while (j < src.length && src[j] !== "'") {
       let char = src[j++];
       if (char === "\\") {
-        const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))[1];
+        const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))?.[1];
+        if (escaped === undefined) break;
         char = ansiC(escaped);
         j += escaped.length;
       }
