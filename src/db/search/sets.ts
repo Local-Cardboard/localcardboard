@@ -70,7 +70,8 @@ export function anyPrintingInSetsNamedByCode(
       WHERE EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = input.typed_code AND ${isCurrent(cardSet)})
         OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = input.typed_code)
     )
-    SELECT FROM ${cardPrinting} WHERE (${printingCondition}) AND (
+    SELECT FROM ${cardPrinting}
+    WHERE EXISTS (SELECT FROM eligible) AND (${printingCondition}) AND (
       ${cardPrinting.setCode} IN (SELECT printing_code FROM eligible)
       OR ${cardPrinting.setCode} IN (
         SELECT ${cardSet.code} FROM ${cardSet} WHERE ${isCurrent(cardSet)} AND (
