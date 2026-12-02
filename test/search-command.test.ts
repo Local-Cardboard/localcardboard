@@ -297,6 +297,9 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
         ({ nickname, name }) => `is:${nickname} lists "${name}", which matches no card`,
       ),
       `land lists: ${missing.length} names matching no card`,
+      expect.stringMatching(
+        /^exact names: [1-9]\d* names, [1-9]\d* name and printing pairs, 0 missed$/,
+      ),
     ]);
   });
 });

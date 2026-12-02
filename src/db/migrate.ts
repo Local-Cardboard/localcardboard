@@ -1,0 +1,79 @@
+import { spawnSync } from "node:child_process";
+import { constants } from "node:os";
+import { Client } from "pg";
+import { getDatabaseUrl } from "@/lib/env";
+import { errorMessage } from "@/lib/error-message";
+
+async function needsPrintingVacuum(client: Client, retry = false): Promise<boolean> {
+  const { rows } = await client.query<{ needs_vacuum: boolean }>(
+    `
+    SELECT CASE WHEN $1 OR relallvisible = 0
+      THEN EXISTS (SELECT FROM public.card_printing)
+      ELSE false
+    END AS needs_vacuum
+    FROM pg_catalog.pg_class
+    WHERE oid = 'public.card_printing'::regclass
+  `,
+    [retry],
+  );
+  return rows[0]?.needs_vacuum === true;
+}
+
+async function restorePrintingVisibility(client: Client, retry: boolean) {
+  if (!(await needsPrintingVacuum(client, retry))) return;
+
+  // PostgreSQL warns and returns success when the role cannot vacuum the table.
+  await client.query("SET client_min_messages = WARNING");
+  let warning: string | undefined;
+  client.on("notice", (notice) => {
+    if (notice.severity === "WARNING" || notice.code === "01000") warning ??= notice.message;
+  });
+  await client.query("VACUUM (TRUNCATE FALSE) public.card_printing");
+  if (warning) throw new Error(warning);
+  if (await needsPrintingVacuum(client)) {
+    throw new Error("card_printing still has no all-visible pages after VACUUM.");
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const retry = args.length === 1 && args[0] === "--retry-vacuum";
+  if (args.length > 0 && !retry) {
+    throw new Error(
+      "db:migrate accepts only --retry-vacuum. Use npx drizzle-kit migrate for Drizzle flags.",
+    );
+  }
+
+  const databaseUrl = getDatabaseUrl();
+  const migration = spawnSync("node_modules/.bin/drizzle-kit", ["migrate"], { stdio: "inherit" });
+  if (migration.error) throw migration.error;
+  if (migration.status !== 0) {
+    process.exitCode = migration.signal
+      ? 128 + constants.signals[migration.signal]
+      : (migration.status ?? 1);
+    return;
+  }
+
+  const client = new Client({ connectionString: databaseUrl });
+  let disconnect: Error | undefined;
+  client.on("error", (error) => {
+    disconnect ??= error;
+  });
+  try {
+    await client.connect();
+    await restorePrintingVisibility(client, retry);
+  } catch (error) {
+    throw new Error(
+      `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate -- --retry-vacuum to retry.\n${errorMessage(disconnect ?? error)}`,
+    );
+  } finally {
+    await client.end();
+  }
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(`db:migrate: ${errorMessage(error)}`);
+  process.exitCode = 1;
+}

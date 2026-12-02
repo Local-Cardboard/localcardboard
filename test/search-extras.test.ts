@@ -1,12 +1,16 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
+import { setShape } from "@/lib/scryfall/shapes";
 import { database, find, names, searchData } from "./search-data";
 import {
   criteriaLines,
   extrasLines,
   extrasSetLines,
   layoutLines,
+  loadSets,
   markMissing,
+  setIdOf,
   setKindLines,
   setKindSetLines,
 } from "./search-fixtures";
@@ -464,6 +468,39 @@ describe("extras", () => {
     expect(await names("s:ugl,hho")).toContain("Blacker Lotus");
     expect(await names('s:"Happy Holidays,ugl"')).toEqual(["Blacker Lotus"]);
     expect(await names("s:h_ho,ugl")).toEqual(["Blacker Lotus"]);
+  });
+
+  it("checks whether each list entry is a code before resolving its nickname", async () => {
+    const text = '!"Storm Counter" s:secretlair,ugl';
+    expect(await names(text)).toEqual([]);
+    expect(await names(`${text} include:extras`)).toEqual(["Storm Counter"]);
+
+    const set = setShape.parse(JSON.parse(extrasSetLines[0]!));
+    await loadSets(database, [
+      JSON.stringify({ ...set, id: setIdOf("secretlair"), code: "secretlair", name: "Empty Set" }),
+    ]);
+    expect(await names(text)).toEqual(["Storm Counter"]);
+  });
+
+  it("can show extras through a missing printing of the previous holder of a reused code", async () => {
+    const oldId = setIdOf("wc97");
+    await database.rows(sql`UPDATE card_set SET missing_since = DATE '2026-11-05'
+      WHERE scryfall_id = ${oldId}`);
+    const set = setShape.parse(JSON.parse(extrasSetLines[0]!));
+    await loadSets(database, [
+      JSON.stringify({
+        ...set,
+        id: setIdOf("newwc97"),
+        code: "wc97",
+        name: "Current Set",
+        set_type: "expansion",
+      }),
+    ]);
+    const oldPrinting = setKindLines.find((line) => JSON.parse(line).set === "wc97")!;
+    await markMissing(database, [idOf(oldPrinting)]);
+
+    expect(await names('!"Storm Counter" -s:"Current Set,ugl"')).toEqual([]);
+    expect(await names('!"Storm Counter" -s:wc97,ugl')).toEqual(["Storm Counter"]);
   });
 
   it("show for a set s: names by its code with spaces around it (#635)", async () => {

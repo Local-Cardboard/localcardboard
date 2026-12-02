@@ -51,6 +51,18 @@ describe("the machine's turns for Scryfall", () => {
     expect(sent).toEqual([0]);
   });
 
+  it("keeps two sends a second apart at opposite edges of consecutive turns", async () => {
+    const machine = fakeMachine(49);
+    const dir = await paceFolder();
+    const { sent, request } = recorder(machine);
+
+    await machine.run(() => paceOn(machine, dir).send(request));
+    await machine.run(() => paceOn(machine, dir).send(request));
+
+    expect(gaps(sent)[0]).toBeGreaterThanOrEqual(1000);
+    expect(sent).toEqual([49, 1250]);
+  });
+
   it("keeps one caller's requests at least a second apart", async () => {
     const machine = fakeMachine(250);
     const pace = paceOn(machine, await paceFolder());

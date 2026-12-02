@@ -7,7 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres, { type Sql } from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
@@ -136,6 +136,25 @@ describe("checking a deck", () => {
       name: "Test Midtown Cards",
       distanceMiles: expect.closeTo(5.5, 0),
     });
+  });
+
+  it.each([
+    ["off-earth latitude", { ...tulsaArea, place: { ...tulsaArea.place, lat: 200 } }],
+    ["off-earth longitude", { ...tulsaArea, place: { ...tulsaArea.place, lng: 180.5 } }],
+    ["infinite latitude", { ...tulsaArea, place: { ...tulsaArea.place, lat: Infinity } }],
+    ["NaN longitude", { ...tulsaArea, place: { ...tulsaArea.place, lng: NaN } }],
+    ["distance that overflows in metres", { ...tulsaArea, miles: Number.MAX_VALUE }],
+  ])("refuses a search area with %s before any database access", async (_case, area) => {
+    const transaction = vi.spyOn(database.db, "transaction");
+    const execute = vi.spyOn(database.db, "execute");
+    try {
+      await expect(checkDeck(database.db, deck, { area })).rejects.toThrow(RangeError);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      transaction.mockRestore();
+      execute.mockRestore();
+    }
   });
 
   it("ranks only the shops its stock read reached, and counts those left out", async () => {
