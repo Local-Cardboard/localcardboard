@@ -10,8 +10,9 @@
 // Each branch takes the first class that fits it:
 //   checked-out      a worktree has it checked out, or is rebasing or bisecting it   kept
 //   active           a T3 thread on it was updated in the last 14 days    kept
-//   reflog-only      merged, but its reflog holds a commit that neither its tip,
-//                    origin/main nor a merged PR's head contains          kept and named
+//   reflog-only      merged, but the tool can't read reflogs in its ref format, can't
+//                    parse its reflog's object IDs, or finds a reflog commit that neither
+//                    its tip, origin/main nor a merged PR's head contains  kept and named
 //   merged-ancestor  origin/main contains its tip                         archived
 //   merged-squash    a merged PR's last head is its tip or contains it    archived
 //   ahead-of-merged  a PR from it merged, but its tip is past that head   kept and named
