@@ -1,4 +1,10 @@
-import { Agent as HttpAgent, request as httpRequest, type IncomingMessage } from "node:http";
+import {
+  Agent as HttpAgent,
+  request as httpRequest,
+  validateHeaderName,
+  validateHeaderValue,
+  type IncomingMessage,
+} from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import type { LookupFunction, Socket } from "node:net";
 import { Readable } from "node:stream";
@@ -22,6 +28,17 @@ const agents: Record<string, HttpAgent> = {
 
 // Statuses whose answer has no body, which a Response can't be made with.
 const NO_BODY = [204, 205, 304];
+
+export function validateRequestHeaders(headers: Record<string, string>): void {
+  for (const [name, value] of Object.entries(headers)) {
+    validateHeaderName(name);
+    validateHeaderValue(name, value);
+  }
+}
+
+export function scryfallRequestHeaders(headers: Record<string, string>): Record<string, string> {
+  return { ...headers, "Accept-Encoding": "identity" };
+}
 
 // A test's own server on this machine, in place of Scryfall: the request is the one sent
 // to Scryfall, its host name and headers included; only the address it connects to and
@@ -91,7 +108,7 @@ export const scryfallTransport = {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
     const sent = request(target, {
-      headers: { ...headers, "Accept-Encoding": "identity" },
+      headers: scryfallRequestHeaders(headers),
       agent: agents[target.protocol],
       signal: unsent,
       ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),
