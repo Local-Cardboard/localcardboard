@@ -831,7 +831,11 @@ describe("searching names", () => {
     const printing = editedLine(searchLine("Shock"), 30, {
       layout: "art_series",
       name: `${face} // ${face}`,
-      card_faces: [{ name: face }, { name: face }],
+      flavor_text: null,
+      card_faces: [
+        { name: face, oracle_text: "" },
+        { name: face, oracle_text: "" },
+      ],
     });
     await loadPrintings(database, [printing]);
     const found = await find(`!"${face}" include:extras unique:prints`);
