@@ -21,9 +21,9 @@
 // --apply archives only once the bundle verifies and restores whole in a throwaway
 // repository. Then one transaction moves each branch to
 // refs/lcb-archive/<date>T<time>/<branch>, a namespace of the run's own, and stops if a
-// branch moved. It prints the command that restores the run's branches whose heads are
-// gone. When a step after the bundle fails, short of an interrupted transaction, it
-// deletes the bundle.
+// branch moved. After the transaction it restores missing heads that a worktree started
+// using during the move. It prints a command to restore the remaining missing heads.
+// It keeps the bundle if the transaction was interrupted or the recovery check fails.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -85,7 +85,7 @@ const ARCHIVED: readonly BranchClass[] = ["merged-ancestor", "merged-squash"];
 const NAMED: readonly BranchClass[] = ["reflog-only", "ahead-of-merged", "pushed-open"];
 type Sorted = Branch & { class: BranchClass };
 
-class Interrupted extends Error {}
+class KeepBundle extends Error {}
 
 const PullRequests = z.array(
   z.object({ state: z.string(), headRefName: z.string(), headRefOid: z.string() }),
@@ -353,6 +353,26 @@ function stamp(): string {
   return `${date}T${time}.${pad(now.getMilliseconds(), 3)}`;
 }
 
+function restoreCheckedOut(branches: Sorted[]): void {
+  const inUse = checkedOut();
+  const failures: string[] = [];
+  for (const { name, tip } of branches) {
+    if (!inUse.has(name)) continue;
+    const ref = `refs/heads/${name}`;
+    try {
+      // An empty old value requires the ref to be absent.
+      git(["update-ref", "--no-deref", ref, tip, ""]);
+    } catch (error) {
+      if (spawnSync("git", ["show-ref", "--verify", "--quiet", ref]).status !== 0) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+      continue;
+    }
+    console.log(`Restored ${name} because a worktree started using it during archiving.`);
+  }
+  if (failures.length > 0) throw new Error(failures.join("\n"));
+}
+
 function archive(branches: Sorted[], repo: string, bundle: string): void {
   const space = `${ARCHIVE}/${stamp()}`;
   const commands = branches.flatMap(({ name, tip }) => [
@@ -365,7 +385,22 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
   const missing = `${inRepo} rev-parse -q --verify "refs/heads/$name" >/dev/null || echo "create refs/heads/$name $oid"`;
   const restore = `  ${inRepo} for-each-ref ${space}/ --format='%(refname:lstrip=3) %(objectname)' | while read -r name oid; do ${missing}; done | ${inRepo} update-ref --stdin`;
   if (result.status === 0 && result.stdout.includes("commit: ok")) {
-    console.log(`Archived ${branches.length} branches under ${space}/. To restore them:`);
+    let archived: number;
+    try {
+      restoreCheckedOut(branches);
+      const heads = new Set(
+        lines(git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/t3/"])),
+      );
+      archived = branches.filter(({ name }) => !heads.has(name)).length;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new KeepBundle(
+        `Could not check or restore all branches after archiving under ${space}/. ${bundle} holds them all.\n${message}\nTo restore them:\n${restore}`,
+      );
+    }
+    console.log(
+      `Archived ${archived} ${archived === 1 ? "branch" : "branches"} under ${space}/. To restore them:`,
+    );
     console.log(restore);
     return;
   }
@@ -377,7 +412,7 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
   const how = result.signal
     ? `killed by ${result.signal}`
     : `exit ${result.status} with no "commit: ok"`;
-  throw new Interrupted(
+  throw new KeepBundle(
     [
       `git update-ref was interrupted (${how}), so any of the ${branches.length} branches may have moved to ${space}/; ${bundle} holds them all. To see which moved:`,
       `  ${inRepo} for-each-ref ${space}/`,
@@ -399,7 +434,7 @@ function bundleThenArchive(file: string, candidates: Sorted[], repo: string, app
       archive(candidates, repo, file);
     }
   } catch (error) {
-    if (error instanceof Interrupted) throw error;
+    if (error instanceof KeepBundle) throw error;
     rmSync(file, { force: true });
     throw new Error(`${(error as Error).message}\nDeleted ${file}, so the same path works again.`);
   }

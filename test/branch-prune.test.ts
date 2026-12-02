@@ -517,11 +517,9 @@ describe("npm run branches:prune", () => {
     const head = gitIn(late, "rev-parse", "--verify", "HEAD^{commit}");
     expect(head.status, head.stderr).toBe(0);
     expect(head.stdout.trim()).toBe(tips[branch]);
+    expect(stdout).toContain(`Restored ${branch}`);
     expect(stdout).toContain(`Archived ${others.length} branches`);
-    const space = namespace(stdout);
-    expect(refs("refs/lcb-archive")).toBe(
-      others.map((name) => `${space}/${name} ${tips[name]}`).join("\n"),
-    );
+    expect(refs("refs/lcb-archive")).toBe(archivedUnder(namespace(stdout)));
     expect(refs(...others.map((name) => `refs/heads/${name}`))).toBe("");
   });
 
