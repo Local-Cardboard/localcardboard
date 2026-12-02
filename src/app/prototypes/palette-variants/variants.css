@@ -3,21 +3,17 @@
    plus verbatim PICKER.md chrome styles at the bottom. */
 
 @layer components {
-  [data-pv="overlay-root"] {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-  }
-
   [data-pv="scrim"] {
     position: fixed;
     inset: 0;
+    z-index: 50;
     background-color: var(--overlay-scrim);
     animation: pv-fade-in var(--duration-fast) var(--ease-out) both;
   }
 
   [data-pv="palette"] {
     position: fixed;
+    z-index: 50;
     top: 8px;
     left: 50%;
     transform: translateX(-50%);
@@ -31,6 +27,7 @@
       0 20px 50px -12px rgb(0 0 0 / 0.25),
       0 4px 16px -4px rgb(0 0 0 / 0.1);
     overflow: hidden;
+    outline: none;
     animation: pv-palette-in var(--duration-fast) var(--ease-smooth-out) both;
   }
 

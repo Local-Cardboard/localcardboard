@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRightIcon, Grid2x2Icon } from "lucide-react";
-import { ButtonBase } from "@/components/ui/button";
+import { Button, ButtonBase } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { formatShortArea, representativeOf, shopNoun } from "./data";
 import type { CardPaneContext } from "./palette-shell";
@@ -24,10 +24,19 @@ export function Step1CardPane({
     return (
       <aside data-pv="pane">
         <div data-pv="card-frame" />
-        <div className="flex flex-col gap-1.5">
-          <div data-pv="skeleton-line" data-width="long" />
-          <div data-pv="skeleton-line" data-width="short" />
-        </div>
+        {ctx.failed ? (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-xs text-muted-foreground">Printings didn’t load.</p>
+            <Button variant="outline" size="sm" onClick={ctx.retry}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <div data-pv="skeleton-line" data-width="long" />
+            <div data-pv="skeleton-line" data-width="short" />
+          </div>
+        )}
       </aside>
     );
   }
