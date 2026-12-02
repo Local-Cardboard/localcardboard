@@ -2,30 +2,36 @@ import type { z } from "zod";
 
 // Postgres's text and jsonb refuse U+0000, its jsonb refuses half of a surrogate pair,
 // and Node's UTF-8 encoding turns half a pair sent as text into U+FFFD.
-const UNSTORABLE = /[\0\p{Surrogate}]/u;
-
 export const UNSTORABLE_PROBLEM =
   "has U+0000 or half of a surrogate pair, which Postgres can't store";
 
+export function hasNulCharacter(text: string): boolean {
+  return text.includes("\0");
+}
+
+export function hasUnpairedSurrogate(text: string): boolean {
+  return /\p{Surrogate}/u.test(text);
+}
+
 export function isStorableText(text: string): boolean {
-  return !UNSTORABLE.test(text);
+  return !hasNulCharacter(text) && !hasUnpairedSurrogate(text);
 }
 
 // Text as a diagnostic shows it: as it is, or written as JSON when it holds a character
 // Postgres can't store, so the run log can store the diagnostic.
-function shown(text: string): string {
+export function shownText(text: string): string {
   return isStorableText(text) ? text : JSON.stringify(text);
 }
 
 // "card_faces.0.artist", or "(object)" for the value itself.
 function describePath(path: readonly PropertyKey[]): string {
-  return path.map((key) => shown(String(key))).join(".") || "(object)";
+  return path.map((key) => shownText(String(key))).join(".") || "(object)";
 }
 
 // "collector_number: Invalid input: expected string, received undefined"
 export function describeProblem(error: z.ZodError): string {
   return error.issues
-    .map((issue) => `${describePath(issue.path)}: ${shown(issue.message)}`)
+    .map((issue) => `${describePath(issue.path)}: ${shownText(issue.message)}`)
     .join("; ");
 }
 

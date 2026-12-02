@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasNulCharacter, hasUnpairedSurrogate } from "./parse";
 
 // The shape of data/shops.json, the source of truth for shops (docs/agents/data-sources.md).
 
@@ -27,15 +28,11 @@ export const eventFormats = [
 export const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof weekdays)[number];
 
-// PostgreSQL text can't hold NUL, and UTF-8 has no form for half of a surrogate pair:
-// postgres.js would write U+FFFD in its place and the load would still succeed.
-const unpairedSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
 function storable<T extends z.ZodType<string>>(schema: T): T {
   return schema
-    .refine((value) => !value.includes("\0"), "has a NUL character (\\u0000)")
+    .refine((value) => !hasNulCharacter(value), "has a NUL character (\\u0000)")
     .refine(
-      (value) => !unpairedSurrogate.test(value),
+      (value) => !hasUnpairedSurrogate(value),
       "has half of a surrogate pair (\\uD800 to \\uDFFF) without the other half",
     );
 }
