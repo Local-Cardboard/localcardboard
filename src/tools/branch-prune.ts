@@ -363,7 +363,9 @@ function restoreCheckedOut(branches: Sorted[]): void {
       // An empty old value requires the ref to be absent.
       git(["update-ref", "--no-deref", ref, tip, ""]);
     } catch (error) {
-      if (spawnSync("git", ["show-ref", "--verify", "--quiet", ref]).status !== 0) {
+      if (spawnSync("git", ["show-ref", "--verify", "--quiet", ref]).status === 0) {
+        console.log(`Kept ${name} at its current tip because a worktree is using it.`);
+      } else {
         failures.push(error instanceof Error ? error.message : String(error));
       }
       continue;
