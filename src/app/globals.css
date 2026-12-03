@@ -194,6 +194,9 @@
   --search-palette-tabs-height: var(--space-7);
   --search-palette-card-image-width: 16.5rem;
   --search-palette-card-image-height: 23rem;
+  /* Card image shape: Scryfall's card images are 488 x 680 px. A real card (63 x 88 mm) is 0.2%
+     narrower, so 63 / 88 would crop a sliver off every image. */
+  --card-aspect-ratio: 488 / 680;
 
   /* Search palette type roles (DESIGN.md, "Typography"). Sizes are tuned to Commissioner's small
      x-height (0.496 of the size): 13/15/17 px look like Material's 12/14/16 px set in Roboto. Line
@@ -377,6 +380,7 @@ body {
   --tracking-kbd: var(--tracking-kbd);
   --shadow-tab-active: var(--shadow-tab-active);
   --shadow-selected-card: var(--shadow-selected-card);
+  --aspect-card: var(--card-aspect-ratio);
 
   --text-palette-title: var(--text-palette-title);
   --text-palette-title--line-height: var(--text-palette-title--line-height);

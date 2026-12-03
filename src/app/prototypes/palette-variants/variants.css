@@ -191,7 +191,7 @@
 
   [data-pv="card-frame"] {
     position: relative;
-    aspect-ratio: 488 / 680;
+    aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
     border-radius: 4.75% / 3.4%;
     background-color: var(--muted);
@@ -563,7 +563,7 @@
 
   [data-pv="visual-tile-art"] {
     position: relative;
-    aspect-ratio: 488 / 680;
+    aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
     overflow: hidden;
     border-radius: 4.75% / 3.4%;
