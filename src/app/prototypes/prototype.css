@@ -1,7 +1,10 @@
 /* Home screen prototype styles (/prototypes/landing): search bar takeover choreography,
    transitions-pro gooey morph, transitions-dev input clear dissolve / sliding tabs /
    menu dropdown / theme toggle, and prototype-specific layout rules.
-   Hooks use data-* attributes so JSX classNames hold only design-system Tailwind classes. */
+   Hooks use data-* attributes so JSX classNames hold only design-system Tailwind classes.
+   Only the prototype pages import this file (landing/page.tsx, palette-variants/page.tsx), so
+   no other route downloads it. Its tokens and the theme's come from src/app/globals.css, which
+   the root layout loads first. */
 @layer components {
   :root {
     /* Search takeover choreography on the motion scale (src/app/globals.css). The WAAPI
@@ -382,13 +385,11 @@
     z-index: 50;
     width: min(400px, calc(100vw - 32px));
     transform: translate(-50%, -50%) scale(1);
-    border-radius: 12px;
+    border-radius: var(--radius-2xl);
     background-color: var(--popover);
     padding: 1.25rem;
     color: var(--popover-foreground);
-    box-shadow:
-      0 25px 50px -12px rgb(0 0 0 / 0.15),
-      0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    box-shadow: var(--shadow-popover);
     outline: none;
     transition:
       opacity var(--duration-fast) var(--ease-smooth-out),
@@ -411,14 +412,11 @@
   /* ------------------------------------------------------------------ */
   [data-t-dropdown] {
     width: 292px;
-    border-radius: 12px;
+    border-radius: var(--radius-2xl);
     background-color: var(--popover);
     padding: 0.75rem;
     color: var(--popover-foreground);
-    box-shadow:
-      0 10px 15px -3px rgb(0 0 0 / 0.1),
-      0 4px 6px -4px rgb(0 0 0 / 0.1),
-      0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    box-shadow: var(--shadow-popover);
     outline: none;
     transform-origin: top left;
     transform: scale(var(--dropdown-pre-scale));
@@ -472,7 +470,7 @@
 
   [data-t-tabs][data-tabs-mode="palette"] {
     width: var(--search-palette-tabs-width);
-    height: var(--space-7);
+    height: var(--search-palette-tabs-height);
   }
 
   [data-t-tab] {
@@ -493,7 +491,6 @@
     font-weight: 500;
     color: var(--tabs-text-muted);
     cursor: pointer;
-    outline: none;
     transition: color var(--tabs-dur) var(--tabs-ease);
   }
 
@@ -528,8 +525,12 @@
     color: var(--accent-foreground);
   }
 
+  /* Keyboard focus is an outline, never a shadow: it survives forced colours (DESIGN.md,
+     "Spacing, Radii, Containers and Surfaces"). */
   [data-t-tab]:focus-visible {
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 50%, transparent);
+    z-index: 2;
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   [data-t-tabs-pill] {
@@ -678,7 +679,7 @@
     position: fixed;
     inset: 0;
     z-index: 50;
-    background-color: rgb(0 0 0 / 0.6);
+    background-color: var(--overlay-scrim);
     opacity: 1;
     transition: opacity var(--duration-fast) var(--search-takeover-fade-ease);
   }
@@ -693,6 +694,10 @@
   }
 
   [data-takeover="popup"] {
+    /* The resting bar (--bar-h, 40 px on a wide screen) grows into the palette's header
+       (--search-palette-header-height, 48 px). While the palette is closed, what sits in the
+       header is centred in the bar: half the difference above its place in the header. */
+    --search-takeover-header-rise: calc((var(--bar-h) - var(--search-palette-header-height)) / 2);
     position: fixed;
     top: var(--bar-top);
     left: var(--target-left);
@@ -806,7 +811,7 @@
   [data-takeover="header"] {
     position: relative;
     display: flex;
-    height: var(--bar-h);
+    height: var(--search-palette-header-height);
     width: 100%;
     flex-shrink: 0;
     align-items: center;
@@ -816,7 +821,38 @@
     padding-right: 44px;
     box-shadow: inset 0 -1px 0 var(--border-default);
     transform: translateX(0);
+    /* The WAAPI clock animates transform (the horizontal glide). The settle from the bar's
+       centre to the header's is a translate of its own, on the body's drop. */
+    translate: 0 0;
+    transition: translate var(--search-takeover-open-dur) var(--search-takeover-ease)
+      var(--search-takeover-drop-delay);
     will-change: transform;
+  }
+
+  /* Closed, the header, the clear button and the Advanced button sit centred in the bar. The
+     entrance carries the settle into the header and the close takes it back, on the
+     takeover's own beats. Reduced motion skips both: the palette fades in with everything
+     already in place. */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-takeover="popup"][data-starting-style] [data-takeover="header"],
+    [data-takeover="popup"][data-starting-style] [data-takeover="clear-wrap"],
+    [data-takeover="popup"][data-ending-style] [data-takeover="header"],
+    [data-takeover="popup"][data-ending-style] [data-takeover="clear-wrap"] {
+      translate: 0 var(--search-takeover-header-rise);
+    }
+
+    [data-takeover="popup"][data-starting-style] [data-takeover="advanced"],
+    [data-takeover="popup"][data-starting-style] [data-takeover="goo-advanced"],
+    [data-takeover="popup"][data-ending-style] [data-takeover="advanced"],
+    [data-takeover="popup"][data-ending-style] [data-takeover="goo-advanced"] {
+      translate: 0 0;
+    }
+
+    [data-takeover="popup"][data-ending-style] [data-takeover="header"],
+    [data-takeover="popup"][data-ending-style] [data-takeover="advanced"],
+    [data-takeover="popup"][data-ending-style] [data-takeover="goo-advanced"] {
+      transition: translate var(--search-takeover-close-total) var(--search-takeover-ease);
+    }
   }
 
   [data-takeover="header"][data-has-advanced="true"] {
@@ -856,12 +892,8 @@
     border-radius: var(--radius-md);
     padding-inline: var(--space-2);
     font-family: var(--font-sans);
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    font-weight: 500;
     color: var(--foreground);
     cursor: pointer;
-    outline: none;
     transition:
       background-color var(--duration-quick) var(--ease-out),
       transform var(--duration-quick) var(--ease-out);
@@ -882,7 +914,8 @@
   }
 
   [data-takeover="back-btn"]:focus-visible {
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 55%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   [data-takeover="back-icon"] {
@@ -912,7 +945,6 @@
     border-radius: 9999px;
     color: var(--muted-foreground);
     cursor: pointer;
-    outline: none;
     transition:
       opacity var(--duration-quick) var(--ease-out),
       color var(--duration-quick) var(--ease-out),
@@ -935,7 +967,8 @@
   }
 
   [data-takeover="filter-clear-btn"]:focus-visible {
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 55%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   [data-takeover="input"] {
@@ -943,15 +976,8 @@
     height: 100%;
     min-width: 0;
     background: transparent;
-    font-size: 1rem;
     color: var(--foreground);
     outline: none;
-  }
-
-  @media (width >= 40rem) {
-    [data-takeover="input"] {
-      font-size: 0.875rem;
-    }
   }
 
   [data-takeover="input"]::placeholder {
@@ -986,10 +1012,21 @@
     background: transparent;
     color: var(--foreground);
     cursor: pointer;
-    outline: none;
     -webkit-tap-highlight-color: transparent;
+    /* The palette places it centred in the bar; open, it sits centred in the header. */
+    translate: 0 calc(var(--search-takeover-header-rise) * -1);
     will-change: transform;
-    transition: background-color var(--duration-quick) var(--ease-out);
+    transition:
+      background-color var(--duration-quick) var(--ease-out),
+      translate var(--search-takeover-open-dur) var(--search-takeover-ease)
+        var(--search-takeover-drop-delay);
+  }
+
+  /* The gooey blob under the Advanced button settles with it. */
+  [data-takeover="goo-advanced"] {
+    translate: 0 calc(var(--search-takeover-header-rise) * -1);
+    transition: translate var(--search-takeover-open-dur) var(--search-takeover-ease)
+      var(--search-takeover-drop-delay);
   }
 
   [data-takeover="advanced"]:hover {
@@ -997,7 +1034,8 @@
   }
 
   [data-takeover="advanced"]:focus-visible {
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 55%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   [data-takeover="advanced-icon"] {
@@ -1014,11 +1052,15 @@
     top: 0;
     z-index: 15;
     display: flex;
-    height: var(--bar-h);
+    height: var(--search-palette-header-height);
     align-items: center;
     gap: 4px;
     opacity: 1;
-    transition: opacity var(--duration-quick) var(--search-takeover-fade-ease);
+    translate: 0 0;
+    transition:
+      opacity var(--duration-quick) var(--search-takeover-fade-ease),
+      translate var(--search-takeover-open-dur) var(--search-takeover-ease)
+        var(--search-takeover-drop-delay);
   }
 
   [data-takeover="clear-wrap"][data-empty="true"] {
@@ -1032,7 +1074,9 @@
 
   [data-takeover="popup"][data-ending-style] [data-takeover="clear-wrap"] {
     opacity: 0;
-    transition: opacity var(--duration-micro) var(--search-takeover-fade-ease) 0ms;
+    transition:
+      opacity var(--duration-micro) var(--search-takeover-fade-ease) 0ms,
+      translate var(--search-takeover-close-total) var(--search-takeover-ease);
   }
 
   [data-takeover="clear-btn"] {
@@ -1044,7 +1088,6 @@
     border-radius: 9999px;
     color: var(--muted-foreground);
     cursor: pointer;
-    outline: none;
     transform: scale(1);
     transition:
       color var(--duration-quick) var(--ease-out),
@@ -1073,7 +1116,8 @@
   }
 
   [data-takeover="clear-btn"]:focus-visible {
-    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 55%, transparent);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   /* transitions-dev 13-input-clear-dissolve */
@@ -1220,10 +1264,6 @@
 
   [data-takeover="section"] [cmdk-group-heading] {
     padding: var(--space-1) var(--space-2);
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
-    letter-spacing: 0.01em;
     color: var(--muted-foreground);
   }
 
@@ -1239,7 +1279,8 @@
 
   [data-takeover="row"] {
     display: flex;
-    height: var(--space-9);
+    /* The row role's 24 px line inside --space-2 padding. */
+    height: var(--space-10);
     cursor: pointer;
     align-items: center;
     gap: var(--space-2);
@@ -1282,9 +1323,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-heading);
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    font-weight: 400;
   }
 
   /* Preview / stock detail pane: 324px + 6px right bleed so surface stays flush on bounce */
@@ -1357,7 +1395,8 @@
 
   [data-takeover="printing-title-row"] {
     display: flex;
-    height: var(--space-5);
+    /* The title role's line height. */
+    min-height: var(--text-palette-title--line-height);
     width: 100%;
     min-width: 0;
     align-items: center;
@@ -1384,10 +1423,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-sans);
-    font-size: 1rem;
-    line-height: 1.25rem;
-    font-weight: 600;
-    letter-spacing: -0.015em;
     color: var(--foreground);
   }
 
@@ -1397,9 +1432,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: center;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--muted-foreground);
   }
@@ -1410,9 +1442,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: center;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 400;
     color: var(--muted-foreground);
   }
 
@@ -1471,8 +1500,9 @@
     background-color: var(--success);
   }
 
+  /* A tab's count keeps the tab's label-sm size and takes the caption's lighter weight. */
   [data-takeover="tab-count"] {
-    font-weight: 400;
+    font-weight: var(--text-palette-caption--font-weight);
     font-variant-numeric: tabular-nums;
   }
 
@@ -1817,11 +1847,39 @@
     outline-offset: 2px;
   }
 
+  /* Loading: each tile's box with its image left out (DESIGN.md, "Skeletons"). Nothing shows
+     for --skeleton-show-delay, so a quick answer swaps straight to the printings; after it the
+     tiles pulse until the printings arrive. */
   [data-takeover="printing-skeleton"] {
     aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
     border-radius: var(--radius-md);
     background-color: var(--muted);
+    opacity: 0;
+    animation: t-skeleton-pulse var(--duration-skeleton-pulse) var(--ease-in-out)
+      var(--skeleton-show-delay) infinite alternate;
+  }
+
+  @keyframes t-skeleton-pulse {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: var(--skeleton-pulse-opacity);
+    }
+  }
+
+  @keyframes t-skeleton-show {
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* Reduced motion drops the pulse: the tiles appear after the same wait and hold still. */
+  @media (prefers-reduced-motion: reduce) {
+    [data-takeover="printing-skeleton"] {
+      animation: t-skeleton-show 0ms var(--ease-linear) var(--skeleton-show-delay) forwards;
+    }
   }
 
   [data-takeover="grid-empty"] {
@@ -1844,9 +1902,6 @@
     border-radius: var(--radius-md);
     background-color: var(--secondary);
     padding-inline: var(--space-3);
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
     color: var(--secondary-foreground);
     cursor: pointer;
     outline: none;
@@ -1908,7 +1963,6 @@
     text-align: left;
     box-shadow: var(--shadow-card);
     cursor: pointer;
-    outline: none;
     transition:
       box-shadow var(--duration-quick) var(--ease-out),
       transform var(--duration-quick) var(--ease-out);
@@ -1923,9 +1977,9 @@
   }
 
   [data-takeover="shop-card"]:focus-visible {
-    box-shadow:
-      var(--shadow-card-hover),
-      0 0 0 2px var(--ring);
+    box-shadow: var(--shadow-card-hover);
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   [data-takeover="shop-card-top"] {
@@ -1941,19 +1995,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    font-weight: 600;
-    letter-spacing: -0.01em;
     color: var(--foreground);
   }
 
   [data-takeover="shop-card-price"] {
     flex-shrink: 0;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    font-weight: 600;
-    letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
     color: var(--foreground);
   }
@@ -1963,9 +2009,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 400;
     font-variant-numeric: tabular-nums;
     color: var(--muted-foreground);
   }
@@ -2002,9 +2045,6 @@
     background-color: var(--primary);
     padding-left: var(--space-3);
     padding-right: var(--space-2);
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
     color: var(--primary-foreground);
     box-shadow: var(--shadow-primary-action);
     cursor: pointer;
@@ -2039,9 +2079,6 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--radius-sm);
-    font-size: 0.75rem;
-    line-height: 1rem;
-    font-weight: 500;
     color: var(--link);
     text-decoration: underline 1px;
     text-underline-position: from-font;
@@ -2060,9 +2097,6 @@
   }
 
   [data-takeover="set-title"] {
-    font-family: var(--font-heading);
-    font-size: 17px;
-    line-height: 1.5rem;
     text-wrap: balance;
     color: var(--foreground);
   }
@@ -2074,9 +2108,6 @@
   }
 
   [data-takeover="shop-title"] {
-    font-size: 15px;
-    line-height: 1.25rem;
-    font-weight: 500;
     text-wrap: balance;
     color: var(--foreground);
   }
@@ -2085,16 +2116,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 13px;
-    line-height: 18px;
     color: var(--foreground);
   }
 
   [data-takeover="pane-hint"] {
     max-width: 18ch;
     text-align: center;
-    font-size: 0.75rem;
-    line-height: 1rem;
     text-wrap: balance;
     color: var(--muted-foreground);
   }
@@ -2107,8 +2134,6 @@
     gap: var(--space-4);
     box-shadow: inset 0 1px 0 var(--border-default);
     padding: var(--space-2) var(--space-4);
-    font-size: 0.75rem;
-    line-height: 1.25rem;
     color: var(--muted-foreground);
     opacity: 1;
     transition: opacity var(--duration-quick) var(--search-takeover-fade-ease)
@@ -2123,6 +2148,87 @@
 
   [data-takeover="popup"][data-starting-style] [data-takeover="hints"] {
     opacity: 0;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Search palette type roles (DESIGN.md, "Typography")                */
+  /* ------------------------------------------------------------------ */
+  /* Each part whose look this file draws takes one role: its size, line height, weight and
+     letter spacing together, as a text-palette-<role> class sets them in JSX. No rule above
+     sets one of the four for these parts. */
+  /* Preview pane title: printing set, set or shop. */
+  [data-takeover="printing-set-name"],
+  [data-takeover="set-title"],
+  [data-takeover="shop-title"] {
+    font-size: var(--text-palette-title);
+    line-height: var(--text-palette-title--line-height);
+    font-weight: var(--text-palette-title--font-weight);
+    letter-spacing: var(--text-palette-title--letter-spacing);
+  }
+
+  /* Search and filter text. */
+  [data-takeover="input"] {
+    font-size: var(--text-palette-input);
+    line-height: var(--text-palette-input--line-height);
+    font-weight: var(--text-palette-input--font-weight);
+    letter-spacing: var(--text-palette-input--letter-spacing);
+  }
+
+  /* A card's name in a result row, in Texturina. */
+  [data-takeover="card-name"] {
+    font-size: var(--text-palette-row);
+    line-height: var(--text-palette-row--line-height);
+    font-weight: var(--text-palette-row--font-weight);
+    letter-spacing: var(--text-palette-row--letter-spacing);
+  }
+
+  /* Name and price inside a shop card. */
+  [data-takeover="shop-card-name"],
+  [data-takeover="shop-card-price"] {
+    font-size: var(--text-palette-card-title);
+    line-height: var(--text-palette-card-title--line-height);
+    font-weight: var(--text-palette-card-title--font-weight);
+    letter-spacing: var(--text-palette-card-title--letter-spacing);
+  }
+
+  /* Buttons, links and the back control. */
+  [data-takeover="back-btn"],
+  [data-takeover="empty-action"],
+  [data-takeover="primary-cta"],
+  [data-takeover="link-cta"] {
+    font-size: var(--text-palette-label);
+    line-height: var(--text-palette-label--line-height);
+    font-weight: var(--text-palette-label--font-weight);
+    letter-spacing: var(--text-palette-label--letter-spacing);
+  }
+
+  /* Pane metadata and messages. */
+  [data-takeover="printing-meta"],
+  [data-takeover="printing-artist"],
+  [data-takeover="event-title"],
+  [data-takeover="pane-hint"] {
+    font-size: var(--text-palette-body);
+    line-height: var(--text-palette-body--line-height);
+    font-weight: var(--text-palette-body--font-weight);
+    letter-spacing: var(--text-palette-body--letter-spacing);
+  }
+
+  /* Segmented tabs and group headings. */
+  [data-t-tabs][data-tabs-mode="palette"] [data-t-tab],
+  [data-takeover="section"] [cmdk-group-heading] {
+    font-size: var(--text-palette-label-sm);
+    line-height: var(--text-palette-label-sm--line-height);
+    font-weight: var(--text-palette-label-sm--font-weight);
+    letter-spacing: var(--text-palette-label-sm--letter-spacing);
+  }
+
+  /* Shop-card details and keyboard-hint labels. */
+  [data-takeover="shop-card-detail"],
+  [data-takeover="hints"] {
+    font-size: var(--text-palette-caption);
+    line-height: var(--text-palette-caption--line-height);
+    font-weight: var(--text-palette-caption--font-weight);
+    letter-spacing: var(--text-palette-caption--letter-spacing);
   }
 
   /* Close: every group fades out at once, in place. The entrance carries the distance;
@@ -2234,19 +2340,24 @@
     }
   }
 
-  /* Forced colours (Windows high contrast) remove box shadows. Each surface here reads a shadow
-     token through var(), so it draws the system-colour outline that globals.css gives the
-     shadow-* utilities: an edge for a raised surface, Highlight for the selected tab and
-     printing, and a Highlight focus outline outside the selection's inset one. */
+  /* Forced colours (Windows high contrast) remove box shadows and repaint backgrounds. Each
+     surface here reads a shadow token through var(), so it draws the system-colour outline that
+     globals.css gives the shadow-* utilities: an edge for a raised surface, Highlight for the
+     selected tab, row and printing, and a Highlight focus outline outside the selection's
+     inset one. The two popups keep outline: none for focus, so their edge needs no
+     :focus-visible exception. */
   @media (forced-colors: active) {
-    [data-takeover="shop-card"],
+    [data-proto="advanced-popup"],
+    [data-t-dropdown],
+    [data-takeover="shop-card"]:not(:focus-visible),
     [data-takeover="stock-empty-card"],
-    [data-takeover="primary-cta"] {
+    [data-takeover="primary-cta"]:not(:focus-visible) {
       outline: 1px solid CanvasText;
       outline-offset: -1px;
     }
 
     [data-t-tabs-pill],
+    [data-takeover="row"][data-selected="true"],
     [data-takeover="printing-tile"][data-selected="true"] {
       outline: 2px solid Highlight;
       outline-offset: -2px;

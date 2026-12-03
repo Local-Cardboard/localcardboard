@@ -14,12 +14,18 @@ Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP4
 | Design System (`p-1-0`) | Search bar | `G-1` |
 | Home screen (`p-5-0`) | Landing · resting | `SY-1` |
 | Home screen (`p-5-0`) | Landing · search open | `WX-1` |
+| Home screen (`p-5-0`) | Search Palette Flow | `54E-0` |
+| Home screen (`p-5-0`) | Search Palette Flow · Dark | `75H-2` |
+| Home screen (`p-5-0`) | Surfaces | `6TH-1` |
+| Home screen (`p-5-0`) | Search Palette · Printings · States & loading | `731-2` |
 
 The home screen boards on page `p-5-0` are the `/prototypes/landing` prototype at 1440 px wide, measured in Chromium on Nov 30, 2026: the resting screen, and the screen with the search palette open over the scrim. Desktop only; no phone board. Page `p-5-0` also holds the search palette's preview-pane exploration boards (the sketch board and the printing-picker, stock, set-picker, rows, and "Grouped picker" rounds).
 
+The search palette is **Decided** (`DESIGN.md`, "Components"), and **Search Palette Flow** holds it at 720 × 576 px, one frame a step: Search Palette · Cards (`10P-1`), Search Palette · Printings Grid/Detail (`4IO-1`), Search Palette Printings · No stock Grid/Detail (`4VZ-1`), Search Palette · Sets (`4QZ-1`), Shops preview · 6 Stock card (`5ZI-1`) and the Cards step's states (`6R0-1`). `DESIGN.md` calls the first two the **Search Palette** and **Search Palette Printings** boards. Its text is bound to the `--text-palette-<role>` tokens, so read a part's type role from the board (`get_computed_styles`), not from a screenshot. Search Palette Flow · Dark is the same flow in the dark theme, Surfaces (`6TH-1`) holds the elevation and outline tokens, and Search Palette · Printings · States & loading is the board `DESIGN.md` names "Printings step · states and loading" ("Skeletons").
+
 Its tokens mirror shadcn's theme names from `src/app/globals.css` (`--font-sans`, `--font-heading`, `--background`, `--primary`, `--radius`, and the spacing, radius, and typography tokens as they are added), so sketches stay aligned with code (decision 131; issue #495).
 
-The type, spacing and container tokens (`--text-*`, `--text-*-line-height`, `--font-weight-*`, `--spacing-*`, `--container-6xl`) copy Tailwind's defaults, which the code uses without declaring them in `src/app/globals.css`. A spacing step with a dot is written with an underscore (`--spacing-1_5` is Tailwind's `1.5`). They are placeholders: sizes and spacing are still **Not decided** (`DESIGN.md`).
+The type, spacing and container tokens (`--text-*`, `--text-*-line-height`, `--font-weight-*`, `--spacing-*`, `--container-6xl`) copy Tailwind's defaults, which the code uses without declaring them in `src/app/globals.css`. A spacing step with a dot is written with an underscore (`--spacing-1_5` is Tailwind's `1.5`). They are placeholders: outside the search palette, sizes and spacing are still **Not decided** (`DESIGN.md`). The search palette's own type roles (`--text-palette-*`, **Decided**) and the spacing, radius, container and surface tokens (`--space-*`, `--radius-*`, `--search-palette-*`, `--shadow-*`, **In Paper**) are mirrored from `src/app/globals.css` under the code's names, with a single dash before a type role's suffix (`--text-palette-row-line-height`).
 
 The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3XRDTZ9DZA0SN`), is left as it was. Take nothing from it but the fonts.
 

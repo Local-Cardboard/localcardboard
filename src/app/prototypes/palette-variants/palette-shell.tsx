@@ -11,7 +11,13 @@ import {
   CommandRow,
   CommandSection,
 } from "@/components/ui/command";
-import { Dialog, DialogBackdrop, DialogPopup, DialogPortal } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogPopup,
+  DialogPortal,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Suggestion } from "@/lib/search/suggest-types";
@@ -677,7 +683,6 @@ export function PaletteShell({
         <DialogBackdrop data-pv="scrim" />
         <DialogPopup
           ref={popupRef}
-          aria-label="Search palette"
           initialFocus={autoFocusInput ? inputRef : popupRef}
           data-pv="palette"
           data-pane-size={paneSize}
@@ -700,6 +705,7 @@ export function PaletteShell({
             });
           }}
         >
+          <DialogTitle className="sr-only">Search palette</DialogTitle>
           <CommandRoot
             shouldFilter={false}
             value={current || `__none__:${noneTick}`}

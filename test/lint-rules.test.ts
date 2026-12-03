@@ -189,12 +189,11 @@ describe("single-owner database boundaries", () => {
 });
 
 // The design-system rules in oxlint.config.ts (decision 130), outtrue's and the
-// design-gaps ones in oxlint-design-rules.mjs: which ones run, where, and that
-// src/components/ui is left out. index-in-sync, the one rule that runs there, has no
-// sample: test/server-render.test.tsx holds the stricter check of the component index.
+// design-gaps ones in oxlint-design-rules.mjs: which ones run, and where. index-in-sync has
+// no sample: test/server-render.test.tsx holds the stricter check of the component index.
 
 const onPage = (element: string) =>
-  `import { cn } from "cn";\nimport { Button } from "@/components/ui/button";\nimport { Combobox } from "@ui-sdk/react/combobox";\nexport const Probe = (props: { tone: string; wide: boolean; className?: string }) => <>{props.tone}<Button /><Combobox />${element}</>;\n`;
+  `import { cn } from "@/lib/cn";\nimport { Button } from "@/components/ui/button";\nimport { Combobox } from "@ui-sdk/react/combobox";\nexport const Probe = (props: { tone: string; wide: boolean; className?: string }) => <>{props.tone}<Button /><Combobox />${element}</>;\n`;
 
 const refusedElements: [string, string][] = [
   ['<div className="p-[13px]" />', "design-system(no-raw-values)"],
@@ -204,6 +203,8 @@ const refusedElements: [string, string][] = [
   ["<div style={{ width: 13 }} />", "design-system(no-inline-style)"],
   ["<button>Search</button>", "design-system(no-rebuilt-primitives)"],
   ['<Button className="rounded-none" />', "design-system(layout-only-classname)"],
+  // A type role on a primitive is a look too: the primitive takes it through a variant.
+  ['<Button className="text-palette-label" />', "design-system(layout-only-classname)"],
   ['<Combobox className="rounded-none" />', "design-system(layout-only-classname)"],
   ['<div className="dark:bg-card" />', "design-system(no-theme-overrides)"],
   // What @shadcn/lint refused and outtrue lets through.
@@ -211,6 +212,18 @@ const refusedElements: [string, string][] = [
   ['<div className="leading-[1.3]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="w-[var(--panel)]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="[mask-type:luminance]" />', "design-gaps(no-arbitrary-values)"],
+  // Tailwind 4's shorthand for the same thing: a scale step, an opacity variable, or a
+  // variable nothing declares.
+  ['<div className="text-(--sand-11)" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="hover:bg-(--broadwater-9)" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="bg-card/(--alpha)" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="w-(--does-not-exist)" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="text-(length:--panel-text)" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="shadow-(--shadow-popover)" />', "design-gaps(no-arbitrary-values)"],
+  [
+    '<div className={cn("mt-4", props.wide && "w-(--panel)")} />',
+    "design-gaps(no-arbitrary-values)",
+  ],
   ['<div className="rounded-huge" />', "design-gaps(no-unknown-classes)"],
   ['<div className="hover:rounded-huge" />', "design-gaps(no-unknown-classes)"],
   ['<div className={cn("mt-4", props.wide && "w-huge")} />', "design-gaps(no-unknown-classes)"],
@@ -224,8 +237,11 @@ const allowedElements = [
   '<div className="group peer/row dark data-[state=open]:mt-2 text-sm font-heading bg-primary" />',
   '<Button className={props.wide ? "w-full" : "w-auto"} />',
   '<Button className={cn("mt-4", props.className)} />',
+  // The theme's own classes, where the shorthand would read their variables in place.
+  '<div className="aspect-card rounded-2xl bg-card text-palette-body text-muted-foreground shadow-popover" />',
+  // Outside the search palette, type sizes are Not decided and keep Tailwind's scale.
+  '<p className="text-xs leading-4 font-medium tracking-tight" />',
 ];
-const shadcnSource = 'export const Probe = () => <div className="text-[0.8rem] rounded-huge" />;\n';
 
 // A library a primitive wraps: Base UI from outtrue's own list, and cmdk, which
 // oxlint.config.ts adds to it.
@@ -235,25 +251,262 @@ const refusedImports = [
 ];
 const allowedImports = ['import type { Command } from "cmdk";\nexport type { Command };'];
 
+// The one cn is src/lib/cn.ts's: the package's own reads a text-palette-<role> class as a
+// colour. No file imports another, a primitive and a prototype included.
+const otherCn = [
+  'import { cn } from "cn";\nexport const classes = cn("mt-4");',
+  'import { cn } from "@/lib/utils";\nexport const classes = cn("mt-4");',
+];
+const cnFiles = [
+  "src/app/probe.tsx",
+  "src/components/ui/probe.tsx",
+  "src/app/prototypes/landing/probe.tsx",
+  "test/probe.ts",
+];
+const ourCn = [
+  {
+    path: "src/app/probe.tsx",
+    code: 'import { cn } from "@/lib/cn";\nexport const classes = cn("mt-4");',
+  },
+  {
+    path: "src/lib/cn.ts",
+    code: 'import { createCn } from "cn/config";\nexport const cn = createCn({});',
+  },
+];
+
+// The parts with no look of their own (src/components/INDEX.md), for the prototypes alone.
+const prototypeParts: [string, string][] = [
+  ["ButtonBase", "button"],
+  ["CommandRoot", "command"],
+  ["CommandField", "command"],
+  ["CommandItems", "command"],
+  ["CommandSection", "command"],
+  ["CommandRow", "command"],
+  ["DialogBackdrop", "dialog"],
+  ["DialogPopup", "dialog"],
+  ["PopoverPortal", "popover"],
+  ["PopoverPositioner", "popover"],
+  ["PopoverPopup", "popover"],
+];
+const withPart = ([part, file]: [string, string]) =>
+  `import { ${part} } from "@/components/ui/${file}";\nexport const Probe = () => <${part} />;\n`;
+const PROTOTYPE = "src/app/prototypes/landing/probe.tsx";
+
+const withIcon = (element: string) =>
+  `import { XIcon } from "lucide-react";\nimport { ButtonBase } from "@/components/ui/button";\nexport const Probe = () => ${element};\n`;
+const unnamedIconButton = withIcon("<ButtonBase><XIcon /></ButtonBase>");
+const namedIconButton = withIcon('<ButtonBase aria-label="Clear search"><XIcon /></ButtonBase>');
+
+// A composable primitive on a page, with every part it needs or one short.
+const composing = (element: string) =>
+  [
+    'import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";',
+    'import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";',
+    'import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogPopup, DialogPortal, DialogTitle, DialogTrigger } from "@/components/ui/dialog";',
+    'import { Drawer, DrawerContent, DrawerDescription, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer";',
+    'import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";',
+    'import { Popover, PopoverContent, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";',
+    'import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";',
+    `export const Probe = (props: { open: boolean; children?: React.ReactNode }) => ${element};`,
+    "export const parts = [ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList, CommandEmpty, CommandInput, CommandItem, CommandList, DialogBackdrop, DialogContent, DialogDescription, DialogPopup, DialogPortal, DialogTitle, DialogTrigger, DrawerContent, DrawerDescription, DrawerTitle, DrawerTrigger, InputGroupAddon, InputGroupButton, InputGroupInput, PopoverContent, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTitle, PopoverTrigger, TooltipContent, TooltipTrigger];",
+    "",
+  ].join("\n");
+const incomplete = [
+  // The dialog src/app/prototypes/palette-variants/palette-shell.tsx had: no title.
+  '<Dialog open={props.open}><DialogPortal><DialogBackdrop /><DialogPopup aria-label="Search" /></DialogPortal></Dialog>',
+  "<Dialog><DialogTrigger>Advanced search</DialogTrigger><DialogContent><DialogDescription>Pick what the bar finds.</DialogDescription></DialogContent></Dialog>",
+  "<Dialog><DialogTrigger>Advanced search</DialogTrigger></Dialog>",
+  "<Drawer><DrawerTrigger>Search area</DrawerTrigger><DrawerContent><DrawerDescription>Only shops inside it count.</DrawerDescription></DrawerContent></Drawer>",
+  "<Popover><PopoverTrigger>Search area</PopoverTrigger></Popover>",
+  "<Popover><PopoverContent><PopoverTitle>Search area</PopoverTitle></PopoverContent></Popover>",
+  "<Tooltip><TooltipTrigger>Advanced search</TooltipTrigger></Tooltip>",
+  '<Command label="Cards"><CommandList><CommandItem>Sol Ring</CommandItem></CommandList></Command>',
+  '<Combobox items={["Sol Ring"]}><ComboboxInput aria-label="Card name" /></Combobox>',
+  '<InputGroup><InputGroupInput aria-label="Card name" /></InputGroup>',
+].map(composing);
+const complete = [
+  '<Dialog open={props.open}><DialogPortal><DialogBackdrop /><DialogPopup><DialogTitle className="sr-only">Search</DialogTitle></DialogPopup></DialogPortal></Dialog>',
+  "<Dialog><DialogTrigger>Advanced search</DialogTrigger><DialogContent><DialogTitle>Advanced search</DialogTitle></DialogContent></Dialog>",
+  "<Drawer><DrawerTrigger>Search area</DrawerTrigger><DrawerContent><DrawerTitle>Search area</DrawerTitle></DrawerContent></Drawer>",
+  "<Popover><PopoverTrigger>Search area</PopoverTrigger><PopoverContent><PopoverTitle>Search area</PopoverTitle></PopoverContent></Popover>",
+  "<Popover><PopoverTrigger>Search area</PopoverTrigger><PopoverPortal><PopoverPositioner><PopoverPopup /></PopoverPositioner></PopoverPortal></Popover>",
+  "<Tooltip><TooltipTrigger>Advanced search</TooltipTrigger><TooltipContent>Pick colours</TooltipContent></Tooltip>",
+  '<Command label="Cards"><CommandInput /><CommandList><CommandEmpty>No cards found</CommandEmpty></CommandList></Command>',
+  '<Combobox items={["Sol Ring"]}><ComboboxInput aria-label="Card name" /><ComboboxContent><ComboboxList>{(name: string) => <ComboboxItem key={name} value={name}>{name}</ComboboxItem>}</ComboboxList></ComboboxContent></Combobox>',
+  '<InputGroup><InputGroupInput aria-label="Card name" /><InputGroupAddon><InputGroupButton>Clear</InputGroupButton></InputGroupAddon></InputGroup>',
+  // A part may come from the caller, so a root that renders its children is left alone.
+  "<Dialog open={props.open}>{props.children}</Dialog>",
+].map(composing);
+
+// Search palette text takes a type role (DESIGN.md, "Typography"): one part of a type style
+// from Tailwind's scale is refused in the palette's files, in a constant too.
+const PALETTE = "src/app/prototypes/search-palette/probe.tsx";
+const typeParts = [
+  '<p className="text-xs text-muted-foreground" />',
+  '<p className="text-sm" />',
+  '<p className="sm:text-base" />',
+  '<p className="text-lg/7" />',
+  '<p className="text-palette-body/6" />',
+  '<p className="leading-4" />',
+  '<p className="tracking-tight" />',
+  '<p className="font-medium" />',
+  '<p className={props.wide ? "text-palette-body" : "text-sm"} />',
+  '<p className={cn("truncate", props.wide && "font-semibold")} />',
+].map(onPage);
+const typePartArbitrary = [
+  '<p className="[font-size:17px]" />',
+  '<p className="text-(length:--custom-size)" />',
+].map(onPage);
+const typePartInConstant = [
+  'import { cn } from "@/lib/cn";',
+  'const meta = "text-xs text-muted-foreground" as const;',
+  'export const Probe = () => <><p className={meta} /><p className={cn(meta, "tabular-nums")} /></>;',
+  "",
+].join("\n");
+const typePartInLocalConstant = [
+  "export function Probe() {",
+  '  const meta = "text-xs text-muted-foreground";',
+  "  return <p className={meta} />;",
+  "}",
+  "",
+].join("\n");
+const typeRoles = [
+  '<p className="truncate text-center font-heading text-palette-row text-muted-foreground tabular-nums uppercase" />',
+  '<p className="text-palette-body font-mono text-foreground" />',
+  '<p className={cn("text-palette-caption", props.wide ? "text-foreground" : "text-muted-foreground")} />',
+].map(onPage);
+
+// The rules that read a primitive's own file, and the import layers, compare the file's path
+// from the run's working folder with src/components/ui, so each of these is linted from its
+// own folder. There the primitives folder holds the probe alone, which has no line in the
+// component index: index-in-sync says so each time and is left out of what is compared.
+const PRIMITIVE = "src/components/ui/probe.tsx";
+const inPrimitive = (body: string) =>
+  `import { cva, type VariantProps } from "class-variance-authority";\nimport { cn } from "@/lib/cn";\nexport const probeVariants = cva("inline-flex", { variants: { size: { default: "h-5", palette: "h-6" } } });\nexport type Size = VariantProps<typeof probeVariants>;\n${body}\n`;
+const refusedPrimitives: { path: string; code: string; rule: string }[] = [
+  {
+    path: PRIMITIVE,
+    code: inPrimitive(
+      'export function Probe({ className, ...props }: React.ComponentProps<"kbd">) { return <kbd {...props} />; }',
+    ),
+    rule: "design-system(classname-passthrough)",
+  },
+  {
+    path: PRIMITIVE,
+    code: inPrimitive(
+      "export function Probe({ size }: { size: string }) { return <kbd data-size={size} />; }",
+    ),
+    rule: "design-system(closed-variants)",
+  },
+  {
+    path: PRIMITIVE,
+    code: inPrimitive(
+      "export function Probe({ large }: { large?: boolean }) { return <kbd data-large={large} />; }",
+    ),
+    rule: "design-system(no-boolean-variants)",
+  },
+  {
+    path: "src/components/ui/pricing-card.tsx",
+    code: inPrimitive("export function PricingCard() { return <div />; }"),
+    rule: "design-system(primitive-naming)",
+  },
+  {
+    path: PRIMITIVE,
+    code: 'import { ShopStock } from "@/components/shop-stock";\nexport const Probe = ShopStock;\n',
+    rule: "design-system(one-way-imports)",
+  },
+  {
+    path: PRIMITIVE,
+    code: 'import HomeScreen from "@/app/page";\nexport const Probe = HomeScreen;\n',
+    rule: "design-system(one-way-imports)",
+  },
+  {
+    path: "src/components/shop-stock.tsx",
+    code: 'import HomeScreen from "../app/page";\nexport const Probe = HomeScreen;\n',
+    rule: "design-system(one-way-imports)",
+  },
+];
+const allowedPrimitives = [
+  {
+    path: PRIMITIVE,
+    code: inPrimitive(
+      'import { Button } from "@/components/ui/button";\nexport function Probe({ className, size, ...props }: React.ComponentProps<"kbd"> & Size) { return <kbd className={cn(probeVariants({ size }), className)} {...props}><Button /></kbd>; }',
+    ),
+  },
+  // shadcn's own source as its CLI writes it (decision 89): the rules for a page's classes
+  // don't read it.
+  {
+    path: PRIMITIVE,
+    code: 'export const Probe = () => <div className="text-[0.8rem] rounded-huge origin-(--transform-origin) aspect-(--ratio) bg-(--drawer-bleed-background,var(--color-popover))" />;\n',
+  },
+  {
+    path: "src/components/shop-stock.tsx",
+    code: 'import { Button } from "@/components/ui/button";\nexport const ShopStock = () => <Button />;\n',
+  },
+  {
+    path: "src/app/shops/page.tsx",
+    code: 'import { ShopStock } from "@/components/shop-stock";\nexport default ShopStock;\n',
+  },
+];
+
 const designCases = [
   ...[...refusedElements.map(([element]) => element), ...allowedElements].map((element) => ({
     path: "src/app/probe.tsx",
     code: onPage(element),
   })),
   ...[...refusedImports, ...allowedImports].map((code) => ({ path: "src/app/probe.tsx", code })),
-  { path: "src/components/ui/probe.tsx", code: shadcnSource },
+  ...cnFiles.flatMap((path) => otherCn.map((code) => ({ path, code }))),
+  ...ourCn,
+  ...prototypeParts.flatMap((part) => [
+    { path: "src/app/probe.tsx", code: withPart(part) },
+    { path: "src/components/shop-stock.tsx", code: withPart(part) },
+    { path: PROTOTYPE, code: withPart(part) },
+  ]),
+  ...[unnamedIconButton, namedIconButton].map((code) => ({ path: PROTOTYPE, code })),
+  ...[...incomplete, ...complete].map((code) => ({ path: PROTOTYPE, code })),
+  ...[
+    ...typeParts,
+    ...typePartArbitrary,
+    typePartInConstant,
+    typePartInLocalConstant,
+    ...typeRoles,
+  ].map((code) => ({ path: PALETTE, code })),
+  { path: PROTOTYPE, code: typeParts[0]! },
+  ...[...refusedPrimitives, ...allowedPrimitives].map(({ path, code }) => ({
+    path,
+    code,
+    fromItsFolder: true,
+  })),
 ];
 
-// The design-system rules that linting the text as that file reports, one a finding.
-function designRules(path: string, code: string): string[] {
-  return findings({ path, code })
-    .map((finding) => finding.rule)
-    .filter((rule) => rule.startsWith("design-system(") || rule.startsWith("design-gaps("));
+// What the design-system rules report when linting the text as that file, and their names,
+// one a finding.
+function designFindings(path: string, code: string): Finding[] {
+  return findings({ path, code }).filter(
+    ({ rule }) => rule.startsWith("design-system(") || rule.startsWith("design-gaps("),
+  );
 }
+
+function designRules(path: string, code: string): string[] {
+  return designFindings(path, code).map((finding) => finding.rule);
+}
+
+const DEPRECATED = ["design-system(no-deprecated)"];
 
 describe("the design-system rules on the site's code", () => {
   it.each(refusedElements)("refuses %s", (element, rule) => {
     expect(designRules("src/app/probe.tsx", onPage(element))).toEqual([rule]);
+  });
+
+  it("points colour scale shorthand to Tier 2 semantic tokens", () => {
+    expect(
+      designFindings("src/app/probe.tsx", onPage('<div className="text-(--sand-11)" />')),
+    ).toEqual([
+      {
+        rule: "design-gaps(no-arbitrary-values)",
+        text: expect.stringContaining("Tier 2 token"),
+      },
+    ]);
   });
 
   it.each(allowedElements)("allows %s", (element) => {
@@ -268,8 +521,91 @@ describe("the design-system rules on the site's code", () => {
     expect(designRules("src/app/probe.tsx", code)).toEqual([]);
   });
 
-  it("leaves shadcn's own source in src/components/ui alone", () => {
-    expect(designRules("src/components/ui/probe.tsx", shadcnSource)).toEqual([]);
+  it.each(cnFiles)("refuses a cn that isn't src/lib/cn.ts's in %s, and names ours", (path) => {
+    for (const code of otherCn) {
+      expect(designFindings(path, code)).toEqual([
+        { rule: DEPRECATED[0], text: expect.stringContaining("Import from @/lib/cn.") },
+      ]);
+    }
+  });
+
+  it.each(ourCn)("allows the cn import in $path", ({ path, code }) => {
+    expect(designRules(path, code)).toEqual([]);
+  });
+});
+
+describe("the parts with no look of their own", () => {
+  it.each(prototypeParts)("refuses %s outside src/app/prototypes", (part, file) => {
+    const code = withPart([part, file]);
+    expect(designRules("src/app/probe.tsx", code)).toEqual(DEPRECATED);
+    expect(designRules("src/components/shop-stock.tsx", code)).toEqual(DEPRECATED);
+  });
+
+  it("names the styled part to use", () => {
+    const [refusal] = designFindings("src/app/probe.tsx", withPart(prototypeParts[0]!));
+    expect(refusal?.text).toContain("Use Button (ButtonBase has no look");
+  });
+
+  it.each(prototypeParts)("allows %s in a prototype", (part, file) => {
+    expect(designRules(PROTOTYPE, withPart([part, file]))).toEqual([]);
+  });
+
+  it("holds an icon-only ButtonBase to a label, as it holds Button", () => {
+    expect(designRules(PROTOTYPE, unnamedIconButton)).toEqual(["design-system(icon-button-label)"]);
+    expect(designRules(PROTOTYPE, namedIconButton)).toEqual([]);
+  });
+});
+
+describe("a composable primitive on a page", () => {
+  it.each(incomplete)("refuses one that lacks a part: %s", (code) => {
+    expect(designRules(PROTOTYPE, code)).toEqual(["design-system(complete-composition)"]);
+  });
+
+  it.each(complete)("allows one with every part: %s", (code) => {
+    expect(designRules(PROTOTYPE, code)).toEqual([]);
+  });
+});
+
+describe("search palette text", () => {
+  it.each(typeParts)("refuses one part of a type style: %s", (code) => {
+    expect(designFindings(PALETTE, code)).toEqual([
+      {
+        rule: "design-gaps(palette-type-roles)",
+        text: expect.stringContaining("Use the text-palette-<role> class"),
+      },
+    ]);
+  });
+
+  it("refuses it in a constant the className names, once", () => {
+    expect(designRules(PALETTE, typePartInConstant)).toEqual(["design-gaps(palette-type-roles)"]);
+    expect(designRules(PALETTE, typePartInLocalConstant)).toEqual([
+      "design-gaps(palette-type-roles)",
+    ]);
+  });
+
+  it.each(typePartArbitrary)("refuses arbitrary font properties too: %s", (code) => {
+    expect(designRules(PALETTE, code)).toContain("design-gaps(palette-type-roles)");
+  });
+
+  it.each(typeRoles)("allows a type role with a colour, a family and figures: %s", (code) => {
+    expect(designRules(PALETTE, code)).toEqual([]);
+  });
+
+  it("leaves Tailwind's scale to the other prototypes", () => {
+    expect(designRules(PROTOTYPE, typeParts[0]!)).toEqual([]);
+  });
+});
+
+describe("a primitive's own file, and the import layers", () => {
+  const rules = (path: string, code: string) =>
+    designRules(path, code).filter((rule) => rule !== "design-system(index-in-sync)");
+
+  it.each(refusedPrimitives)("refuses $rule in $path", ({ path, code, rule }) => {
+    expect(rules(path, code)).toEqual([rule]);
+  });
+
+  it.each(allowedPrimitives)("allows $path: $code", ({ path, code }) => {
+    expect(rules(path, code)).toEqual([]);
   });
 });
 

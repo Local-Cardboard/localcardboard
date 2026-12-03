@@ -452,29 +452,32 @@ function Hints() {
     <div data-takeover="hints">
       <span className="flex items-center gap-2">
         <KbdGroup>
-          <Kbd aria-label="Up arrow">
+          <Kbd size="palette" aria-label="Up arrow">
             <ArrowUpIcon />
           </Kbd>
-          <Kbd aria-label="Down arrow">
+          <Kbd size="palette" aria-label="Down arrow">
             <ArrowDownIcon />
           </Kbd>
         </KbdGroup>
         <span>Move</span>
       </span>
       <span className="flex items-center gap-2">
-        <Kbd>Enter</Kbd>
+        <Kbd size="palette">Enter</Kbd>
         <span>Open</span>
       </span>
       <span className="flex items-center gap-2">
-        <Kbd>Esc</Kbd>
+        <Kbd size="palette">Esc</Kbd>
         <span>Close</span>
       </span>
     </div>
   );
 }
 
-const plainText = "min-w-0 truncate text-sm";
-const note = "px-2 py-2 text-sm text-muted-foreground";
+// Type roles (DESIGN.md, "Typography"): a set's or shop's name in a row, a message in the
+// list, and a row's trailing detail.
+const plainText = "min-w-0 truncate text-palette-row";
+const note = "px-2 py-2 text-palette-body text-muted-foreground";
+const trailing = "ml-auto shrink-0 text-palette-body";
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: "cards", label: "Cards" },
@@ -584,7 +587,9 @@ function Pills({ scope, onScope }: { scope: Scope; onScope: (s: Scope) => void }
   );
 }
 
-const meta = "text-xs leading-4 text-muted-foreground";
+// A preview pane's metadata and address lines, and its glance details.
+const paneText = "text-palette-body text-muted-foreground";
+const paneCaption = "text-palette-caption text-muted-foreground";
 
 const HINT: Record<Scope, string> = {
   cards: "Point at a name to see its card.",
@@ -660,10 +665,10 @@ function SetPane({ set }: { set: SetItem }) {
           )}
         </div>
         <p data-takeover="set-title">{set.name}</p>
-        <p className={cn(meta, "tabular-nums")}>
+        <p className={cn(paneText, "tabular-nums")}>
           {set.code.toUpperCase()} · {formatDay(set.released)}
         </p>
-        <p className={cn(meta, "tabular-nums")}>
+        <p className={cn(paneText, "tabular-nums")}>
           {d ? `${d.cards.toLocaleString("en-US")} cards` : " "}
         </p>
       </div>
@@ -679,7 +684,7 @@ function SetPane({ set }: { set: SetItem }) {
                 className="absolute inset-0 size-full object-contain"
               />
             </div>
-            <p className={cn("truncate", meta)}>Most played in Commander</p>
+            <p className={cn("truncate", paneCaption)}>Most played in Commander</p>
           </div>
         )}
       </div>
@@ -832,8 +837,8 @@ function ShopPane({ shop }: { shop: ShopItem }) {
         <p data-takeover="shop-title">{shop.name}</p>
         <p
           className={cn(
-            "flex items-center gap-1.5 text-xs leading-4",
-            status?.open ? "font-medium text-foreground" : "text-muted-foreground",
+            "flex items-center gap-1.5 text-palette-body",
+            status?.open ? "text-foreground" : "text-muted-foreground",
           )}
         >
           {status && (
@@ -849,27 +854,27 @@ function ShopPane({ shop }: { shop: ShopItem }) {
         </p>
       </div>
       <div className="flex flex-col gap-0.5">
-        <p className={meta}>{shop.street}</p>
-        <p className={meta}>
+        <p className={paneText}>{shop.street}</p>
+        <p className={paneText}>
           {shop.place}
           {d ? ` ${d.postalCode}` : ""}
         </p>
-        {shop.phone && <p className={cn(meta, "tabular-nums")}>{shop.phone}</p>}
-        {d && <p className={cn("truncate", meta)}>{siteName(d.website)}</p>}
+        {shop.phone && <p className={cn(paneText, "tabular-nums")}>{shop.phone}</p>}
+        {d && <p className={cn("truncate", paneText)}>{siteName(d.website)}</p>}
       </div>
       {events.length > 0 && (
         <div className="flex min-h-0 flex-col gap-2 border-t border-border pt-3">
-          <p className={meta}>Weekly events</p>
+          <p className="text-palette-label-sm text-muted-foreground">Weekly events</p>
           {events.slice(0, 3).map((e, i) => (
             <div key={`${e.day}-${e.startsAt}-${e.label}-${i}`} className="flex flex-col">
               <p data-takeover="event-title">{e.label}</p>
-              <p className={cn(meta, "tabular-nums")}>
+              <p className={cn(paneCaption, "tabular-nums")}>
                 {dayWord(now, e.at)} · {clock(e.at)}
                 {fee(e.feeCents)}
               </p>
             </div>
           ))}
-          {events.length > 3 && <p className={meta}>{events.length - 3} more each week</p>}
+          {events.length > 3 && <p className={paneCaption}>{events.length - 3} more each week</p>}
         </div>
       )}
     </aside>
@@ -1384,7 +1389,13 @@ function TakeoverStage({
               width={goo.pillRectW}
               height={36}
             />
-            <circle ref={gooCircleRef} cx={goo.advEndCx} cy={goo.advCy} r={goo.advR} />
+            <circle
+              ref={gooCircleRef}
+              data-takeover="goo-advanced"
+              cx={goo.advEndCx}
+              cy={goo.advCy}
+              r={goo.advR}
+            />
           </g>
         </svg>
       )}
@@ -1753,7 +1764,8 @@ function PaletteInner({
             data-takeover="row"
           >
             <span className={plainText}>
-              Search for <span className="font-medium">{typed}</span>
+              <span className="text-muted-foreground">Search for </span>
+              {typed}
             </span>
           </CommandRow>
         );
@@ -1793,7 +1805,7 @@ function PaletteInner({
             )}
           </span>
           <span className={plainText}>{s.name}</span>
-          <span className="ml-auto shrink-0 text-xs text-muted-foreground uppercase tabular-nums">
+          <span className={cn(trailing, "text-muted-foreground uppercase tabular-nums")}>
             {s.code}
           </span>
         </CommandRow>
@@ -1807,7 +1819,7 @@ function PaletteInner({
           data-takeover="row"
         >
           <span className={plainText}>{s.name}</span>
-          <span className="ml-auto shrink-0 text-xs text-muted-foreground">{s.place}</span>
+          <span className={cn(trailing, "text-muted-foreground")}>{s.place}</span>
         </CommandRow>
       ));
     }
@@ -1905,7 +1917,7 @@ function PaletteInner({
             <div
               ref={clearMirrorRef}
               data-t-clear-mirror=""
-              className="text-base sm:text-sm"
+              className="text-palette-input"
               aria-hidden="true"
             >
               {clearDissolve.clearedText}
@@ -1913,7 +1925,7 @@ function PaletteInner({
             <div
               ref={clearPlaceholderRef}
               data-t-clear-placeholder=""
-              className="text-base sm:text-sm"
+              className="text-palette-input"
               aria-hidden="true"
             >
               {placeholderText}
@@ -1970,7 +1982,7 @@ function PaletteInner({
                           )}
                         </span>
                         <span className={plainText}>{s.name}</span>
-                        <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                        <span className={cn(trailing, "text-muted-foreground tabular-nums")}>
                           {monthOf(s.released)}
                         </span>
                       </CommandRow>
@@ -1990,7 +2002,8 @@ function PaletteInner({
                         {state && (
                           <span
                             className={cn(
-                              "ml-auto shrink-0 text-xs tabular-nums",
+                              trailing,
+                              "tabular-nums",
                               state.open ? "text-foreground" : "text-muted-foreground",
                             )}
                           >
@@ -2082,25 +2095,31 @@ export function Palette({
   );
   const viewport = useViewport(open);
 
-  const defaultWidth = Math.min(392, viewport.width - 16);
-  const bar = anchor ?? {
-    top: 8,
-    left: (viewport.width - defaultWidth) / 2,
-    width: defaultWidth,
-    height: 40,
-  };
-  // The open palette's size comes from --search-palette-width and --search-palette-height
-  // (720 x 576), so the detail pane's 324px leaves the main column its 396px. Read once per open
-  // (openKey rises with each one) and kept while closing, so the close animates from the size
-  // the palette opened at, at any root font size.
-  const [paletteSize, setPaletteSize] = React.useState({ openKey: -1, width: 720, height: 576 });
+  // The open palette's size comes from --search-palette-width, --search-palette-height and
+  // --search-palette-header-height (720 x 576, 48px header), so the detail pane's 324px leaves
+  // the main column its 396px. Read once per open (openKey rises with each one) and kept while
+  // closing, so the close animates from the size the palette opened at, at any root font size.
+  const [paletteSize, setPaletteSize] = React.useState({
+    openKey: -1,
+    width: 720,
+    height: 576,
+    headerHeight: 48,
+  });
   if (open && paletteSize.openKey !== openKey) {
     setPaletteSize({
       openKey,
       width: readCssLength("--search-palette-width", 720),
       height: readCssLength("--search-palette-height", 576),
+      headerHeight: readCssLength("--search-palette-header-height", 48),
     });
   }
+  const defaultWidth = Math.min(392, viewport.width - 16);
+  const bar = anchor ?? {
+    top: 8,
+    left: (viewport.width - defaultWidth) / 2,
+    width: defaultWidth,
+    height: paletteSize.headerHeight,
+  };
   const paletteWidth = paletteSize.width;
   const paletteHeight = paletteSize.height;
   const targetWidth = Math.min(paletteWidth, viewport.width - 16);

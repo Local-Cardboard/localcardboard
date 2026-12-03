@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buttonVariants } from "@/components/ui/button";
 import { ASPECT_TOKENS, cn, PALETTE_TYPE_ROLES, SHADOW_TOKENS, TRACKING_TOKENS } from "@/lib/cn";
 
 const css = readFileSync("src/app/globals.css", "utf8");
@@ -28,7 +27,10 @@ describe("cn with the search palette type roles", () => {
     );
   });
 
-  it("lets a role replace a primitive's size, line height, weight and tracking", () => {
+  // As inside a primitive, where a variant's role follows the classes every size shares. A
+  // page never passes a role to a primitive's className (layout-only-classname): the
+  // primitive takes it through a variant, as Kbd does (test/server-render.test.tsx).
+  it("lets a role replace the size, line height, weight and tracking before it", () => {
     expect(cn("text-sm text-primary-foreground", "text-palette-label")).toBe(
       "text-primary-foreground text-palette-label",
     );
@@ -36,13 +38,9 @@ describe("cn with the search palette type roles", () => {
       "text-muted-foreground text-palette-label-sm",
     );
     expect(cn("font-medium tracking-tight", "text-palette-title")).toBe("text-palette-title");
-    const button = cn(buttonVariants(), "text-palette-body").split(" ");
-    expect(button).toContain("text-palette-body");
-    expect(
-      button.filter((c) =>
-        /^(text-(xs|sm|base)|font-(medium|semibold)|leading-|tracking-)/.test(c),
-      ),
-    ).toEqual([]);
+    expect(cn("text-xs leading-4 font-medium tracking-kbd", "text-palette-label-sm")).toBe(
+      "text-palette-label-sm",
+    );
   });
 
   it("lets a later size replace a role, and keeps a later weight", () => {

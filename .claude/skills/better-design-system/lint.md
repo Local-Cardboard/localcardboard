@@ -35,14 +35,15 @@ outtrue ships three configs: `base` has the three rules to start with, `recommen
 
 ## This project's additions
 
-outtrue leaves four mistakes through that @shadcn/lint caught. Local Cardboard closes them with the `design-gaps` plugin in `oxlint-design-rules.mjs` (decision 130):
+outtrue leaves four mistakes through that @shadcn/lint caught. Local Cardboard closes them with the `design-gaps` plugin in `oxlint-design-rules.mjs` (decision 130), which also holds the search palette's text to its type roles:
 
 | Rule | Fails on |
 | --- | --- |
-| `no-arbitrary-values` | Any other arbitrary value or property: `w-[calc(100%-1rem)]`, `leading-[1.3]`, `w-[var(--panel)]`, `[mask-type:luminance]`. A px or rem length and a colour are `no-raw-values`'s |
+| `no-arbitrary-values` | Any other arbitrary value or property: `w-[calc(100%-1rem)]`, `leading-[1.3]`, `w-[var(--panel)]`, `[mask-type:luminance]`, and Tailwind 4's shorthand for a CSS variable, `w-(--panel)`, `text-(--sand-11)` or `bg-card/(--alpha)`. A px or rem length and a colour are `no-raw-values`'s |
 | `no-unknown-classes` | A class Tailwind can't generate from `src/app/globals.css`, such as `rounded-huge`. `group`, `peer`, their named forms and `dark` pass |
 | `no-style-elements` | A `<style>` element |
 | `require-static-classes` | A `className` on a design-system component built at runtime: `{tone}`, `{"mt-" + tone}`, `cn("mt-4", tone)`. String literals, conditions between them and the caller's own `className` pass |
+| `palette-type-roles` | In `src/app/prototypes/search-palette/`, one part of a type style from Tailwind's scale (`text-sm`, `leading-4`, `tracking-tight`, `font-medium`), a `/leading` modifier on a role (`text-palette-body/6`) or an arbitrary font property, including module or local `const` bindings a `className` names. A `text-palette-<role>` class, a colour, `font-heading` and `tabular-nums` pass |
 
 ## Set up
 

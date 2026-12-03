@@ -156,6 +156,64 @@ const testExports = {
   message: "A test file exports nothing; put a shared helper in a module of its own.",
 };
 
+// The one cn (src/lib/cn.ts) knows the theme's own classes, so no file imports the package's
+// own cn or shadcn's old path. src/lib/cn.ts builds it from "cn/config", which stays allowed.
+const CN_IMPORTS = { cn: "@/lib/cn", "@/lib/utils": "@/lib/cn" };
+
+// The parts with no look of their own, which only the prototypes use (src/components/INDEX.md;
+// LCB-270). Each names the styled part every other screen takes instead.
+const PROTOTYPE_ONLY = "has no look and is for src/app/prototypes/ only";
+const PROTOTYPE_PARTS = Object.fromEntries(
+  [
+    ["ButtonBase", "Button"],
+    ["CommandRoot", "Command"],
+    ["CommandField", "CommandInput"],
+    ["CommandItems", "CommandList"],
+    ["CommandSection", "CommandGroup"],
+    ["CommandRow", "CommandItem"],
+    ["DialogBackdrop", "DialogContent, which renders its own overlay"],
+    ["DialogPopup", "DialogContent"],
+    ["PopoverPortal", "PopoverContent, which renders its own portal and positioner"],
+    ["PopoverPositioner", "PopoverContent, which renders its own portal and positioner"],
+    ["PopoverPopup", "PopoverContent"],
+  ].map(([part, styled]) => [part, `${styled} (${part} ${PROTOTYPE_ONLY})`]),
+);
+
+// The parts a composable primitive needs on a page, for design-system/complete-composition. A
+// nested list is met by any one of its names. The rule passes over a component whose direct
+// child is a component it wasn't told about, since a part may come from inside that child. So
+// each optional part that sits right under the root is named too, in a last list that the
+// component's first required part already meets.
+function composed(required: (string | string[])[], underRoot: string[] = []) {
+  return underRoot.length > 0 ? [...required, [required[0]!, ...underRoot].flat()] : required;
+}
+const COMPOSITION_PARTS = {
+  // The title names the dialog for a screen reader; className="sr-only" hides one from sight.
+  Dialog: composed(
+    [["DialogContent", "DialogPopup"], "DialogTitle"],
+    ["DialogTrigger", "DialogPortal", "DialogClose"],
+  ),
+  Drawer: composed(
+    ["DrawerContent", "DrawerTitle"],
+    ["DrawerTrigger", "DrawerPortal", "DrawerClose"],
+  ),
+  Popover: composed([["PopoverContent", "PopoverPopup"], "PopoverTrigger"], ["PopoverPortal"]),
+  Tooltip: composed(["TooltipTrigger", "TooltipContent"]),
+  Command: composed(["CommandInput", "CommandList"]),
+  Combobox: composed([
+    ["ComboboxInput", "ComboboxChips", "ComboboxTrigger"],
+    "ComboboxContent",
+    "ComboboxList",
+  ]),
+  InputGroup: composed(
+    [["InputGroupInput", "InputGroupTextarea"], "InputGroupAddon"],
+    ["InputGroupButton", "InputGroupText"],
+  ),
+};
+
+// Imports go one way: a primitive never imports a composite or a page, nor a composite a page.
+const LAYERS = { layers: ["src/components/ui", "src/components", "src/app"] };
+
 export default defineConfig({
   plugins: ["typescript", "react", "jsx-a11y", "import"],
   jsPlugins: [
@@ -284,16 +342,26 @@ export default defineConfig({
     },
     {
       // outtrue (decision 130). src/components/ui is left out, shadcn's own source as
-      // its CLI writes it (decision 89): the rules hold the pages that use it.
+      // its CLI writes it (decision 89): these rules hold the pages that use it, and the
+      // next block holds the primitives themselves.
       files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
       excludeFiles: ["src/components/ui/**"],
       rules: {
-        // outtrue's recommended config, by name so an upgrade adds no rule unseen.
-        "design-system/classname-passthrough": "error",
-        "design-system/closed-variants": "error",
-        "design-system/icon-button-label": "error",
+        // outtrue's recommended config, by name so an upgrade adds no rule unseen. Its three
+        // rules for a primitive's own file are in the next block. Beyond it here:
+        // complete-composition and no-deprecated, which do nothing until given their lists.
+        // The parts are shadcn's, so a ui-sdk component of the same name isn't held to them.
+        "design-system/complete-composition": [
+          "error",
+          { parts: COMPOSITION_PARTS, primitives: ["src/components/ui"] },
+        ],
+        "design-system/icon-button-label": ["error", { components: ["Button", "ButtonBase"] }],
         "design-system/known-tokens": "error",
         "design-system/layout-only-classname": "error",
+        "design-system/no-deprecated": [
+          "error",
+          { imports: CN_IMPORTS, components: PROTOTYPE_PARTS },
+        ],
         "design-system/no-duplicate-primitives": "error",
         "design-system/no-important": "error",
         "design-system/no-raw-values": "error",
@@ -301,7 +369,6 @@ export default defineConfig({
         "design-system/no-rebuilt-primitives": "error",
         "design-system/no-template-classname": "error",
         "design-system/prefer-shorthand": "error",
-        "design-system/primitive-naming": "error",
         // outtrue's own list, and cmdk, which src/components/ui/command.tsx wraps.
         "design-system/wrapped-libraries": [
           "error",
@@ -329,19 +396,38 @@ export default defineConfig({
         "design-gaps/no-style-elements": "error",
         "design-gaps/no-unknown-classes": "error",
         "design-gaps/require-static-classes": "error",
-        "design-system/one-way-imports": [
-          "error",
-          { layers: ["src/components/ui", "src/components", "src/app"] },
-        ],
+        "design-system/one-way-imports": ["error", LAYERS],
       },
     },
     {
-      // The one outtrue rule that reads shadcn's source: each file in src/components/ui
-      // has its line in the component index, and each line there still has its file.
+      // The outtrue rules that read a primitive's own file. Each file in src/components/ui
+      // has its line in the component index, and each line there still has its file. A
+      // primitive hands its className on to an element, types variant and size as closed
+      // sets, takes no boolean for a look, is named for what it is, and imports nothing
+      // from a composite or a page. All but the import rules pass over a file outside
+      // settings.primitives, so they are switched on here alone.
       files: ["src/components/ui/**"],
       rules: {
         "design-system/index-in-sync": ["error", { index: "src/components/INDEX.md" }],
+        "design-system/classname-passthrough": "error",
+        "design-system/closed-variants": "error",
+        "design-system/no-boolean-variants": "error",
+        "design-system/primitive-naming": "error",
+        "design-system/one-way-imports": ["error", LAYERS],
+        "design-system/no-deprecated": ["error", { imports: CN_IMPORTS }],
       },
+    },
+    {
+      // The prototypes may use the parts with no look (LCB-270), so only the imports hold.
+      files: ["src/app/prototypes/**"],
+      rules: {
+        "design-system/no-deprecated": ["error", { imports: CN_IMPORTS }],
+      },
+    },
+    {
+      // Search palette text takes a text-palette-<role> class (DESIGN.md, "Typography").
+      files: ["src/app/prototypes/search-palette/**"],
+      rules: { "design-gaps/palette-type-roles": "error" },
     },
     {
       // Rules that need TypeScript's types, from tsrs-lint when `npm run lint` passes
