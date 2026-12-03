@@ -190,9 +190,55 @@
   --search-palette-footer-height: var(--space-9);
   --search-palette-main-width: 24.75rem;
   --search-palette-detail-width: 20.25rem;
-  --search-palette-tabs-width: 12.625rem;
+  --search-palette-tabs-width: 14rem;
+  --search-palette-tabs-height: var(--space-7);
   --search-palette-card-image-width: 16.5rem;
   --search-palette-card-image-height: 23rem;
+
+  /* Search palette type roles (DESIGN.md, "Typography"). Sizes are tuned to Commissioner's small
+     x-height (0.496 of the size): 13/15/17 px look like Material's 12/14/16 px set in Roboto. Line
+     heights sit on the 4 px grid. Use text-palette-<role>, which sets size, line height, weight and
+     letter spacing together; never text-xs/sm/base or a literal size inside the palette. */
+  /* Preview pane title: printing set, set or shop name. */
+  --text-palette-title: 1.25rem;
+  --text-palette-title--line-height: 1.75rem;
+  --text-palette-title--font-weight: 600;
+  --text-palette-title--letter-spacing: -0.01em;
+  /* Search and filter input text. */
+  --text-palette-input: 1.0625rem;
+  --text-palette-input--line-height: 1.5rem;
+  --text-palette-input--font-weight: 400;
+  /* Result row names: card (font-heading), set and shop (font-sans). */
+  --text-palette-row: 1.0625rem;
+  --text-palette-row--line-height: 1.5rem;
+  --text-palette-row--font-weight: 400;
+  /* Name and price inside a card, such as a shop stock card. Prices add tabular-nums. */
+  --text-palette-card-title: 0.9375rem;
+  --text-palette-card-title--line-height: 1.25rem;
+  --text-palette-card-title--font-weight: 600;
+  --text-palette-card-title--letter-spacing: -0.01em;
+  /* Buttons, links and the back control. */
+  --text-palette-label: 0.9375rem;
+  --text-palette-label--line-height: 1.25rem;
+  --text-palette-label--font-weight: 500;
+  /* Reading text: pane metadata, address lines, messages, a row's trailing details. */
+  --text-palette-body: 0.9375rem;
+  --text-palette-body--line-height: 1.25rem;
+  --text-palette-body--font-weight: 400;
+  /* Segmented tabs, group headings, keycaps and stock status. */
+  --text-palette-label-sm: 0.8125rem;
+  --text-palette-label-sm--line-height: 1rem;
+  --text-palette-label-sm--font-weight: 500;
+  --text-palette-label-sm--letter-spacing: 0.01em;
+  /* Glance metadata: shop-card details, hint labels, freshness, distance. Never a sentence. */
+  --text-palette-caption: 0.8125rem;
+  --text-palette-caption--line-height: 1rem;
+  --text-palette-caption--font-weight: 400;
+  /* One headline number, such as cards in stock. Add tabular-nums. */
+  --text-palette-stat: 1.5rem;
+  --text-palette-stat--line-height: 2rem;
+  --text-palette-stat--font-weight: 600;
+  --text-palette-stat--letter-spacing: -0.02em;
 
   /* Surface elevation, selection rings and image outlines (light). */
   --shadow-popover: 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);
@@ -323,6 +369,38 @@ body {
   --tracking-kbd: var(--tracking-kbd);
   --shadow-tab-active: var(--shadow-tab-active);
   --shadow-selection-ring: var(--shadow-selection-ring);
+
+  --text-palette-title: var(--text-palette-title);
+  --text-palette-title--line-height: var(--text-palette-title--line-height);
+  --text-palette-title--font-weight: var(--text-palette-title--font-weight);
+  --text-palette-title--letter-spacing: var(--text-palette-title--letter-spacing);
+  --text-palette-input: var(--text-palette-input);
+  --text-palette-input--line-height: var(--text-palette-input--line-height);
+  --text-palette-input--font-weight: var(--text-palette-input--font-weight);
+  --text-palette-row: var(--text-palette-row);
+  --text-palette-row--line-height: var(--text-palette-row--line-height);
+  --text-palette-row--font-weight: var(--text-palette-row--font-weight);
+  --text-palette-card-title: var(--text-palette-card-title);
+  --text-palette-card-title--line-height: var(--text-palette-card-title--line-height);
+  --text-palette-card-title--font-weight: var(--text-palette-card-title--font-weight);
+  --text-palette-card-title--letter-spacing: var(--text-palette-card-title--letter-spacing);
+  --text-palette-label: var(--text-palette-label);
+  --text-palette-label--line-height: var(--text-palette-label--line-height);
+  --text-palette-label--font-weight: var(--text-palette-label--font-weight);
+  --text-palette-body: var(--text-palette-body);
+  --text-palette-body--line-height: var(--text-palette-body--line-height);
+  --text-palette-body--font-weight: var(--text-palette-body--font-weight);
+  --text-palette-label-sm: var(--text-palette-label-sm);
+  --text-palette-label-sm--line-height: var(--text-palette-label-sm--line-height);
+  --text-palette-label-sm--font-weight: var(--text-palette-label-sm--font-weight);
+  --text-palette-label-sm--letter-spacing: var(--text-palette-label-sm--letter-spacing);
+  --text-palette-caption: var(--text-palette-caption);
+  --text-palette-caption--line-height: var(--text-palette-caption--line-height);
+  --text-palette-caption--font-weight: var(--text-palette-caption--font-weight);
+  --text-palette-stat: var(--text-palette-stat);
+  --text-palette-stat--line-height: var(--text-palette-stat--line-height);
+  --text-palette-stat--font-weight: var(--text-palette-stat--font-weight);
+  --text-palette-stat--letter-spacing: var(--text-palette-stat--letter-spacing);
 }
 
 .dark {
