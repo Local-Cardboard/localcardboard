@@ -244,15 +244,18 @@
   --text-palette-stat--letter-spacing: -0.02em;
 
   /* Surface elevation, selection rings and image outlines (light). */
-  /* A translucent 1px ring draws the edge, so it works on any backdrop (no solid border). */
+  /* A translucent 1px ring draws each raised edge, so it works on any backdrop (no solid border).
+     Ring strengths are measured, not guessed (DESIGN.md, "Elevation"): 15% black renders as
+     visibly as --border (CIELAB ΔL* 12.6) and 19% as --border-default (16.5). Drops follow
+     Primer and Radix Themes (8-12% black). */
   --shadow-popover:
-    0 0 0 1px rgb(0 0 0 / 0.08), 0 20px 50px -12px rgb(0 0 0 / 0.25),
+    0 0 0 1px rgb(0 0 0 / 0.15), 0 20px 50px -12px rgb(0 0 0 / 0.25),
     0 4px 16px -4px rgb(0 0 0 / 0.1);
   --shadow-card:
-    inset 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 6px -2px rgb(0 0 0 / 0.04);
+    inset 0 0 0 1px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.1);
   --shadow-card-hover:
-    inset 0 0 0 1px rgb(0 0 0 / 0.14), 0 2px 4px rgb(0 0 0 / 0.07),
-    0 4px 10px -2px rgb(0 0 0 / 0.06);
+    inset 0 0 0 1px rgb(0 0 0 / 0.19), 0 2px 4px rgb(0 0 0 / 0.08),
+    0 6px 12px -4px rgb(0 0 0 / 0.12);
   --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 0 0 / 0.12);
   --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
   /* A keycap's label, a touch wider than body text. */
@@ -295,6 +298,10 @@
   --blur-small: 2px; /* icon swap, text swap, input clear */
   --blur-medium: 3px; /* page slide, text reveal */
   --blur-large: 8px; /* success check open */
+  /* Skeleton pulse (transitions-dev skeleton loader): children fade 1 → 0.5 and back.
+     No scale duration runs a loop, so the pulse names its own. */
+  --duration-skeleton-pulse: 1000ms;
+  --skeleton-pulse-opacity: 0.5;
 }
 
 body {
@@ -470,16 +477,20 @@ body {
   --out-of-stock-border: var(--sand-7);
   --out-of-stock-text: var(--sand-11);
 
-  /* Dark surfaces collapse stacked light shadows to crisp low-opacity white rings. Three keep one
-     dark drop: the popover, which floats over page content, the primary button and the selected
-     card. */
-  --shadow-popover: 0 20px 50px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.08);
-  --shadow-card: inset 0 0 0 1px rgb(255 255 255 / 0.09);
-  --shadow-card-hover: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  /* Dark surfaces keep black drops and a stronger white ring, as Primer and Radix Themes do: a
+     faint ring alone measured half as visible as --dark-border-default. 17% white matches it
+     (ΔL* 17.4); 22% matches Primer's floating ring. */
+  --shadow-popover: 0 0 0 1px rgb(255 255 255 / 0.16), 0 20px 50px -12px rgb(0 0 0 / 0.6);
+  --shadow-card:
+    inset 0 0 0 1px rgb(255 255 255 / 0.17), 0 1px 2px rgb(0 0 0 / 0.5),
+    0 2px 6px -2px rgb(0 0 0 / 0.5);
+  --shadow-card-hover:
+    inset 0 0 0 1px rgb(255 255 255 / 0.22), 0 2px 4px rgb(0 0 0 / 0.5),
+    0 6px 12px -4px rgb(0 0 0 / 0.6);
   --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.28);
   --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
   --shadow-tab-active: inset 0 0 0 1px var(--accent-border);
-  --shadow-selected-card: 0 10px 20px -8px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.16);
+  --shadow-selected-card: 0 10px 20px -8px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.18);
   --image-outline: rgb(255 255 255 / 0.1);
 }
 

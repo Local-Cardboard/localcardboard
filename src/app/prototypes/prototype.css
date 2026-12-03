@@ -1293,7 +1293,8 @@
     margin-right: -6px;
     width: calc(var(--search-palette-detail-width) + 6px);
     flex-shrink: 0;
-    background-color: var(--muted);
+    /* Recessed: in dark mode --muted is lighter than the cards on it, which reads as holes. */
+    background-color: var(--surface-sunken);
     box-shadow: inset 1px 0 0 var(--border-default);
     padding: var(--space-4) calc(var(--space-4) + 6px) var(--space-4) var(--space-4);
     opacity: 1;
