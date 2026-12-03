@@ -1762,7 +1762,8 @@
 
   [data-takeover="printing-tile"][data-selected="true"] {
     z-index: 1;
-    box-shadow: var(--shadow-selection-ring);
+    box-shadow: var(--shadow-selected-card);
+    translate: 0 var(--selected-card-lift);
   }
 
   [data-takeover="printing-tile"]:active {
