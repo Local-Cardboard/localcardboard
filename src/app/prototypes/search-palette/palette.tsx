@@ -1010,6 +1010,18 @@ function readCssNum(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// A length token in px: rem resolves against the root font size. Before the document exists
+// (server render), the fallback stands in.
+function readCssLength(name: string, fallback: number): number {
+  if (typeof document === "undefined") return fallback;
+  const root = getComputedStyle(document.documentElement);
+  const raw = root.getPropertyValue(name).trim();
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n)) return fallback;
+  if (raw.endsWith("rem")) return n * parseFloat(root.fontSize);
+  return raw.endsWith("px") ? n : fallback;
+}
+
 function readBezierVar(name: string, fallback: (p: number) => number): (p: number) => number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const m = raw.match(
@@ -2072,9 +2084,16 @@ export function Palette({
     width: defaultWidth,
     height: 40,
   };
-  const targetWidth = Math.min(600, viewport.width - 16);
+  // The open palette's size comes from --search-palette-width and --search-palette-height
+  // (720 x 576), so the detail pane's 324px leaves the main column its 396px.
+  const paletteWidth = readCssLength("--search-palette-width", 720);
+  const paletteHeight = readCssLength("--search-palette-height", 576);
+  const targetWidth = Math.min(paletteWidth, viewport.width - 16);
   const targetLeft = Math.round((viewport.width - targetWidth) / 2);
-  const bodyHeight = Math.min(440, Math.max(200, viewport.height - bar.top - bar.height - 16));
+  const bodyHeight = Math.min(
+    paletteHeight - bar.height,
+    Math.max(200, viewport.height - bar.top - bar.height - 16),
+  );
   const totalHeight = bar.height + bodyHeight;
   const clipL = Math.max(0, bar.left - targetLeft);
   const clipR = Math.max(0, targetWidth - clipL - bar.width);

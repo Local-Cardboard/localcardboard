@@ -277,6 +277,14 @@ export function PrintingsDrillIn({
   const [filter, setFilter] = React.useState("");
   const [groupOverride, setGroupOverride] = React.useState<StockGroup | null>(null);
   const [selectedId, setSelectedId] = React.useState<string>("");
+  // A click selects a printing and animates the lift and the settle; arrow keys and focus select
+  // instantly, so keyboard browsing never lags (DESIGN.md). Hovering only shows the lift's
+  // shadow: it doesn't select, so a pointer crossing the grid never sets every tile moving.
+  const [selectAnimates, setSelectAnimates] = React.useState(false);
+  const selectInstantly = React.useCallback((id: string) => {
+    setSelectAnimates(false);
+    setSelectedId(id);
+  }, []);
   const [tabAnimated, setTabAnimated] = React.useState(false);
 
   const filterInputRef = React.useRef<HTMLInputElement>(null);
@@ -354,14 +362,17 @@ export function PrintingsDrillIn({
     return () => document.removeEventListener("keydown", onDocKeyDown, true);
   }, [toggleGroup]);
 
-  const focusTile = React.useCallback((printing: CardPrintingOption) => {
-    setSelectedId(printing.scryfallId);
-    const el = tileRefs.current.get(printing.scryfallId);
-    if (el) {
-      el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }, []);
+  const focusTile = React.useCallback(
+    (printing: CardPrintingOption) => {
+      selectInstantly(printing.scryfallId);
+      const el = tileRefs.current.get(printing.scryfallId);
+      if (el) {
+        el.focus({ preventScroll: true });
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    },
+    [selectInstantly],
+  );
 
   const handleContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -403,7 +414,7 @@ export function PrintingsDrillIn({
         if (neighbor) {
           e.preventDefault();
           const nextId = neighbor.dataset.printingId;
-          if (nextId) setSelectedId(nextId);
+          if (nextId) selectInstantly(nextId);
           neighbor.focus({ preventScroll: true });
           neighbor.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
@@ -586,7 +597,10 @@ export function PrintingsDrillIn({
                     ))}
                   </div>
                 ) : shown.length > 0 ? (
-                  <div data-takeover="printings-grid">
+                  <div
+                    data-takeover="printings-grid"
+                    data-select-motion={selectAnimates ? "animate" : undefined}
+                  >
                     {shown.map((printing) => {
                       const isSelected = activePrinting?.scryfallId === printing.scryfallId;
                       const foil = isFoilOnly(printing);
@@ -605,9 +619,19 @@ export function PrintingsDrillIn({
                           data-printing-id={printing.scryfallId}
                           data-takeover="printing-tile"
                           data-selected={isSelected ? "true" : undefined}
-                          onPointerEnter={() => setSelectedId(printing.scryfallId)}
-                          onFocus={() => setSelectedId(printing.scryfallId)}
-                          onClick={() => setSelectedId(printing.scryfallId)}
+                          onFocus={(e) => {
+                            // A click focuses the tile first; leave that selection to onClick
+                            // so it animates. Keyboard focus selects at once.
+                            if (!e.currentTarget.matches(":focus-visible")) return;
+                            if (selectedId !== printing.scryfallId) {
+                              selectInstantly(printing.scryfallId);
+                            }
+                          }}
+                          onClick={() => {
+                            if (selectedId === printing.scryfallId) return;
+                            setSelectAnimates(true);
+                            setSelectedId(printing.scryfallId);
+                          }}
                           onDoubleClick={() => onConfirmPrinting(printing)}
                         >
                           {(printing.thumb ?? printing.image) && (

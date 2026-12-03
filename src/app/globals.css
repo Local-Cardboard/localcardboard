@@ -249,9 +249,11 @@
      Surfaces"): against --popover, 15% black renders at CIELAB ΔL* 13.3, at least --border's
      12.6, and 19% at 16.9, at least --border-default's 16.5. Card drops follow Primer and Radix
      Themes (6-12% black); the floating popover's wide drop is 25%. */
-  --shadow-popover:
-    0 0 0 1px rgb(0 0 0 / 0.15), 0 20px 50px -12px rgb(0 0 0 / 0.25),
-    0 4px 16px -4px rgb(0 0 0 / 0.1);
+  /* The popover's edge and its drops apart, for a surface that draws its edge on another layer
+     (the search palette, whose drops scale with its opening animation). */
+  --popover-ring: rgb(0 0 0 / 0.15);
+  --shadow-popover-drop: 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);
+  --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
   --shadow-card:
     inset 0 0 0 1px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.1);
   --shadow-card-hover:
@@ -485,7 +487,9 @@ body {
      faint ring alone measured half as visible as dark --border-default. 17% white matches it
      (ΔL* 17.4); 22% matches Primer's floating ring. Rings come before drops, so a drop never
      paints over its ring. */
-  --shadow-popover: 0 0 0 1px rgb(255 255 255 / 0.16), 0 20px 50px -12px rgb(0 0 0 / 0.6);
+  --popover-ring: rgb(255 255 255 / 0.16);
+  --shadow-popover-drop: 0 20px 50px -12px rgb(0 0 0 / 0.6);
+  --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
   --shadow-card:
     inset 0 0 0 1px rgb(255 255 255 / 0.17), 0 1px 2px rgb(0 0 0 / 0.5),
     0 2px 6px -2px rgb(0 0 0 / 0.5);
@@ -516,8 +520,8 @@ body {
     --input: var(--sand-11);
     /* Rings follow the stronger borders, so a raised edge stays at least as visible as the
        border it replaces (DESIGN.md, "Increased contrast"). Drops are unchanged. */
-    --shadow-popover:
-      0 0 0 1px var(--border), 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);
+    --popover-ring: var(--border);
+    --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
     --shadow-card:
       inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.1);
     --shadow-card-hover:
@@ -538,7 +542,8 @@ body {
     --border-default: var(--sand-10);
     --border-strong: var(--sand-11);
     --input: var(--sand-11);
-    --shadow-popover: 0 0 0 1px var(--border), 0 20px 50px -12px rgb(0 0 0 / 0.6);
+    --popover-ring: var(--border);
+    --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
     --shadow-card:
       inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.5);
     --shadow-card-hover:
