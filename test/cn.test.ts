@@ -1,12 +1,23 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { cn, PALETTE_TYPE_ROLES } from "@/lib/cn";
+import { buttonVariants } from "@/components/ui/button";
+import { ASPECT_TOKENS, cn, PALETTE_TYPE_ROLES, SHADOW_TOKENS, TRACKING_TOKENS } from "@/lib/cn";
+
+const css = readFileSync("src/app/globals.css", "utf8");
+const theme = css.slice(
+  css.indexOf("@theme inline"),
+  css.indexOf("\n}\n", css.indexOf("@theme inline")),
+);
+
+function themeNames(namespace: string): string[] {
+  const names = [...theme.matchAll(new RegExp(`--${namespace}-([a-z0-9]+(?:-[a-z0-9]+)*):`, "g"))];
+  return [...new Set(names.map((m) => m[1] ?? ""))].sort();
+}
 
 describe("cn with the search palette type roles", () => {
   it("registers every --text-palette-* role in globals.css", () => {
-    const css = readFileSync("src/app/globals.css", "utf8");
     const declared = new Set(
-      [...css.matchAll(/--text-(palette-[a-z]+(?:-[a-z]+)*):/g)].map((m) => m[1]),
+      [...css.matchAll(/--text-(palette-[a-z0-9]+(?:-[a-z0-9]+)*):/g)].map((m) => m[1]),
     );
     expect([...declared].sort()).toEqual([...PALETTE_TYPE_ROLES].sort());
   });
@@ -17,12 +28,41 @@ describe("cn with the search palette type roles", () => {
     );
   });
 
-  it("lets a role replace a primitive's size and line height", () => {
+  it("lets a role replace a primitive's size, line height, weight and tracking", () => {
     expect(cn("text-sm text-primary-foreground", "text-palette-label")).toBe(
       "text-primary-foreground text-palette-label",
     );
     expect(cn("text-xs leading-4 text-muted-foreground", "text-palette-label-sm")).toBe(
       "text-muted-foreground text-palette-label-sm",
     );
+    expect(cn("font-medium tracking-tight", "text-palette-title")).toBe("text-palette-title");
+    const button = cn(buttonVariants(), "text-palette-body").split(" ");
+    expect(button).toContain("text-palette-body");
+    expect(
+      button.filter((c) =>
+        /^(text-(xs|sm|base)|font-(medium|semibold)|leading-|tracking-)/.test(c),
+      ),
+    ).toEqual([]);
+  });
+
+  it("lets a later size replace a role, and keeps a later weight", () => {
+    expect(cn("text-palette-body", "text-sm")).toBe("text-sm");
+    expect(cn("text-palette-body", "font-semibold")).toBe("text-palette-body font-semibold");
+  });
+});
+
+describe("cn with the theme's own shadow, aspect and tracking tokens", () => {
+  it("registers every one in globals.css", () => {
+    expect(themeNames("shadow")).toEqual([...SHADOW_TOKENS].sort());
+    expect(themeNames("aspect")).toEqual([...ASPECT_TOKENS].sort());
+    expect(themeNames("tracking")).toEqual([...TRACKING_TOKENS].sort());
+  });
+
+  it("merges them with the built-in scale", () => {
+    expect(cn("shadow-sm", "shadow-card")).toBe("shadow-card");
+    expect(cn("shadow-primary-action", "shadow-none")).toBe("shadow-none");
+    expect(cn("shadow-card", "shadow-black/20")).toBe("shadow-card shadow-black/20");
+    expect(cn("aspect-square", "aspect-card")).toBe("aspect-card");
+    expect(cn("tracking-tight", "tracking-kbd")).toBe("tracking-kbd");
   });
 });

@@ -2225,6 +2225,31 @@
       opacity: 0;
     }
   }
+
+  /* Forced colours (Windows high contrast) remove box shadows. Each surface here reads a shadow
+     token through var(), so it draws the system-colour outline that globals.css gives the
+     shadow-* utilities: an edge for a raised surface, Highlight for the selected tab and
+     printing, and a Highlight focus outline outside the selection's inset one. */
+  @media (forced-colors: active) {
+    [data-takeover="shop-card"],
+    [data-takeover="stock-empty-card"],
+    [data-takeover="primary-cta"] {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
+    [data-t-tabs-pill],
+    [data-takeover="printing-tile"][data-selected="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    [data-takeover="shop-card"]:focus-visible,
+    [data-takeover="printing-tile"]:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
 }
 
 /* Theme change cross-fade view transition (150ms ease-in-out). */

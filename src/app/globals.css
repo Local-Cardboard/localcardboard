@@ -519,9 +519,8 @@ body {
     --border-strong: var(--sand-11);
     --input: var(--sand-11);
     /* Rings follow the stronger borders, so a raised edge stays at least as visible as the
-       border it replaces (DESIGN.md, "Increased contrast"). Drops are unchanged. */
+       border it replaces (DESIGN.md, "Spacing, Radii, Containers and Surfaces"). Drops are unchanged. */
     --popover-ring: var(--border);
-    --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
     --shadow-card:
       inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.1);
     --shadow-card-hover:
@@ -543,7 +542,6 @@ body {
     --border-strong: var(--sand-11);
     --input: var(--sand-11);
     --popover-ring: var(--border);
-    --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
     --shadow-card:
       inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.5);
     --shadow-card-hover:
@@ -555,20 +553,25 @@ body {
 
 /* Forced colours (Windows high contrast) remove every box shadow, so the rings, the selected
    tab and the selected printing would lose their edge or their indicator. A system-colour
-   outline replaces them there (DESIGN.md, "Spacing, Radii, Containers and Surfaces"). A surface
-   that reads a shadow token without its shadow-* utility adds the same outline itself. */
-@media (forced-colors: active) {
-  .shadow-popover,
-  .shadow-card,
-  .shadow-card-hover {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
-  }
+   outline replaces them there (DESIGN.md, "Spacing, Radii, Containers and Surfaces"). It sits in
+   the utilities layer and skips a focused element, so a focus-visible:outline-* class still
+   shows keyboard focus. It matches the bare utility only: a surface that reads a shadow token
+   through var(), or applies it behind a variant such as hover:, adds the same outline itself. */
+@layer utilities {
+  @media (forced-colors: active) {
+    .shadow-popover:not(:focus-visible),
+    .shadow-card:not(:focus-visible),
+    .shadow-card-hover:not(:focus-visible),
+    .shadow-kbd:not(:focus-visible) {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
 
-  .shadow-tab-active,
-  .shadow-selected-card {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
+    .shadow-tab-active:not(:focus-visible),
+    .shadow-selected-card:not(:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
   }
 }
 
