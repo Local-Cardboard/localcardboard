@@ -252,9 +252,11 @@
   /* A keycap's label, a touch wider than body text. */
   --tracking-kbd: 0.01em;
   --shadow-tab-active:
-    inset 0 0 0 1px color-mix(in oklab, var(--accent-border) 40%, transparent),
-    0 1px 3px rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+    inset 0 0 0 1px var(--accent-border), 0 1px 3px rgb(0 0 0 / 0.1),
+    0 1px 2px -1px rgb(0 0 0 / 0.1);
   --shadow-selection-ring: 0 0 0 2px var(--popover), 0 0 0 4px var(--accent-border);
+  /* Keyboard focus (:focus-visible): a dark ring, so focus never reads as the blue selection ring. */
+  --shadow-focus-ring: 0 0 0 2px var(--popover), 0 0 0 4px var(--ring);
   --image-outline: rgb(0 0 0 / 0.1);
 
   /* Motion scale: transitions.dev's motion tokens (transitions-polish). Pick a token by what
@@ -369,6 +371,7 @@ body {
   --tracking-kbd: var(--tracking-kbd);
   --shadow-tab-active: var(--shadow-tab-active);
   --shadow-selection-ring: var(--shadow-selection-ring);
+  --shadow-focus-ring: var(--shadow-focus-ring);
 
   --text-palette-title: var(--text-palette-title);
   --text-palette-title--line-height: var(--text-palette-title--line-height);
@@ -464,7 +467,7 @@ body {
   --shadow-card-hover: inset 0 0 0 1px rgb(255 255 255 / 0.16);
   --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.28);
   --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
-  --shadow-tab-active: inset 0 0 0 1px color-mix(in oklab, var(--accent-border) 55%, transparent);
+  --shadow-tab-active: inset 0 0 0 1px var(--accent-border);
   --image-outline: rgb(255 255 255 / 0.1);
 }
 
