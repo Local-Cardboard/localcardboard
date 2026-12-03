@@ -2090,18 +2090,17 @@ export function Palette({
     height: 40,
   };
   // The open palette's size comes from --search-palette-width and --search-palette-height
-  // (720 x 576), so the detail pane's 324px leaves the main column its 396px. Read once per
-  // open, not on every render.
-  const paletteSize = React.useMemo(
-    () =>
-      open
-        ? {
-            width: readCssLength("--search-palette-width", 720),
-            height: readCssLength("--search-palette-height", 576),
-          }
-        : { width: 720, height: 576 },
-    [open],
-  );
+  // (720 x 576), so the detail pane's 324px leaves the main column its 396px. Read once per open
+  // (openKey rises with each one) and kept while closing, so the close animates from the size
+  // the palette opened at, at any root font size.
+  const [paletteSize, setPaletteSize] = React.useState({ openKey: -1, width: 720, height: 576 });
+  if (open && paletteSize.openKey !== openKey) {
+    setPaletteSize({
+      openKey,
+      width: readCssLength("--search-palette-width", 720),
+      height: readCssLength("--search-palette-height", 576),
+    });
+  }
   const paletteWidth = paletteSize.width;
   const paletteHeight = paletteSize.height;
   const targetWidth = Math.min(paletteWidth, viewport.width - 16);
