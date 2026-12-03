@@ -277,6 +277,22 @@ export function PrintingsDrillIn({
   const [filter, setFilter] = React.useState("");
   const [groupOverride, setGroupOverride] = React.useState<StockGroup | null>(null);
   const [selectedId, setSelectedId] = React.useState<string>("");
+  // A click selects a printing and animates the lift and the settle; arrow keys and focus select
+  // instantly, so keyboard browsing never lags (DESIGN.md). Hovering only shows the lift's
+  // shadow: it doesn't select, so a pointer crossing the grid never sets every tile moving.
+  const [selectAnimates, setSelectAnimates] = React.useState(false);
+  const selectInstantly = React.useCallback((id: string) => {
+    setSelectAnimates(false);
+    setSelectedId(id);
+  }, []);
+  // A filter or group change can move the selection to another printing; that never animates.
+  const changeFilter = React.useCallback((next: string) => {
+    setSelectAnimates(false);
+    setFilter(next);
+  }, []);
+  // Keyboard selection scrolls its tile into view after React commits it, so the scroll measures
+  // the tile lifted and at full size, not still settled to --unselected-card-scale.
+  const scrollSelectedIntoView = React.useRef(false);
   const [tabAnimated, setTabAnimated] = React.useState(false);
 
   const filterInputRef = React.useRef<HTMLInputElement>(null);
@@ -306,8 +322,16 @@ export function PrintingsDrillIn({
   // Nothing is selected when the filter or group shows no printings.
   const activePrinting: CardPrintingOption | undefined =
     shown.find((p) => p.scryfallId === selectedId) ?? shown[0];
+  const activeId = activePrinting?.scryfallId;
+
+  React.useLayoutEffect(() => {
+    if (!scrollSelectedIntoView.current || !activeId) return;
+    scrollSelectedIntoView.current = false;
+    tileRefs.current.get(activeId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeId]);
 
   const switchGroup = React.useCallback((next: StockGroup) => {
+    setSelectAnimates(false);
     setGroupOverride((prev) => {
       if (prev !== next) setTabAnimated(true);
       return next;
@@ -315,6 +339,7 @@ export function PrintingsDrillIn({
   }, []);
 
   const toggleGroup = React.useCallback(() => {
+    setSelectAnimates(false);
     setTabAnimated(true);
     setGroupOverride((prev) => {
       const current = prev ?? (inStock.length > 0 ? "in-stock" : "no-stock");
@@ -354,14 +379,20 @@ export function PrintingsDrillIn({
     return () => document.removeEventListener("keydown", onDocKeyDown, true);
   }, [toggleGroup]);
 
-  const focusTile = React.useCallback((printing: CardPrintingOption) => {
-    setSelectedId(printing.scryfallId);
-    const el = tileRefs.current.get(printing.scryfallId);
-    if (el) {
-      el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }, []);
+  const focusTile = React.useCallback(
+    (printing: CardPrintingOption) => {
+      const el = tileRefs.current.get(printing.scryfallId);
+      el?.focus({ preventScroll: true });
+      // Already selected: nothing re-renders, so scroll now. Otherwise after the commit.
+      if (printing.scryfallId === activeId)
+        el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      else {
+        scrollSelectedIntoView.current = true;
+        selectInstantly(printing.scryfallId);
+      }
+    },
+    [activeId, selectInstantly],
+  );
 
   const handleContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -403,9 +434,11 @@ export function PrintingsDrillIn({
         if (neighbor) {
           e.preventDefault();
           const nextId = neighbor.dataset.printingId;
-          if (nextId) setSelectedId(nextId);
           neighbor.focus({ preventScroll: true });
-          neighbor.scrollIntoView({ block: "nearest", inline: "nearest" });
+          if (nextId && nextId !== activeId) {
+            scrollSelectedIntoView.current = true;
+            selectInstantly(nextId);
+          } else neighbor.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
       }
       return;
@@ -482,7 +515,7 @@ export function PrintingsDrillIn({
               spellCheck={false}
               autoComplete="off"
               value={filter}
-              onValueChange={setFilter}
+              onValueChange={changeFilter}
               placeholder="Filter by set or artist…"
               aria-label={`Filter ${cardName} printings by set or artist`}
               data-takeover="input"
@@ -497,7 +530,7 @@ export function PrintingsDrillIn({
               data-takeover="filter-clear-btn"
               data-empty={filter.length === 0 ? "true" : "false"}
               onClick={() => {
-                setFilter("");
+                changeFilter("");
                 filterInputRef.current?.focus({ preventScroll: true });
               }}
             >
@@ -586,7 +619,10 @@ export function PrintingsDrillIn({
                     ))}
                   </div>
                 ) : shown.length > 0 ? (
-                  <div data-takeover="printings-grid">
+                  <div
+                    data-takeover="printings-grid"
+                    data-select-motion={selectAnimates ? "animate" : undefined}
+                  >
                     {shown.map((printing) => {
                       const isSelected = activePrinting?.scryfallId === printing.scryfallId;
                       const foil = isFoilOnly(printing);
@@ -605,9 +641,19 @@ export function PrintingsDrillIn({
                           data-printing-id={printing.scryfallId}
                           data-takeover="printing-tile"
                           data-selected={isSelected ? "true" : undefined}
-                          onPointerEnter={() => setSelectedId(printing.scryfallId)}
-                          onFocus={() => setSelectedId(printing.scryfallId)}
-                          onClick={() => setSelectedId(printing.scryfallId)}
+                          onFocus={(e) => {
+                            // A click focuses the tile first; leave that selection to onClick
+                            // so it animates. Keyboard focus selects at once.
+                            if (!e.currentTarget.matches(":focus-visible")) return;
+                            if (!isSelected) selectInstantly(printing.scryfallId);
+                          }}
+                          onClick={() => {
+                            // Compare with the shown selection: before any click it falls back
+                            // to the first printing while selectedId is still empty.
+                            if (isSelected) return;
+                            setSelectAnimates(true);
+                            setSelectedId(printing.scryfallId);
+                          }}
                           onDoubleClick={() => onConfirmPrinting(printing)}
                         >
                           {(printing.thumb ?? printing.image) && (
@@ -647,7 +693,7 @@ export function PrintingsDrillIn({
                       <ButtonBase
                         type="button"
                         data-takeover="empty-action"
-                        onClick={() => setFilter("")}
+                        onClick={() => changeFilter("")}
                       >
                         Clear filter
                       </ButtonBase>

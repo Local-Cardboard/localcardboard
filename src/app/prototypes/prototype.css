@@ -734,7 +734,7 @@
     pointer-events: none;
     transform-origin: center top;
     transform: scaleY(1);
-    box-shadow: var(--shadow-popover);
+    box-shadow: var(--shadow-popover-drop);
     will-change: transform;
   }
 
@@ -774,7 +774,7 @@
     padding-inline: 6px;
     flex-direction: column;
     overflow: clip;
-    clip-path: inset(0px 6px 0px 6px round 20px);
+    clip-path: inset(0px 6px 0px 6px round var(--radius-5xl));
     background-color: var(--popover);
     color: var(--popover-foreground);
   }
@@ -784,7 +784,9 @@
     inset: 0 6px;
     z-index: 20;
     border-radius: var(--radius-5xl);
-    outline: 1px solid var(--border-default);
+    /* The palette's edge: --popover-ring drawn inside the edge, fading in once the open
+       animation's scaled layers have settled. shadow-y carries only the drops. */
+    outline: 1px solid var(--popover-ring);
     outline-offset: -1px;
     pointer-events: none;
     opacity: 1;
@@ -1307,7 +1309,10 @@
     padding: 0 6px 0 0;
   }
 
-  @media (width < 40rem) {
+  /* The pane hides once the palette (--search-palette-width, 45rem, plus its 1rem gutter) no
+     longer fits, so the main column never shrinks beside a full-width pane. A media query can't
+     read the token, so keep 46rem in step with it. */
+  @media (width < 46rem) {
     [data-takeover="pane"]:not([data-step="printings"]) {
       display: none;
     }
@@ -1424,18 +1429,28 @@
 
   [data-takeover="top-card-column"] {
     display: flex;
-    width: min(100cqw, calc((100cqh - 24px) * (var(--card-aspect-ratio))));
+    width: min(
+      100cqw,
+      var(--search-palette-card-image-width),
+      calc((100cqh - 24px) * (var(--card-aspect-ratio)))
+    );
     flex-direction: column;
     gap: var(--space-2);
   }
 
   [data-takeover="card-picture"] {
-    --shimmer-radius: var(--radius-xl);
-    --shimmer-scale: calc(220 / 142);
+    /* At most --search-palette-card-image-width (264px) wide, with the 12px large-preview corner
+       (DESIGN.md). */
+    --shimmer-radius: var(--radius-2xl);
+    --shimmer-scale: calc(264 / 142);
     position: relative;
     aspect-ratio: var(--card-aspect-ratio);
-    width: min(100cqw, calc(100cqh * (var(--card-aspect-ratio))));
-    border-radius: var(--radius-xl);
+    width: min(
+      100cqw,
+      var(--search-palette-card-image-width),
+      calc(100cqh * (var(--card-aspect-ratio)))
+    );
+    border-radius: var(--radius-2xl);
     background-color: var(--muted);
     outline: 1px solid var(--image-outline);
     outline-offset: -1px;
@@ -1466,8 +1481,10 @@
     flex: 1;
     overflow-y: auto;
     overscroll-behavior: contain;
-    margin-top: calc((var(--space-1) + var(--space-0-5)) * -1);
-    padding: calc(var(--space-1) + var(--space-0-5)) var(--space-4) var(--space-3);
+    /* The top padding holds a first-row tile's lift (4px) plus its focus outline's 2px gap and
+       2px line, so the scroll clip never cuts the outline. */
+    margin-top: calc(var(--space-2) * -1);
+    padding: var(--space-2) var(--space-4) var(--space-3);
     scroll-padding-block: var(--space-2);
   }
 
@@ -1479,7 +1496,8 @@
 
   [data-takeover="printing-tile"] {
     --shimmer-radius: var(--radius-md);
-    --shimmer-scale: calc(100 / 142);
+    /* 116px tiles: the 396px main column less 32px padding and two 8px gaps, over three. */
+    --shimmer-scale: calc(116 / 142);
     position: relative;
     aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
@@ -1489,6 +1507,8 @@
     outline-offset: -1px;
     overflow: clip;
     cursor: pointer;
+    /* Hover's shadow and the press scale ease; the lift and settle change instantly unless a
+       click selected the tile (printings-grid[data-select-motion="animate"]). */
     transition:
       box-shadow var(--duration-quick) var(--ease-out),
       transform var(--duration-quick) var(--ease-out);
@@ -1755,27 +1775,46 @@
     }
   }
 
-  [data-takeover="printing-tile"]:hover {
-    box-shadow:
-      0 0 0 2px var(--popover),
-      0 0 0 3px var(--border-strong);
+  /* Hover previews the lift's drop shadow, with no rise, no settle and no edge: the edge marks
+     the selected printing in dark and increased contrast (Paper, "Printings step · states and
+     loading"). Raised over the next row so its drop isn't covered; pointer hover only, so a tap
+     leaves no shadow behind. */
+  @media (hover: hover) {
+    [data-takeover="printing-tile"]:hover {
+      z-index: 1;
+      box-shadow: var(--shadow-selected-card-drop);
+    }
   }
 
   [data-takeover="printing-tile"][data-selected="true"] {
-    z-index: 1;
+    z-index: 2;
     box-shadow: var(--shadow-selected-card);
     translate: 0 var(--selected-card-lift);
+  }
+
+  /* Once a printing is selected, every other tile settles back. */
+  [data-takeover="printings-grid"]:has([data-selected="true"])
+    [data-takeover="printing-tile"]:not([data-selected="true"]) {
+    scale: var(--unselected-card-scale);
+  }
+
+  [data-takeover="printings-grid"][data-select-motion="animate"] [data-takeover="printing-tile"] {
+    transition:
+      box-shadow var(--duration-fast) var(--ease-smooth-out),
+      translate var(--duration-fast) var(--ease-smooth-out),
+      scale var(--duration-fast) var(--ease-smooth-out),
+      transform var(--duration-quick) var(--ease-out);
   }
 
   [data-takeover="printing-tile"]:active {
     transform: scale(var(--search-takeover-press-scale));
   }
 
+  /* Keyboard focus is an outline, never a shadow: it survives forced colours. */
   [data-takeover="printing-tile"]:focus-visible {
-    z-index: 2;
-    box-shadow:
-      0 0 0 2px var(--popover),
-      0 0 0 4px var(--ring);
+    z-index: 3;
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 
   [data-takeover="printing-skeleton"] {
