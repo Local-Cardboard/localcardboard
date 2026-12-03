@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Texturina } from "next/font/google";
 import localFont from "next/font/local";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import "./globals.css";
 
 const commissioner = localFont({

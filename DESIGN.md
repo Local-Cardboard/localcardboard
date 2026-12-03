@@ -3,7 +3,7 @@ version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
 description: "Second fresh start (Nov 19, 2026). Components come from shadcn/ui, with ui-sdk for what shadcn doesn't ship. Texturina carries card names and headings; Commissioner carries everything else. Colour (In Paper, decision 128) comes from Radix Colors (sand, green, amber, red, black-alpha) and a custom Broadwater Blue scale. The search palette is Decided (preview pane printing picker and stock row In Paper). Everything else is Not decided."
-lastUpdated: "2026-12-01"
+lastUpdated: "2026-12-03"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
 # leave it empty until Ronny decides it, and never fill it from a habit or from
@@ -14,6 +14,47 @@ typography:
     fontFamily: "Texturina"
   text:
     fontFamily: "Commissioner"
+  # Search palette type roles (Decided, Ronny, Dec 3, 2026): text-palette-<role>.
+  palette-title:
+    fontSize: "20px"
+    lineHeight: "28px"
+    fontWeight: 600
+    letterSpacing: "-0.01em"
+  palette-input:
+    fontSize: "17px"
+    lineHeight: "24px"
+    fontWeight: 400
+  palette-row:
+    fontSize: "17px"
+    lineHeight: "24px"
+    fontWeight: 400
+  palette-card-title:
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 600
+    letterSpacing: "-0.01em"
+  palette-label:
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 500
+  palette-body:
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 400
+  palette-label-sm:
+    fontSize: "13px"
+    lineHeight: "16px"
+    fontWeight: 500
+    letterSpacing: "0.01em"
+  palette-caption:
+    fontSize: "13px"
+    lineHeight: "16px"
+    fontWeight: 400
+  palette-stat:
+    fontSize: "24px"
+    lineHeight: "32px"
+    fontWeight: 600
+    letterSpacing: "-0.02em"
 ---
 
 # Design
@@ -155,7 +196,7 @@ The Paper file's two font tokens have the same names as shadcn's theme variables
 | `caption` | 13 / 16 px | 400 | none | Glance metadata: shop-card details, hint labels, freshness, distance. Never a sentence |
 | `stat` | 24 / 32 px | 600 | −0.02em | One headline number; adds `tabular-nums` |
 
-Why these sizes: Commissioner's x-height is 0.496 of its size (Roboto 0.528, Inter 0.546, measured from the font files), so it looks smaller than common UI fonts at the same pixel size. 13, 15 and 17 px give it the same apparent size as Material 3's 12, 14 and 16 px scale in Roboto. Anything read as a sentence is 15 px or larger, because reading slows once letters drop below about a 0.2° x-height (Legge and Bigelow 2011), and 12 px Commissioner is about 0.13°. Input text stays above 16 px so iOS Safari doesn't zoom into the field. Line heights stay on the 4 px grid. Commissioner has no optical-size axis, so letter spacing tightens at 20 px and up and opens slightly on small medium-weight labels. Texturina sizes itself through `opsz` and takes none.
+Why these sizes: Commissioner's x-height is 0.496 of its size (Roboto 0.528, Inter 0.546, measured from the font files), so it looks smaller than common UI fonts at the same pixel size. 13, 15 and 17 px give it the same apparent size as Material 3's 12, 14 and 16 px scale in Roboto. Anything read as a sentence is 15 px or larger. Reading slows as the x-height drops below about 0.2° of visual angle (Legge and Bigelow 2011). At a typical desktop viewing distance, 12 px Commissioner is about 0.13° and 15 px about 0.16°. Reaching 0.2° would take about 19 px, more than a dense 396 px palette column carries, so the research sets the direction rather than the number: sentences never go below 15 px. Input text stays above 16 px so iOS Safari doesn't zoom into the field. Line heights stay on the 4 px grid. Commissioner has no optical-size axis, so letter spacing tightens at 20 px and up and opens slightly on small medium-weight labels. Texturina sizes itself through `opsz` and takes none.
 
 **Not decided:** sizes, weights, line heights and letter spacing outside the search palette.
 
@@ -175,7 +216,7 @@ Every screen obeys these:
 - **Spacing (`--space-0-5` to `--space-12`):** 4 px base (`2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48 px`), aligned 1:1 with Tailwind's spacing steps (`0.5` through `12`).
 - **Radii (`--radius-xs` to `--radius-5xl`):** `2, 4, 6, 8, 10, 12, 14, 16, 20 px` (`rounded-xs` through `rounded-5xl`), with `--radius` set to `0.5rem` (8 px). Keycaps use `rounded-sm` (4 px); compact buttons, shop cards and grid card thumbnails use `rounded-md` (6 px); list rows use `rounded-lg` (8 px); large card previews use `rounded-2xl` (12 px, a real card's corner is about 4.8% of its width); the search palette shell uses `rounded-5xl` (20 px).
 - **Search palette containers:** `--search-palette-width` (`45rem`, 720 px), `--search-palette-height` (`36rem`, 576 px), `--search-palette-header-height` (`--space-12`, 48 px), `--search-palette-footer-height` (`--space-9`, 36 px), `--search-palette-main-width` (`24.75rem`, 396 px), `--search-palette-detail-width` (`20.25rem`, 324 px), `--search-palette-tabs-width` × `--search-palette-tabs-height` (`14rem` × `--space-7`, 224 × 28 px), and the preview card `--search-palette-card-image-width` × `--search-palette-card-image-height` (`16.5rem` × `23rem`, 264 × 368 px; Paper's `--card-detail-image-*`).
-- **Elevation and outlines:** `--shadow-popover`, `--shadow-card`, `--shadow-card-hover`, `--shadow-primary-action`, `--shadow-kbd`, `--shadow-tab-active`, `--shadow-selected-card` (all exposed as Tailwind `shadow-*` utilities) and `--image-outline` (1 px inset `10%` pure black in light mode, `10%` pure white in dark mode). Ring strengths are measured (Ronny, Dec 3, 2026: the first values were near invisible). Each raised surface's 1 px ring must render at least as visibly as the border it replaces, measured as CIELAB lightness difference (ΔL*) against the surface behind it: light `--shadow-card` and `--shadow-popover` rings are 15% black (ΔL* 12.6, the same as `--border`), the hover ring 19% (16.5, `--border-default`). Dark mode does not collapse to a faint white ring: 9% white measured ΔL* 10.2, about half of `--dark-border-default` (17.4). As in GitHub's Primer and Radix Themes, dark rings are 16-17% white (22% on hover, Primer's floating ring is ΔL* 23.6) and black drops stay at 50-70%. In dark mode a raised surface must also be lighter than what it sits on, so the search palette's detail pane uses `--surface-sunken` (identical to `--muted` in light mode, near-black in dark), never `--muted`, which turns lighter than the cards on it. Raised surfaces draw their edge with the shadow's translucent 1 px ring, never a solid border. Keyboard focus (`:focus-visible`) is an outline, not a shadow: `outline-2 outline-offset-2 outline-ring` (2 px `--ring`, 2 px clear gap). An outline stays visible in Windows high-contrast mode, which removes box shadows, and its gap is transparent on any surface. A selected printing has no ring (Ronny, Dec 3, 2026): it rises by `--selected-card-lift` (4 px) with `--shadow-selected-card`, and every other card scales to `--unselected-card-scale` (94%). A click moves it over `--duration-fast` with `--ease-smooth-out`; arrow keys and reduced motion change it instantly, because keyboard browsing must never lag behind the key.
+- **Elevation and outlines:** `--shadow-popover`, `--shadow-card`, `--shadow-card-hover`, `--shadow-primary-action`, `--shadow-kbd`, `--shadow-tab-active`, `--shadow-selected-card` (all exposed as Tailwind `shadow-*` utilities) and `--image-outline` (1 px inset `10%` pure black in light mode, `10%` pure white in dark mode). Ring strengths are measured (Ronny, Dec 3, 2026: the first values were near invisible). Each raised surface's 1 px ring must render at least as visibly as the border it replaces, measured as CIELAB lightness difference (ΔL*) against the surface behind it: light `--shadow-card` and `--shadow-popover` rings are 15% black (ΔL* 13.3 on `--popover`, at least `--border`'s 12.6), the hover ring 19% (16.9, at least `--border-default`'s 16.5). Dark mode does not collapse to a faint white ring: 9% white measured ΔL* 10.2, about half of dark `--border-default` (17.4). As in GitHub's Primer and Radix Themes, dark rings are 16-17% white (22% on hover, Primer's floating ring is ΔL* 23.6) and black drops stay at 50-70%. In dark mode a raised surface must also be lighter than what it sits on, so the search palette's detail pane uses `--surface-sunken` (identical to `--muted` in light mode, near-black in dark), never `--muted`, which turns lighter than the cards on it. Raised surfaces draw their edge with the shadow's translucent 1 px ring, never a solid border. Keyboard focus (`:focus-visible`) is an outline, not a shadow: `outline-2 outline-offset-2 outline-ring` (2 px `--ring`, 2 px clear gap). An outline stays visible in Windows high-contrast mode, which removes box shadows, and its gap is transparent on any surface. A selected printing has no gap ring (Ronny, Dec 3, 2026; in dark mode its shadow's own 18% white edge is the ring above, listed before the drop so the drop never covers it): it rises by `--selected-card-lift` (4 px) with `--shadow-selected-card`, and every other card scales to `--unselected-card-scale` (94%). A click moves it over `--duration-fast` with `--ease-smooth-out`; arrow keys and reduced motion change it instantly, because keyboard browsing must never lag behind the key. Selection that follows the pointer (hover selects a printing) is instant too: only a click animates, so moving across the grid never sets every tile rescaling. Under `prefers-contrast: more` the rings take the stronger `--border`, `--border-default` and `--border-strong` colours (solid there, since visibility beats blending), and the selected printing gains a `--border-strong` ring. Forced colours (Windows high contrast) remove every box shadow, so `src/app/globals.css` gives the `shadow-popover` and `shadow-card` utilities a 1 px `CanvasText` outline and `shadow-tab-active` and `shadow-selected-card` a 2 px `Highlight` outline; a surface that reads a shadow token without its utility adds the same outline itself.
 
 ## Motion
 
@@ -185,9 +226,9 @@ Every screen obeys these:
 - **Easings:** `--ease-smooth-out` (surface open and close, slide, resize), `--ease-in-out`, `--ease-out`, `--ease-linear`, `--ease-bounce`, `--ease-bounce-strong`.
 - **Distances, scales, blur:** `--distance-micro` to `--distance-large` (4, 6, 8, 12, 30 px), `--scale-large` to `--scale-tiny` (0.96, 0.97, 0.98, 0.99), and `--blur-small` to `--blur-large` (2, 3, 8 px).
 
-Pick a token by what the motion does, never by the nearest number. A close is quicker than its open: a modal or dropdown opens in `--duration-fast` and closes in `--duration-quick`. The entrance carries the distance and the exit drops it. Overshoot is for entrances only. Stagger steps by `--duration-stagger`.
+Pick a token by what the motion does, never by the nearest number. A close is quicker than its open: a modal or dropdown opens in `--duration-fast` and closes in `--duration-quick`. The entrance carries the distance and the exit drops it. Overshoot is for entrances only. Stagger steps by `--duration-stagger`. The search takeover's own beats (`--search-takeover-*` in `src/app/prototypes/prototype.css`) alias the scale or, where no scale token fits, name the value for its job. The takeover's WAAPI clock reads them, so retiming a token retimes the CSS and the clock together.
 
-**Skeletons (Paper board "Printings step · states and loading", Dec 3, 2026).** A skeleton is the real component's box with its content left out: tiles at `--card-aspect-ratio`, and bars sized to the line-height box of the text they stand for, so nothing shifts when the content arrives. Show one only after about 400 ms. Its children pulse from 1 to `--skeleton-pulse-opacity` (0.5) and back over `--duration-skeleton-pulse` (1000 ms), and the content crossfades in over `--duration-slow` with `--ease-in-out` and `--blur-small`. Reduced motion drops the pulse and the blur. A list that refilters keeps its previous results until the new ones arrive, with no skeleton. The search takeover's own beats (`--search-takeover-*` in `src/app/prototypes/prototype.css`) alias the scale or, where no scale token fits, name the value for its job. The takeover's WAAPI clock reads them, so retiming a token retimes the CSS and the clock together.
+**Skeletons (Paper board "Printings step · states and loading", Dec 3, 2026).** A skeleton is the real component's box with its content left out: tiles at `--card-aspect-ratio`, and bars sized to the line-height box of the text they stand for, so nothing shifts when the content arrives. Show one only after `--skeleton-show-delay` (400 ms). Its children pulse from 1 to `--skeleton-pulse-opacity` (0.5) and back, each way over `--duration-skeleton-pulse` (1000 ms) with `--ease-in-out`, repeating until the content arrives, and the content crossfades in over `--duration-slow` with `--ease-in-out` and `--blur-small`. Reduced motion drops the pulse and the blur. A list that refilters keeps its previous results until the new ones arrive, with no skeleton.
 
 **Foil shimmer (Decided, Ronny, Dec 2, 2026).** A printing that comes only in foil or etched finishes wears transitions-pro's organic shimmer, painted over its image in the printing grid and the Step 1 card preview (decision 156). A warped colour band sweeps diagonally across the card on a 3 s ease-out loop and colour-dodges the art beneath (`--shimmer-band-blend`), and an edge beam lights the card's edge where the band passes. `FoilShimmer` and `ShimmerWarpFilter` in `src/app/prototypes/search-palette/printings-view.tsx` render it, and its knobs are the `--shimmer-*` tokens in `src/app/prototypes/prototype.css`, at the recipe's values except the band's strength. The recipe tunes its band for a plain grey tile, and over card art Ronny could barely see it (Dec 2, 2026), so the band's colours are four times the recipe's and `--shimmer-opacity` (0.75) brings them to three. No scale duration runs a loop, so `--shimmer-dur` (3000 ms) names its own. The sweep keeps the recipe's `--ease-out`, although the scale lists `--ease-linear` for a shimmer. Each card sets `--shimmer-radius` to its own corner radius and `--shimmer-scale` to its width over the recipe's 142 px tile. Under reduced motion the sweep holds still at `--shimmer-still-position`, with the band across the card's middle, so a foil card keeps its cue.
 

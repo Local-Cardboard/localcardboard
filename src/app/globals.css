@@ -245,9 +245,10 @@
 
   /* Surface elevation, selection rings and image outlines (light). */
   /* A translucent 1px ring draws each raised edge, so it works on any backdrop (no solid border).
-     Ring strengths are measured, not guessed (DESIGN.md, "Elevation"): 15% black renders as
-     visibly as --border (CIELAB ΔL* 12.6) and 19% as --border-default (16.5). Drops follow
-     Primer and Radix Themes (8-12% black). */
+     Ring strengths are measured, not guessed (DESIGN.md, "Spacing, Radii, Containers and
+     Surfaces"): against --popover, 15% black renders at CIELAB ΔL* 13.3, at least --border's
+     12.6, and 19% at 16.9, at least --border-default's 16.5. Card drops follow Primer and Radix
+     Themes (6-12% black); the floating popover's wide drop is 25%. */
   --shadow-popover:
     0 0 0 1px rgb(0 0 0 / 0.15), 0 20px 50px -12px rgb(0 0 0 / 0.25),
     0 4px 16px -4px rgb(0 0 0 / 0.1);
@@ -298,10 +299,13 @@
   --blur-small: 2px; /* icon swap, text swap, input clear */
   --blur-medium: 3px; /* page slide, text reveal */
   --blur-large: 8px; /* success check open */
-  /* Skeleton pulse (transitions-dev skeleton loader): children fade 1 → 0.5 and back.
-     No scale duration runs a loop, so the pulse names its own. */
+  /* Skeleton pulse (transitions-dev skeleton loader): children fade 1 → 0.5 and back with
+     --ease-in-out, repeating until the content arrives. No scale duration runs a loop, so the
+     pulse names its own. */
   --duration-skeleton-pulse: 1000ms;
   --skeleton-pulse-opacity: 0.5;
+  /* A wait shorter than this swaps straight to the content, with no skeleton. */
+  --skeleton-show-delay: var(--duration-slow);
 }
 
 body {
@@ -478,8 +482,9 @@ body {
   --out-of-stock-text: var(--sand-11);
 
   /* Dark surfaces keep black drops and a stronger white ring, as Primer and Radix Themes do: a
-     faint ring alone measured half as visible as --dark-border-default. 17% white matches it
-     (ΔL* 17.4); 22% matches Primer's floating ring. */
+     faint ring alone measured half as visible as dark --border-default. 17% white matches it
+     (ΔL* 17.4); 22% matches Primer's floating ring. Rings come before drops, so a drop never
+     paints over its ring. */
   --shadow-popover: 0 0 0 1px rgb(255 255 255 / 0.16), 0 20px 50px -12px rgb(0 0 0 / 0.6);
   --shadow-card:
     inset 0 0 0 1px rgb(255 255 255 / 0.17), 0 1px 2px rgb(0 0 0 / 0.5),
@@ -489,8 +494,10 @@ body {
     0 6px 12px -4px rgb(0 0 0 / 0.6);
   --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.28);
   --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
-  --shadow-tab-active: inset 0 0 0 1px var(--accent-border);
-  --shadow-selected-card: 0 10px 20px -8px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.18);
+  --shadow-tab-active:
+    inset 0 0 0 1px var(--accent-border), 0 1px 3px rgb(0 0 0 / 0.5),
+    0 1px 2px -1px rgb(0 0 0 / 0.5);
+  --shadow-selected-card: 0 0 0 1px rgb(255 255 255 / 0.18), 0 10px 20px -8px rgb(0 0 0 / 0.7);
   --image-outline: rgb(255 255 255 / 0.1);
 }
 
@@ -507,6 +514,18 @@ body {
     --border-default: var(--sand-10);
     --border-strong: var(--sand-11);
     --input: var(--sand-11);
+    /* Rings follow the stronger borders, so a raised edge stays at least as visible as the
+       border it replaces (DESIGN.md, "Increased contrast"). Drops are unchanged. */
+    --shadow-popover:
+      0 0 0 1px var(--border), 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);
+    --shadow-card:
+      inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.1);
+    --shadow-card-hover:
+      inset 0 0 0 1px var(--border-default), 0 2px 4px rgb(0 0 0 / 0.08),
+      0 6px 12px -4px rgb(0 0 0 / 0.12);
+    --shadow-selected-card:
+      0 0 0 1px var(--border-strong), 0 10px 20px -8px rgb(0 0 0 / 0.4),
+      0 3px 6px -2px rgb(0 0 0 / 0.16);
   }
 
   .dark {
@@ -519,6 +538,32 @@ body {
     --border-default: var(--sand-10);
     --border-strong: var(--sand-11);
     --input: var(--sand-11);
+    --shadow-popover: 0 0 0 1px var(--border), 0 20px 50px -12px rgb(0 0 0 / 0.6);
+    --shadow-card:
+      inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.5);
+    --shadow-card-hover:
+      inset 0 0 0 1px var(--border-default), 0 2px 4px rgb(0 0 0 / 0.5),
+      0 6px 12px -4px rgb(0 0 0 / 0.6);
+    --shadow-selected-card: 0 0 0 1px var(--border-strong), 0 10px 20px -8px rgb(0 0 0 / 0.7);
+  }
+}
+
+/* Forced colours (Windows high contrast) remove every box shadow, so the rings, the selected
+   tab and the selected printing would lose their edge or their indicator. A system-colour
+   outline replaces them there (DESIGN.md, "Spacing, Radii, Containers and Surfaces"). A surface
+   that reads a shadow token without its shadow-* utility adds the same outline itself. */
+@media (forced-colors: active) {
+  .shadow-popover,
+  .shadow-card,
+  .shadow-card-hover {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .shadow-tab-active,
+  .shadow-selected-card {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 
