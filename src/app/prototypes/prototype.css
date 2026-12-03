@@ -344,7 +344,7 @@
   }
 
   [data-proto="card-art"] {
-    aspect-ratio: 488 / 680;
+    aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
     object-fit: contain;
   }
@@ -1285,7 +1285,7 @@
     font-weight: 400;
   }
 
-  /* Preview / stock detail pane: 252px + 6px right bleed so surface stays flush on bounce */
+  /* Preview / stock detail pane: 324px + 6px right bleed so surface stays flush on bounce */
   [data-takeover="pane"] {
     display: flex;
     flex-direction: column;
@@ -1293,7 +1293,8 @@
     margin-right: -6px;
     width: calc(var(--search-palette-detail-width) + 6px);
     flex-shrink: 0;
-    background-color: var(--muted);
+    /* Recessed: in dark mode --muted is lighter than the cards on it, which reads as holes. */
+    background-color: var(--surface-sunken);
     box-shadow: inset 1px 0 0 var(--border-default);
     padding: var(--space-4) calc(var(--space-4) + 6px) var(--space-4) var(--space-4);
     opacity: 1;
@@ -1423,7 +1424,7 @@
 
   [data-takeover="top-card-column"] {
     display: flex;
-    width: min(100cqw, calc((100cqh - 24px) * 488 / 680));
+    width: min(100cqw, calc((100cqh - 24px) * (var(--card-aspect-ratio))));
     flex-direction: column;
     gap: var(--space-2);
   }
@@ -1432,8 +1433,8 @@
     --shimmer-radius: var(--radius-xl);
     --shimmer-scale: calc(220 / 142);
     position: relative;
-    aspect-ratio: 488 / 680;
-    width: min(100cqw, calc(100cqh * 488 / 680));
+    aspect-ratio: var(--card-aspect-ratio);
+    width: min(100cqw, calc(100cqh * (var(--card-aspect-ratio))));
     border-radius: var(--radius-xl);
     background-color: var(--muted);
     outline: 1px solid var(--image-outline);
@@ -1480,7 +1481,7 @@
     --shimmer-radius: var(--radius-md);
     --shimmer-scale: calc(100 / 142);
     position: relative;
-    aspect-ratio: 488 / 680;
+    aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
     border-radius: var(--radius-md);
     background-color: var(--muted);
@@ -1762,7 +1763,8 @@
 
   [data-takeover="printing-tile"][data-selected="true"] {
     z-index: 1;
-    box-shadow: var(--shadow-selection-ring);
+    box-shadow: var(--shadow-selected-card);
+    translate: 0 var(--selected-card-lift);
   }
 
   [data-takeover="printing-tile"]:active {
@@ -1777,7 +1779,7 @@
   }
 
   [data-takeover="printing-skeleton"] {
-    aspect-ratio: 488 / 680;
+    aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
     border-radius: var(--radius-md);
     background-color: var(--muted);
@@ -2190,6 +2192,31 @@
     [data-takeover="popup"][data-starting-style] [data-takeover="resting-tint"],
     [data-takeover="popup"][data-ending-style] [data-takeover="resting-tint"] {
       opacity: 0;
+    }
+  }
+
+  /* Forced colours (Windows high contrast) remove box shadows. Each surface here reads a shadow
+     token through var(), so it draws the system-colour outline that globals.css gives the
+     shadow-* utilities: an edge for a raised surface, Highlight for the selected tab and
+     printing, and a Highlight focus outline outside the selection's inset one. */
+  @media (forced-colors: active) {
+    [data-takeover="shop-card"],
+    [data-takeover="stock-empty-card"],
+    [data-takeover="primary-cta"] {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
+    [data-t-tabs-pill],
+    [data-takeover="printing-tile"][data-selected="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    [data-takeover="shop-card"]:focus-visible,
+    [data-takeover="printing-tile"]:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
     }
   }
 }

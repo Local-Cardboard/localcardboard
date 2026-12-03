@@ -13,7 +13,7 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
-import { cn } from "cn";
+import { cn } from "@/lib/cn";
 import { ButtonBase } from "@/components/ui/button";
 import {
   CommandField,

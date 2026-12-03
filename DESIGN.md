@@ -3,7 +3,7 @@ version: alpha
 name: "Local Cardboard"
 website: "Not live yet"
 description: "Second fresh start (Nov 19, 2026). Components come from shadcn/ui, with ui-sdk for what shadcn doesn't ship. Texturina carries card names and headings; Commissioner carries everything else. Colour (In Paper, decision 128) comes from Radix Colors (sand, green, amber, red, black-alpha) and a custom Broadwater Blue scale. The search palette is Decided (preview pane printing picker and stock row In Paper). Everything else is Not decided."
-lastUpdated: "2026-12-01"
+lastUpdated: "2026-12-03"
 
 # Front matter holds only what is decided. A key that is empty is not decided:
 # leave it empty until Ronny decides it, and never fill it from a habit or from
@@ -14,6 +14,52 @@ typography:
     fontFamily: "Texturina"
   text:
     fontFamily: "Commissioner"
+  # Search palette type roles (Decided, Ronny, Dec 3, 2026): text-palette-<role>.
+  palette-title:
+    fontSize: "20px"
+    lineHeight: "28px"
+    fontWeight: 600
+    letterSpacing: "-0.01em"
+  palette-input:
+    fontSize: "17px"
+    lineHeight: "24px"
+    fontWeight: 400
+    letterSpacing: "0em"
+  palette-row:
+    fontSize: "17px"
+    lineHeight: "24px"
+    fontWeight: 400
+    letterSpacing: "0em"
+  palette-card-title:
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 600
+    letterSpacing: "-0.01em"
+  palette-label:
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 500
+    letterSpacing: "0em"
+  palette-body:
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 400
+    letterSpacing: "0em"
+  palette-label-sm:
+    fontSize: "13px"
+    lineHeight: "16px"
+    fontWeight: 500
+    letterSpacing: "0.01em"
+  palette-caption:
+    fontSize: "13px"
+    lineHeight: "16px"
+    fontWeight: 400
+    letterSpacing: "0em"
+  palette-stat:
+    fontSize: "24px"
+    lineHeight: "32px"
+    fontWeight: 600
+    letterSpacing: "-0.02em"
 ---
 
 # Design
@@ -38,9 +84,9 @@ The look of Local Cardboard, as far as it is decided. This file records status a
 
 **In Paper, not yet restyled:** the Search bar board holds shadcn's default search bar (`combobox` in an `input-group`, the list anchored to the whole bar) in three states: idle, typing with the list open, and no results. Card names in the list are in Texturina. The file's colour tokens are synced to the Radix + Broadwater set (`## Colour`); its `--radius` token (`10px`) is still shadcn's default placeholder.
 
-**Decided (Ronny, Nov 30, 2026): the search palette.** The palette that opens over the screen from the search pill in `/prototypes/landing` is set in stone. Its two steps are refined **In Paper** on page `p-5-0` as **Search Palette** and **Search Palette Printings** (`600 × 480 px` shell, `40 px` header, `348 px` main pane, `252 px` detail pane, `36 px` keyboard-hint footer) and brought into `/prototypes/landing`: Step 1 pairs the Cards, Sets and Shops sliding tabs and search list with the printing header and card preview, and selecting a card drills into Step 2's 3-column printing art grid (`In stock` / `No stock` tabs, set/artist filter) beside the local shop stock cards and printing actions. Everything else on the home screen (nav bar, card row, shop cards, footer) is drawn on "Landing · resting" as a starting point and is **Not decided**.
+**Decided (Ronny, Nov 30, 2026): the search palette.** The palette that opens over the screen from the search pill in `/prototypes/landing` is set in stone. Its two steps are refined **In Paper** on page `p-5-0` as **Search Palette** and **Search Palette Printings** (`720 × 576 px` shell, `48 px` header, `396 px` main pane, `324 px` detail pane, `36 px` keyboard-hint footer; resized Dec 3, 2026 so every pane gets `--space-4` padding and every component `--space-2` inside) and brought into `/prototypes/landing`: Step 1 pairs the Cards, Sets and Shops sliding tabs and search list with the printing header and card preview, and selecting a card drills into Step 2's 3-column printing art grid (`In stock` / `No stock` tabs, set/artist filter) beside the local shop stock cards and printing actions. Everything else on the home screen (nav bar, card row, shop cards, footer) is drawn on "Landing · resting" as a starting point and is **Not decided**.
 
-**In Paper, codified in `src/app/globals.css`:** spacing (`--space-0-5` through `--space-12`, 4 px base), corner radii (`--radius-xs` through `--radius-5xl`, 2 px ladder from 2 px to 20 px), search palette container geometry (`--search-palette-width`, `--search-palette-height`, `--search-palette-header-height`, `--search-palette-footer-height`, `--search-palette-main-width`, `--search-palette-detail-width`, `--search-palette-tabs-width`), and surface elevation/outlines (`--shadow-popover`, `--shadow-card`, `--shadow-card-hover`, `--shadow-primary-action`, `--shadow-kbd`, `--shadow-tab-active`, `--shadow-selection-ring`, `--image-outline`, with dark-mode shadow collapse to low-opacity white rings), and a keycap label's letter spacing (`--tracking-kbd`). Component restyling outside the search palette and `Kbd` / primary `Button` shadows is still **Not decided**.
+**In Paper, codified in `src/app/globals.css`:** spacing (`--space-0-5` through `--space-12`, 4 px base), corner radii (`--radius-xs` through `--radius-5xl`, 2 px ladder from 2 px to 20 px), search palette container geometry (`--search-palette-width`, `--search-palette-height`, `--search-palette-header-height`, `--search-palette-footer-height`, `--search-palette-main-width`, `--search-palette-detail-width`, `--search-palette-tabs-width`, `--search-palette-tabs-height`, `--search-palette-card-image-width`, `--search-palette-card-image-height`), the card image shape (`--card-aspect-ratio`, 488 / 680, Scryfall's image size; Tailwind `aspect-card`), the search palette's type roles (`--text-palette-*`, `## Typography`), and surface elevation/outlines (`--shadow-popover`, `--shadow-card`, `--shadow-card-hover`, `--shadow-primary-action`, `--shadow-kbd`, `--shadow-tab-active`, `--shadow-selected-card`, `--image-outline`, with measured ring strengths and dark-mode drops), and a keycap label's letter spacing (`--tracking-kbd`). Component restyling outside the search palette and `Kbd` / primary `Button` shadows is still **Not decided**.
 
 ## Colour
 
@@ -141,7 +187,23 @@ The Paper file's two font tokens have the same names as shadcn's theme variables
 
 **In code.** `src/app/layout.tsx` self-hosts Commissioner 1.012 with `next/font/local` from `src/app/fonts/commissioner-1.012-latin-ext.woff2`, rebuilt by `src/tools/build-commissioner-woff2.py`. The file carries `wght` 400 to 700, OpenType `tnum` tabular digits, and Latin and Latin-Ext glyphs, and `next/font/local` sets `adjustFontFallback: "Arial"`. Texturina loads from `next/font/google` with its `opsz` axis, and `src/app/layout.tsx` sets `--font-sans` and `--font-heading` on `<html>`. The page sets `font-synthesis: none` and antialiased smoothing once in `src/app/globals.css`.
 
-**Not decided:** sizes, weights, line heights and letter spacing.
+**Decided (Ronny, Dec 3, 2026): the search palette's type roles.** Inside the search palette, text takes one of nine roles, each a `text-palette-<role>` utility from `src/app/globals.css` that sets size, line height, weight and letter spacing together. Paper has the same tokens, with a single dash before each suffix (`--text-palette-row-line-height`).
+
+| Role | Size / line height | Weight | Letter spacing | For |
+| --- | --- | --- | --- | --- |
+| `title` | 20 / 28 px | 600 | −0.01em | Preview pane title: printing set, set or shop |
+| `input` | 17 / 24 px | 400 | 0 | Search and filter text |
+| `row` | 17 / 24 px | 400 | 0 | Result names: card in Texturina, set and shop in Commissioner |
+| `card-title` | 15 / 20 px | 600 | −0.01em | Name and price inside a card; prices add `tabular-nums` |
+| `label` | 15 / 20 px | 500 | 0 | Buttons, links, the back control |
+| `body` | 15 / 20 px | 400 | 0 | Pane metadata, address lines, messages, a row's trailing details, Texturina names in a stock list |
+| `label-sm` | 13 / 16 px | 500 | 0.01em | Segmented tabs, group headings, keycaps, stock status |
+| `caption` | 13 / 16 px | 400 | 0 | Glance metadata: shop-card details, hint labels, freshness, distance. Never a sentence |
+| `stat` | 24 / 32 px | 600 | −0.02em | One headline number; adds `tabular-nums` |
+
+Why these sizes: Commissioner's x-height is 0.496 of its size (Roboto 0.528, Inter 0.546, measured from the font files), so it looks smaller than common UI fonts at the same pixel size. 13, 15 and 17 px give it the same apparent size as Material 3's 12, 14 and 16 px scale in Roboto. Anything read as a sentence is 15 px or larger. Reading slows as the x-height drops below about 0.2° of visual angle (Legge and Bigelow 2011). At a typical desktop viewing distance, 12 px Commissioner is about 0.13° and 15 px about 0.16°. Reaching 0.2° would take about 19 px, more than a dense 396 px palette column carries, so the research sets the direction rather than the number: sentences never go below 15 px. Input text stays above 16 px so iOS Safari doesn't zoom into the field. Line heights stay on the 4 px grid. Commissioner has no optical-size axis, so letter spacing tightens at 20 px and up and opens slightly on small medium-weight labels. Texturina sizes itself through `opsz` and takes none.
+
+**Not decided:** sizes, weights, line heights and letter spacing outside the search palette.
 
 ## Rules from outside the design
 
@@ -157,9 +219,9 @@ Every screen obeys these:
 **In Paper (Dec 1, 2026).** Codified into `src/app/globals.css` from the **Search Palette** and **Search Palette Printings** boards so Paper and code share one token set:
 
 - **Spacing (`--space-0-5` to `--space-12`):** 4 px base (`2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48 px`), aligned 1:1 with Tailwind's spacing steps (`0.5` through `12`).
-- **Radii (`--radius-xs` to `--radius-5xl`):** `2, 4, 6, 8, 10, 12, 14, 16, 20 px` (`rounded-xs` through `rounded-5xl`), with `--radius` set to `0.5rem` (8 px). Keycaps use `rounded-sm` (4 px); compact buttons, shop cards and grid card thumbnails use `rounded-md` (6 px); list rows use `rounded-lg` (8 px); large card previews use `rounded-xl` (10 px); the search palette shell uses `rounded-5xl` (20 px).
-- **Search palette containers:** `--search-palette-width` (`37.5rem`, 600 px), `--search-palette-height` (`30rem`, 480 px), `--search-palette-header-height` (`--space-10`, 40 px), `--search-palette-footer-height` (`--space-9`, 36 px), `--search-palette-main-width` (`21.75rem`, 348 px), `--search-palette-detail-width` (`15.75rem`, 252 px), and `--search-palette-tabs-width` (`12.625rem`, 202 px).
-- **Elevation and outlines:** `--shadow-popover`, `--shadow-card`, `--shadow-card-hover`, `--shadow-primary-action`, `--shadow-kbd`, `--shadow-tab-active`, `--shadow-selection-ring` (all exposed as Tailwind `shadow-*` utilities) and `--image-outline` (1 px inset `10%` pure black in light mode, `10%` pure white in dark mode). Dark mode collapses stacked light elevation shadows to crisp low-opacity white rings.
+- **Radii (`--radius-xs` to `--radius-5xl`):** `2, 4, 6, 8, 10, 12, 14, 16, 20 px` (`rounded-xs` through `rounded-5xl`), with `--radius` set to `0.5rem` (8 px). Keycaps use `rounded-sm` (4 px); compact buttons, shop cards and grid card thumbnails use `rounded-md` (6 px); list rows use `rounded-lg` (8 px); large card previews use `rounded-2xl` (12 px, a real card's corner is about 4.8% of its width); the search palette shell uses `rounded-5xl` (20 px).
+- **Search palette containers:** `--search-palette-width` (`45rem`, 720 px), `--search-palette-height` (`36rem`, 576 px), `--search-palette-header-height` (`--space-12`, 48 px), `--search-palette-footer-height` (`--space-9`, 36 px), `--search-palette-main-width` (`24.75rem`, 396 px), `--search-palette-detail-width` (`20.25rem`, 324 px), `--search-palette-tabs-width` × `--search-palette-tabs-height` (`14rem` × `--space-7`, 224 × 28 px), and the preview card `--search-palette-card-image-width` × `--search-palette-card-image-height` (`16.5rem` × `23rem`, 264 × 368 px; Paper's `--card-detail-image-*`).
+- **Elevation and outlines:** `--shadow-popover`, `--shadow-card`, `--shadow-card-hover`, `--shadow-primary-action`, `--shadow-kbd`, `--shadow-tab-active`, `--shadow-selected-card` (all exposed as Tailwind `shadow-*` utilities) and `--image-outline` (1 px inset `10%` pure black in light mode, `10%` pure white in dark mode). Ring strengths are measured (Ronny, Dec 3, 2026: the first values were near invisible). Each raised surface's 1 px ring must render at least as visibly as the border it replaces, measured as CIELAB lightness difference (ΔL*) against the surface behind it: light `--shadow-card` and `--shadow-popover` rings are 15% black (ΔL* 13.3 on `--popover`, at least `--border`'s 12.6), the hover ring 19% (16.9, at least `--border-default`'s 16.5). Dark mode does not collapse to a faint white ring: 9% white measured ΔL* 10.2, about half of dark `--border-default` (17.4). As in GitHub's Primer and Radix Themes, dark rings are 16-17% white (22% on hover, Primer's floating ring is ΔL* 23.6) and black drops stay at 50-70%. In dark mode a raised surface must also be lighter than what it sits on, so the search palette's detail pane uses `--surface-sunken` (identical to `--muted` in light mode, near-black in dark), never `--muted`, which turns lighter than the cards on it. Raised surfaces draw their edge with the shadow's translucent 1 px ring, never a solid border. Keyboard focus (`:focus-visible`) is an outline, not a shadow: `outline-2 outline-offset-2 outline-ring` (2 px `--ring`, 2 px clear gap). An outline stays visible in Windows high-contrast mode, which removes box shadows, and its gap is transparent on any surface. A selected printing has no gap ring (Ronny, Dec 3, 2026; in dark mode its shadow's own 18% white edge is the ring above, listed before the drop so the drop never covers it): it rises by `--selected-card-lift` (4 px) with `--shadow-selected-card`, and every other card scales to `--unselected-card-scale` (94%). A click moves it over `--duration-fast` with `--ease-smooth-out`; arrow keys and reduced motion change it instantly, because keyboard browsing must never lag behind the key. Selection that follows the pointer (hover selects a printing) is instant too: only a click animates, so moving across the grid never sets every tile rescaling. Under `prefers-contrast: more` the rings take the stronger `--border`, `--border-default` and `--border-strong` colours (solid there, since visibility beats blending), and the selected printing gains a `--border-strong` ring. Forced colours (Windows high contrast) remove every box shadow, so `src/app/globals.css` gives the `shadow-popover`, `shadow-card`, `shadow-card-hover` and `shadow-kbd` utilities a 1 px `CanvasText` outline and `shadow-tab-active` and `shadow-selected-card` a 2 px `Highlight` outline, inset. It skips a focused element, so a keyboard focus outline still shows. It matches the bare utility only: a surface that reads a shadow token through `var()` or behind a variant (`hover:shadow-card-hover`) adds the same outline itself, as the search palette's surfaces do in `src/app/prototypes/prototype.css`.
 
 ## Motion
 
@@ -171,8 +233,10 @@ Every screen obeys these:
 
 Pick a token by what the motion does, never by the nearest number. A close is quicker than its open: a modal or dropdown opens in `--duration-fast` and closes in `--duration-quick`. The entrance carries the distance and the exit drops it. Overshoot is for entrances only. Stagger steps by `--duration-stagger`. The search takeover's own beats (`--search-takeover-*` in `src/app/prototypes/prototype.css`) alias the scale or, where no scale token fits, name the value for its job. The takeover's WAAPI clock reads them, so retiming a token retimes the CSS and the clock together.
 
+**Skeletons (Paper board "Printings step · states and loading", Dec 3, 2026).** A skeleton is the real component's box with its content left out: tiles at `--card-aspect-ratio`, and bars sized to the line-height box of the text they stand for, so nothing shifts when the content arrives. Show one only after `--skeleton-show-delay` (400 ms). Its children pulse from 1 to `--skeleton-pulse-opacity` (0.5) and back, each way over `--duration-skeleton-pulse` (1000 ms) with `--ease-in-out`, repeating until the content arrives, and the content crossfades in over `--duration-slow` with `--ease-in-out` and `--blur-small`. Reduced motion drops the pulse and the blur. A list that refilters keeps its previous results until the new ones arrive, with no skeleton.
+
 **Foil shimmer (Decided, Ronny, Dec 2, 2026).** A printing that comes only in foil or etched finishes wears transitions-pro's organic shimmer, painted over its image in the printing grid and the Step 1 card preview (decision 156). A warped colour band sweeps diagonally across the card on a 3 s ease-out loop and colour-dodges the art beneath (`--shimmer-band-blend`), and an edge beam lights the card's edge where the band passes. `FoilShimmer` and `ShimmerWarpFilter` in `src/app/prototypes/search-palette/printings-view.tsx` render it, and its knobs are the `--shimmer-*` tokens in `src/app/prototypes/prototype.css`, at the recipe's values except the band's strength. The recipe tunes its band for a plain grey tile, and over card art Ronny could barely see it (Dec 2, 2026), so the band's colours are four times the recipe's and `--shimmer-opacity` (0.75) brings them to three. No scale duration runs a loop, so `--shimmer-dur` (3000 ms) names its own. The sweep keeps the recipe's `--ease-out`, although the scale lists `--ease-linear` for a shimmer. Each card sets `--shimmer-radius` to its own corner radius and `--shimmer-scale` to its width over the recipe's 142 px tile. Under reduced motion the sweep holds still at `--shimmer-still-position`, with the band across the card's middle, so a foil card keeps its cue.
 
 ## Known gaps
 
-Colour (Radix Colors with the Broadwater Blue scale: light, dark and increased-contrast tokens; decision 128), plus the spacing, radius, search-palette container and surface tokens above, are **In Paper** and wired into `src/app/globals.css`, not **Decided**. The search palette is **Decided** (`## Components`), with its two-step printing picker and stock pane **In Paper**. Everything else is **Not decided**: dark-mode illustrated logo marks, type sizes and weights, icons, motion outside the search palette (`## Motion`), general component restyling, the rest of the home screen and every other screen.
+Colour (Radix Colors with the Broadwater Blue scale: light, dark and increased-contrast tokens; decision 128), plus the spacing, radius, search-palette container and surface tokens above, are **In Paper** and wired into `src/app/globals.css`, not **Decided**. The search palette is **Decided** (`## Components`), with its two-step printing picker and stock pane **In Paper**. Everything else is **Not decided**: dark-mode illustrated logo marks, type sizes and weights outside the search palette, icons, motion outside the search palette (`## Motion`), general component restyling, the rest of the home screen and every other screen.
