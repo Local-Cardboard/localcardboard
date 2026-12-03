@@ -387,9 +387,12 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
   }
   const notion = await codexNotionPlugin(context, codex);
   const appEnabled = (app: string) => get(codex, "apps", app, "enabled");
+  // `apps = false` in [features] switches every ChatGPT app off, Notion's included.
+  const appsOff = get(codex, "features", "apps") === false;
   if (
-    [KNOWN_NOTION_APP, ...notion.apps].some((app) => appEnabled(app) === true) ||
-    notion.current.some((app) => appEnabled(app) !== false)
+    !appsOff &&
+    ([KNOWN_NOTION_APP, ...notion.apps].some((app) => appEnabled(app) === true) ||
+      notion.current.some((app) => appEnabled(app) !== false))
   ) {
     problems.push(fail("~/.codex/config.toml leaves ChatGPT's Notion app on"));
   }

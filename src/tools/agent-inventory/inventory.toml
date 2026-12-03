@@ -127,10 +127,9 @@ ui-review = {}
 # project = "~/<folder>" limits a T3 server to threads in that T3 project.
 
 [mcp.context7]
-# Anonymous: no key and no sign-in, so it runs on Context7's anonymous limits. Its sign-in
-# address is https://mcp.context7.com/mcp/oauth.
-url = "https://mcp.context7.com/mcp"
-sign_in = "none"
+# Context7's sign-in address, so each agent uses Ronny's Pro plan, not the anonymous limits.
+url = "https://mcp.context7.com/mcp/oauth"
+sign_in = "oauth"
 claude = "t3"
 codex = "t3"
 antigravity = "own"
@@ -193,25 +192,19 @@ codex = "~/.codex/skills/graphify"
 antigravity = "~/.gemini/config/skills/graphify"
 why = "Graphify's installer writes a different SKILL.md per agent (Codex's uses spawn_agent). Each copy runs only when typed (/graphify): Claude's and Antigravity's SKILL.md say disable-model-invocation, Codex's agents/openai.yaml turns off implicit use."
 
-[codex-apps-off]
-# ChatGPT apps reach Codex through the account's codex_apps server. These stay off in
-# ~/.codex/config.toml ([apps.<id>] enabled = false); apply switches back on any app it finds
-# off that isn't here. Find an app's id in ~/.codex/cache/codex_apps_tools/*.json (connector_id).
-apps = { linear = "asdk_app_69a089a326dc8191b32a3f2553f5be2c", mobbin = "asdk_app_69fdb9081018819193707354f21b366e", notion = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e" }
-why = "Linear comes from T3's linear server, so ChatGPT's copy would load it twice; Mobbin isn't wanted (Dec 2, 2026); Notion was dropped for Mem0 (decision 146)."
+[codex-apps]
+# ChatGPT's apps reach Codex through the account's codex_apps server, apps the account never
+# installed included. Off here: apply sets apps = false in ~/.codex/config.toml's [features] and
+# drops any [apps.<id>] table, which says nothing once they're off.
+on = false
+why = "Ronny wants none of them on this server (Dec 2, 2026): Linear comes from T3's linear server, GitHub through the lcb-claude app and gh, and the rest don't belong here."
 
 [servers-from-elsewhere]
 t3 = ["t3-code", "t3-code-direct"]
 why = "T3 adds its own tools server to every session."
 
 [account]
-servers = { claude = [
-  "claude.ai Claude Docs",
-  "claude.ai Graphify",
-], codex = [
-  "codex_apps",
-  "codex-security",
-] }
+servers = { claude = ["claude.ai Claude Docs", "claude.ai Graphify"], codex = ["codex-security"] }
 marketplaces = { codex = ["openai-curated-remote"] }
 skills = { claude = ["anthropic-skills"], codex = ["openai-curated-remote"] }
-why = "Come with Ronny's claude.ai and ChatGPT accounts, not from this machine. Switch one off in claude.ai's connector settings (Claude's deniedMcpServers hides one here) or ChatGPT's apps."
+why = "Come with Ronny's claude.ai and ChatGPT accounts, not from this machine. Switch one off in claude.ai's connector settings (Claude's deniedMcpServers hides one here) or ChatGPT's settings."

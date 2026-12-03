@@ -367,7 +367,7 @@ describe("host:check", () => {
       '[plugins.mobbin]\nantigravity = "mobbin"\nwhy = "test"',
       '[marketplaces]\nclaude = ["t3-pstack", "mem0-plugins"]\ncodex = ["t3-pstack", "mem0-plugins"]',
       '[per-agent-skills.graphify]\nclaude = "~/.claude/skills/graphify"\ncodex = "~/.codex/skills/graphify"\nantigravity = "~/.gemini/config/skills/graphify"\nwhy = "test"',
-      `[codex-apps-off]\napps = { notion = "${NOTION_APP}" }\nwhy = "test"`,
+      '[codex-apps]\non = true\nwhy = "test"',
     ].join("\n");
     const h15 = async () => (await findings()).all.filter(({ id }) => id === "H15");
 
@@ -1153,6 +1153,14 @@ describe("host:check", () => {
       const { failed, problems } = await findings();
       expect(problems).toEqual(shouldFail ? appOn : []);
       expect(failed).toBe(shouldFail);
+    });
+
+    it("counts the Notion app off when Codex's ChatGPT apps are all off", async () => {
+      await release("3.0.10", NEWER);
+      await apps({ [NEWER]: true }, "\n[features]\napps = false\n");
+      const { failed, problems } = await findings();
+      expect(problems).toEqual([]);
+      expect(failed).toBe(false);
     });
 
     it("requires the stable release off when only its same-version prerelease is off", async () => {

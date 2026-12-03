@@ -54,8 +54,8 @@ export interface Inventory {
   perAgentSkills: ReadonlyMap<string, { paths: Partial<Record<Agent, string>>; why: string }>;
   /** Servers an agent gets from somewhere this file doesn't manage, such as T3's own. */
   serversFromElsewhere: ReadonlySet<string>;
-  /** ChatGPT apps (name to app id) that Codex's config.toml keeps off. */
-  codexAppsOff: ReadonlyMap<string, string>;
+  /** Whether Codex loads ChatGPT's apps (its codex_apps server). */
+  codexApps: boolean;
   /** Servers and plugin marketplaces that come with Ronny's claude.ai and ChatGPT accounts. */
   account: {
     servers: Partial<Record<Agent, string[]>>;
@@ -127,12 +127,7 @@ const file = z.strictObject({
   "servers-from-elsewhere": z
     .strictObject({ t3: z.array(z.string()), why: z.string() })
     .default({ t3: [], why: "" }),
-  "codex-apps-off": z
-    .strictObject({
-      apps: z.record(name, z.string().regex(/^[A-Za-z0-9_]+$/, "a ChatGPT app id")),
-      why: z.string(),
-    })
-    .default({ apps: {}, why: "" }),
+  "codex-apps": z.strictObject({ on: z.boolean(), why: z.string() }).default({ on: true, why: "" }),
   account: z
     .strictObject({
       servers: z.partialRecord(z.enum(AGENTS), z.array(z.string())).default({}),
@@ -227,7 +222,7 @@ export function parseInventory(text: string): Inventory {
       ]),
     ),
     serversFromElsewhere: new Set(raw["servers-from-elsewhere"].t3),
-    codexAppsOff: new Map(Object.entries(raw["codex-apps-off"].apps)),
+    codexApps: raw["codex-apps"].on,
     account: {
       servers: raw.account.servers,
       marketplaces: raw.account.marketplaces,

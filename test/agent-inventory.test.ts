@@ -18,7 +18,7 @@ import {
   describeMcpStep,
   mcpPaths,
   planMcp,
-  withCodexApp,
+  withCodexApps,
   type McpState,
 } from "../src/tools/agent-inventory/mcp";
 import { planPlugins, type PluginState } from "../src/tools/agent-inventory/plugins";
@@ -233,7 +233,7 @@ antigravity = "t3"
     t3: [],
     claude: [{ name: "paper" }, { name: "linear-server" }, { name: "knip", folder: "/h/repo" }],
     codex: ["paper"],
-    codexApps: new Map(),
+    codexApps: { on: true, tables: 0 },
     antigravity: [
       {
         file: "/h/.gemini/config/mcp_config.json",
@@ -331,7 +331,11 @@ antigravity = "t3"
         ],
       }),
     );
-    expect(steps.map((step) => `${step.do} ${"file" in step ? step.file : step.name}`)).toEqual([
+    expect(
+      steps.map(
+        (step) => `${step.do} ${"file" in step ? step.file : "name" in step ? step.name : step.on}`,
+      ),
+    ).toEqual([
       "t3-remove old",
       "claude-remove paper",
       "claude-remove linear-server",
@@ -355,50 +359,50 @@ antigravity = "t3"
 });
 
 describe("Codex's ChatGPT apps", () => {
-  const inventory = parseInventory(`version = 1
-[codex-apps-off]
-apps = { linear = "asdk_app_l", notion = "asdk_app_n" }
-why = "test"
-`);
-  const state = (codexApps: [string, boolean][]): McpState => ({
-    projects: [],
-    t3: [],
-    claude: [],
-    codex: [],
-    codexApps: new Map(codexApps),
-    antigravity: [],
-  });
-  const plan = (apps: [string, boolean][]) =>
-    planMcp(mcpPaths("/h", []), inventory, state(apps)).steps;
+  const plan = (on: boolean, codexApps: McpState["codexApps"]) =>
+    planMcp(
+      mcpPaths("/h", []),
+      parseInventory(`version = 1\n[codex-apps]\non = ${on}\nwhy = "test"\n`),
+      { projects: [], t3: [], claude: [], codex: [], codexApps, antigravity: [] },
+    ).steps;
 
-  it("keeps the listed apps off and switches back on one it doesn't list", () => {
-    expect(
-      plan([
-        ["asdk_app_n", false],
-        ["asdk_app_x", false],
-        ["asdk_app_y", true],
-      ]),
-    ).toEqual([
-      { do: "codex-app", id: "asdk_app_l", name: "linear", off: true },
-      { do: "codex-app", id: "asdk_app_x", off: false },
-    ]);
-    expect(
-      plan([
-        ["asdk_app_l", false],
-        ["asdk_app_n", false],
-      ]),
-    ).toEqual([]);
+  it("switches them off, leftover app tables included, and back on", () => {
+    expect(plan(false, { on: true, tables: 0 })).toEqual([{ do: "codex-apps", on: false }]);
+    expect(plan(false, { on: false, tables: 2 })).toEqual([{ do: "codex-apps", on: false }]);
+    expect(plan(false, { on: false, tables: 0 })).toEqual([]);
+    expect(plan(true, { on: false, tables: 0 })).toEqual([{ do: "codex-apps", on: true }]);
+    expect(plan(true, { on: true, tables: 3 })).toEqual([]);
   });
 
-  it("edits only the app's table in config.toml, and a second edit changes nothing", () => {
-    const text = `# kept\n[features]\nmemories = false\n\n[apps.asdk_app_n]\nenabled = true\ndefault_tools_enabled = false\n`;
-    const off = withCodexApp(withCodexApp(text, "asdk_app_n", true), "asdk_app_l", true, "linear");
+  it("edits only [features] and the app tables in config.toml, and a second edit changes nothing", () => {
+    const text = [
+      "# kept",
+      "[features]",
+      "memories = false",
+      "",
+      "[apps.asdk_app_n]",
+      "enabled = false",
+      "",
+      "# ChatGPT's linear app, kept off by the agent inventory",
+      "[apps.asdk_app_l]",
+      "enabled = false",
+      "default_tools_enabled = false",
+      "",
+      "[[skills.config]]",
+      'name = "x"',
+      "enabled = false",
+      "",
+    ].join("\n");
+    const off = withCodexApps(text, false);
     expect(off).toBe(
-      `# kept\n[features]\nmemories = false\n\n[apps.asdk_app_n]\nenabled = false\ndefault_tools_enabled = false\n\n# ChatGPT's linear app, kept off by the agent inventory\n[apps.asdk_app_l]\nenabled = false\n`,
+      `# kept\n[features]\n# ChatGPT's apps stay off on this server (agent inventory)\napps = false\nmemories = false\n\n[[skills.config]]\nname = "x"\nenabled = false\n`,
     );
-    expect(withCodexApp(off, "asdk_app_l", true, "linear")).toBe(off);
-    expect(withCodexApp(off, "asdk_app_l", false)).toBe(
-      `# kept\n[features]\nmemories = false\n\n[apps.asdk_app_n]\nenabled = false\ndefault_tools_enabled = false\n`,
+    expect(withCodexApps(off, false)).toBe(off);
+    expect(withCodexApps(off, true)).toBe(
+      `# kept\n[features]\nmemories = false\n\n[[skills.config]]\nname = "x"\nenabled = false\n`,
+    );
+    expect(withCodexApps("model = 1\n", false)).toBe(
+      `model = 1\n\n[features]\n# ChatGPT's apps stay off on this server (agent inventory)\napps = false\n`,
     );
   });
 });

@@ -64,8 +64,8 @@ export interface McpState {
   t3: T3Entry[];
   claude: { name: string; folder?: string }[];
   codex: string[];
-  /** Codex's [apps.<id>] tables: whether each app is on. */
-  codexApps: Map<string, boolean>;
+  /** Codex's ChatGPT apps: whether [features] leaves them on, and its [apps.<id>] tables. */
+  codexApps: { on: boolean; tables: number };
   antigravity: AgyFile[];
 }
 
@@ -212,12 +212,10 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
   );
   const codexToml = parseToml(codexText);
   const codex = Object.keys(isObject(codexToml.mcp_servers) ? codexToml.mcp_servers : {});
-  const codexApps = new Map(
-    Object.entries(isObject(codexToml.apps) ? codexToml.apps : {}).map(([id, app]) => [
-      id,
-      !isObject(app) || app.enabled !== false,
-    ]),
-  );
+  const codexApps = {
+    on: !isObject(codexToml.features) || codexToml.features.apps !== false,
+    tables: Object.keys(isObject(codexToml.apps) ? codexToml.apps : {}).length,
+  };
 
   const antigravity: AgyFile[] = [];
   for (const file of paths.antigravity) {
@@ -252,7 +250,7 @@ export type McpStep =
   | { do: "t3-remove"; name: string; project?: T3Project }
   | { do: "claude-remove"; name: string; folder?: string; signsInAgain: boolean }
   | { do: "codex-remove"; name: string }
-  | { do: "codex-app"; id: string; name?: string; off: boolean }
+  | { do: "codex-apps"; on: boolean }
   | { do: "antigravity-write"; file: string; servers: Record<string, AgyServer> };
 
 /** Steps only an agent can make: a call to T3's t3_mcp_server_update tool. */
@@ -371,13 +369,10 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     if (ownGoes("codex", name)) steps.push({ do: "codex-remove", name });
   }
 
-  // ChatGPT's apps reach Codex through the account's codex_apps server: exactly the listed ones
-  // stay off.
-  for (const [name, id] of inventory.codexAppsOff)
-    if (state.codexApps.get(id) !== false) steps.push({ do: "codex-app", id, name, off: true });
-  const listedApps = new Set(inventory.codexAppsOff.values());
-  for (const [id, on] of state.codexApps)
-    if (!on && !listedApps.has(id)) steps.push({ do: "codex-app", id, off: false });
+  // ChatGPT's apps reach Codex through the account's codex_apps server. Switched off, they leave
+  // no [apps.<id>] table behind either, since one would say nothing.
+  if (inventory.codexApps ? !state.codexApps.on : state.codexApps.on || state.codexApps.tables > 0)
+    steps.push({ do: "codex-apps", on: inventory.codexApps });
 
   // Antigravity's own files hold exactly the servers routed "own" to it.
   const own: Record<string, AgyServer> = {};
@@ -414,10 +409,8 @@ export function describeMcpStep(step: McpStep): string {
       }`;
     case "codex-remove":
       return `Codex: remove its own ${step.name}`;
-    case "codex-app":
-      return step.off
-        ? `Codex: switch ChatGPT's ${step.name ?? step.id} app off`
-        : `Codex: switch app ${step.id} back on (the inventory doesn't list it)`;
+    case "codex-apps":
+      return `Codex: switch ChatGPT's apps ${step.on ? "back on" : "off"}`;
     case "antigravity-write":
       return `Antigravity: ${step.file} gets ${Object.keys(step.servers).join(", ") || "no servers"}`;
   }
@@ -432,36 +425,43 @@ export function t3Call(step: Extract<McpStep, { do: "t3-set" | "t3-remove" }>) {
   };
 }
 
-const appMark = (name: string) => `# ChatGPT's ${name} app, kept off by the agent inventory`;
+const APPS_MARK = "# ChatGPT's apps stay off on this server (agent inventory)";
+const keyLine = (line = "") => /^\s*[\w"-]+\s*=/.test(line);
 
 /**
- * Turns one [apps.<id>] table in Codex's config.toml off or back on. Its other keys and every
- * other line stay; a table left with no keys goes, with the comment apply wrote above it.
+ * Switches ChatGPT's apps on or off for Codex with `apps` in config.toml's [features] table.
+ * Switching them off also drops every [apps.<id>] table, and the comment apply once wrote above
+ * one. Every other line stays.
  */
-export function withCodexApp(text: string, id: string, off: boolean, name = id): string {
-  const lines = text.split("\n");
-  const header = lines.findIndex((line) => line.trim() === `[apps.${id}]`);
-  if (header < 0)
-    return off
-      ? `${text.replace(/\n*$/, "\n")}\n${appMark(name)}\n[apps.${id}]\nenabled = false\n`
-      : text;
-  let end = header + 1;
-  while (end < lines.length && /^\s*[\w"-]+\s*=/.test(lines[end] ?? "")) end++;
-  const keys = lines.slice(header + 1, end).filter((line) => !/^\s*enabled\s*=/.test(line));
-  let start = header;
-  let block = [lines[header] ?? "", ...(off ? ["enabled = false"] : []), ...keys];
-  if (!off && keys.length === 0) {
-    block = [];
-    if (
-      lines[header - 1]?.startsWith("# ChatGPT's ") &&
-      lines[header - 1]?.endsWith("agent inventory")
-    )
-      start = header - 1;
+export function withCodexApps(text: string, on: boolean): string {
+  const lines: string[] = [];
+  const source = text.split("\n");
+  for (let at = 0; at < source.length; at++) {
+    const line = source[at] ?? "";
+    if (!on && /^\s*\[apps\./.test(line)) {
+      if (lines.at(-1)?.endsWith("agent inventory")) lines.pop();
+      while (keyLine(source[at + 1])) at++;
+      continue;
+    }
+    if (line === APPS_MARK || (/^\s*apps\s*=/.test(line) && inFeatures(source, at))) continue;
+    lines.push(line);
+    if (!on && line.trim() === "[features]") lines.push(APPS_MARK, "apps = false");
   }
-  return [...lines.slice(0, start), ...block, ...lines.slice(end)]
+  if (!on && !lines.some((line) => line.trim() === "[features]"))
+    lines.push("", "[features]", APPS_MARK, "apps = false");
+  return lines
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/\n*$/, "\n");
+}
+
+/** True when line `at` is a key of the [features] table. */
+function inFeatures(lines: string[], at: number): boolean {
+  for (let up = at - 1; up >= 0; up--) {
+    const line = lines[up]?.trim() ?? "";
+    if (line.startsWith("[")) return line === "[features]";
+  }
+  return false;
 }
 
 async function writeJsonAtomically(file: string, value: unknown) {
@@ -488,9 +488,9 @@ export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.Pro
     case "codex-remove":
       await runCli(paths.home, env, "codex", ["mcp", "remove", step.name]);
       return;
-    case "codex-app": {
+    case "codex-apps": {
       const text = await readFile(paths.codexConfig, "utf8");
-      await writeFile(paths.codexConfig, withCodexApp(text, step.id, step.off, step.name));
+      await writeFile(paths.codexConfig, withCodexApps(text, step.on));
       return;
     }
     case "antigravity-write": {
