@@ -99,6 +99,21 @@ async function logLines(home: string, threadId: string): Promise<Json[]> {
   return lines;
 }
 
+/** Each skill in ~/.claude/skills by the name Claude shows (its SKILL.md's name, else its folder's). */
+async function claudeSkillFolders(home: string): Promise<Map<string, string>> {
+  const root = join(home, ".claude", "skills");
+  const found = new Map<string, string>();
+  for (const folder of await readdir(root).catch(() => [])) {
+    const path = join(root, folder, "SKILL.md");
+    if (!existsSync(path)) continue;
+    const text = await readFile(path, "utf8").catch(() => "");
+    const named = /^---\n[\s\S]*?^name:\s*["']?([^"'\n]+?)["']?\s*$/m.exec(text)?.[1];
+    found.set(folder, path);
+    if (named) found.set(named, path);
+  }
+  return found;
+}
+
 export async function claudeLoaded(
   home: string,
   threadId: string,
@@ -111,14 +126,18 @@ export async function claudeLoaded(
     Array.isArray(init[key]) ? (init[key] as unknown[]).filter(isObject) : [];
   return {
     cwd: String(init.cwd),
-    // The init event names skills without their folders: a plain name found in ~/.claude/skills
-    // is given that path, so one the inventory doesn't list is caught there.
-    skills: (Array.isArray(init.skills) ? init.skills : []).map((name) => {
-      const at = String(name).indexOf(":");
-      if (at > 0) return { name: String(name), plugin: String(name).slice(0, at) };
-      const path = join(home, ".claude", "skills", String(name), "SKILL.md");
-      return existsSync(path) ? { name: String(name), path } : { name: String(name) };
-    }),
+    // The init event names skills without their folders: a plain name found in ~/.claude/skills,
+    // by its SKILL.md's name or its folder's, is given that path, so one the inventory doesn't
+    // list is caught there.
+    skills: await (async () => {
+      const folders = await claudeSkillFolders(home);
+      return (Array.isArray(init.skills) ? init.skills : []).map((name) => {
+        const at = String(name).indexOf(":");
+        if (at > 0) return { name: String(name), plugin: String(name).slice(0, at) };
+        const path = folders.get(String(name));
+        return path ? { name: String(name), path } : { name: String(name) };
+      });
+    })(),
     servers: list("mcp_servers").map((s) => ({
       name: String(s.name),
       source: String(s.source),
@@ -218,6 +237,7 @@ async function hiddenFromAntigravity(home: string, inventory: Inventory): Promis
 
 const expand = (home: string, path: string) =>
   path.startsWith("~/") ? join(home, path.slice(2)) : path;
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * `hidden` names the manual-only skills an agent's view leaves out (Antigravity lists only the
@@ -256,25 +276,32 @@ export function compare(
     join(home, ".gemini", "config", "skills"),
     join(home, ".codex", "skills"),
   ];
+  // A T3 Antigravity instance's own skill folder, when it is a real folder instead of a link.
+  const instanceSkills = new RegExp(
+    `^${escape(join(home, ".t3", "userdata", "providers", "antigravity"))}/[^/]+/config/skills/`,
+  );
   for (const skill of loaded.skills) {
-    if (!skill.plugin && hidden?.has(skill.name)) {
+    // A plugin's skill answers to its plugin, whatever its name.
+    if (skill.plugin) {
+      const prefix = skill.plugin.split("@")[0] ?? "";
+      if (pluginNames.has(prefix) || pluginIds.has(skill.plugin)) continue;
+      if (accountSkills.some((p) => skill.plugin === p || skill.plugin?.endsWith(`@${p}`)))
+        continue;
+      report.unexplained.push(`skill ${skill.name} (plugin ${skill.plugin})`);
+      continue;
+    }
+    if (hidden?.has(skill.name)) {
       report.unexplained.push(`skill ${skill.name} is manual-only, yet offered to the model`);
       continue;
     }
     if (listed.has(skill.name)) continue;
-    const prefix = skill.plugin?.split("@")[0];
-    if (prefix && (pluginNames.has(prefix) || pluginIds.has(skill.plugin ?? ""))) continue;
-    if (
-      skill.plugin &&
-      accountSkills.some((p) => skill.plugin === p || skill.plugin?.endsWith(`@${p}`))
-    )
-      continue;
     const underGoverned =
       skill.path &&
-      governedRoots.some(
-        (root) => skill.path?.startsWith(`${root}/`) && !skill.path.includes("/.system/"),
-      );
-    if (skill.plugin || underGoverned)
+      (instanceSkills.test(skill.path) ||
+        governedRoots.some(
+          (root) => skill.path?.startsWith(`${root}/`) && !skill.path.includes("/.system/"),
+        ));
+    if (underGoverned)
       report.unexplained.push(
         `skill ${skill.name}${skill.path ? ` (${relative(home, skill.path)})` : ""}`,
       );
@@ -306,21 +333,30 @@ export function compare(
       account.has(server.name);
     if (!explained)
       report.unexplained.push(`server ${server.name}${server.source ? ` (${server.source})` : ""}`);
+    // Claude reports "connected" and Codex "ready"; a server still pending or starting when the
+    // session began isn't proven to load.
     else if (
       wanted.has(server.name) &&
       server.status &&
-      !["connected", "ready", "pending", "starting"].includes(server.status)
+      !["connected", "ready"].includes(server.status)
     ) {
       report.notConnected.push(`${server.name}: ${server.status}`);
     }
   }
 
-  // Plugins (Claude reports them; Codex's come from config.toml, which agents:plan checks).
-  if (loaded.plugins.length > 0) {
+  // Plugins: Claude names the ones it loaded; Codex and Antigravity show a plugin by the skills
+  // or servers it brings.
+  if (agent === "claude") {
     for (const id of pluginIds)
       if (!loaded.plugins.includes(id)) report.missing.push(`plugin ${id}`);
     for (const id of loaded.plugins)
       if (!id.endsWith("@builtin") && !pluginIds.has(id)) report.unexplained.push(`plugin ${id}`);
+  } else {
+    const seen = new Set(loaded.skills.flatMap((s) => (s.plugin ? [s.plugin.split("@")[0]] : [])));
+    for (const p of pluginNames) {
+      const viaServer = loaded.servers.some((s) => s.name === p || s.name.startsWith(`${p}_`));
+      if (!seen.has(p) && !viaServer) report.missing.push(`plugin ${p}`);
+    }
   }
   return report;
 }

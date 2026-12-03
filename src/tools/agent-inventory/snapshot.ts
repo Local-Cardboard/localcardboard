@@ -26,12 +26,31 @@ interface Walk {
 const SECRET_KEY =
   /^(headers|http_headers|env|env_http_headers|bearer_token|authorization|api[-_]?key|token|secret|clientSecret)$/i;
 
-/** Keeps a config's shape and names but replaces every value under a secret-bearing key. */
 /** Timestamps an agent rewrites on its own (Claude refreshes marketplaces at session start). */
 const VOLATILE_KEY = /^(lastUpdated)$/;
+/** A command-line flag whose value is a secret: --api-key, --token=…, --auth-header. */
+const SECRET_FLAG = /^--?[\w-]*(?:token|key|secret|password|auth|credential)[\w-]*$/i;
 
+/** A string with the secrets it can carry hidden: a URL's user and query values, a secret flag's value. */
+function redactText(text: string): string {
+  const flag = /^(--?[\w-]+)=/.exec(text);
+  if (flag?.[1] && SECRET_FLAG.test(flag[1])) return `${flag[1]}=<secret>`;
+  return text
+    .replace(/^([a-z][a-z\d+.-]*:\/\/)[^/@\s]*@/i, "$1<secret>@")
+    .replace(/([?&][^=&#\s]*=)[^&#\s]+/g, "$1<secret>");
+}
+
+/**
+ * Keeps a config's shape and names but hides every value under a secret-bearing key, a URL's
+ * user and query values, and the argument after a flag that names a secret.
+ */
 export function redact(value: unknown, secret = false): unknown {
-  if (Array.isArray(value)) return value.map((item) => redact(item, secret));
+  if (Array.isArray(value))
+    return value.map((item, at) => {
+      const before = value[at - 1];
+      const afterFlag = typeof before === "string" && SECRET_FLAG.test(before);
+      return redact(item, secret || afterFlag);
+    });
   if (typeof value === "object" && value !== null) {
     const entries = Object.entries(value)
       .filter(([key]) => !VOLATILE_KEY.test(key))
@@ -40,7 +59,24 @@ export function redact(value: unknown, secret = false): unknown {
       entries.map(([key, item]) => [key, redact(item, secret || SECRET_KEY.test(key))]),
     );
   }
-  return secret ? "<secret>" : value;
+  if (secret) return "<secret>";
+  return typeof value === "string" ? redactText(value) : value;
+}
+
+/** True when redact would hide part of the value: it holds a secret a backup can't keep. */
+export function holdsSecret(value: unknown): boolean {
+  const sorted = (at: unknown): unknown =>
+    Array.isArray(at)
+      ? at.map(sorted)
+      : typeof at === "object" && at !== null
+        ? Object.fromEntries(
+            Object.entries(at)
+              .filter(([key]) => !VOLATILE_KEY.test(key))
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([key, item]) => [key, sorted(item)]),
+          )
+        : at;
+  return JSON.stringify(redact(value)) !== JSON.stringify(sorted(value));
 }
 
 const sha = (body: Buffer) => createHash("sha256").update(body).digest("hex").slice(0, 16);

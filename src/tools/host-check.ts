@@ -8,8 +8,9 @@
 //   npm run host:check             file checks and quick CLI listings, about a second
 //   npm run host:check -- --live   also claude mcp list, Codex's first prompt, agy mcp list and
 //                                  whether agy now takes web MCP servers from T3, about 5 seconds
-// Its own process opens no key or token file or ~/.claude.json, by its path or through a
-// symlink, writes nothing, and prints no setting's value or CLI output. The CLIs it runs read
+// Its own process opens no key or token file, by its path or through a symlink, except
+// ~/.claude.json, which H15 reads for Claude's MCP server names alone. It writes nothing, and
+// prints no setting's value or CLI output. The CLIs it runs read
 // their own sign-ins and may refresh them, as claude mcp list does with
 // ~/.claude/.credentials.json.
 import { readFileSync, realpathSync } from "node:fs";
@@ -22,7 +23,7 @@ import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { type GuardStatus, pathsFor, status } from "./agent-guard-install";
 import { describe, pathsFor as inventoryPaths, plan as planInventory } from "./agent-inventory/cli";
-import { inventoryPath, readInventory } from "./agent-inventory/inventory";
+import { inventoryPath, parseInventory } from "./agent-inventory/inventory";
 import { agyTakesWebServers } from "./agent-inventory/mcp";
 import {
   antigravityInstances,
@@ -851,18 +852,21 @@ const CHECKS: Check[] = [
   },
   {
     id: "H15",
-    async run({ home }) {
+    async run({ home, text }) {
       const file = inventoryPath(home);
-      if ((await orMissing(readFile(file, "utf8"))) === undefined) {
+      const inventory = await text(file);
+      if (inventory === undefined) {
         return [
-          warn(
-            `no agent inventory at ${shortPath(home, file)}, so the agents' skills, plugins and MCP servers aren't checked`,
+          fail(
+            `no agent inventory at ${shortPath(home, file)}, so nothing checks the agents' skills, plugins and MCP servers (decision 157 links it to ~/localcardboard's copy)`,
           ),
         ];
       }
+      // The inventory code reads each agent's config through its own guard, which refuses a
+      // key or token file just as this script's reader does.
       const { steps, problems } = await planInventory(
         await inventoryPaths(home),
-        await readInventory(file),
+        parseInventory(inventory),
       );
       const shown = steps.slice(0, 5).map(describe).join("; ");
       return [

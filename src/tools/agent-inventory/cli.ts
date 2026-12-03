@@ -61,7 +61,7 @@ export async function pathsFor(home: string): Promise<Paths> {
   return {
     home,
     instances,
-    skills: layout(home),
+    skills: layout(home, instances),
     mcp: mcpPaths(home, instances),
     plugins: pluginPaths(home, instances),
   };
@@ -159,8 +159,10 @@ export function undoFor(steps: Step[]): Undo {
     if (step.do === "claude-marketplace-remove") undo.claudeMarketplaces.push(step.name);
     if (step.do === "codex-remove") undo.codexPlugins.push(step.id);
     if (step.do === "codex-marketplace-remove") undo.codexMarketplaces.push(step.name);
-    if (step.do === "antigravity-uninstall") undo.antigravityPlugins.push(step.name);
+    if (step.do === "antigravity-uninstall" || step.do === "antigravity-unlink")
+      undo.antigravityPlugins.push(step.name);
   }
+  undo.antigravityPlugins = [...new Set(undo.antigravityPlugins)];
   return undo;
 }
 
@@ -232,24 +234,23 @@ async function main() {
   }
   if (command === "apply") {
     const first = await plan(paths, inventory, parts);
-    if (!first.steps.some(runnable)) {
-      say(
-        first.steps.length
-          ? "this machine matches the inventory, apart from T3's list"
-          : "nothing to change",
-      );
-      printAgentCalls(first.steps, say);
+    if (first.steps.length === 0) {
+      say("nothing to change");
       for (const problem of first.problems) say(`needs a person: ${problem}`);
+      process.exitCode = first.problems.length ? 1 : 0;
       return;
     }
+    // Backed up even when only T3's list changes: the manifest holds the calls that rebuild it.
     const { date, time } = stamp();
-    const folder = join(
-      values.backups ?? join(homedir(), "server-docs", "backups", date),
-      `agents-${time}`,
+    const folder = await backup(
+      paths,
+      join(values.backups ?? join(home, "server-docs", "backups", date), `agents-${time}`),
+      undoFor(first.steps),
     );
-    await backup(paths, folder, undoFor(first.steps));
     say(`backup: ${folder}`);
-    const { problems, forAgent } = await apply(paths, inventory, process.env, say, parts);
+    const { problems, forAgent } = first.steps.some(runnable)
+      ? await apply(paths, inventory, process.env, say, parts)
+      : { problems: first.problems, forAgent: first.steps };
     say(
       forAgent.length
         ? "this machine matches the inventory, apart from T3's list"
@@ -258,6 +259,7 @@ async function main() {
     printAgentCalls(forAgent, say);
     for (const problem of problems) say(`needs a person: ${problem}`);
     say(`undo with: npm run agents:rollback -- ${folder}${values.home ? ` --home ${home}` : ""}`);
+    process.exitCode = problems.length ? 1 : 0;
     return;
   }
   throw new Error(

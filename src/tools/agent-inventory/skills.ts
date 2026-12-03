@@ -13,12 +13,21 @@ import {
   rename,
   rm,
   symlink,
-  writeFile,
   cp,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
+import { runCommand } from "../host-files";
 import { parseDocument } from "yaml";
+import {
+  checkedTomlEdit,
+  isObject,
+  parseJson,
+  parseTomlFile,
+  readConfig,
+  withoutTables,
+  writeAtomically,
+} from "./files";
 import type { Agent, Inventory } from "./inventory";
 import { runCli } from "./run";
 
@@ -30,6 +39,12 @@ export interface Layout {
   lock: string;
   links: Record<LinkAgent, string>;
   codexConfig: string;
+  /** Codex's own skill folder: only its built-ins (.system) and per-agent copies belong there. */
+  codexSkills: string;
+  /** Each T3 Antigravity instance's skill folder, a link to links.antigravity. */
+  instanceSkills: string[];
+  /** Antigravity's skills.json files, whose exclude list hides skills. */
+  skillsJson: string[];
   npmSources: string;
 }
 export type LinkAgent = Extract<Agent, "claude" | "antigravity">;
@@ -37,7 +52,7 @@ const LINK_AGENTS: LinkAgent[] = ["claude", "antigravity"];
 /** Entries in Claude's skill folder that Claude itself owns (account skills, its trash). */
 const CLAUDE_OWNED = ["synced", ".trash", ".staging"];
 
-export function layout(home: string): Layout {
+export function layout(home: string, instances: string[] = []): Layout {
   return {
     home,
     canonical: join(home, ".agents", "skills"),
@@ -47,6 +62,12 @@ export function layout(home: string): Layout {
       antigravity: join(home, ".gemini", "config", "skills"),
     },
     codexConfig: join(home, ".codex", "config.toml"),
+    codexSkills: join(home, ".codex", "skills"),
+    instanceSkills: instances.map((instance) => join(instance, "config", "skills")),
+    skillsJson: [
+      join(home, ".gemini", "config", "skills.json"),
+      ...instances.map((instance) => join(instance, "config", "skills.json")),
+    ],
     npmSources: join(home, "skill-sources", "npm"),
   };
 }
@@ -73,7 +94,15 @@ export interface Installed {
 
 export interface SkillsState {
   installed: Map<string, Installed>;
+  /** Skills installed from a repo whose files changed since the skills CLI wrote them. */
+  edited: Set<string>;
   lock: Map<string, { source: string; commit?: string }>;
+  /** Folders in ~/.codex/skills besides Codex's built-ins. */
+  codexOwn: string[];
+  /** Instance skill folders that aren't a link to terminal agy's. */
+  instancesApart: string[];
+  /** Each skills.json and the folders its exclude list hides. */
+  excluded: { file: string; names: string[] }[];
   links: Record<LinkAgent, Map<string, Entry>>;
   /** SKILL.md paths Codex's config.toml switches off. */
   codexOff: Set<string>;
@@ -127,6 +156,44 @@ async function entryAt(path: string): Promise<Entry> {
   return { kind: "file" };
 }
 
+/**
+ * The skills whose folder no longer matches the skills CLI's skillFolderHash, the git tree hash
+ * of the folder it installed. Codex's agents/openai.yaml, which apply may have added, is tried
+ * both ways.
+ */
+async function editedSince(paths: Layout, skills: { name: string; hash: string }[]) {
+  const edited = new Set<string>();
+  if (skills.length === 0) return edited;
+  const scratch = await mkdtemp(join(tmpdir(), "agent-inventory-tree-"));
+  try {
+    const git = async (args: string[], extra: Record<string, string> = {}) => {
+      const ran = await runCommand("git", args, {
+        cwd: scratch,
+        env: { ...process.env, ...extra },
+        seconds: 30,
+      });
+      if (ran.status !== 0) throw new Error(`git ${args[0]} failed in ${scratch}`);
+      return ran.stdout.trim();
+    };
+    const store = join(scratch, "git");
+    await git(["init", "--bare", "-q", store]);
+    for (const { name, hash } of skills) {
+      const env = {
+        GIT_DIR: store,
+        GIT_INDEX_FILE: join(scratch, `index-${name}`),
+        GIT_WORK_TREE: join(paths.canonical, name),
+      };
+      await git(["add", "-A", "."], env);
+      if ((await git(["write-tree"], env)) === hash) continue;
+      await git(["rm", "-q", "--cached", "--ignore-unmatch", "agents/openai.yaml"], env);
+      if ((await git(["write-tree"], env)) !== hash) edited.add(name);
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  return edited;
+}
+
 export async function observeSkills(paths: Layout): Promise<SkillsState> {
   const installed = new Map<string, Installed>();
   for (const name of (await maybe(readdir(paths.canonical))) ?? []) {
@@ -144,26 +211,48 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
       codexImplicit: typeof implicit === "boolean" ? implicit : undefined,
     });
   }
-  const lockFile = await maybe(readFile(paths.lock, "utf8"));
-  const lockSkills = (lockFile ? JSON.parse(lockFile).skills : {}) as Record<
+  const lockFile = await readConfig(paths.home, paths.lock);
+  const lockSkills = (lockFile ? parseJson(paths.lock, lockFile).skills : {}) as Record<
     string,
-    { source: string; commit?: string }
+    { source: string; commit?: string; skillFolderHash?: string }
   >;
+  const edited = await editedSince(
+    paths,
+    Object.entries(lockSkills).flatMap(([name, { skillFolderHash }]) =>
+      skillFolderHash && installed.has(name) ? [{ name, hash: skillFolderHash }] : [],
+    ),
+  );
   const links = { claude: new Map(), antigravity: new Map() } as SkillsState["links"];
   for (const agent of LINK_AGENTS) {
     for (const name of (await maybe(readdir(paths.links[agent]))) ?? []) {
       links[agent].set(name, await entryAt(join(paths.links[agent], name)));
     }
   }
-  const codexText = await maybe(readFile(paths.codexConfig, "utf8"));
+  const codexText = await readConfig(paths.home, paths.codexConfig);
   const codexEntries =
     (
-      (codexText ? parseToml(codexText) : {}) as {
+      (codexText ? parseTomlFile(paths.codexConfig, codexText) : {}) as {
         skills?: { config?: { path?: string; enabled?: boolean }[] };
       }
     ).skills?.config ?? [];
+  const antigravityReal = await maybe(realpath(paths.links.antigravity));
+  const instancesApart: string[] = [];
+  for (const folder of paths.instanceSkills) {
+    const real = await maybe(realpath(folder));
+    if (real === undefined || real !== antigravityReal) instancesApart.push(folder);
+  }
+  const excluded: SkillsState["excluded"] = [];
+  for (const file of paths.skillsJson) {
+    const text = await readConfig(paths.home, file);
+    const names = text === undefined ? [] : parseJson(file, text).exclude;
+    if (Array.isArray(names) && names.length) excluded.push({ file, names: names.map(String) });
+  }
   return {
     installed,
+    edited,
+    codexOwn: ((await maybe(readdir(paths.codexSkills))) ?? []).filter((n) => n !== ".system"),
+    instancesApart,
+    excluded,
     lock: new Map(
       Object.entries(lockSkills).map(([name, { source, commit }]) => [name, { source, commit }]),
     ),
@@ -214,6 +303,7 @@ export async function planSkills(
   const steps: SkillStep[] = [];
   const problems: string[] = [];
   const installs = new Map<string, { repo: string; commit: string; skills: string[] }>();
+  const fetching = new Set<string>();
 
   for (const skill of inventory.skills.values()) {
     const have = state.installed.get(skill.name);
@@ -225,6 +315,10 @@ export async function planSkills(
         const group = installs.get(key) ?? { repo: source.repo, commit: source.commit, skills: [] };
         group.skills.push(skill.name);
         installs.set(key, group);
+      } else if (state.edited.has(skill.name)) {
+        problems.push(
+          `${skill.name}: its files differ from ${source.repo} at ${source.commit.slice(0, 7)}; delete ${paths.canonical}/${skill.name} and run agents:apply to reinstall it`,
+        );
       }
     } else if (source.kind === "folder" || source.kind === "npm") {
       const from =
@@ -232,8 +326,13 @@ export async function planSkills(
           ? expand(paths.home, source.folder)
           : join(paths.npmSources, source.pkg);
       if (source.kind === "npm" && (await maybe(lstat(from))) === undefined) {
-        steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
-      } else if (
+        // The copy waits for the next pass, once the package is there.
+        if (!fetching.has(from))
+          steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
+        fetching.add(from);
+        continue;
+      }
+      if (
         (await maybe(lstat(join(from, skill.name, "SKILL.md")))) === undefined &&
         (await maybe(lstat(join(from, "SKILL.md")))) === undefined
       ) {
@@ -290,6 +389,46 @@ export async function planSkills(
     }
   }
 
+  // Per-agent copies: each agent's own installer wrote them, so a person reinstalls a missing one.
+  for (const [name, { paths: at, manual }] of inventory.perAgentSkills) {
+    for (const [agent, path] of Object.entries(at)) {
+      const folder = expand(paths.home, path);
+      const text = await maybe(readFile(join(folder, "SKILL.md"), "utf8"));
+      if (text === undefined) {
+        problems.push(`${name}: ${agent}'s copy at ${path} is missing`);
+        continue;
+      }
+      const policy = await maybe(readFile(join(folder, "agents", "openai.yaml"), "utf8"));
+      const implicit = policy
+        ? parseDocument(policy).getIn(["policy", "allow_implicit_invocation"])
+        : undefined;
+      const says = agent === "codex" ? implicit === false : saysManual(text);
+      if (says !== manual)
+        problems.push(
+          `${name}: the inventory says manual = ${manual}, ${agent}'s copy says ${says}`,
+        );
+    }
+  }
+  const codexCopies = new Set(
+    [...inventory.perAgentSkills.values()].flatMap(({ paths: at }) =>
+      at.codex ? [expand(paths.home, at.codex)] : [],
+    ),
+  );
+  for (const name of state.codexOwn)
+    if (!codexCopies.has(join(paths.codexSkills, name)))
+      problems.push(`${paths.codexSkills}/${name} is a skill the inventory doesn't list`);
+  for (const folder of state.instancesApart)
+    problems.push(`${folder} isn't a link to ${paths.links.antigravity}`);
+  const forAntigravity = new Set([
+    ...[...inventory.skills.values()]
+      .filter((skill) => skill.agents.has("antigravity"))
+      .map((skill) => skill.name),
+    ...[...inventory.perAgentSkills].filter(([, p]) => p.paths.antigravity).map(([n]) => n),
+  ]);
+  for (const { file, names } of state.excluded)
+    for (const name of names.filter((n) => forAntigravity.has(n)))
+      problems.push(`${file} hides ${name}, which the inventory gives Antigravity`);
+
   const wantOff = [...inventory.skills.values()]
     .filter((skill) => !skill.agents.has("codex"))
     .map((skill) => skillMd(paths, skill.name));
@@ -329,6 +468,7 @@ async function run(paths: Layout, env: NodeJS.ProcessEnv, command: string, args:
 
 /** Copies a folder into place through a sibling staging folder outside every skill root. */
 async function replaceFolder(from: string, to: string) {
+  await mkdir(dirname(to), { recursive: true });
   const staging = await mkdtemp(join(dirname(dirname(to)), ".inventory-staging-"));
   try {
     await cp(from, join(staging, "skill"), { recursive: true, verbatimSymlinks: true });
@@ -339,8 +479,20 @@ async function replaceFolder(from: string, to: string) {
   }
 }
 
-async function setCodexPolicy(folder: string, manual: boolean) {
-  const file = join(folder, "agents", "openai.yaml");
+/** A path with every link along it resolved, including the part that doesn't exist yet. */
+async function realOf(path: string): Promise<string> {
+  const real = await maybe(realpath(path));
+  if (real !== undefined || path === dirname(path)) return real ?? path;
+  return join(await realOf(dirname(path)), basename(path));
+}
+
+async function setCodexPolicy(paths: Layout, skill: string, manual: boolean) {
+  const file = join(paths.canonical, skill, "agents", "openai.yaml");
+  const cache = await realOf(join(paths.home, ".codex", "plugins", "cache"));
+  if ((await realOf(file)).startsWith(`${cache}/`))
+    throw new Error(
+      `${skill}: its folder leads into ~/.codex/plugins/cache, which only Codex writes`,
+    );
   const document = parseDocument((await maybe(readFile(file, "utf8"))) ?? "");
   if (manual) document.setIn(["policy", "allow_implicit_invocation"], false);
   else {
@@ -349,39 +501,43 @@ async function setCodexPolicy(folder: string, manual: boolean) {
     if (policy?.items?.length === 0) document.deleteIn(["policy"]);
   }
   await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, document.toString());
+  await writeAtomically(file, document.toString());
 }
 
+const CONFIG_PATH = /^\s*path\s*=\s*(?:"([^"\\]*)"|'([^']*)')/;
+
 /**
- * Rewrites only the [[skills.config]] path entries this script owns. An entry is its header and
- * the key lines under it; comments and blank lines stay, since they introduce the next entry.
+ * Rewrites only the [[skills.config]] path entries this script owns, then adds one switching
+ * off each of `paths`. Every other line of config.toml stays as written.
  */
 export function withCodexOff(
+  file: string,
   text: string,
   owned: (path: string) => boolean,
   paths: string[],
 ): string {
-  const lines = text.split("\n");
-  const out: string[] = [];
-  for (let at = 0; at < lines.length;) {
-    if (lines[at]?.trim() !== "[[skills.config]]") {
-      out.push(lines[at++] ?? "");
-      continue;
-    }
-    let end = at + 1;
-    while (end < lines.length && /^\s*[\w"-]+\s*=/.test(lines[end] ?? "")) end++;
-    const path = /^\s*path\s*=\s*"([^"]*)"/m.exec(lines.slice(at, end).join("\n"))?.[1];
-    if (!(path && owned(path))) out.push(...lines.slice(at, end));
-    at = end;
-  }
-  const body = out
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/\n*$/, "\n");
-  const added = paths.map(
-    (path) => `[[skills.config]]\npath = ${JSON.stringify(path)}\nenabled = false\n`,
-  );
-  return added.length ? `${body}\n${added.join("\n")}` : body;
+  const lines = withoutTables(text.split("\n"), (header, body) => {
+    if (!header.array || header.name !== "skills.config") return false;
+    const path = body.map((line) => CONFIG_PATH.exec(line)).find(Boolean);
+    const value = path?.[1] ?? path?.[2];
+    return value !== undefined && owned(value);
+  });
+  while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+  for (const path of paths)
+    lines.push(
+      ...(lines.length > 0 ? [""] : []),
+      "[[skills.config]]",
+      `path = ${JSON.stringify(path)}`,
+      "enabled = false",
+    );
+  return checkedTomlEdit(file, text, `${lines.join("\n")}\n`, (document) => {
+    const skills = isObject(document.skills) ? document.skills : {};
+    const kept = (Array.isArray(skills.config) ? skills.config : []).filter(
+      (entry) => !(isObject(entry) && typeof entry.path === "string" && owned(entry.path)),
+    );
+    skills.config = [...kept, ...paths.map((path) => ({ path, enabled: false }))];
+    document.skills = skills;
+  });
 }
 
 export async function runSkillStep(
@@ -447,12 +603,13 @@ export async function runSkillStep(
       // force: a skills CLI remove earlier in the pass may have taken the link already.
       return rm(join(paths.links[step.agent], step.entry), { force: true });
     case "codex-policy":
-      return setCodexPolicy(join(paths.canonical, step.skill), step.manual);
+      return setCodexPolicy(paths, step.skill, step.manual);
     case "codex-off": {
-      const text = (await maybe(readFile(paths.codexConfig, "utf8"))) ?? "";
-      const next = withCodexOff(text, (path) => ownedCodexPath(paths, inventory, path), step.paths);
-      parseToml(next);
-      return writeFile(paths.codexConfig, next);
+      const text = (await readConfig(paths.home, paths.codexConfig)) ?? "";
+      const owned = (path: string) => ownedCodexPath(paths, inventory, path);
+      const next = withCodexOff(paths.codexConfig, text, owned, step.paths);
+      await mkdir(dirname(paths.codexConfig), { recursive: true });
+      return writeAtomically(paths.codexConfig, next);
     }
   }
 }

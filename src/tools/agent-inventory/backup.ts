@@ -3,11 +3,12 @@
 // what apply removes through the agents' CLIs, Claude's and T3's server entries) and
 // snapshot.txt (the listing a rollback must reproduce). Secret files are never copied in.
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { runCommand, secretPaths } from "../host-files";
+import { isObject, parseJson, readConfig } from "./files";
 import { observeMcp, type T3Entry } from "./mcp";
 import { runCli } from "./run";
-import { snapshot } from "./snapshot";
+import { holdsSecret, snapshot } from "./snapshot";
 import type { Paths } from "./cli";
 
 /** A path under home the apply script may change. `keep` names children it leaves alone. */
@@ -105,9 +106,6 @@ function governed(paths: Paths, undo: Undo): Governed[] {
 }
 
 const exists = async (path: string) => (await lstat(path).catch(() => undefined)) !== undefined;
-type Json = Record<string, unknown>;
-const isObject = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 async function tar(home: string, args: string[]) {
   const ran = await runCommand("tar", args, { cwd: home, env: process.env, seconds: 300 });
@@ -116,17 +114,14 @@ async function tar(home: string, args: string[]) {
 
 /** Claude's own server entries. One holding a header or env value can't be kept without copying a secret. */
 async function claudeServers(paths: Paths): Promise<Manifest["claude"]> {
-  const text = await readFile(paths.mcp.claudeJson, "utf8").catch(() => "{}");
-  const parsed = JSON.parse(text) as Json;
+  const file = paths.mcp.claudeJson;
+  const parsed = parseJson(file, (await readConfig(paths.home, file)) ?? "{}");
   const clean = (servers: unknown, where: string) => {
     const kept: Record<string, ServerEntry> = {};
     for (const [name, entry] of Object.entries(isObject(servers) ? servers : {})) {
-      const holdsValues =
-        isObject(entry) &&
-        [entry.headers, entry.env].some((v) => isObject(v) && Object.keys(v).length > 0);
-      if (holdsValues)
+      if (holdsSecret(entry))
         throw new Error(
-          `Claude's ${name} (${where}) has header or env values; back it up by hand first`,
+          `Claude's ${name} (${where}) holds a header, env value, URL credential or secret argument; back it up by hand first`,
         );
       kept[name] = isObject(entry) ? entry : {};
     }
@@ -146,9 +141,11 @@ async function claudeServers(paths: Paths): Promise<Manifest["claude"]> {
   };
 }
 
+/** The calls that rebuild T3's list; a project's entry that only switches a server keeps just that. */
 const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
-  entries.flatMap((entry) => {
-    if (!entry.transport) return [];
+  entries.map((entry) => {
+    const where = entry.project ? { projectId: entry.project.id } : {};
+    if (!entry.transport) return { name: entry.name, ...where, server: { enabled: entry.enabled } };
     const stored = (names: string[]) =>
       Object.fromEntries(names.map((name) => [name, { stored: true }]));
     const server =
@@ -162,15 +159,49 @@ const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
             args: entry.transport.args,
             ...(entry.env.length ? { env: stored(entry.env) } : {}),
           };
-    return [
-      { name: entry.name, ...(entry.project ? { projectId: entry.project.id } : {}), server },
-    ];
+    return {
+      name: entry.name,
+      ...where,
+      server: { ...server, ...(entry.enabled ? {} : { enabled: false }) },
+    };
   });
 
-export async function backup(paths: Paths, folder: string, undo: Undo): Promise<string> {
+/** Makes a new folder at `folder`, or beside it with -2, -3… when that name is taken; returns it. */
+async function freshFolder(folder: string): Promise<string> {
+  await mkdir(dirname(folder), { recursive: true, mode: 0o700 });
+  for (let n = 1; ; n++) {
+    const at = n === 1 ? folder : `${folder}-${n}`;
+    try {
+      await mkdir(at, { mode: 0o700 });
+      return at;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+/** Removes `at` and everything in it except the paths in `keep`, and the folders that hold them. */
+async function clearExcept(at: string, keep: string[]) {
+  const inside = keep.filter((path) => path === at || path.startsWith(`${at}/`));
+  if (inside.includes(at)) return;
+  const stats = await lstat(at).catch(() => undefined);
+  if (!stats) return;
+  if (inside.length === 0 || !stats.isDirectory()) return rm(at, { recursive: true, force: true });
+  for (const child of await readdir(at)) await clearExcept(join(at, child), inside);
+}
+
+/** Backs up into a new folder at `wanted` (or beside it, when that name is taken); returns the folder. */
+export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<string> {
   const { home, instances } = paths;
   const secrets = await secretPaths(home, instances);
-  await mkdir(folder, { recursive: true, mode: 0o700 });
+  // Everything that can refuse comes first, so a refused backup leaves no folder behind.
+  const claude = await claudeServers(paths);
+  const t3 = t3Rebuild((await observeMcp(paths.mcp)).t3);
+  for (const call of t3)
+    if (holdsSecret({ url: call.server?.url, args: call.server?.args }))
+      throw new Error(
+        `T3's ${call.name} holds a URL credential or secret argument; back it up by hand first`,
+      );
   const present: Governed[] = [];
   const absent: string[] = [];
   for (const each of governed(paths, undo)) {
@@ -186,20 +217,15 @@ export async function backup(paths: Paths, folder: string, undo: Undo): Promise<
     ...(each.keep ?? []).map((child) => `--exclude=./${each.path}/${child}`),
     ...secrets.filter(inside(each)).map((secret) => `--exclude=./${relative(home, secret)}`),
   ]);
+  const folder = await freshFolder(wanted);
+  // tar refuses to make an empty archive from no names, so an empty list comes from /dev/null.
   await tar(home, [
     "-cpf",
     join(folder, "files.tar"),
     ...excludes,
-    ...present.map((each) => `./${each.path}`),
+    ...(present.length ? present.map((each) => `./${each.path}`) : ["--files-from=/dev/null"]),
   ]);
-  const manifest: Manifest = {
-    home,
-    present,
-    absent,
-    undo,
-    claude: await claudeServers(paths),
-    t3: t3Rebuild((await observeMcp(paths.mcp)).t3),
-  };
+  const manifest: Manifest = { home, present, absent, undo, claude, t3 };
   await writeFile(join(folder, "manifest.json"), JSON.stringify(manifest, null, 2), {
     mode: 0o600,
   });
@@ -216,17 +242,15 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
   if (manifest.home !== home) throw new Error(`backup was made for ${manifest.home}, not ${home}`);
   const files = join(folder, "files.tar");
+  // Nothing is removed until the archive reads to its end.
+  await tar(home, ["-tf", files]);
 
-  for (const path of manifest.absent) await rm(join(home, path), { recursive: true, force: true });
+  // Key files were never copied in, so they stay where they are, as do the children a path keeps.
+  const secrets = await secretPaths(home, paths.instances);
+  for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
   for (const each of manifest.present) {
     const at = join(home, each.path);
-    if (!each.keep) await rm(at, { recursive: true, force: true });
-    else
-      for (const child of (await readdir(at).catch(() => [])).filter(
-        (name) => !each.keep?.includes(name),
-      )) {
-        await rm(join(at, child), { recursive: true, force: true });
-      }
+    await clearExcept(at, [...secrets, ...(each.keep ?? []).map((child) => join(at, child))]);
   }
   await tar(home, ["-xpf", files]);
 

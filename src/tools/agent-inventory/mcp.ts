@@ -4,10 +4,22 @@
 // carries out one. A script can't change T3's list (only an agent's t3_mcp_server_update can),
 // so those steps come back as calls for the agent running apply to make.
 import { DatabaseSync } from "node:sqlite";
-import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { basename, dirname, join } from "node:path";
+import { runCommand } from "../host-files";
+import {
+  checkedTomlEdit,
+  isObject,
+  parseJson,
+  parseTomlFile,
+  readConfig,
+  tableEnd,
+  tomlHeader,
+  withoutTables,
+  writeAtomically,
+  type Json,
+} from "./files";
 import type { Inventory, McpServer, Transport } from "./inventory";
 import { cliEnv, overRpc, runCli } from "./run";
 
@@ -56,31 +68,24 @@ export interface T3Entry {
 export interface AgyFile {
   file: string;
   exists: boolean;
-  servers: Map<string, { transport?: Transport; disabled: boolean }>;
+  /** `extra`: the entry holds more than its address or command, such as headers or env values. */
+  servers: Map<string, { transport?: Transport; disabled: boolean; extra: boolean }>;
 }
 
 export interface McpState {
   projects: T3Project[];
   t3: T3Entry[];
-  claude: { name: string; folder?: string }[];
+  /** `unreachable` says why Claude's CLI can't reach a folder's entry to remove it. */
+  claude: { name: string; folder?: string; unreachable?: string }[];
   codex: string[];
   /** Codex's ChatGPT apps: whether [features] leaves them on, and its [apps.<id>] tables. */
   codexApps: { on: boolean; tables: number };
   antigravity: AgyFile[];
 }
 
-type Json = Record<string, unknown>;
-const isObject = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
-async function readJson(path: string): Promise<Json | undefined> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-    return isObject(parsed) ? parsed : {};
-  } catch (error) {
-    if (missing(error)) return undefined;
-    throw error;
-  }
+async function readJson(home: string, path: string): Promise<Json | undefined> {
+  const text = await readConfig(home, path);
+  return text === undefined ? undefined : parseJson(path, text);
 }
 
 function t3Transport(raw: unknown): Pick<T3Entry, "transport" | "headers" | "env"> {
@@ -176,10 +181,29 @@ function agyTransport(raw: Json): Transport | undefined {
   return undefined;
 }
 
+/**
+ * Why `claude mcp remove -s local`, run in `folder`, can't reach the entry kept under that
+ * folder's name, or undefined when it can. Claude files a local server under the checkout's main
+ * folder: a subfolder or a worktree resolves to it.
+ */
+async function claudeCantReach(folder: string): Promise<string | undefined> {
+  if (!(await stat(folder).catch(() => undefined))?.isDirectory()) return "the folder is gone";
+  const git = await runCommand(
+    "git",
+    ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd: folder, env: process.env, seconds: 10 },
+  );
+  if (git.status !== 0) return undefined;
+  const common = git.stdout.trim();
+  const main = basename(common) === ".git" ? dirname(common) : folder;
+  const same = (await realpath(main).catch(() => main)) === (await realpath(folder));
+  return same ? undefined : `Claude files that folder's servers under ${main}`;
+}
+
 export async function observeMcp(paths: McpPaths): Promise<McpState> {
   const projects = t3Projects(paths.t3State);
   // settings.json also holds a GitHub token: only the two MCP keys are kept.
-  const settings = (await readJson(paths.t3Settings)) ?? {};
+  const settings = (await readJson(paths.home, paths.t3Settings)) ?? {};
   const overrides = isObject(settings.projectSettingsOverrides)
     ? settings.projectSettingsOverrides
     : {};
@@ -194,23 +218,24 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
   ];
 
   // ~/.claude.json holds sign-in state as well; only server names are kept.
-  const claudeJson = (await readJson(paths.claudeJson)) ?? {};
+  const claudeJson = (await readJson(paths.home, paths.claudeJson)) ?? {};
   const claudeProjects = isObject(claudeJson.projects) ? claudeJson.projects : {};
-  const claude = [
-    ...Object.keys(isObject(claudeJson.mcpServers) ? claudeJson.mcpServers : {}).map((name) => ({
-      name,
-    })),
-    ...Object.entries(claudeProjects).flatMap(([folder, project]) =>
-      Object.keys(isObject(project) && isObject(project.mcpServers) ? project.mcpServers : {}).map(
-        (name) => ({ name, folder }),
-      ),
-    ),
-  ];
+  const claude: McpState["claude"] = Object.keys(
+    isObject(claudeJson.mcpServers) ? claudeJson.mcpServers : {},
+  ).map((name) => ({ name }));
+  for (const [folder, project] of Object.entries(claudeProjects)) {
+    const names = Object.keys(
+      isObject(project) && isObject(project.mcpServers) ? project.mcpServers : {},
+    );
+    if (names.length === 0) continue;
+    const unreachable = await claudeCantReach(folder);
+    claude.push(
+      ...names.map((name) => ({ name, folder, ...(unreachable ? { unreachable } : {}) })),
+    );
+  }
 
-  const codexText = await readFile(paths.codexConfig, "utf8").catch((error: unknown) =>
-    missing(error) ? "" : Promise.reject(error),
-  );
-  const codexToml = parseToml(codexText);
+  const codexText = (await readConfig(paths.home, paths.codexConfig)) ?? "";
+  const codexToml = parseTomlFile(paths.codexConfig, codexText);
   const codex = Object.keys(isObject(codexToml.mcp_servers) ? codexToml.mcp_servers : {});
   const codexApps = {
     on: !isObject(codexToml.features) || codexToml.features.apps !== false,
@@ -219,8 +244,8 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
 
   const antigravity: AgyFile[] = [];
   for (const file of paths.antigravity) {
-    const config = await readJson(file);
-    const servers = new Map<string, { transport?: Transport; disabled: boolean }>();
+    const config = await readJson(paths.home, file);
+    const servers: AgyFile["servers"] = new Map();
     for (const [name, raw] of Object.entries(
       isObject(config?.mcpServers) ? config.mcpServers : {},
     )) {
@@ -229,7 +254,10 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
       const disabled = Object.entries(server).some(
         ([key, value]) => key.toLowerCase() === "disabled" && value !== false,
       );
-      servers.set(name, { transport: agyTransport(server), disabled });
+      const extra = Object.keys(server).some(
+        (key) => !["serverurl", "command", "args", "disabled"].includes(key.toLowerCase()),
+      );
+      servers.set(name, { transport: agyTransport(server), disabled, extra });
     }
     antigravity.push({ file, exists: config !== undefined, servers });
   }
@@ -320,6 +348,8 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     string,
     { project?: T3Project; want: NonNullable<ReturnType<typeof t3Want>> }
   >();
+  // A server whose project T3 can't name is left alone, so a failed lookup removes nothing.
+  const unresolved = new Set<string>();
   for (const server of inventory.mcp.values()) {
     const want = t3Want(server);
     if (!want) continue;
@@ -329,6 +359,7 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
       project = state.projects.find((p) => p.folder === folder);
       if (!project) {
         problems.push(`mcp ${server.name}: T3 has no project for ${server.project}`);
+        unresolved.add(server.name);
         continue;
       }
     }
@@ -341,6 +372,7 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
   }
   for (const entry of state.t3) {
     const keep = wanted.get(entry.name);
+    if (unresolved.has(entry.name)) continue;
     if (!keep || !sameProject(keep.project, entry.project))
       steps.push({ do: "t3-remove", name: entry.name, project: entry.project });
   }
@@ -356,8 +388,13 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
   // Claude and Codex keep no servers of their own. One they take from T3 waits for T3's copy.
   const ownGoes = (agent: "claude" | "codex", name: string) =>
     !inventory.mcp.get(name)?.routes[agent] || inT3(name);
-  for (const { name, folder } of state.claude) {
-    if (ownGoes("claude", name))
+  for (const { name, folder, unreachable } of state.claude) {
+    if (!ownGoes("claude", name)) continue;
+    if (unreachable)
+      problems.push(
+        `Claude keeps its own ${name} for ${folder}, which its CLI can't reach (${unreachable}); remove that entry from ~/.claude.json's projects with Claude closed`,
+      );
+    else
       steps.push({
         do: "claude-remove",
         name,
@@ -385,7 +422,12 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
       file.servers.size === Object.keys(own).length &&
       [...file.servers].every(([name, s]) => {
         const want = inventory.mcp.get(name)?.routes.antigravity;
-        return !s.disabled && want?.via === "own" && sameTransport(s.transport, want.transport);
+        return (
+          !s.disabled &&
+          !s.extra &&
+          want?.via === "own" &&
+          sameTransport(s.transport, want.transport)
+        );
       });
     if (!matches && (file.exists || Object.keys(own).length > 0))
       steps.push({ do: "antigravity-write", file: file.file, servers: own });
@@ -426,49 +468,38 @@ export function t3Call(step: Extract<McpStep, { do: "t3-set" | "t3-remove" }>) {
 }
 
 const APPS_MARK = "# ChatGPT's apps stay off on this server (agent inventory)";
-const keyLine = (line = "") => /^\s*[\w"-]+\s*=/.test(line);
 
 /**
  * Switches ChatGPT's apps on or off for Codex with `apps` in config.toml's [features] table.
- * Switching them off also drops every [apps.<id>] table, and the comment apply once wrote above
- * one. Every other line stays.
+ * Switching them off also drops every [apps.<id>] table. Every other line stays.
  */
-export function withCodexApps(text: string, on: boolean): string {
-  const lines: string[] = [];
-  const source = text.split("\n");
-  for (let at = 0; at < source.length; at++) {
-    const line = source[at] ?? "";
-    if (!on && /^\s*\[apps\./.test(line)) {
-      if (lines.at(-1)?.endsWith("agent inventory")) lines.pop();
-      while (keyLine(source[at + 1])) at++;
-      continue;
+export function withCodexApps(file: string, text: string, on: boolean): string {
+  let lines = text.split("\n").filter((line) => line !== APPS_MARK);
+  if (!on) lines = withoutTables(lines, ({ name }) => name === "apps" || name.startsWith("apps."));
+  const features = lines.findIndex((line) => {
+    const header = tomlHeader(line);
+    return header?.name === "features" && !header.array;
+  });
+  if (features >= 0) {
+    const end = tableEnd(lines, features);
+    lines = [
+      ...lines.slice(0, features + 1),
+      ...(on ? [] : [APPS_MARK, "apps = false"]),
+      ...lines.slice(features + 1, end).filter((line) => !/^\s*apps\s*=/.test(line)),
+      ...lines.slice(end),
+    ];
+  } else if (!on) {
+    while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+    lines.push(...(lines.length > 0 ? [""] : []), "[features]", APPS_MARK, "apps = false", "");
+  }
+  return checkedTomlEdit(file, text, lines.join("\n"), (document) => {
+    const table = isObject(document.features) ? document.features : {};
+    if (on) delete table.apps;
+    else {
+      delete document.apps;
+      document.features = { ...table, apps: false };
     }
-    if (line === APPS_MARK || (/^\s*apps\s*=/.test(line) && inFeatures(source, at))) continue;
-    lines.push(line);
-    if (!on && line.trim() === "[features]") lines.push(APPS_MARK, "apps = false");
-  }
-  if (!on && !lines.some((line) => line.trim() === "[features]"))
-    lines.push("", "[features]", APPS_MARK, "apps = false");
-  return lines
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/\n*$/, "\n");
-}
-
-/** True when line `at` is a key of the [features] table. */
-function inFeatures(lines: string[], at: number): boolean {
-  for (let up = at - 1; up >= 0; up--) {
-    const line = lines[up]?.trim() ?? "";
-    if (line.startsWith("[")) return line === "[features]";
-  }
-  return false;
-}
-
-async function writeJsonAtomically(file: string, value: unknown) {
-  const mode = (await stat(file).catch(() => undefined))?.mode ?? 0o644;
-  const staging = `${file}.inventory-staging`;
-  await writeFile(staging, `${JSON.stringify(value, null, 2)}\n`, { mode: mode & 0o777 });
-  await rename(staging, file);
+  });
 }
 
 export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.ProcessEnv) {
@@ -489,13 +520,16 @@ export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.Pro
       await runCli(paths.home, env, "codex", ["mcp", "remove", step.name]);
       return;
     case "codex-apps": {
-      const text = await readFile(paths.codexConfig, "utf8");
-      await writeFile(paths.codexConfig, withCodexApps(text, step.on));
+      const text = (await readConfig(paths.home, paths.codexConfig)) ?? "";
+      await mkdir(dirname(paths.codexConfig), { recursive: true });
+      await writeAtomically(paths.codexConfig, withCodexApps(paths.codexConfig, text, step.on));
       return;
     }
     case "antigravity-write": {
-      const config = (await readJson(step.file)) ?? {};
-      await writeJsonAtomically(step.file, { ...config, mcpServers: step.servers });
+      const config = (await readJson(paths.home, step.file)) ?? {};
+      const next = { ...config, mcpServers: step.servers };
+      await mkdir(dirname(step.file), { recursive: true });
+      await writeAtomically(step.file, `${JSON.stringify(next, null, 2)}\n`);
       return;
     }
   }

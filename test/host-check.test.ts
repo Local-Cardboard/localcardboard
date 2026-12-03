@@ -307,11 +307,17 @@ async function findings(options?: { live?: boolean; repo?: string }) {
     const [, verdict, id, text] = /^(ok|warn|FAIL)\s+(H\d+)\s+(.*)$/.exec(line) ?? [];
     return verdict && id && text ? [{ verdict, id, text }] : [];
   });
+  // The fixture has no release installed and, outside H15's own tests, no agent inventory.
   const notInstalled = ({ verdict, id, text }: (typeof parsed)[number]) =>
     (verdict === "warn" && id === "H10" && text === NOT_INSTALLED) ||
-    (verdict === "warn" && id === "H15" && text.startsWith(NO_INVENTORY));
+    (verdict === "FAIL" && id === "H15" && text.startsWith(NO_INVENTORY));
   const problems = parsed.filter((one) => one.verdict !== "ok" && !notInstalled(one));
-  return { failed, all: parsed, problems };
+  const noInventory = parsed.some((one) => one.id === "H15" && one.text.startsWith(NO_INVENTORY));
+  return {
+    failed: noInventory ? problems.some((one) => one.verdict === "FAIL") : failed,
+    all: parsed,
+    problems,
+  };
 }
 
 const fails = (id: string, text: string) => ({
@@ -319,6 +325,43 @@ const fails = (id: string, text: string) => ({
   id,
   text: expect.stringContaining(text),
 });
+
+// The fixture's layout, written as an inventory: Antigravity keeps its five servers, and
+// Codex's own Linear goes (an inventory gives Claude and Codex servers only through T3).
+const INVENTORY = [
+  "version = 1",
+  ...SERVER_NAMES.flatMap((name) => [
+    `[mcp.${name}]`,
+    `url = "https://${name}.example/mcp"`,
+    'sign_in = "oauth"',
+    'antigravity = "own"',
+  ]),
+  '[plugins.t3-pstack]\nclaude = "t3-pstack@t3-pstack"\ncodex = "t3-pstack@t3-pstack"\nantigravity = "t3-pstack"\nwhy = "test"',
+  '[plugins.mem0]\nclaude = "mem0@mem0-plugins"\ncodex = "mem0@mem0-plugins"\nantigravity = "mem0"\nwhy = "test"',
+  '[plugins.mobbin]\nantigravity = "mobbin"\nwhy = "test"',
+  '[marketplaces]\nclaude = ["t3-pstack", "mem0-plugins"]\ncodex = ["t3-pstack", "mem0-plugins"]',
+  '[per-agent-skills.graphify]\nclaude = "~/.claude/skills/graphify"\ncodex = "~/.codex/skills/graphify"\nantigravity = "~/.gemini/config/skills/graphify"\nmanual = true\nwhy = "test"',
+  '[codex-apps]\non = true\nwhy = "test"',
+].join("\n");
+
+/** Writes the agent inventory and makes the fixture's agents match it. */
+async function withInventory() {
+  await inHome(".agents/inventory.toml", INVENTORY);
+  await inHome(".claude.json", "{}", 0o600);
+  // Graphify's per-agent copies, each run only when typed, and the instance's skill link.
+  const manual = "---\nname: graphify\ndisable-model-invocation: true\n---\n";
+  await inHome(".claude/skills/graphify/SKILL.md", manual);
+  await inHome(".codex/skills/graphify/SKILL.md", "---\nname: graphify\n---\n");
+  await inHome(
+    ".codex/skills/graphify/agents/openai.yaml",
+    "policy:\n  allow_implicit_invocation: false\n",
+  );
+  await symlink(join(home, ".gemini/config/skills"), join(instance, "config/skills"));
+  await inHome(
+    ".codex/config.toml",
+    CODEX_TOML.replace('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n', ""),
+  );
+}
 
 describe("host:check", () => {
   it("passes a home set up as this server is, and runs every check", async () => {
@@ -352,33 +395,9 @@ describe("host:check", () => {
   });
 
   describe("H15, the agent inventory", () => {
-    // The fixture's layout, written as an inventory: Antigravity keeps its five servers, and
-    // Codex's own Linear goes (an inventory gives Claude and Codex servers only through T3).
-    const INVENTORY = [
-      "version = 1",
-      ...SERVER_NAMES.flatMap((name) => [
-        `[mcp.${name}]`,
-        `url = "https://${name}.example/mcp"`,
-        'sign_in = "oauth"',
-        'antigravity = "own"',
-      ]),
-      '[plugins.t3-pstack]\nclaude = "t3-pstack@t3-pstack"\ncodex = "t3-pstack@t3-pstack"\nantigravity = "t3-pstack"\nwhy = "test"',
-      '[plugins.mem0]\nclaude = "mem0@mem0-plugins"\ncodex = "mem0@mem0-plugins"\nantigravity = "mem0"\nwhy = "test"',
-      '[plugins.mobbin]\nantigravity = "mobbin"\nwhy = "test"',
-      '[marketplaces]\nclaude = ["t3-pstack", "mem0-plugins"]\ncodex = ["t3-pstack", "mem0-plugins"]',
-      '[per-agent-skills.graphify]\nclaude = "~/.claude/skills/graphify"\ncodex = "~/.codex/skills/graphify"\nantigravity = "~/.gemini/config/skills/graphify"\nwhy = "test"',
-      '[codex-apps]\non = true\nwhy = "test"',
-    ].join("\n");
     const h15 = async () => (await findings()).all.filter(({ id }) => id === "H15");
 
-    beforeEach(async () => {
-      await inHome(".agents/inventory.toml", INVENTORY);
-      await inHome(".claude.json", "{}", 0o600);
-      await inHome(
-        ".codex/config.toml",
-        CODEX_TOML.replace('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n', ""),
-      );
-    });
+    beforeEach(withInventory);
 
     describe.each([
       ["standalone Antigravity", (body: string) => inHome(".gemini/config/mcp_config.json", body)],
@@ -426,6 +445,33 @@ describe("host:check", () => {
           text: "the agents' skills, plugins and MCP servers match ~/.agents/inventory.toml",
         },
       ]);
+    });
+
+    it("fails a home with no inventory, since then nothing checks the agents", async () => {
+      await rm(join(home, ".agents/inventory.toml"));
+      const { lines, failed } = await check();
+      expect(lines).toContainEqual(expect.stringMatching(/^FAIL\s+H15\s+no agent inventory/));
+      expect(failed).toBe(true);
+    });
+
+    it("refuses a config that leads to a key file, and quotes no file that doesn't parse", async () => {
+      await inHome(".config/localcardboard/anthropic-api-key", "sk-ant-SECRET-KEY", 0o600);
+      await rm(join(home, ".codex/config.toml"));
+      await symlink(
+        join(home, ".config/localcardboard/anthropic-api-key"),
+        join(home, ".codex/config.toml"),
+      );
+      const linked = (await check()).lines.join("\n");
+      expect(linked).toMatch(
+        /FAIL\s+H15\s+could not run: .*config\.toml leads to a key or token file/,
+      );
+      expect(linked).not.toContain("SECRET");
+
+      await rm(join(home, ".codex/config.toml"));
+      await inHome(".codex/config.toml", 'token = "SECRET-VALUE\n');
+      const broken = (await check()).lines.join("\n");
+      expect(broken).toMatch(/H15\s+could not run: .*config\.toml isn't valid TOML \(line 1\)/);
+      expect(broken).not.toContain("SECRET");
     });
 
     it("fails on a skill, a server and a plugin the inventory doesn't list", async () => {
@@ -485,6 +531,7 @@ describe("host:check", () => {
     });
 
     it.runIf(hostname() === SERVER)("exits 0 when every check passes and 1 on a FAIL", async () => {
+      await withInventory();
       expect(command().status).toBe(0);
       await inHome("localcardboard/SERVER.local.md", "# This server\n\ncut off\n");
       const failing = command();

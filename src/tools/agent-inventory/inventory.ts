@@ -4,8 +4,8 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
+import { parseTomlFile } from "./files";
 
 export const AGENTS = ["claude", "codex", "antigravity"] as const;
 export type Agent = (typeof AGENTS)[number];
@@ -51,7 +51,10 @@ export interface Inventory {
   mcp: ReadonlyMap<string, McpServer>;
   plugins: ReadonlyMap<string, Plugin>;
   marketplaces: Partial<Record<Agent, string[]>>;
-  perAgentSkills: ReadonlyMap<string, { paths: Partial<Record<Agent, string>>; why: string }>;
+  perAgentSkills: ReadonlyMap<
+    string,
+    { paths: Partial<Record<Agent, string>>; manual: boolean; why: string }
+  >;
   /** Servers an agent gets from somewhere this file doesn't manage, such as T3's own. */
   serversFromElsewhere: ReadonlySet<string>;
   /** Whether Codex loads ChatGPT's apps (its codex_apps server). */
@@ -120,6 +123,7 @@ const file = z.strictObject({
         claude: z.string(),
         codex: z.string(),
         antigravity: z.string(),
+        manual: z.boolean().default(false),
         why: z.string(),
       }),
     )
@@ -146,7 +150,7 @@ function sourceOf(id: string, raw: z.infer<typeof source>): SkillSource {
 }
 
 export function parseInventory(text: string): Inventory {
-  const raw = file.parse(parseToml(text));
+  const raw = file.parse(parseTomlFile("the agent inventory", text));
   const problems: string[] = [];
 
   const skillMap = new Map<string, Skill>();
@@ -201,6 +205,16 @@ export function parseInventory(text: string): Inventory {
         `mcp ${server}: T3's list reaches ${reached.join(", ")}, so each of them needs t3`,
       );
     }
+    const t3Entries = new Set(
+      viaT3.map((agent) => {
+        const route = routes[agent];
+        return JSON.stringify(route?.via === "t3" ? [route.transport, route.signIn] : []);
+      }),
+    );
+    if (t3Entries.size > 1)
+      problems.push(
+        `mcp ${server}: T3's list holds one entry for it, so its t3 routes need one address and sign-in`,
+      );
     mcp.set(server, { name: server, project: entry.project, routes });
   }
 
@@ -216,9 +230,9 @@ export function parseInventory(text: string): Inventory {
     ),
     marketplaces: raw.marketplaces,
     perAgentSkills: new Map(
-      Object.entries(raw["per-agent-skills"]).map(([skill, { why, ...paths }]) => [
+      Object.entries(raw["per-agent-skills"]).map(([skill, { why, manual, ...paths }]) => [
         skill,
-        { paths, why },
+        { paths, manual, why },
       ]),
     ),
     serversFromElsewhere: new Set(raw["servers-from-elsewhere"].t3),
