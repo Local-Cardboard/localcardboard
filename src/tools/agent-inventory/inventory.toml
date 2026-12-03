@@ -1,0 +1,217 @@
+# Agent inventory for death-machine-server
+#
+# The one list of every skill, plugin and MCP server that Claude Code, Codex and Antigravity
+# load when T3 runs them. ~/.agents/inventory.toml links to ~/localcardboard's copy, so a change
+# lands through a pull request like any other (decision 157). Edit this file, never the agents'
+# own folders or configs:
+#   npm run agents:plan       what differs between this file and the machine
+#   npm run agents:apply      make the machine match (backs up first; agents:rollback undoes)
+#   npm run host:check        fails when an agent loads something this file doesn't list
+#
+# Agents: claude, codex, antigravity (T3's instance; terminal agy reads ~/.gemini).
+# Terminal agy also reads ~/.agents/skills by itself (T3's instance doesn't), so a skill whose
+# agents leave out antigravity still reaches terminal agy; ~/.gemini/config/skills.json
+# {"exclude": ["<folder>"]} would hide it there. Every skill below goes to all three today.
+# Built-in skills (Claude's, Codex's .system, claude.ai account skills) and the repo's own
+# skills (.claude/skills, .agents/skills in a checkout) are not listed here.
+version = 1
+
+# ── Skills ──────────────────────────────────────────────────────────────────────────────────
+# One copy of each skill in ~/.agents/skills/<name>. Codex reads that folder itself; Claude
+# (~/.claude/skills/<name>) and Antigravity (~/.gemini/config/skills/<name>) get a link each.
+#
+# A source is one of:
+#   repo   = "<owner>/<repo>", commit = "<sha>"   installed with the skills CLI at that commit
+#   folder = "~/<path>"                            copied in from a local folder (no upstream)
+#   npm    = "<package>@<version>", path = "<dir>" copied from that folder of the npm package
+#   tool   = "<command>"                           installed by the vendor's signed-in CLI; the
+#                                                  apply script only checks it is there
+#
+# Each skill line takes:
+#   manual = true      runs only when typed (Claude and Antigravity read
+#                      disable-model-invocation in SKILL.md; Codex needs
+#                      policy.allow_implicit_invocation: false in agents/openai.yaml)
+#   agents = [...]     only these agents (default: all three)
+
+[sources.agent-browser]
+repo = "vercel-labs/agent-browser"
+commit = "f0a98351ec920bd826b22c98dacf8414f04b9832"
+[sources.agent-browser.skills]
+agent-browser = {}
+
+[sources.better-colors]
+repo = "jakubkrehel/skills"
+commit = "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578"
+[sources.better-colors.skills]
+better-colors = {}
+
+[sources.mattpocock]
+repo = "mattpocock/skills"
+commit = "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
+[sources.mattpocock.skills]
+domain-modeling = {}
+grill-with-docs = { manual = true }
+grilling = {}
+retro = { manual = true }
+writing-for-agents = {}
+
+[sources.transitions]
+repo = "Jakubantalik/transitions.dev"
+commit = "add5b467b13be16664d10fd888330ce2f3288b07"
+[sources.transitions.skills]
+transitions-dev = {}
+transitions-polish = {}
+
+[sources.transitions-agent]
+npm = "transitions-agent@0.11.2"
+path = "skill"
+[sources.transitions-agent.skills]
+transitions-agent = {}
+
+[sources.transitions-pro]
+# Recipes download behind Ronny's transitions.dev sign-in (~/.transitions-dev.json).
+tool = "npx transitions-dev@0.3.0 skill --dir ~/.agents/skills/transitions-pro"
+[sources.transitions-pro.skills]
+transitions-pro = {}
+
+[sources.emil]
+repo = "emilkowalski/skills"
+commit = "f2a50de0df80919bea4a498af1c7d2b38bce5ebf"
+[sources.emil.skills]
+animation-performance = {}
+apple-design = {}
+ask-emil = { manual = true }
+ask-sonner = {}
+break-ui = {}
+choreograph = {}
+emil-design-eng = {}
+find-animation-opportunities = {}
+fix-layout-shift = {}
+gestures = {}
+learn-taste = { manual = true }
+mobile-native = {}
+pick-ui-library = { manual = true }
+prototype = { manual = true }
+remove-animations = {}
+review-animations = { manual = true }
+
+[sources.emil-private]
+# Emil's skills that aren't on GitHub, unpacked from Ronny's Archive.zip (Dec 2, 2026).
+# Refresh: unpack a newer zip over this folder, then agents:apply.
+folder = "~/skill-sources/emil-private"
+[sources.emil-private.skills]
+animations = {}
+design-foundations = {}
+surfaces = {}
+touch-and-accessibility = {}
+typography = {}
+ui-polish = {}
+ui-review = {}
+
+# ── MCP servers ─────────────────────────────────────────────────────────────────────────────
+# Each agent gets a server through one route:
+#   "t3"     T3's shared list (t3_mcp_server_update). T3 sends it to every agent: web servers
+#            reach Claude and Codex, local (stdio) servers all three. Claude and Codex take every
+#            server this way and keep none of their own.
+#   "own"    Antigravity's own mcp_config.json (terminal agy's in ~/.gemini and T3's instance's).
+#            agy 1.5.20 can't take web servers from T3; host:check warns when it can.
+#   absent   the agent doesn't get it.
+# sign_in:
+#   "none"   no credential
+#   "oauth"  each agent signs in itself, once; a T3 server with the same name and URL as an
+#            agent's earlier entry keeps that agent's sign-in (measured Dec 2, 2026). Removing
+#            Claude's own entry deletes its sign-in too, so Claude then signs in again
+#            (~/server-docs/mcp-and-signins.md)
+#   "key"    an API key T3 keeps as a secret (entered once through request_secret) and sends as
+#            header = { name, prefix }; never written in this file
+# project = "~/<folder>" limits a T3 server to threads in that T3 project.
+
+[mcp.context7]
+# Anonymous: no key and no sign-in, so it runs on Context7's anonymous limits. Its sign-in
+# address is https://mcp.context7.com/mcp/oauth.
+url = "https://mcp.context7.com/mcp"
+sign_in = "none"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+
+[mcp.linear]
+url = "https://mcp.linear.app/mcp"
+sign_in = "oauth"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+
+[mcp.paper]
+url = "https://mcp.paper.design/"
+sign_in = "oauth"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+
+[mcp.transitions-ui]
+url = "https://api.transitions.dev/ui/mcp"
+sign_in = "oauth"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+
+[mcp.knip]
+command = "npx"
+args = ["-y", "@knip/mcp@0.0.38"]
+sign_in = "none"
+project = "~/localcardboard"
+claude = "t3"
+codex = "t3"
+antigravity = "t3"
+
+# ── Known exceptions ────────────────────────────────────────────────────────────────────────
+# Loaded by an agent but not shared through ~/.agents/skills or T3's list. The drift check
+# expects each one; the apply script never installs them, and removes a plugin or marketplace
+# only when it is missing here.
+
+[plugins.t3-pstack]
+claude = "t3-pstack@t3-pstack"
+codex = "t3-pstack@t3-pstack"
+antigravity = "t3-pstack"
+why = "Ships hooks and a manifest per agent, so its skills can't live in ~/.agents/skills."
+
+[plugins.mem0]
+claude = "mem0@mem0-plugins"
+codex = "mem0@mem0-plugins"
+antigravity = "mem0"
+why = "Shared memory: hooks per agent plus its own stdio MCP server (mem0) and skills."
+
+[marketplaces]
+# claude-plugins-official: Claude Code adds Anthropic's marketplace by itself, plugin or not.
+claude = ["claude-plugins-official", "mem0-plugins", "t3-pstack"]
+codex = ["mem0-plugins", "t3-pstack"]
+
+[per-agent-skills.graphify]
+claude = "~/.claude/skills/graphify"
+codex = "~/.codex/skills/graphify"
+antigravity = "~/.gemini/config/skills/graphify"
+why = "Graphify's installer writes a different SKILL.md per agent (Codex's uses spawn_agent). Each copy runs only when typed (/graphify): Claude's and Antigravity's SKILL.md say disable-model-invocation, Codex's agents/openai.yaml turns off implicit use."
+
+[codex-apps-off]
+# ChatGPT apps reach Codex through the account's codex_apps server. These stay off in
+# ~/.codex/config.toml ([apps.<id>] enabled = false); apply switches back on any app it finds
+# off that isn't here. Find an app's id in ~/.codex/cache/codex_apps_tools/*.json (connector_id).
+apps = { linear = "asdk_app_69a089a326dc8191b32a3f2553f5be2c", mobbin = "asdk_app_69fdb9081018819193707354f21b366e", notion = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e" }
+why = "Linear comes from T3's linear server, so ChatGPT's copy would load it twice; Mobbin isn't wanted (Dec 2, 2026); Notion was dropped for Mem0 (decision 146)."
+
+[servers-from-elsewhere]
+t3 = ["t3-code", "t3-code-direct"]
+why = "T3 adds its own tools server to every session."
+
+[account]
+servers = { claude = [
+  "claude.ai Claude Docs",
+  "claude.ai Graphify",
+], codex = [
+  "codex_apps",
+  "codex-security",
+] }
+marketplaces = { codex = ["openai-curated-remote"] }
+skills = { claude = ["anthropic-skills"], codex = ["openai-curated-remote"] }
+why = "Come with Ronny's claude.ai and ChatGPT accounts, not from this machine. Switch one off in claude.ai's connector settings (Claude's deniedMcpServers hides one here) or ChatGPT's apps."

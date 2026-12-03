@@ -41,7 +41,12 @@
     "guard:review-shadow": "tsx src/tools/agent-guard-install.ts review-shadow",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",
     "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance",
-    "host:check": "tsx src/tools/host-check.ts"
+    "host:check": "tsx src/tools/host-check.ts",
+    "agents:plan": "tsx src/tools/agent-inventory/cli.ts plan",
+    "agents:apply": "tsx src/tools/agent-inventory/cli.ts apply",
+    "agents:rollback": "tsx src/tools/agent-inventory/cli.ts rollback",
+    "agents:snapshot": "tsx src/tools/agent-inventory/cli.ts snapshot",
+    "agents:verify": "tsx src/tools/agent-inventory/verify.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

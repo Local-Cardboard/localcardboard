@@ -6,15 +6,14 @@
 // H10 the release against origin/main, the registrations, mode.json and the guard's logs,
 // and H11 a heartbeat for each provider that ran a turn in T3 in the last 24 h.
 //   npm run host:check             file checks and quick CLI listings, about a second
-//   npm run host:check -- --live   also claude mcp list, Codex's first prompt and agy mcp list,
-//                                  about 5 seconds
+//   npm run host:check -- --live   also claude mcp list, Codex's first prompt, agy mcp list and
+//                                  whether agy now takes web MCP servers from T3, about 5 seconds
 // Its own process opens no key or token file or ~/.claude.json, by its path or through a
 // symlink, writes nothing, and prints no setting's value or CLI output. The CLIs it runs read
 // their own sign-ins and may refresh them, as claude mcp list does with
 // ~/.claude/.credentials.json.
-import { execFile } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -22,6 +21,19 @@ import { parse as parseSemver, type SemVer } from "semver";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { type GuardStatus, pathsFor, status } from "./agent-guard-install";
+import { describe, pathsFor as inventoryPaths, plan as planInventory } from "./agent-inventory/cli";
+import { inventoryPath, readInventory } from "./agent-inventory/inventory";
+import { agyTakesWebServers } from "./agent-inventory/mcp";
+import {
+  antigravityInstances,
+  isMissing,
+  names,
+  orMissing,
+  privateFiles,
+  type Ran,
+  runCommand,
+  secretPaths,
+} from "./host-files";
 
 const SERVER = "death-machine-server";
 const SENTINEL = "<!-- end of SERVER.local.md -->";
@@ -44,12 +56,6 @@ export interface Host {
   repo?: string;
 }
 
-interface Ran {
-  status: number;
-  stdout: string;
-  stderr: string;
-}
-
 interface Reader {
   text(path: string): Promise<string | undefined>;
   textSync(path: string): string | undefined;
@@ -62,6 +68,7 @@ interface Reader {
 interface Context extends Reader {
   home: string;
   instances: string[];
+  env: NodeJS.ProcessEnv;
   run(command: string, args: string[], seconds?: number): Promise<Ran>;
   guard(): GuardStatus;
 }
@@ -72,20 +79,6 @@ interface Check {
   run(context: Context): Promise<Finding[]>;
 }
 
-function isMissing(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-async function orMissing<T>(read: Promise<T>): Promise<T | undefined> {
-  try {
-    return await read;
-  } catch (error) {
-    if (isMissing(error)) return undefined;
-    throw error;
-  }
-}
-
 function orMissingSync<T>(read: () => T): T | undefined {
   try {
     return read();
@@ -94,8 +87,6 @@ function orMissingSync<T>(read: () => T): T | undefined {
     throw error;
   }
 }
-
-const names = async (folder: string) => (await orMissing(readdir(folder)))?.sort() ?? [];
 
 function reader(secrets: string[]): Reader {
   const refuseSecret = (path: string, real: string) => {
@@ -170,53 +161,6 @@ const bootLog = (home: string) => join(home, ".t3", "userdata", "logs", "boot-se
 const claudeSettings = (home: string) => join(home, ".claude", "settings.json");
 const installedPlugins = (home: string) =>
   join(home, ".claude", "plugins", "installed_plugins.json");
-
-const OWNER_ONLY = [
-  ".ssh/t3-device-host",
-  ".config/localcardboard/anthropic-api-key",
-  ".config/localcardboard/mem0.env",
-  ".claude/plugins/data/mem0-mem0-plugins/api-key",
-  ".codex/plugins/data/mem0-mem0-plugins/api-key",
-  ".transitions-dev.json",
-  ".codex/auth.json",
-  ".codex/.credentials.json",
-  ".claude/.credentials.json",
-  ".claude.json",
-  ".gemini/antigravity-cli/mcp_oauth_tokens.json",
-  ".gemini/antigravity-cli/antigravity-oauth-token",
-  ".t3/service.env",
-  ".t3/userdata/secrets",
-];
-const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
-const PRIVATE_FOLDERS = [
-  ".ssh",
-  ".aws",
-  ".config/lcb-github",
-  ".cache/lcb-github",
-  ".config/localcardboard",
-  ".t3/userdata/secrets",
-];
-
-async function privateFiles(home: string, instances: string[]) {
-  const mem0Keys = (await names(join(home, ".mem0"))).map((name) =>
-    join(home, ".mem0", name, "api-key"),
-  );
-  const files = [
-    ...OWNER_ONLY.map((path) => join(home, path)),
-    ...mem0Keys,
-    ...instances.flatMap((instance) =>
-      INSTANCE_OWNER_ONLY.map((name) => join(instance, "antigravity-acp", name)),
-    ),
-  ];
-  return { files, mem0Keys };
-}
-
-async function secretPaths(home: string, instances: string[]): Promise<string[]> {
-  const { files } = await privateFiles(home, instances);
-  const paths = [...files, ...PRIVATE_FOLDERS.map((folder) => join(home, folder))];
-  const real = await Promise.all(paths.map((path) => orMissing(realpath(path))));
-  return real.filter((path) => path !== undefined);
-}
 
 // Claude applies a Read deny to a Bash command's path arguments too, so ~/.t3/service.env,
 // which holds no secret, has none.
@@ -353,8 +297,6 @@ function limitsWithSortedDrivers(output: string): unknown {
   return limits;
 }
 
-const ANTIGRAVITY_SERVERS = ["context7", "knip", "linear", "paper", "transitions-ui"];
-
 const isNotion = (name: string, server: unknown) =>
   /notion/i.test(name) || /notion/i.test(JSON.stringify(server) ?? "");
 
@@ -470,8 +412,8 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
     problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
   }
   const listing = await run("codex", ["mcp", "list"]);
-  if (!lists(listing, [/^mem0\s.*\senabled\s/m, /^linear\s.*\senabled\s/m], /notion/i)) {
-    problems.push(fail("codex mcp list does not show mem0 and linear enabled without Notion"));
+  if (!lists(listing, [/^mem0\s.*\senabled\s/m], /notion/i)) {
+    problems.push(fail("codex mcp list does not show mem0 enabled without Notion"));
   }
   return problems;
 }
@@ -489,22 +431,6 @@ async function antigravityNotionAndMem0({
   ];
   for (const config of configs) {
     const servers = get(await json(config), "mcpServers");
-    const off = ANTIGRAVITY_SERVERS.filter((name) => {
-      const server = get(servers, name);
-      return (
-        typeof server !== "object" ||
-        server === null ||
-        Array.isArray(server) ||
-        Object.entries(server).some(
-          ([key, value]) => key.toLowerCase() === "disabled" && value !== false,
-        )
-      );
-    });
-    if (off.length > 0) {
-      problems.push(
-        fail(`${shortPath(home, config)} lacks or turns off the MCP servers ${off.join(", ")}`),
-      );
-    }
     if (keysOf(servers).some((name) => isNotion(name, get(servers, name)))) {
       problems.push(fail(`${shortPath(home, config)} configures a Notion MCP server`));
     }
@@ -655,7 +581,7 @@ const CHECKS: Check[] = [
   },
   {
     id: "H5",
-    async run({ home, instances, run, json }) {
+    async run({ home, instances, json }) {
       const folders = [
         join(home, ".gemini", "config"),
         ...instances.map((instance) => join(instance, "config")),
@@ -666,17 +592,10 @@ const CHECKS: Check[] = [
         if (get(config, "plugins", "swarm", "enabled") !== false) {
           problems.push(fail(`${shortPath(home, folder)} does not turn the swarm plugin off`));
         }
-        const mobbin = await orMissing(stat(join(folder, "plugins", "mobbin")));
-        if (!mobbin || get(config, "plugins", "mobbin", "enabled") === false) {
-          problems.push(fail(`${shortPath(home, folder)} does not load the Mobbin plugin`));
-        }
-      }
-      if (!(await agyPluginOn(run, "mobbin"))) {
-        problems.push(fail("agy plugin list does not show the Mobbin plugin on"));
       }
       return problemsOr(
         problems,
-        `${folders.length} Antigravity configs turn the swarm plugin off and keep Mobbin on`,
+        `${folders.length} Antigravity configs turn the swarm plugin off`,
       );
     },
   },
@@ -923,8 +842,34 @@ const CHECKS: Check[] = [
       ];
       return problemsOr(
         problems,
-        "Claude denies the claude.ai Notion connector (--live reads its MCP list), Codex and Antigravity have no Notion server, app or skill on, Antigravity keeps its five MCP servers on, and Mem0 is on in all three",
+        "Claude denies the claude.ai Notion connector (--live reads its MCP list), Codex and Antigravity have no Notion server, app or skill on, and Mem0 is on in all three (H15 checks the other servers)",
       );
+    },
+  },
+  {
+    id: "H15",
+    async run({ home }) {
+      const file = inventoryPath(home);
+      if ((await orMissing(readFile(file, "utf8"))) === undefined) {
+        return [
+          warn(
+            `no agent inventory at ${shortPath(home, file)}, so the agents' skills, plugins and MCP servers aren't checked`,
+          ),
+        ];
+      }
+      const { steps, problems } = await planInventory(
+        await inventoryPaths(home),
+        await readInventory(file),
+      );
+      const shown = steps.slice(0, 5).map(describe).join("; ");
+      return [
+        steps.length === 0
+          ? ok("the agents' skills, plugins and MCP servers match ~/.agents/inventory.toml")
+          : fail(
+              `${steps.length} ${steps.length === 1 ? "difference" : "differences"} from ~/.agents/inventory.toml (npm run agents:plan lists them): ${shown}${steps.length > 5 ? "; …" : ""}`,
+            ),
+        ...problems.map((problem) => fail(`agent inventory: ${problem}`)),
+      ];
     },
   },
   {
@@ -946,34 +891,44 @@ const CHECKS: Check[] = [
     async run({ run }) {
       const listings = [
         {
-          shows: "claude mcp list run in ~ shows linear-server and mem0 connected, and no Notion",
+          shows: "claude mcp list run in ~ shows mem0 connected, and no Notion",
           passes: lists(
             await run("claude", ["mcp", "list"], 120),
-            [/^linear-server: .* - ✔ Connected$/m, /^plugin:mem0:mem0: .* - ✔ Connected$/m],
+            [/^plugin:mem0:mem0: .* - ✔ Connected$/m],
             /notion/i,
           ),
         },
         {
-          shows:
-            "Codex's first prompt lists mcp__linear and mcp__mem0, and no Notion namespace or skill",
+          shows: "Codex's first prompt lists mcp__mem0, and no Notion namespace or skill",
           passes: lists(
             await codexPrompt(run),
-            [/^- mcp__linear\b/m, /^- mcp__mem0\b/m],
+            [/^- mcp__mem0\b/m],
             /^- (?:mcp__\S*notion|notion:)/im,
           ),
         },
         {
-          shows: `agy mcp list shows ${ANTIGRAVITY_SERVERS.join(", ")} enabled, and no Notion`,
-          passes: lists(
-            await run("agy", ["mcp", "list"], 60),
-            ANTIGRAVITY_SERVERS.map(
-              (name) => new RegExp(`^${name}[ \\t]+\\S+[ \\t]+enabled(?:[ \\t]|\\r?$)`, "m"),
-            ),
-            /notion/i,
-          ),
+          shows: "agy mcp list shows no Notion",
+          passes: lists(await run("agy", ["mcp", "list"], 60), [], /notion/i),
         },
       ];
       return listings.map(({ shows, passes }) => (passes ? ok(shows) : fail(`not so: ${shows}`)));
+    },
+  },
+  {
+    // The inventory routes web servers to Antigravity through its own mcp_config.json because
+    // agy drops T3's; this says when that reason goes away.
+    id: "H15",
+    live: true,
+    async run({ env }) {
+      return [
+        (await agyTakesWebServers(env))
+          ? warn(
+              "agy now takes web MCP servers from T3 (its initialize reports mcpCapabilities.http): Antigravity's own routes in the inventory could move to T3, once a server T3 hands over no longer loads every tool up front (agy 1.5.20 does, which would overflow its 20,000-token budget)",
+            )
+          : ok(
+              "agy still takes only local MCP servers from T3, so Antigravity's web servers stay in its own mcp_config.json",
+            ),
+      ];
     },
   },
 ];
@@ -1055,37 +1010,6 @@ async function agyPluginOn(run: Context["run"], name: string): Promise<boolean> 
   );
 }
 
-export function runCommand(
-  command: string,
-  args: string[],
-  { cwd, env, seconds }: { cwd: string; env: NodeJS.ProcessEnv; seconds: number },
-): Promise<Ran> {
-  const begun = performance.now();
-  return new Promise((resolve) => {
-    const child = execFile(
-      command,
-      args,
-      {
-        cwd,
-        env,
-        timeout: seconds * 1000,
-        killSignal: "SIGKILL",
-        maxBuffer: 64 * 1024 * 1024,
-        encoding: "utf8",
-      },
-      (error, stdout, stderr) => {
-        // At the deadline execFile closes the CLI's output, so one that exited but left a
-        // child holding that output open reports exit 0.
-        const late = performance.now() - begun >= seconds * 1000;
-        const code = typeof error?.code === "number" ? error.code : -1;
-        resolve({ status: late || error ? code : 0, stdout, stderr });
-      },
-    );
-    // A CLI that reads stdin, as codex exec does, would otherwise wait out its timeout.
-    child.stdin?.end();
-  });
-}
-
 function memoizedRun(home: string, env: NodeJS.ProcessEnv): Context["run"] {
   const runs = new Map<string, Promise<Ran>>();
   return (command, args, seconds = 30) => {
@@ -1096,12 +1020,6 @@ function memoizedRun(home: string, env: NodeJS.ProcessEnv): Context["run"] {
     runs.set(key, ran);
     return ran;
   };
-}
-
-async function antigravityInstances(home: string): Promise<string[]> {
-  const root = join(home, ".t3", "userdata", "providers", "antigravity");
-  const entries = (await orMissing(readdir(root, { withFileTypes: true }))) ?? [];
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name));
 }
 
 export async function checkHost(host: Host): Promise<{ lines: string[]; failed: boolean }> {
@@ -1116,6 +1034,7 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
   const context: Context = {
     home,
     instances,
+    env: host.env,
     run: memoizedRun(home, host.env),
     ...files,
     guard: () => (guardStatus ??= status(pathsFor(home, repo, files.textSync))),
@@ -1138,7 +1057,9 @@ export async function checkHost(host: Host): Promise<{ lines: string[]; failed: 
   }
   lines.push(`${counts.ok} ok, ${counts.warn} warn, ${counts.FAIL} FAIL`);
   if (!host.live) {
-    lines.push("--live adds claude mcp list, Codex's first prompt and agy mcp list");
+    lines.push(
+      "--live adds claude mcp list, Codex's first prompt, agy mcp list and agy's MCP capabilities",
+    );
   }
   return { lines, failed: counts.FAIL > 0 };
 }
