@@ -24,10 +24,12 @@ typography:
     fontSize: "17px"
     lineHeight: "24px"
     fontWeight: 400
+    letterSpacing: "0em"
   palette-row:
     fontSize: "17px"
     lineHeight: "24px"
     fontWeight: 400
+    letterSpacing: "0em"
   palette-card-title:
     fontSize: "15px"
     lineHeight: "20px"
@@ -37,10 +39,12 @@ typography:
     fontSize: "15px"
     lineHeight: "20px"
     fontWeight: 500
+    letterSpacing: "0em"
   palette-body:
     fontSize: "15px"
     lineHeight: "20px"
     fontWeight: 400
+    letterSpacing: "0em"
   palette-label-sm:
     fontSize: "13px"
     lineHeight: "16px"
@@ -50,6 +54,7 @@ typography:
     fontSize: "13px"
     lineHeight: "16px"
     fontWeight: 400
+    letterSpacing: "0em"
   palette-stat:
     fontSize: "24px"
     lineHeight: "32px"
@@ -187,13 +192,13 @@ The Paper file's two font tokens have the same names as shadcn's theme variables
 | Role | Size / line height | Weight | Letter spacing | For |
 | --- | --- | --- | --- | --- |
 | `title` | 20 / 28 px | 600 | −0.01em | Preview pane title: printing set, set or shop |
-| `input` | 17 / 24 px | 400 | none | Search and filter text |
-| `row` | 17 / 24 px | 400 | none | Result names: card in Texturina, set and shop in Commissioner |
+| `input` | 17 / 24 px | 400 | 0 | Search and filter text |
+| `row` | 17 / 24 px | 400 | 0 | Result names: card in Texturina, set and shop in Commissioner |
 | `card-title` | 15 / 20 px | 600 | −0.01em | Name and price inside a card; prices add `tabular-nums` |
-| `label` | 15 / 20 px | 500 | none | Buttons, links, the back control |
-| `body` | 15 / 20 px | 400 | none | Pane metadata, address lines, messages, a row's trailing details, Texturina names in a stock list |
+| `label` | 15 / 20 px | 500 | 0 | Buttons, links, the back control |
+| `body` | 15 / 20 px | 400 | 0 | Pane metadata, address lines, messages, a row's trailing details, Texturina names in a stock list |
 | `label-sm` | 13 / 16 px | 500 | 0.01em | Segmented tabs, group headings, keycaps, stock status |
-| `caption` | 13 / 16 px | 400 | none | Glance metadata: shop-card details, hint labels, freshness, distance. Never a sentence |
+| `caption` | 13 / 16 px | 400 | 0 | Glance metadata: shop-card details, hint labels, freshness, distance. Never a sentence |
 | `stat` | 24 / 32 px | 600 | −0.02em | One headline number; adds `tabular-nums` |
 
 Why these sizes: Commissioner's x-height is 0.496 of its size (Roboto 0.528, Inter 0.546, measured from the font files), so it looks smaller than common UI fonts at the same pixel size. 13, 15 and 17 px give it the same apparent size as Material 3's 12, 14 and 16 px scale in Roboto. Anything read as a sentence is 15 px or larger. Reading slows as the x-height drops below about 0.2° of visual angle (Legge and Bigelow 2011). At a typical desktop viewing distance, 12 px Commissioner is about 0.13° and 15 px about 0.16°. Reaching 0.2° would take about 19 px, more than a dense 396 px palette column carries, so the research sets the direction rather than the number: sentences never go below 15 px. Input text stays above 16 px so iOS Safari doesn't zoom into the field. Line heights stay on the 4 px grid. Commissioner has no optical-size axis, so letter spacing tightens at 20 px and up and opens slightly on small medium-weight labels. Texturina sizes itself through `opsz` and takes none.

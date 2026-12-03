@@ -211,10 +211,12 @@
   --text-palette-input: 1.0625rem;
   --text-palette-input--line-height: 1.5rem;
   --text-palette-input--font-weight: 400;
+  --text-palette-input--letter-spacing: 0em;
   /* Result row names: card (font-heading), set and shop (font-sans). */
   --text-palette-row: 1.0625rem;
   --text-palette-row--line-height: 1.5rem;
   --text-palette-row--font-weight: 400;
+  --text-palette-row--letter-spacing: 0em;
   /* Name and price inside a card, such as a shop stock card. Prices add tabular-nums. */
   --text-palette-card-title: 0.9375rem;
   --text-palette-card-title--line-height: 1.25rem;
@@ -224,10 +226,12 @@
   --text-palette-label: 0.9375rem;
   --text-palette-label--line-height: 1.25rem;
   --text-palette-label--font-weight: 500;
+  --text-palette-label--letter-spacing: 0em;
   /* Reading text: pane metadata, address lines, messages, a row's trailing details. */
   --text-palette-body: 0.9375rem;
   --text-palette-body--line-height: 1.25rem;
   --text-palette-body--font-weight: 400;
+  --text-palette-body--letter-spacing: 0em;
   /* Segmented tabs, group headings, keycaps and stock status. */
   --text-palette-label-sm: 0.8125rem;
   --text-palette-label-sm--line-height: 1rem;
@@ -237,6 +241,7 @@
   --text-palette-caption: 0.8125rem;
   --text-palette-caption--line-height: 1rem;
   --text-palette-caption--font-weight: 400;
+  --text-palette-caption--letter-spacing: 0em;
   /* One headline number, such as cards in stock. Add tabular-nums. */
   --text-palette-stat: 1.5rem;
   --text-palette-stat--line-height: 2rem;
@@ -400,9 +405,11 @@ body {
   --text-palette-input: var(--text-palette-input);
   --text-palette-input--line-height: var(--text-palette-input--line-height);
   --text-palette-input--font-weight: var(--text-palette-input--font-weight);
+  --text-palette-input--letter-spacing: var(--text-palette-input--letter-spacing);
   --text-palette-row: var(--text-palette-row);
   --text-palette-row--line-height: var(--text-palette-row--line-height);
   --text-palette-row--font-weight: var(--text-palette-row--font-weight);
+  --text-palette-row--letter-spacing: var(--text-palette-row--letter-spacing);
   --text-palette-card-title: var(--text-palette-card-title);
   --text-palette-card-title--line-height: var(--text-palette-card-title--line-height);
   --text-palette-card-title--font-weight: var(--text-palette-card-title--font-weight);
@@ -410,9 +417,11 @@ body {
   --text-palette-label: var(--text-palette-label);
   --text-palette-label--line-height: var(--text-palette-label--line-height);
   --text-palette-label--font-weight: var(--text-palette-label--font-weight);
+  --text-palette-label--letter-spacing: var(--text-palette-label--letter-spacing);
   --text-palette-body: var(--text-palette-body);
   --text-palette-body--line-height: var(--text-palette-body--line-height);
   --text-palette-body--font-weight: var(--text-palette-body--font-weight);
+  --text-palette-body--letter-spacing: var(--text-palette-body--letter-spacing);
   --text-palette-label-sm: var(--text-palette-label-sm);
   --text-palette-label-sm--line-height: var(--text-palette-label-sm--line-height);
   --text-palette-label-sm--font-weight: var(--text-palette-label-sm--font-weight);
@@ -420,6 +429,7 @@ body {
   --text-palette-caption: var(--text-palette-caption);
   --text-palette-caption--line-height: var(--text-palette-caption--line-height);
   --text-palette-caption--font-weight: var(--text-palette-caption--font-weight);
+  --text-palette-caption--letter-spacing: var(--text-palette-caption--letter-spacing);
   --text-palette-stat: var(--text-palette-stat);
   --text-palette-stat--line-height: var(--text-palette-stat--line-height);
   --text-palette-stat--font-weight: var(--text-palette-stat--font-weight);
