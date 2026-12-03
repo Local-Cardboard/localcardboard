@@ -183,14 +183,16 @@
   --radius-4xl: 1rem;
   --radius-5xl: 1.25rem;
 
-  /* Search palette container geometry (600x480 shell; 348px main + 252px detail). */
-  --search-palette-width: 37.5rem;
-  --search-palette-height: 30rem;
-  --search-palette-header-height: var(--space-10);
+  /* Search palette container geometry (720x576 shell; 396px main + 324px detail). */
+  --search-palette-width: 45rem;
+  --search-palette-height: 36rem;
+  --search-palette-header-height: var(--space-12);
   --search-palette-footer-height: var(--space-9);
-  --search-palette-main-width: 21.75rem;
-  --search-palette-detail-width: 15.75rem;
+  --search-palette-main-width: 24.75rem;
+  --search-palette-detail-width: 20.25rem;
   --search-palette-tabs-width: 12.625rem;
+  --search-palette-card-image-width: 16.5rem;
+  --search-palette-card-image-height: 23rem;
 
   /* Surface elevation, selection rings and image outlines (light). */
   --shadow-popover: 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);

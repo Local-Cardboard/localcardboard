@@ -1285,7 +1285,7 @@
     font-weight: 400;
   }
 
-  /* Preview / stock detail pane: 252px + 6px right bleed so surface stays flush on bounce */
+  /* Preview / stock detail pane: 324px + 6px right bleed so surface stays flush on bounce */
   [data-takeover="pane"] {
     display: flex;
     flex-direction: column;
