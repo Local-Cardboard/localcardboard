@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { install, pathsFor } from "../src/tools/agent-guard-install";
-import { checkHost, runCommand } from "../src/tools/host-check";
+import { checkHost } from "../src/tools/host-check";
+import { runCommand } from "../src/tools/host-files";
 import { commit, guardRepo } from "./agent-guard-repo";
 
 const SERVER = "death-machine-server";
@@ -136,6 +137,13 @@ const inHome = (path: string, content: string, mode?: number) =>
 const inInstance = (path: string, content: string, mode?: number) =>
   write(join(instance, path), content, mode);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+// agy's ACP server answers initialize on one line; http: true means it takes web MCP servers.
+const agyInitialize = (http: boolean) =>
+  `${JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    result: { protocolVersion: 1, agentCapabilities: http ? { mcpCapabilities: { http } } : {} },
+  })}\n`;
 
 const codexCache = (plugin: string, version: string) =>
   inHome(
@@ -247,6 +255,7 @@ beforeEach(async () => {
     );
   }
   await reply("t3 policy show", POLICY);
+  await reply("agy acp --gemini-dir", agyInitialize(false));
   await reply("codex mcp list", CODEX_LIST);
   await reply(
     "codex --no-daemon debug",
@@ -290,6 +299,7 @@ async function check({ live = false, repo }: { live?: boolean; repo?: string } =
 }
 
 const NOT_INSTALLED = "no release is installed: run npm run guard:install";
+const NO_INVENTORY = "no agent inventory at ~/.agents/inventory.toml";
 
 async function findings(options?: { live?: boolean; repo?: string }) {
   const { lines, failed } = await check(options);
@@ -297,10 +307,17 @@ async function findings(options?: { live?: boolean; repo?: string }) {
     const [, verdict, id, text] = /^(ok|warn|FAIL)\s+(H\d+)\s+(.*)$/.exec(line) ?? [];
     return verdict && id && text ? [{ verdict, id, text }] : [];
   });
+  // The fixture has no release installed and, outside H15's own tests, no agent inventory.
   const notInstalled = ({ verdict, id, text }: (typeof parsed)[number]) =>
-    verdict === "warn" && id === "H10" && text === NOT_INSTALLED;
+    (verdict === "warn" && id === "H10" && text === NOT_INSTALLED) ||
+    (verdict === "FAIL" && id === "H15" && text.startsWith(NO_INVENTORY));
   const problems = parsed.filter((one) => one.verdict !== "ok" && !notInstalled(one));
-  return { failed, all: parsed, problems };
+  const noInventory = parsed.some((one) => one.id === "H15" && one.text.startsWith(NO_INVENTORY));
+  return {
+    failed: noInventory ? problems.some((one) => one.verdict === "FAIL") : failed,
+    all: parsed,
+    problems,
+  };
 }
 
 const fails = (id: string, text: string) => ({
@@ -308,6 +325,43 @@ const fails = (id: string, text: string) => ({
   id,
   text: expect.stringContaining(text),
 });
+
+// The fixture's layout, written as an inventory: Antigravity keeps its five servers, and
+// Codex's own Linear goes (an inventory gives Claude and Codex servers only through T3).
+const INVENTORY = [
+  "version = 1",
+  ...SERVER_NAMES.flatMap((name) => [
+    `[mcp.${name}]`,
+    `url = "https://${name}.example/mcp"`,
+    'sign_in = "oauth"',
+    'antigravity = "own"',
+  ]),
+  '[plugins.t3-pstack]\nclaude = "t3-pstack@t3-pstack"\ncodex = "t3-pstack@t3-pstack"\nantigravity = "t3-pstack"\nwhy = "test"',
+  '[plugins.mem0]\nclaude = "mem0@mem0-plugins"\ncodex = "mem0@mem0-plugins"\nantigravity = "mem0"\nwhy = "test"',
+  '[plugins.mobbin]\nantigravity = "mobbin"\nwhy = "test"',
+  '[marketplaces]\nclaude = ["t3-pstack", "mem0-plugins"]\ncodex = ["t3-pstack", "mem0-plugins"]',
+  '[per-agent-skills.graphify]\nclaude = "~/.claude/skills/graphify"\ncodex = "~/.codex/skills/graphify"\nantigravity = "~/.gemini/config/skills/graphify"\nmanual = true\nwhy = "test"',
+  '[codex-apps]\non = true\nwhy = "test"',
+].join("\n");
+
+/** Writes the agent inventory and makes the fixture's agents match it. */
+async function withInventory() {
+  await inHome(".agents/inventory.toml", INVENTORY);
+  await inHome(".claude.json", "{}", 0o600);
+  // Graphify's per-agent copies, each run only when typed, and the instance's skill link.
+  const manual = "---\nname: graphify\ndisable-model-invocation: true\n---\n";
+  await inHome(".claude/skills/graphify/SKILL.md", manual);
+  await inHome(".codex/skills/graphify/SKILL.md", "---\nname: graphify\n---\n");
+  await inHome(
+    ".codex/skills/graphify/agents/openai.yaml",
+    "policy:\n  allow_implicit_invocation: false\n",
+  );
+  await symlink(join(home, ".gemini/config/skills"), join(instance, "config/skills"));
+  await inHome(
+    ".codex/config.toml",
+    CODEX_TOML.replace('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n', ""),
+  );
+}
 
 describe("host:check", () => {
   it("passes a home set up as this server is, and runs every check", async () => {
@@ -328,6 +382,7 @@ describe("host:check", () => {
       "H11",
       "H12",
       "H14",
+      "H15",
     ]);
     expect(all.filter(({ id }) => id === "H10" || id === "H11")).toEqual([
       { verdict: "warn", id: "H10", text: NOT_INSTALLED },
@@ -337,6 +392,107 @@ describe("host:check", () => {
         text: "no provider ran a turn in T3 in the last 24 h",
       },
     ]);
+  });
+
+  describe("H15, the agent inventory", () => {
+    const h15 = async () => (await findings()).all.filter(({ id }) => id === "H15");
+
+    beforeEach(withInventory);
+
+    describe.each([
+      ["standalone Antigravity", (body: string) => inHome(".gemini/config/mcp_config.json", body)],
+      ["T3 Antigravity", (body: string) => inInstance("config/mcp_config.json", body)],
+    ])("H15 reads the disabled field in %s", (provider, writeConfig) => {
+      const file = provider === "T3 Antigravity" ? `${INSTANCE_ID}/config` : ".gemini/config";
+      it.each([
+        ["omitted", undefined, false],
+        ["false", false, false],
+        ["true", true, true],
+        ['"true"', "true", true],
+        ['"false"', "false", true],
+        ["1", 1, true],
+        ["null", null, true],
+        ["object", {}, true],
+        ["array", [], true],
+      ])("handles disabled %s", async (_, disabled, shouldFail) => {
+        await writeConfig(
+          json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, disabled } } }),
+        );
+        const { failed, problems } = await findings();
+        expect(problems).toEqual(shouldFail ? [fails("H15", `${file}/mcp_config.json gets`)] : []);
+        expect(failed).toBe(shouldFail);
+      });
+
+      it.each([
+        ["Disabled", true],
+        ["DISABLED", true],
+        ["Disabled", false],
+      ])("handles %s: %s", async (key, disabled) => {
+        await writeConfig(
+          json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, [key]: disabled } } }),
+        );
+        expect((await findings()).problems).toEqual(
+          disabled ? [fails("H15", `${file}/mcp_config.json gets`)] : [],
+        );
+      });
+    });
+
+    it("passes when the agents match the inventory", async () => {
+      expect(await h15()).toEqual([
+        {
+          verdict: "ok",
+          id: "H15",
+          text: "the agents' skills, plugins and MCP servers match ~/.agents/inventory.toml",
+        },
+      ]);
+    });
+
+    it("fails a home with no inventory, since then nothing checks the agents", async () => {
+      await rm(join(home, ".agents/inventory.toml"));
+      const { lines, failed } = await check();
+      expect(lines).toContainEqual(expect.stringMatching(/^FAIL\s+H15\s+no agent inventory/));
+      expect(failed).toBe(true);
+    });
+
+    it("refuses a config that leads to a key file, and quotes no file that doesn't parse", async () => {
+      await inHome(".config/localcardboard/anthropic-api-key", "sk-ant-SECRET-KEY", 0o600);
+      await rm(join(home, ".codex/config.toml"));
+      await symlink(
+        join(home, ".config/localcardboard/anthropic-api-key"),
+        join(home, ".codex/config.toml"),
+      );
+      const linked = (await check()).lines.join("\n");
+      expect(linked).toMatch(
+        /FAIL\s+H15\s+could not run: .*config\.toml leads to a key or token file/,
+      );
+      expect(linked).not.toContain("SECRET");
+
+      await rm(join(home, ".codex/config.toml"));
+      await inHome(".codex/config.toml", 'token = "SECRET-VALUE\n');
+      const broken = (await check()).lines.join("\n");
+      expect(broken).toMatch(/H15\s+could not run: .*config\.toml isn't valid TOML \(line 1\)/);
+      expect(broken).not.toContain("SECRET");
+    });
+
+    it("fails on a skill, a server and a plugin the inventory doesn't list", async () => {
+      await inHome(".claude/skills/stray/SKILL.md", "---\nname: stray\n---\n");
+      await inHome(
+        ".codex/config.toml",
+        `${CODEX_TOML}\n[plugins."extra@market"]\nenabled = true\n`,
+      );
+      expect(await h15()).toEqual([
+        fails(
+          "H15",
+          "differences from ~/.agents/inventory.toml (npm run agents:plan lists them): Codex: remove plugin extra@market; Codex: remove its own linear",
+        ),
+        fails(
+          "H15",
+          "agent inventory: " +
+            join(home, ".claude/skills/stray") +
+            " is a skill the inventory doesn't list",
+        ),
+      ]);
+    });
   });
 
   it("passes the live listings of a healthy home", async () => {
@@ -375,6 +531,7 @@ describe("host:check", () => {
     });
 
     it.runIf(hostname() === SERVER)("exits 0 when every check passes and 1 on a FAIL", async () => {
+      await withInventory();
       expect(command().status).toBe(0);
       await inHome("localcardboard/SERVER.local.md", "# This server\n\ncut off\n");
       const failing = command();
@@ -819,32 +976,6 @@ describe("host:check", () => {
       [["H5", "0f0f0f0f…/config does not turn the swarm plugin off"]],
     ],
     [
-      "Mobbin off in the instance's config",
-      () =>
-        inInstance(
-          "config/config.json",
-          json({ plugins: { swarm: { enabled: false }, mobbin: { enabled: false } } }),
-        ),
-      [["H5", "0f0f0f0f…/config does not load the Mobbin plugin"]],
-    ],
-    [
-      "Mobbin gone from ~/.gemini",
-      () => rm(join(home, ".gemini/config/plugins/mobbin"), { recursive: true }),
-      [["H5", "~/.gemini/config does not load the Mobbin plugin"]],
-    ],
-    [
-      "Mobbin off in agy plugin list",
-      () =>
-        reply(
-          "agy plugin list",
-          json([
-            { name: "mem0", enabled: true },
-            { name: "mobbin", enabled: false },
-          ]),
-        ),
-      [["H5", "agy plugin list does not show the Mobbin plugin on"]],
-    ],
-    [
       "an agy plugin list that fails after printing both plugins on",
       () =>
         reply(
@@ -856,7 +987,6 @@ describe("host:check", () => {
           1,
         ),
       [
-        ["H5", "agy plugin list does not show the Mobbin plugin on"],
         ["H7", "mem0 is not enabled in standalone Antigravity"],
         ["H14", "agy plugin list does not show the mem0 plugin on"],
       ],
@@ -968,16 +1098,7 @@ describe("host:check", () => {
             "python3  -     -    -    disabled",
           ),
         ),
-      [["H14", "codex mcp list does not show mem0 and linear enabled"]],
-    ],
-    [
-      "linear disabled in codex mcp list",
-      () =>
-        reply(
-          "codex mcp list",
-          CODEX_LIST.replace("-                     enabled", "-                     disabled"),
-        ),
-      [["H14", "codex mcp list does not show mem0 and linear enabled"]],
+      [["H14", "codex mcp list does not show mem0 enabled"]],
     ],
     [
       "a Notion server in ~/.gemini's mcp_config",
@@ -996,43 +1117,6 @@ describe("host:check", () => {
           json({ mcpServers: { ...SERVERS, notes: { serverUrl: "https://mcp.notion.com/mcp" } } }),
         ),
       [["H14", "0f0f0f0f…/config/mcp_config.json configures a Notion MCP server"]],
-    ],
-    [
-      "an emptied mcp_config",
-      () => inHome(".gemini/config/mcp_config.json", json({ mcpServers: {} })),
-      [
-        [
-          "H14",
-          "~/.gemini/config/mcp_config.json lacks or turns off the MCP servers context7, knip, linear, paper, transitions-ui",
-        ],
-      ],
-    ],
-    [
-      "the expected servers each turned off",
-      () =>
-        inHome(
-          ".gemini/config/mcp_config.json",
-          json({
-            mcpServers: Object.fromEntries(
-              Object.entries(SERVERS).map(([name, server]) => [
-                name,
-                { ...server, disabled: true },
-              ]),
-            ),
-          }),
-        ),
-      [
-        [
-          "H14",
-          "~/.gemini/config/mcp_config.json lacks or turns off the MCP servers context7, knip, linear, paper, transitions-ui",
-        ],
-      ],
-    ],
-    [
-      "an expected server set to null",
-      () =>
-        inInstance("config/mcp_config.json", json({ mcpServers: { ...SERVERS, linear: null } })),
-      [["H14", "0f0f0f0f…/config/mcp_config.json lacks or turns off the MCP servers linear"]],
     ],
     [
       "Mem0 off in agy plugin list",
@@ -1078,50 +1162,6 @@ describe("host:check", () => {
     );
   });
 
-  describe.each([
-    ["standalone Antigravity", (body: string) => inHome(".gemini/config/mcp_config.json", body)],
-    ["T3 Antigravity", (body: string) => inInstance("config/mcp_config.json", body)],
-  ])("H14 checks the disabled field in %s", (provider, writeConfig) => {
-    const file = provider === "T3 Antigravity" ? "0f0f0f0f…/config" : "~/.gemini/config";
-    it.each([
-      ["omitted", undefined, false],
-      ["false", false, false],
-      ["true", true, true],
-      ['"true"', "true", true],
-      ['"false"', "false", true],
-      ["1", 1, true],
-      ["null", null, true],
-      ["object", {}, true],
-      ["array", [], true],
-    ])("handles disabled %s", async (_, disabled, shouldFail) => {
-      await writeConfig(
-        json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, disabled } } }),
-      );
-      const { failed, problems } = await findings();
-      expect(problems).toEqual(
-        shouldFail
-          ? [fails("H14", `${file}/mcp_config.json lacks or turns off the MCP servers paper`)]
-          : [],
-      );
-      expect(failed).toBe(shouldFail);
-    });
-
-    it.each([
-      ["Disabled", true],
-      ["DISABLED", true],
-      ["Disabled", false],
-    ])("handles %s: %s", async (key, disabled) => {
-      await writeConfig(
-        json({ mcpServers: { ...SERVERS, paper: { ...SERVERS.paper, [key]: disabled } } }),
-      );
-      expect((await findings()).problems).toEqual(
-        disabled
-          ? [fails("H14", `${file}/mcp_config.json lacks or turns off the MCP servers paper`)]
-          : [],
-      );
-    });
-  });
-
   describe("ChatGPT's Notion app in Codex", () => {
     const notion = ".codex/plugins/cache/openai-curated-remote/notion";
     const NEWER = "asdk_app_newer";
@@ -1160,6 +1200,14 @@ describe("host:check", () => {
       const { failed, problems } = await findings();
       expect(problems).toEqual(shouldFail ? appOn : []);
       expect(failed).toBe(shouldFail);
+    });
+
+    it("counts the Notion app off when Codex's ChatGPT apps are all off", async () => {
+      await release("3.0.10", NEWER);
+      await apps({ [NEWER]: true }, "\n[features]\napps = false\n");
+      const { failed, problems } = await findings();
+      expect(problems).toEqual([]);
+      expect(failed).toBe(false);
     });
 
     it("requires the stable release off when only its same-version prerelease is off", async () => {
@@ -1509,12 +1557,6 @@ describe("host:check", () => {
         "plugin:mem0:mem0: x - ✗ Not Connected\nlinear-server: y - ✔ Connected\n",
         0,
       ],
-      [
-        "can't reach linear-server",
-        "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✗ Failed to connect\n",
-        0,
-      ],
-      ["lacks linear-server", "plugin:mem0:mem0: x - ✔ Connected\n", 0],
     ])("fails a claude mcp list that %s", async (_, output, status) => {
       await reply("claude mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
@@ -1529,32 +1571,6 @@ describe("host:check", () => {
         0,
       ],
       ["fails", AGY_MCP_LIST, 1],
-      ...SERVER_NAMES.map<[string, string, number]>((name) => [
-        `lacks ${name}`,
-        AGY_MCP_LIST.replace(new RegExp(`^${name} .*\\n`, "m"), ""),
-        0,
-      ]),
-      [
-        "splits a server across two rows",
-        AGY_MCP_LIST.replace("paper           http", "paper\nhttp"),
-        0,
-      ],
-      [
-        "shows linear disabled",
-        AGY_MCP_LIST.replace("linear          http   enabled ", "linear          http   disabled"),
-        0,
-      ],
-      [
-        "shows the servers disabled, as agy does for a config that turns them off",
-        `NAME            TYPE   STATUS    COMMAND/URL
-context7        http   disabled  https://context7.example/mcp
-knip            stdio  disabled  npx x
-linear          http   disabled  https://linear.example/mcp
-paper           http   enabled   https://paper.example/mcp
-transitions-ui  http   disabled  https://transitions-ui.example/mcp
-`,
-        0,
-      ],
     ])("fails an agy mcp list that %s", async (_, output, status) => {
       await reply("agy mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
@@ -1574,13 +1590,8 @@ transitions-ui  http   disabled  https://transitions-ui.example/mcp
       expect((await findings({ live: true })).problems).toEqual([]);
     });
 
-    it.each(["mcp__linear", "mcp__mem0"])("fails a Codex prompt without %s", async (missing) => {
-      await reply(
-        "codex --no-daemon debug",
-        codexPrompt(
-          ["mcp__context7", "mcp__linear", "mcp__mem0"].filter((name) => name !== missing),
-        ),
-      );
+    it("fails a Codex prompt without mcp__mem0", async () => {
+      await reply("codex --no-daemon debug", codexPrompt(["mcp__context7", "mcp__linear"]));
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "Codex's first prompt"),
       ]);
@@ -1594,6 +1605,24 @@ transitions-ui  http   disabled  https://transitions-ui.example/mcp
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H2", "sentinel"),
         fails("H14", "Codex's first prompt"),
+      ]);
+    });
+
+    it("warns once agy takes web MCP servers from T3", async () => {
+      await reply("agy acp --gemini-dir", agyInitialize(true));
+      expect((await findings({ live: true })).problems).toEqual([
+        {
+          verdict: "warn",
+          id: "H15",
+          text: expect.stringContaining("agy now takes web MCP servers"),
+        },
+      ]);
+    });
+
+    it("fails when agy's ACP server gives no answer", async () => {
+      await reply("agy acp --gemini-dir", "", 1);
+      expect((await findings({ live: true })).problems).toMatchObject([
+        fails("H15", "could not run: agy acp"),
       ]);
     });
 

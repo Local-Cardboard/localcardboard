@@ -1,8 +1,6 @@
 # Linear
 
-For every agent. Local Cardboard's work is tracked in the Linear team `LCB` of the Local Cardboard workspace (decision 150). Claude, Codex and Antigravity each reach it through Linear's MCP server, signed in as Ronny over OAuth. Claude's server is `linear-server`, and Antigravity's is `linear`.
-
-In Codex, use the tools of the `[mcp_servers.linear]` server in `~/.codex/config.toml`. Codex also lists the ChatGPT Linear app's tools, a second set that LCB-246 tracks.
+For every agent. Local Cardboard's work is tracked in the Linear team `LCB` of the Local Cardboard workspace (decision 150). Claude, Codex and Antigravity each reach it through Linear's MCP server `linear`, signed in as Ronny over OAuth. Claude and Codex get it from T3's shared list, and Antigravity from its own config, as the agent inventory (`src/tools/agent-inventory/inventory.toml`) sets. Codex loads none of ChatGPT's apps on the server, its Linear app included, so Linear's tools don't appear twice.
 
 All three providers act as Ronny, so Linear shows Ronny as the creator of every issue. The issue's body names the provider that filed it.
 

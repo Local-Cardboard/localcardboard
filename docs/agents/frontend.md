@@ -7,8 +7,8 @@ Read [the design rules](../../DESIGN.md) before changing anything a player or sh
   - **Looks and reading:** `DESIGN.md`.
   - **Motion:** the transitions.dev skills (`transitions-dev`, `transitions-polish`, `transitions-pro`). Emil Kowalski's `choreograph` (several elements that move together) and `gestures` (anything dragged or swiped) cover what those leave out, and lose to them where they disagree.
   - **Phones:** Emil's `mobile-native` for touch, the viewport and safe areas, within the browser floor below.
-  - **What `DESIGN.md` leaves open on looks and use:** Emil's `design-foundations`, `surfaces`, `typography`, `ui-polish`, `forms-and-inputs` and `touch-and-accessibility`, with `ui-review` to review a change against them. They advise and never fill a key `DESIGN.md` marks **Not decided**. On colour, decision 128 and `better-colors` win over them; on motion, the transitions.dev skills do.
-  - **Speed and props:** `performance` and `animation-performance`, and `component-design` within decision 89.
+  - **What `DESIGN.md` leaves open on looks and use:** Emil's `design-foundations`, `surfaces`, `typography`, `ui-polish` and `touch-and-accessibility`, with `ui-review` to review a change against them. They advise and never fill a key `DESIGN.md` marks **Not decided**. On colour, decision 128 and `better-colors` win over them; on motion, the transitions.dev skills do.
+  - **Animation speed:** `animation-performance`.
 
   These skills are installed for each agent on the server, not in the repo. `prototype`, `break-ui` and the other installed skills are not ranked against a guide.
 - Use shadcn/ui first (decision 89). Add components to `src/components/ui/` with `npx shadcn add <name>`. Its Context7 library is `/shadcn-ui/ui`.

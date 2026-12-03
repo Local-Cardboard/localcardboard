@@ -681,6 +681,11 @@ describe("the feature map", () => {
     "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",
     "branches:prune": "sorts and archives git branches, not the app",
     "host:check": "checks this server's agent setup, not the app",
+    "agents:plan": "compares this server's agents with the agent inventory, not the app",
+    "agents:apply": "changes this server's agents to match the agent inventory, not the app",
+    "agents:rollback": "puts back this server's agents from an inventory backup, not the app",
+    "agents:snapshot": "lists what this server's agents load, not the app",
+    "agents:verify": "checks fresh T3 sessions of this server's agents, not the app",
   };
   const features = resolve(".claude/skills/verify-localcardboard/features");
   const steps = readdirSync(features)
