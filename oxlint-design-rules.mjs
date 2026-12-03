@@ -35,17 +35,49 @@ const VARIABLE_ALONE = /^var\(--[^()]+\)$/;
 // A step of a colour scale, which only src/app/globals.css reads (DESIGN.md, "Colour").
 const SCALE_STEP = /--(?:sand|green|amber|red|black|white|broadwater)-a?\d{1,2}\b/;
 
+// Walks a Tailwind token while ignoring quoted strings and backslash escapes inside brackets
+// or parentheses, so `before:content-['(']` and `data-[label='a]']:text-sm` keep their real
+// delimiters balanced. Calls `onColon` at depth 0 for `:`, and `onPart` for each outer
+// `[...]` or `(...)` span.
+function scanToken(token, { onColon, onPart }) {
+  const stack = [];
+  let quote = "";
+  let partStart = 0;
+  for (let i = 0; i < token.length; i++) {
+    const char = token[i];
+    if (char === "\\") {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (stack.length > 0 && (char === "'" || char === '"')) {
+      quote = char;
+      continue;
+    }
+    if (char === "[" || char === "(") {
+      if (stack.length === 0) partStart = i;
+      stack.push(char === "[" ? "]" : ")");
+    } else if (stack.length > 0 && char === stack[stack.length - 1]) {
+      stack.pop();
+      if (stack.length === 0) onPart?.(partStart, i);
+    } else if (char === ":" && stack.length === 0) {
+      onColon?.(i);
+    }
+  }
+}
+
 // The utility a class applies, after its variants (`hover:`, `data-[state=open]:`) and
 // without the important mark.
 function utilityOf(token) {
-  let depth = 0;
   let start = 0;
-  for (let i = 0; i < token.length; i++) {
-    const char = token[i];
-    if (char === "[" || char === "(") depth++;
-    else if (char === "]" || char === ")") depth--;
-    else if (char === ":" && depth === 0) start = i + 1;
-  }
+  scanToken(token, {
+    onColon(i) {
+      start = i + 1;
+    },
+  });
   return token.slice(start).replace(/^!|!$/g, "");
 }
 
@@ -55,20 +87,15 @@ function utilityOf(token) {
 // parentheses inside it, as a fallback's (bg-(--panel,var(--card))).
 function arbitraryParts(utility) {
   const parts = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < utility.length; i++) {
-    const char = utility[i];
-    if (char === "[" || char === "(") {
-      if (depth++ === 0) start = i;
-    } else if ((char === "]" || char === ")") && --depth === 0) {
+  scanToken(utility, {
+    onPart(start, end) {
       parts.push({
-        value: utility.slice(start + 1, i),
+        value: utility.slice(start + 1, end),
         shorthand: utility[start] === "(",
         modifier: utility[start - 1] === "/",
       });
-    }
-  }
+    },
+  });
   return parts;
 }
 

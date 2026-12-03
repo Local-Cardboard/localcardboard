@@ -236,6 +236,14 @@ const refusedElements: [string, string][] = [
   ['<div className="bg-card/[0.37]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="text-sm/[17px]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="[--x:#ff0000]" />', "design-gaps(no-arbitrary-values)"],
+  // Quoted and escaped delimiters inside brackets keep the enclosing arbitrary value balanced.
+  ["<div className=\"before:content-['(']\" />", "design-gaps(no-arbitrary-values)"],
+  ["<div className=\"before:content-[']']\" />", "design-gaps(no-arbitrary-values)"],
+  ["<div className=\"before:content-['\\'(']\" />", "design-gaps(no-arbitrary-values)"],
+  ["<div className=\"before:content-['\\\\']\" />", "design-gaps(no-arbitrary-values)"],
+  ["<div className={'before:content-[\"[\"]'} />", "design-gaps(no-arbitrary-values)"],
+  ['<div className="before:content-[\\(]" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="before:content-[\\)]" />', "design-gaps(no-arbitrary-values)"],
   // An object's keys in cn() are its classes, and so is a template literal with nothing
   // filled in.
   [
@@ -265,6 +273,8 @@ const allowedElements = [
   '<div className="aspect-card rounded-2xl bg-card text-palette-body text-muted-foreground shadow-popover" />',
   // Outside the search palette, type sizes are Not decided and keep Tailwind's scale.
   '<p className="text-xs leading-4 font-medium tracking-tight" />',
+  // Quoted delimiters inside a variant leave a semantic utility untouched.
+  "<div className=\"data-[label='(']:bg-card\" />",
 ];
 
 // Classes held outside a className: in a const, a + with nothing filled in, a const object's
@@ -418,6 +428,8 @@ const typeParts = [
   '<p className={cn("truncate", props.wide && "font-semibold")} />',
   '<p className={cn({ "text-sm": props.wide })} />',
   "<p className={`text-sm`} />",
+  "<p className=\"data-[label='(']:text-sm\" />",
+  "<p className=\"data-[label='a]']:text-sm\" />",
 ].map(onPage);
 const typePartArbitrary = [
   ...[
