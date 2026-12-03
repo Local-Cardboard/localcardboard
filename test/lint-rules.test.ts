@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vitest";
+import * as combobox from "@/components/ui/combobox";
+import * as command from "@/components/ui/command";
+import * as dialog from "@/components/ui/dialog";
+import * as drawer from "@/components/ui/drawer";
+import * as inputGroup from "@/components/ui/input-group";
+import * as popover from "@/components/ui/popover";
+import * as tooltip from "@/components/ui/tooltip";
 import { type Finding, lintAs } from "./lint";
 
 const IMPORT_RUN = expect.stringContaining(
@@ -220,6 +227,23 @@ const refusedElements: [string, string][] = [
   ['<div className="w-(--does-not-exist)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="text-(length:--panel-text)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="shadow-(--shadow-popover)" />', "design-gaps(no-arbitrary-values)"],
+  // A fallback inside the shorthand, a modifier in brackets, and a custom property set in
+  // place, none of which outtrue's no-raw-values reads.
+  ['<div className="bg-(--sand-1,var(--card))" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="w-(--panel,calc(100%-1rem))" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="bg-card/(--alpha,var(--opacity))" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="bg-card/[var(--alpha)]" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="bg-card/[0.37]" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="text-sm/[17px]" />', "design-gaps(no-arbitrary-values)"],
+  ['<div className="[--x:#ff0000]" />', "design-gaps(no-arbitrary-values)"],
+  // An object's keys in cn() are its classes, and so is a template literal with nothing
+  // filled in.
+  [
+    '<div className={cn({ "text-(--sand-11)": props.wide })} />',
+    "design-gaps(no-arbitrary-values)",
+  ],
+  ['<div className={cn({ "rounded-huge": props.wide })} />', "design-gaps(no-unknown-classes)"],
+  ["<div className={`w-(--panel)`} />", "design-gaps(no-arbitrary-values)"],
   [
     '<div className={cn("mt-4", props.wide && "w-(--panel)")} />',
     "design-gaps(no-arbitrary-values)",
@@ -243,6 +267,23 @@ const allowedElements = [
   '<p className="text-xs leading-4 font-medium tracking-tight" />',
 ];
 
+// Classes held outside a className: in a const, a + with nothing filled in, a const object's
+// property, and a cva() object's values, whose variant names aren't classes.
+const withCva = (classes: string) =>
+  `import { cva } from "class-variance-authority";\nexport const probeVariants = cva("mt-4", { variants: { size: { default: "${classes}" } } });\n`;
+const refusedHolders: [string, string][] = [
+  [
+    'const panel = "w-" + "(--panel)";\nexport const Probe = () => <div className={panel} />;\n',
+    "design-gaps(no-arbitrary-values)",
+  ],
+  [
+    'const styles = { card: "rounded-huge" } as const;\nexport const Probe = () => <div className={styles.card} />;\n',
+    "design-gaps(no-unknown-classes)",
+  ],
+  [withCva("w-huge"), "design-gaps(no-unknown-classes)"],
+];
+const allowedCva = withCva("w-full");
+
 // A library a primitive wraps: Base UI from outtrue's own list, and cmdk, which
 // oxlint.config.ts adds to it.
 const refusedImports = [
@@ -259,6 +300,7 @@ const otherCn = [
 ];
 const cnFiles = [
   "src/app/probe.tsx",
+  "src/lib/probe.cts",
   "src/components/ui/probe.tsx",
   "src/app/prototypes/landing/probe.tsx",
   "test/probe.ts",
@@ -273,6 +315,8 @@ const ourCn = [
     code: 'import { createCn } from "cn/config";\nexport const cn = createCn({});',
   },
 ];
+// Nor through require(), which is refused in every file.
+const requiredCn = 'const { cn } = require("cn");\nmodule.exports = cn("mt-4");\n';
 
 // The parts with no look of their own (src/components/INDEX.md), for the prototypes alone.
 const prototypeParts: [string, string][] = [
@@ -337,6 +381,26 @@ const complete = [
   // A part may come from the caller, so a root that renders its children is left alone.
   "<Dialog open={props.open}>{props.children}</Dialog>",
 ].map(composing);
+// Every other part a composable primitive's file exports, alone under its root. The rule
+// knows each one, so none hides a part from it, and the parts the root lacks are reported.
+const composable: [string, string, object][] = [
+  ["Combobox", "combobox", combobox],
+  ["Command", "command", command],
+  ["Dialog", "dialog", dialog],
+  ["Drawer", "drawer", drawer],
+  ["InputGroup", "input-group", inputGroup],
+  ["Popover", "popover", popover],
+  ["Tooltip", "tooltip", tooltip],
+];
+const loneParts = composable.flatMap(([root, file, exports]) =>
+  Object.keys(exports)
+    .filter((part) => /^[A-Z]/.test(part) && part !== root)
+    .map((part) => ({
+      root,
+      part,
+      code: `import { ${root}, ${part} } from "@/components/ui/${file}";\nexport const Probe = () => <${root}><${part} /></${root}>;\n`,
+    })),
+);
 
 // Search palette text takes a type role (DESIGN.md, "Typography"): one part of a type style
 // from Tailwind's scale is refused in the palette's files, in a constant too.
@@ -352,24 +416,44 @@ const typeParts = [
   '<p className="font-medium" />',
   '<p className={props.wide ? "text-palette-body" : "text-sm"} />',
   '<p className={cn("truncate", props.wide && "font-semibold")} />',
+  '<p className={cn({ "text-sm": props.wide })} />',
+  "<p className={`text-sm`} />",
 ].map(onPage);
 const typePartArbitrary = [
-  '<p className="[font-size:17px]" />',
-  '<p className="text-(length:--custom-size)" />',
-].map(onPage);
-const typePartInConstant = [
-  'import { cn } from "@/lib/cn";',
-  'const meta = "text-xs text-muted-foreground" as const;',
-  'export const Probe = () => <><p className={meta} /><p className={cn(meta, "tabular-nums")} /></>;',
-  "",
-].join("\n");
-const typePartInLocalConstant = [
-  "export function Probe() {",
-  '  const meta = "text-xs text-muted-foreground";',
-  "  return <p className={meta} />;",
-  "}",
-  "",
-].join("\n");
+  ...[
+    '<p className="[font-size:17px]" />',
+    '<p className="text-(length:--custom-size)" />',
+    '<p className="font-[450]" />',
+    '<p className="font-[weight:450]" />',
+    '<p className="font-(weight:--picked)" />',
+  ].map(onPage),
+  'const weight = "font-[450]";\nexport const Probe = () => <p className={weight} />;\n',
+];
+const typePartsInConstants = [
+  [
+    'import { cn } from "@/lib/cn";',
+    'const meta = "text-xs text-muted-foreground" as const;',
+    'export const Probe = () => <><p className={meta} /><p className={cn(meta, "tabular-nums")} /></>;',
+    "",
+  ].join("\n"),
+  [
+    "export function Probe() {",
+    '  const meta = "text-xs text-muted-foreground";',
+    "  return <p className={meta} />;",
+    "}",
+    "",
+  ].join("\n"),
+  [
+    "const styles = { meta: `text-xs text-muted-foreground` } as const;",
+    "export const Probe = () => <p className={styles.meta} />;",
+    "",
+  ].join("\n"),
+  [
+    'const meta = "text-xs" + " text-muted-foreground";',
+    "export const Probe = () => <p className={meta} />;",
+    "",
+  ].join("\n"),
+];
 const typeRoles = [
   '<p className="truncate text-center font-heading text-palette-row text-muted-foreground tabular-nums uppercase" />',
   '<p className="text-palette-body font-mono text-foreground" />',
@@ -454,23 +538,29 @@ const designCases = [
     path: "src/app/probe.tsx",
     code: onPage(element),
   })),
+  ...[...refusedHolders.map(([code]) => code), allowedCva].map((code) => ({
+    path: "src/app/probe.tsx",
+    code,
+  })),
   ...[...refusedImports, ...allowedImports].map((code) => ({ path: "src/app/probe.tsx", code })),
   ...cnFiles.flatMap((path) => otherCn.map((code) => ({ path, code }))),
   ...ourCn,
+  { path: "src/lib/probe.cjs", code: requiredCn },
   ...prototypeParts.flatMap((part) => [
     { path: "src/app/probe.tsx", code: withPart(part) },
     { path: "src/components/shop-stock.tsx", code: withPart(part) },
+    { path: PRIMITIVE, code: withPart(part) },
     { path: PROTOTYPE, code: withPart(part) },
   ]),
   ...[unnamedIconButton, namedIconButton].map((code) => ({ path: PROTOTYPE, code })),
-  ...[...incomplete, ...complete].map((code) => ({ path: PROTOTYPE, code })),
-  ...[
-    ...typeParts,
-    ...typePartArbitrary,
-    typePartInConstant,
-    typePartInLocalConstant,
-    ...typeRoles,
-  ].map((code) => ({ path: PALETTE, code })),
+  ...[...incomplete, ...complete, ...loneParts.map(({ code }) => code)].map((code) => ({
+    path: PROTOTYPE,
+    code,
+  })),
+  ...[...typeParts, ...typePartArbitrary, ...typePartsInConstants, ...typeRoles].map((code) => ({
+    path: PALETTE,
+    code,
+  })),
   { path: PROTOTYPE, code: typeParts[0]! },
   ...[...refusedPrimitives, ...allowedPrimitives].map(({ path, code }) => ({
     path,
@@ -532,6 +622,21 @@ describe("the design-system rules on the site's code", () => {
   it.each(ourCn)("allows the cn import in $path", ({ path, code }) => {
     expect(designRules(path, code)).toEqual([]);
   });
+
+  it("refuses the package's cn through require()", () => {
+    expect(findings({ path: "src/lib/probe.cjs", code: requiredCn })).toContainEqual({
+      rule: "typescript(no-require-imports)",
+      text: expect.any(String),
+    });
+  });
+
+  it.each(refusedHolders)("refuses a class held outside a className: %s", (code, rule) => {
+    expect(designRules("src/app/probe.tsx", code)).toEqual([rule]);
+  });
+
+  it("reads a cva() object's values, not its variant names", () => {
+    expect(designRules("src/app/probe.tsx", allowedCva)).toEqual([]);
+  });
 });
 
 describe("the parts with no look of their own", () => {
@@ -539,6 +644,7 @@ describe("the parts with no look of their own", () => {
     const code = withPart([part, file]);
     expect(designRules("src/app/probe.tsx", code)).toEqual(DEPRECATED);
     expect(designRules("src/components/shop-stock.tsx", code)).toEqual(DEPRECATED);
+    expect(designRules(PRIMITIVE, code)).toEqual(DEPRECATED);
   });
 
   it("names the styled part to use", () => {
@@ -564,6 +670,10 @@ describe("a composable primitive on a page", () => {
   it.each(complete)("allows one with every part: %s", (code) => {
     expect(designRules(PROTOTYPE, code)).toEqual([]);
   });
+
+  it.each(loneParts)("refuses <$root> with only <$part> under it", ({ code }) => {
+    expect(designRules(PROTOTYPE, code)).toEqual(["design-system(complete-composition)"]);
+  });
 });
 
 describe("search palette text", () => {
@@ -576,12 +686,12 @@ describe("search palette text", () => {
     ]);
   });
 
-  it("refuses it in a constant the className names, once", () => {
-    expect(designRules(PALETTE, typePartInConstant)).toEqual(["design-gaps(palette-type-roles)"]);
-    expect(designRules(PALETTE, typePartInLocalConstant)).toEqual([
-      "design-gaps(palette-type-roles)",
-    ]);
-  });
+  it.each(typePartsInConstants)(
+    "refuses it in a constant the className names, once: %s",
+    (code) => {
+      expect(designRules(PALETTE, code)).toEqual(["design-gaps(palette-type-roles)"]);
+    },
+  );
 
   it.each(typePartArbitrary)("refuses arbitrary font properties too: %s", (code) => {
     expect(designRules(PALETTE, code)).toContain("design-gaps(palette-type-roles)");

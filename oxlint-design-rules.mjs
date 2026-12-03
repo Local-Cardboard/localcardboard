@@ -30,11 +30,7 @@ const COLOR =
 const COLOR_INSIDE =
   /(?<!url\()#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])|(?:rgba?|hsla?|oklch|oklab|lab|lch)\(/i;
 const LENGTH = /^-?\d*\.?\d+(?:px|rem)$/;
-const ARBITRARY = /^-?[a-z][a-z\d-]*-\[(.+)\](?:\/.+)?$/;
-const ARBITRARY_PROPERTY = /^\[[a-z-]+:(.+)\]$/;
-// Tailwind 4's shorthand for a custom property: w-(--panel) is w-[var(--panel)], with or
-// without a type hint (text-(length:--size)), or an opacity modifier (bg-card/(--alpha)).
-const VARIABLE_SHORTHAND = /(?:-|\/)\((?:[a-z-]+:)?--[^)]+\)(?:\/.+)?$/;
+const ARBITRARY_PROPERTY = /^\[([a-z-]+):(.+)\]$/;
 const VARIABLE_ALONE = /^var\(--[^()]+\)$/;
 // A step of a colour scale, which only src/app/globals.css reads (DESIGN.md, "Colour").
 const SCALE_STEP = /--(?:sand|green|amber|red|black|white|broadwater)-a?\d{1,2}\b/;
@@ -53,31 +49,94 @@ function utilityOf(token) {
   return token.slice(start).replace(/^!|!$/g, "");
 }
 
-// What a class's arbitrary value is, when outtrue's no-raw-values doesn't report it: a colour
-// scale step ("scale"), another custom property read in place ("variable"), anything else
-// ("value"), or null for none.
-function arbitraryValue(token) {
-  const utility = utilityOf(token);
-  if (VARIABLE_SHORTHAND.test(utility)) return SCALE_STEP.test(utility) ? "scale" : "variable";
-  const property = ARBITRARY_PROPERTY.exec(utility)?.[1];
-  const value = property ?? ARBITRARY.exec(utility)?.[1];
-  if (value === undefined) return null;
-  if (SCALE_STEP.test(value)) return "scale";
-  if (VARIABLE_ALONE.test(value)) return "variable";
-  const varFree = !value.includes("var(") && !value.startsWith("--");
-  if (varFree && (COLOR.test(value) || COLOR_INSIDE.test(value))) return null;
-  if (varFree && !property && LENGTH.test(value)) return null;
-  return "value";
+// A utility's arbitrary parts: its value in brackets (w-[13px]) or in Tailwind 4's shorthand
+// for a custom property (w-(--panel) is w-[var(--panel)], text-(length:--size) with a type
+// hint), and its modifier in either (bg-card/[0.37], bg-card/(--alpha)). A part keeps the
+// parentheses inside it, as a fallback's (bg-(--panel,var(--card))).
+function arbitraryParts(utility) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < utility.length; i++) {
+    const char = utility[i];
+    if (char === "[" || char === "(") {
+      if (depth++ === 0) start = i;
+    } else if ((char === "]" || char === ")") && --depth === 0) {
+      parts.push({
+        value: utility.slice(start + 1, i),
+        shorthand: utility[start] === "(",
+        modifier: utility[start - 1] === "/",
+      });
+    }
+  }
+  return parts;
 }
 
-// The string literals a class expression holds, wherever a condition picks between them.
-// With `resolveIdentifier`, a const name resolves to its initializer in lexical scope.
-function classStrings(node, resolveIdentifier, visiting = new Set()) {
-  const each = (child) => classStrings(child, resolveIdentifier, visiting);
+// Whether outtrue's no-raw-values reports an arbitrary value: a colour, or a px or rem length
+// where `lengths` says it reads one, in a value that reads no custom property.
+function outtrueReports(value, lengths) {
+  if (value.includes("var(") || value.startsWith("--")) return false;
+  return COLOR.test(value) || COLOR_INSIDE.test(value) || (lengths && LENGTH.test(value));
+}
+
+function valueKind(value, reportedByOuttrue) {
+  if (SCALE_STEP.test(value)) return "scale";
+  if (VARIABLE_ALONE.test(value)) return "variable";
+  return reportedByOuttrue ? null : "value";
+}
+
+// What a class's arbitrary value is, when outtrue's no-raw-values doesn't report it: a colour
+// scale step ("scale"), another custom property read in place ("variable"), anything else
+// ("value"), or null for none. outtrue reads neither a modifier nor a custom property set in
+// place ([--x:#ff0000]).
+function arbitraryValue(token) {
+  const utility = utilityOf(token);
+  const property = ARBITRARY_PROPERTY.exec(utility);
+  if (property) {
+    const [, name, value] = property;
+    return valueKind(value, !name.startsWith("--") && outtrueReports(value, false));
+  }
+  for (const { value, shorthand, modifier } of arbitraryParts(utility)) {
+    if (shorthand) return SCALE_STEP.test(value) ? "scale" : "variable";
+    const kind = valueKind(value, !modifier && outtrueReports(value, true));
+    if (kind) return kind;
+  }
+  return null;
+}
+
+// The text a string expression always has: a string literal, a template literal with nothing
+// filled in, or a + of them. Null for one built at runtime.
+function staticText(node) {
+  switch (node?.type) {
+    case "Literal":
+      return typeof node.value === "string" ? node.value : null;
+    case "TemplateLiteral":
+      return node.expressions.length === 0 ? node.quasis[0].value.cooked : null;
+    case "BinaryExpression": {
+      if (node.operator !== "+") return null;
+      const left = staticText(node.left);
+      const right = staticText(node.right);
+      return left === null || right === null ? null : left + right;
+    }
+    default:
+      return null;
+  }
+}
+
+// The class strings a class expression holds, wherever a condition picks between them, as the
+// node to report and its text. A const name or a property of a const object (styles.meta)
+// stands for its value. An object handed to cva() holds classes in its values; one handed to
+// cn(), clsx() or twMerge() names them in its keys.
+function classStrings(node, sourceCode, objects = "keys", visiting = new Set()) {
+  const each = (child) => classStrings(child, sourceCode, objects, visiting);
   if (!node) return [];
   switch (node.type) {
     case "Literal":
-      return typeof node.value === "string" ? [node] : [];
+    case "TemplateLiteral":
+    case "BinaryExpression": {
+      const text = staticText(node);
+      return text === null ? [] : [{ node, text }];
+    }
     case "JSXExpressionContainer":
     case "TSAsExpression":
     case "TSSatisfiesExpression":
@@ -89,22 +148,48 @@ function classStrings(node, resolveIdentifier, visiting = new Set()) {
     case "ArrayExpression":
       return node.elements.flatMap(each);
     case "ObjectExpression":
-      return node.properties.flatMap((property) =>
-        property.type === "Property" ? each(property.value) : [],
+      return node.properties.flatMap((property) => {
+        if (property.type !== "Property") return [];
+        if (objects === "values") return each(property.value);
+        const { key } = property;
+        return key.type === "Identifier" && !property.computed
+          ? [{ node: key, text: key.name }]
+          : each(key);
+      });
+    case "CallExpression": {
+      if (!isClassCall(node)) return [];
+      const held = node.callee.name === "cva" ? "values" : "keys";
+      return node.arguments.flatMap((argument) =>
+        classStrings(argument, sourceCode, held, visiting),
       );
-    case "CallExpression":
-      return isClassCall(node) ? node.arguments.flatMap(each) : [];
-    case "Identifier": {
-      if (!resolveIdentifier) return [];
-      const init = resolveIdentifier(node);
-      if (!init || visiting.has(init)) return [];
-      const next = new Set(visiting);
-      next.add(init);
-      return classStrings(init, resolveIdentifier, next);
+    }
+    case "Identifier":
+    case "MemberExpression": {
+      const value = valueOf(sourceCode, node);
+      if (!value || visiting.has(value)) return [];
+      return classStrings(value, sourceCode, objects, new Set(visiting).add(value));
     }
     default:
       return [];
   }
+}
+
+// The expression a const name stands for, or the value a const object literal gives the
+// property read (styles.meta, styles["meta"]).
+function valueOf(sourceCode, node) {
+  if (node.type === "Identifier") return constantInitializer(sourceCode, node);
+  if (node.type !== "MemberExpression") return null;
+  let object = valueOf(sourceCode, node.object);
+  while (object?.type === "TSAsExpression" || object?.type === "TSSatisfiesExpression") {
+    object = object.expression;
+  }
+  const name = node.computed ? staticText(node.property) : node.property.name;
+  if (object?.type !== "ObjectExpression" || name === null) return null;
+  const property = object.properties.findLast(
+    ({ type, computed, key }) =>
+      type === "Property" && !computed && (key.name ?? key.value) === name,
+  );
+  return property?.value ?? null;
 }
 
 // Resolves a const binding in lexical scope (module-level or inside a component).
@@ -133,16 +218,15 @@ function isClassName(node) {
   return node.name.type === "JSXIdentifier" && node.name.name === "className";
 }
 
-// Visits each string literal of class names once: in a className attribute, or as an
-// argument of cn() and the like outside one. With `resolveIdentifier`, also the literal a
-// const binding holds when its name is written in either place.
-function eachClassString(visit, resolveIdentifier) {
+// Visits each class string once: in a className attribute, or as an argument of cn() and the
+// like outside one, the string a const or a const object's property holds included.
+function eachClassString(context, visit) {
   const seen = new Set();
   const check = (node) => {
-    for (const literal of classStrings(node, resolveIdentifier)) {
-      if (seen.has(literal)) continue;
-      seen.add(literal);
-      visit(literal, literal.value.split(/\s+/).filter(Boolean));
+    for (const string of classStrings(node, context.sourceCode)) {
+      if (seen.has(string.node)) continue;
+      seen.add(string.node);
+      visit(string.node, string.text.split(/\s+/).filter(Boolean));
     }
   };
   return {
@@ -158,7 +242,7 @@ function eachClassString(visit, resolveIdentifier) {
 const noArbitraryValues = {
   meta: { type: "suggestion" },
   create(context) {
-    return eachClassString((node, tokens) => {
+    return eachClassString(context, (node, tokens) => {
       for (const token of tokens) {
         const kind = arbitraryValue(token);
         if (!kind) continue;
@@ -180,7 +264,7 @@ const noUnknownClasses = {
   meta: { type: "problem" },
   create(context) {
     if (!tailwind) return {};
-    return eachClassString((node, tokens) => {
+    return eachClassString(context, (node, tokens) => {
       const candidates = tokens.filter((token) => !MARKERS.test(token));
       const css = tailwind.candidatesToCss(candidates);
       candidates.forEach((token, n) => {
@@ -271,27 +355,25 @@ const requireStaticClasses = {
 
 // One part of a type style from Tailwind's own scale: a size (with or without a line-height
 // after a slash), a line-height modifier added onto a palette role, an arbitrary font size
-// or property, a line height, a letter spacing or a weight. oxlint.config.ts turns this on
+// or property, a line height, a letter spacing or a weight, an arbitrary one included
+// (font-[450], font-(weight:--picked), not a family). oxlint.config.ts turns this on
 // for the search palette's files, where a text-palette-<role> class sets all four together
 // (DESIGN.md, "Typography").
 const TYPE_PART =
-  /^(?:text-(?:xs|sm|base|lg|[2-9]?xl)(?:\/.+)?|text-palette-[\w-]+\/.+|text-(?:\[(?:length:|size:|-?\d)|\((?:length|size):).+|\[(?:font(?:-[a-z-]+)?|line-height|letter-spacing):.+|leading-.+|tracking-.+|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black))$/;
+  /^(?:text-(?:xs|sm|base|lg|[2-9]?xl)(?:\/.+)?|text-palette-[\w-]+\/.+|text-(?:\[(?:length:|size:|-?\d)|\((?:length|size):).+|\[(?:font(?:-[a-z-]+)?|line-height|letter-spacing):.+|leading-.+|tracking-.+|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black|\[(?:weight:|number:|var\(|\d).+|\((?!family-name:).+))$/;
 
 const paletteTypeRoles = {
   meta: { type: "suggestion" },
   create(context) {
-    return eachClassString(
-      (node, tokens) => {
-        for (const token of tokens) {
-          if (!TYPE_PART.test(utilityOf(token))) continue;
-          context.report({
-            node,
-            message: `${token} sets one part of a type style. Use the text-palette-<role> class for this text (DESIGN.md, "Typography"): it sets size, line height, weight and letter spacing together, and a colour, font-heading or tabular-nums may sit beside it.`,
-          });
-        }
-      },
-      (node) => constantInitializer(context.sourceCode, node),
-    );
+    return eachClassString(context, (node, tokens) => {
+      for (const token of tokens) {
+        if (!TYPE_PART.test(utilityOf(token))) continue;
+        context.report({
+          node,
+          message: `${token} sets one part of a type style. Use the text-palette-<role> class for this text (DESIGN.md, "Typography"): it sets size, line height, weight and letter spacing together, and a colour, font-heading or tabular-nums may sit beside it.`,
+        });
+      }
+    });
   },
 };
 

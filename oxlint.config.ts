@@ -182,29 +182,74 @@ const PROTOTYPE_PARTS = Object.fromEntries(
 // The parts a composable primitive needs on a page, for design-system/complete-composition. A
 // nested list is met by any one of its names. The rule passes over a component whose direct
 // child is a component it wasn't told about, since a part may come from inside that child. So
-// each optional part that sits right under the root is named too, in a last list that the
-// component's first required part already meets.
-function composed(required: (string | string[])[], underRoot: string[] = []) {
-  return underRoot.length > 0 ? [...required, [required[0]!, ...underRoot].flat()] : required;
+// every other part the primitive's file exports is named too, in a last list that the
+// component's first required part already meets: none of them renders a required part.
+function composed(required: (string | string[])[], otherParts: string[]) {
+  return [...required, [required[0]!, ...otherParts].flat()];
 }
 const COMPOSITION_PARTS = {
   // The title names the dialog for a screen reader; className="sr-only" hides one from sight.
   Dialog: composed(
     [["DialogContent", "DialogPopup"], "DialogTitle"],
-    ["DialogTrigger", "DialogPortal", "DialogClose"],
+    [
+      "DialogBackdrop",
+      "DialogClose",
+      "DialogDescription",
+      "DialogFooter",
+      "DialogHeader",
+      "DialogOverlay",
+      "DialogPortal",
+      "DialogTrigger",
+    ],
   ),
   Drawer: composed(
     ["DrawerContent", "DrawerTitle"],
-    ["DrawerTrigger", "DrawerPortal", "DrawerClose"],
+    [
+      "DrawerClose",
+      "DrawerDescription",
+      "DrawerFooter",
+      "DrawerHeader",
+      "DrawerOverlay",
+      "DrawerPortal",
+      "DrawerSwipeHandle",
+      "DrawerTrigger",
+    ],
   ),
-  Popover: composed([["PopoverContent", "PopoverPopup"], "PopoverTrigger"], ["PopoverPortal"]),
-  Tooltip: composed(["TooltipTrigger", "TooltipContent"]),
-  Command: composed(["CommandInput", "CommandList"]),
-  Combobox: composed([
-    ["ComboboxInput", "ComboboxChips", "ComboboxTrigger"],
-    "ComboboxContent",
-    "ComboboxList",
-  ]),
+  Popover: composed(
+    [["PopoverContent", "PopoverPopup"], "PopoverTrigger"],
+    ["PopoverDescription", "PopoverHeader", "PopoverPortal", "PopoverPositioner", "PopoverTitle"],
+  ),
+  Tooltip: composed(["TooltipTrigger", "TooltipContent"], ["TooltipProvider"]),
+  Command: composed(
+    ["CommandInput", "CommandList"],
+    [
+      "CommandDialog",
+      "CommandEmpty",
+      "CommandField",
+      "CommandGroup",
+      "CommandItem",
+      "CommandItems",
+      "CommandRoot",
+      "CommandRow",
+      "CommandSection",
+      "CommandSeparator",
+      "CommandShortcut",
+    ],
+  ),
+  Combobox: composed(
+    [["ComboboxInput", "ComboboxChips", "ComboboxTrigger"], "ComboboxContent", "ComboboxList"],
+    [
+      "ComboboxChip",
+      "ComboboxChipsInput",
+      "ComboboxCollection",
+      "ComboboxEmpty",
+      "ComboboxGroup",
+      "ComboboxItem",
+      "ComboboxLabel",
+      "ComboboxSeparator",
+      "ComboboxValue",
+    ],
+  ),
   InputGroup: composed(
     [["InputGroupInput", "InputGroupTextarea"], "InputGroupAddon"],
     ["InputGroupButton", "InputGroupText"],
@@ -344,7 +389,7 @@ export default defineConfig({
       // outtrue (decision 130). src/components/ui is left out, shadcn's own source as
       // its CLI writes it (decision 89): these rules hold the pages that use it, and the
       // next block holds the primitives themselves.
-      files: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
+      files: ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
       excludeFiles: ["src/components/ui/**"],
       rules: {
         // outtrue's recommended config, by name so an upgrade adds no rule unseen. Its three
@@ -414,7 +459,10 @@ export default defineConfig({
         "design-system/no-boolean-variants": "error",
         "design-system/primitive-naming": "error",
         "design-system/one-way-imports": ["error", LAYERS],
-        "design-system/no-deprecated": ["error", { imports: CN_IMPORTS }],
+        "design-system/no-deprecated": [
+          "error",
+          { imports: CN_IMPORTS, components: PROTOTYPE_PARTS },
+        ],
       },
     },
     {
