@@ -579,20 +579,24 @@ export function withCodexOff(
   const wanted = new Set(paths);
   const replaced = (path: string | undefined, enabled: boolean | undefined) =>
     path !== undefined && owned(path) && (enabled === false || wanted.has(path));
-  const stripped = withoutTables(text.split("\n"), (header, body) => {
-    const keys = header.array ? tomlHeaderKeys(header.name) : [];
-    if (keys.length !== 2 || keys[0] !== "skills" || keys[1] !== "config") return false;
-    let entry: Json;
-    try {
-      entry = parseToml(body.join("\n"));
-    } catch {
-      return false;
-    }
-    return replaced(
-      typeof entry.path === "string" ? entry.path : undefined,
-      typeof entry.enabled === "boolean" ? entry.enabled : undefined,
-    );
-  });
+  const stripped = withoutTables(
+    text.split("\n"),
+    (header, body) => {
+      const keys = header.array ? tomlHeaderKeys(header.name) : [];
+      if (keys.length !== 2 || keys[0] !== "skills" || keys[1] !== "config") return false;
+      let entry: Json;
+      try {
+        entry = parseToml(body.join("\n"));
+      } catch {
+        return false;
+      }
+      return replaced(
+        typeof entry.path === "string" ? entry.path : undefined,
+        typeof entry.enabled === "boolean" ? entry.enabled : undefined,
+      );
+    },
+    { multilineAware: true },
+  );
   const { lines, displaced, removed } = withoutTomlMember(stripped, "skills", "config", {
     array: true,
     adding: paths.length > 0,

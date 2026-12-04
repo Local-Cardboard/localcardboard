@@ -84,6 +84,8 @@ export interface AgyFile {
   link?: string;
   /** Physical directory of this config, used to avoid linking a file onto itself. */
   dir?: string;
+  /** Physical path this config resolves to on disk. */
+  realPath?: string;
   servers: Map<string, { transport?: Transport; disabled: boolean; extra: boolean }>;
 }
 
@@ -290,7 +292,8 @@ function codexTransport(raw: Json): Transport | undefined {
 async function linkOf(file: string): Promise<string | undefined> {
   const stats = await lstat(file).catch(() => undefined);
   if (!stats?.isSymbolicLink()) return undefined;
-  return resolve(dirname(file), await readlink(file));
+  const parent = await realpath(dirname(file)).catch(() => dirname(file));
+  return resolve(parent, await readlink(file));
 }
 
 export async function observeMcp(paths: McpPaths): Promise<McpState> {
@@ -372,11 +375,13 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
     }
     const link = await linkOf(file);
     const dir = await realpath(dirname(file)).catch(() => undefined);
+    const realPath = await realpath(file).catch(() => undefined);
     antigravity.push({
       file,
       exists: config !== undefined,
       ...(link ? { link } : {}),
       ...(dir ? { dir } : {}),
+      ...(realPath ? { realPath } : {}),
       servers,
     });
   }
@@ -545,6 +550,13 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
       blockedT3.add(name);
       continue;
     }
+    if (entry?.oauth && !sameTransport(entry.transport, want.transport)) {
+      problems.push(
+        `T3's ${name} holds a registered OAuth client for ${entry.transport?.kind === "web" ? entry.transport.url : "its current transport"}; changing its URL drops or mis-binds that registration, so update it in T3's settings`,
+      );
+      blockedT3.add(name);
+      continue;
+    }
     if (!entry || !t3Matches(entry, want))
       steps.push({ do: "t3-set", name, project, server: t3Server(want, entry?.oauth) });
   }
@@ -656,7 +668,12 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
         canonical?.dir !== undefined &&
         file.dir === canonical.dir &&
         basename(file.file) === basename(canonicalPath);
-      if (!sameEntry && file.link !== canonicalPath)
+      const linksToCanonical =
+        file.link !== undefined &&
+        (canonical?.realPath !== undefined
+          ? file.realPath === canonical.realPath
+          : file.link === canonicalPath);
+      if (!sameEntry && !linksToCanonical)
         steps.push({ do: "antigravity-link", link: file.file, target: canonicalPath });
     }
   }
@@ -757,10 +774,14 @@ export function withCodexApps(file: string, text: string, on: boolean): string {
  */
 export function withCodexServer(file: string, text: string, name: string, transport: Transport) {
   const table = `mcp_servers.${name}`;
-  const stripped = withoutTables(text.split("\n"), (header) => {
-    const keys = header.array ? [] : tomlHeaderKeys(header.name);
-    return keys[0] === "mcp_servers" && keys[1] === name;
-  });
+  const stripped = withoutTables(
+    text.split("\n"),
+    (header) => {
+      const keys = header.array ? [] : tomlHeaderKeys(header.name);
+      return keys[0] === "mcp_servers" && keys[1] === name;
+    },
+    { multilineAware: true },
+  );
   const { lines, displaced } = withoutTomlMember(stripped, "mcp_servers", name);
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
   if (displaced.length > 0) lines.push(...(lines.length > 0 ? [""] : []), ...displaced);

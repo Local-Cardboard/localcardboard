@@ -31,6 +31,12 @@ export async function probeServer() {
       if (typeof message.id !== "string" && typeof message.id !== "number") {
         return void response.writeHead(400).end();
       }
+      if (
+        (message.method === "initialize" && !isObject(message.params)) ||
+        (message.params !== undefined && !isObject(message.params))
+      ) {
+        return void response.writeHead(400).end();
+      }
       settle(true);
       const params = isObject(message.params) ? message.params : {};
       const result =

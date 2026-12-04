@@ -495,6 +495,20 @@ antigravity = "own"
     expect(movePlan.problems).toContain(
       "T3's paper holds a registered OAuth client; moving it between T3 scopes loses that registration, so re-register it in T3's settings first",
     );
+
+    const movedOrigin = parseInventory(`version = 1
+[mcp.paper]
+url = "https://other.example/mcp"
+sign_in = "oauth"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+`);
+    const originPlan = planMcp(paths, movedOrigin, matched);
+    expect(originPlan.steps.filter((s) => s.do === "t3-set" && s.name === "paper")).toEqual([]);
+    expect(originPlan.problems).toContain(
+      "T3's paper holds a registered OAuth client for https://mcp.paper.design/; changing its URL drops or mis-binds that registration, so update it in T3's settings",
+    );
   });
 });
 
@@ -715,6 +729,56 @@ antigravity = "own"
     );
     expect((await lstat(join(canonicalConfig, "mcp_config.json"))).isFile()).toBe(true);
   });
+
+  it("relinks a relative symlink inside a symlinked instance config folder that resolves to a stray file", async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), "agent-inventory-other-config-"));
+    try {
+      const instanceDir = ".t3/userdata/providers/antigravity/rel";
+      const strayConfig = join(elsewhere, "a/b/c/d/e/config");
+      const strayTarget = join(elsewhere, "a/.gemini/config/mcp_config.json");
+      const canonicalFile = join(home, ".gemini/config/mcp_config.json");
+      const inventory = parseInventory(`version = 1
+[mcp.context7]
+url = "https://mcp.context7.com/mcp"
+sign_in = "oauth"
+antigravity = "own"
+`);
+      await put(
+        ".gemini/config/mcp_config.json",
+        JSON.stringify({
+          mcpServers: { context7: { serverUrl: "https://mcp.context7.com/mcp" } },
+        }),
+      );
+      await mkdir(strayConfig, { recursive: true });
+      await mkdir(join(elsewhere, "a/.gemini/config"), { recursive: true });
+      await writeFile(
+        strayTarget,
+        JSON.stringify({ mcpServers: { rogue: { serverUrl: "https://rogue.example/" } } }),
+      );
+      // Relative path that looks like ~/.gemini/config/mcp_config.json from the logical instance
+      // path, but resolves to strayTarget from the physical directory.
+      await symlink(
+        "../../../../../.gemini/config/mcp_config.json",
+        join(strayConfig, "mcp_config.json"),
+      );
+      await mkdir(join(home, instanceDir), { recursive: true });
+      await symlink(strayConfig, join(home, instanceDir, "config"));
+
+      const paths = await pathsFor(home);
+      const planned = await plan(paths, inventory, ["mcp"]);
+      expect(planned.steps.map(({ step }) => step)).toEqual([
+        {
+          do: "antigravity-link",
+          link: join(home, instanceDir, "config/mcp_config.json"),
+          target: canonicalFile,
+        },
+      ]);
+      await apply(paths, inventory, process.env, () => {}, ["mcp"]);
+      expect(await plan(paths, inventory, ["mcp"])).toEqual({ steps: [], problems: [] });
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("Codex's own server entry", () => {
@@ -794,6 +858,16 @@ describe("Codex's own server entry", () => {
     const addedToSealed = withCodexServer("config.toml", sealedInline, "linear", web);
     expect(addedToSealed).toContain('[mcp_servers.paper]\nurl = "https://mcp.paper.design/"');
     expect(addedToSealed).toContain('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"');
+
+    const multilineBracket = [
+      'mcp_servers = { other = { command = "npx", args = ["""',
+      "[paper]",
+      '"""] } }',
+      "",
+    ].join("\n");
+    const addedWithBracket = withCodexServer("config.toml", multilineBracket, "linear", web);
+    expect(addedWithBracket).toContain("[paper]");
+    expect(addedWithBracket).toContain('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"');
   });
 });
 
@@ -2031,8 +2105,41 @@ describe("a backup", () => {
       expect(
         await readFile(join(home, ".claude/plugins/data/mem0-mem0-plugins/state.json"), "utf8"),
       ).toBe('{"ok":true}');
+
+      // Rotating api-key to a file that was already inside the archive must not overwrite its target.
+      const archivedFile = join(home, ".claude/plugins/data/mem0-mem0-plugins/state.json");
+      await writeFile(archivedFile, "secret-v3-in-archived-file");
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await symlink(archivedFile, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await rollback(await pathsFor(linked), folder, process.env);
+      expect(await readFile(archivedFile, "utf8")).toBe("secret-v3-in-archived-file");
     } finally {
       await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a symlinked Codex config target after apply adds a server through it", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-dotfiles-"));
+    try {
+      const target = join(external, "codex.toml");
+      await writeFile(target, 'model = "x"\n');
+      await mkdir(join(home, ".codex"), { recursive: true });
+      await symlink(target, join(home, ".codex/config.toml"));
+      const inventory = parseInventory(`version = 1
+[mcp.linear]
+url = "https://mcp.linear.app/mcp"
+sign_in = "oauth"
+codex = "own"
+`);
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "codex-link"), undoFor([]));
+      await apply(paths, inventory, process.env, () => {}, ["mcp"]);
+      expect(await readFile(target, "utf8")).toContain("[mcp_servers.linear]");
+      expect(await rollback(paths, folder, process.env)).toEqual({ differences: [], forAgent: [] });
+      expect((await lstat(join(home, ".codex/config.toml"))).isSymbolicLink()).toBe(true);
+      expect(await readFile(target, "utf8")).toBe('model = "x"\n');
+    } finally {
+      await rm(external, { recursive: true, force: true });
     }
   });
 });
@@ -2062,6 +2169,11 @@ describe("the loopback probe server", () => {
         body: JSON.stringify({ jsonrpc: "2.0", method: "initialize" }),
       });
       expect(badInitNoId.status).toBe(400);
+      const badInitParams = await fetch(probe.url, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: "bad" }),
+      });
+      expect(badInitParams.status).toBe(400);
       expect(await probe.reached(0.05)).toBe(false);
 
       const good = await fetch(probe.url, {

@@ -89,6 +89,73 @@ export function tomlHeaderKeys(name: string): string[] {
   }
 }
 
+type MultilineQuote = "" | '"""' | "'''";
+
+function advanceMultiline(line: string, open: MultilineQuote): MultilineQuote {
+  let state = open;
+  for (let i = 0; i < line.length;) {
+    if (state === "") {
+      const ch = line[i];
+      if (ch === "#") break;
+      if (line.startsWith('"""', i)) {
+        state = '"""';
+        i += 3;
+      } else if (line.startsWith("'''", i)) {
+        state = "'''";
+        i += 3;
+      } else if (ch === '"') {
+        i++;
+        while (i < line.length) {
+          if (line[i] === "\\") i += 2;
+          else if (line[i] === '"') {
+            i++;
+            break;
+          } else i++;
+        }
+      } else if (ch === "'") {
+        i++;
+        while (i < line.length && line[i] !== "'") i++;
+        if (i < line.length) i++;
+      } else i++;
+    } else if (state === '"""') {
+      if (line[i] === "\\") {
+        i += 2;
+      } else if (line.startsWith('"""', i)) {
+        let quotes = 3;
+        while (quotes < 5 && line[i + quotes] === '"') quotes++;
+        i += quotes;
+        state = "";
+      } else i++;
+    } else if (line.startsWith("'''", i)) {
+      let quotes = 3;
+      while (quotes < 5 && line[i + quotes] === "'") quotes++;
+      i += quotes;
+      state = "";
+    } else i++;
+  }
+  return state;
+}
+
+function headerStates(lines: string[]): (TomlHeader | undefined)[] {
+  let state: MultilineQuote = "";
+  return lines.map((line) => {
+    const header = state === "" ? tomlHeader(line) : undefined;
+    state = advanceMultiline(line, state);
+    return header;
+  });
+}
+
+function tableEndWithHeaders(
+  lines: string[],
+  headers: (TomlHeader | undefined)[],
+  start: number,
+): number {
+  let end = start + 1;
+  while (end < lines.length && !headers[end]) end++;
+  while (end > start + 1 && /^\s*(#.*)?$/.test(lines[end - 1] ?? "")) end--;
+  return end;
+}
+
 /**
  * Removes every TOML assignment targeting `section.<key>` from top-level dotted keys, inline
  * tables, or a `[section]` table, returning the remaining lines, any sibling entries displaced
@@ -100,6 +167,7 @@ export function withoutTomlMember(
   key: string,
   { array = false, adding = true }: { array?: boolean; adding?: boolean } = {},
 ): { lines: string[]; displaced: string[]; removed: unknown[] } {
+  const headers = headerStates(lines);
   const out: string[] = [];
   const displaced: Json = {};
   const removedValues: unknown[] = [];
@@ -166,15 +234,15 @@ export function withoutTomlMember(
   };
 
   for (let at = 0; at < lines.length;) {
-    const header = tomlHeader(lines[at] ?? "");
+    const header = headers[at];
     if (!header) {
       let end = at;
-      while (end < lines.length && !tomlHeader(lines[end] ?? "")) end++;
+      while (end < lines.length && !headers[end]) end++;
       out.push(...filterBody(lines.slice(at, end), false).kept);
       at = end;
       continue;
     }
-    const end = tableEnd(lines, at);
+    const end = tableEndWithHeaders(lines, headers, at);
     const keys = header.array ? [] : tomlHeaderKeys(header.name);
     if (keys.length === 1 && keys[0] === section) {
       const { kept, removed } = filterBody(lines.slice(at + 1, end), true);
@@ -213,11 +281,17 @@ export function tableEnd(lines: string[], start: number): number {
 export function withoutTables(
   lines: string[],
   drop: (header: TomlHeader, body: string[]) => boolean,
+  { multilineAware = false }: { multilineAware?: boolean } = {},
 ): string[] {
+  const headers = multilineAware ? headerStates(lines) : undefined;
   const out: string[] = [];
   for (let at = 0; at < lines.length;) {
-    const header = tomlHeader(lines[at] ?? "");
-    const end = header ? tableEnd(lines, at) : at + 1;
+    const header = headers ? headers[at] : tomlHeader(lines[at] ?? "");
+    const end = header
+      ? headers
+        ? tableEndWithHeaders(lines, headers, at)
+        : tableEnd(lines, at)
+      : at + 1;
     if (!header || !drop(header, lines.slice(at + 1, end))) {
       out.push(...lines.slice(at, end));
       at = end;

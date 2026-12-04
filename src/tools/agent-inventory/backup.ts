@@ -1,5 +1,6 @@
 import {
   chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -8,11 +9,12 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { antigravityInstances, orMissing, runCommand, secretPaths } from "../host-files";
-import { isObject, parseJson, readConfig } from "./files";
+import { isObject, parseJson, readConfig, writeAtomically } from "./files";
 import { mcpPaths, observeMcp, SECRET_PLACEHOLDER, type McpPaths, type T3Entry } from "./mcp";
 import { runCli } from "./run";
 import { holdsSecret, snapshot } from "./snapshot";
@@ -41,10 +43,17 @@ interface T3CallArgs {
   server: Record<string, unknown> | null;
 }
 
+interface LinkedTarget {
+  target: string;
+  saved: string;
+  mode: number;
+}
+
 interface Manifest {
   home: string;
   present: Governed[];
   absent: string[];
+  linked?: LinkedTarget[];
   undo: Undo;
   claude: {
     user: Record<string, ServerEntry>;
@@ -279,6 +288,31 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
   await mkdir(dirname(wanted), { recursive: true, mode: 0o700 });
   const staging = await mkdtemp(join(dirname(wanted), `.staging-${process.pid}-`));
   try {
+    const presentPhysical = new Set<string>();
+    for (const each of present) {
+      const at = join(home, each.path);
+      const stats = await lstat(at).catch(() => undefined);
+      if (stats && !stats.isSymbolicLink()) presentPhysical.add(at);
+    }
+    const linked: LinkedTarget[] = [];
+    for (const each of present) {
+      const at = join(home, each.path);
+      const stats = await lstat(at).catch(() => undefined);
+      if (!stats?.isSymbolicLink()) continue;
+      const realAt = await orMissing(realpath(at));
+      if (!realAt) continue;
+      const covered = [...presentPhysical].some(
+        (path) => realAt === path || realAt.startsWith(`${path}/`),
+      );
+      if (covered) continue;
+      const targetStats = await stat(realAt).catch(() => undefined);
+      if (!targetStats?.isFile()) continue;
+      const saved = join("linked", `${linked.length}`);
+      await mkdir(join(staging, "linked"), { recursive: true, mode: 0o700 });
+      await copyFile(realAt, join(staging, saved));
+      await chmod(join(staging, saved), 0o600);
+      linked.push({ target: realAt, saved, mode: targetStats.mode & 0o777 });
+    }
     const archive = join(staging, ARCHIVE);
     // tar refuses to make an empty archive from no names, so an empty list comes from /dev/null.
     await tar(home, [
@@ -289,7 +323,15 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       ...(present.length ? present.map((each) => `./${each.path}`) : ["--files-from=/dev/null"]),
     ]);
     await chmod(archive, 0o600);
-    const manifest: Manifest = { home, present, absent, undo: normalizedUndo, claude, t3 };
+    const manifest: Manifest = {
+      home,
+      present,
+      absent,
+      ...(linked.length ? { linked } : {}),
+      undo: normalizedUndo,
+      claude,
+      t3,
+    };
     await writeFile(join(staging, "manifest.json"), JSON.stringify(manifest, null, 2), {
       mode: 0o600,
     });
@@ -352,19 +394,44 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   const instances = await antigravityInstances(home);
   const mcp = mcpPaths(home, instances);
   const secrets = await secretPaths(home, instances);
+  const secretExcludes = [
+    ...new Set(
+      secrets
+        .filter((secret) => secret.startsWith(`${home}/`))
+        .map((secret) => `--exclude=./${relative(home, secret)}`),
+    ),
+  ];
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
   for (const each of manifest.present) {
     const at = join(home, each.path);
     await clearExcept(at, [...secrets, ...(each.keep ?? []).map((child) => join(at, child))]);
   }
-  await tar(home, [...flags, "-xpf", files]);
+  await tar(home, [...flags, "-xpf", files, ...secretExcludes]);
+  const restoreLinked = async () => {
+    for (const { target, saved, mode } of manifest.linked ?? []) {
+      const realTarget = await orMissing(realpath(target));
+      if (
+        isSecretOrInside(secrets, target) ||
+        (realTarget !== undefined && isSecretOrInside(secrets, realTarget))
+      )
+        continue;
+      await mkdir(dirname(target), { recursive: true });
+      await writeAtomically(target, await readFile(join(folder, saved), "utf8"), {
+        followLink: false,
+      });
+      await chmod(target, mode);
+    }
+  };
+  await restoreLinked();
 
   // Codex's plugin cache is Codex's to write: reinstall through its CLI from the restored
   // marketplace copy, then put config.toml back, since an install switches the plugin on.
   for (const id of manifest.undo.codexPlugins)
     await runCli(home, env, "codex", ["plugin", "add", id, "--json"]);
-  if (manifest.undo.codexPlugins.length)
-    await tar(home, [...flags, "-xpf", files, "./.codex/config.toml"]);
+  if (manifest.undo.codexPlugins.length) {
+    await tar(home, [...flags, "-xpf", files, ...secretExcludes, "./.codex/config.toml"]);
+    await restoreLinked();
+  }
 
   // Claude's own servers, through its CLI: ~/.claude.json also holds its sign-in state.
   const now = await claudeServers(home, mcp);
