@@ -7,14 +7,14 @@ import { isObject, type Json } from "./files";
  * whether an agent connects to a server it is handed. It sends nothing out.
  */
 export async function probeServer() {
-  let connect = () => {};
-  const connected = new Promise<true>((done) => (connect = () => done(true)));
+  let settle = (_reached: boolean) => {};
+  const connected = new Promise<boolean>((done) => (settle = done));
   const server = createServer((request, response) => {
     let body = "";
     request.setEncoding("utf8");
     request.on("data", (chunk: string) => (body += chunk));
     request.on("end", () => {
-      connect();
+      settle(true);
       let message: Json = {};
       try {
         message = JSON.parse(body) as Json;
@@ -48,7 +48,10 @@ export async function probeServer() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
     reached: async (seconds: number) => {
       let timer: NodeJS.Timeout | undefined;
-      const late = new Promise<false>((done) => (timer = setTimeout(done, seconds * 1000, false)));
+      const late = new Promise<false>((done) => {
+        timer = setTimeout(done, seconds * 1000, false);
+        timer.unref();
+      });
       try {
         return await Promise.race([connected, late]);
       } finally {
@@ -56,6 +59,7 @@ export async function probeServer() {
       }
     },
     close: () => {
+      settle(false);
       server.closeAllConnections();
       return new Promise<void>((done) => server.close(() => done()));
     },

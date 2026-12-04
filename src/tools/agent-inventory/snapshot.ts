@@ -3,7 +3,7 @@ import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { antigravityInstances, directReads, secretPaths } from "../host-files";
+import { antigravityInstances, isDirectRead, secretPaths } from "../host-files";
 
 type Line = string;
 
@@ -119,7 +119,7 @@ export async function snapshot(home: string): Promise<Line[]> {
   ) {
     const real = await realpath(file).catch(() => undefined);
     if (!real) return lines.push(`${show(file)}\tmissing`);
-    if (isSecret(real) && !(directReads(home).includes(file) && real === file)) {
+    if (isSecret(real) && !(await isDirectRead(home, file, real))) {
       return lines.push(`${show(file)}\tsecret, not read`);
     }
     let parsed: unknown;

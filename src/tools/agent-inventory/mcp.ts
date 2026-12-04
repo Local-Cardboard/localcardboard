@@ -584,7 +584,7 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     canonical?.exists === true ||
     instanceFiles.some((file) => file.exists);
   const written =
-    canonical !== undefined &&
+    canonical?.exists === true &&
     canonical.servers.size === Object.keys(own).length &&
     [...canonical.servers].every(([name, s]) => {
       const want = inventory.mcp.get(name)?.routes.antigravity;
@@ -696,7 +696,7 @@ export function withCodexApps(file: string, text: string, on: boolean): string {
 export function withCodexServer(file: string, text: string, name: string, transport: Transport) {
   const table = `mcp_servers.${name}`;
   const lines = withoutTables(text.split("\n"), (header) => {
-    const key = header.name.replaceAll('"', "");
+    const key = header.name.replaceAll(/["']/g, "");
     return key === table || key.startsWith(`${table}.`);
   });
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();

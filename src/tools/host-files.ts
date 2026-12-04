@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 export interface Ran {
   status: number;
@@ -64,11 +64,13 @@ const OWNER_ONLY_FOLDERS = [".t3/userdata"];
 // direct read of the file itself is let through, as for ~/.claude.json.
 const TOKEN_HOLDERS = [".t3/userdata/settings.json"];
 
-/** Files read directly, never through a link, though they sit inside the secret perimeter. */
-export const directReads = (home: string) => [
-  join(home, ".claude.json"),
-  join(home, ".t3", "userdata", "settings.json"),
-];
+/** Whether `file` is one of the token-holding configs read directly rather than through a link. */
+export async function isDirectRead(home: string, file: string, real: string): Promise<boolean> {
+  const allowed = [join(home, ".claude.json"), join(home, ".t3", "userdata", "settings.json")];
+  if (!allowed.includes(file)) return false;
+  const realHome = await orMissing(realpath(home));
+  return realHome !== undefined && real === join(realHome, relative(home, file));
+}
 
 export async function privateFiles(home: string, instances: string[]) {
   const claudeCopies = (await names(join(home, ".claude", "backups")))

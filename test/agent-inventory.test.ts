@@ -29,6 +29,7 @@ import {
   type McpState,
 } from "../src/tools/agent-inventory/mcp";
 import { planPlugins, type PluginState } from "../src/tools/agent-inventory/plugins";
+import { probeServer } from "../src/tools/agent-inventory/probe-server";
 import { parseFrontMatter, saysManual, withCodexOff } from "../src/tools/agent-inventory/skills";
 import { redact, snapshot } from "../src/tools/agent-inventory/snapshot";
 import { compare, verify, type Loaded } from "../src/tools/agent-inventory/verify";
@@ -541,6 +542,36 @@ why = "test"
       { do: "antigravity-link", link: "/h/instance/config/mcp_config.json", target: canonical },
     ]);
   });
+
+  it("writes an empty shared file before linking an instance file when Antigravity gets no own servers", () => {
+    const noAgyOwn = parseInventory(`version = 1
+[mcp.linear]
+url = "https://mcp.linear.app/mcp"
+sign_in = "oauth"
+claude = "own"
+codex = "own"
+`);
+    const base = state();
+    expect(
+      planMcp(mcpPaths("/h", ["/h/instance"]), noAgyOwn, {
+        ...base,
+        t3: [],
+        antigravity: [
+          { file: canonical, exists: false, servers: new Map() },
+          {
+            file: "/h/instance/config/mcp_config.json",
+            exists: true,
+            servers: new Map([
+              ["context7", { transport: context7, disabled: false, extra: false }],
+            ]),
+          },
+        ],
+      }).steps,
+    ).toEqual([
+      { do: "antigravity-write", file: canonical, servers: {} },
+      { do: "antigravity-link", link: "/h/instance/config/mcp_config.json", target: canonical },
+    ]);
+  });
 });
 
 describe("linking a T3 instance's MCP list", () => {
@@ -597,6 +628,13 @@ describe("Codex's own server entry", () => {
     const stdio = { kind: "stdio" as const, command: "npx", args: ["-y", "pkg@1"] };
     expect(withCodexServer("config.toml", "", "local", stdio)).toBe(
       '[mcp_servers.local]\ncommand = "npx"\nargs = ["-y","pkg@1"]\n',
+    );
+  });
+
+  it("replaces a single-quoted table name", () => {
+    const text = "[mcp_servers.'linear']\nurl = \"https://old.example/\"\n";
+    expect(withCodexServer("config.toml", text, "linear", web)).toBe(
+      '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n',
     );
   });
 });
@@ -1447,8 +1485,6 @@ delta = {}
         into: join(home, "skill-sources/npm/fake-pkg@1.0.0"),
       },
       { do: "remove", skill: "orphan-dir", tracked: false },
-      { do: "link", agent: "claude", skill: "gamma" },
-      { do: "link", agent: "antigravity", skill: "gamma" },
     ]);
     expect(problems).toEqual([`delta: ${home}/src has no delta/SKILL.md`]);
   });
@@ -1605,6 +1641,12 @@ describe("the secret perimeter", () => {
     expect(await readConfig(home, join(home, ".t3/userdata/settings.json"))).toBe(
       JSON.stringify({ mcpServers: {} }),
     );
+    const linkedHome = join(home, "linked-home");
+    await symlink(home, linkedHome);
+    expect(await readConfig(linkedHome, join(linkedHome, ".t3/userdata/settings.json"))).toBe(
+      JSON.stringify({ mcpServers: {} }),
+    );
+    await rm(linkedHome);
     expect(await secretPaths(home, [])).toEqual(
       expect.arrayContaining([
         join(home, ".config/antigravity"),
@@ -1717,5 +1759,14 @@ describe("a backup", () => {
       },
       { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
     ]);
+  });
+});
+
+describe("the loopback probe server", () => {
+  it("settles a pending reached() wait immediately when closed", async () => {
+    const probe = await probeServer();
+    const waiting = probe.reached(30);
+    await probe.close();
+    expect(await waiting).toBe(false);
   });
 });

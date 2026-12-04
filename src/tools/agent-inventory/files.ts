@@ -1,6 +1,6 @@
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { parse as parseToml } from "smol-toml";
-import { antigravityInstances, directReads, orMissing, secretPaths } from "../host-files";
+import { antigravityInstances, isDirectRead, orMissing, secretPaths } from "../host-files";
 
 export type Json = Record<string, unknown>;
 export const isObject = (value: unknown): value is Json =>
@@ -9,7 +9,7 @@ export const isObject = (value: unknown): value is Json =>
 export async function readConfig(home: string, file: string): Promise<string | undefined> {
   const real = await orMissing(realpath(file));
   if (real === undefined) return undefined;
-  if (!(directReads(home).includes(file) && real === file)) {
+  if (!(await isDirectRead(home, file, real))) {
     const secrets = await secretPaths(home, await antigravityInstances(home));
     if (secrets.some((secret) => real === secret || real.startsWith(`${secret}/`)))
       throw new Error(`${file} leads to a key or token file, so it is not read`);

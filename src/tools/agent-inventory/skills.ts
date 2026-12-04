@@ -375,6 +375,7 @@ export async function planSkills(
         if (!fetching.has(from))
           steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
         fetching.add(from);
+        if (!have) blocked.add(skill.name);
         continue;
       }
       if (!hasSkillMd) {
