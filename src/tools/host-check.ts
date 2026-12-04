@@ -1,8 +1,8 @@
 // Checks this server's agent setup: the instruction file every agent loads, the modes of key
 // and token files, Claude's settings, Antigravity's state and plugins, the shell guard, T3's
-// managed policy, and that Notion stays gone while Mem0 stays on. Each check prints ok, warn
-// or FAIL, and any FAIL exits 1. Anywhere but this server it prints "not this server" and
-// exits 0. The shell guard's checks are guard:status's findings (agent-guard-install.ts):
+// managed policy, and that Notion and Mem0 stay gone. Each check prints ok, warn or FAIL, and
+// any FAIL exits 1. Anywhere but this server it prints "not this server" and exits 0. The
+// shell guard's checks are guard:status's findings (agent-guard-install.ts):
 // H10 the release against origin/main, the registrations, mode.json and the guard's logs,
 // and H11 a heartbeat for each provider that ran a turn in T3 in the last 24 h.
 //   npm run host:check             file checks and quick CLI listings, about a second
@@ -900,7 +900,11 @@ const CHECKS: Check[] = [
         },
         {
           shows: "Codex's first prompt shows no Notion or mem0",
-          passes: lists(await codexPrompt(run), [/\S/], /^- (?:mcp__\S*(?:notion|mem0)|notion:)/im),
+          passes: lists(
+            await codexPrompt(run),
+            [/\S/],
+            /^- (?:mcp__\S*(?:notion|mem0)|(?:notion|mem0):)/im,
+          ),
         },
         {
           shows: "agy mcp list shows no Notion or mem0",

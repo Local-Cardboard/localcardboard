@@ -1578,8 +1578,11 @@ describe("host:check", () => {
       ]);
     });
 
-    it("fails a Codex prompt that offers a Notion skill", async () => {
-      await reply("codex --no-daemon debug", codexPrompt(["mcp__linear", "notion:notion-setup"]));
+    it.each([
+      ["a Notion skill", "notion:notion-setup"],
+      ["a Mem0 skill", "mem0:status"],
+    ])("fails a Codex prompt that offers %s", async (_, skill) => {
+      await reply("codex --no-daemon debug", codexPrompt(["mcp__linear", skill]));
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "Codex's first prompt"),
       ]);
