@@ -1,28 +1,24 @@
-// Design-system rules outtrue lacks (decision 130), switched on in oxlint.config.ts as the
-// `design-gaps` Oxlint JS plugin. Four close a gap @shadcn/lint covered before outtrue took
-// its place: an arbitrary value outtrue's no-raw-values lets through, a class Tailwind can't
-// generate, a <style> element, and a className on a design-system component the linter can't
-// read. The fifth holds search palette text to its type roles.
-
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { __unstable__loadDesignSystem } from "@tailwindcss/node";
 
-// Where classes are written: the className attribute and the calls that join classes.
 const CLASS_FUNCTIONS = new Set(["cn", "clsx", "cva", "twMerge"]);
-// Imports whose components are the design system's (outtrue's primitives setting).
 const PRIMITIVE_SOURCES = [/^@\/components\/ui\//, /^@ui-sdk\/react\//];
-// Classes that mark an element for Tailwind's variants and generate no CSS of their own.
 const MARKERS = /^(?:group|peer)(?:\/[\w-]+)?$|^dark$/;
 
 // The theme, read from the run's working folder as outtrue reads it. Its imports
 // (tailwindcss, the Radix scales) resolve from where the file really is.
 const THEME = resolve("src/app/globals.css");
-const tailwind = existsSync(THEME)
-  ? await __unstable__loadDesignSystem(readFileSync(THEME, "utf8"), {
-      base: dirname(realpathSync(THEME)),
-    })
-  : null;
+const themeCss = existsSync(THEME) ? readFileSync(THEME, "utf8") : null;
+const tailwind =
+  themeCss === null
+    ? null
+    : await __unstable__loadDesignSystem(themeCss, { base: dirname(realpathSync(THEME)) });
+const OUTLINED_SHADOWS = new Set(
+  [...(themeCss ?? "").matchAll(/\.(shadow-[\w-]+):not\(:focus-visible\)/g)].map(
+    ([, utility]) => utility,
+  ),
+);
 
 // outtrue's no-raw-values reports these (a px or rem length, a colour), so they are left to it.
 const COLOR =
@@ -32,13 +28,8 @@ const COLOR_INSIDE =
 const LENGTH = /^-?\d*\.?\d+(?:px|rem)$/;
 const ARBITRARY_PROPERTY = /^\[([a-z-]+):(.+)\]$/;
 const VARIABLE_ALONE = /^var\(--[^()]+\)$/;
-// A step of a colour scale, which only src/app/globals.css reads (DESIGN.md, "Colour").
 const SCALE_STEP = /--(?:sand|green|amber|red|black|white|broadwater)-a?\d{1,2}\b/;
 
-// Walks a Tailwind token while ignoring quoted strings and backslash escapes inside brackets
-// or parentheses, so `before:content-['(']` and `data-[label='a]']:text-sm` keep their real
-// delimiters balanced. Calls `onColon` at depth 0 for `:`, and `onPart` for each outer
-// `[...]` or `(...)` span.
 function scanToken(token, { onColon, onPart }) {
   const stack = [];
   let quote = "";
@@ -69,8 +60,6 @@ function scanToken(token, { onColon, onPart }) {
   }
 }
 
-// The utility a class applies, after its variants (`hover:`, `data-[state=open]:`) and
-// without the important mark.
 function utilityOf(token) {
   let start = 0;
   scanToken(token, {
@@ -79,6 +68,18 @@ function utilityOf(token) {
     },
   });
   return token.slice(start).replace(/^!|!$/g, "");
+}
+
+function variantsOf(token) {
+  const variants = [];
+  let start = 0;
+  scanToken(token, {
+    onColon(i) {
+      variants.push(token.slice(start, i));
+      start = i + 1;
+    },
+  });
+  return variants;
 }
 
 // A utility's arbitrary parts: its value in brackets (w-[13px]) or in Tailwind 4's shorthand
@@ -99,8 +100,6 @@ function arbitraryParts(utility) {
   return parts;
 }
 
-// Whether outtrue's no-raw-values reports an arbitrary value: a colour, or a px or rem length
-// where `lengths` says it reads one, in a value that reads no custom property.
 function outtrueReports(value, lengths) {
   if (value.includes("var(") || value.startsWith("--")) return false;
   return COLOR.test(value) || COLOR_INSIDE.test(value) || (lengths && LENGTH.test(value));
@@ -131,8 +130,6 @@ function arbitraryValue(token) {
   return null;
 }
 
-// The text a string expression always has: a string literal, a template literal with nothing
-// filled in, or a + of them. Null for one built at runtime.
 function staticText(node) {
   switch (node?.type) {
     case "Literal":
@@ -150,10 +147,6 @@ function staticText(node) {
   }
 }
 
-// The class strings a class expression holds, wherever a condition picks between them, as the
-// node to report and its text. A const name or a property of a const object (styles.meta)
-// stands for its value. An object handed to cva() holds classes in its values; one handed to
-// cn(), clsx() or twMerge() names them in its keys.
 function classStrings(node, sourceCode, objects = "keys", visiting = new Set()) {
   const each = (child) => classStrings(child, sourceCode, objects, visiting);
   if (!node) return [];
@@ -201,8 +194,6 @@ function classStrings(node, sourceCode, objects = "keys", visiting = new Set()) 
   }
 }
 
-// The expression a const name stands for, or the value a const object literal gives the
-// property read (styles.meta, styles["meta"]).
 function valueOf(sourceCode, node) {
   if (node.type === "Identifier") return constantInitializer(sourceCode, node);
   if (node.type !== "MemberExpression") return null;
@@ -219,7 +210,6 @@ function valueOf(sourceCode, node) {
   return property?.value ?? null;
 }
 
-// Resolves a const binding in lexical scope (module-level or inside a component).
 function constantInitializer(sourceCode, node) {
   for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
     const binding = scope.set.get(node.name);
@@ -245,8 +235,6 @@ function isClassName(node) {
   return node.name.type === "JSXIdentifier" && node.name.name === "className";
 }
 
-// Visits each class string once: in a className attribute, or as an argument of cn() and the
-// like outside one, the string a const or a const object's property holds included.
 function eachClassString(context, visit) {
   const seen = new Set();
   const check = (node) => {
@@ -277,7 +265,7 @@ const noArbitraryValues = {
           node,
           message:
             kind === "scale"
-              ? `${token} reads a colour scale's step. Use the Tier 2 token for its role (DESIGN.md, "Colour"), such as text-muted-foreground.`
+              ? `${token} reads a colour scale's step. Use the Tier 2 token for its role (src/app/globals.css), such as text-muted-foreground.`
               : kind === "variable"
                 ? `${token} reads a CSS variable in place. Use the theme's class for that token (bg-card for --card, shadow-popover for --shadow-popover), or add the token to @theme in src/app/globals.css.`
                 : `${token} sets an arbitrary value. Use a step from the theme, or add a token to src/app/globals.css.`,
@@ -321,9 +309,6 @@ const noStyleElements = {
   },
 };
 
-// A class expression the linter can read: string literals, conditions between them, and
-// cn() and the like of those. A template literal is outtrue's no-template-classname's, and
-// a className forwarded from the caller's own props is checked where the caller is used.
 function isStatic(node) {
   if (!node) return true;
   switch (node.type) {
@@ -380,12 +365,6 @@ const requireStaticClasses = {
   },
 };
 
-// One part of a type style from Tailwind's own scale: a size (with or without a line-height
-// after a slash), a line-height modifier added onto a palette role, an arbitrary font size
-// or property, a line height, a letter spacing or a weight, an arbitrary one included
-// (font-[450], font-(weight:--picked), not a family). oxlint.config.ts turns this on
-// for the search palette's files, where a text-palette-<role> class sets all four together
-// (DESIGN.md, "Typography").
 const TYPE_PART =
   /^(?:text-(?:xs|sm|base|lg|[2-9]?xl)(?:\/.+)?|text-palette-[\w-]+\/.+|text-(?:\[(?:length:|size:|-?\d)|\((?:length|size):).+|\[(?:font(?:-[a-z-]+)?|line-height|letter-spacing):.+|leading-.+|tracking-.+|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black|\[(?:weight:|number:|var\(|\d).+|\((?!family-name:).+))$/;
 
@@ -397,21 +376,368 @@ const paletteTypeRoles = {
         if (!TYPE_PART.test(utilityOf(token))) continue;
         context.report({
           node,
-          message: `${token} sets one part of a type style. Use the text-palette-<role> class for this text (DESIGN.md, "Typography"): it sets size, line height, weight and letter spacing together, and a colour, font-heading or tabular-nums may sit beside it.`,
+          message: `${token} sets one part of a type style. Use the text-palette-<role> class for this text (src/app/globals.css): it sets size, line height, weight and letter spacing together, and a colour, font-heading or tabular-nums may sit beside it.`,
         });
       }
     });
   },
 };
 
+// Keyboard focus in the search palette is an outline, which Windows high contrast mode keeps.
+// A ring is a box shadow, which that mode removes.
+const FOCUS_VARIANT = /(?:^|-)focus(?:-visible|-within)?$/;
+
+const paletteFocusOutline = {
+  meta: { type: "suggestion" },
+  create(context) {
+    return eachClassString(context, (node, tokens) => {
+      for (const token of tokens) {
+        if (!/^ring(?:-|$)/.test(utilityOf(token))) continue;
+        if (!variantsOf(token).some((variant) => FOCUS_VARIANT.test(variant))) continue;
+        context.report({
+          node,
+          message: `${token} draws keyboard focus as a box shadow, which forced colours remove. Use focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring in the search palette.`,
+        });
+      }
+    });
+  },
+};
+
+function objectsIn(sourceCode, node, seen = new Set()) {
+  if (!node || seen.has(node)) return [];
+  seen.add(node);
+  switch (node.type) {
+    case "ObjectExpression":
+      return [node];
+    case "ArrayExpression":
+      return node.elements.flatMap((element) => objectsIn(sourceCode, element, seen));
+    case "TSAsExpression":
+    case "TSSatisfiesExpression":
+      return objectsIn(sourceCode, node.expression, seen);
+    case "Identifier":
+    case "MemberExpression":
+      return objectsIn(sourceCode, valueOf(sourceCode, node), seen);
+    default:
+      return [];
+  }
+}
+
+function typedIn(sourceCode, node) {
+  const value = node.type === "Identifier" ? (valueOf(sourceCode, node) ?? node) : node;
+  if (value.type === "Literal" && typeof value.value === "number") return value.value !== 0;
+  return staticText(value) !== null;
+}
+
+const TIMING = new Set(["duration", "delay", "endDelay", "easing"]);
+
+const paletteMotionTokens = {
+  meta: { type: "suggestion" },
+  create(context) {
+    const { sourceCode } = context;
+    const report = (node, timing) =>
+      context.report({
+        node,
+        message: `animate() types in its ${timing}. Read it from a motion token (a --duration-*, --ease-* or --search-takeover-* token) as readTakeoverMotion in src/app/prototypes/search-palette/palette.tsx does.`,
+      });
+    return {
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type !== "MemberExpression" || callee.computed) return;
+        if (callee.property.name !== "animate") return;
+        const [keyframes, options] = node.arguments;
+        // A number in place of the options is the duration.
+        if (options?.type === "Literal" && typedIn(sourceCode, options)) {
+          report(options, "duration");
+        }
+        const objects = [...objectsIn(sourceCode, keyframes), ...objectsIn(sourceCode, options)];
+        for (const object of objects) {
+          for (const property of object.properties) {
+            if (property.type !== "Property" || property.computed) continue;
+            const timing = property.key.name ?? property.key.value;
+            if (TIMING.has(timing) && typedIn(sourceCode, property.value)) report(property, timing);
+          }
+        }
+      },
+    };
+  },
+};
+
+function jsxName(name) {
+  return name.type === "JSXIdentifier" ? name.name : null;
+}
+
+function enclosingElement(opening, test) {
+  for (let up = opening.parent.parent; up; up = up.parent) {
+    if (up.type !== "JSXElement") continue;
+    const name = jsxName(up.openingElement.name);
+    if (name && test(name)) return name;
+  }
+  return null;
+}
+
+const CONTROLS = new Set(["Button", "ButtonBase", "a", "button", "input", "select", "textarea"]);
+
+const tooltipTextOnly = {
+  meta: { type: "problem" },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        const name = jsxName(node.name);
+        if (!CONTROLS.has(name)) return;
+        if (!enclosingElement(node, (outer) => outer === "TooltipContent")) return;
+        context.report({
+          node,
+          message: `<${name}> inside <TooltipContent>: a tooltip is a short label with no controls (src/components/INDEX.md). Use a Popover when the player presses something in the panel.`,
+        });
+      },
+    };
+  },
+};
+
+const LIST_ROOT = /^(Combobox|Command)/;
+const LIST_PARTS = new Set(["Item", "Empty"]);
+
+const listParts = {
+  meta: { type: "problem" },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        const name = jsxName(node.name);
+        if (!LIST_PARTS.has(name)) return;
+        const list = enclosingElement(node, (outer) => LIST_ROOT.test(outer));
+        if (!list) return;
+        context.report({
+          node,
+          message: `<${name}> inside <${list}>: use ${LIST_ROOT.exec(list)[1]}${name}, the list's own part (src/components/INDEX.md).`,
+        });
+      },
+    };
+  },
+};
+
+// A card picture's box takes the theme's shape, Scryfall's 488 × 680 pictures. A real
+// card's 63 × 88 mm would crop a sliver off each (src/app/globals.css).
+const CARD_RATIOS = [
+  [488, 680],
+  [63, 88],
+].flatMap((ratio) => [ratio, [...ratio].reverse()]);
+const CARD_RATIO_TEXT = /\b(?:488\s*\/\s*680|680\s*\/\s*488|63\s*\/\s*88|88\s*\/\s*63)\b/;
+const CARD_SHAPE_MESSAGE =
+  "Give a card picture's box the theme's shape: the aspect-card class, or aspect-ratio: var(--card-aspect-ratio) in CSS (src/components/INDEX.md, \"AspectRatio\"), not a ratio typed in.";
+
+const cardShape = {
+  meta: { type: "suggestion" },
+  create(context) {
+    const report = (node) => context.report({ node, message: CARD_SHAPE_MESSAGE });
+    const isNumber = (node, value) => node.type === "Literal" && node.value === value;
+    return {
+      BinaryExpression(node) {
+        if (node.operator !== "/") return;
+        const { left, right } = node;
+        if (CARD_RATIOS.some(([w, h]) => isNumber(left, w) && isNumber(right, h))) report(node);
+      },
+      Literal(node) {
+        if (typeof node.value === "string" && CARD_RATIO_TEXT.test(node.value)) report(node);
+      },
+      TemplateElement(node) {
+        if (CARD_RATIO_TEXT.test(node.value.raw)) report(node);
+      },
+    };
+  },
+};
+
+function insideClassList(node) {
+  for (let up = node.parent; up; up = up.parent) {
+    if (up.type === "JSXAttribute" && isClassName(up)) return true;
+    if (up.type === "CallExpression" && isClassCall(up)) return true;
+  }
+  return false;
+}
+
+const isForcedOutline = (token) =>
+  variantsOf(token).includes("forced-colors") && /^outline(?:-|$)/.test(utilityOf(token));
+
+// Forced colours remove box shadows, so src/app/globals.css outlines the bare shadow-*
+// utilities that draw an edge or a selection. Behind a variant (hover:shadow-card-hover) the
+// class is another one, which that outline misses, so its class list (a className, or cn()
+// and the like outside one) carries a forced-colors:outline of its own.
+const forcedColorsShadows = {
+  meta: { type: "suggestion" },
+  create(context) {
+    const reported = new Set();
+    const check = (node) => {
+      const strings = classStrings(node, context.sourceCode).map((string) => ({
+        node: string.node,
+        tokens: string.text.split(/\s+/).filter(Boolean),
+      }));
+      if (strings.some(({ tokens }) => tokens.some(isForcedOutline))) return;
+      for (const string of strings) {
+        const token = string.tokens.find(
+          (one) => variantsOf(one).length > 0 && OUTLINED_SHADOWS.has(utilityOf(one)),
+        );
+        if (!token || reported.has(string.node)) continue;
+        reported.add(string.node);
+        context.report({
+          node: string.node,
+          message: `${token} draws a shadow behind a variant, which the forced-colours outline in src/app/globals.css misses. Add forced-colors:outline to the same class list.`,
+        });
+      }
+    };
+    return {
+      JSXAttribute(node) {
+        if (isClassName(node)) check(node.value);
+      },
+      CallExpression(node) {
+        if (isClassCall(node) && !insideClassList(node)) check(node);
+      },
+    };
+  },
+};
+
+const WIDGET_ROLES = new Set([
+  "listbox",
+  "menu",
+  "dialog",
+  "tablist",
+  "separator",
+  "switch",
+  "slider",
+  "radiogroup",
+  "toolbar",
+  "tree",
+]);
+
+const noHandRolledWidgets = {
+  meta: { type: "problem" },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        const name = jsxName(node.name);
+        if (!name || !/^[a-z]/.test(name)) return;
+        const attribute = node.attributes.find(
+          (one) => one.type === "JSXAttribute" && one.name.name === "role",
+        );
+        const value = attribute?.value;
+        const role = staticText(
+          value?.type === "JSXExpressionContainer" ? value.expression : value,
+        );
+        if (!WIDGET_ROLES.has(role)) return;
+        context.report({
+          node,
+          message: `<${name} role="${role}"> builds a widget by hand, short of the keyboard, focus and ARIA a primitive brings. Use one from src/components/ui/ (src/components/INDEX.md), or ui-sdk's @ui-sdk/react/<name>.`,
+        });
+      },
+    };
+  },
+};
+
+const SOLID_CARD_BORDER = /^border(?:-(?:border|border-default|border-strong))?$/;
+const CARD_PADDING = /^p(?:[xytrblse])?-/;
+const NON_SOLID_BORDER = /^border-(?:dashed|dotted|none)$/;
+const VERTICAL_SCROLL_UTILITY = /^overflow(?:-y)?-(?:auto|scroll)$/;
+const OVERSCROLL_CONTAIN = /^overscroll(?:-y)?-(?:contain|none)$/;
+
+function unconditionalClassStrings(node) {
+  if (!node) return [];
+  if (node.type === "JSXExpressionContainer") return unconditionalClassStrings(node.expression);
+  if (node.type === "Literal" && typeof node.value === "string") {
+    return [{ node, text: node.value }];
+  }
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
+    return [{ node, text: node.quasis[0].value.cooked ?? "" }];
+  }
+  if (node.type === "CallExpression" && isClassCall(node)) {
+    return node.arguments.flatMap((arg) => unconditionalClassStrings(arg));
+  }
+  return [];
+}
+
+const cardUsesShadowNotBorder = {
+  meta: { type: "suggestion" },
+  create(context) {
+    const reported = new Set();
+    const check = (node) => {
+      const strings = unconditionalClassStrings(node).map((string) => ({
+        node: string.node,
+        bare: string.text
+          .split(/\s+/)
+          .filter((token) => token && variantsOf(token).length === 0)
+          .map(utilityOf),
+      }));
+      const allBare = strings.flatMap((s) => s.bare);
+      if (!allBare.includes("bg-card")) return;
+      if (!allBare.some((u) => CARD_PADDING.test(u))) return;
+      if (allBare.some((u) => NON_SOLID_BORDER.test(u))) return;
+      if (allBare.some((u) => /^shadow-(?!none$)/.test(u))) return;
+      const hit = strings.find((s) => s.bare.some((u) => SOLID_CARD_BORDER.test(u)));
+      if (!hit || reported.has(hit.node)) return;
+      reported.add(hit.node);
+      context.report({
+        node: hit.node,
+        message:
+          "A raised card (bg-card) uses shadow-card for its edge instead of a solid border. Use shadow-card without border-border, or bg-surface-sunken for a recessed panel.",
+      });
+    };
+    return {
+      JSXAttribute(node) {
+        if (isClassName(node)) check(node.value);
+      },
+      CallExpression(node) {
+        if (isClassCall(node) && !insideClassList(node)) check(node);
+      },
+    };
+  },
+};
+
+const overflowNeedsOverscrollContain = {
+  meta: { type: "suggestion" },
+  create(context) {
+    const reported = new Set();
+    const check = (node) => {
+      const strings = classStrings(node, context.sourceCode).map((string) => ({
+        node: string.node,
+        tokens: string.text.split(/\s+/).filter(Boolean),
+      }));
+      const allUtilities = strings.flatMap((s) => s.tokens.map(utilityOf));
+      if (allUtilities.some((u) => OVERSCROLL_CONTAIN.test(u))) return;
+      for (const string of strings) {
+        const scrollToken = string.tokens.find((t) => VERTICAL_SCROLL_UTILITY.test(utilityOf(t)));
+        if (!scrollToken || reported.has(string.node)) continue;
+        reported.add(string.node);
+        context.report({
+          node: string.node,
+          message: `${scrollToken} scrolls without overscroll-contain, so wheel and touch scroll can chain behind it. Add overscroll-contain to the same class list.`,
+        });
+      }
+    };
+    return {
+      JSXAttribute(node) {
+        if (isClassName(node)) check(node.value);
+      },
+      CallExpression(node) {
+        if (isClassCall(node) && !insideClassList(node)) check(node);
+      },
+    };
+  },
+};
+
 const designGaps = {
   meta: { name: "design-gaps" },
   rules: {
+    "card-shape": cardShape,
+    "card-uses-shadow-not-border": cardUsesShadowNotBorder,
+    "forced-colors-shadows": forcedColorsShadows,
+    "list-parts": listParts,
     "no-arbitrary-values": noArbitraryValues,
+    "no-hand-rolled-widgets": noHandRolledWidgets,
     "no-style-elements": noStyleElements,
     "no-unknown-classes": noUnknownClasses,
+    "overflow-needs-overscroll-contain": overflowNeedsOverscrollContain,
+    "palette-focus-outline": paletteFocusOutline,
+    "palette-motion-tokens": paletteMotionTokens,
     "palette-type-roles": paletteTypeRoles,
     "require-static-classes": requireStaticClasses,
+    "tooltip-text-only": tooltipTextOnly,
   },
 };
 
