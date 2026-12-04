@@ -1,14 +1,3 @@
-/** Reads the tool call from stdin. Unreadable input lets the call through (plan #382). */
-export async function readCall() {
-  try {
-    let text = "";
-    for await (const part of process.stdin) text += part;
-    const call = JSON.parse(text);
-    if (call && typeof call === "object") return call;
-  } catch {}
-  process.exit(0);
-}
-
 /**
  * The simple commands of a shell line, in the order the shell reaches them: the commands
  * of a substitution (`$( )`, backticks, `<( )`), in double quotes and unquoted heredocs

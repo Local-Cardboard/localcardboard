@@ -28,7 +28,6 @@ export const names = async (folder: string) => (await orMissing(readdir(folder))
 
 const OWNER_ONLY = [
   ".ssh/t3-device-host",
-  ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
   ".claude/plugins/data/mem0-mem0-plugins/api-key",
   ".codex/plugins/data/mem0-mem0-plugins/api-key",
@@ -42,6 +41,8 @@ const OWNER_ONLY = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
+// Checked for 0600 while on disk, without warning once removed (Graphify retired).
+const OPTIONAL_OWNER_ONLY = [".config/localcardboard/anthropic-api-key"];
 const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
 const PRIVATE_FOLDERS = [
   ".ssh",
@@ -53,9 +54,10 @@ const PRIVATE_FOLDERS = [
 ];
 
 export async function privateFiles(home: string, instances: string[]) {
-  const mem0Keys = (await names(join(home, ".mem0"))).map((name) =>
-    join(home, ".mem0", name, "api-key"),
-  );
+  const mem0Keys = [
+    ...OPTIONAL_OWNER_ONLY.map((path) => join(home, path)),
+    ...(await names(join(home, ".mem0"))).map((name) => join(home, ".mem0", name, "api-key")),
+  ];
   const files = [
     ...OWNER_ONLY.map((path) => join(home, path)),
     ...mem0Keys,

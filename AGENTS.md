@@ -11,7 +11,6 @@ Use the [glossary](GLOSSARY.md) in code, tests, comments, docs and replies. Keep
 ## Read for your task
 
 - **Architecture, hosting or a design decision** — [architecture](docs/architecture.md) and [recording terms and decisions](docs/agents/domain.md).
-- **Finding code and dependencies** — [code graph](docs/agents/code-graph.md).
 - **Shop stock, card images, credentials, Scryfall, MTGJSON or Moxfield** — [data sources](docs/agents/data-sources.md). For manual Scryfall queries, use [asking Scryfall](docs/agents/scryfall.md).
 - **Imports, migrations, schema or SQL** — [database and imports](docs/agents/database.md). For search syntax, use [building a search word](docs/agents/search-words.md).
 - **UI, components, CSS, browser support or Next.js** — the [design-system skill](.claude/skills/design-system/SKILL.md), [frontend](docs/agents/frontend.md) and [design rules](DESIGN.md). Choose a component from the [component index](src/components/INDEX.md). For Paper boards, use [designing with Ronny](docs/agents/design.md).
