@@ -4,9 +4,9 @@ Local Cardboard helps Magic players find a card in stock at a local game shop an
 
 Install with `bun install --frozen-lockfile`. Check with `npm run typecheck`, `npm run lint` and `npm test`. GitHub Actions runs `npm run build`, so skip it on the shared server.
 
-Before editing an area the session's Mem0 results missed, use `search_memories`. After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing.
+After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing.
 
-Use the words in the [glossary](GLOSSARY.md). Keep side findings out of the current change and file them as the [Linear guide](docs/agents/linear.md) says.
+Use the words in the [glossary](GLOSSARY.md). Write docs and comments in plain, short sentences; explain unclear technical points in plain words, and lay out open trade-offs clearly so Ronny can answer with short choices. Keep side findings out of the current change and file them as the [Linear guide](docs/agents/linear.md) says.
 
 ## Read for your task
 
@@ -16,4 +16,4 @@ Use the words in the [glossary](GLOSSARY.md). Keep side findings out of the curr
 - UI: the [design-system skill](.claude/skills/design-system/SKILL.md), [design rules](DESIGN.md), [component index](src/components/INDEX.md) and [frontend](docs/agents/frontend.md). Paper boards: [designing with Ronny](docs/agents/design.md).
 - Tests: [testing](docs/agents/testing.md).
 - Pushing, reviewing or merging: [Git and CI](docs/agents/git.md).
-- Session memory: [memory](docs/agents/memory.md).
+- Session handoffs: [memory](docs/agents/memory.md).

@@ -177,15 +177,12 @@ const BROAD_DENIES = ["Read(./.env.*)", "Read(~/.config/localcardboard/**)"];
 
 const PLUGINS = [
   { name: "t3-pstack", id: "t3-pstack@t3-pstack", codexCache: "t3-pstack/t3-pstack" },
-  { name: "mem0", id: "mem0@mem0-plugins", codexCache: "mem0-plugins/mem0" },
 ];
 
 const version = (value: unknown) =>
   typeof value === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value) ? value : undefined;
 
 const CODEX_MANIFESTS = [".codex-plugin/plugin.json"];
-// t3-pstack's Antigravity version is in its .antigravity-plugin manifest, mem0's only in
-// plugin-build.json.
 const ANTIGRAVITY_MANIFESTS = [".antigravity-plugin/plugin.json", "plugin-build.json"];
 
 async function manifestVersion(
@@ -296,9 +293,9 @@ async function claudeNotionAndMem0({ home, json }: Context): Promise<Finding[]> 
     problems.push(fail("~/.claude/settings.json does not deny the claude.ai Notion connector"));
   }
   const mem0 =
-    get(settings, "enabledPlugins", "mem0@mem0-plugins") === true &&
+    get(settings, "enabledPlugins", "mem0@mem0-plugins") === true ||
     get(await json(installedPlugins(home)), "plugins", "mem0@mem0-plugins") !== undefined;
-  if (!mem0) problems.push(fail("Claude does not have the mem0 plugin installed and on"));
+  if (mem0) problems.push(fail("Claude still has the mem0 plugin installed or on"));
   return problems;
 }
 
@@ -396,12 +393,12 @@ async function codexNotionAndMem0(context: Context): Promise<Finding[]> {
     const skills = on.length === 1 ? "a Notion skill" : `${on.length} Notion skills`;
     problems.push(fail(`~/.codex/config.toml leaves ${skills} on`));
   }
-  if (!codexPluginOn(codex, "mem0@mem0-plugins")) {
-    problems.push(fail("~/.codex/config.toml does not turn the mem0 plugin on"));
+  if (codexPluginOn(codex, "mem0@mem0-plugins")) {
+    problems.push(fail("~/.codex/config.toml still turns the mem0 plugin on"));
   }
   const listing = await run("codex", ["mcp", "list"]);
-  if (!lists(listing, [/^mem0\s.*\senabled\s/m], /notion/i)) {
-    problems.push(fail("codex mcp list does not show mem0 enabled without Notion"));
+  if (!lists(listing, [/\S/], /notion|mem0/i)) {
+    problems.push(fail("codex mcp list failed or shows Notion or mem0"));
   }
   return problems;
 }
@@ -435,12 +432,15 @@ async function antigravityNotionAndMem0({
   for (const instance of instances) {
     const folder = join(instance, "config");
     const config = await json(join(folder, "config.json"));
-    if (!(await antigravityPlugin({ folder, config, name: "mem0", json })).on) {
-      problems.push(fail(`${shortPath(home, instance)} does not load the mem0 plugin`));
+    if ((await antigravityPlugin({ folder, config, name: "mem0", json })).on) {
+      problems.push(fail(`${shortPath(home, instance)} still loads the mem0 plugin`));
     }
   }
-  if (!(await agyPluginOn(run, "mem0"))) {
-    problems.push(fail("agy plugin list does not show the mem0 plugin on"));
+  const mem0InAgy = await agyPluginStatus(run, "mem0");
+  if (mem0InAgy === "on") {
+    problems.push(fail("agy plugin list still shows the mem0 plugin on"));
+  } else if (mem0InAgy === "error") {
+    problems.push(fail("agy plugin list failed or returned invalid JSON"));
   }
   return problems;
 }
@@ -637,9 +637,6 @@ const CHECKS: Check[] = [
         const off: string[] = [];
         if (get(claude, "enabledPlugins", plugin.id) !== true) off.push("Claude");
         if (!codexPluginOn(codex, plugin.id)) off.push("Codex");
-        if (plugin.name === "mem0" && !(await agyPluginOn(run, plugin.name))) {
-          off.push("standalone Antigravity");
-        }
         const antigravityVersions = await Promise.all(
           antigravity.map(async ({ folder, config }) => {
             const provider = `Antigravity (${shortPath(home, folder)})`;
@@ -830,7 +827,7 @@ const CHECKS: Check[] = [
       ];
       return problemsOr(
         problems,
-        "Claude denies the claude.ai Notion connector (--live reads its MCP list), Codex and Antigravity have no Notion server, app or skill on, and Mem0 is on in all three (H15 checks the other servers)",
+        "Claude denies the claude.ai Notion connector (--live reads its MCP list), and Notion and Mem0 are off across Claude, Codex and Antigravity (H15 checks the other servers)",
       );
     },
   },
@@ -880,24 +877,20 @@ const CHECKS: Check[] = [
     async run({ run }) {
       const listings = [
         {
-          shows: "claude mcp list run in ~ shows mem0 connected, and no Notion",
-          passes: lists(
-            await run("claude", ["mcp", "list"], 120),
-            [/^plugin:mem0:mem0: .* - ✔ Connected$/m],
-            /notion/i,
-          ),
+          shows: "claude mcp list run in ~ shows no Notion or mem0",
+          passes: lists(await run("claude", ["mcp", "list"], 120), [/\S/], /notion|mem0/i),
         },
         {
-          shows: "Codex's first prompt lists mcp__mem0, and no Notion namespace or skill",
+          shows: "Codex's first prompt shows no Notion or mem0",
           passes: lists(
             await codexPrompt(run),
-            [/^- mcp__mem0\b/m],
-            /^- (?:mcp__\S*notion|notion:)/im,
+            [/\S/],
+            /^- (?:mcp__\S*(?:notion|mem0)|(?:notion|mem0):)/im,
           ),
         },
         {
-          shows: "agy mcp list shows no Notion",
-          passes: lists(await run("agy", ["mcp", "list"], 60), [], /notion/i),
+          shows: "agy mcp list shows no Notion or mem0",
+          passes: lists(await run("agy", ["mcp", "list"], 60), [/\S/], /notion|mem0/i),
         },
       ];
       return listings.map(({ shows, passes }) => (passes ? ok(shows) : fail(`not so: ${shows}`)));
@@ -987,14 +980,13 @@ async function antigravityPlugin({
   return { manifest: undefined, on: false };
 }
 
-async function agyPluginOn(run: Context["run"], name: string): Promise<boolean> {
+async function agyPluginStatus(run: Context["run"], name: string): Promise<"on" | "off" | "error"> {
   const listed = await run("agy", ["plugin", "list", "--json"]);
   const plugins = parsed(listed.stdout);
-  return (
-    listed.status === 0 &&
-    Array.isArray(plugins) &&
-    plugins.some((plugin) => get(plugin, "name") === name && get(plugin, "enabled") === true)
-  );
+  if (listed.status !== 0 || !Array.isArray(plugins)) return "error";
+  return plugins.some((plugin) => get(plugin, "name") === name && get(plugin, "enabled") === true)
+    ? "on"
+    : "off";
 }
 
 function memoizedRun(home: string, env: NodeJS.ProcessEnv): Context["run"] {
