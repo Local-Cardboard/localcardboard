@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hasRealPostgres, openTestDatabase } from "./db";
 
 const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock("@/db/client", () => ({ connectForImport }));
@@ -166,3 +167,18 @@ describe("each import's usage comment", () => {
     }
   });
 });
+
+// On Postgres every file in a worker shares one loaded test/db.ts (decision 93). Were it
+// first loaded under this file's mock of @/db/client, each later file's database would
+// have no withSession (LCB-299). PGlite loads it afresh for each file.
+it.runIf(hasRealPostgres)(
+  "leaves the worker's test database helper on the real client",
+  async () => {
+    const database = await openTestDatabase();
+    try {
+      expect(database.db.withSession).toBeTypeOf("function");
+    } finally {
+      await database.close();
+    }
+  },
+);
