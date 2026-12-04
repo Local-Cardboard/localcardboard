@@ -221,10 +221,20 @@ async function archiveIn(folder: string): Promise<{ file: string; flags: string[
   return { file: join(folder, LEGACY_ARCHIVE), flags: [] };
 }
 
+async function realpathOrLoop(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return undefined;
+    throw error;
+  }
+}
+
 async function clearExcept(at: string, keep: string[]) {
   const stats = await lstat(at).catch(() => undefined);
   if (!stats) return;
-  const realAt = !stats.isSymbolicLink() ? await realpath(at).catch(() => undefined) : undefined;
+  const realAt = !stats.isSymbolicLink() ? await realpathOrLoop(at) : undefined;
   const inside = keep.flatMap((path) => {
     if (path === at || path.startsWith(`${at}/`)) return [path];
     if (realAt !== undefined && realAt !== at) {
@@ -439,8 +449,8 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const relPath = raw.replace(/^\.\//, "");
     if (!relPath) continue;
     const at = join(home, relPath);
-    const realAt = await realpath(at).catch(() => undefined);
-    const realParent = await realpath(dirname(at)).catch(() => undefined);
+    const realAt = await realpathOrLoop(at);
+    const realParent = await realpathOrLoop(dirname(at));
     const resolved = realParent ? join(realParent, basename(at)) : undefined;
     if (
       isSecretOrInside(secrets, at) ||
@@ -460,7 +470,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   await tar(home, [...flags, "-xpf", files, "--no-wildcards", ...secretExcludes]);
   const restoreLinked = async () => {
     for (const { target, saved, mode } of manifest.linked ?? []) {
-      const realTarget = await realpath(target).catch(() => undefined);
+      const realTarget = await realpathOrLoop(target);
       if (
         isSecretOrInside(secrets, target) ||
         (realTarget !== undefined && isSecretOrInside(secrets, realTarget))
@@ -475,8 +485,8 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   };
   await restoreLinked();
   for (const { target, saved } of manifest.externalCaches ?? []) {
-    const realTarget = await realpath(target).catch(() => undefined);
-    const targetParent = await realpath(dirname(target)).catch(() => undefined);
+    const realTarget = await realpathOrLoop(target);
+    const targetParent = await realpathOrLoop(dirname(target));
     const resolvedTarget = targetParent ? join(targetParent, basename(target)) : undefined;
     if (
       isSecretOrInside(secrets, target) ||
@@ -493,8 +503,8 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       filter: async (source) => {
         const rel = relative(savedRoot, source);
         const dest = rel ? join(target, rel) : target;
-        const realDest = await realpath(dest).catch(() => undefined);
-        const destParent = await realpath(dirname(dest)).catch(() => undefined);
+        const realDest = await realpathOrLoop(dest);
+        const destParent = await realpathOrLoop(dirname(dest));
         const resolvedDest = destParent ? join(destParent, basename(dest)) : undefined;
         return !(
           isSecretOrInside(secrets, dest) ||

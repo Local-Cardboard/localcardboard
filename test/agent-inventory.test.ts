@@ -2159,9 +2159,10 @@ describe("a backup", () => {
       await mkdir(join(home, ".codex"), { recursive: true });
       await symlink(keptTarget, join(home, ".codex/config.toml"));
 
-      const extCache = join(external, "mcp");
+      const extCache = join(external, "dir/mcp");
       await mkdir(join(extCache, "stale"), { recursive: true });
       await writeFile(join(extCache, "stale/tool.json"), '{"name":"tool"}');
+      await writeFile(join(extCache, "stale/other.json"), '{"name":"other"}');
       await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
       await symlink(extCache, join(home, ".gemini/antigravity-cli/mcp"));
 
@@ -2182,19 +2183,23 @@ codex = "own"
       expect(await readFile(keptTarget, "utf8")).toBe('model = "kept"\n');
       expect(await readFile(join(extCache, "stale/tool.json"), "utf8")).toBe('{"name":"tool"}');
 
-      // If the external cache parent becomes a symlink whose target holds a rotated credential,
-      // external cache rollback must not overwrite that credential.
+      // If an ancestor of the external cache becomes a symlink whose target holds a rotated
+      // credential, rollback preserves that credential while restoring ordinary siblings.
       const redirected = join(external, "redirected");
-      await mkdir(join(redirected, "stale"), { recursive: true });
-      const rotatedCacheFile = join(redirected, "stale/tool.json");
+      await mkdir(join(redirected, "mcp/stale"), { recursive: true });
+      const rotatedCacheFile = join(redirected, "mcp/stale/tool.json");
       await writeFile(rotatedCacheFile, "ROTATED_CACHE_SECRET");
-      await rm(extCache, { recursive: true, force: true });
-      await symlink(redirected, extCache);
+      await writeFile(join(redirected, "mcp/stale/other.json"), '{"name":"mutated"}');
+      await rm(join(external, "dir"), { recursive: true, force: true });
+      await symlink(redirected, join(external, "dir"));
       await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "old");
       await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
       await symlink(rotatedCacheFile, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
       await rollback(paths, folder, process.env);
       expect(await readFile(rotatedCacheFile, "utf8")).toBe("ROTATED_CACHE_SECRET");
+      expect(await readFile(join(redirected, "mcp/stale/other.json"), "utf8")).toBe(
+        '{"name":"other"}',
+      );
     } finally {
       await rm(external, { recursive: true, force: true });
     }
@@ -2223,6 +2228,23 @@ codex = "own"
     expect(await readFile(bracketFile, "utf8")).toBe("ROTATED_BRACKET_SECRET");
     expect(await readFile(join(home, ".agents/skills/x/a.txt"), "utf8")).toBe("before-plain");
     expect(await readFile(join(home, ".agents/skills/x/loop-a"), "utf8")).toBe("before-loop");
+  });
+
+  it("stops before deleting files when scanning an archive member hits a permission error", async () => {
+    await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
+    await put(".claude/skills/unreadable/SKILL.md", skillMd("unreadable"));
+    const paths = await pathsFor(home);
+    const folder = await backup(paths, join(backups(), "eacces"), undoFor([]));
+
+    await put(".agents/skills/keep/extra.txt", "live-work");
+    const locked = join(home, ".claude/skills/unreadable");
+    await chmod(locked, 0o000);
+    try {
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+    } finally {
+      await chmod(locked, 0o755);
+    }
   });
 
   it("restores a symlinked Codex config target after apply adds a server through it", async () => {
