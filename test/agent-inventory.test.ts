@@ -2342,7 +2342,11 @@ codex = "own"
         await chmod(liveStale, 0o755);
       }
 
-      // A protected, unreadable subtree inside the cache is skipped rather than aborting rollback.
+      // A protected, unreadable subtree inside the cache is skipped rather than aborting rollback,
+      // and an empty 0000 directory added after backup is still removed through its writable parent.
+      const emptyLocked = join(home, ".agents/skills/empty-locked");
+      await mkdir(emptyLocked, { recursive: true });
+      await chmod(emptyLocked, 0o000);
       const protectedSub = join(liveStale, "sub");
       await mkdir(protectedSub, { recursive: true });
       await writeFile(join(protectedSub, "child.json"), "KEEP");
@@ -2354,8 +2358,33 @@ codex = "own"
         });
       } finally {
         await chmod(protectedSub, 0o755);
+        await chmod(emptyLocked, 0o755).catch(() => {});
       }
       expect(await readFile(join(protectedSub, "child.json"), "utf8")).toBe("KEEP");
+      await expect(lstat(emptyLocked)).rejects.toThrow();
+
+      // A retained 0500 cache directory still succeeds when its only saved child is an existing
+      // writable subdirectory holding a rotated credential beside an ordinary file.
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await rm(join(liveStale, "tool.json"), { force: true });
+      await rm(join(savedCache, "tool.json"), { force: true });
+      await writeFile(join(savedCache, "sub/ordinary.json"), "RESTORED");
+      await writeFile(join(protectedSub, "ordinary.json"), "DRIFT");
+      await writeFile(join(protectedSub, "secret.json"), "ROTATED");
+      await symlink(
+        join(protectedSub, "secret.json"),
+        join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+      );
+      await chmod(liveStale, 0o500);
+      try {
+        await expect(rollback(paths, folder, process.env)).resolves.toMatchObject({
+          forAgent: [],
+        });
+      } finally {
+        await chmod(liveStale, 0o755);
+      }
+      expect(await readFile(join(protectedSub, "ordinary.json"), "utf8")).toBe("RESTORED");
+      expect(await readFile(join(protectedSub, "secret.json"), "utf8")).toBe("ROTATED");
     } finally {
       await chmod(linkedDir, 0o755).catch(() => {});
       await chmod(cacheDir, 0o755).catch(() => {});

@@ -14,6 +14,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -488,7 +489,12 @@ async function preflightWriteParent(path: string) {
   }
 }
 
-async function preflightClear(at: string, keep: string[]) {
+interface RemovedDir {
+  path: string;
+  mode: number;
+}
+
+async function preflightClear(at: string, keep: string[], removedEmpty: RemovedDir[]) {
   const stats = await orMissing(lstat(at));
   if (!stats) return;
   const realAt = !stats.isSymbolicLink() ? await realpathOrLoop(at) : undefined;
@@ -505,7 +511,27 @@ async function preflightClear(at: string, keep: string[]) {
     await access(dirname(at), constants.W_OK | constants.X_OK);
   }
   if (!stats.isDirectory()) return;
-  const children = await readdir(at);
+  let children: string[];
+  try {
+    children = await readdir(at);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (
+      (code === "EACCES" || code === "EPERM") &&
+      inside.length === 0 &&
+      stats.nlink <= 2 &&
+      (process.getuid === undefined || stats.uid === process.getuid())
+    ) {
+      try {
+        await rmdir(at);
+        removedEmpty.push({ path: at, mode: stats.mode & 0o777 });
+        return;
+      } catch {
+        throw error;
+      }
+    }
+    throw error;
+  }
   if (
     children.some((child) => {
       const childPath = join(at, child);
@@ -514,50 +540,52 @@ async function preflightClear(at: string, keep: string[]) {
   ) {
     await access(at, constants.W_OK | constants.X_OK);
   }
-  for (const child of children) await preflightClear(join(at, child), inside);
+  for (const child of children) await preflightClear(join(at, child), inside, removedEmpty);
 }
 
 const isProtectedPath = (secrets: string[], dest: string, resolvedDest: string | undefined) =>
   isSecretOrInside(secrets, dest) ||
   (resolvedDest !== undefined && isSecretOrInside(secrets, resolvedDest));
 
+const hasProtectedChild = (secrets: string[], dest: string, resolvedDest: string | undefined) =>
+  secrets.some(
+    (secret) =>
+      secret.startsWith(`${dest}/`) ||
+      (resolvedDest !== undefined && secret.startsWith(`${resolvedDest}/`)),
+  );
+
 async function preflightCopy(
   savedAt: string,
   dest: string,
   resolvedDest: string | undefined,
   secrets: string[],
+  destKept = false,
 ) {
   if (isProtectedPath(secrets, dest, resolvedDest)) return;
   const stats = await lstat(savedAt);
   if (stats.isDirectory()) {
     const children = await readdir(savedAt);
-    const hasProtectedInside = secrets.some(
-      (secret) =>
-        secret.startsWith(`${dest}/`) ||
-        (resolvedDest !== undefined && secret.startsWith(`${resolvedDest}/`)),
+    const liveDestStats = destKept ? await orMissing(lstat(dest)) : undefined;
+    const isKeptDir = Boolean(
+      liveDestStats?.isDirectory() && hasProtectedChild(secrets, dest, resolvedDest),
     );
-    if (
-      hasProtectedInside &&
-      children.some(
-        (child) =>
-          !isProtectedPath(
-            secrets,
-            join(dest, child),
-            resolvedDest === undefined ? undefined : join(resolvedDest, child),
-          ),
-      )
-    ) {
-      const destStats = await orMissing(lstat(dest));
-      if (destStats?.isDirectory()) await access(dest, constants.W_OK | constants.X_OK);
-    }
+    let needsWrite = false;
     for (const child of children) {
-      await preflightCopy(
-        join(savedAt, child),
-        join(dest, child),
-        resolvedDest === undefined ? undefined : join(resolvedDest, child),
-        secrets,
+      const childSaved = join(savedAt, child);
+      const childDest = join(dest, child);
+      const childResolved = resolvedDest === undefined ? undefined : join(resolvedDest, child);
+      if (isProtectedPath(secrets, childDest, childResolved)) continue;
+      const childSavedStats = await lstat(childSaved);
+      const childLiveStats = isKeptDir ? await orMissing(lstat(childDest)) : undefined;
+      const childKeptDir = Boolean(
+        childSavedStats.isDirectory() &&
+        childLiveStats?.isDirectory() &&
+        hasProtectedChild(secrets, childDest, childResolved),
       );
+      if (isKeptDir && !childKeptDir) needsWrite = true;
+      await preflightCopy(childSaved, childDest, childResolved, secrets, childKeptDir);
     }
+    if (needsWrite) await access(dest, constants.W_OK | constants.X_OK);
     return;
   }
   if (stats.isFile()) {
@@ -598,23 +626,37 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   }
   // Check every live cleanup, linked target, and saved external cache before deleting any live
   // file, so a permission error aborts rollback cleanly with nothing touched.
-  for (const { target, saved } of manifest.linked ?? []) {
-    if (await isProtectedDest(secrets, target)) continue;
-    await preflightWriteParent(target);
-    await readFile(join(folder, saved), "utf8");
-  }
-  for (const { target, saved } of manifest.externalCaches ?? []) {
-    if (await isProtectedDest(secrets, target)) continue;
-    if (!(await orMissing(lstat(target)))) await preflightWriteParent(target);
-    await preflightClear(target, secrets);
-    const parent = await resolveThroughExisting(dirname(target), secrets);
-    const resolvedTarget = parent ? join(parent, basename(target)) : undefined;
-    await preflightCopy(join(folder, saved), target, resolvedTarget, secrets);
-  }
-  for (const path of manifest.absent) await preflightClear(join(home, path), secrets);
-  for (const each of manifest.present) {
-    const at = join(home, each.path);
-    await preflightClear(at, [...secrets, ...(each.keep ?? []).map((child) => join(at, child))]);
+  const removedEmpty: RemovedDir[] = [];
+  try {
+    for (const { target, saved } of manifest.linked ?? []) {
+      if (await isProtectedDest(secrets, target)) continue;
+      await preflightWriteParent(target);
+      await readFile(join(folder, saved), "utf8");
+    }
+    for (const { target, saved } of manifest.externalCaches ?? []) {
+      if (await isProtectedDest(secrets, target)) continue;
+      if (!(await orMissing(lstat(target)))) await preflightWriteParent(target);
+      await preflightClear(target, secrets, removedEmpty);
+      const parent = await resolveThroughExisting(dirname(target), secrets);
+      const resolvedTarget = parent ? join(parent, basename(target)) : undefined;
+      await preflightCopy(join(folder, saved), target, resolvedTarget, secrets, true);
+    }
+    for (const path of manifest.absent)
+      await preflightClear(join(home, path), secrets, removedEmpty);
+    for (const each of manifest.present) {
+      const at = join(home, each.path);
+      await preflightClear(
+        at,
+        [...secrets, ...(each.keep ?? []).map((child) => join(at, child))],
+        removedEmpty,
+      );
+    }
+  } catch (error) {
+    for (const { path, mode } of removedEmpty.reverse()) {
+      await mkdir(path).catch(() => {});
+      await chmod(path, mode).catch(() => {});
+    }
+    throw error;
   }
   const secretExcludes = [...excludeFlags];
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
