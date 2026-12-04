@@ -1,35 +1,7 @@
-// Checks the search text code on every search text in a stated scope, not on chosen
-// cases: the reader, the writer, and the display options module's set and clear, which
-// the search screens' sort selector, in-stock switch and advanced search stand on
-// (decision 73). It runs the real code; there is no model of it.
-//
-//   npm run prove:search-text                       the usual four-piece scope
-//   npm run prove:search-text -- --deep             one piece longer
-//   npm run prove:search-text -- --text '-(-or)'    one text, every property
-//   npm run prove:search-text -- --workers 4        on 4 worker threads
-//   npm run prove:search-text -- --deep --part 2/4  the second of four parts of a scope
-//   npm run prove:search-text -- --write-record     the usual scope, recorded if it holds
-//   npm run prove:search-text -- --check-record     whether the usual entry is for these files
-//   npm run prove:search-text -- --inputs-hash      the hash of the code the proof runs
-//
-// The scope: every text made by joining up to MAX_PIECES of PIECES, with nothing between
-// them (a space is a piece). The properties are listed in PROPERTIES below, and in
-// plain words in the prove-search-text skill (.claude/skills/prove-search-text/SKILL.md),
-// with what each protects. It prints each property's count of texts that break it and
-// its shortest breaking texts, and exits 1 when any property is broken by a text KNOWN
-// doesn't cover.
-//
-// A usual or deep run prints `inputs:`, the hash of its worker bundle, normalized
-// launcher, and Node majors. When every property holds, --write-record adds that
-// hash and the counts to the coverage record (coverage.json, beside the skill), and
-// with --part, as one part held, until every part has held on the same files;
-// --check-record runs no proof, and exits 1 when the files differ from the entry's.
-// Both take --deep for the deep scope's entry, and --record-file <path> for another
-// file than coverage.json. --inputs-hash prints the hash alone.
-
 import { once } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { parentPort, Worker, workerData } from "node:worker_threads";
 import {
@@ -48,71 +20,51 @@ import {
 import { canonicalValue, isSwitchOption } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 
-// What a text is built from. Each piece is here for a rule of the reader or of the
-// display options module: change the list when a rule is added (the skill, "When the
-// code changes").
 export const PIECES = [
   " ",
-  "\u200b", // a zero-width space, which the reader reads as a space, as Scryfall does (LOC-31)
-  "a", // a name word
-  "t:b", // a search word that is no display option
+  "\u200b",
+  "a",
+  "t:b",
   "or",
   "and",
   "(",
   ")",
   "-",
-  // Two hyphens together: no minus sign, and in a word's name no part of it (Scryfall
-  // reads them as an em dash).
   "--",
-  "\u2011", // a non-breaking hyphen, which the reader reads as a hyphen
-  "t-:b", // a search word with a hyphen in its name
-  // A word search doesn't know, then < or >: a name word up to the next space or bracket
-  // (LOC-28), as `x<a`, `x<"a"` and `x<(a` read.
+  "\u2011",
+  "t-:b",
   "x<",
-  // A colon after a word's own: a word then two colons is a name word (LOC-29), as `o::`
-  // and `c::` read.
   ":",
   '"',
-  // Quote marks of both kinds, straight and curly: a value opened with one closes at the
-  // next of its kind and holds the other kind's, and one with none of its kind after it
-  // is part of a plain value.
   "'",
   "”",
   "‘",
-  "'a", // a name word that starts with an apostrophe
-  "o:'a", // a value that starts with one
+  "'a",
+  "o:'a",
   "!",
-  "/", // with o: before it, the start or end of a pattern
-  "/a/", // a slash-delimited name word, which can touch the terms on either side (LCB-221)
+  "/",
+  "/a/",
   "o:",
-  "c:", // a colour word, whose value is plain text from a slash too
-  "cn:8", // a number word, whose value is cut off where its number ends
-  "pow=x", // a lone X, which ends a number word's value as a number does
-  "pow=.", // a bare dot, read as 0, which ends a number word's value as a number does
-  "pow>tou", // a stat's name, which ends a stat's value where no number comes first
-  "usd>tou", // and every other number word's (#628)
-  // A quote right after a number word's comparison: a quoted value, kept when empty too
-  // (#641, LOC-70), as `pow>""`, `pow>"a"` and the unclosed `pow>"a` read.
+  "c:",
+  "cn:8",
+  "pow=x",
+  "pow=.",
+  "pow>tou",
+  "usd>tou",
   'pow>"',
-  // A word that negates its own term, over an is: value, which ends at any mark but `_`
-  // or a lone `-`: `not:x'a`, `not:x--` and `not:x++` read the rest as more text.
   "not:x",
   "order:cmc",
-  // A value that ends at its closing quote or slash, so text can follow it with no space.
   'order:"cmc"',
-  'order>""', // a comparison that searches for a name rather than setting the sort (LCB-168)
+  'order>""',
   "order:/cmc/",
-  "sort=usd", // order: by its alias, with another comparison
+  "sort=usd",
   "direction:desc",
   "prefer:oldest",
   "include:unstocked",
   "include:extras",
-  "++", // unique:prints, by its shorthand
-  // A display option alone in brackets: with no space on either side, taking it out
-  // brings its neighbours together, which separate pieces reach only with --deep.
+  "++",
   "(order:cmc)",
 ];
-// --deep checks one piece more.
 const MAX_PIECES = 4;
 
 const BIT_ORDER = 1;
@@ -153,8 +105,6 @@ interface ClearCheck {
   bit: number;
 }
 
-// What the page's controls can ask for: each display option set to a listed value, and
-// cleared. include: is a switch, set and cleared one value at a time.
 const SET_SPECS: readonly [word: string, value: string][] = [
   ["order", "usd"],
   ["order", "name"],
@@ -201,12 +151,6 @@ const PROPERTIES = {
 } as const;
 type Property = keyof typeof PROPERTIES;
 
-// Breaks found and reported to Ronny, which stay failing until the code is changed:
-// each property with a pattern for the texts known to break it. A break it covers is
-// printed as known and doesn't fail the run; any other does. Never add a pattern to make
-// a run pass: add one only after the break is reported to Ronny, with the date, and
-// remove it in the PR that fixes the code (the skill, "Known breaks").
-
 const KNOWN: Partial<Record<Property, RegExp>> = {};
 
 interface Break {
@@ -248,7 +192,6 @@ function report(property: Property, text: string, detail: string): void {
   addBreaks(property, { count: 1, unknown: known ? 0 : 1, shortest: [{ text, detail, known }] });
 }
 
-// A term without its stretch of text: what it means, and how it was typed.
 function termKey(term: Term): string {
   const { word, typed, comparison, value, form, exact, negated } = term;
   const head = exact ? "!" : typed === "" ? "" : typed + comparison;
@@ -270,7 +213,6 @@ function sameTerm(a: Term, b: Term, aNegated: boolean, bNegated: boolean): boole
   return a.typed === b.typed && (a.typed === "" || a.comparison === b.comparison);
 }
 
-// A part without its stretches of text, exactly as read.
 export function outline(part: Part | null): string {
   if (!part) return "nothing";
   if (part.type === "term") return termKey(part);
@@ -303,8 +245,6 @@ export function samePart(a: Part | null, b: Part | null): boolean {
   return true;
 }
 
-// A name search that starts with a display option's word must survive edits to that
-// option. The in-stock switch keeps its local comparison rule.
 function isFor(term: Term, word: string, value: string | undefined, isSwitch: boolean): boolean {
   if (term.word !== word) return false;
   if (
@@ -318,8 +258,6 @@ function isFor(term: Term, word: string, value: string | undefined, isSwitch: bo
   return term.value === value || canonicalValue(word, term.value) === value;
 }
 
-// The part without the display option's terms, as search would read what is left: a
-// group left with one part is that part, and one left with none is nothing.
 export function without(
   part: Part | null,
   word: string,
@@ -587,9 +525,6 @@ export function optionsBesides(
   isSwitch: boolean,
 ): string {
   const { replaced, bracketed, ...options } = displayOptions;
-  // Without each term's own minus sign: the reader moves one from before the brackets onto
-  // a term left alone in them (`-(x)` is `-x`), and what a minus sign means for a display
-  // option is already in the options in effect.
   const others = (terms: readonly Term[]) =>
     terms
       .filter((term) => !isFor(term, word, value, isSwitch))
@@ -597,12 +532,10 @@ export function optionsBesides(
   return JSON.stringify({
     ...options,
     order: word === "order" ? undefined : options.order,
-    // Without a direction: term, the direction is the sort's own.
     direction: word === "order" || word === "direction" ? undefined : options.direction,
     prefer: word === "prefer" ? undefined : options.prefer,
     unique: word === "unique" ? undefined : options.unique,
     unstockedShown: value === "unstocked" ? undefined : options.unstockedShown,
-    // unique:art shows extras, as include:extras does.
     extrasShown: word === "unique" || value === "extras" ? undefined : options.extrasShown,
     replaced: others(replaced),
     bracketed: others(bracketed),
@@ -632,9 +565,7 @@ function sameOtherTerms(
   }
 }
 
-/**
- * @internal The prover's test reads this list. Typecheck requires a key for every display option.
- */
+/** @internal */
 export const CHECKED_DISPLAY_OPTION_KEYS = {
   order: true,
   direction: true,
@@ -678,7 +609,7 @@ export function sameOptionsBesides(
   return true;
 }
 
-function inEffect(options: DisplayOptions, word: string, value: string): boolean {
+export function inEffect(options: DisplayOptions, word: string, value: string): boolean {
   if (word === "order") return options.order === value;
   if (word === "include") {
     return value === "unstocked" ? options.unstockedShown : options.extrasShown;
@@ -808,10 +739,6 @@ function reportKeptOptions(
   }
 }
 
-// The first stretch `after` skips beyond the count of its reason that `before` skips:
-// each skipped stretch is a warning the player sees (warningsFor in
-// src/db/search/engine.ts). Counted by reason, as closing what a text leaves open can
-// lengthen a stretch that was skipped already: `"` is empty, and so is the `""` it closes to.
 function newlySkipped(before: SearchReading, after: SearchReading): string | undefined {
   if (after.skipped.length === 0) return undefined;
   const was = new Map<string, number>();
@@ -824,8 +751,6 @@ function newlySkipped(before: SearchReading, after: SearchReading): string | und
   return undefined;
 }
 
-// What an edit must keep: the rest of the search as read, with each term as typed, the
-// other display options in effect, and no more stretches skipped.
 function checkKept(
   property: Property,
   before: SearchReading,
@@ -982,13 +907,11 @@ function checkText(text: string): number {
   return 1;
 }
 
-// Part `index` of `of` (--part), for a scope run in parts, one run each.
 export interface ScopePart {
   index: number;
   of: number;
 }
 
-// The units a run checks: `first`, then each `step` on, `count` of them.
 interface Units {
   first: number;
   step: number;
@@ -1000,8 +923,6 @@ interface WorkQueue extends Units {
   nextUnit: SharedArrayBuffer;
 }
 
-// What src/tools/prove-search-text.mjs gives the proof it starts, and what the proof
-// gives each worker thread it starts.
 type ProofData =
   | { mode: "main"; inputsSha256: string; inputFiles: string[] }
   | ({ mode: "work" } & WorkQueue);
@@ -1011,8 +932,6 @@ export function unitCountFor(most: number): number {
   return most >= 2 ? 1 + PIECES.length * PIECES.length : 1;
 }
 
-// A part takes every `of`-th unit from its own index, so the parts share the costlier
-// units alike, and together take each unit once.
 export function unitsOf(most: number, part: ScopePart | undefined): Units {
   const units = unitCountFor(most);
   if (!part) return { first: 0, step: 1, count: units };
@@ -1105,7 +1024,6 @@ async function checkInWorker(work: WorkQueue): Promise<Summary> {
   return summary;
 }
 
-// How many of the run's units of work are done, for the heavy-run lock file to say.
 type Progress = (done: number, total: number) => void;
 
 async function checkScope(
@@ -1133,7 +1051,6 @@ async function checkScope(
   const cursor = new Int32Array(nextUnit);
   Atomics.store(cursor, 0, 0);
   const work: WorkQueue = { most, nextUnit, ...units };
-  // The units the workers have taken, each done or under way.
   const taken = () => Math.min(Atomics.load(cursor, 0), units.count);
   const noting = progress && setInterval(() => progress(taken(), units.count), 15_000);
   let summaries: Summary[];
@@ -1152,8 +1069,6 @@ async function checkScope(
 
 type Scope = "usual" | "deep";
 
-// A scope's entry in the coverage record: the files a run proved, by their hash, and
-// what it checked them on.
 interface CoverageEntry {
   date: string;
   inputsSha256: string;
@@ -1164,8 +1079,6 @@ interface CoverageEntry {
   knownBreaks: number;
 }
 
-// The parts of a scope that held, each run on its own (--part), until every part has
-// held on the same files: those make the scope's entry.
 interface PartsEntry {
   inputsSha256: string;
   of: number;
@@ -1185,9 +1098,8 @@ interface CoverageRecord {
   parts?: Partial<Record<Scope, PartsEntry>>;
 }
 
-const RECORD_FILE = ".claude/skills/prove-search-text/coverage.json";
+const RECORD_FILE = "src/tools/prove-search-text-coverage.json";
 
-// The record in the file, with no entry when there is no file.
 function readRecord(file: string): CoverageRecord {
   try {
     return JSON.parse(readFileSync(file, "utf8")) as CoverageRecord;
@@ -1199,7 +1111,30 @@ function readRecord(file: string): CoverageRecord {
 
 function writeRecord(file: string, { usual, deep, parts }: CoverageRecord): void {
   const anyParts = parts?.usual || parts?.deep ? parts : undefined;
-  writeFileSync(file, JSON.stringify({ usual, deep, parts: anyParts }, null, 2) + "\n");
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify({ usual, deep, parts: anyParts }, null, 2) + "\n");
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+// flock(1) on the record's folder, which the kernel frees when its holder ends, killed
+// included. Not on the record, which each write replaces with a new file, nor on a lock file
+// of its own, which would stay behind in the checkout. Without flock (macOS) it writes
+// unlocked, as a deep run does.
+async function withRecordLock(file: string, body: () => void): Promise<void> {
+  const { acquireMachineLock } = await import("./machine-lock");
+  const lock = await acquireMachineLock({
+    lockPath: dirname(file),
+    onWait: () => console.error(`Waiting for another prover to finish writing ${file}.`),
+  });
+  try {
+    body();
+  } finally {
+    await lock.release();
+  }
 }
 
 function partsLeft({ of, held }: PartsEntry): number[] {
@@ -1207,9 +1142,6 @@ function partsLeft({ of, held }: PartsEntry): number[] {
   return Array.from({ length: of }, (_, i) => i + 1).filter((part) => !done.has(part));
 }
 
-// Records a run that held: a whole scope as its entry, and a part among the parts held
-// on the same files, until the last of them makes the entry. Parts held on other files,
-// or out of another count of parts, are dropped.
 function recordRun(
   file: string,
   scope: Scope,
@@ -1284,7 +1216,6 @@ function checkRecord(file: string, scope: Scope, { inputsSha256, inputFiles }: M
   return false;
 }
 
-// Today in the machine's time zone.
 function today(): string {
   const now = new Date();
   const pad = (number: number) => String(number).padStart(2, "0");
@@ -1331,7 +1262,6 @@ function readOptions() {
   return { values, scope, most, one, recordFile, workers, part };
 }
 
-// Up to one part for each unit of work: a part beyond them would check nothing.
 function readPart(given: string, units: number): ScopePart {
   const [, index, of] = /^(\d+)\/(\d+)$/.exec(given) ?? [];
   const part = { index: Number(index), of: Number(of) };
@@ -1349,7 +1279,6 @@ async function main(data: MainData): Promise<void> {
   try {
     options = readOptions();
   } catch (error) {
-    // A wrong flag gets one line; a crash in the proof itself keeps its stack trace.
     console.error(`prove:search-text: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
     return;
@@ -1406,7 +1335,7 @@ async function main(data: MainData): Promise<void> {
     console.log(`Wrote no ${scope} entry to ${recordFile}: a property is broken.`);
     return;
   }
-  recordRun(recordFile, scope, part, {
+  const run: CoverageEntry = {
     date: today(),
     inputsSha256: data.inputsSha256,
     pieces: PIECES.length,
@@ -1414,7 +1343,8 @@ async function main(data: MainData): Promise<void> {
     texts: checked,
     properties: Object.keys(PROPERTIES).length,
     knownBreaks,
-  });
+  };
+  await withRecordLock(recordFile, () => recordRun(recordFile, scope, part, run));
 }
 
 function isProofData(value: unknown): value is ProofData {
@@ -1425,7 +1355,6 @@ function isProofData(value: unknown): value is ProofData {
   );
 }
 
-// Nothing runs on import, nor when another tool's worker thread loads this file.
 if (isProofData(workerData)) {
   if (workerData.mode === "work") parentPort!.postMessage(checkWorkQueue(workerData));
   else await main(workerData);

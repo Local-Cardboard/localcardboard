@@ -4,7 +4,6 @@
 // into the next (`date=2011-02-30` is Mar 2, 2011), but a month past 12 isn't a date
 // ("Invalid date “2021-13”").
 
-// The first and last days of the stretch, as `yyyy-mm-dd`.
 export interface Period {
   first: string;
   last: string;
@@ -12,8 +11,6 @@ export interface Period {
 
 const DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
 
-// The period a date names; "invalid" for a value written like a date that isn't one;
-// undefined for a value not written like a date at all (a set code, perhaps).
 export function readDate(value: string): Period | "invalid" | undefined {
   const match = DATE.exec(value);
   if (!match) return undefined;

@@ -15,8 +15,6 @@ import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
-// Each staging table holds a key and the object as Scryfall sent it. The real
-// tables work out their other columns from the object themselves (decision 52).
 export const SCRYFALL_STAGING = {
   printings: {
     name: "scryfall_printing_staging",
@@ -38,7 +36,6 @@ export const SCRYFALL_STAGING = {
 interface TableSpec {
   label: string;
   target: string;
-  // The target's key column, matched against the staging table's key.
   key: string;
   staging: string;
 }
@@ -74,23 +71,15 @@ export interface TableCounts {
 // What the run changed in each table, and what reading the card file found (left
 // out when the file was unchanged). A type, not an interface, so the run log takes it.
 export type ScryfallCounts = Partial<ReadingCounts> & {
-  // Null when the card file was unchanged and left alone.
   printings: TableCounts | null;
   sets: TableCounts;
   symbols: TableCounts;
-  // Tables where --allow-missing let a large removal through.
   brakeOverridden?: BrakeShare[];
-  // How many keywords kw: knows after the run; left out when the card file was unchanged.
   keywords?: number;
-  // How many digital-only printings the print counts know after the run; left out when
-  // the card file was unchanged.
   digitalKept?: number;
-  // How many types t: knows from each of Scryfall's type catalogs after the run.
   types: Record<string, number>;
 };
 
-// COPY on the import's one connection can't run inside the run's transaction, which
-// holds that connection, so a run stages before the save.
 export function stagePrintings(
   stage: Stager,
   printings: AsyncIterable<StagedPrinting>,
@@ -102,23 +91,12 @@ export function stagePrintings(
 }
 
 export interface ScryfallSnapshot {
-  // Paper sets only.
   sets: ScryfallSet[];
   symbols: ScryfallSymbol[];
-  // They replace the stored ones whatever the card file did.
   typeCatalogs: TypeCatalogs;
-  // What reading the card file found, its kept printings already staged
-  // (stagePrintings). Null when the card file is unchanged: printings, keywords and
-  // digital-only printings are left alone.
   cardFile: PrintingTally | null;
 }
 
-// Saves a snapshot, in the run's transaction: stages its sets and symbols, keeps
-// skipped printings' stored rows (decision 39), merges each table (insert new
-// rows, update changed ones, mark missing ones, clear `missing_since` on ones that came
-// back), applies the brake (decision 33), replaces the keywords, digital-only printings
-// and types, and refreshes the card names autocomplete reads, which a set's type alone
-// can change (an extra's set). Returns what it changed and what reading found.
 export async function saveSnapshot(
   tx: Db,
   snapshot: ScryfallSnapshot,
@@ -168,10 +146,6 @@ export async function saveSnapshot(
   return counts;
 }
 
-// A printing skipped as an odd record is still in the file, so it isn't missing. Its
-// stored row is staged as it is, in place of a line with its ID that was staged before
-// the ID turned odd (decision 39), and the merge leaves it alone. One already marked
-// missing stays missing, and one never stored stays absent.
 async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
   if (oddIds.length === 0) return;
   const skippedAndPresent = and(
@@ -193,17 +167,10 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
 // 150 s so, and takes 35 s this way (LOC-200). Deleting no keys hands back the same bytes.
 const STAGED_DATA = "s.data - '{}'::text[]";
 
-// Rows go missing first, and the ones that come back are cleared once every row holds
-// this run's object, so a set leaves its code before another set takes it, in this run
-// or when it comes back (card_set_current_code_idx; decision 145). The unique index
-// checks each row as it is written, so a row that isn't missing and moves to another
-// code first takes its own key in place of its code: two sets can then trade codes, or
-// pass one along, in one run.
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
   const { target, key, staging } = spec;
   const keyMatch = `t.${key} = s.key`;
 
-  // Rows present before this run: the base the brake measures against.
   const present = await count(
     db,
     `SELECT count(*) AS n FROM ${target} WHERE missing_since IS NULL`,
@@ -226,7 +193,6 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
     );
   }
 
-  // Only the object is written: Postgres works out the key and the other columns.
   const changed = await countChanged(
     db,
     `UPDATE ${target} t SET data = ${STAGED_DATA}, updated_at = now()
@@ -250,10 +216,6 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   return { added, changed, markedMissing, returned, present };
 }
 
-// What the save derives from the printings once they are merged: the keywords kw: knows
-// and the digital-only printings the print counts read. Exported for the search tests
-// that load their printings with inserts of their own (#427), so that what the import
-// derives reaches them too.
 export async function rebuildFromPrintings(
   db: Db,
   cardFile: Pick<PrintingTally, "digitalKeywords" | "digitalPrintings"> & { oddIds: string[] },
@@ -264,11 +226,6 @@ export async function rebuildFromPrintings(
   };
 }
 
-// Replaces the keywords kw: knows with those of the printings held, once the merge has
-// made them this run's card file's (a skipped odd one's stored keywords included), and
-// the digital-only ones', an odd one's left out, as its stored row keeps none (decision
-// 39). A missing printing's are left out, as it isn't in the card file. A keyword is no printing, and nothing points at one, so a keyword no printing
-// lists any more is deleted, not marked missing as decision 33 has printings.
 async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
   const digital = JSON.stringify(digitalKeywords);
   await db.delete(cardKeyword);
@@ -283,12 +240,6 @@ async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<numbe
   );
 }
 
-// Replaces the digital-only printings the print counts read with this run's, but an odd
-// record's, which stays as it was (decision 39). Like a keyword, none is shown and
-// nothing points at one, so one the card file no longer lists, or that reached paper, is
-// deleted, not marked missing. The rows go in as one jsonb parameter, as rebuildKeywords'
-// digital keywords do, not through a staging table (staging.ts): about 9,200 rows, near
-// 1 MB of JSON, far below what decision 35's memory cap guards against.
 async function rebuildDigitalPrintings(
   db: Db,
   digitalPrintings: DigitalPrinting[],
@@ -310,10 +261,6 @@ async function rebuildDigitalPrintings(
   return count(db, sql`SELECT count(*) AS n FROM ${digitalPrinting}`);
 }
 
-// Replaces the types t: knows with this run's type catalogs, and counts each catalog's.
-// Like a keyword, a type is no printing and nothing points at one, so a type Scryfall
-// drops is deleted, not marked missing as decision 33 has printings. Exported for the
-// same search tests as rebuildFromPrintings.
 export async function replaceTypes(
   db: Db,
   catalogs: TypeCatalogs,

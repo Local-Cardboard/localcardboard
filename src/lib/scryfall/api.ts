@@ -15,8 +15,6 @@ import {
 
 const API = "https://api.scryfall.com";
 
-// Where today's bulk file of this type (Default Cards, Oracle Tags, Art Tags) is, how
-// big it is and when it was made.
 export async function fetchBulkListing(
   client: HttpClient,
   type: BulkFileType,
@@ -26,11 +24,6 @@ export async function fetchBulkListing(
   return parseOrThrow(bulkListingShape(type), value, what);
 }
 
-// Every set, digital-only sets left out. Any set that doesn't look as expected, or a
-// paper one holding text Postgres can't store, fails the run: unlike the card file, the
-// set list has no room for odd entries. So do a paper set listed twice, two with one
-// code, and a code not in lower case, the form a code typed in a search is read in, as
-// a code names one set Scryfall lists (decision 145).
 export async function fetchSets(client: HttpClient): Promise<ScryfallSet[]> {
   const sets = await fetchList(client, `${API}/sets`, "Scryfall set list");
   const paper = sets.flatMap((value, index) => {
@@ -71,8 +64,6 @@ export async function fetchSymbols(client: HttpClient): Promise<ScryfallSymbol[]
   });
 }
 
-// Scryfall's type catalogs, by name: every type it knows (its catalog docs, checked
-// Nov 1, 2026). t: matches one of these only whole (research note §2).
 export const TYPE_CATALOGS = [
   "card-types",
   "supertypes",
@@ -88,9 +79,6 @@ export type TypeCatalogName = (typeof TYPE_CATALOGS)[number];
 
 export type TypeCatalogs = Record<TypeCatalogName, string[]>;
 
-// Each type catalog's types. A catalog that is empty, lists a type twice or doesn't
-// look as expected fails the run, as the set list does: like it, the catalogs have
-// no room for odd entries (decision 39).
 export async function fetchTypeCatalogs(client: HttpClient): Promise<TypeCatalogs> {
   const catalogs: Partial<TypeCatalogs> = {};
   for (const name of TYPE_CATALOGS) {
@@ -104,8 +92,6 @@ export function typeCounts(catalogs: TypeCatalogs): Record<string, number> {
   return Object.fromEntries(Object.entries(catalogs).map(([name, types]) => [name, types.length]));
 }
 
-// Every entry on a list's pages. A page whose next_page is one already read fails the
-// run, naming the list, before that page is asked for again: following it never ends.
 async function fetchList(client: HttpClient, url: string, what: string): Promise<unknown[]> {
   const items: unknown[] = [];
   const read = new Set<string>();
@@ -127,8 +113,6 @@ async function fetchList(client: HttpClient, url: string, what: string): Promise
   return items;
 }
 
-// "set 'blb'" or "symbol '{T}'" when the entry says what it is, else its position. A
-// code or symbol Postgres can't store is written as JSON, so the run log can store it.
 function label(value: unknown, index: number): string {
   const entry = value as { code?: unknown; symbol?: unknown } | null;
   const named = (text: string) => (isStorableText(text) ? `'${text}'` : JSON.stringify(text));

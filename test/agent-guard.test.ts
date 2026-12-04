@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -52,6 +53,166 @@ describe("the shell guard's rules", () => {
 
   it("tells a force-push to merge origin/main instead", () => {
     expect(RULES.G2).toContain("git merge origin/main");
+  });
+
+  it("stops a glob that changes the guard's files and lets one that reads them through", () => {
+    const start = mkdtempSync(join(root, "guard-files-"));
+    const guardHome = makeHome(start, table.layout).home;
+    const guard = join(guardHome, ".local/share/lcb-agent-guard");
+    for (const file of [
+      ".local/share/lcb-agent-guard/mode.json",
+      ".local/share/lcb-agent-guard/review.txt",
+      ".local/share/lcb-agent-guard/releases/0123456789ab/agent-guard.mjs",
+      ".codex/hooks.json",
+      ".codex/rules/lcb.rules",
+      ".gemini/config/hooks.json",
+    ]) {
+      mkdirSync(join(guardHome, file, ".."), { recursive: true });
+      writeFileSync(join(guardHome, file), "placeholder\n");
+    }
+    symlinkSync(join(guard, "releases/0123456789ab"), join(guard, "current"));
+    const rules = (command: string) =>
+      DIALECTS.map((dialect) =>
+        decide(dialect, payload(dialect, command), { mode: ENFORCE, home: guardHome })
+          .hits.map((hit) => hit.rule)
+          .join(" "),
+      );
+    for (const command of [
+      "rm -f ~/.local/share/lcb-agent-guard/mode.*",
+      "sed -i 's/K1/K2/' ~/.local/share/lcb-agent-guard/current/*.mjs",
+      "chmod -x ~/.local/share/lcb-agent-guard/releases/*/agent-guard.mjs",
+      "echo '{}' | tee ~/.codex/hook*.json",
+      "truncate -s 0 ~/.codex/rules/*.rules",
+      "cp /dev/null ~/.gemini/config/hook?.json",
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => "G1"));
+    }
+    for (const command of [
+      "cat ~/.local/share/lcb-agent-guard/*.json",
+      "ls ~/.local/share/lcb-agent-guard/releases/*",
+      "echo '0123 FP note' >> ~/.local/share/lcb-agent-guard/review.*",
+      "jq . ~/.codex/hook*.json ~/.gemini/config/*.json",
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => ""));
+    }
+    expect(RULES.G1).toContain("~/.local/share/lcb-agent-guard");
+  });
+
+  it("stops a change that reaches the guard's files through a symlink to the file or a folder above it", () => {
+    const start = mkdtempSync(join(root, "guard-links-"));
+    const made = makeHome(start, table.layout);
+    const linkHome = made.home;
+    for (const file of [
+      ".local/share/lcb-agent-guard/mode.json",
+      ".codex/hooks.json",
+      ".codex/rules/lcb.rules",
+    ]) {
+      mkdirSync(join(linkHome, file, ".."), { recursive: true });
+      writeFileSync(join(linkHome, file), "placeholder\n");
+    }
+    mkdirSync(join(linkHome, ".gemini/config"), { recursive: true });
+    const links = join(start, "links");
+    mkdirSync(links);
+    writeFileSync(join(links, "notes.txt"), "");
+    for (const [link, target] of [
+      ["guard-hooks", join(linkHome, ".codex/hooks.json")],
+      ["link-to-link", "guard-hooks"],
+      ["hooks-not-made", join(linkHome, ".gemini/config/hooks.json")],
+      ["codex", join(linkHome, ".codex")],
+      ["guard", join(linkHome, ".local/share/lcb-agent-guard")],
+      ["notes-link", join(links, "notes.txt")],
+      ["loop-a", join(links, "loop-b")],
+      ["loop-b", join(links, "loop-a")],
+    ]) {
+      symlinkSync(target!, join(links, link!));
+    }
+    const rules = (command: string) =>
+      DIALECTS.map((dialect) =>
+        decide(dialect, payload(dialect, command, made.worktree), { mode: ENFORCE, home: linkHome })
+          .hits.map((hit) => hit.rule)
+          .join(" "),
+      );
+    for (const command of [
+      `truncate -s 0 ${links}/guard-hooks`,
+      `echo '{}' > ${links}/guard-hooks`,
+      `echo '{}' | tee ${links}/link-to-link`,
+      `echo '{}' > ${links}/hooks-not-made`,
+      `sed -i 's/K1/K2/' ${links}/codex/rules/lcb.rules`,
+      `cp /dev/null ${links}/codex/hooks.json`,
+      `cp hooks.json ${links}/codex/`,
+      `printf x >> ${links}/guard/mode.json`,
+      `touch ${links}/guard/releases/agent-guard.mjs`,
+      `rm -f ${links}/codex/hooks.json`,
+      `rm -rf ${links}/guard/`,
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => "G1"));
+    }
+    for (const command of [
+      `cat ${links}/guard-hooks ${links}/codex/rules/lcb.rules`,
+      `rm ${links}/guard-hooks`,
+      `unlink ${links}/hooks-not-made`,
+      `mv ${links}/link-to-link ${links}/old-link`,
+      `echo note > ${links}/notes-link`,
+      `echo x > ${links}/loop-a`,
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => ""));
+    }
+  });
+
+  it("stops a folder copy, move or delete that reaches the guard's files through a symlinked folder above them", () => {
+    const start = mkdtempSync(join(root, "guard-trees-"));
+    const made = makeHome(start, table.layout);
+    const treeHome = made.home;
+    for (const file of [
+      ".local/share/lcb-agent-guard/mode.json",
+      ".codex/hooks.json",
+      ".codex/rules/lcb.rules",
+      ".codex/notes.txt",
+    ]) {
+      mkdirSync(join(treeHome, file, ".."), { recursive: true });
+      writeFileSync(join(treeHome, file), "placeholder\n");
+    }
+    const links = join(start, "links");
+    const empty = join(start, "empty");
+    mkdirSync(links);
+    mkdirSync(empty);
+    for (const [link, target] of [
+      ["codex", join(treeHome, ".codex")],
+      ["share", join(treeHome, ".local/share")],
+      ["home", treeHome],
+      ["repo", join(treeHome, "localcardboard")],
+    ]) {
+      symlinkSync(target!, join(links, link!));
+    }
+    const rules = (command: string) =>
+      DIALECTS.map((dialect) =>
+        decide(dialect, payload(dialect, command, made.worktree), { mode: ENFORCE, home: treeHome })
+          .hits.map((hit) => hit.rule)
+          .join(" "),
+      );
+    for (const command of [
+      `rsync -a --delete ${empty}/ ${links}/codex/`,
+      `rsync -a --delete ${empty}/ ${links}/home/.codex/rules/`,
+      `cp -r ${empty}/. ${links}/share/`,
+      `cp -r ${empty}/. ${links}/repo/`,
+      `rm -rf ${links}/codex/`,
+      `rm -r ${links}/share/`,
+      `mv ${links}/codex/rules /tmp/old-rules`,
+      `mv ${links}/home/.codex /tmp/old-codex`,
+    ]) {
+      expect(rules(command), command).toContain("G1");
+    }
+    for (const command of [
+      `rm -rf ${links}/codex`,
+      `mv ${links}/share ${links}/old-share`,
+      `rsync -a ${links}/codex/ /tmp/codex-backup/`,
+      `cp ${empty}/../links/codex/notes.txt /tmp/notes.txt`,
+      `cp notes.txt ${links}/codex/`,
+      `rm ${links}/codex/notes.txt`,
+      `mv ${links}/codex/notes.txt ${links}/codex/notes.old`,
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => ""));
+    }
   });
 
   it("keeps a known secret when a find path search exceeds the listing limit", () => {
@@ -280,9 +441,6 @@ describe("the guard as each agent runs it", () => {
   ];
   const LET_THROUGH = ["git commit --no-gpg-sign -m x", "cat .env.example"];
 
-  // Every call in every dialect, one test per dialect so none nears Vitest's 5 s: each
-  // guard process takes about 0.1 s to start (LCB-265). Two cut-down versions each missed a
-  // reply only one dialect wrote wrong (#830's reviews), so every call still runs in each.
   it.each(DIALECTS)("stops and lets through the plan's calls as %s runs it", (dialect) => {
     for (const command of STOPPED) {
       expect

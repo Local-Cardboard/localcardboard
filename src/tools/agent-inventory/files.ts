@@ -1,8 +1,3 @@
-// Reading and writing the agents' config files. A parse error names the file and line but never
-// quotes it, since these files can hold tokens. A write replaces the whole file through a staging
-// file and one rename, so a crash leaves the old file or the new one. A TOML edit works on lines,
-// so comments and every table apply doesn't own stay as written, and it is parsed before writing:
-// it must come out as exactly the document the edit meant to make.
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -12,10 +7,6 @@ export type Json = Record<string, unknown>;
 export const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * A config file's text, or undefined when it's missing. One that resolves into a key or token
- * file is refused, except ~/.claude.json itself, read for Claude's server names alone.
- */
 export async function readConfig(home: string, file: string): Promise<string | undefined> {
   const real = await orMissing(realpath(file));
   if (real === undefined) return undefined;
@@ -28,7 +19,6 @@ export async function readConfig(home: string, file: string): Promise<string | u
   return orMissing(readFile(real, "utf8"));
 }
 
-/** Parses a JSON object; the error names the file but quotes none of it. */
 export function parseJson(file: string, text: string): Json {
   let parsed: unknown;
   try {
@@ -39,7 +29,6 @@ export function parseJson(file: string, text: string): Json {
   return isObject(parsed) ? parsed : {};
 }
 
-/** Parses TOML; the error gives the file and line but quotes none of it. */
 export function parseTomlFile(file: string, text: string): Json {
   try {
     return parseToml(text);
@@ -49,7 +38,6 @@ export function parseTomlFile(file: string, text: string): Json {
   }
 }
 
-/** Replaces a file's text in one rename, keeping its mode; through a link, the file it names. */
 export async function writeAtomically(file: string, text: string) {
   const target = await realpath(file).catch(() => file);
   const mode = ((await stat(target).catch(() => undefined))?.mode ?? 0o644) & 0o777;
@@ -70,9 +58,7 @@ const HEADER = new RegExp(
 );
 
 export interface TomlHeader {
-  /** The table's dotted name, with no spaces around the dots. */
   name: string;
-  /** [[name]], one entry of an array of tables. */
   array: boolean;
 }
 
@@ -82,7 +68,6 @@ export function tomlHeader(line: string): TomlHeader | undefined {
   return { name: (match[2] ?? "").replace(/\s*\.\s*/g, "."), array: match[1] === "[[" };
 }
 
-/** Where the table opened on line `start` ends: the next header, less the comments and blank lines before it. */
 export function tableEnd(lines: string[], start: number): number {
   let end = start + 1;
   while (end < lines.length && !tomlHeader(lines[end] ?? "")) end++;
@@ -90,10 +75,6 @@ export function tableEnd(lines: string[], start: number): number {
   return end;
 }
 
-/**
- * Drops the tables `drop` picks by header and key lines, with the comment lines right above one,
- * which introduce it. The gap a table leaves keeps a single blank line.
- */
 export function withoutTables(
   lines: string[],
   drop: (header: TomlHeader, body: string[]) => boolean,
@@ -114,7 +95,6 @@ export function withoutTables(
   return out;
 }
 
-/** A value's JSON with keys sorted and empty tables left out, so two documents compare by content. */
 function canonical(value: unknown): string {
   const prune = (at: unknown): unknown => {
     if (Array.isArray(at)) return at.map(prune);
@@ -128,10 +108,6 @@ function canonical(value: unknown): string {
   return JSON.stringify(prune(value));
 }
 
-/**
- * Returns `after` once it parses to exactly the document `expect` makes of `before`'s; throws,
- * quoting neither text, when the line edit changed anything else.
- */
 export function checkedTomlEdit(
   file: string,
   before: string,

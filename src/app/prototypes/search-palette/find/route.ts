@@ -1,7 +1,3 @@
-// Throwaway (prototype only): sets and shops for the palette's Sets and Shops pills.
-// Sets from card_set, shops from data/shops.json; a plain name match, no ranking work.
-// ?recommended=1 gives what the pill recommends before anything is typed: the five newest
-// main sets, or every listed shop with its hours (the palette orders them by open now).
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";

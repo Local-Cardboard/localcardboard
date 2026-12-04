@@ -1,9 +1,5 @@
 "use client";
 
-// Home screen prototype's search palette: unified expanding bar with C2 horizontal-only
-// spring bounce, smooth ease-out vertical drop, transitions-pro gooey Advanced button
-// morph, small-group staggered entrance with smooth fade-out, and transitions-dev clear
-// dissolve and sliding scope tabs.
 import * as React from "react";
 import {
   ArrowDownIcon,
@@ -49,8 +45,6 @@ export type Anchor = { top: number; left: number; width: number; height: number 
 type Answer = { mode: "name" | "syntax"; names: Suggestion[]; confident: boolean; text: string };
 
 const EMPTY_ANSWER: Answer = { mode: "name", names: [], confident: false, text: "" };
-// Stock and shop prices change, so a card's printings are asked for again once they are five
-// minutes old. The old answer shows until the new one arrives.
 const PRINTINGS_LIFETIME_MS = 5 * 60_000;
 const printingsCache = new Map<string, Promise<CardPrintingsResponse | null>>();
 const printingsValueCache = new Map<string, { data: CardPrintingsResponse | null; at: number }>();
@@ -100,7 +94,6 @@ async function ask(text: string): Promise<SuggestResponse> {
   return response.json() as Promise<SuggestResponse>;
 }
 
-// Keep previous names on show between keystrokes so the list and card do not blink out.
 function useSuggest(text: string, distance: PaletteDistance): Answer {
   const [answer, setAnswer] = React.useState<Answer>(EMPTY_ANSWER);
   const trimmed = text.trim();
@@ -233,7 +226,6 @@ function useDetail<T>(kind: "set" | "shop", key: string): T | undefined {
 type FoundState = { scope: Scope; text: string; items: (SetItem | ShopItem)[] };
 const EMPTY_FOUND: FoundState = { scope: "cards", text: "", items: [] };
 
-// Sets or shops for typed text from the prototype lookup route.
 function useFind(scope: Scope, text: string): FoundState {
   const [found, setFound] = React.useState<FoundState>(EMPTY_FOUND);
   const trimmed = text.trim();
@@ -295,7 +287,6 @@ function useRecommended(scope: Scope): unknown[] {
   return got && got.scope === scope ? got.items : [];
 }
 
-// Recently viewed picks kept in localStorage; ?recent=none starts empty.
 export type Recent =
   | { kind: "card"; text: string; card: Suggestion }
   | { kind: "syntax"; text: string }
@@ -335,8 +326,8 @@ function writeRecent(next: Recent[]) {
   recentCacheParsed = next;
   try {
     localStorage.setItem(RECENT_KEY, raw);
-  } catch {
-    // Storage unavailable; in-memory cache still holds the list.
+  } catch (error) {
+    if (!(error instanceof DOMException) && !(error instanceof ReferenceError)) throw error;
   }
   notifyRecentListeners();
 }
@@ -440,7 +431,6 @@ export function useRecentlyViewed() {
   return { recent, add };
 }
 
-// What a pick writes into the bar: card name, typed syntax, or set:/shop: search word.
 export function barTextOf(r: Recent): string {
   if (r.kind === "set") return `set:${r.set.code}`;
   if (r.kind === "shop") return `shop:${r.shop.key}`;
@@ -473,8 +463,6 @@ function Hints() {
   );
 }
 
-// Type roles (DESIGN.md, "Typography"): a set's or shop's name in a row, a message in the
-// list, and a row's trailing detail.
 const plainText = "min-w-0 truncate text-palette-row";
 const note = "px-2 py-2 text-palette-body text-muted-foreground";
 const trailing = "ml-auto shrink-0 text-palette-body";
@@ -485,9 +473,6 @@ const SCOPES: { id: Scope; label: string }[] = [
   { id: "shops", label: "Shops" },
 ];
 
-// Sliding tabs (transitions.dev Tabs sliding) for small option sets: scope pills here,
-// distance in the Home screen's search area. Fixed-geometry tracks let the thumb move
-// via CSS transform with zero DOM reads or forced reflows on mount.
 const TAB_WIDTH_PX = 66;
 const TAB_TRACK_PAD_PX = 2;
 
@@ -587,7 +572,6 @@ function Pills({ scope, onScope }: { scope: Scope; onScope: (s: Scope) => void }
   );
 }
 
-// A preview pane's metadata and address lines, and its glance details.
 const paneText = "text-palette-body text-muted-foreground";
 const paneCaption = "text-palette-caption text-muted-foreground";
 
@@ -658,7 +642,6 @@ function SetPane({ set }: { set: SetItem }) {
         <div className="mb-2 flex h-8 items-center">
           {d?.symbol && (
             <>
-              {/* Original Scryfall set symbol SVG. */}
               {/* oxlint-disable-next-line next-plugin/no-img-element */}
               <img src={d.symbol} alt="" className="h-8 w-auto max-w-12 object-contain" />
             </>
@@ -945,9 +928,6 @@ function useViewport(active: boolean) {
   );
 }
 
-// Evaluates cubic-bezier(x1, y1, x2, y2) at normalized time p in [0, 1] so WAAPI
-// clip-path, horizontal bounce, header glide, and gooey Advanced button motion stay
-// frame-locked on the compositor with zero layout.
 function makeCubicBezier(x1: number, y1: number, x2: number, y2: number) {
   return (p: number): number => {
     if (p <= 0) return 0;
@@ -977,17 +957,12 @@ function frameTimes(totalMs: number): number[] {
   return times;
 }
 
-// The takeover's timing, read from the motion tokens (prototype.css, "Search takeover
-// choreography") as each open or close starts, so CSS and the WAAPI clock share one source.
 type TakeoverMotion = {
-  // The bar widens over openMs; the body drops over openMs after dropDelayMs.
   openMs: number;
   dropDelayMs: number;
-  // One stagger before the bar lands: the Advanced button lands and the shadow is full.
   settleMs: number;
   staggerMs: number;
   closeMs: number;
-  // Open only: the subtle horizontal bounce. The close never overshoots.
   spring: (p: number) => number;
   ease: (p: number) => number;
 };
@@ -1015,8 +990,6 @@ function readCssNum(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// A length token in px: rem resolves against the root font size. Before the document exists
-// (server render), or for a calc() or var() value, the fallback stands in.
 function readCssLength(name: string, fallback: number): number {
   if (typeof document === "undefined") return fallback;
   const root = getComputedStyle(document.documentElement);
@@ -1071,10 +1044,6 @@ type GooMetrics = {
   filterW: number;
 };
 
-// Child of DialogPopup so refs are attached on the render Base UI mounts the portal.
-// Synchronizes clip-path expansion (with C2 horizontal-only spring bounce inside the 6px
-// bleed pad), smooth ease-out vertical drop, shadow, header glide, and the transitions-pro
-// SVG gooey morph on one WAAPI clock.
 function TakeoverStage({
   open,
   clipL,
@@ -1163,13 +1132,11 @@ function TakeoverStage({
     const run: Animation[] = [];
     const WALL_H = 36;
     const m = readTakeoverMotion();
-    // The clip's corner follows --radius-5xl, the border layer's corner, at any root font size.
     const corner = readCssLength("--radius-5xl", 20).toFixed(2);
 
     if (open) {
       cancelAll();
       const openTotal = m.dropDelayMs + m.openMs;
-      // The goo layer fades out over one stagger, half a stagger before the button lands.
       const gooFadeEnd = m.settleMs - m.staggerMs / 2;
 
       const clipFrames: Keyframe[] = [];
@@ -1424,8 +1391,6 @@ function TakeoverStage({
   );
 }
 
-// transitions-dev 13-input-clear-dissolve: runs the per-word glow streak, downward text
-// fly-out, and downward placeholder entry on Clear; cancels immediately on typing.
 function useClearDissolve({
   inputRef,
   wrapRef,
@@ -1798,7 +1763,6 @@ function PaletteInner({
           <span className="flex size-4 shrink-0 items-center justify-center">
             {s.symbol && (
               <>
-                {/* Original Scryfall set symbol SVG. */}
                 {/* oxlint-disable-next-line next-plugin/no-img-element */}
                 <img src={s.symbol} alt="" className="max-h-4 max-w-4 object-contain" />
               </>
@@ -1971,7 +1935,6 @@ function PaletteInner({
                         <span className="flex size-4 shrink-0 items-center justify-center">
                           {s.symbol && (
                             <>
-                              {/* Original Scryfall set symbol SVG. */}
                               {/* oxlint-disable-next-line next-plugin/no-img-element */}
                               <img
                                 src={s.symbol}
@@ -2053,9 +2016,6 @@ function PaletteInner({
   );
 }
 
-// Unified expanding search bar takeover: the resting pill expands horizontally with a
-// subtle C2 bounce while the Advanced search button gooey-morphs into the trailing slot,
-// the screen dims to 60% (no blur), and the results body drops down smoothly.
 export function Palette({
   open,
   openKey,
@@ -2095,10 +2055,6 @@ export function Palette({
   );
   const viewport = useViewport(open);
 
-  // The open palette's size comes from --search-palette-width, --search-palette-height and
-  // --search-palette-header-height (720 x 576, 48px header), so the detail pane's 324px leaves
-  // the main column its 396px. Read once per open (openKey rises with each one) and kept while
-  // closing, so the close animates from the size the palette opened at, at any root font size.
   const [paletteSize, setPaletteSize] = React.useState({
     openKey: -1,
     width: 720,

@@ -29,7 +29,6 @@ const LANGUAGE_SPELLINGS: Record<ScryfallLanguage, string[]> = {
   tlh: ["klingon"],
 };
 
-// Every language: lang:any, or lang:all, as on Scryfall.
 export const ANY_LANGUAGE = "any";
 
 type LanguageValue = ScryfallLanguage | typeof ANY_LANGUAGE;

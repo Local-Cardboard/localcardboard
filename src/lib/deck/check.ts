@@ -7,7 +7,6 @@ import { readWrittenCards, writtenCards, type WrittenCard } from "@/db/written-c
 import { coverDeck, type DeckCover, type Need, type PrintingMode } from "./cover";
 import { includedSections, type DeckEntry, type DeckList, type OptionalSection } from "./deck-list";
 
-// Every read of a check shares one time limit, as a search's do (decision 71).
 const TIME_LIMIT_MS = 5_000;
 
 export interface DeckCheckOptions {
@@ -27,15 +26,11 @@ export type DeckCheck =
   | {
       ok: true;
       entries: CheckedEntry[];
-      // Only the shops the stock read reached.
       cover: DeckCover<FoundShop>;
-      // The counted shops past the stock read's most lines, which are not ranked.
       shopsLeftOut: number;
     }
   | { ok: false; refusal: "timed-out" };
 
-// Checks a deck (decision 127): finds its counted entries' cards and ranks the counted
-// shops by the copies they cover.
 export async function checkDeck(
   db: Db,
   deck: DeckList,
@@ -87,7 +82,6 @@ export async function checkDeck(
     const shops = readCountedShops(found!.shops);
     const reached = shopsBefore(shops, stock.firstShopLeftOut);
     const cover = coverDeck(needs, stock.copies, reached, mode);
-    // Ranking counts against the time limit too.
     if (performance.now() >= deadline) return { ok: false, refusal: "timed-out" };
     return { ok: true, entries, cover, shopsLeftOut: shops.length - reached.length };
   } catch (error) {
@@ -96,9 +90,6 @@ export async function checkDeck(
   }
 }
 
-// The shops before the first one the stock read left out, both in the counted shops'
-// order; none when that shop is no longer counted, so no shop is shown covering nothing
-// it wasn't read for.
 function shopsBefore(shops: FoundShop[], leftOut: string | null): FoundShop[] {
   if (leftOut === null) return shops;
   return shops.slice(

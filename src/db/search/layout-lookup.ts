@@ -2,9 +2,6 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { inList } from "./compare";
 
-// The printing's layout: what the layout words (layouts.ts), the type rules
-// (type-rules.ts) and the extras hidden by default (extras.ts) share.
-
 export const DOUBLE_FACED_TOKEN = "double_faced_token";
 const TOKEN_LAYOUTS = ["token", DOUBLE_FACED_TOKEN];
 

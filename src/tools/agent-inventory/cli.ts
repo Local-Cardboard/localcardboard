@@ -1,12 +1,3 @@
-// Brings this server's agents in line with the agent inventory (~/.agents/inventory.toml).
-//   npm run agents:plan                      what would change, and what needs a person
-//   npm run agents:apply                     back up, then change until nothing is left to do
-//   npm run agents:rollback -- <backup>      put back everything a backup holds
-//   npm run agents:snapshot                  the listing a rollback is checked against
-// --part skills|mcp|plugins limits plan and apply to one part (repeat it for more).
-// --home <dir> and --inventory <file> point it at a sandbox. It prints no secret and never
-// writes inside ~/.codex/plugins/cache. Changes to T3's shared list come back as
-// t3_mcp_server_update calls for the agent running apply to make.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -49,7 +40,6 @@ export type Part = (typeof PARTS)[number];
 
 export interface Paths {
   home: string;
-  /** T3's Antigravity instance folders. */
   instances: string[];
   skills: Layout;
   mcp: McpPaths;
@@ -77,7 +67,6 @@ export interface Plan {
   problems: string[];
 }
 
-/** Passes allowed before apply gives up: an install can leave a policy file to write next pass. */
 const PASSES = 4;
 
 export async function plan(
@@ -87,7 +76,6 @@ export async function plan(
 ): Promise<Plan> {
   const steps: Step[] = [];
   const problems: string[] = [];
-  // Plugins first: a removed plugin can be what still supplies a skill or server.
   if (parts.includes("plugins")) {
     const found = planPlugins(inventory, await observePlugins(paths.plugins));
     steps.push(...found.steps.map((step) => ({ part: "plugins" as const, step })));
@@ -121,7 +109,6 @@ async function run(paths: Paths, inventory: Inventory, step: Step, env: NodeJS.P
   return runPluginStep(paths.plugins, step.step, env);
 }
 
-/** Changes the machine until only steps for an agent are left; returns those and the problems. */
 export async function apply(
   paths: Paths,
   inventory: Inventory,
@@ -144,7 +131,6 @@ export async function apply(
   throw new Error(`still ${steps.length} steps after ${PASSES} passes: ${left}`);
 }
 
-/** What a rollback needs beyond the files: what apply is about to remove through the agents' CLIs. */
 export function undoFor(steps: Step[]): Undo {
   const undo: Undo = {
     claudePlugins: [],
@@ -240,7 +226,6 @@ async function main() {
       process.exitCode = first.problems.length ? 1 : 0;
       return;
     }
-    // Backed up even when only T3's list changes: the manifest holds the calls that rebuild it.
     const { date, time } = stamp();
     const folder = await backup(
       paths,

@@ -2,8 +2,6 @@ import { sql } from "drizzle-orm";
 import { cardsWhoseEveryGame, reprint, setCount } from "./card-printings";
 import type { WordGroup } from "./word-group";
 
-// Reprints and first prints (#125), as Scryfall answers them (research note §2,
-// "Reprints and first prints").
 export const reprintWords: WordGroup = {
   isWords: {
     reprint: () => reprint,

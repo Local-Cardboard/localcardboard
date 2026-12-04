@@ -9,8 +9,6 @@ import type { StagingTable } from "./staging";
 export const MTGJSON_SOURCE = "mtgjson";
 
 export const PRICE_STAGING = {
-  // Both ID lists, with no key: an MTGJSON ID listed twice, in one list or both, is
-  // staged twice, and applyPrices decides what it links to (decision 39).
   identifiers: {
     name: "mtgjson_identifier_staging",
     columns: { uuid: "uuid", scryfall_id: "uuid" },
@@ -21,42 +19,28 @@ export const PRICE_STAGING = {
   },
 } as const satisfies Record<string, StagingTable>;
 
-// What the reading step found, before anything is linked to printings.
 type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
   mtgjsonVersion: string;
 };
 
 export type PriceCounts = ReadingCounts & {
-  // Set when --allow-missing let a large drop through.
   brakeOverridden?: BrakeShare[];
-  // Price rows whose MTGJSON ID isn't linked to a printing in our catalogue.
   notInCatalogue: number;
-  // Printing and finish pairs dropped because the printing doesn't come in that finish.
   finishNotOnPrinting: number;
   added: number;
   changed: number;
-  // Same price, newer date.
   redated: number;
-  // Stored prices with no price in this file, left with their old date.
   keptFromBefore: number;
 };
 
 export interface ApplyPricesOptions {
-  // MTGJSON's date for the file, from Meta.json.
   date: string;
-  // The price file, which odd records name.
   fileUri: string;
   reading: ReadingCounts;
-  // The reading's odd records: faces that disagree on a price are added to them.
   odd: OddRecordList;
-  // Odd TCGplayer rows that still name their printing and finish.
   skippedPrices: readonly SkippedPrice[];
 }
 
-// Links the staged prices to printings and applies them, in the run's transaction:
-// checks each printing's finishes, treats faces that disagree as odd records,
-// inserts new prices, updates changed ones, re-dates unchanged ones, and never
-// replaces a price with an older one. Any error rolls all of it back.
 export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<PriceCounts> {
   const date = sql`${options.date}::date`;
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
@@ -129,10 +113,6 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
           AND NOT EXISTS (SELECT 1 FROM card_price t WHERE ${match})
         RETURNING 1`,
   );
-  // Prices the file had but skipped (odd, withheld, or faces disagreeing) aren't
-  // "kept": they're listed in oddRecords instead. A withheld price names every printing
-  // its ID was listed with. An odd row too broken to name its printing can't be told
-  // apart from a missing one.
   const skipped = [...options.skippedPrices, ...withheld].map(
     ({ uuid, finish }) => sql`(${uuid}::uuid, ${finish}::text)`,
   );
@@ -165,12 +145,6 @@ export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<
   };
 }
 
-// An MTGJSON ID listed twice, in one ID list or both, links once when both listings name
-// one Scryfall ID. Listed with different ones, it names no one printing, so its prices
-// are withheld: taken out of staging and listed as odd records, as the reader skips a row
-// it can't read, and each printing it names keeps its market prices as they were
-// (decision 39). Afterwards each staged price joins at most one staged ID row. Only an
-// ID listed twice costs more than one pass over the ID lists.
 async function withholdAmbiguous(tx: Db, options: ApplyPricesOptions): Promise<SkippedPrice[]> {
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
   const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);
@@ -210,8 +184,6 @@ export function mtgjsonDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
 }
 
-// TCGplayer's market price for the printing in one finish (decision 65's `usd` on a
-// copy): null when there is none.
 export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
   return sql`(SELECT price FROM card_price
     WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish})`;
@@ -221,8 +193,6 @@ export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
 // foil, else the etched (measured Nov 1, 2026; research note §2, "Prices").
 const PRINTING_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil", "etched"];
 
-// The printing's one market price, as Scryfall's `usd` reads it for a printing: null
-// when it has none.
 export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
   const inOrder = PRINTING_PRICE_ORDER.map((finish) => marketPrice(scryfallId, sql`${finish}`));
   const prices = sql.join(inOrder, sql`, `);
@@ -237,7 +207,6 @@ export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
 // TRUE keeps each a test, as stock.ts's shownShops does: as a plain condition Postgres
 // may run it as a join, one index lookup for each copy again.
 
-// For the printing in one finish, as marketPrice reads its price.
 export function marketPriceMeets(
   scryfallId: SQLWrapper,
   finish: SQLWrapper,
@@ -248,7 +217,6 @@ export function marketPriceMeets(
     WHERE provider = ${PROVIDER} AND ${meets})) IS TRUE`;
 }
 
-// For the printing's one market price, as printingMarketPrice reads it.
 export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: SQL) => SQL): SQL {
   const onePrice = marketPricesByFinish(PRINTING_PRICE_ORDER);
   const meets = test(sql`one_price.price`);
@@ -256,9 +224,6 @@ export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: S
     WHERE ${meets})) IS TRUE`;
 }
 
-// Every printing's one market price, from these finishes in this order, the first it
-// has, as a subquery with columns scryfall_id and price; a printing with none in them
-// has no row. cheapest:usd reads it with the nonfoil price, else the foil.
 export function marketPricesByFinish(finishes: readonly Finish[]): SQL {
   const finishList = sql.join(
     finishes.map((finish) => sql`${finish}`),

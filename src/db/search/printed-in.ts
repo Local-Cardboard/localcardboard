@@ -40,8 +40,6 @@ function printedIn(typed: Term): SQL {
   return sql`CASE WHEN ${aSetNamed(term.value)} THEN ${inSet} ELSE ${other} END`;
 }
 
-// The printings in the game, set type or rarity the value names, read in that order;
-// none for any other value.
 function otherPlace(term: Term): SQL | undefined {
   const game = canonicalValue("game", term.value);
   if (game !== undefined) return sql`${cardPrinting.games} ? ${game}`;
@@ -71,7 +69,7 @@ function rarityNamed(term: Term): string | undefined {
 
 // Any other value must be a set's code or whole name, as for s:. Scryfall finds nothing
 // for in:zzz, with no warning (t:pest or in:zzz finds the 8 Pests; Nov 2, 2026); we
-// ignore it with one (docs/agents/search-words.md, step 2).
+// ignore it with one.
 function setCheck(term: Term, typed: string): ValueCheck | undefined {
   if (otherPlace(term) !== undefined) return undefined;
   return {

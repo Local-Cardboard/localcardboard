@@ -34,7 +34,6 @@ const hiddenTagList = z.array(hiddenTag).superRefine((tags, ctx) => {
   });
 });
 
-// Throws one error listing every problem, each naming the entry it belongs to.
 export function parseHiddenTagFile(data: unknown): HiddenTag[] {
   const result = hiddenTagList.safeParse(data);
   if (result.success) return result.data;
@@ -49,7 +48,6 @@ export function parseHiddenTagFile(data: unknown): HiddenTag[] {
 
 let cachedFileIds: string[] | undefined;
 
-// The IDs data/hidden-tags.json hides, checked the first time they are asked for.
 export function hiddenTagIds(): string[] {
   cachedFileIds ??= parseHiddenTagFile(hiddenTagFile).map((entry) => entry.id);
   return cachedFileIds;

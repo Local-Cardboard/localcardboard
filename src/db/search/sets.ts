@@ -17,9 +17,6 @@ import {
 } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
-// Sets, collector numbers, set types and oracle IDs (#70), as Scryfall matches them
-// (research note §1.6, §1.14 and §2). A word that reads the set reads it from the set
-// table (decision 52), by the printing's set code.
 export const setWords: WordGroup = {
   conditions: {
     s: setCodeCondition,
@@ -51,8 +48,6 @@ function setsNamedBy(typed: readonly string[]): SQL {
   return sql`(${cardPrinting.setCode} IN (${codes}) OR ${byName})`;
 }
 
-// The extras rule qualifies each value by its code as typed before applying the
-// ordinary set lookup to that value. Printings can supply a code with no current set.
 export function anyPrintingInSetsNamedByCode(
   typed: readonly string[],
   printingCondition: SQL,
@@ -109,9 +104,6 @@ function collectorNumberCondition(term: Term): SQL {
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${typed})`;
 }
 
-// What a cn term compares the collector number's number with: its plain number or the
-// stat it names. Undefined when the term matches a whole collector number instead, as
-// such a term shows extras (extras.ts; LOC-134).
 export function collectorNumberCompared(term: Term): StatValue | undefined {
   if (term.form !== "plain") return undefined;
   const number = readNumberValue(term.value);
@@ -127,8 +119,6 @@ function setTypeCondition(term: Term): SQL {
   return setTypeIs(canonicalValue("st", term.value)!);
 }
 
-// `oracleid:` finds the card with that oracle ID, whatever its capitals. False for a
-// printing with none (decision 47), through the oracle ID index.
 function oracleIdCondition(term: Term): SQL {
   return sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`;
 }

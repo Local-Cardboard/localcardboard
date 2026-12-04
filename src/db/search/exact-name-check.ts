@@ -30,8 +30,6 @@ function readExactName(name: string) {
   return null;
 }
 
-// Read the spellings from Scryfall's data. Keep each printing's identity so a match
-// for a different printing with the same spelling cannot hide a miss.
 export async function checkExactNames(db: Db) {
   const printings = await rows<NamedPrinting>(
     db,

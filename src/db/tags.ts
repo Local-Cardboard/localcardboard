@@ -6,8 +6,6 @@ import { TAG_FILES, type TagTally } from "@/lib/scryfall/tags";
 import { count, countChanged, rows, type Db } from "./query";
 import type { StagingTable } from "./staging";
 
-// Each tag as we read it (a TagRead), its taggings included: a few thousand rows,
-// the longest about 1 MB.
 export const TAG_STAGING = {
   tags: {
     name: "scryfall_tag_staging",
@@ -16,9 +14,6 @@ export const TAG_STAGING = {
   },
 } as const satisfies Record<string, StagingTable>;
 
-// The staged tags whose IDs are stored as the other kind. A tag ID belongs to one file,
-// so applying one would mix the kinds: the save skips it as an odd record (decision 39),
-// and the other file's tag and taggings stay as stored.
 async function tagsStoredAsOtherKind(
   db: Db,
   kind: TagKind,
@@ -31,11 +26,6 @@ async function tagsStoredAsOtherKind(
   );
 }
 
-// A tag skipped as an odd record is still in the file, so it isn't removed (decisions
-// 39 and 57). Any line of it staged (its ID was on two lines) is dropped, and its stored
-// tag and taggings are staged as they are, so the merge leaves them alone and the brake
-// doesn't count them. One not stored stays out. A line too broken to show its tag ID
-// can't be matched, so that tag is gone for the night.
 async function keepSkippedTags(
   db: Db,
   kind: TagKind,
@@ -50,7 +40,6 @@ async function keepSkippedTags(
     sql`, `,
   );
   await db.execute(sql`DELETE FROM ${staging} WHERE id IN (${skipped})`);
-  // The stored tag as readTags gives it (a TagRead).
   await db.execute(sql`
     INSERT INTO ${staging} (id, data)
     SELECT t.id, jsonb_build_object(
@@ -66,30 +55,19 @@ async function keepSkippedTags(
 
 export type TagCounts = ReturnType<TagTally["summary"]> & {
   tagsAdded: number;
-  // Tags whose slug, label, aliases, description, parents or children changed.
   tagsChanged: number;
   tagsRemoved: number;
   taggingsAdded: number;
   taggingsRemoved: number;
-  // Set when --allow-missing let a large removal through.
   brakeOverridden?: BrakeShare[];
 };
 
 export interface ApplyTagsOptions {
   kind: TagKind;
-  // Let a run past the safety brake, after a person has checked the removals.
   allowMissing: boolean;
-  // What the run read from the file. The save adds to its odd records.
   tally: TagTally;
 }
 
-// Applies the staged tags of one file, in the run's transaction. First it waits for a
-// save of the other file under way to commit. Then it skips as odd records the tags whose
-// IDs are stored as the other kind, and stages the stored rows of every tag skipped, so
-// the merge leaves them as they are (decisions 39 and 57); an 11th odd record stops the run
-// here. Then it deletes the tags and taggings the file no longer holds, stops at the
-// safety brake, adds new ones and updates changed tags. Any error rolls all of it back
-// (decision 34).
 export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagCounts> {
   const { kind, tally } = options;
   // Both files write the tag table, and each skips the IDs the other holds. One save at a
@@ -104,7 +82,6 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
 
   const staging = sql.identifier(TAG_STAGING.tags.name);
   const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
-  // The staged tags as the tag table holds them, lists sorted.
   const aliases = sql`ARRAY(SELECT a FROM jsonb_array_elements_text(s.data->'aliases') a
                             ORDER BY a COLLATE "C")`;
   const parentIds = sql`ARRAY(SELECT p::uuid FROM jsonb_array_elements_text(s.data->'parentIds') p
@@ -124,16 +101,12 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
     FROM ${staging} s, jsonb_array_elements_text(s.data->'taggings') x`);
   await tx.execute(sql`ANALYZE scryfall_tagging_staged`);
 
-  // What the brake measures against: this kind's tags and taggings before the run.
   const tagsStored = await count(tx, sql`SELECT count(*) AS n FROM tag WHERE kind = ${kind}`);
   const taggingsStored = await count(
     tx,
     sql`SELECT count(*) AS n FROM tagging WHERE ${taggedColumn} IS NOT NULL`,
   );
 
-  // Tags and taggings no longer in the file are deleted, not marked missing as
-  // printings are (decision 33): nothing points at them (decision 57). Taggings go
-  // first, so a removed tag's are counted rather than lost to the cascade.
   const taggingsRemoved = await countChanged(
     tx,
     sql`DELETE FROM tagging t
@@ -150,9 +123,6 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
         RETURNING 1`,
   );
 
-  // The brake counts removals, not the net change, so a file that drops many taggings
-  // and adds as many still trips it. Tags count on their own: broad ones such as
-  // sacrifice-matters have no taggings.
   const shares = [
     { what: `${kind} tags`, wouldGo: tagsRemoved, outOf: tagsStored },
     { what: `${kind} taggings`, wouldGo: taggingsRemoved, outOf: taggingsStored },

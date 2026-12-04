@@ -26,18 +26,14 @@ export interface ImportOptions extends ImportFlags {
   client: HttpClient;
 }
 
-// How a run ended. An unchanged card file's run still refreshed sets, symbols and types.
 export type ScryfallOutcome = RunOutcome<ScryfallCounts, ScryfallCounts>;
 
-// The card file a run found, with the set list, card symbols and type catalogs, all
-// fetched and shape-checked before anything is downloaded.
 interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
   uri: string;
   updatedAt: Date;
   listing: BulkListing;
 }
 
-// The import and --check share this reader. M5 downloads new or redrawn symbols here (decision 4).
 function scryfallReader(client: HttpClient) {
   const tally = new PrintingTally();
   return {
@@ -45,7 +41,6 @@ function scryfallReader(client: HttpClient) {
     find: async (note?: (file: SourceFile) => void): Promise<ScryfallFile> => {
       const listing = await fetchBulkListing(client, "default_cards");
       const file = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
-      // Noted before the other lookups, so a run they fail still logs the card file.
       note?.(file);
       return {
         ...file,
@@ -64,7 +59,6 @@ function scryfallReader(client: HttpClient) {
   };
 }
 
-// Even when the Default Cards file is unchanged, refresh sets, symbols and types.
 function scryfallSource(
   client: HttpClient,
 ): ImportSource<ScryfallFile, ScryfallCounts, ScryfallCounts> {
@@ -81,8 +75,6 @@ function scryfallSource(
   };
 }
 
-// One run of `npm run import:scryfall`, through the import run: either everything is
-// applied or nothing is, and every run is logged. A failure is returned, not thrown.
 export function importScryfall(options: ImportOptions): Promise<ScryfallOutcome> {
   const { db, client, ...flags } = options;
   return runImport(db, scryfallSource(client), flags);
@@ -94,15 +86,11 @@ export interface CheckReport extends ReadingCounts {
   compressedBytes: number;
   sets: number;
   symbols: number;
-  // How many types each type catalog holds.
   types: Record<string, number>;
-  // Set codes used by printings but missing from the set list.
   setsNotListed: string[];
   peakMemoryMb: number;
 }
 
-// `--check`: the run's own reader against the real file, its printings drained instead
-// of staged, and nothing written to the database.
 export async function checkScryfall(client: HttpClient): Promise<CheckReport> {
   const { tally, find, read } = scryfallReader(client);
   const file = await find();

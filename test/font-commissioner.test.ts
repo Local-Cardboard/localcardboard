@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { brotliDecompressSync } from "node:zlib";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -646,5 +646,55 @@ describe("self-hosted Commissioner 1.012 font", () => {
     expect(getObjectStringProperty(localFontConfig!, "display")).toBe("swap");
     expect(getObjectStringProperty(localFontConfig!, "adjustFontFallback")).toBe("Arial");
     expect(getObjectStringProperty(localFontConfig!, "variable")).toBe("--font-sans");
+  });
+});
+
+function nextFontImports(path: string, source: string): string[] {
+  const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  return sourceFile.statements.flatMap((statement) => {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
+      return [];
+    }
+    const spec = statement.moduleSpecifier.text;
+    if (!spec.startsWith("next/font")) return [];
+    const clause = statement.importClause;
+    const named =
+      clause?.namedBindings && ts.isNamedImports(clause.namedBindings)
+        ? clause.namedBindings.elements.map(
+            (element) => (element.propertyName ?? element.name).text,
+          )
+        : [];
+    const names = [...(clause?.name ? [`default as ${clause.name.text}`] : []), ...named];
+    return [`${path}: ${spec} ${names.join(", ") || "(no binding)"}`];
+  });
+}
+
+const OPTICAL_SIZING_OFF = /font-optical-sizing\s*:\s*none|fontOpticalSizing\s*:\s*["'`]none["'`]/;
+
+describe("the site's fonts", () => {
+  it("loads Texturina from next/font/google and Commissioner from next/font/local, and no third family", () => {
+    const imports = globSync("src/**/*.{ts,tsx}").flatMap((path) =>
+      nextFontImports(path, readFileSync(path, "utf8")),
+    );
+    expect(imports.toSorted()).toEqual([
+      `${LAYOUT_PATH}: next/font/google Texturina`,
+      `${LAYOUT_PATH}: next/font/local default as localFont`,
+    ]);
+    const layout = readFileSync(LAYOUT_PATH, "utf8");
+    expect(layout.match(/\blocalFont\(/g)).toHaveLength(1);
+    expect(layout.match(/\bTexturina\(/g)).toHaveLength(1);
+    expect(
+      nextFontImports("x.tsx", 'import { Inter as Body, Texturina } from "next/font/google";'),
+    ).toEqual(["x.tsx: next/font/google Inter, Texturina"]);
+  });
+
+  it("never switches optical sizing off", () => {
+    const off = globSync("src/**/*")
+      .filter((path) => /\.(?:css|ts|tsx|js|mjs)$/.test(path))
+      .filter((path) => OPTICAL_SIZING_OFF.test(readFileSync(path, "utf8")));
+    expect(off).toEqual([]);
+    expect(OPTICAL_SIZING_OFF.test("h1 { font-optical-sizing: none; }")).toBe(true);
+    expect(OPTICAL_SIZING_OFF.test('style={{ fontOpticalSizing: "none" }}')).toBe(true);
+    expect(OPTICAL_SIZING_OFF.test("h1 { font-optical-sizing: auto; }")).toBe(false);
   });
 });

@@ -7,7 +7,6 @@ const databaseUrl = z
     error: "DATABASE_URL must start with postgres:// or postgresql://",
   });
 
-// Read on first use, not at import, so the web app runs without a database.
 export function getDatabaseUrl(env: Record<string, string | undefined> = process.env): string {
   const result = databaseUrl.safeParse(env.DATABASE_URL);
   if (!result.success) {

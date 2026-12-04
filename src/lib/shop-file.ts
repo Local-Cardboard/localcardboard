@@ -1,8 +1,6 @@
 import { z } from "zod";
 import { hasNulCharacter, hasUnpairedSurrogate } from "@/lib/parse";
 
-// The shape of data/shops.json, the source of truth for shops (docs/agents/data-sources.md).
-
 export const inventoryRoutes = [
   "none",
   "store_access",
@@ -24,7 +22,6 @@ export const eventFormats = [
   "other",
 ] as const;
 
-// Monday first, so a day's index + 1 is its ISO day of week.
 export const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof weekdays)[number];
 
@@ -41,12 +38,10 @@ const text = storable(z.string().min(1));
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be a 24-hour time like 18:00");
 
-// A closing time earlier than the opening time means after midnight.
 const openingSpan = z
   .tuple([time, time])
   .refine(([opens, closes]) => opens !== closes, "opening and closing times are the same");
 
-// Every day is listed; an empty list means closed that day.
 const hours = z.strictObject(
   Object.fromEntries(
     weekdays.map((day) => [
@@ -98,7 +93,6 @@ const shop = z
       .optional(),
     website: storable(z.url({ protocol: /^https?$/ })),
     location: z.strictObject({
-      // A box around the 50 states; enough to catch swapped or mistyped coordinates.
       lat: z.number().min(18).max(72),
       lng: z.number().min(-180).max(-64),
       source: z.enum(["census", "manual"]),
@@ -134,7 +128,6 @@ const shopFile = z.array(shop).superRefine((shops, ctx) => {
   });
 });
 
-// Throws one error listing every problem, each naming the shop it belongs to.
 export function parseShopFile(data: unknown): ShopEntry[] {
   const result = shopFile.safeParse(data);
   if (result.success) return result.data;

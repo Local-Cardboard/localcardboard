@@ -6,10 +6,6 @@ import type { TagKind } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
 import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
 
-// Function tags (#117) and art tags (#118), from Scryfall's tag files (decision 57),
-// as Scryfall's search matches them (research note scryfall-tags.md §8). The tags
-// data/hidden-tags.json lists are switched off (#122; decision 57): the search's
-// hidden tags, in its context.
 export const tagWords: WordGroup = {
   conditions: {
     function: functionTagCondition,
@@ -21,8 +17,6 @@ export const tagWords: WordGroup = {
   },
 };
 
-// `otag:burn` (and `function:`, `oracletag:`) finds the cards the tags it searches tag,
-// through their oracle IDs, so every printing of such a card.
 function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("function", term, hiddenTags);
   return sql`EXISTS (SELECT FROM ${tagging}
@@ -30,15 +24,8 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
       AND ${tagging.tagId} IN (${searched}))`;
 }
 
-// A printing whose picture a tag searched tags, in artTagCondition.
 const tagged = alias(cardPrinting, "tagged");
 
-// `art:squirrel` (and `atag:`, `arttag:`) finds the printings whose pictures the tags it
-// searches tag, through their illustration IDs, a two-faced printing's on either face
-// (research note §6), so only the printings with such a picture. The tagged printings
-// are found once for the whole search, not printing by printing: asked for each
-// printing, art:squirrel took over 5 seconds on the full card database, and art:animal
-// reaches over 13,000 pictures.
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
   return sql`${cardPrinting.scryfallId} IN (
@@ -100,12 +87,6 @@ function squashed(name: SQL): SQL {
   return sql`regexp_replace(lower(normalize(${name} COLLATE pg_c_utf8, NFD)), '[^[:alnum:]]', '', 'g')`;
 }
 
-// A tag name we don't have is ignored with a warning, where Scryfall finds nothing and
-// gives none (docs/agents/search-words.md step 2). A tag we have with no taggings
-// finds nothing, with no warning. A name whose every tag is hidden is ignored with a
-// warning too, saying so (#122; decision 57); one that also names a tag not hidden
-// searches that one, with no warning. The checks are made in order: any tag of that
-// name, then one not hidden.
 function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): ValueCheck[] {
   return [
     {

@@ -159,7 +159,6 @@ export function HomeScreenPrototype({
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // React handles its events on the document too: leave keys the bar already took alone.
       if (e.defaultPrevented) return;
       const t = e.target;
       const inField =

@@ -88,7 +88,6 @@ export function useCardPrintings(
   distance: Distance,
 ): CardPrintingsRequest {
   const key = card ? cacheKey(card.cardKey, card.face, distance) : "";
-  // Loaded data lives in printingsValueCache; this only records how the latest request ended.
   const [settled, setSettled] = React.useState<{ key: string; failed: boolean }>();
   const [attempt, setAttempt] = React.useState(0);
   const retry = React.useCallback(() => {
@@ -312,7 +311,6 @@ export function filterPrintings(
   );
 }
 
-/** Moves a flat index across sectioned visual grids while respecting row breaks between sections. */
 export function moveSectionedGridIndex(
   sectionLengths: readonly number[],
   currentIndex: number,

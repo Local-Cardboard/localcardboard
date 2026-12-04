@@ -3,9 +3,8 @@
 // syntax guide doesn't list them, and its set list doesn't carry them, so this is the
 // list measured on Scryfall's search on Nov 3, 2026, with `npm run scryfall:search`:
 // every value below finds the set it is listed under there, and nothing else (s:alpha
-// -s:lea and s:lea -s:alpha both give nothing, with extras and every game). How the
-// values were tried, and what wasn't, is in docs/research/scryfall-search.md §2, "Set
-// nicknames"; a nickname Scryfall adds later is missing until someone measures it. Each
+// -s:lea and s:lea -s:alpha both give nothing, with extras and every game);
+// a nickname Scryfall adds later is missing until someone measures it. Each
 // value is lower-case letters and digits, as setNicknameOf reads a value.
 export const SET_NICKNAMES: Record<string, string[]> = {
   "10e": ["tenth"],
@@ -167,7 +166,6 @@ export function squashed(value: string): string {
   return value.toLowerCase().replace(/[\s\-_.']/g, "");
 }
 
-// The code of the set a value names by one of Scryfall's nicknames, or undefined.
 export function setNicknameOf(value: string): string | undefined {
   return SET_OF_NICKNAME.get(squashed(value));
 }

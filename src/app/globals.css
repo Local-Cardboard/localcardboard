@@ -99,7 +99,6 @@
   }
 }
 
-/* Tier 2 semantic tokens. Components read these only, never a scale step. */
 :root {
   color-scheme: light;
 
@@ -155,7 +154,6 @@
   --out-of-stock-border: var(--sand-7);
   --out-of-stock-text: var(--sand-11);
 
-  /* Spacing ladder mirrored in Paper (4px base; matches Tailwind spacing 0.5..12). */
   --space-0-5: 0.125rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -170,7 +168,6 @@
   --space-11: 2.75rem;
   --space-12: 3rem;
 
-  /* Corner radius ladder codified from the Search Palette and Search Palette Printings boards. */
   --radius: 0.5rem;
   --radius-xs: 0.125rem;
   --radius-sm: 0.25rem;
@@ -182,7 +179,6 @@
   --radius-4xl: 1rem;
   --radius-5xl: 1.25rem;
 
-  /* Search palette container geometry (720x576 shell; 396px main + 324px detail). */
   --search-palette-width: 45rem;
   --search-palette-height: 36rem;
   --search-palette-header-height: var(--space-12);
@@ -197,64 +193,43 @@
      narrower, so 63 / 88 would crop a sliver off every image. */
   --card-aspect-ratio: 488 / 680;
 
-  /* Search palette type roles (DESIGN.md, "Typography"). Sizes are tuned to Commissioner's small
-     x-height (0.496 of the size): 13/15/17 px look like Material's 12/14/16 px set in Roboto. Line
-     heights sit on the 4 px grid. Use text-palette-<role>, which sets size, line height, weight and
-     letter spacing together; never text-xs/sm/base or a literal size inside the palette. */
-  /* Preview pane title: printing set, set or shop name. */
   --text-palette-title: 1.25rem;
   --text-palette-title--line-height: 1.75rem;
   --text-palette-title--font-weight: 600;
   --text-palette-title--letter-spacing: -0.01em;
-  /* Search and filter input text. */
   --text-palette-input: 1.0625rem;
   --text-palette-input--line-height: 1.5rem;
   --text-palette-input--font-weight: 400;
   --text-palette-input--letter-spacing: 0em;
-  /* Result row names: card (font-heading), set and shop (font-sans). */
   --text-palette-row: 1.0625rem;
   --text-palette-row--line-height: 1.5rem;
   --text-palette-row--font-weight: 400;
   --text-palette-row--letter-spacing: 0em;
-  /* Name and price inside a card, such as a shop stock card. Prices add tabular-nums. */
   --text-palette-card-title: 0.9375rem;
   --text-palette-card-title--line-height: 1.25rem;
   --text-palette-card-title--font-weight: 600;
   --text-palette-card-title--letter-spacing: -0.01em;
-  /* Buttons, links and the back control. */
   --text-palette-label: 0.9375rem;
   --text-palette-label--line-height: 1.25rem;
   --text-palette-label--font-weight: 500;
   --text-palette-label--letter-spacing: 0em;
-  /* Reading text: pane metadata, address lines, messages, a row's trailing details. */
   --text-palette-body: 0.9375rem;
   --text-palette-body--line-height: 1.25rem;
   --text-palette-body--font-weight: 400;
   --text-palette-body--letter-spacing: 0em;
-  /* Segmented tabs, group headings, keycaps and stock status. */
   --text-palette-label-sm: 0.8125rem;
   --text-palette-label-sm--line-height: 1rem;
   --text-palette-label-sm--font-weight: 500;
   --text-palette-label-sm--letter-spacing: 0.01em;
-  /* Glance metadata: shop-card details, hint labels, freshness, distance. Never a sentence. */
   --text-palette-caption: 0.8125rem;
   --text-palette-caption--line-height: 1rem;
   --text-palette-caption--font-weight: 400;
   --text-palette-caption--letter-spacing: 0em;
-  /* One headline number, such as cards in stock. Add tabular-nums. */
   --text-palette-stat: 1.5rem;
   --text-palette-stat--line-height: 2rem;
   --text-palette-stat--font-weight: 600;
   --text-palette-stat--letter-spacing: -0.02em;
 
-  /* Surface elevation, selection rings and image outlines (light). */
-  /* A translucent 1px ring draws each raised edge, so it works on any backdrop (no solid border).
-     Ring strengths are measured, not guessed (DESIGN.md, "Spacing, Radii, Containers and
-     Surfaces"): against --popover, 15% black renders at CIELAB ΔL* 13.3, at least --border's
-     12.6, and 19% at 16.9, at least --border-default's 16.5. Card drops follow Primer and Radix
-     Themes (6-12% black); the floating popover's wide drop is 25%. */
-  /* The popover's edge and its drops apart, for a surface that draws its edge on another layer
-     (the search palette, whose drops scale with its opening animation). */
   --popover-ring: rgb(0 0 0 / 0.15);
   --shadow-popover-drop: 0 20px 50px -12px rgb(0 0 0 / 0.25), 0 4px 16px -4px rgb(0 0 0 / 0.1);
   --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
@@ -265,60 +240,48 @@
     0 6px 12px -4px rgb(0 0 0 / 0.12);
   --shadow-primary-action: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 0 0 / 0.12);
   --shadow-kbd: inset 0 0 0 1px var(--border), 0 1px 0 var(--border-default);
-  /* A keycap's label, a touch wider than body text. */
   --tracking-kbd: 0.01em;
   --shadow-tab-active:
     inset 0 0 0 1px var(--accent-border), 0 1px 3px rgb(0 0 0 / 0.1),
     0 1px 2px -1px rgb(0 0 0 / 0.1);
-  /* A selected printing rises out of the grid while every other card settles back: no ring, no
-     gap. Clicks move it over --duration-fast / --ease-smooth-out; arrow keys and reduced motion
-     change it instantly. */
   --shadow-selected-card-drop: 0 10px 20px -8px rgb(0 0 0 / 0.4), 0 3px 6px -2px rgb(0 0 0 / 0.16);
   --shadow-selected-card: var(--shadow-selected-card-drop);
   --selected-card-lift: -0.25rem;
   --unselected-card-scale: 0.94;
   --image-outline: rgb(0 0 0 / 0.1);
 
-  /* Motion scale: transitions.dev's motion tokens (transitions-polish). Pick a token by what
-     the motion does, never by the nearest number (DESIGN.md, "Motion"). */
-  --duration-stagger: 40ms; /* per-item stagger offset */
-  --duration-micro: 80ms; /* intent delay, sequencing beat, shake segment */
-  --duration-quick: 150ms; /* modal/dropdown close, text swap, tooltip appear */
-  --duration-fast: 250ms; /* icon swap, modal/dropdown open, tabs sliding, page slide */
-  --duration-medium: 350ms; /* panel close, toast close */
-  --duration-slow: 400ms; /* panel open, skeleton reveal, input clear */
-  --duration-very-slow: 500ms; /* emphasis, badge appear, text reveal, success check */
-  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1); /* surface open + close, slide, resize */
-  --ease-in-out: ease-in-out; /* icon swap, text swap, text reveal */
-  --ease-out: ease-out; /* tooltip, hover and press colour changes */
-  --ease-linear: linear; /* shimmer, spinner, discrete visibility */
-  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1); /* badge pop open; entrances only */
-  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1); /* bouncy hover-out return */
-  --distance-micro: 4px; /* text swap, small group entrance */
-  --distance-small: 6px; /* error shake (small segment) */
-  --distance-base: 8px; /* page slide, badge reveal, error shake (large segment) */
-  --distance-medium: 12px; /* text reveal, input clear */
-  --distance-large: 30px; /* check badge appear */
-  --scale-large: 0.96; /* modal open / close */
-  --scale-medium: 0.97; /* dropdown open */
-  --scale-small: 0.98; /* tooltip open */
-  --scale-tiny: 0.99; /* dropdown close */
-  --blur-small: 2px; /* icon swap, text swap, input clear */
-  --blur-medium: 3px; /* page slide, text reveal */
-  --blur-large: 8px; /* success check open */
-  /* Skeleton pulse (transitions-dev skeleton loader): children fade 1 → 0.5 and back with
-     --ease-in-out, repeating until the content arrives. No scale duration runs a loop, so the
-     pulse names its own. */
+  --duration-stagger: 40ms;
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-very-slow: 500ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: ease-in-out;
+  --ease-out: ease-out;
+  --ease-linear: linear;
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1);
+  --distance-micro: 4px;
+  --distance-small: 6px;
+  --distance-base: 8px;
+  --distance-medium: 12px;
+  --distance-large: 30px;
+  --scale-large: 0.96;
+  --scale-medium: 0.97;
+  --scale-small: 0.98;
+  --scale-tiny: 0.99;
+  --blur-small: 2px;
+  --blur-medium: 3px;
+  --blur-large: 8px;
   --duration-skeleton-pulse: 1000ms;
   --skeleton-pulse-opacity: 0.5;
-  /* A wait shorter than this swaps straight to the content, with no skeleton. */
   --skeleton-show-delay: var(--duration-slow);
 }
 
 body {
   margin: 0;
-  /* Every page draws text thin and crisp, as the design pages do, and a
-     missing weight or italic shows instead of being faked. */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
@@ -493,10 +456,6 @@ body {
   --out-of-stock-border: var(--sand-7);
   --out-of-stock-text: var(--sand-11);
 
-  /* Dark surfaces keep black drops and a stronger white ring, as Primer and Radix Themes do: a
-     faint ring alone measured half as visible as dark --border-default. 17% white matches it
-     (ΔL* 17.4); 22% matches Primer's floating ring. Rings come before drops, so a drop never
-     paints over its ring. */
   --popover-ring: rgb(255 255 255 / 0.16);
   --shadow-popover-drop: 0 20px 50px -12px rgb(0 0 0 / 0.6);
   --shadow-popover: 0 0 0 1px var(--popover-ring), var(--shadow-popover-drop);
@@ -516,8 +475,6 @@ body {
   --image-outline: rgb(255 255 255 / 0.1);
 }
 
-/* Separate increased-contrast overrides per appearance (.dark wins after :root).
-   Border hierarchy stays ordered: --border === --separator < --border-default < --border-strong === --input. */
 @media (prefers-contrast: more) {
   :root {
     --primary: var(--broadwater-10);
@@ -529,15 +486,12 @@ body {
     --border-default: var(--sand-10);
     --border-strong: var(--sand-11);
     --input: var(--sand-11);
-    /* Rings follow the stronger borders, so a raised edge stays at least as visible as the
-       border it replaces (DESIGN.md, "Spacing, Radii, Containers and Surfaces"). Drops are unchanged. */
     --popover-ring: var(--border);
     --shadow-card:
       inset 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.1);
     --shadow-card-hover:
       inset 0 0 0 1px var(--border-default), 0 2px 4px rgb(0 0 0 / 0.08),
       0 6px 12px -4px rgb(0 0 0 / 0.12);
-    /* The selected printing's edge is the strong border; each theme keeps its own drop. */
     --shadow-selected-card: 0 0 0 1px var(--border-strong), var(--shadow-selected-card-drop);
   }
 
@@ -562,7 +516,7 @@ body {
 
 /* Forced colours (Windows high contrast) remove every box shadow, so the rings, the selected
    tab and the selected printing would lose their edge or their indicator. A system-colour
-   outline replaces them there (DESIGN.md, "Spacing, Radii, Containers and Surfaces"). It sits in
+   outline replaces them there. It sits in
    the utilities layer and skips a focused element, so a focus-visible:outline-* class still
    shows keyboard focus. It matches the bare utility only: a surface that reads a shadow token
    through var(), or applies it behind a variant such as hover:, adds the same outline itself. */

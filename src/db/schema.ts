@@ -25,8 +25,6 @@ import { eventFormats, inventoryRoutes, type Hours } from "@/lib/shop-file";
 import { foldLettersAndDigits, foldName, nameAsMatched, unaccentedLower } from "./fold";
 import { geographyPoint } from "./geography";
 
-// The extensions migration (written by hand) enables postgis and pg_trgm.
-
 export const inventoryRoute = pgEnum("inventory_route", inventoryRoutes);
 export const eventFormat = pgEnum("event_format", eventFormats);
 
@@ -46,9 +44,7 @@ export const shop = pgTable(
     timeZone: text("time_zone").notNull(),
     inventoryRoute: inventoryRoute("inventory_route").notNull().default("none"),
     listed: boolean().notNull().default(true),
-    // Null means the hours aren't known yet.
     hours: jsonb().$type<Hours>(),
-    // When hours and weekly events were last confirmed.
     scheduleCheckedOn: date("schedule_checked_on", { mode: "string" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -63,13 +59,10 @@ export const shopWeeklyEvent = pgTable(
     shopId: integer("shop_id")
       .notNull()
       .references(() => shop.id),
-    // ISO day of week: Monday is 1.
     dayOfWeek: smallint("day_of_week").notNull(),
-    // The shop's local time.
     startsAt: time("starts_at").notNull(),
     format: eventFormat().notNull(),
     name: text(),
-    // 0 means free; null means unknown.
     feeCents: integer("fee_cents"),
     note: text(),
   },
@@ -80,15 +73,7 @@ export const shopWeeklyEvent = pgTable(
   ],
 );
 
-// Scryfall objects as stored: the printing, set or symbol exactly as Scryfall sent
-// it, except that printings lose `prices` and `purchase_uris` on import.
 type ScryfallObject = Record<string, unknown>;
-
-// The Scryfall tables' lookup columns are generated: Postgres works each one out
-// from the stored object, with built-in functions only, so a changed formula
-// reaches every stored row (decision 52). The import's shape checks accept only
-// objects every formula can handle. drizzle-kit leaves NOT NULL off a generated
-// column it adds or changes; test/schema.test.ts names any it missed.
 
 // `::date` isn't allowed in a generated column; make_date is. Null stays null.
 function isoDate(field: string): SQL {
@@ -99,8 +84,6 @@ function isoDate(field: string): SQL {
 }
 const releasedAt = isoDate("data->>'released_at'");
 
-// A Scryfall ID as the import's shape check takes one (z.guid), in either case, which
-// Postgres reads as a uuid.
 const UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
 // A true-or-false field of the stored object; false when Scryfall leaves it out.
@@ -119,7 +102,6 @@ const ownMeldEntry = sql.raw(
 const ownName = sql`jsonb_object(ARRAY['name', data->>'name'])`;
 const meldRole = sql`jsonb_path_query_first(data, ${ownMeldEntry}, ${ownName}) #>> '{}'`;
 
-// The fields the has: words ask about (research note §4), in Scryfall's spelling.
 export const PRESENT_FIELD_NAMES = [
   "color_indicator",
   "watermark",
@@ -174,8 +156,6 @@ const firstAppearances = illustrationIdsInOrder.map((id, n) => {
 });
 const illustrationIds = sql.raw(`array_remove(ARRAY[${firstAppearances.join(", ")}], NULL)`);
 
-// A list of colour letters as bits (src/lib/search/colours.ts), so search can compare
-// sets of colours with `&`. Null stays null.
 function colourBits(list: SQL, bits: Record<string, number>): SQL {
   const terms = Object.entries(bits).map(([letter, bit]) => {
     const quotedLetter = sql.raw(`'${letter}'`);
@@ -216,11 +196,8 @@ function statNumber(text: string): SQL {
     WHEN ${marksGone} ~ ${STAT_NUMBER} THEN (${marksGone})::numeric END`);
 }
 
-// What's left of a stat that is a number, once the marks are gone: 3, +1, -1 or .5.
 const STAT_NUMBER = "'^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$'";
 
-// A stat of the card itself, then of its first two faces, as numbers: entry n is the
-// same face in each stat column, so pt can take the front face's two.
 function faceStats(field: string): SQL {
   const card = statNumber(`data->>'${field}'`);
   const front = statNumber(`data->'card_faces'->0->>'${field}'`);
@@ -299,14 +276,11 @@ const withCardAsTilde = (text: string, face: string) => {
   return `regexp_replace(${named}, '\\mthis (?:${SELF_WORDS.join("|")})\\M', '~', 'gi')`;
 };
 
-// The card types that make a permanent, as they appear before a type line's "—".
 const permanentTypes = ["Artifact", "Battle", "Creature", "Enchantment", "Land", "Planeswalker"];
 const anyPermanentType = permanentTypes.join("|");
-// A JSON path filter for a face with a mana cost that is a permanent.
 const permanentWithCost = `@.mana_cost != "" && @.type_line like_regex "^[^—]*(${anyPermanentType})"`;
 
 const keywordsLowered = unaccentedLower(sql`data->>'keywords'`);
-// Each face's flavour text, null for a face without, for the flavour text column.
 const flavorTexts = faceTexts("flavor_text");
 
 // A printing's flavour name as Scryfall's name words read it (#614; research note §2,
@@ -352,8 +326,6 @@ export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }):
   return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
 }
 
-// One row per paper printing in Scryfall's Default Cards file. Never deleted:
-// a printing that disappears from the file gets `missing_since` instead.
 export const cardPrinting = pgTable(
   "card_printing",
   {
@@ -371,11 +343,9 @@ export const cardPrinting = pgTable(
     name: text()
       .notNull()
       .generatedAlwaysAs(sql`data->>'name'`),
-    // Plain name words match inside it, and results come in its order (decision 55).
     foldedName: text("folded_name")
       .notNull()
       .generatedAlwaysAs(foldName(sql`data->>'name'`)),
-    // Search leaves these printings out entirely (decision 49).
     contentWarning: boolean("content_warning").notNull().generatedAlwaysAs(flag("content_warning")),
     // The colours of each face, as bits, so a colour word can match either face
     // (research note §7): one entry when Scryfall gives the whole card's colours, as
@@ -388,7 +358,6 @@ export const cardPrinting = pgTable(
           ELSE ARRAY[${frontColours}, ${backColours}] END`,
       ),
     colorIdentity: smallint("color_identity").notNull().generatedAlwaysAs(colourIdentity),
-    // With colourless mana as a sixth bit; 0 for a card that makes no mana.
     producedMana: smallint("produced_mana")
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(${producedManaBits}, 0)`),
@@ -426,8 +395,6 @@ export const cardPrinting = pgTable(
         sql`COALESCE(data->>'type_line',
           (data->'card_faces'->0->>'type_line') || ' // ' || (data->'card_faces'->1->>'type_line'))`,
       ),
-    // Rules text, one entry per face: as o: reads it, without reminder text, and as fo:
-    // reads it, with (research note §1.3 and §6).
     faceOracleText: text("face_oracle_text")
       .array()
       .notNull()
@@ -436,7 +403,6 @@ export const cardPrinting = pgTable(
       .array()
       .notNull()
       .generatedAlwaysAs(faceTexts("oracle_text")),
-    // The same, with the card itself written ~, for an o: or fo: search holding ~.
     faceTildeOracleText: text("face_tilde_oracle_text")
       .array()
       .notNull()
@@ -487,10 +453,6 @@ export const cardPrinting = pgTable(
     collectorNumber: text("collector_number")
       .notNull()
       .generatedAlwaysAs(sql`data->>'collector_number'`),
-    // The collector number's two sort keys (search/collector-numbers.ts), stored so a
-    // search doesn't work both out for every matching printing: every digit as one
-    // number, null for a number with none; and the number with each character but a
-    // letter, digit or hyphen read as a space.
     collectorDigits: numeric("collector_digits").generatedAlwaysAs(
       sql`nullif(regexp_replace(data->>'collector_number', '[^0-9]', '', 'g'), '')::numeric`,
     ),
@@ -506,9 +468,6 @@ export const cardPrinting = pgTable(
       .generatedAlwaysAs(sql`data->>'rarity'`),
     // Null for a card EDHREC doesn't rank, a basic land among them.
     edhrecRank: integer("edhrec_rank").generatedAlwaysAs(sql`(data->>'edhrec_rank')::integer`),
-    // For order:penny and order:spoiled (#146): its card's place in the Penny Dreadful
-    // ranking, null for a card with none, and the day Scryfall says it was previewed, null
-    // for most printings.
     pennyRank: integer("penny_rank").generatedAlwaysAs(sql`(data->>'penny_rank')::integer`),
     previewedAt: date("previewed_at", { mode: "string" }).generatedAlwaysAs(
       isoDate("data->'preview'->>'previewed_at'"),
@@ -518,8 +477,6 @@ export const cardPrinting = pgTable(
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(sql`data->'finishes'`),
-    // Scryfall's own object of each format's legality ({"modern": "legal", …}), and
-    // its list of the games the printing is in (paper, arena, mtgo).
     legalities: jsonb()
       .$type<Record<string, string>>()
       .notNull()
@@ -535,13 +492,9 @@ export const cardPrinting = pgTable(
     foldedArtist: text("folded_artist")
       .notNull()
       .generatedAlwaysAs(foldName(sql`COALESCE(data->>'artist', '')`)),
-    // How many artists drew it, across its faces, as artists counts them: its
-    // artist IDs (research note §2).
     artistCount: smallint("artist_count")
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(jsonb_array_length(data->'artist_ids'), 0)`),
-    // Its watermarks, in small letters: the card's, and each face's, as wm: matches a
-    // watermark on either face (research note §2). Empty when it has none.
     watermarks: text("watermarks")
       .array()
       .notNull()
@@ -550,24 +503,16 @@ export const cardPrinting = pgTable(
     lower(data->'card_faces'->1->>'watermark'), lower(data->'card_faces'->2->>'watermark'),
     lower(data->'card_faces'->3->>'watermark'), lower(data->'card_faces'->4->>'watermark')], NULL)`,
       ),
-    // Its border colour (black, white, silver, borderless, gold or yellow) and its
-    // security stamp (oval, triangle, …; none on most older printings), for border:
-    // and stamp:.
     borderColor: text("border_color")
       .notNull()
       .generatedAlwaysAs(sql`data->>'border_color'`),
     securityStamp: text("security_stamp").generatedAlwaysAs(sql`data->>'security_stamp'`),
-    // Its frame edition (1993, 1997, 2003, 2015 or future) and Scryfall's list of its
-    // frame effects (legendary, showcase, …; empty when it has none), for frame:. No
-    // face carries either (research note §2).
     frame: text("frame")
       .notNull()
       .generatedAlwaysAs(sql`data->>'frame'`),
     frameEffects: jsonb("frame_effects")
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(data->'frame_effects', '[]'::jsonb)`),
-    // For the is: words (#43, built in parts from #81). Its layout (normal, token,
-    // art_series, meld, …), and its own part in a meld (meldRole, above).
     layout: text("layout")
       .notNull()
       .generatedAlwaysAs(sql`data->>'layout'`),
@@ -579,24 +524,16 @@ export const cardPrinting = pgTable(
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(sql`jsonb_path_query_array(data, '$.card_faces[*].layout')`),
-    // Whether it is a Game Changer, on the Reserved List, found in boosters, a promo,
-    // and a Story Spotlight.
     gameChanger: boolean("game_changer").notNull().generatedAlwaysAs(flag("game_changer")),
     reserved: boolean("reserved").notNull().generatedAlwaysAs(flag("reserved")),
     booster: boolean("booster").notNull().generatedAlwaysAs(flag("booster")),
     promo: boolean("promo").notNull().generatedAlwaysAs(flag("promo")),
     storySpotlight: boolean("story_spotlight").notNull().generatedAlwaysAs(flag("story_spotlight")),
-    // Scryfall's reprint flag (#42 review), for is:reprint and the new: words
-    // (card-printings.ts): reading it from every stored card object took a second.
     reprint: boolean("reprint").notNull().generatedAlwaysAs(flag("reprint")),
-    // Scryfall's list of its kinds of promo (prerelease, playtest, universesbeyond, …);
-    // empty when it has none.
     promoTypes: jsonb("promo_types")
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(sql`COALESCE(data->'promo_types', '[]'::jsonb)`),
-    // Its picture: whether it is full art, has a high-resolution image scan, is
-    // textless, is oversized, and is a variation of another printing in its set (#83).
     fullArt: boolean("full_art").notNull().generatedAlwaysAs(flag("full_art")),
     highresImage: boolean("highres_image").notNull().generatedAlwaysAs(flag("highres_image")),
     textless: boolean("textless").notNull().generatedAlwaysAs(flag("textless")),
@@ -622,7 +559,6 @@ export const cardPrinting = pgTable(
     data: jsonb().$type<ScryfallObject>().notNull(),
     missingSince: date("missing_since", { mode: "string" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // Changes only when the stored data changes.
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -631,29 +567,19 @@ export const cardPrinting = pgTable(
     index("card_printing_set_number_idx").on(table.setCode, table.collectorNumber),
     index("card_printing_set_id_idx").on(table.setId),
     index("card_printing_oracle_id_idx").on(table.oracleId),
-    // Trigrams let a word match inside names without reading every row.
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
     index("card_printing_exact_names_idx").using("gin", exactNamesOf(table)),
-    // And a name word match inside flavour names (decision 120).
     index("card_printing_folded_flavor_name_idx")
       .using("gin", sql`(${flavorNameOf(table).folded}) gin_trgm_ops`)
       .where(flavorNameOf(table).present),
-    // And an a: word match inside artists.
     index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),
-    // And a wm: word find its watermark.
     index("card_printing_watermarks_idx").using("gin", table.watermarks),
-    // And a has: word find the printings with a rare field (`present_fields @> …`).
     index("card_printing_present_fields_idx").using("gin", table.presentFields),
-    // Trigrams let a t: word match inside type lines without reading every row.
     index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
-    // And a kw: word find its keyword.
     index("card_printing_folded_keywords_idx").using(
       "gin",
       table.foldedKeywords.op("gin_trgm_ops"),
     ),
-    // The joke-card rule (search/joke-printings.ts) runs in every search: it reads what
-    // it tests from this index alone, over the printings not legal in Vintage, about one
-    // in eleven, rather than reading every printing (143 ms of a 150 ms name search).
     index("card_printing_joke_idx")
       .on(
         table.oracleId,
@@ -694,7 +620,6 @@ export const cardSet = pgTable(
     blockCode: text("block_code").generatedAlwaysAs(sql`data->>'block_code'`),
     block: text().generatedAlwaysAs(sql`data->>'block'`),
     parentSetCode: text("parent_set_code").generatedAlwaysAs(sql`data->>'parent_set_code'`),
-    // TCGplayer's group ID for the set.
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     iconSvgUri: text("icon_svg_uri")
       .notNull()
@@ -711,7 +636,6 @@ export const cardSet = pgTable(
   ],
 );
 
-// Scryfall's card symbols ({T}, {W}, {2/G}, ...), with alt text for each.
 export const cardSymbol = pgTable("card_symbol", {
   symbol: text()
     .primaryKey()
@@ -736,9 +660,7 @@ export const cardSymbol = pgTable("card_symbol", {
 export const cardKeyword = pgTable(
   "card_keyword",
   {
-    // As Scryfall writes it: First strike.
     keyword: text().primaryKey(),
-    // Folded as kw: and the printings' keyword column fold it: firststrike.
     folded: text()
       .notNull()
       .generatedAlwaysAs(foldLettersAndDigits(sql`keyword`)),
@@ -755,10 +677,8 @@ export const digitalPrinting = pgTable(
   "digital_printing",
   {
     scryfallId: uuid("scryfall_id").primaryKey(),
-    // Missing only on a reversible card, which then stands for itself, as in card_printing.
     oracleId: uuid("oracle_id"),
     setCode: text("set_code").notNull(),
-    // Its own set (decision 145); null on a row stored before decision 145.
     setId: uuid("set_id"),
     variation: boolean().notNull(),
   },
@@ -773,11 +693,8 @@ export const digitalPrinting = pgTable(
 export const cardType = pgTable(
   "card_type",
   {
-    // The catalog's name, as in its URL: creature-types.
     catalog: text().notNull(),
-    // As Scryfall writes it: Time Lord.
     type: text().notNull(),
-    // Lower-cased, as t: compares it: time lord.
     lowered: text()
       .notNull()
       .generatedAlwaysAs(sql`lower(type)`),
@@ -790,8 +707,6 @@ export const cardType = pgTable(
 
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
-// One row per import run (glossary), skipped and failed runs included; every row's
-// counts carry the run's peak memory (src/db/import-run.ts).
 export const importRun = pgTable(
   "import_run",
   {
@@ -808,7 +723,6 @@ export const importRun = pgTable(
   (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
 );
 
-// How a printing's surface is made (glossary: Finish), in Scryfall's words.
 export const finishes = ["nonfoil", "foil", "etched"] as const;
 export type Finish = (typeof finishes)[number];
 
@@ -816,24 +730,18 @@ const quoted = (values: readonly string[]) =>
   sql.raw(values.map((value) => `'${value}'`).join(", "));
 const finishList = quoted(finishes);
 
-// The latest price for each printing, provider and finish (M3: TCGplayer's Market
-// Price only, via MTGJSON). Never deleted: a price that drops out of MTGJSON's file
-// keeps its old `price_date`, and screens decide when it's too old to show.
 export const cardPrice = pgTable(
   "card_price",
   {
     scryfallId: uuid("scryfall_id")
       .notNull()
       .references(() => cardPrinting.scryfallId),
-    // The marketplace the price comes from, in MTGJSON's word: `tcgplayer`.
     provider: text().notNull(),
     finish: text().$type<Finish>().notNull(),
     price: numeric({ precision: 10, scale: 2 }).notNull(),
     currency: text().notNull(),
-    // MTGJSON's date for the price.
     priceDate: date("price_date", { mode: "string" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // Changes only when the price changes.
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -845,8 +753,6 @@ export const cardPrice = pgTable(
   ],
 );
 
-// A copy's condition, from best to worst. M4 may change the list when it meets real
-// shop files; no search word reads it yet (decision 68).
 export const conditions = [
   "near_mint",
   "lightly_played",
@@ -863,11 +769,6 @@ const languageList = quoted(scryfallLanguages);
 // refuses Infinity.
 export const takesShopPrice = (price: SQLWrapper): SQL => sql`${price} > 0 AND ${price} <> 'NaN'`;
 
-// One row per stock line: what one shop has of one printing, in one finish,
-// condition and language. Every inventory route writes here (decision 7), through the
-// stock module (stock.ts), the only code besides this that names the table; search reads
-// it only through that module's summary. Made-up stock never reaches the
-// live database.
 export const stockLine = pgTable(
   "stock_line",
   {
@@ -879,17 +780,11 @@ export const stockLine = pgTable(
       .references(() => cardPrinting.scryfallId),
     finish: text().$type<Finish>().notNull(),
     condition: text().$type<Condition>().notNull(),
-    // A Scryfall language code.
     lang: text().notNull(),
-    // Null when the shop's route says only whether it has the printing.
     quantity: integer(),
     inStock: boolean("in_stock").notNull(),
-    // Null when the shop gives no price.
     shopPrice: numeric("shop_price", { precision: 10, scale: 2 }),
-    // Which route or file the line came from.
     source: text().notNull(),
-    // The line's last updated (glossary): when the shop's latest stock holding it
-    // arrived, whether or not the line changed (decision 80).
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -900,7 +795,6 @@ export const stockLine = pgTable(
     check("stock_line_finish", sql`${table.finish} IN (${finishList})`),
     check("stock_line_condition", sql`${table.condition} IN (${conditionList})`),
     check("stock_line_lang", sql`${table.lang} IN (${languageList})`),
-    // A count, when there is one, must agree with the flag.
     check(
       "stock_line_quantity",
       sql`${table.quantity} IS NULL OR (${table.quantity} >= 0 AND ${table.inStock} = (${table.quantity} > 0))`,
@@ -909,11 +803,6 @@ export const stockLine = pgTable(
   ],
 );
 
-// One row per shop and source: when the source's latest stock for the shop arrived, kept
-// when that stock had no lines too, so a stock from the source that arrived earlier writes
-// none of its lines however late it comes (decision 142). The digest is of the stock's
-// lines as stored, so the same stock written twice is told from another one that arrived
-// at the same time.
 export const stockArrival = pgTable(
   "stock_arrival",
   {
@@ -927,10 +816,6 @@ export const stockArrival = pgTable(
   (table) => [primaryKey({ columns: [table.shopId, table.source] })],
 );
 
-// Copies with no stock line because the stock that listed them and arrived last is no
-// longer its source's latest: its source's later stock left them out, or it arrived after
-// that one. Each keeps that stock's source and arrival time, so a stock that arrived before
-// it can't bring the line back (decision 142).
 export const droppedStockLine = pgTable(
   "dropped_stock_line",
   {
@@ -964,22 +849,16 @@ export const tag = pgTable(
     kind: text().$type<TagKind>().notNull(),
     slug: text().notNull(),
     label: text().notNull(),
-    // These three lists are stored sorted, so a build that only reorders them is no change.
     aliases: text().array().notNull(),
     description: text(),
-    // The broader and narrower tags, by ID, in the same file.
     parentIds: uuid("parent_ids").array().notNull(),
     childIds: uuid("child_ids").array().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    // Changes only when the tag does.
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [check("tag_kind", sql`${table.kind} IN (${tagKindList})`)],
 );
 
-// One tagging: a function tag on a card (its oracle ID) or an art tag on an artwork
-// (its illustration ID). Not checked against our printings: every tagging is kept,
-// digital-only cards' and extras' too (decision 57). No weight or annotation.
 export const tagging = pgTable(
   "tagging",
   {
@@ -990,8 +869,6 @@ export const tagging = pgTable(
     illustrationId: uuid("illustration_id"),
   },
   (table) => [
-    // One index per kind, each holding only its own taggings, so each file's load
-    // counts, matches and removes its own kind without reading the other's.
     uniqueIndex("tagging_function_idx")
       .on(table.tagId, table.oracleId)
       .where(sql`${table.oracleId} IS NOT NULL`),

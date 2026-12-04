@@ -20,35 +20,19 @@ import {
   searchWords,
 } from "./words";
 
-// The display options in a search text (spec #174): the search words that change how
-// results are shown, not which cards match (GLOSSARY.md, "Display option"). Beside the
-// reader and writer, and like them with no database, so the search screens' controls
-// (M5) read and write them in the browser as the search engine reads them on the server.
-
 export type Direction = "asc" | "desc";
 
 export interface DisplayOptions {
-  // The sort in effect (decisions 55 and 73), canonical: order:'s value, or name order
-  // without one.
   order: string;
-  // Its direction: direction:'s value, or the sort's own (defaultDirection).
   direction: Direction;
-  // prefer:'s value (decision 69), canonical; undefined without one.
   prefer: string | undefined;
-  // unique:'s value, canonical: one result per card without one.
   unique: string;
-  // Whether cards no shop has are shown (decision 60): by include:unstocked, wherever
-  // it sits, after an `or` too. -include:unstocked is off, and so is one inside
-  // brackets with a minus sign before them.
   unstockedShown: boolean;
   // Whether extras are shown (decision 55): by include:extras, wherever it sits, or by
   // unique:art, as Scryfall's are (Nov 2, 2026, #139), even one a later unique:
   // replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there). Scryfall
   // reads -include:extras as include:extras, with no warning (Oct 30, 2026).
   extrasShown: boolean;
-  // The display option terms a later one of the same word replaces, in the order of the
-  // text: search ignores them with a warning, where Scryfall ignores them with none
-  // (Nov 2, 2026; #136, #138, #140).
   replaced: readonly Term[];
   // The display option terms inside brackets, in the order of the text, which refuse
   // the whole search, as on Scryfall: at any depth, negated or not, whatever the value,
@@ -58,9 +42,6 @@ export interface DisplayOptions {
   bracketed: readonly Term[];
 }
 
-// Each built order: value's direction without direction:, Scryfall's `auto` (research
-// note §2, "order: and direction:"; #140–#146); shopprice, our own (decision 68),
-// cheapest first. Each sort's SQL is in ORDERS (src/db/search/order.ts).
 const DEFAULT_DIRECTIONS: Record<string, Direction> = {
   name: "asc",
   cmc: "asc",
@@ -68,20 +49,16 @@ const DEFAULT_DIRECTIONS: Record<string, Direction> = {
   power: "asc",
   toughness: "asc",
   edhrec: "asc",
-  // Highest rarity first.
   rarity: "desc",
   set: "asc",
   artist: "asc",
   penny: "asc",
-  // Newest preview first.
   spoiled: "desc",
   color: "asc",
-  // Dearest first.
   usd: "desc",
   shopprice: "asc",
 };
 
-// The direction a sort (a canonical order: value) runs in without direction:.
 export function defaultDirection(order: string): Direction {
   const direction = Object.hasOwn(DEFAULT_DIRECTIONS, order)
     ? DEFAULT_DIRECTIONS[order]
@@ -94,10 +71,6 @@ function spellingPattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("-", "[-\\u2011]");
 }
 
-// Finds a text that may hold one of the spellings, as a word or a value, in any case.
-// Using `iu` uniformly keeps word and value prefilters consistent without coupling to
-// ASCII-only word scanning; values require `u` because canonicalValue lower-cases U+212A
-// (Kelvin sign) to `k`.
 function mentionOf(spellings: string[]): RegExp {
   return new RegExp(spellings.map(spellingPattern).join("|"), "iu");
 }
@@ -227,10 +200,7 @@ function mightMentionBetween(
 const NO_TERMS: readonly Term[] = [];
 Object.freeze(NO_TERMS);
 
-// The display options in a reading, for the search engine, which has read the text
-// already: its `replaced` and `bracketed` are the reading's own terms.
 export function displayOptionsOf(reading: SearchReading): DisplayOptions {
-  // Each word's last term, the one that counts.
   let orderTerm: Term | undefined;
   let directionTerm: Term | undefined;
   let preferTerm: Term | undefined;
@@ -391,11 +361,6 @@ export function withoutDisplayOptions(part: Part | null): Part | null {
   return parts.length > 0 ? { ...part, parts } : null;
 }
 
-// The terms inside brackets with a minus sign before them, counting an even number of
-// such brackets as none: each has its own minus sign undone, or gains one. The reader
-// puts the minus sign on a lone bracketed term itself (`-(x)` is `-x`), so a term reads
-// the same whether or not it shares its brackets: -(include:unstocked order:cmc) is off,
-// as -(include:unstocked) is.
 function termsUnderMinus(root: Part | null): Set<Term> {
   const under = new Set<Term>();
   const visit = (part: Part, negated: boolean) => {
@@ -463,16 +428,6 @@ function mayOpenQuoteOrPattern(text: string, end: number): boolean {
   return false;
 }
 
-// Sets a display option, for M5's sort selector and "show cards no shop has" switch
-// (decision 73): `word` is canonical (`order`, `include`) and `value` any listed
-// spelling of one of its values. The first term for it outside brackets becomes
-// `word:value`, with a colon and no minus sign, the word as the player typed it and the
-// value canonical; its other terms go, negated or inside brackets too. Without such a
-// term, the new one is written at the end, after closing whatever the text leaves open.
-// The terms for include: are those with the value, so include:extras stays when the
-// switch turns on. Everything else stays as typed, spacing too, but for a space left
-// where taking a term out would join its neighbours, or where the new term would run on
-// into the text after it; the search area is never written (decision 73).
 export function setDisplayOption(text: string, word: string, value: string): string {
   const info = displayOptionInfo(word);
   if (!info) throw new Error(`${word}: is no display option`);
@@ -523,10 +478,6 @@ export function setDisplayOption(text: string, word: string, value: string): str
   return edit(text, [replacement, ...deletions(reading, doomed)]);
 }
 
-// Clears a display option: every term for `word`, or for include: every term with
-// `value` (the switch turned off), with a minus sign or without, along with the "or" or
-// spaces that joined each to its neighbours, leaving a space where they would touch.
-// Everything else stays as typed.
 export function clearDisplayOption(text: string, word: string, value?: string): string {
   const info = displayOptionInfo(word);
   if (info?.switches && value === undefined) {
@@ -573,8 +524,6 @@ let lastSyntaxReading = readSyntax("");
 let olderSyntaxText = "";
 let olderSyntaxReading = lastSyntaxReading;
 
-// Whether the term belongs to the display option, including ignored values and comparisons.
-// Name words stay in the search. For a switch option (include:), the value must also match.
 function isFor(
   term: SyntaxTerm,
   word: string,
@@ -586,7 +535,6 @@ function isFor(
   return (info.fastValues.get(term.value)?.canonical ?? canonicalValue(word, term.value)) === value;
 }
 
-// A stretch of text and what replaces it; "" deletes it.
 interface Edit {
   span: Span;
   text: string;
@@ -613,13 +561,10 @@ function replaceOne(text: string, span: Span, replacement: string): string {
   return sliceOf(text, 0, span.start) + written + sliceOf(text, span.end);
 }
 
-// Whether a part goes entirely: a doomed term, or a group whose parts all go.
 function goes(part: SyntaxPart, doomed: Set<SyntaxTerm>): boolean {
   return part.type === "term" ? doomed.has(part) : part.parts.every((child) => goes(child, doomed));
 }
 
-// The stretches to delete: each part that goes, with what joins it to the nearest
-// part that stays (before it if there is one, else after it).
 function deletions(reading: SyntaxReading, doomed: Set<SyntaxTerm>): Edit[] {
   const { root } = reading;
   if (!root || doomed.size === 0) return [];
@@ -647,15 +592,6 @@ function deletions(reading: SyntaxReading, doomed: Set<SyntaxTerm>): Edit[] {
   return spans.map((span) => ({ span, text: "" }));
 }
 
-// Applies replacements of stretches of `text`, merging deletions that overlap. A
-// deletion that would bring two characters together leaves a space between them, as
-// `t:a(order:cmc)b` would read as `t:ab`; not beside a bracket that stays, which needs
-// none, unless it is the end of a name word that runs on through it (`!( (order:cmc)b`). A term written over a quoted value or a pattern, which ends at its
-// closing mark, is followed by a space where the text runs straight on: its plain value
-// runs to the next space or bracket, and `order:usd-t:warrior` has the value
-// `usd-t:warrior`. And a term written right after a letter, digit, `_` or `-` is set
-// apart from it, as an is: value would run on into it: `not:x++` is not:x and ++, and
-// setting unique:art there gives `not:x unique:art`, not the is: value `xunique`.
 function edit(text: string, edits: Edit[]): string {
   if (edits.length === 1) return applyEdit(text, edits[0]!);
   const merged: Edit[] = [];
@@ -729,8 +665,6 @@ function joins(text: string, start: number, end: number): boolean {
   return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);
 }
 
-// Whether the character at `index` is a `(` that opens a bracket, not one a name word runs
-// on through (LOC-32).
 function opensBracketAt(text: string, index: number): boolean {
   return codeAt(text, index) === 40 && unclosedOf(text, index + 1) !== unclosedOf(text, index);
 }

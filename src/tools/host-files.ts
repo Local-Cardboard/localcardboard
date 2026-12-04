@@ -1,5 +1,3 @@
-// Facts about this server's files that host:check and the agent inventory both need: which
-// paths hold secrets, where T3's Antigravity instances live, and running a CLI with a deadline.
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,9 +26,6 @@ export const names = async (folder: string) => (await orMissing(readdir(folder))
 
 const OWNER_ONLY = [
   ".ssh/t3-device-host",
-  ".config/localcardboard/mem0.env",
-  ".claude/plugins/data/mem0-mem0-plugins/api-key",
-  ".codex/plugins/data/mem0-mem0-plugins/api-key",
   ".transitions-dev.json",
   ".codex/auth.json",
   ".codex/.credentials.json",
@@ -41,8 +36,13 @@ const OWNER_ONLY = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
-// Checked for 0600 while on disk, without warning once removed (Graphify retired).
-const OPTIONAL_OWNER_ONLY = [".config/localcardboard/anthropic-api-key"];
+// Leftover Graphify and Mem0 credential files stay owner-only while on disk, without warning once removed (decision 158).
+const OPTIONAL_OWNER_ONLY = [
+  ".config/localcardboard/anthropic-api-key",
+  ".config/localcardboard/mem0.env",
+  ".claude/plugins/data/mem0-mem0-plugins/api-key",
+  ".codex/plugins/data/mem0-mem0-plugins/api-key",
+];
 const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
 const PRIVATE_FOLDERS = [
   ".ssh",

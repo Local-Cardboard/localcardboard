@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 // lock when that process ends, killed included: the pipe closes, the read returns, and
 // the shell and flock exit. A process waiting for it waits in flock.
 
-/** @internal Only lock tests use this probe to skip on hosts without flock (LCB-219). */
+/** @internal */
 export function isFlockAvailable(flockBin = "flock"): boolean {
   return spawnSync(flockBin, ["--version"]).error === undefined;
 }
@@ -25,7 +25,6 @@ interface MachineLock {
   // False where there is no flock (macOS has none): the caller goes ahead unlocked.
   held: boolean;
   release: () => Promise<void>;
-  // Keeps the lock until this process exits, without keeping the process running for it.
   holdUntilExit: () => void;
 }
 
@@ -60,7 +59,6 @@ export function acquireMachineLock({
     holder.on("error", (error: NodeJS.ErrnoException) =>
       error.code === "ENOENT" ? resolve(NO_LOCK) : reject(error),
     );
-    // After the lock is taken this rejects a settled promise, which does nothing.
     holder.on("close", (code, signal) =>
       reject(new Error(`${flockBin} ${lockPath} ended (${signal ?? code}): ${stderr.trim()}`)),
     );
@@ -68,7 +66,6 @@ export function acquireMachineLock({
   return taken.finally(() => clearTimeout(notice));
 }
 
-// Closing flock's stdin ends the shell's read, so both exit and the lock is free.
 function heldBy(holder: ChildProcessWithoutNullStreams): MachineLock {
   let released: Promise<void> | undefined;
   const release = () =>
@@ -84,8 +81,6 @@ function heldBy(holder: ChildProcessWithoutNullStreams): MachineLock {
   return {
     held: true,
     release: () => (released ??= release()),
-    // The shell writes nothing after "ready", and Node never reads flock's stdin, so only
-    // the process and the pipes it reads would keep this process running.
     holdUntilExit: () => {
       holder.unref();
       holder.stdout.destroy();
@@ -94,39 +89,24 @@ function heldBy(holder: ChildProcessWithoutNullStreams): MachineLock {
   };
 }
 
-// One heavy run at a time on this machine, such as a deep search text proof, a
-// benchmark or a test run on PGlite (Ronny, Nov 27, 2026; decision 140): two deep proofs
-// at once shared 8 cores, and one took over 17 minutes where one alone takes 7 to 9
-// (LOC-175, LOC-176). HEAVY_RUN_LOCK_FILE names another lock file, for tests only.
 const HEAVY_RUN_LOCK = join(userInfo().homedir, ".cache", "localcardboard", "heavy-run.lock");
 
 export function heavyRunLockPath(): string {
   return process.env.HEAVY_RUN_LOCK_FILE || HEAVY_RUN_LOCK;
 }
 
-// Adds how far the run holding the lock is, and when it should end, to what the lock
-// file says of it (progressNote), for a run waiting for it to print, and for a thread
-// that reads the file (LOC-178).
 type NoteProgress = (progress: string) => void;
 
 interface HeavyRunLock extends MachineLock {
   note: NoteProgress;
 }
 
-// Waits for any other heavy run to end, saying on stderr which one it waits for, then
-// holds the lock until this process exits.
 export async function holdHeavyRunLock(run: string): Promise<NoteProgress> {
   const lock = await takeHeavyRunLock(run);
   lock.holdUntilExit();
   return lock.note;
 }
 
-// Waits for any other heavy run to end, saying on stderr which one it waits for, and
-// takes the lock. The holder writes what it is into the lock file, for the next run to
-// name. Holding it, a run also waits for any heavy run of older code, which takes no
-// lock (LOC-186): `olderRuns` finds them, among this account's processes for the
-// machine's lock, and none for a lock file a test names, so a test's run never waits
-// for a real one.
 export async function takeHeavyRunLock(
   run: string,
   { olderRuns, pollMs = 5_000 }: { olderRuns?: () => RunningProcess[]; pollMs?: number } = {},
@@ -176,15 +156,12 @@ export async function takeHeavyRunLock(
       held = false;
       return lock.release();
     },
-    // Once the lock is let go, the file is the next holder's.
     note: (progress) => {
       if (held) writeFileSync(lockPath, `${holder}, ${progress}\n`);
     },
   };
 }
 
-// "640 of 1,682 units of work done, ends about 3:14 PM": the end at the pace since
-// `startedAt`.
 export function progressNote(
   done: number,
   total: number,
@@ -202,15 +179,12 @@ function clockTime(date: Date): string {
   return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
-// A process of this account, as /proc shows it.
 export interface RunningProcess {
   pid: number;
   ppid: number;
-  // Its arguments, joined with spaces.
   command: string;
 }
 
-// This account's processes; none where there is no /proc (macOS).
 export function runningProcesses(): RunningProcess[] {
   let entries: string[];
   try {
@@ -228,31 +202,25 @@ export function runningProcesses(): RunningProcess[] {
       const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
       const ppid = Number(stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[1]);
       found.push({ pid: Number(entry), ppid, command: args.filter(Boolean).join(" ") });
-    } catch {
-      // The process ended while being read.
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM" && code !== "ESRCH") {
+        throw error;
+      }
     }
   }
   return found;
 }
 
-// A deep proof or bench:suggest, as its command line reads in any checkout: the launcher,
-// or the .ts tsx ran before there was one, with --deep, and suggest-bench.ts. A proof
-// with --check-record, --inputs-hash or --text takes no lock and ends in a moment.
 const DEEP_PROOF = /prove-search-text\.(mjs|ts)\b.*\s--deep\b/;
 const QUICK_PROOF = /\s--(check-record|inputs-hash|text)\b/;
 const BENCH = /suggest-bench\.ts\b/;
-// acquireMachineLock's flock on a heavy-run lock, held or waited in.
 const LOCK_HOLDER = /^flock \S*heavy-run\.lock sh -c /;
 
 function isHeavyRun(command: string): boolean {
   return BENCH.test(command) || (DEEP_PROOF.test(command) && !QUICK_PROOF.test(command));
 }
 
-// The heavy runs among the processes that take no heavy-run lock, as code from before
-// decision 140 doesn't: those with no flock on a heavy-run lock below them. A run of
-// newer code is listed only until it asks for the lock, a moment after it starts. Of a
-// run's processes (its shell, tsx, node) the first is listed; `self` and the processes
-// above it never are.
 export function unlockedHeavyRuns(
   processes: readonly RunningProcess[],
   self = process.pid,
@@ -274,7 +242,6 @@ export function unlockedHeavyRuns(
   return unlocked.filter(({ ppid }) => !listed.has(ppid));
 }
 
-// " in <the folder the process runs in>", or nothing when it can't be read.
 export function folderOf(pid: number): string {
   try {
     return ` in ${readlinkSync(`/proc/${pid}/cwd`)}`;
@@ -283,7 +250,6 @@ export function folderOf(pid: number): string {
   }
 }
 
-// What the lock file says holds it, or nothing when it can't be read.
 export function holderOf(lockPath: string): string {
   try {
     return readFileSync(lockPath, "utf8").trim();

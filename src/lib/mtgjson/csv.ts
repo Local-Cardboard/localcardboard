@@ -2,7 +2,6 @@ import type { Finish } from "@/db/schema";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList } from "@/lib/odd-records";
 
-// The only provider loaded (decision 5), in MTGJSON's word, and its currency.
 export const PROVIDER = "tcgplayer";
 export const CURRENCY = "USD";
 
@@ -10,15 +9,12 @@ export const CURRENCY = "USD";
 // has published a bogus $22 million before.
 const MAX_PRICE_CENTS = 100_000_00;
 
-// MTGJSON's finish words → Scryfall's, which our printings use.
 const FINISHES: Record<string, Finish> = { normal: "nonfoil", foil: "foil", etched: "etched" };
 
 export interface StagedPrice {
-  // Line in the file, header included, for reporting odd records.
   line: number;
   uuid: string;
   finish: Finish;
-  // Dollars and cents, e.g. "60.00".
   price: string;
 }
 
@@ -27,8 +23,6 @@ export interface StagedIdentifier {
   scryfallId: string;
 }
 
-// An odd TCGplayer row whose printing and finish can still be read, so its stored
-// price isn't counted as missing from the file.
 export interface SkippedPrice {
   uuid: string;
   finish: Finish;
@@ -40,7 +34,6 @@ export class MtgjsonTally {
   priceRows = 0;
   tcgplayerRows = 0;
   tcgplayerByFinish: Record<Finish, number> = { nonfoil: 0, foil: 0, etched: 0 };
-  // The reading's odd records; the price save adds faces that disagree to it.
   readonly odd = new OddRecordList();
   skippedPrices: SkippedPrice[] = [];
 
@@ -71,10 +64,6 @@ const PRICE_COLUMNS = [
   "uuid",
 ] as const;
 
-// Streams MTGJSON's cardPrices.csv.gz a line at a time and yields TCGplayer's
-// retail prices for paper printings. Every other provider's rows are ignored. Every
-// row must carry `date`, Meta.json's date: a file from another day means MTGJSON
-// is partway through publishing.
 export async function* readPrices(
   path: string,
   date: string,
@@ -110,9 +99,6 @@ export async function* readPrices(
   }
 }
 
-// Streams one of MTGJSON's ID lists (cardIdentifiers.csv.gz, tokenIdentifiers.csv.gz)
-// and yields each MTGJSON ID with its Scryfall ID. A few printings have none; they
-// can't be on our site, so they're counted and skipped.
 export async function* readIdentifiers(
   path: string,
   tally: MtgjsonTally,
@@ -138,7 +124,6 @@ export async function* readIdentifiers(
   }
 }
 
-// A TCGplayer row as we store it, or what's wrong with it.
 function checkPrice(
   row: Record<(typeof PRICE_COLUMNS)[number], string>,
 ): Omit<StagedPrice, "line"> | string {

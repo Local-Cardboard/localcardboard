@@ -17,13 +17,8 @@ import {
   type ScryfallStandIn,
 } from "./scryfall-transport";
 
-// Every request to Scryfall and MTGJSON, API and file download alike, names the
-// app, its version and a way to reach us (decision 36), and every one to Scryfall waits
-// for the machine's turn, at most one a second (decision 139).
 export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.com; contact@localcardboard.com)`;
 
-// Retry-After is honoured in full. Asked to wait longer than this, the run stops
-// instead, and the next night's run tries again.
 const MAX_RETRY_AFTER_MS = 60_000;
 
 // After a 429, Scryfall locks a client out for 30 seconds and says retrying through
@@ -44,17 +39,9 @@ function isMoxfield(url: string): boolean {
   return host === "moxfield.com" || host.endsWith(".moxfield.com");
 }
 
-// In a test, and in each command a test runs, the real network sends nothing to Scryfall
-// (scryfall-refusal.ts): a test that forgot its fake network fails at once, before it
-// takes a turn.
 const TEST_REFUSAL =
   "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
 
-// The real network, a test's fake one, or the real one with Scryfall's hosts sent to a
-// stand-in, a test's own server on this machine. The last two reach no Scryfall, so they
-// are paced only when the test gives a pace of its own; the real network always takes
-// the machine's turns. No code under src passes any of them
-// (test/scryfall-fences.test.ts).
 type Network =
   | { fetch?: undefined; scryfallStandIn?: undefined; scryfallPace?: undefined }
   | { fetch: typeof fetch; scryfallStandIn?: undefined; scryfallPace?: ScryfallPace }
@@ -62,27 +49,20 @@ type Network =
 
 export type HttpClientOptions = Network & {
   sleep?: (ms: number) => Promise<void>;
-  // Retries after the first try, for 5xx, network errors and bad downloads. A 429
-  // gets one retry at most; the next one stops the job (decision 139).
   maxRetries?: number;
 };
 
-// What one try came to: an answer, or the error fetch rejected with.
 type Sent = { response: Response } | { error: unknown };
 
-// How a download is checked: by its exact size, or by a published SHA-256.
 type ExpectedFile = { bytes: number } | { sha256: string };
 
 export interface HttpClient {
   getJson(url: string): Promise<unknown>;
-  // Sent with `accept` as the Accept header, or */* if none is given.
   getText(url: string, accept?: string): Promise<string>;
   // A status in `answers` is read as the answer rather than a failure, as Scryfall's
   // search answers a search that finds nothing with 404 and one it refuses with 400.
   getResponse(url: string, accept: string, answers?: readonly number[]): Promise<Response>;
-  // A small file held in memory, such as a card image for a browser check.
   getBytes(url: string, accept: string): Promise<Buffer>;
-  // Saves the file at `url` to `path`, retrying until it matches `expected`.
   download(url: string, path: string, expected: ExpectedFile): Promise<void>;
 }
 
@@ -92,11 +72,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const pace = real ? scryfallPace : options.scryfallPace;
   const sleep = options.sleep ?? ((ms: number) => delay(ms));
   const maxRetries = options.maxRetries ?? 3;
-  // A job's requests to Scryfall take turns: each waits until the one before it is done.
   let previousScryfallRequest: Promise<unknown> = Promise.resolve();
-  // A job makes one client, so a second 429 anywhere in the job stops it: that request
-  // fails, and every later one fails without being sent, so nothing reaches Scryfall in
-  // its lockout. The tag import's two runs share one (decision 139).
   let limitedEarlier = false;
   let stoppedBy429: string | undefined;
 
@@ -147,7 +123,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         }
       };
       if (!paced) return inTurn();
-      // A pace that fails gives no turn: the connection opened for it closes unused.
       return paced.send(inTurn).catch((error: unknown) => {
         unsent.abort();
         throw error;
@@ -181,7 +156,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         await response.body?.cancel();
       }
       if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
-      // Gives up on this request; a 429 that ends it ends the job's requests too.
       const giveUp = (problem: string) => {
         const error = failure(url, attempt, problem);
         if (limited) stoppedBy429 = error.message;
@@ -245,7 +219,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   };
 }
 
-// Why the file at `path` isn't the one expected, or undefined if it is.
 async function mismatch(path: string, expected: ExpectedFile): Promise<string | undefined> {
   if ("bytes" in expected) {
     const { size } = await stat(path);
@@ -306,7 +279,6 @@ function httpDateMs(header: string, now: number): number | undefined {
   return valid ? at(year) : undefined;
 }
 
-// Seconds too many to count come to Infinity, a wait above the cap.
 function retryAfterMs(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (!header) return undefined;
@@ -321,9 +293,6 @@ function failure(url: string, attempt: number, problem: string): Error {
   return new Error(`${url}: gave up after ${tries} ${tries === 1 ? "try" : "tries"} (${problem})`);
 }
 
-// Hands `work` a folder of its own to download into, then removes the folder and all in
-// it, whatever happens. An import downloads first, so a slow or broken download never
-// holds the database.
 export async function withDownloadFolder<T>(
   name: string,
   work: (folder: string) => Promise<T>,

@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -356,18 +357,53 @@ describe("npm run branches:prune", () => {
     const { status, stdout } = prune([
       "--apply",
       "--bundle",
-      "branches.bundle",
+      "../branches.bundle",
       "--unpushed",
-      "unpushed.tsv",
+      "../unpushed.tsv",
     ]);
 
     expect(status).toBe(0);
-    expect(stdout).toContain(`branches into ${join(host, "branches.bundle")}, verified`);
-    expect(stdout).toContain(`branches in ${join(host, "unpushed.tsv")}.`);
+    expect(stdout).toContain(`branches into ${join(root, "branches.bundle")}, verified`);
+    expect(stdout).toContain(`branches in ${join(root, "unpushed.tsv")}.`);
     sh(commandAfter(stdout, "under backup/:"));
     expect(backups()).toContain(`backup/t3/unpushed ${tips["t3/unpushed"]}\n`);
     sh(commandAfter(stdout, "To restore them:"));
     expect(refs("refs/heads")).toBe(heads);
+  });
+
+  it.each([
+    ["--bundle", "in the repository", () => join(host, "branches.bundle")],
+    ["--unpushed", "in a folder of it, given relative", () => "src/unpushed.tsv"],
+    ["--bundle", "in a worktree", () => join(root, "worktree", "branches.bundle")],
+    [
+      "--unpushed",
+      "through a link to the repository",
+      () => {
+        symlinkSync(host, join(root, "link"));
+        return join(root, "link", "new", "unpushed.tsv");
+      },
+    ],
+  ])("refuses a %s file %s, and changes nothing", (flag, _, path) => {
+    const before = refs();
+    const given = path();
+    const args = flag === "--bundle" ? ["--apply", flag, given] : [flag, given];
+
+    const { status, stdout, stderr } = prune(args);
+
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toMatch(new RegExp(`^${flag} \\S+ is inside the checkout /`));
+    expect(stderr).toContain("outside the repository and its worktrees");
+    expect(existsSync(resolve(host, given))).toBe(false);
+    expect(refs()).toBe(before);
+  });
+
+  it("takes a file beside the repository whose folder's name starts with the repository's", () => {
+    mkdirSync(`${host}-private`);
+    const file = `${host}-private/unpushed.tsv`;
+
+    expect(prune(["--unpushed", file]).status).toBe(0);
+    expect(existsSync(file)).toBe(true);
   });
 
   it("gives each run its own namespace, so a rerun the same day restores only its own", () => {

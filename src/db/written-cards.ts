@@ -7,14 +7,6 @@ import { extraPrinting } from "./search/extras";
 import { heldAlone, isCurrent } from "./search/set-lookup";
 import { cardKey, cardKeyOf, isOfCard, isShown } from "./shown-printings";
 
-// The cards a deck list's entries are written as, found in the printings we hold
-// (decision 127): each by the first of four ways that answers, its Scryfall ID, a
-// digital-only printing's ID, its set code and collector number, or its name: a card's
-// name, then a printing's flavour name, then for a name MTG Arena writes with A-, the
-// paper card's name it rebalances.
-
-// The printing an entry names, when its ID or its set code and collector number found a
-// shown one: only it counts when the player asks for exact printings.
 interface ProvenPrinting {
   scryfallId: string;
   setCode: string;
@@ -36,12 +28,8 @@ export type WrittenCard =
       name: string;
       printing: ProvenPrinting | null;
     }
-  // A name with several cards, none first: The Superlatorium's six attractions.
   | { found: "several"; cards: NamedCard[] }
-  // A printing with a content warning (decision 49), or a missing one whose card has
-  // no shown printing.
   | { found: "not-shown" }
-  // A digital-only printing of a card with no paper printing.
   | { found: "digital-only" }
   | { found: "none" };
 
@@ -73,7 +61,6 @@ interface Answers {
 // "A-Sorcerer Class": Arena's rebalanced card, which shops sell as the paper card.
 const REBALANCED = /^A-/i;
 
-// Each entry's card, in the entries' order, from one query.
 export async function findWrittenCards(
   db: Db,
   entries: readonly WrittenEntry[],
@@ -83,14 +70,10 @@ export async function findWrittenCards(
   return found.map(readWrittenCard);
 }
 
-// One of writtenCards' rows: the entry's place, the key (as text) of the card it counts as,
-// and its answers as JSON text.
 type WrittenCardRow = { place: number; card_key: string | null } & {
   [K in keyof Answers]: string | null;
 };
 
-// findWrittenCards' statement, to read alone or as a part of one that reads more: a row per
-// entry (WrittenCardRow), in the entries' order.
 export function writtenCards(entries: readonly WrittenEntry[]): SQL {
   const written = JSON.stringify(
     entries.map((entry, place) => ({
@@ -124,14 +107,10 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
     ORDER BY entry.place`;
 }
 
-// writtenCards' rows as one JSON array, in place order, as text.
 export function readWrittenCards(json: string): WrittenCard[] {
   return (JSON.parse(json) as WrittenCardRow[]).map(readWrittenCard);
 }
 
-// The deck check reads the stock of the cards its entries count as by card_key, in the
-// statement that finds them, so the statement keys each entry's card as writtenCard does. A
-// key that disagrees is a bug in one of the two, refused before it counts another card.
 function readWrittenCard(row: WrittenCardRow): WrittenCard {
   const card = writtenCard({
     by_id: parsed(row.by_id),
@@ -203,7 +182,6 @@ const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS 
   ${cardPrinting.scryfallId}::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
   ${cardPrinting.collectorNumber} AS collector_number`;
 
-// Its exact names (decision 123) hold the entry's name, folded as a typed `!` name is.
 const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 
 // 16 printings have a flavour name only on their faces (Nov 25, 2026), as Huntmaster of
@@ -224,8 +202,6 @@ const byDigitalId = sql`SELECT ${digitalCardKey}::text AS card_key
   FROM ${digitalPrinting}
   WHERE NOT ${answeredById} AND ${digitalPrinting.scryfallId} = entry.scryfall_id`;
 
-// A shown printing of the card a missing printing (decision 33) or a digital-only one
-// stands for.
 const ofFoundCard = isOfCard(sql`COALESCE(by_id.card_key, by_digital.card_key)`);
 const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
   WHERE NOT COALESCE(by_id.shown OR by_id.content_warning, false)
@@ -257,14 +233,8 @@ const inAliasSet = sql`(${cardPrinting.setId} = ANY(entry_set.alias_ids)
 const literalCode = sql`${cardPrinting.setCode} = ${enteredCode}`;
 const inEntrySets = sql`(${literalCode} OR ${inAliasSet})`;
 
-// The collector number as written comes before one in other capitals. An ID of a
-// Japanese printing, which we don't hold, finds the one we hold with its number here
-// (Swords to Plowshares sta 10). Then of a dropped set's printing and one of the set
-// that took its code, the one in the set the code names now.
 const sameNumber = sql`${cardPrinting.collectorNumber} = entry.collector_number`;
 
-// Both arrays follow aliasOrder. A legacy printing can take its set's place in that
-// order only while its code identifies a single holder.
 const aliasPosition = sql`CASE
   WHEN ${literalCode} THEN 0
   WHEN ${cardPrinting.setId} IS NULL THEN array_position(entry_set.legacy_codes, ${cardPrinting.setCode})
@@ -313,8 +283,6 @@ const byRebalancedName = cardsNamed(
     AND entry.unrebalanced IS NOT NULL`,
 );
 
-// The key of the card an entry counts as, as writtenCard finds it: null for every answer
-// but a card's.
 const namedCards = sql`COALESCE(by_name.cards, by_flavor_name.cards, by_rebalanced_name.cards)`;
 const countedCardKey = sql`CASE
     WHEN ${answeredById} THEN CASE

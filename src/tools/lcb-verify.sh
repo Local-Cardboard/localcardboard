@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Drives this checkout of Local Cardboard for a proof: a throwaway database of its own,
-# the checkout's commands and dev site pointed at it, and every step's command, output
-# and exit code kept as evidence. One run per checkout. Usage is in
-# .claude/skills/verify-localcardboard/SKILL.md; `lcb-verify.sh help` lists the commands.
 set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
@@ -46,8 +42,6 @@ rows_if_made() {
     die "couldn't count $1 in $DB (psql's error is above)"
   if [ "$made" = t ]; then rows "$1" "$2"; else printf -v "$2" %s "?"; fi
 }
-# The next numbered evidence file, without its extension: 03-<label>. The numbers go on
-# from the files already there, so a second run in this checkout adds to the first's.
 next_stem() {
   mkdir -p "$EVIDENCE"
   local last
@@ -55,8 +49,6 @@ next_stem() {
   printf '%s/%02d-%s' "$EVIDENCE" "$((10#${last:-0} + 1))" "$1"
 }
 
-# The dev site this run started, if it is still this checkout's: its process group
-# leader's folder is this checkout.
 web_alive() {
   local pid
   pid=$(state WEB_PID)
@@ -125,12 +117,9 @@ launch() {
       createdb "$DB"
       say "created the empty database $DB"
     fi
-    # dev-stock writes only to a database labelled as a development one.
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
     set_state MODE "$mode"
   fi
-  # This checkout's migrations: all of them on an empty database, any newer than the
-  # copied database's on a copy.
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s db:migrate) >"$RUN_DIR/migrate.log" 2>&1 ||
     die "db:migrate failed: see $RUN_DIR/migrate.log"
   local shops=- printings=-
@@ -185,13 +174,11 @@ start_web() {
   set_state WEB_PID "$(cat "$RUN_DIR/web.pid")"
   set_state WEB_PORT "$port"
   rm -f "$RUN_DIR/web.pid"
-  # Ready is the home screen answering 200, not the port being open.
   curl -sf -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 "http://127.0.0.1:$port/" ||
     die "the dev site didn't answer on port $port: see $RUN_DIR/web.log"
   say "dev site ready at http://127.0.0.1:$port"
 }
 
-# Read-only: is this run's instance worth driving?
 doctor() {
   local bad=0
   say "checkout   $ROOT"
@@ -219,8 +206,6 @@ doctor() {
     say "           NO PRINTINGS: nothing to search; run 'cleanup', then 'launch' again"
     bad=1
   fi
-  # A search compared with Scryfall's today differs by whatever Scryfall changed since
-  # the card file the printings came from (LOC-190).
   local made=t card_file="?"
   [ "$count_rows" = rows ] || made=$(in_db -c "SELECT to_regclass('import_run') IS NOT NULL") ||
     die "couldn't read the card file's date in $DB (psql's error is above)"
@@ -253,8 +238,6 @@ doctor() {
   return $bad
 }
 
-# Runs one command in the checkout against the run's database and keeps the proof:
-# the command, its exit code, stdout and stderr, in one numbered file.
 run() {
   local label=${1:-}
   [ $# -gt 0 ] && shift
@@ -289,14 +272,11 @@ search() {
   run "$label" -- npm run -s search -- "$@"
 }
 
-# One SQL statement against the run's database, kept like any other step: the
-# second view of what a command stored. It runs whatever statement it is given.
 sql() {
   [ $# -eq 2 ] || die "sql takes a label and one statement"
   run "$1" -- psql -X -d "$DB" -v ON_ERROR_STOP=1 -c "$2"
 }
 
-# A page of the run's dev site: its status and HTML, and a picture of it.
 page() {
   need_launch
   web_alive || die "the dev site isn't running: 'launch --web'"
@@ -308,8 +288,6 @@ page() {
   printf 'database: %s  commit: %s  at: %s\n' \
     "$DB" "$(git -C "$ROOT" rev-parse --short HEAD)" "$(date '+%Y-%m-%d %H:%M:%S %Z')" >"$stem.txt"
   say "GET $base$path -> $status (HTML in $stem.html)" | tee -a "$stem.txt"
-  # agent-browser, a global tool on the server, in a session of its own so it
-  # never drives another agent's browser; closed whether or not the picture worked.
   local session="lcb-verify-$NAME-$$" picture
   if agent-browser --session "$session" open "$base$path" >/dev/null 2>&1 &&
     agent-browser --session "$session" screenshot "$stem.png" >/dev/null 2>&1; then

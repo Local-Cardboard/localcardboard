@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { hasAdrLayout } from "./adr-format";
 
-// docs/domain-modeling/ADR-FORMAT.md leaves the three filing criteria to editorial review.
 const ADR_NAME = /^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 
 function decisionCitations(text: string): {
@@ -98,11 +97,11 @@ describe("the ADRs", () => {
   const adrNumbers = adrFiles.map((name) => Number(ADR_NAME.exec(name)?.[1]));
 
   function filesUnder(path: string): string[] {
+    if (!existsSync(path)) return [];
     if (!statSync(path).isDirectory()) return [path];
     return readdirSync(path).flatMap((name) => filesUnder(join(path, name)));
   }
 
-  // This file's own cases cite numbers no ADR has, on purpose.
   const files = [
     ...["src", "test", "docs", "drizzle", ".claude/skills", ".claude/hooks", ".github"].flatMap(
       filesUnder,
@@ -139,7 +138,7 @@ describe("the ADRs", () => {
       }
     }
 
-    expect(citations).toContain("src/lib/http-client/index.ts: decision 36");
+    expect(citations).toContain("test/guard-change.test.ts: decision 147");
     expect(missing).toEqual([]);
   });
 });

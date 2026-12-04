@@ -95,8 +95,6 @@ const multicolourAsCount: Record<Comparison, [Comparison, number]> = {
   "<=": [">=", 0],
 };
 
-// Sets of colours as bits: `>=` is "all of these and maybe more", `<=` "none but
-// these".
 function compareSets(bits: SQL | AnyColumn, comparison: Comparison, value: number): SQL {
   const wanted = sql.raw(String(value));
   const hasAll = sql`(${bits} & ${wanted}) = ${wanted}`;

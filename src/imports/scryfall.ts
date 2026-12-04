@@ -94,7 +94,6 @@ function describe(counts: TableCounts): string {
   );
 }
 
-// "561 known to t: (card-types 19, supertypes 7, …)"
 function describeTypes(types: Record<string, number>): string {
   const total = Object.values(types).reduce((sum, n) => sum + n, 0);
   const each = Object.entries(types).map(([name, n]) => `${name} ${n}`);

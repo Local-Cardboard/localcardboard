@@ -19,7 +19,6 @@ import { asNameWord } from "@/lib/search/words";
 import { exactNameCondition, exactNameInput } from "./exact-name";
 import type { WordGroup } from "./word-group";
 
-// Names: plain words, quoted phrases, `!` exact names and `name:`, each a `name` term.
 export const nameWords: WordGroup = {
   conditions: { name: nameCondition },
 };
@@ -81,8 +80,6 @@ function phraseCondition(read: string, matched: string): SQL {
   const holds = (text: SQL) => sql`strpos(${phraseCaseFolded(text)}, ${typed}) > 0`;
   const inName = sql`(${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
     AND ${holds(sql`${cardPrinting.name}`)})`;
-  // Null for a printing whose back face alone has a flavour name, which a minus sign
-  // would otherwise leave out.
   const inFront = sql`COALESCE(${holds(flavorName.front)}, FALSE)`;
   const flavorNameMatches = flavorNameHolds(folded, inFront);
   const inFlavorName = hasTrigram(matched) ? flavorNameMatches : foundOnce(flavorNameMatches);
@@ -96,8 +93,6 @@ function hasTrigram(matched: string): boolean {
   return matched.replace(/[^a-z0-9]/g, "").length >= 3;
 }
 
-// The printings that meet `condition`, found once, which Postgres does through the
-// present fields index.
 function foundOnce(condition: SQL): SQL {
   return sql`${cardPrinting.scryfallId} IN (
     SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting} WHERE ${condition})`;
@@ -105,8 +100,6 @@ function foundOnce(condition: SQL): SQL {
 
 const flavorName = flavorNameOf(cardPrinting);
 
-// The first two tests are the ones the folded flavour name index answers; every flavour
-// name that `test` accepts passes them too.
 function flavorNameHolds(folded: SQL, test: SQL): SQL {
   return sql`(${flavorName.present} AND ${flavorName.folded} LIKE '%' || ${folded} || '%'
     AND ${test})`;
@@ -124,7 +117,6 @@ function typedNameWords(search: Part): Term[] {
   return topParts(search).filter((part): part is Term => {
     if (part.type !== "term") return false;
     const word = asNameWord(part) ?? part;
-    // Typed with no word before it, as `name:` is.
     return (
       word.word === "name" &&
       word.typed === "" &&
@@ -135,17 +127,12 @@ function typedNameWords(search: Part): Term[] {
   });
 }
 
-// The parts of the "and" at the search's top, or the search itself.
 function topParts(search: Part): Part[] {
   return search.type === "group" && search.join === "and" && !search.negated
     ? search.parts
     : [search];
 }
 
-// A suggestion is at least this similar to the name words, by pg_trgm's similarity of
-// their trigrams: `lightening bolt` is 0.72 from Lightning Bolt, `bonecrusher gaint`
-// 0.64 from Bonecrusher Giant, while below it are mostly wrong guesses (`brainstrom`
-// is 0.47 from Brainstone, `thrax` 0.44 from Thrash; Nov 2, 2026).
 const SUGGESTION_SIMILARITY = 0.5;
 
 // The lookup finds names through the folded name index, whose trigrams ignore word
@@ -153,27 +140,13 @@ const SUGGESTION_SIMILARITY = 0.5;
 // the bar for being looked at is lower than for being suggested.
 const LOOKUP_WORD_SIMILARITY = 0.3;
 
-// The lookup takes about 0.15 s on the full card database (Nov 2, 2026).
 const SUGGESTION_TIME_LIMIT_MS = 1_000;
 
-// A "did you mean": the name to suggest, and the corrected search its link runs.
 export interface DidYouMean {
   name: string;
-  // The search text with the typed name words replaced and the rest kept as typed. It
-  // never carries the search area, which sits beside the text (decision 73).
   search: string;
 }
 
-// The name or face name most like the search's typed name words, among the shown
-// printings the search's `extras` rule allows, for a search that found no card at all,
-// and `text`, the search `search` was read from, corrected to it. `search` has every
-// term, the display options and the ignored terms too. Undefined without name
-// words, when no name comes close enough, or when the words alone match such a
-// printing, as then the rest of the search found nothing, which no spelling fixes. Also
-// undefined when the corrected search is longer than the reader takes (decision 71): a
-// name longer than its typo can push a search at the limit past it. A card's faces are
-// each a name, so `emeritus of conflct` gets Emeritus of Conflict. Stopped past
-// SUGGESTION_TIME_LIMIT_MS.
 export async function suggestCorrection(
   read: TimedRead,
   search: Part,
@@ -189,9 +162,6 @@ export async function suggestCorrection(
   return readSearch(corrected).ok ? { name, search: corrected } : undefined;
 }
 
-// Whether the link leaves the part out: a term the search ignored, but for one a later
-// one of its word replaces, which can still count (unique:art's extras,
-// display-options.ts); or brackets of only such terms.
 function leftOut(part: Part): boolean {
   if (part.type === "group") return part.parts.every(leftOut);
   return part.treatment.kind !== "searched" && part.treatment.kind !== "replaced";
@@ -202,8 +172,6 @@ async function suggestedName(
   words: Term[],
   extras: SQL,
 ): Promise<string | undefined> {
-  // A name word asNameWord makes is compared without its comparison, which no name holds:
-  // o>rnithopterr as ornithopterr.
   const typedWords = words.map(({ typed, value }) => `${typed}${value}`).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = nameLowered(typed);
