@@ -86,10 +86,7 @@ const DROP = `[${clock(21)}.000] WARN (#12): Dropped telemetry batch`;
 const BOOT_LOG = ".t3/userdata/logs/boot-service.log";
 const NOTION_APP = "asdk_app_69c18c28f1188191bf5b8445c4ab0a2e";
 const NOTION_APP_OFF = `[apps.${NOTION_APP}]\nenabled = false\n`;
-const CODEX_TOML = `[plugins."mem0@mem0-plugins"]
-enabled = true
-
-[plugins."t3-pstack@t3-pstack"]
+const CODEX_TOML = `[plugins."t3-pstack@t3-pstack"]
 enabled = true
 
 [mcp_servers.linear]
@@ -106,7 +103,6 @@ enabled = false
 `;
 const CODEX_LIST = `Name  Command  Args  Env  Cwd  Status   Auth
 knip  npx      -     -    -    enabled  Unsupported
-mem0  python3  -     -    -    enabled  Unsupported
 
 Name    Url                         Bearer Token Env Var  Status   Auth
 linear  https://mcp.linear.app/mcp  -                     enabled  OAuth
@@ -167,7 +163,7 @@ async function settings(change: (value: Record<string, unknown>) => void = () =>
     autoMemoryEnabled: false,
     permissions: { deny: [...READ_DENIES, "Bash(git push --force*)"] },
     deniedMcpServers: [{ serverName: "claude.ai Gmail" }, { serverName: "claude.ai Notion" }],
-    enabledPlugins: { "t3-pstack@t3-pstack": true, "mem0@mem0-plugins": true },
+    enabledPlugins: { "t3-pstack@t3-pstack": true },
   };
   change(value);
   await inHome(".claude/settings.json", json(value));
@@ -210,12 +206,10 @@ beforeEach(async () => {
     json({
       plugins: {
         "t3-pstack@t3-pstack": [{ scope: "user", version: "2.8.1" }],
-        "mem0@mem0-plugins": [{ scope: "user", version: "0.3.3" }],
       },
     }),
   );
   await codexCache("t3-pstack/t3-pstack", "2.8.1");
-  await codexCache("mem0-plugins/mem0", "0.3.3");
   const notion = ".codex/plugins/cache/openai-curated-remote/notion";
   await inHome(`${notion}/.codex-remote-plugin-install.json`, "{}");
   await inHome(`${notion}/3.0.9/.app.json`, json({ apps: { notion: { id: NOTION_APP } } }));
@@ -228,8 +222,6 @@ beforeEach(async () => {
     "config/plugins/t3-pstack/.antigravity-plugin/plugin.json",
     json({ name: "t3-pstack", version: "2.8.1" }),
   );
-  await inInstance("config/plugins/mem0/plugin.json", json({ name: "mem0" }));
-  await inInstance("config/plugins/mem0/plugin-build.json", json({ id: "mem0", version: "0.3.3" }));
 
   await inHome(
     ".gemini/config/skills/graphify/SKILL.md",
@@ -257,21 +249,12 @@ beforeEach(async () => {
   await reply("t3 policy show", POLICY);
   await reply("agy acp --gemini-dir", agyInitialize(false));
   await reply("codex mcp list", CODEX_LIST);
-  await reply(
-    "codex --no-daemon debug",
-    codexPrompt(["mcp__context7", "mcp__linear", "mcp__mem0"]),
-  );
+  await reply("codex --no-daemon debug", codexPrompt(["mcp__context7", "mcp__linear"]));
   await reply(
     "agy plugin validate",
     json({ name: "a-plugin", findings: [{ severity: "warning" }] }),
   );
-  await reply(
-    "agy plugin list",
-    json([
-      { name: "mem0", enabled: true },
-      { name: "mobbin", enabled: true },
-    ]),
-  );
+  await reply("agy plugin list", json([{ name: "mobbin", enabled: true }]));
   await reply("agy mcp list", AGY_MCP_LIST);
   using db = new DatabaseSync(join(home, ".t3/userdata/statev2.sqlite"));
   db.exec(`
@@ -280,7 +263,7 @@ beforeEach(async () => {
   `);
   await reply(
     "claude mcp list",
-    "Checking MCP server health…\n\nplugin:mem0:mem0: python3 mcp_server.py - ✔ Connected\nlinear-server: https://mcp.linear.app/mcp (HTTP) - ✔ Connected\n",
+    "Checking MCP server health…\n\nlinear-server: https://mcp.linear.app/mcp (HTTP) - ✔ Connected\n",
   );
 });
 
@@ -337,9 +320,8 @@ const INVENTORY = [
     'antigravity = "own"',
   ]),
   '[plugins.t3-pstack]\nclaude = "t3-pstack@t3-pstack"\ncodex = "t3-pstack@t3-pstack"\nantigravity = "t3-pstack"\nwhy = "test"',
-  '[plugins.mem0]\nclaude = "mem0@mem0-plugins"\ncodex = "mem0@mem0-plugins"\nantigravity = "mem0"\nwhy = "test"',
   '[plugins.mobbin]\nantigravity = "mobbin"\nwhy = "test"',
-  '[marketplaces]\nclaude = ["t3-pstack", "mem0-plugins"]\ncodex = ["t3-pstack", "mem0-plugins"]',
+  '[marketplaces]\nclaude = ["t3-pstack"]\ncodex = ["t3-pstack"]',
   '[per-agent-skills.graphify]\nclaude = "~/.claude/skills/graphify"\ncodex = "~/.codex/skills/graphify"\nantigravity = "~/.gemini/config/skills/graphify"\nmanual = true\nwhy = "test"',
   '[codex-apps]\non = true\nwhy = "test"',
 ].join("\n");
@@ -688,129 +670,135 @@ describe("host:check", () => {
         id: "H7",
         text: "t3-pstack versions differ: Claude 2.8.1, Codex 2.8.0, Antigravity 2.8.1",
       },
-      fails("H7", "mem0"),
       fails("H7", "mobbin"),
       fails("H7", "t3-pstack"),
     ]);
   });
 
-  describe.each([
-    ["t3-pstack", "t3-pstack@t3-pstack"],
-    ["mem0", "mem0@mem0-plugins"],
-  ])("H7 checks %s enablement as well as its version", (plugin, id) => {
-    it.each([false, true])(
-      "honors a disabled manifest with an enablement override: %s",
-      async (override) => {
-        const manifest = plugin === "mem0" ? "plugin.json" : ".antigravity-plugin/plugin.json";
-        await inInstance(
-          `config/plugins/${plugin}/${manifest}`,
-          json({ name: plugin, version: plugin === "mem0" ? "0.3.3" : "2.8.1", disabled: true }),
-        );
-        if (override) {
+  describe.each([["t3-pstack", "t3-pstack@t3-pstack"]])(
+    "H7 checks %s enablement as well as its version",
+    (plugin, id) => {
+      it.each([false, true])(
+        "honors a disabled manifest with an enablement override: %s",
+        async (override) => {
+          await inInstance(
+            `config/plugins/${plugin}/.antigravity-plugin/plugin.json`,
+            json({ name: plugin, version: "2.8.1", disabled: true }),
+          );
+          if (override) {
+            await inInstance(
+              "config/config.json",
+              json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: true } } }),
+            );
+          }
+          const { all } = await findings();
+          expect(
+            all.filter(({ id, text }) => id === "H7" && text.startsWith(`${plugin} `)),
+          ).toEqual([
+            override
+              ? {
+                  id: "H7",
+                  verdict: "ok",
+                  text: expect.stringContaining("on Claude, Codex and Antigravity"),
+                }
+              : fails("H7", `${plugin} is not enabled in Antigravity`),
+          ]);
+        },
+      );
+
+      it.each([false, null, []])(
+        "rejects a malformed Antigravity plugin entry %j",
+        async (entry) => {
           await inInstance(
             "config/config.json",
-            json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: true } } }),
+            json({ plugins: { swarm: { enabled: false }, [plugin]: entry } }),
           );
-        }
-        const { all } = await findings();
-        expect(all.filter(({ id, text }) => id === "H7" && text.startsWith(`${plugin} `))).toEqual([
-          override
-            ? {
-                id: "H7",
-                verdict: "ok",
-                text: expect.stringContaining("on Claude, Codex and Antigravity"),
-              }
-            : fails("H7", `${plugin} is not enabled in Antigravity`),
-        ]);
-      },
-    );
-
-    it.each([false, null, []])("rejects a malformed Antigravity plugin entry %j", async (entry) => {
-      await inInstance(
-        "config/config.json",
-        json({ plugins: { swarm: { enabled: false }, [plugin]: entry } }),
+          expect((await findings()).all).toContainEqual(
+            fails("H7", `${plugin} is not enabled in Antigravity`),
+          );
+        },
       );
-      expect((await findings()).all).toContainEqual(
-        fails("H7", `${plugin} is not enabled in Antigravity`),
-      );
-    });
 
-    it("accepts an installed Codex plugin configured without an enabled field", async () => {
-      const table = `[plugins."${id}"]`;
-      await inHome(".codex/config.toml", CODEX_TOML.replace(`${table}\nenabled = true`, table));
-      expect((await findings()).all).toContainEqual({
-        id: "H7",
-        verdict: "ok",
-        text: expect.stringMatching(new RegExp(`^${plugin} .* on Claude, Codex and Antigravity$`)),
+      it("accepts an installed Codex plugin configured without an enabled field", async () => {
+        const table = `[plugins."${id}"]`;
+        await inHome(".codex/config.toml", CODEX_TOML.replace(`${table}\nenabled = true`, table));
+        expect((await findings()).all).toContainEqual({
+          id: "H7",
+          verdict: "ok",
+          text: expect.stringMatching(
+            new RegExp(`^${plugin} .* on Claude, Codex and Antigravity$`),
+          ),
+        });
       });
-    });
 
-    it.each([
-      [
-        "Claude",
-        () =>
-          settings((value) => {
-            value.enabledPlugins = {
-              "t3-pstack@t3-pstack": true,
-              "mem0@mem0-plugins": true,
-              [id]: false,
-            };
-          }),
-      ],
-      [
-        "Codex",
-        () =>
-          inHome(
-            ".codex/config.toml",
-            CODEX_TOML.replace(
-              `[plugins."${id}"]\nenabled = true`,
-              `[plugins."${id}"]\nenabled = false`,
+      it.each([
+        [
+          "Claude",
+          () =>
+            settings((value) => {
+              value.enabledPlugins = {
+                "t3-pstack@t3-pstack": true,
+                [id]: false,
+              };
+            }),
+        ],
+        [
+          "Codex",
+          () =>
+            inHome(
+              ".codex/config.toml",
+              CODEX_TOML.replace(
+                `[plugins."${id}"]\nenabled = true`,
+                `[plugins."${id}"]\nenabled = false`,
+              ),
             ),
-          ),
-      ],
-      [
-        "Antigravity",
-        () =>
-          inInstance(
-            "config/config.json",
-            json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: false } } }),
-          ),
-      ],
-    ])(
-      "fails a disabled plugin in %s even when every version matches",
-      async (provider, disable) => {
-        await disable();
+        ],
+        [
+          "Antigravity",
+          () =>
+            inInstance(
+              "config/config.json",
+              json({ plugins: { swarm: { enabled: false }, [plugin]: { enabled: false } } }),
+            ),
+        ],
+      ])(
+        "fails a disabled plugin in %s even when every version matches",
+        async (provider, disable) => {
+          await disable();
+          const { all, failed } = await findings();
+          expect(all.filter(({ id }) => id === "H7")).toContainEqual({
+            ...fails("H7", plugin),
+            text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*${provider})`)),
+          });
+          expect(all).not.toContainEqual({
+            verdict: "ok",
+            id: "H7",
+            text: expect.stringMatching(new RegExp(`^${plugin} `)),
+          });
+          expect(failed).toBe(true);
+        },
+      );
+
+      it("names the T3 Antigravity instance missing the plugin", async () => {
+        const instanceId = "ab".repeat(32);
+        const other = join(dirname(instance), instanceId);
+        await mkdir(other);
+        await cp(join(instance, "config"), join(other, "config"), { recursive: true });
+        const enabled = (await findings()).all.filter(({ id }) => id === "H7");
+        expect(enabled.map(({ verdict }) => verdict)).toEqual(["ok", "ok"]);
+
+        await rm(join(other, "config/plugins", plugin), { recursive: true });
         const { all, failed } = await findings();
         expect(all.filter(({ id }) => id === "H7")).toContainEqual({
           ...fails("H7", plugin),
-          text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*${provider})`)),
-        });
-        expect(all).not.toContainEqual({
-          verdict: "ok",
-          id: "H7",
-          text: expect.stringMatching(new RegExp(`^${plugin} `)),
+          text: expect.stringMatching(
+            new RegExp(`(?=.*${plugin})(?=.*Antigravity)(?=.*abababab…)`),
+          ),
         });
         expect(failed).toBe(true);
-      },
-    );
-
-    it("names the T3 Antigravity instance missing the plugin", async () => {
-      const instanceId = "ab".repeat(32);
-      const other = join(dirname(instance), instanceId);
-      await mkdir(other);
-      await cp(join(instance, "config"), join(other, "config"), { recursive: true });
-      const enabled = (await findings()).all.filter(({ id }) => id === "H7");
-      expect(enabled.map(({ verdict }) => verdict)).toEqual(["ok", "ok", "ok"]);
-
-      await rm(join(other, "config/plugins", plugin), { recursive: true });
-      const { all, failed } = await findings();
-      expect(all.filter(({ id }) => id === "H7")).toContainEqual({
-        ...fails("H7", plugin),
-        text: expect.stringMatching(new RegExp(`(?=.*${plugin})(?=.*Antigravity)(?=.*abababab…)`)),
       });
-      expect(failed).toBe(true);
-    });
-  });
+    },
+  );
 
   it("refuses a t3-pstack build record without an Antigravity manifest", async () => {
     await rm(join(instance, "config/plugins/t3-pstack/.antigravity-plugin"), { recursive: true });
@@ -822,19 +810,17 @@ describe("host:check", () => {
 
   it("fails a plugin version it can't read, without printing what the manifest holds", async () => {
     await mkdir(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.2"));
-    await inInstance("config/plugins/mem0/plugin-build.json", json({ version: "sekrit value" }));
+    await inInstance(
+      "config/plugins/t3-pstack/.antigravity-plugin/plugin.json",
+      json({ name: "t3-pstack", version: "sekrit value" }),
+    );
     const { all, problems } = await findings();
     expect(problems).toMatchObject([
       {
         verdict: "FAIL",
         id: "H7",
-        text: "t3-pstack versions differ: Claude 2.8.1, Codex 2.8.1 and none, Antigravity 2.8.1",
-      },
-      {
-        verdict: "FAIL",
-        id: "H7",
         text: expect.stringMatching(
-          /^mem0 versions differ: Claude 0\.3\.3, Codex 0\.3\.3, Antigravity none; .*0f0f0f0f…/,
+          /^t3-pstack versions differ: Claude 2\.8\.1, Codex 2\.8\.1 and none, Antigravity none; .*0f0f0f0f…/,
         ),
       },
     ]);
@@ -845,7 +831,7 @@ describe("host:check", () => {
     await inHome(
       ".claude/plugins/installed_plugins.json",
       json({
-        plugins: { "t3-pstack@t3-pstack": [{}], "mem0@mem0-plugins": [{ version: "0.3.3" }] },
+        plugins: { "t3-pstack@t3-pstack": [{}] },
       }),
     );
     await rm(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.1/.codex-plugin"), {
@@ -868,7 +854,6 @@ describe("host:check", () => {
     const { all } = await findings();
     expect(all.filter(({ id }) => id === "H7")).toMatchObject([
       fails("H7", "t3-pstack versions differ"),
-      fails("H7", "mem0 versions differ"),
       fails("H7", "no Antigravity plugin to validate"),
     ]);
   });
@@ -976,20 +961,9 @@ describe("host:check", () => {
       [["H5", "0f0f0f0f…/config does not turn the swarm plugin off"]],
     ],
     [
-      "an agy plugin list that fails after printing both plugins on",
-      () =>
-        reply(
-          "agy plugin list",
-          json([
-            { name: "mem0", enabled: true },
-            { name: "mobbin", enabled: true },
-          ]),
-          1,
-        ),
-      [
-        ["H7", "mem0 is not enabled in standalone Antigravity"],
-        ["H14", "agy plugin list does not show the mem0 plugin on"],
-      ],
+      "an agy plugin list that fails",
+      () => reply("agy plugin list", json([{ name: "mobbin", enabled: true }]), 1),
+      [["H14", "agy plugin list failed or returned invalid JSON"]],
     ],
     [
       "a subagent cache other than 5m",
@@ -1011,7 +985,6 @@ describe("host:check", () => {
       "an error agy plugin validate reports with exit 0",
       () => reply("agy plugin validate", json({ name: "p", findings: [{ severity: "error" }] })),
       [
-        ["H7", "on Antigravity's mem0 plugin"],
         ["H7", "on Antigravity's mobbin plugin"],
         ["H7", "on Antigravity's t3-pstack plugin"],
       ],
@@ -1089,16 +1062,13 @@ describe("host:check", () => {
       [["H14", "~/.codex/config.toml leaves a Notion skill on"]],
     ],
     [
-      "mem0 disabled in codex mcp list",
+      "mem0 listed in codex mcp list",
       () =>
         reply(
           "codex mcp list",
-          CODEX_LIST.replace(
-            "python3  -     -    -    enabled",
-            "python3  -     -    -    disabled",
-          ),
+          `${CODEX_LIST}mem0  python3  -     -    -    enabled  Unsupported\n`,
         ),
-      [["H14", "codex mcp list does not show mem0 enabled"]],
+      [["H14", "codex mcp list failed or shows Notion or mem0"]],
     ],
     [
       "a Notion server in ~/.gemini's mcp_config",
@@ -1119,39 +1089,21 @@ describe("host:check", () => {
       [["H14", "0f0f0f0f…/config/mcp_config.json configures a Notion MCP server"]],
     ],
     [
-      "Mem0 off in agy plugin list",
+      "Mem0 on in agy plugin list",
       () =>
         reply(
           "agy plugin list",
           json([
-            { name: "mem0", enabled: false },
+            { name: "mem0", enabled: true },
             { name: "mobbin", enabled: true },
           ]),
         ),
-      [
-        ["H7", "mem0 is not enabled in standalone Antigravity"],
-        ["H14", "agy plugin list does not show the mem0 plugin on"],
-      ],
+      [["H14", "agy plugin list still shows the mem0 plugin on"]],
     ],
     [
-      "a T3 Antigravity Mem0 build with no plugin registration",
-      () => rm(join(instance, "config/plugins/mem0/plugin.json")),
-      [
-        ["H7", "mem0 is not enabled in Antigravity"],
-        ["H14", "0f0f0f0f… does not load the mem0 plugin"],
-      ],
-    ],
-    [
-      "Mem0 off in the instance's config",
-      () =>
-        inInstance(
-          "config/config.json",
-          json({ plugins: { swarm: { enabled: false }, mem0: { enabled: false } } }),
-        ),
-      [
-        ["H7", "mem0 is not enabled in Antigravity"],
-        ["H14", "0f0f0f0f… does not load the mem0 plugin"],
-      ],
+      "Mem0 loaded in a T3 Antigravity instance",
+      () => inInstance("config/plugins/mem0/plugin.json", json({ name: "mem0" })),
+      [["H14", "0f0f0f0f… still loads the mem0 plugin"]],
     ],
   ];
 
@@ -1352,18 +1304,27 @@ describe("host:check", () => {
     expect(failed).toBe(true);
   });
 
-  it("fails Mem0 off in Claude, Codex or Antigravity", async () => {
+  it("fails Mem0 still on in Claude, Codex or Antigravity", async () => {
     await settings((value) => {
-      value.enabledPlugins = { "t3-pstack@t3-pstack": true, "mem0@mem0-plugins": false };
+      value.enabledPlugins = { "t3-pstack@t3-pstack": true, "mem0@mem0-plugins": true };
     });
-    await inHome(".codex/config.toml", CODEX_TOML.replace("enabled = true", "enabled = false"));
-    await rm(join(instance, "config/plugins/mem0/plugin.json"));
+    await inHome(
+      ".codex/config.toml",
+      `[plugins."mem0@mem0-plugins"]\nenabled = true\n\n${CODEX_TOML}`,
+    );
+    await inInstance("config/plugins/mem0/plugin.json", json({ name: "mem0" }));
     expect((await findings()).problems.map(({ id, text }) => [id, text])).toEqual([
-      ["H7", expect.stringContaining("mem0 is not enabled in Claude, Codex, Antigravity")],
-      ["H14", "Claude does not have the mem0 plugin installed and on"],
-      ["H14", "~/.codex/config.toml does not turn the mem0 plugin on"],
-      ["H14", expect.stringContaining("0f0f0f0f… does not load the mem0 plugin")],
+      ["H14", "Claude still has the mem0 plugin installed or on"],
+      ["H14", "~/.codex/config.toml still turns the mem0 plugin on"],
+      ["H14", expect.stringContaining("0f0f0f0f… still loads the mem0 plugin")],
     ]);
+  });
+
+  it("does not warn when retired Mem0 key files are removed", async () => {
+    await rm(join(home, ".config/localcardboard/mem0.env"));
+    await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+    await rm(join(home, ".codex/plugins/data/mem0-mem0-plugins/api-key"));
+    expect((await findings()).problems).toEqual([]);
   });
 
   describe("the shell guard", () => {
@@ -1541,22 +1502,9 @@ describe("host:check", () => {
 
   describe("live", () => {
     it.each<[string, string, number]>([
-      [
-        "shows Notion",
-        "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✔ Connected\nnotion: z - ✔ Connected\n",
-        0,
-      ],
+      ["shows Notion", "linear-server: y - ✔ Connected\nnotion: z - ✔ Connected\n", 0],
       ["fails with nothing to show", "", 1],
-      [
-        "can't reach mem0",
-        "plugin:mem0:mem0: x - ✗ Failed to connect\nlinear-server: y - ✔ Connected\n",
-        0,
-      ],
-      [
-        "shows mem0 not connected",
-        "plugin:mem0:mem0: x - ✗ Not Connected\nlinear-server: y - ✔ Connected\n",
-        0,
-      ],
+      ["shows mem0", "plugin:mem0:mem0: x - ✔ Connected\nlinear-server: y - ✔ Connected\n", 0],
     ])("fails a claude mcp list that %s", async (_, output, status) => {
       await reply("claude mcp list", output, status);
       expect((await findings({ live: true })).problems).toMatchObject([
@@ -1570,6 +1518,7 @@ describe("host:check", () => {
         `${AGY_MCP_LIST}notion          http   enabled  https://mcp.notion.com/mcp\n`,
         0,
       ],
+      ["shows mem0", `${AGY_MCP_LIST}mem0            stdio  enabled  python3 mcp_server.py\n`, 0],
       ["fails", AGY_MCP_LIST, 1],
     ])("fails an agy mcp list that %s", async (_, output, status) => {
       await reply("agy mcp list", output, status);
@@ -1590,8 +1539,11 @@ describe("host:check", () => {
       expect((await findings({ live: true })).problems).toEqual([]);
     });
 
-    it("fails a Codex prompt without mcp__mem0", async () => {
-      await reply("codex --no-daemon debug", codexPrompt(["mcp__context7", "mcp__linear"]));
+    it("fails a Codex prompt with mcp__mem0", async () => {
+      await reply(
+        "codex --no-daemon debug",
+        codexPrompt(["mcp__context7", "mcp__linear", "mcp__mem0"]),
+      );
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "Codex's first prompt"),
       ]);
@@ -1600,7 +1552,7 @@ describe("host:check", () => {
     it("fails a Codex prompt with a Notion namespace, and one that cuts SERVER.local.md", async () => {
       await reply(
         "codex --no-daemon debug",
-        codexPrompt(["mcp__linear", "mcp__mem0", "mcp__codex_apps__notion"], "rules, cut off"),
+        codexPrompt(["mcp__linear", "mcp__codex_apps__notion"], "rules, cut off"),
       );
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H2", "sentinel"),
@@ -1627,10 +1579,7 @@ describe("host:check", () => {
     });
 
     it("fails a Codex prompt that offers a Notion skill", async () => {
-      await reply(
-        "codex --no-daemon debug",
-        codexPrompt(["mcp__linear", "mcp__mem0", "notion:notion-setup"]),
-      );
+      await reply("codex --no-daemon debug", codexPrompt(["mcp__linear", "notion:notion-setup"]));
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H14", "Codex's first prompt"),
       ]);

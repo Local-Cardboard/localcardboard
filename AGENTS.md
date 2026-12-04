@@ -4,9 +4,9 @@ Local Cardboard helps Magic players find a card in stock at a local game shop an
 
 Install with `bun install --frozen-lockfile` and run scripts with npm on Node. Use `npm run typecheck` to generate Next.js route types and run Bun's checker. GitHub Actions runs `npm run build`. Skip local production builds on the shared server.
 
-Before editing an area the session's Mem0 results missed, use `search_memories`. After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing. See [session context](docs/agents/memory.md).
+After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing. See [session context](docs/agents/memory.md).
 
-Use the [glossary](GLOSSARY.md) in code, tests, comments, docs and replies. Keep side findings out of the current change and follow the [Linear guide](docs/agents/linear.md) for filing and reporting them.
+Use the [glossary](GLOSSARY.md) in code, tests, comments, docs and replies. Write docs and comments in plain, short sentences; explain unclear technical points in plain words, and lay out open trade-offs clearly so Ronny can answer with short choices. Keep side findings out of the current change and follow the [Linear guide](docs/agents/linear.md) for filing and reporting them.
 
 ## Read for your task
 

@@ -175,16 +175,10 @@ codex = "t3-pstack@t3-pstack"
 antigravity = "t3-pstack"
 why = "Ships hooks and a manifest per agent, so its skills can't live in ~/.agents/skills."
 
-[plugins.mem0]
-claude = "mem0@mem0-plugins"
-codex = "mem0@mem0-plugins"
-antigravity = "mem0"
-why = "Shared memory: hooks per agent plus its own stdio MCP server (mem0) and skills."
-
 [marketplaces]
 # claude-plugins-official: Claude Code adds Anthropic's marketplace by itself, plugin or not.
-claude = ["claude-plugins-official", "mem0-plugins", "t3-pstack"]
-codex = ["mem0-plugins", "t3-pstack"]
+claude = ["claude-plugins-official", "t3-pstack"]
+codex = ["t3-pstack"]
 
 # Per-agent skills: one copy per agent, at the path given for each, which agents:plan checks is
 # there. manual = true says each copy runs only when typed (Claude's and Antigravity's SKILL.md
