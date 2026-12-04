@@ -17,7 +17,7 @@ export const RULES = {
   K3: "The call requests SIGTSTP, SIGTTIN or SIGTTOU.",
   G1: "Git hooks check every commit and push here. Keep them enabled and leave their files and settings in place. Use git config for unrelated settings instead of writing the repository config file directly.",
   G2: "Never force-push (--force, -f, --force-with-lease, --force-if-includes, --mirror, --prune, a +refspec), never delete main, and never turn on auto-merge (gh pr merge --auto). To bring a PR branch up to date, merge origin/main into it (git merge origin/main) and push (decision 152).",
-  S1: "That reads or writes a secret (a key, a token, a .env file). Never put a secret's contents in a command or a transcript; ls, stat and test only look at one. For Graphify's model key, run npm run graph:extract.",
+  S1: "That reads or writes a secret (a key, a token, a .env file). Never put a secret's contents in a command or a transcript; ls, stat and test only look at one.",
   R1: "That deletes a folder this server needs (/, ~, a .git, ~/.t3, ~/.claude, ~/.codex, ~/.gemini, ~/.agents, ~/.config, ~/.ssh, ~/.bun, ~/.mem0, the main checkout or another worktree), or one a variable names that the guard can't see. Delete inside your own worktree by its path, and remove a worktree with git worktree remove.",
   B1: "That deletes a branch or a worktree that may hold unpushed work (git branch -D, git worktree remove --force, git update-ref -d). Use git branch -d, which refuses an unmerged branch; for merged t3/ branches, npm run branches:prune shows what it would archive (decision 148); or ask Ronny.",
 };
