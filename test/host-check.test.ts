@@ -182,7 +182,7 @@ beforeEach(async () => {
   await symlink(server, join(home, ".codex/AGENTS.md"));
   await symlink(server, join(home, ".gemini/AGENTS.md"));
   await symlink(join(home, ".gemini/AGENTS.md"), join(instance, "AGENTS.md"));
-  await inHome(".claude/CLAUDE.md", `# graphify\n- a skill\n\n# This server\n@${server}\n`);
+  await inHome(".claude/CLAUDE.md", `# This server\n@${server}\n`);
 
   for (const key of KEYS) await inHome(key, "x", 0o600);
   await mkdir(join(home, ".t3/userdata/secrets"), { mode: 0o700 });
@@ -223,10 +223,6 @@ beforeEach(async () => {
     json({ name: "t3-pstack", version: "2.8.1" }),
   );
 
-  await inHome(
-    ".gemini/config/skills/graphify/SKILL.md",
-    "---\ndisable-model-invocation: true\nname: graphify\n---\n\n# /graphify\n",
-  );
   await inHome(BOOT_LOG, `${START}\nT3 Code server is ready.\n`);
   await inHome(".codex/config.toml", CODEX_TOML);
   await inHome(".gemini/config/mcp_config.json", json({ mcpServers: SERVERS }));
@@ -322,7 +318,6 @@ const INVENTORY = [
   '[plugins.t3-pstack]\nclaude = "t3-pstack@t3-pstack"\ncodex = "t3-pstack@t3-pstack"\nantigravity = "t3-pstack"\nwhy = "test"',
   '[plugins.mobbin]\nantigravity = "mobbin"\nwhy = "test"',
   '[marketplaces]\nclaude = ["t3-pstack"]\ncodex = ["t3-pstack"]',
-  '[per-agent-skills.graphify]\nclaude = "~/.claude/skills/graphify"\ncodex = "~/.codex/skills/graphify"\nantigravity = "~/.gemini/config/skills/graphify"\nmanual = true\nwhy = "test"',
   '[codex-apps]\non = true\nwhy = "test"',
 ].join("\n");
 
@@ -330,14 +325,7 @@ const INVENTORY = [
 async function withInventory() {
   await inHome(".agents/inventory.toml", INVENTORY);
   await inHome(".claude.json", "{}", 0o600);
-  // Graphify's per-agent copies, each run only when typed, and the instance's skill link.
-  const manual = "---\nname: graphify\ndisable-model-invocation: true\n---\n";
-  await inHome(".claude/skills/graphify/SKILL.md", manual);
-  await inHome(".codex/skills/graphify/SKILL.md", "---\nname: graphify\n---\n");
-  await inHome(
-    ".codex/skills/graphify/agents/openai.yaml",
-    "policy:\n  allow_implicit_invocation: false\n",
-  );
+  await mkdir(join(home, ".gemini/config/skills"), { recursive: true });
   await symlink(join(home, ".gemini/config/skills"), join(instance, "config/skills"));
   await inHome(
     ".codex/config.toml",
@@ -358,7 +346,6 @@ describe("host:check", () => {
       "H5",
       "H6",
       "H7",
-      "H8",
       "H9",
       "H10",
       "H11",
@@ -858,29 +845,9 @@ describe("host:check", () => {
     ]);
   });
 
-  it("fails a graphify skill any model may start", async () => {
-    await inHome(".gemini/config/skills/graphify/SKILL.md", "---\nname: graphify\n---\n");
-    expect((await findings()).problems).toMatchObject([{ verdict: "FAIL", id: "H8" }]);
-  });
-
-  it("passes a graphify skill whose switch carries a comment", async () => {
-    await inHome(
-      ".gemini/config/skills/graphify/SKILL.md",
-      "---\ndisable-model-invocation: true # typed only\nname: graphify\n---\n",
-    );
+  it("does not warn when the retired anthropic-api-key file is removed", async () => {
+    await rm(join(home, ".config/localcardboard/anthropic-api-key"));
     expect((await findings()).problems).toEqual([]);
-  });
-
-  it.each([
-    ["names a key twice", "disable-model-invocation: true\ndisable-model-invocation: false"],
-    ["doesn't parse", "disable-model-invocation: [true"],
-  ])("fails a graphify skill whose front matter %s, without quoting it", async (_, flags) => {
-    await inHome(".gemini/config/skills/graphify/SKILL.md", `---\n${flags}\nname: sekrit\n---\n`);
-    const { all, problems } = await findings();
-    expect(problems).toMatchObject([
-      fails("H8", "could not run: ~/.gemini/config/skills/graphify/SKILL.md does not parse"),
-    ]);
-    expect(JSON.stringify(all)).not.toContain("sekrit");
   });
 
   it("warns on an index.lock line in T3's log", async () => {

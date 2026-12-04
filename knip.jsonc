@@ -15,14 +15,14 @@
   // the import run test/command.ts starts with its download damaged.
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
-    ".claude/hooks/{agent-guard,guard-self-test,graph-update,card-database-tests}.mjs!",
+    ".claude/hooks/{agent-guard,guard-self-test,card-database-tests}.mjs!",
     ".github/ci-failure-alert.ts!",
     "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{agent-guard-install,branch-prune,budget-guard,ci-usage,graph-extract,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/{agent-guard-install,branch-prune,budget-guard,ci-usage,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/agent-inventory/{cli,verify}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",

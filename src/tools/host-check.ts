@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseSemver, type SemVer } from "semver";
 import { parse as parseToml } from "smol-toml";
-import { parse as parseYaml } from "yaml";
 import { type GuardStatus, pathsFor, status } from "./agent-guard-install";
 import { describe, pathsFor as inventoryPaths, plan as planInventory } from "./agent-inventory/cli";
 import { inventoryPath, parseInventory } from "./agent-inventory/inventory";
@@ -47,7 +46,6 @@ interface Reader {
   realSync(path: string): string | undefined;
   json(path: string): Promise<unknown>;
   toml(path: string): Promise<unknown>;
-  frontMatter(path: string): Promise<unknown>;
 }
 
 interface Context extends Reader {
@@ -94,8 +92,8 @@ function reader(secrets: string[]): Reader {
     const real = realSync(path);
     return real === undefined ? undefined : orMissingSync(() => readFileSync(real, "utf8"));
   }
-  // JSON.parse's, smol-toml's and yaml's errors quote the text they read, so a file that
-  // doesn't parse is named alone. yaml would also print its warnings, which quote it too.
+  // JSON.parse's and smol-toml's errors quote the text they read, so a file that doesn't
+  // parse is named alone.
   async function parsedFile(path: string, parse: (body: string) => unknown) {
     const body = await text(path);
     if (body === undefined) return undefined;
@@ -111,10 +109,6 @@ function reader(secrets: string[]): Reader {
     realSync,
     json: (path) => parsedFile(path, JSON.parse),
     toml: (path) => parsedFile(path, parseToml),
-    frontMatter: (path) =>
-      parsedFile(path, (body) =>
-        parseYaml(/^---\n([\s\S]*?)\n---/.exec(body)?.[1] ?? "", { logLevel: "error" }),
-      ),
   };
 }
 
@@ -712,19 +706,6 @@ const CHECKS: Check[] = [
       return [
         ...findings,
         ...problemsOr(problems, `Antigravity's plugins validate: ${valid.join(", ")}`),
-      ];
-    },
-  },
-  {
-    id: "H8",
-    async run({ home, frontMatter }) {
-      const skill = join(home, ".gemini", "config", "skills", "graphify", "SKILL.md");
-      const flags = await frontMatter(skill);
-      if (flags === undefined) return [warn("Antigravity has no graphify skill")];
-      return [
-        get(flags, "disable-model-invocation") === true
-          ? ok("Antigravity runs the graphify skill only when it is typed")
-          : fail("Antigravity's graphify skill lacks disable-model-invocation: true"),
       ];
     },
   },

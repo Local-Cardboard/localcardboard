@@ -26,7 +26,6 @@ export const names = async (folder: string) => (await orMissing(readdir(folder))
 
 const OWNER_ONLY = [
   ".ssh/t3-device-host",
-  ".config/localcardboard/anthropic-api-key",
   ".transitions-dev.json",
   ".codex/auth.json",
   ".codex/.credentials.json",
@@ -37,8 +36,9 @@ const OWNER_ONLY = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
-// Leftover Mem0 credential files stay owner-only while on disk, without warning once removed (decision 158).
+// Leftover Graphify and Mem0 credential files stay owner-only while on disk, without warning once removed (decision 158).
 const OPTIONAL_OWNER_ONLY = [
+  ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
   ".claude/plugins/data/mem0-mem0-plugins/api-key",
   ".codex/plugins/data/mem0-mem0-plugins/api-key",

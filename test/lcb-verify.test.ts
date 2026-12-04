@@ -712,8 +712,6 @@ if (existsSync(features)) {
       prepare: "installs the git hooks",
       "prove:search-text": "the prove-search-text skill drives it",
       "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
-      "graph:extract":
-        "a paid refresh of the code graph's reading of the docs, in the main checkout",
       "guard:install": "installs the shell guard for the agents on the host, not the app",
       "guard:status": "reads the installed shell guard's state on the host, not the app",
       "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",

@@ -20,7 +20,7 @@ describe("checkGuardChange", () => {
 
   it.each([
     ".claude/hooks/agent-guard.mjs",
-    ".claude/hooks/graph-update.mjs",
+    ".claude/hooks/guard-rules.mjs",
     ".claude/settings.json",
     ".codex/hooks.json",
     "src/tools/agent-guard-install.ts",

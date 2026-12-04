@@ -180,16 +180,6 @@ why = "Ships hooks and a manifest per agent, so its skills can't live in ~/.agen
 claude = ["claude-plugins-official", "t3-pstack"]
 codex = ["t3-pstack"]
 
-# Per-agent skills: one copy per agent, at the path given for each, which agents:plan checks is
-# there. manual = true says each copy runs only when typed (Claude's and Antigravity's SKILL.md
-# say disable-model-invocation, Codex's agents/openai.yaml turns off implicit use).
-[per-agent-skills.graphify]
-claude = "~/.claude/skills/graphify"
-codex = "~/.codex/skills/graphify"
-antigravity = "~/.gemini/config/skills/graphify"
-manual = true
-why = "Graphify's installer writes a different SKILL.md per agent (Codex's uses spawn_agent), and each copy runs only when typed (/graphify)."
-
 [codex-apps]
 # ChatGPT's apps reach Codex through the account's codex_apps server, apps the account never
 # installed included. Off here: apply sets apps = false in ~/.codex/config.toml's [features] and
