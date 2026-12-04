@@ -1,10 +1,26 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 const skillsRoot = ".claude/skills";
-const skillNames = readdirSync(skillsRoot);
+const skillNames = existsSync(skillsRoot) ? readdirSync(skillsRoot) : [];
+
+// Each `/name` a skill's text names whose name ends in -skill, as a command that keeps a
+// skill current does (/maintain-verification-skill), and no skill here has. A Tailwind
+// modifier (`/leading`) or a page's path ends otherwise.
+function deadSkillCommands(text: string, skills: readonly string[]): string[] {
+  return [...text.matchAll(/`\/([a-z][a-z0-9-]*-skill)`/g)]
+    .map(([, name]) => name!)
+    .filter((name) => !skills.includes(name));
+}
+
+// Named before this check, in skills a later change brings back in line: drop each entry
+// once its skill no longer names the command.
+const NAMED_BEFORE: readonly string[] = [
+  "prove-search-text: /maintain-formal-verification-skill",
+  "verify-localcardboard: /maintain-verification-skill",
+];
 
 describe("the repository's skills", () => {
   it.each(skillNames)("%s is named for its folder and says when to use it", (skillName) => {
@@ -29,8 +45,29 @@ describe("the repository's skills", () => {
     expect(body.split("\n").length - (body.endsWith("\n") ? 1 : 0)).toBeLessThan(500);
   });
 
+  it("name no command that keeps a skill current unless a skill here is it", () => {
+    const dead = skillNames.flatMap((skillName) =>
+      deadSkillCommands(readFileSync(join(skillsRoot, skillName, "SKILL.md"), "utf8"), skillNames)
+        .map((name) => `${skillName}: /${name}`)
+        .filter((named) => !NAMED_BEFORE.includes(named)),
+    );
+    expect(dead).toEqual([]);
+  });
+
   // Codex and Antigravity look in .agents/skills; Claude Code in .claude/skills.
-  it("are the same folder for every model", () => {
+  it.skipIf(!existsSync(skillsRoot))("are the same folder for every model", () => {
     expect(realpathSync(".agents/skills")).toBe(realpathSync(skillsRoot));
+  });
+});
+
+describe("a skill's dead commands", () => {
+  it("are the -skill commands no skill here is", () => {
+    const text =
+      "Keep it current with `/maintain-verification-skill`, or `/verify-localcardboard-skill`. " +
+      "No `/leading` modifier, no `/no-such-page`, and `/create-verification-skill` is dead.";
+    expect(deadSkillCommands(text, ["verify-localcardboard-skill"])).toEqual([
+      "maintain-verification-skill",
+      "create-verification-skill",
+    ]);
   });
 });

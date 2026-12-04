@@ -15,7 +15,7 @@ export const RULES = {
   K1: "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern (pkill, killall, kill $(pgrep …)), and never pause one with kill -STOP (LOC-127).",
   K2: "T3 Code, the share server, the user service manager and the shared tmux socket serve other sessions. Restart lcb-share when needed, or end your own tmux session with tmux kill-session -t <name>.",
   K3: "The call requests SIGTSTP, SIGTTIN or SIGTTOU.",
-  G1: "Git hooks check every commit and push here. Keep them enabled and leave their files and settings in place. Use git config for unrelated settings instead of writing the repository config file directly.",
+  G1: "Git hooks check every commit and push here, and the shell guard every call. Keep them enabled and leave their files and settings in place: .git/hooks, the guard's folder (~/.local/share/lcb-agent-guard: mode.json, current, releases) and its registrations (~/.codex/hooks.json, ~/.codex/rules/lcb.rules, ~/.gemini/config/hooks.json). Only npm run guard:install changes the guard, and only Ronny its mode. Use git config for unrelated settings instead of writing the repository config file directly.",
   G2: "Never force-push (--force, -f, --force-with-lease, --force-if-includes, --mirror, --prune, a +refspec), never delete main, and never turn on auto-merge (gh pr merge --auto). To bring a PR branch up to date, merge origin/main into it (git merge origin/main) and push (decision 152).",
   S1: "That reads or writes a secret (a key, a token, a .env file). Never put a secret's contents in a command or a transcript; ls, stat and test only look at one. For Graphify's model key, run npm run graph:extract.",
   R1: "That deletes a folder this server needs (/, ~, a .git, ~/.t3, ~/.claude, ~/.codex, ~/.gemini, ~/.agents, ~/.config, ~/.ssh, ~/.bun, ~/.mem0, the main checkout or another worktree), or one a variable names that the guard can't see. Delete inside your own worktree by its path, and remove a worktree with git worktree remove.",
@@ -178,8 +178,11 @@ function checkRun(fields, command, commands, state, depth, hits) {
   }
   if (program === "curl" && curlReadsSecret(args, state)) hits.add("S1");
   for (const field of changedPaths(program, args, argFields)) {
-    if (isGitControlFile(field, state)) hits.add("G1");
+    if (isHookControlFile(field, state)) hits.add("G1");
     if (Object.hasOwn(COPY_OPTIONS, program) && namesSecret(field, state, true)) hits.add("S1");
+  }
+  for (const field of placedPaths(program, args, argFields)) {
+    if (isHookControlFile(field, state)) hits.add("G1");
   }
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
@@ -1043,9 +1046,48 @@ function changedPaths(program, args, fields) {
   return destination === undefined ? [] : [fields[destination.index]];
 }
 
-function isGitControlFile(field, state) {
+// cp, ln, mv, install and rsync put each source into a destination folder under its own
+// name: cp lcb.rules ~/.codex/rules/ writes ~/.codex/rules/lcb.rules.
+function placedPaths(program, args, fields) {
+  const spec = Object.hasOwn(COPY_OPTIONS, program) ? COPY_OPTIONS[program] : undefined;
+  if (!spec && program !== "rsync") return [];
+  const { options, operands } = commandOptions(args, spec);
+  const target =
+    spec && options.findLast(({ name }) => name === "--target-directory" || name === "-t");
+  const folder = target
+    ? fields[target.valueIndex]?.slice(target.offset)
+    : fields[operands.at(-1)?.index ?? -1];
+  if (folder === undefined) return [];
+  return (target ? operands : operands.slice(0, -1)).flatMap(({ index }) => {
+    const name = fields[index].replace(/\/+$/, "").split("/").at(-1);
+    return name ? [`${folder.replace(/\/+$/, "")}/${name}`] : [];
+  });
+}
+
+// What keeps the hooks running: a Git hook or config file, and the shell guard's own files
+// in the home, the places npm run guard:install writes and the mode only Ronny writes.
+// `current` and `releases` are the guard Codex and Antigravity run, whole.
+const GUARD_FOLDER = ".local/share/lcb-agent-guard";
+const GUARD_CONTROL_FILES = [
+  GUARD_FOLDER,
+  `${GUARD_FOLDER}/mode.json`,
+  ".codex/hooks.json",
+  ".codex/rules/lcb.rules",
+  ".gemini/config/hooks.json",
+  ".t3/userdata/providers/antigravity/*/config/hooks.json",
+];
+const GUARD_CONTROL_TREES = [`${GUARD_FOLDER}/current`, `${GUARD_FOLDER}/releases`];
+
+function isHookControlFile(field, state) {
   if (field.includes(UNKNOWN)) return false;
-  const protectedPath = (path) => /\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path);
+  const protectedPath = (path) => {
+    if (/\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path)) return true;
+    const inHome = relative(state.home, path);
+    return (
+      GUARD_CONTROL_FILES.some((place) => isPlace(inHome, place)) ||
+      GUARD_CONTROL_TREES.some((tree) => isInside(inHome, tree, true))
+    );
+  };
   if (hasGlob(field)) {
     if ((globPaths(field, state.cwd) ?? []).some(protectedPath)) return true;
     return protectedPath(resolve(state.cwd ?? "/", textBeforeGlob(field)));
@@ -1213,7 +1255,7 @@ function checkRedirects(command, state, hits) {
     if (!word || op === "<<<") continue;
     for (const field of allFields(word, state)) {
       if (namesSecret(field, state)) hits.add("S1");
-      if (op !== "<" && isGitControlFile(field, state)) hits.add("G1");
+      if (op !== "<" && isHookControlFile(field, state)) hits.add("G1");
     }
   }
 }

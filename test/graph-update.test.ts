@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,12 +22,12 @@ import { updateStaleGraph } from "../.claude/hooks/stale-graph.mjs";
 // that records each call and the folder it ran in.
 // Codex reads a repo's hooks only from `.codex/hooks.json`, and with none a Codex
 // builder's graph went stale unless it remembered the update (#446).
-describe("the graph-update hook's registration", () => {
-  const stopCommands = (file: string): string[] =>
-    (JSON.parse(readFileSync(file, "utf8")).hooks.Stop as { hooks: { command: string }[] }[])
-      .flatMap((group) => group.hooks)
-      .map((hook) => hook.command);
+const stopCommands = (file: string): string[] =>
+  (JSON.parse(readFileSync(file, "utf8")).hooks.Stop as { hooks: { command: string }[] }[])
+    .flatMap((group) => group.hooks)
+    .map((hook) => hook.command);
 
+describe("the graph-update hook's registration", () => {
   it("runs at the end of a turn for Claude and for Codex", () => {
     for (const file of [".claude/settings.json", ".codex/hooks.json"]) {
       expect(
@@ -193,6 +194,34 @@ describe("the graph-update hook", () => {
     expect(callsAfterUpdate(other)).toBe("");
     expect(stop(other)).toEqual(quiet);
     expect(stop(repo, graphify, "", "")).toEqual(quiet);
+  });
+
+  // Codex runs .codex/hooks.json's command in the session's folder: in a linked worktree,
+  // git's common folder names the main checkout, and its copy of the hook runs.
+  it("runs from .codex/hooks.json's own command in a linked worktree", () => {
+    const hooks = join(repo, ".claude", "hooks");
+    mkdirSync(hooks, { recursive: true });
+    for (const file of ["graph-update.mjs", "call.mjs", "stale-graph.mjs"]) {
+      copyFileSync(resolve(".claude/hooks", file), join(hooks, file));
+    }
+    git("add", ".");
+    git("commit", "-q", "-m", "hooks");
+    const worktree = join(home, "worktree");
+    git("worktree", "add", "-q", worktree);
+    rmSync(join(worktree, ".claude"), { recursive: true });
+    mkdirSync(join(worktree, "graphify-out"));
+    const cwd = join(worktree, "src");
+    const [command] = stopCommands(".codex/hooks.json").filter((each) =>
+      each.includes("graph-update.mjs"),
+    );
+    const ran = spawnSync("sh", ["-c", command!], {
+      cwd,
+      input: JSON.stringify({ hook_event_name: "Stop", cwd, stop_hook_active: false }),
+      encoding: "utf8",
+      env: { ...process.env, LCB_GRAPHIFY: graphify, LCB_GRAPH_REPO: "" },
+    });
+    expect({ code: ran.status, said: ran.stdout + ran.stderr }).toEqual({ code: 0, said: "" });
+    expect(readFileSync(calls, "utf8")).toBe(`update . in ${worktree}\n`);
   });
 
   it("makes the graph when there is none", () => {

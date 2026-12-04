@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { readShopFile, testShop } from "./fixtures";
+import { changeOf, thisChange } from "./pr-change";
 
 // The rules data/shops.json must follow: it parses, slugs are unique,
 // and every shop lies in Oklahoma. Not how many shops there are, or their listing,
@@ -13,6 +14,16 @@ function checkShopFile(file: unknown): void {
     expect(location.lng, slug).toBeGreaterThan(-103);
     expect(location.lng, slug).toBeLessThan(-94.4);
   }
+}
+
+// A shop leaves the site with "listed": false and is never deleted (GLOSSARY.md, Listed):
+// each slug the base lists that the head doesn't.
+function deletedShopSlugs(
+  baseShops: readonly { slug: string }[],
+  headShops: readonly { slug: string }[],
+): string[] {
+  const kept = new Set(headShops.map(({ slug }) => slug));
+  return baseShops.map(({ slug }) => slug).filter((slug) => !kept.has(slug));
 }
 
 describe("data/shops.json", () => {
@@ -34,6 +45,27 @@ describe("data/shops.json", () => {
 
   it("breaks them with a duplicate slug", () => {
     expect(() => checkShopFile([...file, file[0]])).toThrow(/slug is used by another shop/);
+  });
+
+  it("finds a shop taken out, and none in a shop no longer listed", () => {
+    const [first, ...rest] = file;
+    expect(deletedShopSlugs(file, rest)).toEqual([first!.slug]);
+    expect(deletedShopSlugs(file, [{ ...first!, listed: false }, ...rest])).toEqual([]);
+    expect(deletedShopSlugs(file, [...file, testShop("a-17th-shop")])).toEqual([]);
+  });
+
+  it("deletes no shop in this change", ({ skip }) => {
+    const comparison = thisChange();
+    if (!comparison) return skip("no main to compare with");
+    const { changedFiles, git } = changeOf(comparison);
+    if (!changedFiles.includes("data/shops.json")) return;
+    const shopsAt = (commit: string) =>
+      JSON.parse(git("show", `${commit}:data/shops.json`)) as ShopEntry[];
+    const head = comparison.head ? shopsAt(comparison.head) : file;
+    expect(
+      deletedShopSlugs(shopsAt(comparison.base), head),
+      'set "listed": false on a shop that leaves the site instead of deleting it',
+    ).toEqual([]);
   });
 
   it("breaks them with a shop outside Oklahoma", () => {

@@ -47,6 +47,21 @@ describe("the search word list", () => {
     expect(answering.toSorted()).toEqual(built.toSorted());
   });
 
+  // termCondition throws for a built word no group gives a condition. is: goes by its value
+  // (the test above), and a display option changes how results show, not which are found.
+  it("gives each built word a word group's condition, and no other word one", () => {
+    const answerable = Object.entries(searchWords)
+      .filter(([word, spec]) => word !== "is" && spec.kind !== "display-option")
+      .filter(([, spec]) => spec.built || Object.values(spec.values ?? {}).some((v) => v.built))
+      .map(([word]) => word);
+    const conditioned = WORD_GROUPS.flatMap((group) =>
+      Object.keys({ ...group.conditions, ...group.copyConditions }),
+    );
+    const checked = WORD_GROUPS.flatMap((group) => Object.keys(group.checks ?? {}));
+    expect(answerable.filter((word) => !conditioned.includes(word))).toEqual([]);
+    expect([...conditioned, ...checked].filter((word) => !answerable.includes(word))).toEqual([]);
+  });
+
   it("routes each word, and each word's value check, to one word group", () => {
     // A copy word's conditions are a word's conditions, and a copy is: word's an is: word's.
     const kinds = [

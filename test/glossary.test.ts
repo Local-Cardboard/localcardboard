@@ -36,16 +36,52 @@ const UNCHECKED: Record<string, string> = {
 
 // The folders checked. Scryfall's and MTGJSON's own data (test/fixtures) keeps their
 // words, and this file names the unchecked ones.
-const ROOTS = ["src", "test", "docs/agents", ".claude/skills"];
+const ROOTS = [
+  "src",
+  "test",
+  "docs/agents",
+  ".claude/skills",
+  "AGENTS.md",
+  "DESIGN.md",
+  "README.md",
+  "docs/architecture.md",
+  "docs/adr",
+];
 const SKIPPED = ["test/fixtures", "test/glossary.test.ts"];
 
-// Each entry is a paragraph: **Term**:, its meaning, and maybe an _Avoid_: line.
-const entries = readFileSync("GLOSSARY.md", "utf8")
-  .split(/\n\n+/)
-  .flatMap((entry) => {
-    const term = /^\*\*(.+?)\*\*:\n/.exec(entry)?.[1];
-    return term ? [{ term, avoid: /^_Avoid_: (.+)$/m.exec(entry)?.[1] ?? "" }] : [];
-  });
+// docs/domain-modeling/GLOSSARY-FORMAT.md: under ## Language each paragraph is a ###
+// subheading or an entry, **Term**: on a line of its own, a one-line meaning and maybe an
+// _Avoid_: line. Each other paragraph, and each term given twice, is a misfit, so no entry
+// drops out of the avoided words below unseen.
+function readGlossary(text: string) {
+  const entries: { term: string; avoid: string }[] = [];
+  const language = /^## Language$/m.exec(text);
+  if (!language) return { entries, misfits: ["no ## Language section"] };
+  const misfits: string[] = [];
+  const seen = new Set<string>();
+  const paragraphs = text
+    .slice(language.index + language[0].length)
+    .trim()
+    .split(/\n\s*\n/);
+  for (const paragraph of paragraphs) {
+    if (/^### \S.*$/.test(paragraph)) continue;
+    const [header = "", meaning = "", avoidLine, ...rest] = paragraph.split("\n");
+    const term = /^\*\*([^*]+)\*\*:$/.exec(header)?.[1];
+    const avoid = avoidLine === undefined ? "" : /^_Avoid_: (\S.*)$/.exec(avoidLine)?.[1];
+    const means = /^(?!#|_Avoid_|\*\*[^*]+\*\*:$)\S/.test(meaning);
+    if (!term || !means || avoid === undefined || rest.length > 0) {
+      misfits.push(header);
+      continue;
+    }
+    if (seen.has(term.toLowerCase())) misfits.push(`${header} again`);
+    seen.add(term.toLowerCase());
+    entries.push({ term, avoid });
+  }
+  return { entries, misfits };
+}
+
+const glossary = readGlossary(readFileSync("GLOSSARY.md", "utf8"));
+const { entries } = glossary;
 const terms = new Set(entries.map(({ term }) => term.toLowerCase()));
 
 // Each avoided word, and the term to say instead.
@@ -96,5 +132,46 @@ describe("the glossary's avoided words", () => {
       }
     }
     expect(found).toEqual([]);
+  });
+});
+
+describe("the glossary's layout", () => {
+  const entry = (term: string, avoid?: string) =>
+    `**${term}**:\nWhat a ${term} is.${avoid ? `\n_Avoid_: ${avoid}` : ""}`;
+  const glossaryOf = (...paragraphs: string[]) =>
+    ["# Local Cardboard", "What it is.", "## Language", ...paragraphs].join("\n\n") + "\n";
+
+  it("reads subheadings and entries, with and without an _Avoid_ line", () => {
+    const text = glossaryOf("### People", entry("Player", "user, buyer"), entry("Shop"));
+    expect(readGlossary(text)).toEqual({
+      entries: [
+        { term: "Player", avoid: "user, buyer" },
+        { term: "Shop", avoid: "" },
+      ],
+      misfits: [],
+    });
+  });
+
+  it.each([
+    ["a colon inside the bold", glossaryOf("**Player:**\nSomeone who searches.")],
+    ["the meaning on the term's line", glossaryOf("**Player**: Someone who searches.")],
+    ["no meaning", glossaryOf("**Player**:")],
+    ["an _Avoid_ line for a meaning", glossaryOf("**Player**:\n_Avoid_: user")],
+    ["an Avoid line without its marks", glossaryOf("**Player**:\nSomeone.\nAvoid: user")],
+    ["a meaning over two lines", glossaryOf("**Player**:\nSomeone who\nsearches.")],
+    ["a line past _Avoid_", glossaryOf(`${entry("Player", "user")}\nA note.`)],
+    ["two terms stacked", glossaryOf("**Player**:\n**Shop**:")],
+    ["a term given twice", glossaryOf(entry("Shop"), entry("shop"))],
+    ["a deeper heading", glossaryOf("#### People")],
+    ["a heading for another section", glossaryOf(entry("Shop"), "## Relationships")],
+    ["a loose paragraph", glossaryOf(entry("Shop"), "Shops list their stock.")],
+    ["no Language section", "# Local Cardboard\n\n**Shop**:\nA shop.\n"],
+  ])("finds %s", (_, text) => {
+    expect(readGlossary(text).misfits).not.toEqual([]);
+  });
+
+  it("is GLOSSARY.md's", () => {
+    expect(glossary.misfits).toEqual([]);
+    expect(entries.length).toBeGreaterThan(0);
   });
 });

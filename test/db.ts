@@ -24,9 +24,41 @@ export interface TestDatabase {
   close(): Promise<void>;
 }
 
+// Each database openTestDatabase opened that isn't closed yet, and where it was opened.
+// On Postgres a worker's files share this module, so one a file leaves open stays open.
+const openDatabases = new Map<TestDatabase, string>();
+
+// Closes each database still open, and says where each was opened:
+// test/worker-database-setup.ts fails the file that left one open.
+export async function closeOpenTestDatabases(): Promise<string[]> {
+  const open = [...openDatabases];
+  await Promise.allSettled(open.map(([database]) => database.close()));
+  openDatabases.clear();
+  return open.map(([, opened]) => opened);
+}
+
 // Real Postgres when DATABASE_URL is set (CI, the source of truth);
 // otherwise an in-process PGlite with the same extensions.
 export async function openTestDatabase(): Promise<TestDatabase> {
+  const opened = (new Error().stack ?? "")
+    .split("\n")
+    .slice(1)
+    .filter((frame) => !frame.includes("/node_modules/"))
+    .join("\n");
+  const database = await connectTestDatabase();
+  const close = database.close;
+  database.close = async () => {
+    try {
+      await close();
+    } finally {
+      openDatabases.delete(database);
+    }
+  };
+  openDatabases.set(database, opened);
+  return database;
+}
+
+async function connectTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
   if (url) {

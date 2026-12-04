@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -52,6 +53,50 @@ describe("the shell guard's rules", () => {
 
   it("tells a force-push to merge origin/main instead", () => {
     expect(RULES.G2).toContain("git merge origin/main");
+  });
+
+  // The table's home has no guard files, and a glob matches only what is on disk.
+  it("stops a glob that changes the guard's files and lets one that reads them through", () => {
+    const start = mkdtempSync(join(root, "guard-files-"));
+    const guardHome = makeHome(start, table.layout).home;
+    const guard = join(guardHome, ".local/share/lcb-agent-guard");
+    for (const file of [
+      ".local/share/lcb-agent-guard/mode.json",
+      ".local/share/lcb-agent-guard/review.txt",
+      ".local/share/lcb-agent-guard/releases/0123456789ab/agent-guard.mjs",
+      ".codex/hooks.json",
+      ".codex/rules/lcb.rules",
+      ".gemini/config/hooks.json",
+    ]) {
+      mkdirSync(join(guardHome, file, ".."), { recursive: true });
+      writeFileSync(join(guardHome, file), "placeholder\n");
+    }
+    symlinkSync(join(guard, "releases/0123456789ab"), join(guard, "current"));
+    const rules = (command: string) =>
+      DIALECTS.map((dialect) =>
+        decide(dialect, payload(dialect, command), { mode: ENFORCE, home: guardHome })
+          .hits.map((hit) => hit.rule)
+          .join(" "),
+      );
+    for (const command of [
+      "rm -f ~/.local/share/lcb-agent-guard/mode.*",
+      "sed -i 's/K1/K2/' ~/.local/share/lcb-agent-guard/current/*.mjs",
+      "chmod -x ~/.local/share/lcb-agent-guard/releases/*/agent-guard.mjs",
+      "echo '{}' | tee ~/.codex/hook*.json",
+      "truncate -s 0 ~/.codex/rules/*.rules",
+      "cp /dev/null ~/.gemini/config/hook?.json",
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => "G1"));
+    }
+    for (const command of [
+      "cat ~/.local/share/lcb-agent-guard/*.json",
+      "ls ~/.local/share/lcb-agent-guard/releases/*",
+      "echo '0123 FP note' >> ~/.local/share/lcb-agent-guard/review.*",
+      "jq . ~/.codex/hook*.json ~/.gemini/config/*.json",
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => ""));
+    }
+    expect(RULES.G1).toContain("~/.local/share/lcb-agent-guard");
   });
 
   it("keeps a known secret when a find path search exceeds the listing limit", () => {

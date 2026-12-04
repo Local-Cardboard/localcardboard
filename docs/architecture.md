@@ -16,7 +16,7 @@ Local Cardboard shows Magic: The Gathering players which local game shops have a
 
 **Who uses it**
 
-- **Players** search for a card and see which nearby shops stock it, at what price and condition. No account is needed to search.
+- **Players** search for a card and see which counted shops stock it, at what price and condition. No account is needed to search.
 - **Shops** supply stock data through a route they agree to, and receive the foot traffic.
 - **Ronny** reviews and approves all work. Claude writes all code.
 
