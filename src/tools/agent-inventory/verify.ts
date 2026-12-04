@@ -92,8 +92,9 @@ async function logLines(home: string, threadId: string): Promise<Json[]> {
     if (at < 0) continue;
     try {
       lines.push(JSON.parse(line.slice(at)) as Json);
-    } catch {
+    } catch (error) {
       // A line cut off mid-write.
+      if (!(error instanceof SyntaxError)) throw error;
     }
   }
   return lines;
@@ -396,8 +397,9 @@ async function startThread(
     let reply: Json = {};
     try {
       reply = JSON.parse(ran.stdout) as Json;
-    } catch {
+    } catch (error) {
       // Reported below.
+      if (!(error instanceof SyntaxError)) throw error;
     }
     if (typeof reply.threadId !== "string")
       throw new Error(

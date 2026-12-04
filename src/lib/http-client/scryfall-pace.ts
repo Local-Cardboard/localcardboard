@@ -11,7 +11,8 @@ export const SCRYFALL_GAP_MS = 1000;
 // turn's send window closes. The shortest gap is from that window's end to the next
 // turn's start. The extra 200 ms allow for delays before the write and on the network.
 const SEND_WINDOW_MS = 50;
-const TURN_MS = SCRYFALL_GAP_MS + SEND_WINDOW_MS + 200;
+const CLOCK_SLACK_MS = 200;
+const TURN_MS = SCRYFALL_GAP_MS + SEND_WINDOW_MS + CLOCK_SLACK_MS;
 
 // The machine holds its requests for at most a minute after a 429; a job asked to wait
 // longer stops instead (decision 139). So a pause further off than this is left from

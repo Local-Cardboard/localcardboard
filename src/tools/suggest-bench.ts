@@ -131,8 +131,12 @@ async function processTicks(): Promise<Map<number, { group: number; ticks: numbe
         group: Number(fields[2]),
         ticks: Number(fields[11]) + Number(fields[12]),
       });
-    } catch {
+    } catch (error) {
       // The process ended while being read.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM" && code !== "ESRCH") {
+        throw error;
+      }
     }
   }
   return ticks;

@@ -874,7 +874,7 @@ function secretKind(path, home) {
   if (name === "mcp_oauth_tokens.json" || name === "antigravity-oauth-token") return "name";
   if (!path.startsWith(`${home}/`)) return undefined;
   const inHome = path.slice(home.length + 1);
-  const delivered = inHome.startsWith(DELIVERED);
+  const delivered = inHome.startsWith(T3_SECRET_DELIVERY_DIR);
   if (
     !delivered &&
     SECRET_FOLDERS.some((folder) => inHome === folder || inHome.startsWith(`${folder}/`))
@@ -899,7 +899,7 @@ function isPlace(inHome, place) {
 }
 
 // The files T3's request_secret hands a session to read in the command it asked for.
-const DELIVERED = ".t3/userdata/secrets/files/";
+const T3_SECRET_DELIVERY_DIR = ".t3/userdata/secrets/files/";
 
 const SECRET_FOLDERS = [
   ".ssh",

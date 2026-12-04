@@ -335,8 +335,9 @@ function writeRecent(next: Recent[]) {
   recentCacheParsed = next;
   try {
     localStorage.setItem(RECENT_KEY, raw);
-  } catch {
+  } catch (error) {
     // Storage unavailable; in-memory cache still holds the list.
+    if (!(error instanceof DOMException) && !(error instanceof ReferenceError)) throw error;
   }
   notifyRecentListeners();
 }

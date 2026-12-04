@@ -17,7 +17,7 @@ import { errorMessage } from "@/lib/error-message";
 const USAGE = `npm run graph:extract [-- --allow-partial]
 Runs graphify extract . --backend claude --model claude-sonnet-5-5 --token-budget 6000
 --allow-dedup-shrink in the main checkout, with the key from
-~/.config/localcardboard/anthropic-api-key (docs/agents/code-graph.md).`;
+~/.config/localcardboard/anthropic-api-key.`;
 const EXTRACT = [
   "extract",
   ".",

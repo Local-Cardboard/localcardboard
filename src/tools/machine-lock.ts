@@ -228,8 +228,12 @@ export function runningProcesses(): RunningProcess[] {
       const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
       const ppid = Number(stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[1]);
       found.push({ pid: Number(entry), ppid, command: args.filter(Boolean).join(" ") });
-    } catch {
+    } catch (error) {
       // The process ended while being read.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM" && code !== "ESRCH") {
+        throw error;
+      }
     }
   }
   return found;

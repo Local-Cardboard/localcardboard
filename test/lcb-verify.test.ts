@@ -148,8 +148,9 @@ describe("lcb-verify.sh", () => {
     for (const pid of sites) {
       try {
         process.kill(-pid, "SIGKILL");
-      } catch {
+      } catch (error) {
         // Already stopped.
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
       }
     }
     rmSync(folder, { recursive: true, force: true });

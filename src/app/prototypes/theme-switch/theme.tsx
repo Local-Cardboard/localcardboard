@@ -30,8 +30,9 @@ function writeStored(v: Scheme | null) {
   try {
     if (v) localStorage.setItem(KEY, v);
     else localStorage.removeItem(KEY);
-  } catch {
+  } catch (error) {
     // Site data blocked: keep the choice in memory for this session.
+    if (!(error instanceof DOMException) && !(error instanceof ReferenceError)) throw error;
   }
   for (const listener of storageListeners) listener();
 }

@@ -123,8 +123,18 @@ const CAP = FREE_POOL_MINUTES + LIMIT_DOLLARS / DOLLARS_PER_POOL_MINUTE;
 // after a quiet week. So a run that forecasts under the line leaves the month under the cap
 // even when the next run is missed, as long as required work runs at its forecast rate and
 // no check's 12 hours and 1,190 s pass its busiest at 1.2 times.
+const PEAK_12H_BUFFER_MULTIPLIER = 1.2;
+const PEAK_12H_DEEP_RUNS = 40;
+const DEEP_RUN_POOL_MINUTES = 12;
+const PEAK_12H_EVERY_WORD_RUNS = 44;
+const EVERY_WORD_POOL_MINUTES = 2.07;
+const MISSED_RUN_BUFFER_MINUTES = Math.ceil(
+  PEAK_12H_BUFFER_MULTIPLIER *
+    (PEAK_12H_DEEP_RUNS * DEEP_RUN_POOL_MINUTES +
+      PEAK_12H_EVERY_WORD_RUNS * EVERY_WORD_POOL_MINUTES),
+);
 // @internal Its test derives it from those pushes.
-export const LINE = CAP - 686;
+export const LINE = CAP - MISSED_RUN_BUFFER_MINUTES;
 // The guard's schedule: a check it leaves on runs at least this long before the next look.
 const STEP_DAYS = 0.25;
 // How long after GitHub creates a run one of its jobs can start. A rerun is asked for up to
