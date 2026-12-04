@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,7 +39,7 @@ import {
   withCodexOff,
 } from "../src/tools/agent-inventory/skills";
 import { redact, snapshot } from "../src/tools/agent-inventory/snapshot";
-import { compare, verify, type Loaded } from "../src/tools/agent-inventory/verify";
+import { compare, staleCaches, verify, type Loaded } from "../src/tools/agent-inventory/verify";
 import { secretPaths } from "../src/tools/host-files";
 
 let home: string;
@@ -58,6 +59,7 @@ const skillMd = (name: string, manual = false) =>
   `---\nname: ${name}\ndescription: test\n${manual ? "disable-model-invocation: true\n" : ""}---\n\n# ${name}\n`;
 const exists = async (path: string) =>
   (await lstat(join(home, path)).catch(() => undefined)) !== undefined;
+const TOKEN = '{"token":"SECRET"}\n';
 
 describe("reading the inventory", () => {
   it.each([
@@ -1138,7 +1140,8 @@ antigravity = "own"
 t3 = ["t3-code"]
 why = "test"
 `);
-  const instance = ".t3/userdata/providers/antigravity/abc";
+  // T3 names an instance's folder by the SHA-256 of its id; the check thread runs on "antigravity".
+  const instance = `.t3/userdata/providers/antigravity/${createHash("sha256").update("antigravity").digest("hex")}`;
   const at = (path: string) => join(home, instance, path);
   const report = (output: unknown, started?: Date) =>
     verify(
@@ -1227,11 +1230,18 @@ why = "test"
     expect(found?.missing).toContain("server t3-code");
   });
 
-  it("names a server whose tool cache is older than the session", async () => {
+  it("names a server whose tool cache is older than the session, though another instance's is new", async () => {
     const cache = at("antigravity-acp/mcp/paper");
     await mkdir(cache, { recursive: true });
     const before = new Date(Date.now() - 60_000);
     await utimes(cache, before, before);
+    const elsewhere = join(
+      home,
+      ".t3/userdata/providers/antigravity/other/antigravity-acp/mcp/paper",
+    );
+    await mkdir(elsewhere, { recursive: true });
+    const later = new Date(Date.now() + 60_000);
+    await utimes(elsewhere, later, later);
     const [stale] = await report(listing(), new Date());
     expect(stale?.notConnected).toEqual([
       "paper: its tool cache is older than this session, so it didn't connect (an expired sign-in looks like this)",
@@ -1239,6 +1249,26 @@ why = "test"
     await utimes(cache, new Date(), new Date());
     const [fresh] = await report(listing(), before);
     expect(fresh?.notConnected).toEqual([]);
+  });
+
+  it("reads tool caches from the checked instance alone", async () => {
+    const started = new Date();
+    const earlier = new Date(started.getTime() - 60_000);
+    const later = new Date(started.getTime() + 60_000);
+    const caches: [string, string, Date][] = [
+      ["checked", "stale", earlier],
+      ["other", "stale", later],
+      ["other", "missing", later],
+      ["checked", "fresh", later],
+    ];
+    for (const [folder, name, time] of caches) {
+      const cache = join(home, folder, "antigravity-acp/mcp", name);
+      await mkdir(cache, { recursive: true });
+      await utimes(cache, time, time);
+    }
+    expect(
+      await staleCaches(join(home, "checked"), ["stale", "missing", "fresh"], started),
+    ).toEqual(["stale", "missing"]);
   });
 
   it("refuses a report naming a skill that isn't there", async () => {
@@ -2757,6 +2787,68 @@ manual = false
     } finally {
       await rm(external, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    [
+      "a token file that leads into its policy file",
+      async () => {
+        await put(".agents/skills/x/agents/openai.yaml", TOKEN);
+        await mkdir(join(home, ".codex"), { recursive: true });
+        await symlink(
+          join(home, ".agents/skills/x/agents/openai.yaml"),
+          join(home, ".codex/auth.json"),
+        );
+        return join(home, ".agents/skills/x/agents/openai.yaml");
+      },
+    ],
+    [
+      "a policy file that leads to a token file",
+      async () => {
+        await put(".codex/auth.json", TOKEN);
+        await mkdir(join(home, ".agents/skills/x/agents"), { recursive: true });
+        await symlink(
+          join(home, ".codex/auth.json"),
+          join(home, ".agents/skills/x/agents/openai.yaml"),
+        );
+        return join(home, ".codex/auth.json");
+      },
+    ],
+    [
+      "an agents folder that leads into a private folder",
+      async () => {
+        await put(".ssh/id_test", TOKEN);
+        await mkdir(join(home, ".agents/skills/x"), { recursive: true });
+        await symlink(join(home, ".ssh"), join(home, ".agents/skills/x/agents"));
+        return join(home, ".ssh/id_test");
+      },
+    ],
+  ])("leaves Codex's rule alone for a manual skill with %s", async (_, arrange) => {
+    const secret = await arrange();
+    await put(".agents/skills/x/SKILL.md", skillMd("x", true));
+    await put("src/x/SKILL.md", skillMd("x", true));
+    const inventory = parseInventory(`version = 1
+[sources.mine]
+folder = "~/src"
+[sources.mine.skills]
+x = { manual = true, agents = ["codex"] }
+`);
+    const paths = await pathsFor(home);
+    const planned = await plan(paths, inventory, ["skills"]);
+    expect(planned.steps.filter((s) => s.step.do === "codex-policy")).toEqual([]);
+    expect(planned.problems).toContain(
+      `${home}/.agents/skills/x holds a protected key or secret; move it out before changing Codex's rule for x`,
+    );
+    await expect(
+      runSkillStep(
+        paths.skills,
+        inventory,
+        { do: "codex-policy", skill: "x", manual: true },
+        process.env,
+      ),
+    ).rejects.toThrow("holds a key or token path");
+    expect(await readFile(secret, "utf8")).toBe(TOKEN);
+    expect(await exists(".ssh/openai.yaml")).toBe(false);
   });
 
   it("detects an outward symlink inside a protected parent reached through another symlink", async () => {

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { antigravityInstances, runCommand } from "../host-files";
+import { antigravityInstance, runCommand } from "../host-files";
 import { inventoryPath, readInventory, type Agent, type Inventory } from "./inventory";
 import { mcpPaths, t3Projects } from "./mcp";
 import { cliEnv, overRpc } from "./run";
@@ -231,19 +231,15 @@ export async function antigravityLoaded(output: unknown): Promise<Loaded> {
  * the session start shows a server that didn't connect, such as one whose sign-in expired.
  */
 export async function staleCaches(
-  instances: string[],
+  instance: string,
   names: string[],
   started: Date,
 ): Promise<string[]> {
   const stale: string[] = [];
   for (const name of names) {
-    const times = await Promise.all(
-      instances.map(async (instance) => {
-        const cache = join(instance, "antigravity-acp", "mcp", name);
-        return (await stat(cache).catch(() => undefined))?.mtimeMs ?? 0;
-      }),
-    );
-    if (Math.max(0, ...times) < started.getTime()) stale.push(name);
+    const cache = join(instance, "antigravity-acp", "mcp", name);
+    const time = (await stat(cache).catch(() => undefined))?.mtimeMs ?? 0;
+    if (time < started.getTime()) stale.push(name);
   }
   return stale;
 }
@@ -470,7 +466,8 @@ export async function verify(
     const { started } = threads.antigravity;
     if (started) {
       const names = wantedServers("antigravity", inventory, home, folder);
-      for (const name of await staleCaches(await antigravityInstances(home), names, started))
+      const instance = antigravityInstance(home, PROBE.antigravity.provider);
+      for (const name of await staleCaches(instance, names, started))
         report.notConnected.push(
           `${name}: its tool cache is older than this session, so it didn't connect (an expired sign-in looks like this)`,
         );

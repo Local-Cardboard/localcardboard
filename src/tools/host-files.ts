@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 
@@ -110,10 +111,17 @@ export async function secretPaths(home: string, instances: string[]): Promise<st
   return [...found];
 }
 
+const antigravityRoot = (home: string) => join(home, ".t3", "userdata", "providers", "antigravity");
+
 export async function antigravityInstances(home: string): Promise<string[]> {
-  const root = join(home, ".t3", "userdata", "providers", "antigravity");
+  const root = antigravityRoot(home);
   const entries = (await orMissing(readdir(root, { withFileTypes: true }))) ?? [];
   return entries.filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name));
+}
+
+/** The folder of the T3 Antigravity instance `instanceId`, which T3 names by its SHA-256. */
+export function antigravityInstance(home: string, instanceId: string): string {
+  return join(antigravityRoot(home), createHash("sha256").update(instanceId).digest("hex"));
 }
 
 export function runCommand(

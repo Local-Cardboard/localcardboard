@@ -245,15 +245,15 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
   for (const entry of (await maybe(readdir(paths.canonical, { withFileTypes: true }))) ?? []) {
     const { name } = entry;
     const at = join(paths.canonical, name);
-    if (await isProtectedTarget(secrets, at)) protectedSkills.add(name);
+    const policyFile = join(at, "agents", "openai.yaml");
+    const policyProtected = await isProtectedTarget(secrets, policyFile);
+    if (policyProtected || (await isProtectedTarget(secrets, at))) protectedSkills.add(name);
     const text = await maybe(readFile(join(paths.canonical, name, "SKILL.md"), "utf8"));
     if (text === undefined) {
       if (!name.startsWith(".") && entry.isDirectory()) orphans.push(name);
       continue;
     }
-    const policy = await maybe(
-      readFile(join(paths.canonical, name, "agents", "openai.yaml"), "utf8"),
-    );
+    const policy = policyProtected ? undefined : await maybe(readFile(policyFile, "utf8"));
     const implicit = policy
       ? parseDocument(policy).getIn(["policy", "allow_implicit_invocation"])
       : undefined;
@@ -458,7 +458,11 @@ export async function planSkills(
       );
     }
     if (have && (skill.manual ? have.codexImplicit !== false : have.codexImplicit === false)) {
-      steps.push({ do: "codex-policy", skill: skill.name, manual: skill.manual });
+      if (state.protectedSkills?.has(skill.name))
+        problems.push(
+          `${join(paths.canonical, skill.name)} holds a protected key or secret; move it out before changing Codex's rule for ${skill.name}`,
+        );
+      else steps.push({ do: "codex-policy", skill: skill.name, manual: skill.manual });
     }
   }
   steps.unshift(...[...installs.values()].map((group) => ({ do: "install" as const, ...group })));
@@ -595,7 +599,12 @@ async function realOf(path: string): Promise<string> {
 }
 
 async function setCodexPolicy(paths: Layout, skill: string, manual: boolean) {
-  const file = join(paths.canonical, skill, "agents", "openai.yaml");
+  const folder = join(paths.canonical, skill);
+  const file = join(folder, "agents", "openai.yaml");
+  const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+  for (const target of [folder, file])
+    if (await isProtectedTarget(secrets, target))
+      throw new Error(`${target} holds a key or token path, so it is not changed`);
   const cache = await realOf(join(paths.home, ".codex", "plugins", "cache"));
   if ((await realOf(file)).startsWith(`${cache}/`))
     throw new Error(
