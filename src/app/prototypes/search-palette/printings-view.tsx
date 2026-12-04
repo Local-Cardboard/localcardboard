@@ -598,14 +598,15 @@ export function PrintingsDrillIn({
                 ref={gridRef}
                 role="grid"
                 aria-label={`${cardName} printings`}
+                aria-busy={loading && allPrintings.length === 0}
                 data-takeover="printings-grid-scroll"
               >
                 {failed ? (
                   <div data-takeover="grid-empty">
-                    <p className="text-sm font-medium text-foreground">
+                    <p className="text-palette-card-title text-foreground">
                       Couldn’t load the printings.
                     </p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-palette-body text-muted-foreground">
                       Check your connection and try again.
                     </p>
                     <ButtonBase type="button" data-takeover="empty-action" onClick={onRetry}>
@@ -675,14 +676,14 @@ export function PrintingsDrillIn({
                   </div>
                 ) : (
                   <div data-takeover="grid-empty">
-                    <p className="text-sm font-medium text-foreground">
+                    <p className="text-palette-card-title text-foreground">
                       {query
                         ? "No printings match that filter."
                         : group === "in-stock"
                           ? "No printings in stock locally."
                           : "Every printing is in stock locally."}
                     </p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-palette-body text-muted-foreground">
                       {query
                         ? "Try another set name, set code, or artist."
                         : group === "in-stock"
@@ -723,11 +724,11 @@ export function PrintingsDrillIn({
                       data-stocked={shops.length > 0 ? "true" : "false"}
                       aria-hidden="true"
                     />
-                    <span className="text-xs leading-4 font-medium text-foreground tabular-nums">
+                    <span className="text-palette-label-sm text-foreground tabular-nums">
                       {stockCountLabel}
                     </span>
                   </div>
-                  <span className="text-xs leading-4 text-muted-foreground tabular-nums">
+                  <span className="text-palette-caption text-muted-foreground tabular-nums">
                     {areaLabel(distance)}
                   </span>
                 </div>
@@ -755,19 +756,17 @@ export function PrintingsDrillIn({
                   </div>
                 ) : !activePrinting ? (
                   <div data-takeover="stock-empty-card">
-                    <p className="text-xs leading-4 font-medium text-foreground">
-                      No printing selected
-                    </p>
-                    <p className="text-xs leading-4 text-muted-foreground">
+                    <p className="text-palette-card-title text-foreground">No printing selected</p>
+                    <p className="text-palette-body text-muted-foreground">
                       Clear the filter or switch groups to pick a printing.
                     </p>
                   </div>
                 ) : (
                   <div data-takeover="stock-empty-card">
-                    <p className="text-xs leading-4 font-medium text-foreground">
+                    <p className="text-palette-card-title text-foreground">
                       Not stocked in {areaLabel(distance)}
                     </p>
-                    <p className="text-xs leading-4 text-muted-foreground">
+                    <p className="text-palette-body text-muted-foreground">
                       Pick another printing or widen your search area to see local shops.
                     </p>
                   </div>
@@ -794,31 +793,31 @@ export function PrintingsDrillIn({
           <div data-takeover="hints">
             <span className="flex items-center gap-2">
               <KbdGroup>
-                <Kbd aria-label="Left arrow">
+                <Kbd size="palette" aria-label="Left arrow">
                   <ArrowLeftIcon />
                 </Kbd>
-                <Kbd aria-label="Up arrow">
+                <Kbd size="palette" aria-label="Up arrow">
                   <ArrowUpIcon />
                 </Kbd>
-                <Kbd aria-label="Down arrow">
+                <Kbd size="palette" aria-label="Down arrow">
                   <ArrowDownIcon />
                 </Kbd>
-                <Kbd aria-label="Right arrow">
+                <Kbd size="palette" aria-label="Right arrow">
                   <ArrowRightIcon />
                 </Kbd>
               </KbdGroup>
               <span>Browse art</span>
             </span>
             <span className="flex items-center gap-2">
-              <Kbd>Tab</Kbd>
+              <Kbd size="palette">Tab</Kbd>
               <span>Switch group</span>
             </span>
             <span className="flex items-center gap-2">
-              <Kbd>Enter</Kbd>
+              <Kbd size="palette">Enter</Kbd>
               <span>Open</span>
             </span>
             <span className="flex items-center gap-2">
-              <Kbd>Esc</Kbd>
+              <Kbd size="palette">Esc</Kbd>
               <span>Back</span>
             </span>
           </div>

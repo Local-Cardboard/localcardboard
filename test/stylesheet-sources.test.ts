@@ -38,6 +38,12 @@ describe("the site's stylesheet", () => {
     expect(stylesheet).not.toContain(`.${TEST_ONLY_CLASS}`);
   });
 
+  it("leaves prototype.css out of the shared stylesheet", () => {
+    expect(stylesheet.some((selector) => selector.includes('data-takeover="backdrop"'))).toBe(
+      false,
+    );
+  });
+
   it("would have that class if a scanned file used it", async () => {
     const named = `${globals}\n@source inline("${TEST_ONLY_CLASS}");\n`;
     expect(await selectors(named)).toContain(`.${TEST_ONLY_CLASS}`);

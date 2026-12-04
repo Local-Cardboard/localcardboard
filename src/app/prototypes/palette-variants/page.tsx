@@ -1,3 +1,4 @@
+import "../prototype.css";
 import "./variants.css";
 import { sql } from "drizzle-orm";
 import { connection } from "next/server";

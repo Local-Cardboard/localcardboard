@@ -117,16 +117,16 @@ const COMPONENTS: Record<
   { draws: string; scene: ReactElement; check: (page: Drawn[]) => void }
 > = {
   "aspect-ratio": {
-    draws: "a box that keeps a card's shape around what it holds",
+    draws: "a box that keeps a wide shape around what it holds",
     scene: (
-      <AspectRatio ratio={488 / 680}>
-        <span>Sol Ring</span>
+      <AspectRatio ratio={16 / 9}>
+        <span>Shop front</span>
       </AspectRatio>
     ),
     check: (page) => {
       expect(page).toEqual([
-        expect.objectContaining({ tag: "div", style: `--ratio:${488 / 680}` }),
-        expect.objectContaining({ tag: "span", text: "Sol Ring" }),
+        expect.objectContaining({ tag: "div", style: `--ratio:${16 / 9}` }),
+        expect.objectContaining({ tag: "span", text: "Shop front" }),
       ]);
     },
   },
@@ -338,18 +338,33 @@ const COMPONENTS: Record<
     },
   },
   kbd: {
-    draws: "each key of a shortcut as a key",
+    draws: "each key of a shortcut as a key, and a search palette key in its type role",
     scene: (
-      <KbdGroup>
-        <Kbd>Ctrl</Kbd>
-        <Kbd>K</Kbd>
-      </KbdGroup>
+      <>
+        <KbdGroup>
+          <Kbd>Ctrl</Kbd>
+          <Kbd>K</Kbd>
+        </KbdGroup>
+        <Kbd size="palette">Esc</Kbd>
+      </>
     ),
     check: (page) => {
-      expect(page.filter(({ text }) => text)).toEqual([
-        expect.objectContaining({ tag: "kbd", text: "Ctrl" }),
-        expect.objectContaining({ tag: "kbd", text: "K" }),
+      const keys = page.filter(({ text }) => text);
+      expect(keys).toEqual([
+        expect.objectContaining({ tag: "kbd", text: "Ctrl", "data-size": "default" }),
+        expect.objectContaining({ tag: "kbd", text: "K", "data-size": "default" }),
+        expect.objectContaining({ tag: "kbd", text: "Esc", "data-size": "palette" }),
       ]);
+      // The type classes a key carries: Tailwind's placeholder scale by default, and in the
+      // search palette its label-sm role alone, which sets all four parts.
+      const type = (key: Drawn | undefined) =>
+        key?.class
+          ?.split(" ")
+          .filter((name) =>
+            /^(text-(xs|sm|base|palette-.+)|leading-|font-medium|tracking-)/.test(name),
+          );
+      expect(type(keys[0])).toEqual(["text-xs", "leading-4", "font-medium", "tracking-kbd"]);
+      expect(type(keys[2])).toEqual(["text-palette-label-sm"]);
     },
   },
   popover: {
