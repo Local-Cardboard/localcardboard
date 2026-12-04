@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { runCommand } from "../host-files";
+import { antigravityInstances, runCommand, secretPaths } from "../host-files";
 import { probeServer } from "./probe-server";
 import {
   checkedTomlEdit,
@@ -105,7 +105,7 @@ export interface McpState {
   codex: (OwnEntry & { enabled: boolean })[];
   codexApps: { on: boolean; tables: number };
   antigravity: AgyFile[];
-  caches: { dir: string; name: string }[];
+  caches: { dir: string; name: string; protected?: boolean }[];
 }
 
 async function readJson(home: string, path: string): Promise<Json | undefined> {
@@ -296,6 +296,14 @@ async function linkOf(file: string): Promise<string | undefined> {
   return resolve(parent, await readlink(file));
 }
 
+function holdsProtectedPath(secrets: string[], target: string, realTarget?: string): boolean {
+  const overlaps = (path: string) =>
+    secrets.some(
+      (secret) => secret === path || secret.startsWith(`${path}/`) || path.startsWith(`${secret}/`),
+    );
+  return overlaps(target) || (realTarget !== undefined && overlaps(realTarget));
+}
+
 export async function observeMcp(paths: McpPaths): Promise<McpState> {
   const projects = t3Projects(paths.t3State);
   const settings = (await readJson(paths.home, paths.t3Settings)) ?? {};
@@ -386,10 +394,20 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
     });
   }
 
+  const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
   const caches: McpState["caches"] = [];
   for (const dir of paths.agyCaches) {
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) if (entry.isDirectory()) caches.push({ dir, name: entry.name });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const at = join(dir, entry.name);
+      const realAt = await realpath(at).catch(() => undefined);
+      caches.push({
+        dir,
+        name: entry.name,
+        ...(holdsProtectedPath(secrets, at, realAt) ? { protected: true } : {}),
+      });
+    }
   }
   return { projects, t3, claude, claudeOff, codex, codexApps, antigravity, caches };
 }
@@ -687,8 +705,14 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     inventory.serversFromElsewhere.has(name) ||
     (inventory.account.servers.antigravity ?? []).includes(name) ||
     plugins.some((plugin) => name.startsWith(`${plugin}_`));
-  for (const { dir, name } of state.caches)
-    if (!keeps(name)) steps.push({ do: "antigravity-prune-cache", dir, name });
+  for (const { dir, name, protected: isProtected } of state.caches) {
+    if (keeps(name)) continue;
+    if (isProtected)
+      problems.push(
+        `Antigravity: ${join(dir, name)} holds a key or token path, so it is not removed`,
+      );
+    else steps.push({ do: "antigravity-prune-cache", dir, name });
+  }
   return { steps, problems };
 }
 
@@ -870,8 +894,14 @@ export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.Pro
       await rename(staging, step.link);
       return;
     }
-    case "antigravity-prune-cache":
-      await rm(join(step.dir, step.name), { recursive: true, force: true });
+    case "antigravity-prune-cache": {
+      const target = join(step.dir, step.name);
+      const realTarget = await realpath(target).catch(() => undefined);
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      if (holdsProtectedPath(secrets, target, realTarget))
+        throw new Error(`${target} holds a key or token path, so it is not removed`);
+      await rm(target, { recursive: true, force: true });
       return;
+    }
   }
 }

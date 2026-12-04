@@ -2247,6 +2247,72 @@ codex = "own"
     }
   });
 
+  it("stops before deleting files when a linked target or external cache hits a permission error", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-perm-dest-"));
+    const linkedDir = join(external, "linked");
+    const cacheDir = join(external, "cache-parent");
+    try {
+      await mkdir(linkedDir, { recursive: true });
+      await writeFile(join(linkedDir, "codex.toml"), 'model = "x"\n');
+      await mkdir(join(home, ".codex"), { recursive: true });
+      await symlink(join(linkedDir, "codex.toml"), join(home, ".codex/config.toml"));
+      await mkdir(join(cacheDir, "mcp/stale"), { recursive: true });
+      await writeFile(join(cacheDir, "mcp/stale/tool.json"), "{}");
+      await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
+      await symlink(join(cacheDir, "mcp"), join(home, ".gemini/antigravity-cli/mcp"));
+      await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
+
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "dest-eacces"), {
+        ...undoFor([]),
+        antigravityCaches: [join(home, ".gemini/antigravity-cli/mcp/stale")],
+      });
+      await put(".agents/skills/keep/extra.txt", "live-work");
+
+      await chmod(linkedDir, 0o000);
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+      await chmod(linkedDir, 0o755);
+
+      await chmod(cacheDir, 0o000);
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+    } finally {
+      await chmod(linkedDir, 0o755).catch(() => {});
+      await chmod(cacheDir, 0o755).catch(() => {});
+      await rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to prune a stale Antigravity cache that holds a protected key target", async () => {
+    const cacheDir = join(home, ".gemini/antigravity-cli/mcp/stale");
+    await put(".gemini/antigravity-cli/mcp/stale/secret-target", "LIVE_SECRET");
+    await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+    await symlink(
+      join(cacheDir, "secret-target"),
+      join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+    );
+    const inventory = parseInventory("version = 1\n");
+    const paths = await pathsFor(home);
+    const planned = await plan(paths, inventory, ["mcp"]);
+    expect(planned.steps.filter((s) => s.step.do === "antigravity-prune-cache")).toEqual([]);
+    expect(planned.problems).toContain(
+      `Antigravity: ${cacheDir} holds a key or token path, so it is not removed`,
+    );
+    await expect(
+      runMcpStep(
+        paths.mcp,
+        {
+          do: "antigravity-prune-cache",
+          dir: join(home, ".gemini/antigravity-cli/mcp"),
+          name: "stale",
+        },
+        process.env,
+      ),
+    ).rejects.toThrow("holds a key or token path");
+    expect(await readFile(join(cacheDir, "secret-target"), "utf8")).toBe("LIVE_SECRET");
+  });
+
   it("restores a symlinked Codex config target after apply adds a server through it", async () => {
     const external = await mkdtemp(join(tmpdir(), "agent-inventory-dotfiles-"));
     try {

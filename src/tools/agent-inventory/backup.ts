@@ -425,6 +425,28 @@ function restoreT3Call(call: T3CallArgs, live: T3Entry | undefined): T3CallArgs 
   return { ...call, server: next };
 }
 
+async function isProtectedDest(secrets: string[], dest: string): Promise<boolean> {
+  const realDest = await realpathOrLoop(dest);
+  const parent = await realpathOrLoop(dirname(dest));
+  const resolved = parent ? join(parent, basename(dest)) : undefined;
+  return (
+    isSecretOrInside(secrets, dest) ||
+    (realDest !== undefined && isSecretOrInside(secrets, realDest)) ||
+    (resolved !== undefined && isSecretOrInside(secrets, resolved))
+  );
+}
+
+async function savedDescendants(root: string, inside = ""): Promise<string[]> {
+  const entries = await readdir(join(root, inside), { withFileTypes: true }).catch(() => []);
+  const out: string[] = [];
+  for (const entry of entries) {
+    const rel = inside ? join(inside, entry.name) : entry.name;
+    out.push(rel);
+    if (entry.isDirectory()) out.push(...(await savedDescendants(root, rel)));
+  }
+  return out;
+}
+
 export async function rollback(paths: Paths, folder: string, env: NodeJS.ProcessEnv) {
   const home = await realpath(paths.home);
   const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
@@ -448,18 +470,18 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const raw = member.replace(/\/$/, "");
     const relPath = raw.replace(/^\.\//, "");
     if (!relPath) continue;
-    const at = join(home, relPath);
-    const realAt = await realpathOrLoop(at);
-    const realParent = await realpathOrLoop(dirname(at));
-    const resolved = realParent ? join(realParent, basename(at)) : undefined;
-    if (
-      isSecretOrInside(secrets, at) ||
-      (realAt !== undefined && isSecretOrInside(secrets, realAt)) ||
-      (resolved !== undefined && isSecretOrInside(secrets, resolved))
-    ) {
+    if (await isProtectedDest(secrets, join(home, relPath))) {
       excludeFlags.add(`--exclude=./${relPath}`);
       excludeFlags.add(`--exclude=${raw}`);
     }
+  }
+  // Resolve every linked and external cache destination before deleting any live file, so a
+  // permission error aborts rollback cleanly with nothing touched.
+  for (const { target } of manifest.linked ?? []) await isProtectedDest(secrets, target);
+  for (const { target, saved } of manifest.externalCaches ?? []) {
+    if (await isProtectedDest(secrets, target)) continue;
+    for (const rel of await savedDescendants(join(folder, saved)))
+      await isProtectedDest(secrets, join(target, rel));
   }
   const secretExcludes = [...excludeFlags];
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
@@ -470,12 +492,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   await tar(home, [...flags, "-xpf", files, "--no-wildcards", ...secretExcludes]);
   const restoreLinked = async () => {
     for (const { target, saved, mode } of manifest.linked ?? []) {
-      const realTarget = await realpathOrLoop(target);
-      if (
-        isSecretOrInside(secrets, target) ||
-        (realTarget !== undefined && isSecretOrInside(secrets, realTarget))
-      )
-        continue;
+      if (await isProtectedDest(secrets, target)) continue;
       await mkdir(dirname(target), { recursive: true });
       await writeAtomically(target, await readFile(join(folder, saved), "utf8"), {
         followLink: false,
@@ -485,15 +502,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   };
   await restoreLinked();
   for (const { target, saved } of manifest.externalCaches ?? []) {
-    const realTarget = await realpathOrLoop(target);
-    const targetParent = await realpathOrLoop(dirname(target));
-    const resolvedTarget = targetParent ? join(targetParent, basename(target)) : undefined;
-    if (
-      isSecretOrInside(secrets, target) ||
-      (realTarget !== undefined && isSecretOrInside(secrets, realTarget)) ||
-      (resolvedTarget !== undefined && isSecretOrInside(secrets, resolvedTarget))
-    )
-      continue;
+    if (await isProtectedDest(secrets, target)) continue;
     await clearExcept(target, secrets);
     await mkdir(dirname(target), { recursive: true });
     const savedRoot = join(folder, saved);
@@ -502,15 +511,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       verbatimSymlinks: true,
       filter: async (source) => {
         const rel = relative(savedRoot, source);
-        const dest = rel ? join(target, rel) : target;
-        const realDest = await realpathOrLoop(dest);
-        const destParent = await realpathOrLoop(dirname(dest));
-        const resolvedDest = destParent ? join(destParent, basename(dest)) : undefined;
-        return !(
-          isSecretOrInside(secrets, dest) ||
-          (realDest !== undefined && isSecretOrInside(secrets, realDest)) ||
-          (resolvedDest !== undefined && isSecretOrInside(secrets, resolvedDest))
-        );
+        return !(await isProtectedDest(secrets, rel ? join(target, rel) : target));
       },
     });
   }
