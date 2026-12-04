@@ -224,7 +224,7 @@ async function archiveIn(folder: string): Promise<{ file: string; flags: string[
 async function clearExcept(at: string, keep: string[]) {
   const stats = await lstat(at).catch(() => undefined);
   if (!stats) return;
-  const realAt = !stats.isSymbolicLink() ? await orMissing(realpath(at)) : undefined;
+  const realAt = !stats.isSymbolicLink() ? await realpath(at).catch(() => undefined) : undefined;
   const inside = keep.flatMap((path) => {
     if (path === at || path.startsWith(`${at}/`)) return [path];
     if (realAt !== undefined && realAt !== at) {
@@ -350,6 +350,7 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       "--zstd",
       "-cpf",
       archive,
+      "--no-wildcards",
       ...excludes,
       ...(present.length ? present.map((each) => `./${each.path}`) : ["--files-from=/dev/null"]),
     ]);
@@ -421,10 +422,9 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   if (manifestHome !== home)
     throw new Error(`backup was made for ${manifest.home}, not ${paths.home}`);
   const { file: files, flags } = await archiveIn(folder);
-  const members = (await tar(home, [...flags, "-tf", files]))
+  const members = (await tar(home, [...flags, "-tf", files, "--quoting-style=literal"]))
     .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+    .filter((line) => line.length > 0);
 
   const instances = await antigravityInstances(home);
   const mcp = mcpPaths(home, instances);
@@ -435,11 +435,12 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       .map((secret) => `--exclude=./${relative(home, secret)}`),
   );
   for (const member of members) {
-    const relPath = member.replace(/^\.\//, "").replace(/\/$/, "");
+    const raw = member.replace(/\/$/, "");
+    const relPath = raw.replace(/^\.\//, "");
     if (!relPath) continue;
     const at = join(home, relPath);
-    const realAt = await orMissing(realpath(at));
-    const realParent = await orMissing(realpath(dirname(at)));
+    const realAt = await realpath(at).catch(() => undefined);
+    const realParent = await realpath(dirname(at)).catch(() => undefined);
     const resolved = realParent ? join(realParent, basename(at)) : undefined;
     if (
       isSecretOrInside(secrets, at) ||
@@ -447,7 +448,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       (resolved !== undefined && isSecretOrInside(secrets, resolved))
     ) {
       excludeFlags.add(`--exclude=./${relPath}`);
-      excludeFlags.add(`--exclude=${member.replace(/\/$/, "")}`);
+      excludeFlags.add(`--exclude=${raw}`);
     }
   }
   const secretExcludes = [...excludeFlags];
@@ -456,10 +457,10 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const at = join(home, each.path);
     await clearExcept(at, [...secrets, ...(each.keep ?? []).map((child) => join(at, child))]);
   }
-  await tar(home, [...flags, "-xpf", files, ...secretExcludes]);
+  await tar(home, [...flags, "-xpf", files, "--no-wildcards", ...secretExcludes]);
   const restoreLinked = async () => {
     for (const { target, saved, mode } of manifest.linked ?? []) {
-      const realTarget = await orMissing(realpath(target));
+      const realTarget = await realpath(target).catch(() => undefined);
       if (
         isSecretOrInside(secrets, target) ||
         (realTarget !== undefined && isSecretOrInside(secrets, realTarget))
@@ -474,10 +475,13 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   };
   await restoreLinked();
   for (const { target, saved } of manifest.externalCaches ?? []) {
-    const realTarget = await orMissing(realpath(target));
+    const realTarget = await realpath(target).catch(() => undefined);
+    const targetParent = await realpath(dirname(target)).catch(() => undefined);
+    const resolvedTarget = targetParent ? join(targetParent, basename(target)) : undefined;
     if (
       isSecretOrInside(secrets, target) ||
-      (realTarget !== undefined && isSecretOrInside(secrets, realTarget))
+      (realTarget !== undefined && isSecretOrInside(secrets, realTarget)) ||
+      (resolvedTarget !== undefined && isSecretOrInside(secrets, resolvedTarget))
     )
       continue;
     await clearExcept(target, secrets);
@@ -486,7 +490,18 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     await cp(savedRoot, target, {
       recursive: true,
       verbatimSymlinks: true,
-      filter: (source) => !isSecretOrInside(secrets, join(target, relative(savedRoot, source))),
+      filter: async (source) => {
+        const rel = relative(savedRoot, source);
+        const dest = rel ? join(target, rel) : target;
+        const realDest = await realpath(dest).catch(() => undefined);
+        const destParent = await realpath(dirname(dest)).catch(() => undefined);
+        const resolvedDest = destParent ? join(destParent, basename(dest)) : undefined;
+        return !(
+          isSecretOrInside(secrets, dest) ||
+          (realDest !== undefined && isSecretOrInside(secrets, realDest)) ||
+          (resolvedDest !== undefined && isSecretOrInside(secrets, resolvedDest))
+        );
+      },
     });
   }
 
@@ -495,7 +510,14 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   for (const id of manifest.undo.codexPlugins)
     await runCli(home, env, "codex", ["plugin", "add", id, "--json"]);
   if (manifest.undo.codexPlugins.length) {
-    await tar(home, [...flags, "-xpf", files, ...secretExcludes, "./.codex/config.toml"]);
+    await tar(home, [
+      ...flags,
+      "-xpf",
+      files,
+      "--no-wildcards",
+      ...secretExcludes,
+      "./.codex/config.toml",
+    ]);
     await restoreLinked();
   }
 

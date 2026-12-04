@@ -2181,9 +2181,48 @@ codex = "own"
       expect(await rollback(paths, folder, process.env)).toEqual({ differences: [], forAgent: [] });
       expect(await readFile(keptTarget, "utf8")).toBe('model = "kept"\n');
       expect(await readFile(join(extCache, "stale/tool.json"), "utf8")).toBe('{"name":"tool"}');
+
+      // If the external cache parent becomes a symlink whose target holds a rotated credential,
+      // external cache rollback must not overwrite that credential.
+      const redirected = join(external, "redirected");
+      await mkdir(join(redirected, "stale"), { recursive: true });
+      const rotatedCacheFile = join(redirected, "stale/tool.json");
+      await writeFile(rotatedCacheFile, "ROTATED_CACHE_SECRET");
+      await rm(extCache, { recursive: true, force: true });
+      await symlink(redirected, extCache);
+      await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "old");
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await symlink(rotatedCacheFile, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await rollback(paths, folder, process.env);
+      expect(await readFile(rotatedCacheFile, "utf8")).toBe("ROTATED_CACHE_SECRET");
     } finally {
       await rm(external, { recursive: true, force: true });
     }
+  });
+
+  it("excludes literal bracketed secret paths without globbing siblings and recovers from a symlink loop", async () => {
+    await put(".agents/skills/x/SKILL.md", skillMd("x"));
+    await put(".agents/skills/x/[a].txt", "before-bracket");
+    await put(".agents/skills/x/a.txt", "before-plain");
+    await put(".agents/skills/x/loop-a", "before-loop");
+    await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "secret-v1");
+    const paths = await pathsFor(home);
+    const folder = await backup(paths, join(backups(), "literal"), undoFor([]));
+
+    // Rotate api-key to [a].txt, mutate a.txt, and replace loop-a with a nested symlink loop.
+    const bracketFile = join(home, ".agents/skills/x/[a].txt");
+    await writeFile(bracketFile, "ROTATED_BRACKET_SECRET");
+    await writeFile(join(home, ".agents/skills/x/a.txt"), "mutated-plain");
+    await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+    await symlink(bracketFile, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+    await rm(join(home, ".agents/skills/x/loop-a"));
+    await symlink(join(home, ".agents/skills/x/loop-b"), join(home, ".agents/skills/x/loop-a"));
+    await symlink(join(home, ".agents/skills/x/loop-a"), join(home, ".agents/skills/x/loop-b"));
+
+    await rollback(paths, folder, process.env);
+    expect(await readFile(bracketFile, "utf8")).toBe("ROTATED_BRACKET_SECRET");
+    expect(await readFile(join(home, ".agents/skills/x/a.txt"), "utf8")).toBe("before-plain");
+    expect(await readFile(join(home, ".agents/skills/x/loop-a"), "utf8")).toBe("before-loop");
   });
 
   it("restores a symlinked Codex config target after apply adds a server through it", async () => {
