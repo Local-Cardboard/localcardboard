@@ -1,6 +1,7 @@
 import {
   chmod,
   copyFile,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -12,7 +13,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { antigravityInstances, orMissing, runCommand, secretPaths } from "../host-files";
 import { isObject, parseJson, readConfig, writeAtomically } from "./files";
 import { mcpPaths, observeMcp, SECRET_PLACEHOLDER, type McpPaths, type T3Entry } from "./mcp";
@@ -49,11 +50,17 @@ interface LinkedTarget {
   mode: number;
 }
 
+interface ExternalDir {
+  target: string;
+  saved: string;
+}
+
 interface Manifest {
   home: string;
   present: Governed[];
   absent: string[];
   linked?: LinkedTarget[];
+  externalCaches?: ExternalDir[];
   undo: Undo;
   claude: {
     user: Record<string, ServerEntry>;
@@ -120,9 +127,10 @@ function governed(home: string, instances: string[], undo: Undo): Governed[] {
 
 const exists = async (path: string) => (await lstat(path).catch(() => undefined)) !== undefined;
 
-async function tar(home: string, args: string[]) {
+async function tar(home: string, args: string[]): Promise<string> {
   const ran = await runCommand("tar", args, { cwd: home, env: process.env, seconds: 300 });
   if (ran.status !== 0) throw new Error(`tar ${args.join(" ")}: ${ran.stderr.slice(-1000)}`);
+  return ran.stdout;
 }
 
 async function claudeServers(home: string, mcp: McpPaths): Promise<Manifest["claude"]> {
@@ -216,7 +224,7 @@ async function archiveIn(folder: string): Promise<{ file: string; flags: string[
 async function clearExcept(at: string, keep: string[]) {
   const stats = await lstat(at).catch(() => undefined);
   if (!stats) return;
-  const realAt = stats.isDirectory() ? await orMissing(realpath(at)) : undefined;
+  const realAt = !stats.isSymbolicLink() ? await orMissing(realpath(at)) : undefined;
   const inside = keep.flatMap((path) => {
     if (path === at || path.startsWith(`${at}/`)) return [path];
     if (realAt !== undefined && realAt !== at) {
@@ -237,16 +245,22 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
   const home = await realpath(paths.home);
   const instances = await antigravityInstances(home);
   const mcp = mcpPaths(home, instances);
-  const normalizedUndo: Undo = {
-    ...undo,
-    antigravityCaches: await Promise.all(
-      undo.antigravityCaches.map(
-        async (cache) =>
-          (await orMissing(realpath(cache))) ?? join(home, relative(paths.home, cache)),
-      ),
-    ),
-  };
   const secrets = await secretPaths(home, instances);
+  const inHomeCaches: string[] = [];
+  const externalCacheTargets: string[] = [];
+  for (const cache of undo.antigravityCaches) {
+    const logical = join(home, relative(paths.home, cache));
+    const realCache = await orMissing(realpath(cache));
+    if (
+      isSecretOrInside(secrets, logical) ||
+      (realCache !== undefined && isSecretOrInside(secrets, realCache))
+    )
+      throw new Error(`${cache} is a secret path`);
+    if (realCache !== undefined && realCache.startsWith(`${home}/`)) inHomeCaches.push(realCache);
+    else if (realCache !== undefined) externalCacheTargets.push(realCache);
+    else if (logical.startsWith(`${home}/`)) inHomeCaches.push(logical);
+  }
+  const normalizedUndo: Undo = { ...undo, antigravityCaches: inHomeCaches };
   const claude = await claudeServers(home, mcp);
   const t3 = t3Rebuild((await observeMcp(mcp)).t3);
   for (const call of t3)
@@ -288,11 +302,12 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
   await mkdir(dirname(wanted), { recursive: true, mode: 0o700 });
   const staging = await mkdtemp(join(dirname(wanted), `.staging-${process.pid}-`));
   try {
-    const presentPhysical = new Set<string>();
+    const archivedEntries: Governed[] = [];
     for (const each of present) {
       const at = join(home, each.path);
       const stats = await lstat(at).catch(() => undefined);
-      if (stats && !stats.isSymbolicLink()) presentPhysical.add(at);
+      const realAt = stats && !stats.isSymbolicLink() ? await orMissing(realpath(at)) : undefined;
+      if (realAt === at) archivedEntries.push(each);
     }
     const linked: LinkedTarget[] = [];
     for (const each of present) {
@@ -301,9 +316,14 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       if (!stats?.isSymbolicLink()) continue;
       const realAt = await orMissing(realpath(at));
       if (!realAt) continue;
-      const covered = [...presentPhysical].some(
-        (path) => realAt === path || realAt.startsWith(`${path}/`),
-      );
+      const covered = archivedEntries.some((item) => {
+        const itemAt = join(home, item.path);
+        if (realAt !== itemAt && !realAt.startsWith(`${itemAt}/`)) return false;
+        return !(item.keep ?? []).some((child) => {
+          const kept = join(itemAt, child);
+          return realAt === kept || realAt.startsWith(`${kept}/`);
+        });
+      });
       if (covered) continue;
       const targetStats = await stat(realAt).catch(() => undefined);
       if (!targetStats?.isFile()) continue;
@@ -312,6 +332,17 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       await copyFile(realAt, join(staging, saved));
       await chmod(join(staging, saved), 0o600);
       linked.push({ target: realAt, saved, mode: targetStats.mode & 0o777 });
+    }
+    const externalCaches: ExternalDir[] = [];
+    for (const target of externalCacheTargets) {
+      const saved = join("caches", `${externalCaches.length}`);
+      await mkdir(join(staging, "caches"), { recursive: true, mode: 0o700 });
+      await cp(target, join(staging, saved), {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: (source) => !isSecretOrInside(secrets, source),
+      });
+      externalCaches.push({ target, saved });
     }
     const archive = join(staging, ARCHIVE);
     // tar refuses to make an empty archive from no names, so an empty list comes from /dev/null.
@@ -328,6 +359,7 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       present,
       absent,
       ...(linked.length ? { linked } : {}),
+      ...(externalCaches.length ? { externalCaches } : {}),
       undo: normalizedUndo,
       claude,
       t3,
@@ -389,18 +421,36 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   if (manifestHome !== home)
     throw new Error(`backup was made for ${manifest.home}, not ${paths.home}`);
   const { file: files, flags } = await archiveIn(folder);
-  await tar(home, [...flags, "-tf", files]);
+  const members = (await tar(home, [...flags, "-tf", files]))
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 
   const instances = await antigravityInstances(home);
   const mcp = mcpPaths(home, instances);
   const secrets = await secretPaths(home, instances);
-  const secretExcludes = [
-    ...new Set(
-      secrets
-        .filter((secret) => secret.startsWith(`${home}/`))
-        .map((secret) => `--exclude=./${relative(home, secret)}`),
-    ),
-  ];
+  const excludeFlags = new Set(
+    secrets
+      .filter((secret) => secret.startsWith(`${home}/`))
+      .map((secret) => `--exclude=./${relative(home, secret)}`),
+  );
+  for (const member of members) {
+    const relPath = member.replace(/^\.\//, "").replace(/\/$/, "");
+    if (!relPath) continue;
+    const at = join(home, relPath);
+    const realAt = await orMissing(realpath(at));
+    const realParent = await orMissing(realpath(dirname(at)));
+    const resolved = realParent ? join(realParent, basename(at)) : undefined;
+    if (
+      isSecretOrInside(secrets, at) ||
+      (realAt !== undefined && isSecretOrInside(secrets, realAt)) ||
+      (resolved !== undefined && isSecretOrInside(secrets, resolved))
+    ) {
+      excludeFlags.add(`--exclude=./${relPath}`);
+      excludeFlags.add(`--exclude=${member.replace(/\/$/, "")}`);
+    }
+  }
+  const secretExcludes = [...excludeFlags];
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
   for (const each of manifest.present) {
     const at = join(home, each.path);
@@ -423,6 +473,22 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     }
   };
   await restoreLinked();
+  for (const { target, saved } of manifest.externalCaches ?? []) {
+    const realTarget = await orMissing(realpath(target));
+    if (
+      isSecretOrInside(secrets, target) ||
+      (realTarget !== undefined && isSecretOrInside(secrets, realTarget))
+    )
+      continue;
+    await clearExcept(target, secrets);
+    await mkdir(dirname(target), { recursive: true });
+    const savedRoot = join(folder, saved);
+    await cp(savedRoot, target, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (source) => !isSecretOrInside(secrets, join(target, relative(savedRoot, source))),
+    });
+  }
 
   // Codex's plugin cache is Codex's to write: reinstall through its CLI from the restored
   // marketplace copy, then put config.toml back, since an install switches the plugin on.

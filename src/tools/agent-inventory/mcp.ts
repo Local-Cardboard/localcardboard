@@ -552,7 +552,7 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     }
     if (entry?.oauth && !sameTransport(entry.transport, want.transport)) {
       problems.push(
-        `T3's ${name} holds a registered OAuth client for ${entry.transport?.kind === "web" ? entry.transport.url : "its current transport"}; changing its URL drops or mis-binds that registration, so update it in T3's settings`,
+        `T3's ${name} holds a registered OAuth client for its current endpoint; changing its transport drops or mis-binds that registration, so update it in T3's settings`,
       );
       blockedT3.add(name);
       continue;

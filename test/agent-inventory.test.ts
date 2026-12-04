@@ -504,11 +504,19 @@ claude = "t3"
 codex = "t3"
 antigravity = "own"
 `);
-    const originPlan = planMcp(paths, movedOrigin, matched);
+    const withToken = state({
+      t3: matched.t3.map((e) =>
+        e.name === "paper"
+          ? { ...e, transport: web("https://mcp.paper.design/?token=TOPSECRET") }
+          : e,
+      ),
+    });
+    const originPlan = planMcp(paths, movedOrigin, withToken);
     expect(originPlan.steps.filter((s) => s.do === "t3-set" && s.name === "paper")).toEqual([]);
     expect(originPlan.problems).toContain(
-      "T3's paper holds a registered OAuth client for https://mcp.paper.design/; changing its URL drops or mis-binds that registration, so update it in T3's settings",
+      "T3's paper holds a registered OAuth client for its current endpoint; changing its transport drops or mis-binds that registration, so update it in T3's settings",
     );
+    expect(originPlan.problems.join("\n")).not.toContain("TOPSECRET");
   });
 });
 
@@ -2115,6 +2123,66 @@ describe("a backup", () => {
       expect(await readFile(archivedFile, "utf8")).toBe("secret-v3-in-archived-file");
     } finally {
       await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it("does not overwrite a credential rotated to an archived file behind a symlinked parent", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-ext-gemini-"));
+    try {
+      await writeFile(join(external, "mcp_config.json"), '{"mcpServers":{}}\n');
+      await mkdir(join(home, ".gemini"), { recursive: true });
+      await symlink(external, join(home, ".gemini/config"));
+      await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "secret-v1");
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "parent-link"), undoFor([]));
+
+      // Rotate api-key to the target behind symlinked .gemini/config.
+      const rotatedTarget = join(external, "mcp_config.json");
+      await writeFile(rotatedTarget, "ROTATED_CREDENTIAL_CONTENT");
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await symlink(rotatedTarget, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+
+      await expect(rollback(paths, folder, process.env)).rejects.toThrow(
+        "leads to a key or token file",
+      );
+      expect(await readFile(rotatedTarget, "utf8")).toBe("ROTATED_CREDENTIAL_CONTENT");
+    } finally {
+      await rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a symlinked Codex config target inside an excluded keep subtree and an external Antigravity cache", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-ext-cache-"));
+    try {
+      const keptTarget = join(home, ".claude/skills/synced/codex.toml");
+      await put(".claude/skills/synced/codex.toml", 'model = "kept"\n');
+      await mkdir(join(home, ".codex"), { recursive: true });
+      await symlink(keptTarget, join(home, ".codex/config.toml"));
+
+      const extCache = join(external, "mcp");
+      await mkdir(join(extCache, "stale"), { recursive: true });
+      await writeFile(join(extCache, "stale/tool.json"), '{"name":"tool"}');
+      await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
+      await symlink(extCache, join(home, ".gemini/antigravity-cli/mcp"));
+
+      const inventory = parseInventory(`version = 1
+[mcp.linear]
+url = "https://mcp.linear.app/mcp"
+sign_in = "oauth"
+codex = "own"
+`);
+      const paths = await pathsFor(home);
+      const first = await plan(paths, inventory, ["mcp"]);
+      const folder = await backup(paths, join(backups(), "ext"), undoFor(first.steps));
+      await apply(paths, inventory, process.env, () => {}, ["mcp"]);
+      expect(await readFile(keptTarget, "utf8")).toContain("[mcp_servers.linear]");
+      expect(await lstat(join(extCache, "stale/tool.json")).catch(() => undefined)).toBeUndefined();
+
+      expect(await rollback(paths, folder, process.env)).toEqual({ differences: [], forAgent: [] });
+      expect(await readFile(keptTarget, "utf8")).toBe('model = "kept"\n');
+      expect(await readFile(join(extCache, "stale/tool.json"), "utf8")).toBe('{"name":"tool"}');
+    } finally {
+      await rm(external, { recursive: true, force: true });
     }
   });
 
