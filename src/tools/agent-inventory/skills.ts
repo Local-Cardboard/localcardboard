@@ -15,8 +15,10 @@ import {
 import { basename, dirname, join, relative } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { parseDocument } from "yaml";
+import { antigravityInstances, orMissing, secretPaths } from "../host-files";
 import {
   checkedTomlEdit,
+  holdsProtectedPath,
   isObject,
   parseJson,
   parseTomlFile,
@@ -101,6 +103,7 @@ export interface SkillsState {
   codexOffNames: Set<string>;
   t3Off: { where?: string; names: string[] }[];
   orphans: string[];
+  protectedSkills?: Set<string>;
 }
 
 const missing = (error: unknown) =>
@@ -238,8 +241,13 @@ async function t3SwitchedOff(paths: Layout): Promise<SkillsState["t3Off"]> {
 export async function observeSkills(paths: Layout): Promise<SkillsState> {
   const installed = new Map<string, Installed>();
   const orphans: string[] = [];
+  const protectedSkills = new Set<string>();
+  const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
   for (const entry of (await maybe(readdir(paths.canonical, { withFileTypes: true }))) ?? []) {
     const { name } = entry;
+    const at = join(paths.canonical, name);
+    const realAt = entry.isSymbolicLink() ? undefined : await orMissing(realpath(at));
+    if (holdsProtectedPath(secrets, at, realAt)) protectedSkills.add(name);
     const text = await maybe(readFile(join(paths.canonical, name, "SKILL.md"), "utf8"));
     if (text === undefined) {
       if (!name.startsWith(".") && entry.isDirectory()) orphans.push(name);
@@ -315,6 +323,7 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
     ),
     t3Off: await t3SwitchedOff(paths),
     orphans,
+    ...(protectedSkills.size ? { protectedSkills } : {}),
   };
 }
 
@@ -362,10 +371,21 @@ export async function planSkills(
     if (source.kind === "repo") {
       const locked = state.lock.get(skill.name);
       if (!have || locked?.source !== source.repo || locked.commit !== source.commit) {
-        const key = `${source.repo}#${source.commit}`;
-        const group = installs.get(key) ?? { repo: source.repo, commit: source.commit, skills: [] };
-        group.skills.push(skill.name);
-        installs.set(key, group);
+        if (state.protectedSkills?.has(skill.name)) {
+          problems.push(
+            `${join(paths.canonical, skill.name)} holds a protected key or secret; move it out before installing ${skill.name}`,
+          );
+          if (!have) blocked.add(skill.name);
+        } else {
+          const key = `${source.repo}#${source.commit}`;
+          const group = installs.get(key) ?? {
+            repo: source.repo,
+            commit: source.commit,
+            skills: [],
+          };
+          group.skills.push(skill.name);
+          installs.set(key, group);
+        }
       } else if (state.edited.has(skill.name)) {
         problems.push(
           `${skill.name}: its files differ from ${source.repo} at ${source.commit.slice(0, 7)}; delete ${paths.canonical}/${skill.name} and run agents:apply to reinstall it`,
@@ -392,8 +412,16 @@ export async function planSkills(
         continue;
       }
       const folder = (await maybe(lstat(join(from, skill.name)))) ? join(from, skill.name) : from;
-      if (!have || !sameFiles(have.files, await filesOf(folder)))
-        steps.push({ do: "copy", skill: skill.name, from: folder });
+      if (!have || !sameFiles(have.files, await filesOf(folder))) {
+        if (state.protectedSkills?.has(skill.name)) {
+          problems.push(
+            `${join(paths.canonical, skill.name)} holds a protected key or secret; move it out before updating ${skill.name}`,
+          );
+          if (!have) blocked.add(skill.name);
+        } else {
+          steps.push({ do: "copy", skill: skill.name, from: folder });
+        }
+      }
     } else if (!have) {
       problems.push(`${skill.name} is missing; it comes from a signed-in tool: ${source.command}`);
       blocked.add(skill.name);
@@ -423,8 +451,13 @@ export async function planSkills(
   steps.unshift(...[...installs.values()].map((group) => ({ do: "install" as const, ...group })));
 
   for (const name of new Set([...state.installed.keys(), ...state.lock.keys(), ...state.orphans])) {
-    if (!inventory.skills.has(name))
-      steps.push({ do: "remove", skill: name, tracked: state.lock.has(name) });
+    if (!inventory.skills.has(name)) {
+      if (state.protectedSkills?.has(name))
+        problems.push(
+          `${join(paths.canonical, name)} holds a protected key or secret; move it out before removing ${name}`,
+        );
+      else steps.push({ do: "remove", skill: name, tracked: state.lock.has(name) });
+    }
   }
 
   const perAgentNames = new Set(inventory.perAgentSkills.keys());
@@ -670,6 +703,9 @@ export async function runSkillStep(
       ]);
     }
     case "fetch-npm": {
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      if (holdsProtectedPath(secrets, step.into, await orMissing(realpath(step.into))))
+        throw new Error(`${step.into} holds a key or token path, so it is not replaced`);
       const scratch = await mkdtemp(join(paths.home, ".inventory-npm-"));
       try {
         await run(paths, env, "npm", [
@@ -690,12 +726,24 @@ export async function runSkillStep(
       }
       return;
     }
-    case "copy":
-      return replaceFolder(step.from, join(paths.canonical, step.skill));
-    case "remove":
+    case "copy": {
+      const target = join(paths.canonical, step.skill);
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      if (holdsProtectedPath(secrets, target, await orMissing(realpath(target))))
+        throw new Error(`${target} holds a key or token path, so it is not replaced`);
+      return replaceFolder(step.from, target);
+    }
+    case "remove": {
+      const target = join(paths.canonical, step.skill);
+      const stats = await orMissing(lstat(target));
+      const realTarget = stats?.isSymbolicLink() ? undefined : await orMissing(realpath(target));
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      if (holdsProtectedPath(secrets, target, realTarget))
+        throw new Error(`${target} holds a key or token path, so it is not removed`);
       if (step.tracked)
         return run(paths, env, "npx", ["--yes", SKILLS_CLI, "remove", "-g", step.skill, "-y"]);
-      return rm(join(paths.canonical, step.skill), { recursive: true, force: true });
+      return rm(target, { recursive: true, force: true });
+    }
     case "link": {
       const at = join(paths.links[step.agent], step.skill);
       const target = linkTarget(paths, step.agent, step.skill);

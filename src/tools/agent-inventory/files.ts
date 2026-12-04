@@ -6,6 +6,18 @@ export type Json = Record<string, unknown>;
 export const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+export function holdsProtectedPath(
+  secrets: string[],
+  target: string,
+  realTarget?: string,
+): boolean {
+  const overlaps = (path: string) =>
+    secrets.some(
+      (secret) => secret === path || secret.startsWith(`${path}/`) || path.startsWith(`${secret}/`),
+    );
+  return overlaps(target) || (realTarget !== undefined && overlaps(realTarget));
+}
+
 export async function readConfig(home: string, file: string): Promise<string | undefined> {
   const real = await orMissing(realpath(file));
   if (real === undefined) return undefined;

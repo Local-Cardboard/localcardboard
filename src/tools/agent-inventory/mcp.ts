@@ -13,10 +13,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { antigravityInstances, runCommand, secretPaths } from "../host-files";
+import { antigravityInstances, orMissing, runCommand, secretPaths } from "../host-files";
 import { probeServer } from "./probe-server";
 import {
   checkedTomlEdit,
+  holdsProtectedPath,
   isObject,
   parseJson,
   parseTomlFile,
@@ -296,14 +297,6 @@ async function linkOf(file: string): Promise<string | undefined> {
   return resolve(parent, await readlink(file));
 }
 
-function holdsProtectedPath(secrets: string[], target: string, realTarget?: string): boolean {
-  const overlaps = (path: string) =>
-    secrets.some(
-      (secret) => secret === path || secret.startsWith(`${path}/`) || path.startsWith(`${secret}/`),
-    );
-  return overlaps(target) || (realTarget !== undefined && overlaps(realTarget));
-}
-
 export async function observeMcp(paths: McpPaths): Promise<McpState> {
   const projects = t3Projects(paths.t3State);
   const settings = (await readJson(paths.home, paths.t3Settings)) ?? {};
@@ -397,11 +390,11 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
   const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
   const caches: McpState["caches"] = [];
   for (const dir of paths.agyCaches) {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = (await orMissing(readdir(dir, { withFileTypes: true }))) ?? [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const at = join(dir, entry.name);
-      const realAt = await realpath(at).catch(() => undefined);
+      const realAt = await orMissing(realpath(at));
       caches.push({
         dir,
         name: entry.name,

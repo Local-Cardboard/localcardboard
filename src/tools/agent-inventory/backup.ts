@@ -14,7 +14,6 @@ import {
   realpath,
   rename,
   rm,
-  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -237,9 +236,11 @@ async function realpathOrLoop(path: string): Promise<string | undefined> {
 }
 
 async function clearExcept(at: string, keep: string[]) {
+  if (await isInsideProtected(at, keep)) return;
   const stats = await lstat(at).catch(() => undefined);
   if (!stats) return;
   const realAt = !stats.isSymbolicLink() ? await realpathOrLoop(at) : undefined;
+  if (realAt !== undefined && isSecretOrInside(keep, realAt)) return;
   const inside = keep.flatMap((path) => {
     if (path === at || path.startsWith(`${at}/`)) return [path];
     if (realAt !== undefined && realAt !== at) {
@@ -430,10 +431,42 @@ function restoreT3Call(call: T3CallArgs, live: T3Entry | undefined): T3CallArgs 
   return { ...call, server: next };
 }
 
+async function isEmptyLockedDir(dir: string): Promise<boolean> {
+  const stats = await orMissing(lstat(dir));
+  if (!stats?.isDirectory()) return false;
+  try {
+    return (await readdir(dir)).length === 0;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (
+      (code !== "EACCES" && code !== "EPERM") ||
+      stats.nlink > 2 ||
+      (process.getuid !== undefined && stats.uid !== process.getuid())
+    )
+      return false;
+    const origMode = stats.mode & 0o7777;
+    try {
+      await chmod(dir, origMode | 0o400);
+    } catch {
+      return false;
+    }
+    try {
+      return (await readdir(dir)).length === 0;
+    } catch {
+      return false;
+    } finally {
+      await chmod(dir, origMode).catch(() => {});
+    }
+  }
+}
+
+type ClearableCheck = (logicalDir: string, physicalDir: string) => boolean;
+
 async function resolveThroughExisting(
   path: string,
   secrets: string[],
-): Promise<string | undefined> {
+  clearable?: ClearableCheck,
+): Promise<{ full: string; blockedByEmpty: boolean } | undefined> {
   const tail: string[] = [];
   let cur = path;
   let blocked: unknown;
@@ -462,17 +495,45 @@ async function resolveThroughExisting(
       continue;
     }
     const full = tail.length ? join(resolved, ...tail.reverse()) : resolved;
-    if (blocked !== undefined && !isSecretOrInside(secrets, full)) throw blocked;
-    return full;
+    if (blocked !== undefined && !isSecretOrInside(secrets, full)) {
+      if (clearable?.(cur, resolved) && (await isEmptyLockedDir(resolved)))
+        return { full, blockedByEmpty: true };
+      throw blocked;
+    }
+    return { full, blockedByEmpty: false };
   }
 }
 
-async function isProtectedDest(secrets: string[], dest: string): Promise<boolean> {
+async function isInsideProtected(at: string, keep: string[]): Promise<boolean> {
+  if (isSecretOrInside(keep, at)) return true;
+  const parent = await resolveThroughExisting(dirname(at), keep);
+  return parent !== undefined && isSecretOrInside(keep, join(parent.full, basename(at)));
+}
+
+async function isProtectedDest(
+  secrets: string[],
+  dest: string,
+  clearable?: ClearableCheck,
+): Promise<boolean> {
   if (isSecretOrInside(secrets, dest)) return true;
-  const parent = await resolveThroughExisting(dirname(dest), secrets);
-  if (parent !== undefined && isSecretOrInside(secrets, join(parent, basename(dest)))) return true;
-  const realDest = await realpathOrLoop(dest);
-  return realDest !== undefined && isSecretOrInside(secrets, realDest);
+  const parent = await resolveThroughExisting(dirname(dest), secrets, clearable);
+  if (parent !== undefined && isSecretOrInside(secrets, join(parent.full, basename(dest))))
+    return true;
+  if (parent?.blockedByEmpty) return false;
+  try {
+    const realDest = await realpathOrLoop(dest);
+    return realDest !== undefined && isSecretOrInside(secrets, realDest);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (
+      (code === "EACCES" || code === "EPERM") &&
+      parent !== undefined &&
+      clearable?.(dirname(dest), parent.full) &&
+      (await isEmptyLockedDir(parent.full))
+    )
+      return false;
+    throw error;
+  }
 }
 
 async function preflightWriteParent(path: string) {
@@ -480,6 +541,10 @@ async function preflightWriteParent(path: string) {
   for (;;) {
     const stats = await orMissing(lstat(cur));
     if (stats) {
+      const resolved = stats.isSymbolicLink() ? await stat(cur) : stats;
+      if (!resolved.isDirectory()) {
+        throw Object.assign(new Error(`${cur} is not a directory`), { code: "ENOTDIR" });
+      }
       await access(cur, constants.W_OK | constants.X_OK);
       return;
     }
@@ -489,15 +554,12 @@ async function preflightWriteParent(path: string) {
   }
 }
 
-interface RemovedDir {
-  path: string;
-  mode: number;
-}
-
-async function preflightClear(at: string, keep: string[], removedEmpty: RemovedDir[]) {
+async function preflightClear(at: string, keep: string[]) {
+  if (await isInsideProtected(at, keep)) return;
   const stats = await orMissing(lstat(at));
   if (!stats) return;
   const realAt = !stats.isSymbolicLink() ? await realpathOrLoop(at) : undefined;
+  if (realAt !== undefined && isSecretOrInside(keep, realAt)) return;
   const inside = keep.flatMap((path) => {
     if (path === at || path.startsWith(`${at}/`)) return [path];
     if (realAt !== undefined && realAt !== at) {
@@ -519,17 +581,9 @@ async function preflightClear(at: string, keep: string[], removedEmpty: RemovedD
     if (
       (code === "EACCES" || code === "EPERM") &&
       inside.length === 0 &&
-      stats.nlink <= 2 &&
-      (process.getuid === undefined || stats.uid === process.getuid())
-    ) {
-      try {
-        await rmdir(at);
-        removedEmpty.push({ path: at, mode: stats.mode & 0o777 });
-        return;
-      } catch {
-        throw error;
-      }
-    }
+      (await isEmptyLockedDir(at))
+    )
+      return;
     throw error;
   }
   if (
@@ -540,7 +594,7 @@ async function preflightClear(at: string, keep: string[], removedEmpty: RemovedD
   ) {
     await access(at, constants.W_OK | constants.X_OK);
   }
-  for (const child of children) await preflightClear(join(at, child), inside, removedEmpty);
+  for (const child of children) await preflightClear(join(at, child), inside);
 }
 
 const isProtectedPath = (secrets: string[], dest: string, resolvedDest: string | undefined) =>
@@ -563,12 +617,17 @@ async function preflightCopy(
 ) {
   if (isProtectedPath(secrets, dest, resolvedDest)) return;
   const stats = await lstat(savedAt);
+  const liveDestStats = destKept ? await orMissing(lstat(dest)) : undefined;
+  const isKeptDir = Boolean(
+    liveDestStats?.isDirectory() && hasProtectedChild(secrets, dest, resolvedDest),
+  );
+  if (!stats.isDirectory() && isKeptDir) {
+    throw Object.assign(new Error(`cannot replace retained directory ${dest} with ${savedAt}`), {
+      code: "EISDIR",
+    });
+  }
   if (stats.isDirectory()) {
     const children = await readdir(savedAt);
-    const liveDestStats = destKept ? await orMissing(lstat(dest)) : undefined;
-    const isKeptDir = Boolean(
-      liveDestStats?.isDirectory() && hasProtectedChild(secrets, dest, resolvedDest),
-    );
     let needsWrite = false;
     for (const child of children) {
       const childSaved = join(savedAt, child);
@@ -577,13 +636,12 @@ async function preflightCopy(
       if (isProtectedPath(secrets, childDest, childResolved)) continue;
       const childSavedStats = await lstat(childSaved);
       const childLiveStats = isKeptDir ? await orMissing(lstat(childDest)) : undefined;
-      const childKeptDir = Boolean(
-        childSavedStats.isDirectory() &&
-        childLiveStats?.isDirectory() &&
-        hasProtectedChild(secrets, childDest, childResolved),
+      const childLiveKeptDir = Boolean(
+        childLiveStats?.isDirectory() && hasProtectedChild(secrets, childDest, childResolved),
       );
+      const childKeptDir = childSavedStats.isDirectory() && childLiveKeptDir;
       if (isKeptDir && !childKeptDir) needsWrite = true;
-      await preflightCopy(childSaved, childDest, childResolved, secrets, childKeptDir);
+      await preflightCopy(childSaved, childDest, childResolved, secrets, childLiveKeptDir);
     }
     if (needsWrite) await access(dest, constants.W_OK | constants.X_OK);
     return;
@@ -610,53 +668,119 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   const instances = await antigravityInstances(home);
   const mcp = mcpPaths(home, instances);
   const secrets = await secretPaths(home, instances);
-  const excludeFlags = new Set(
+  const homeRoots = [
+    ...manifest.absent.map((path) => ({ at: join(home, path), keep: secrets })),
+    ...manifest.present.map((each) => {
+      const at = join(home, each.path);
+      return {
+        at,
+        keep: [...secrets, ...(each.keep ?? []).map((child) => join(at, child))],
+      };
+    }),
+  ];
+  const overlapsKeep = (keep: string[], candidate: string) =>
+    keep.some(
+      (kept) =>
+        kept === candidate || kept.startsWith(`${candidate}/`) || candidate.startsWith(`${kept}/`),
+    );
+  const isClearableDir: ClearableCheck = (logicalDir, physicalDir) =>
+    homeRoots.some(
+      ({ at, keep }) =>
+        (logicalDir === at || logicalDir.startsWith(`${at}/`)) &&
+        !overlapsKeep(keep, logicalDir) &&
+        !overlapsKeep(keep, physicalDir),
+    );
+  const excludedPrefixes = new Set(
     secrets
       .filter((secret) => secret.startsWith(`${home}/`))
-      .map((secret) => `--exclude=./${relative(home, secret)}`),
+      .map((secret) => relative(home, secret)),
   );
+  const excludeFlags = new Set([...excludedPrefixes].map((relPath) => `--exclude=./${relPath}`));
   for (const member of members) {
     const raw = member.replace(/\/$/, "");
     const relPath = raw.replace(/^\.\//, "");
     if (!relPath) continue;
-    if (await isProtectedDest(secrets, join(home, relPath))) {
+    if (await isProtectedDest(secrets, join(home, relPath), isClearableDir)) {
+      excludedPrefixes.add(relPath);
       excludeFlags.add(`--exclude=./${relPath}`);
       excludeFlags.add(`--exclude=${raw}`);
     }
   }
-  // Check every live cleanup, linked target, and saved external cache before deleting any live
-  // file, so a permission error aborts rollback cleanly with nothing touched.
-  const removedEmpty: RemovedDir[] = [];
-  try {
-    for (const { target, saved } of manifest.linked ?? []) {
-      if (await isProtectedDest(secrets, target)) continue;
-      await preflightWriteParent(target);
-      await readFile(join(folder, saved), "utf8");
+  const isExcludedMember = (relPath: string) =>
+    [...excludedPrefixes].some((prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`));
+
+  // Check every live cleanup, archive destination, linked target, and saved external cache
+  // before deleting any live file, so a permission or type conflict aborts rollback cleanly.
+  for (const { target, saved } of manifest.linked ?? []) {
+    if (await isProtectedDest(secrets, target)) continue;
+    const targetStats = await orMissing(lstat(target));
+    if (targetStats?.isDirectory()) {
+      throw Object.assign(new Error(`cannot restore linked file over directory ${target}`), {
+        code: "EISDIR",
+      });
     }
-    for (const { target, saved } of manifest.externalCaches ?? []) {
-      if (await isProtectedDest(secrets, target)) continue;
-      if (!(await orMissing(lstat(target)))) await preflightWriteParent(target);
-      await preflightClear(target, secrets, removedEmpty);
-      const parent = await resolveThroughExisting(dirname(target), secrets);
-      const resolvedTarget = parent ? join(parent, basename(target)) : undefined;
-      await preflightCopy(join(folder, saved), target, resolvedTarget, secrets, true);
+    await preflightWriteParent(target);
+    await readFile(join(folder, saved), "utf8");
+  }
+  for (const { target, saved } of manifest.externalCaches ?? []) {
+    if (await isProtectedDest(secrets, target)) continue;
+    if (!(await orMissing(lstat(target)))) await preflightWriteParent(target);
+    await preflightClear(target, secrets);
+    const parent = await resolveThroughExisting(dirname(target), secrets);
+    const resolvedTarget = parent ? join(parent.full, basename(target)) : undefined;
+    await preflightCopy(join(folder, saved), target, resolvedTarget, secrets, true);
+  }
+  for (const { at, keep } of homeRoots) await preflightClear(at, keep);
+  const lstatMaybeCleared = async (path: string) => {
+    try {
+      return await orMissing(lstat(path));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EACCES" && code !== "EPERM") throw error;
+      const resolved = await resolveThroughExisting(dirname(path), secrets, isClearableDir);
+      if (resolved?.blockedByEmpty) return undefined;
+      if (
+        resolved !== undefined &&
+        isClearableDir(dirname(path), resolved.full) &&
+        (await isEmptyLockedDir(resolved.full))
+      )
+        return undefined;
+      throw error;
     }
-    for (const path of manifest.absent)
-      await preflightClear(join(home, path), secrets, removedEmpty);
-    for (const each of manifest.present) {
-      const at = join(home, each.path);
-      await preflightClear(
-        at,
-        [...secrets, ...(each.keep ?? []).map((child) => join(at, child))],
-        removedEmpty,
-      );
+  };
+  for (const member of members) {
+    const isDir = member.endsWith("/");
+    const relPath = member.replace(/\/$/, "").replace(/^\.\//, "");
+    if (!relPath || isExcludedMember(relPath)) continue;
+    const dest = join(home, relPath);
+    const destStats = await lstatMaybeCleared(dest);
+    const destPhysical =
+      destStats && !destStats.isSymbolicLink() ? ((await realpathOrLoop(dest)) ?? dest) : dest;
+    const destClearable = isClearableDir(dest, destPhysical);
+    if (!destClearable && destStats?.isDirectory()) {
+      if (isDir) continue;
+      throw Object.assign(new Error(`cannot extract ${relPath} over directory ${dest}`), {
+        code: "EISDIR",
+      });
     }
-  } catch (error) {
-    for (const { path, mode } of removedEmpty.reverse()) {
-      await mkdir(path).catch(() => {});
-      await chmod(path, mode).catch(() => {});
+    let cur = dirname(dest);
+    for (;;) {
+      const curStats = await lstatMaybeCleared(cur);
+      if (curStats) {
+        const curPhysical = !curStats.isSymbolicLink() ? ((await realpathOrLoop(cur)) ?? cur) : cur;
+        if (!isClearableDir(cur, curPhysical)) {
+          const resolved = curStats.isSymbolicLink() ? await stat(cur) : curStats;
+          if (!resolved.isDirectory()) {
+            throw Object.assign(new Error(`${cur} is not a directory`), { code: "ENOTDIR" });
+          }
+          await access(cur, constants.W_OK | constants.X_OK);
+          break;
+        }
+      }
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
     }
-    throw error;
   }
   const secretExcludes = [...excludeFlags];
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);

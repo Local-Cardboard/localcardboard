@@ -22,15 +22,21 @@ import { parseInventory } from "../src/tools/agent-inventory/inventory";
 import {
   describeMcpStep,
   mcpPaths,
+  observeMcp,
   planMcp,
   runMcpStep,
   withCodexApps,
   withCodexServer,
   type McpState,
 } from "../src/tools/agent-inventory/mcp";
-import { planPlugins, type PluginState } from "../src/tools/agent-inventory/plugins";
+import { planPlugins, runPluginStep, type PluginState } from "../src/tools/agent-inventory/plugins";
 import { probeServer } from "../src/tools/agent-inventory/probe-server";
-import { parseFrontMatter, saysManual, withCodexOff } from "../src/tools/agent-inventory/skills";
+import {
+  parseFrontMatter,
+  runSkillStep,
+  saysManual,
+  withCodexOff,
+} from "../src/tools/agent-inventory/skills";
 import { redact, snapshot } from "../src/tools/agent-inventory/snapshot";
 import { compare, verify, type Loaded } from "../src/tools/agent-inventory/verify";
 import { secretPaths } from "../src/tools/host-files";
@@ -2390,6 +2396,205 @@ codex = "own"
       await chmod(cacheDir, 0o755).catch(() => {});
       await chmod(join(cacheDir, "mcp/stale"), 0o755).catch(() => {});
       await rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts before cleanup on destination conflicts, 0500 archive parents, and preserves locked dir mode", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-conflicts-"));
+    const linkedDir = join(external, "linked");
+    const cacheDir = join(external, "cache-parent");
+    try {
+      await mkdir(linkedDir, { recursive: true });
+      await writeFile(join(linkedDir, "codex.toml"), 'model = "x"\n');
+      await mkdir(join(home, ".codex"), { recursive: true });
+      await symlink(join(linkedDir, "codex.toml"), join(home, ".codex/config.toml"));
+      await mkdir(join(cacheDir, "mcp/stale"), { recursive: true });
+      await writeFile(join(cacheDir, "mcp/stale/item"), "saved-file");
+      await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
+      await symlink(join(cacheDir, "mcp"), join(home, ".gemini/antigravity-cli/mcp"));
+      await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
+
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "conflicts"), {
+        ...undoFor([]),
+        antigravityCaches: [join(home, ".gemini/antigravity-cli/mcp/stale")],
+      });
+      await put(".agents/skills/keep/extra.txt", "live-work");
+
+      // 1. Saved cache file colliding with a retained live directory fails before cleanup.
+      const liveStale = join(cacheDir, "mcp/stale");
+      await rm(join(liveStale, "item"));
+      await mkdir(join(liveStale, "item"), { recursive: true });
+      await writeFile(join(liveStale, "item/secret"), "KEEP_ME");
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+      await symlink(
+        join(liveStale, "item/secret"),
+        join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+      );
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EISDIR" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await rm(join(liveStale, "item"), { recursive: true, force: true });
+
+      // 2. Linked config target replaced by a directory fails before cleanup.
+      await rm(join(linkedDir, "codex.toml"));
+      await mkdir(join(linkedDir, "codex.toml"));
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EISDIR" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+      await rm(join(linkedDir, "codex.toml"), { recursive: true, force: true });
+      await writeFile(join(linkedDir, "codex.toml"), 'model = "y"\n');
+
+      // 3. Missing archived config under a 0500 parent fails before cleanup.
+      await rm(join(home, ".codex/config.toml"));
+      await chmod(join(home, ".codex"), 0o500);
+      try {
+        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+          "live-work",
+        );
+      } finally {
+        await chmod(join(home, ".codex"), 0o755);
+      }
+
+      // 4. Special mode bits (03000) and inode of an empty locked dir survive an aborted preflight.
+      const emptySpecial = join(home, ".agents/skills/empty-special");
+      await mkdir(emptySpecial);
+      await chmod(emptySpecial, 0o3000);
+      const beforeIno = (await lstat(emptySpecial)).ino;
+      const nonEmptyLocked = join(home, ".agents/skills/nonempty-locked");
+      await mkdir(nonEmptyLocked);
+      await writeFile(join(nonEmptyLocked, "file.txt"), "stay");
+      await chmod(nonEmptyLocked, 0o000);
+      try {
+        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+        const afterStats = await lstat(emptySpecial);
+        expect(afterStats.ino).toBe(beforeIno);
+        expect(afterStats.mode & 0o7777).toBe(0o3000);
+        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+          "live-work",
+        );
+      } finally {
+        await chmod(nonEmptyLocked, 0o755);
+        await chmod(emptySpecial, 0o755);
+      }
+      await rm(nonEmptyLocked, { recursive: true, force: true });
+      await rm(emptySpecial, { recursive: true, force: true });
+
+      // 5. An archived directory that was emptied and set to 0000 still restores cleanly.
+      await rm(join(home, ".agents/skills/keep/SKILL.md"));
+      await rm(join(home, ".agents/skills/keep/extra.txt"));
+      await chmod(join(home, ".agents/skills/keep"), 0o000);
+      await expect(rollback(paths, folder, process.env)).resolves.toMatchObject({ forAgent: [] });
+      expect(await readFile(join(home, ".agents/skills/keep/SKILL.md"), "utf8")).toBe(
+        skillMd("keep"),
+      );
+    } finally {
+      await chmod(join(home, ".codex"), 0o755).catch(() => {});
+      await chmod(join(home, ".agents/skills/keep"), 0o755).catch(() => {});
+      await rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("does not delete a governed file whose parent resolved inside a protected directory", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-prot-parent-"));
+    try {
+      await put(".gemini/config/mcp_config.json", '{"mcpServers":{}}\n');
+      await put(".gemini/config/skills.json", '{"exclude":[]}\n');
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "prot-parent"), undoFor([]));
+
+      const protectedDir = join(external, "protected-dir");
+      await mkdir(protectedDir, { recursive: true });
+      await writeFile(join(protectedDir, "mcp_config.json"), '{"keep":"SECRET"}\n');
+      await writeFile(join(protectedDir, "skills.json"), '{"keep":"SKILLS_SECRET"}\n');
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+      await symlink(protectedDir, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await rm(join(home, ".gemini/config"), { recursive: true, force: true });
+      await symlink(protectedDir, join(home, ".gemini/config"));
+
+      await expect(rollback(paths, folder, process.env)).rejects.toThrow(
+        "leads to a key or token file",
+      );
+      expect(await readFile(join(protectedDir, "mcp_config.json"), "utf8")).toBe(
+        '{"keep":"SECRET"}\n',
+      );
+      expect(await readFile(join(protectedDir, "skills.json"), "utf8")).toBe(
+        '{"keep":"SKILLS_SECRET"}\n',
+      );
+    } finally {
+      await rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("guards plugins, orphan skills, ordinary plugin files, and unreadable MCP caches", async () => {
+    const instance = ".t3/userdata/providers/antigravity/inst1";
+    await put(`${instance}/config/plugins/README.md`, "not a plugin");
+    await put(`${instance}/config/plugins/stray/key-target`, "PLUGIN_SECRET");
+    await put(".agents/skills/orphan/key-target", "SKILL_SECRET");
+    await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+    await symlink(
+      join(home, `${instance}/config/plugins/stray/key-target`),
+      join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+    );
+    await mkdir(join(home, ".codex/plugins/data/mem0-mem0-plugins"), { recursive: true });
+    await symlink(
+      join(home, ".agents/skills/orphan/key-target"),
+      join(home, ".codex/plugins/data/mem0-mem0-plugins/api-key"),
+    );
+
+    const inventory = parseInventory("version = 1\n");
+    const paths = await pathsFor(home);
+    const planned = await plan(paths, inventory, ["plugins", "skills"]);
+    expect(planned.steps.filter((s) => s.step.do === "antigravity-remove-dir")).toEqual([]);
+    expect(planned.steps.filter((s) => s.step.do === "remove")).toEqual([]);
+    expect(
+      planned.problems.some((problem) => problem.includes(`${instance}/config/plugins/stray`)),
+    ).toBe(true);
+    expect(planned.problems.some((problem) => problem.includes(".agents/skills/orphan"))).toBe(
+      true,
+    );
+
+    await expect(
+      runPluginStep(
+        paths.plugins,
+        {
+          do: "antigravity-remove-dir",
+          folder: join(home, `${instance}/config/plugins`),
+          name: "stray",
+        },
+        process.env,
+      ),
+    ).rejects.toThrow("holds a key or token path");
+    await expect(
+      runSkillStep(
+        paths.skills,
+        inventory,
+        { do: "remove", skill: "orphan", tracked: false },
+        process.env,
+      ),
+    ).rejects.toThrow("holds a key or token path");
+    expect(await readFile(join(home, `${instance}/config/plugins/README.md`), "utf8")).toBe(
+      "not a plugin",
+    );
+    expect(await readFile(join(home, `${instance}/config/plugins/stray/key-target`), "utf8")).toBe(
+      "PLUGIN_SECRET",
+    );
+    expect(await readFile(join(home, ".agents/skills/orphan/key-target"), "utf8")).toBe(
+      "SKILL_SECRET",
+    );
+
+    // An unreadable Antigravity MCP cache parent fails observation instead of reporting empty.
+    const cacheParent = join(home, ".gemini/antigravity-cli/mcp");
+    await put(".gemini/antigravity-cli/mcp/stale/tool.json", "{}");
+    await chmod(cacheParent, 0o000);
+    try {
+      await expect(observeMcp(paths.mcp)).rejects.toMatchObject({ code: "EACCES" });
+    } finally {
+      await chmod(cacheParent, 0o755);
     }
   });
 
