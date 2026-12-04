@@ -1,9 +1,3 @@
-// Lists, one line each and in a fixed order, everything the agent inventory governs: every file,
-// folder and link under the skill and marketplace folders, the names in each plugin cache, and
-// the skill, plugin and MCP sections of each agent's config. Two snapshots diff cleanly, so the
-// listing taken before a change is the yardstick a rollback must match exactly.
-//   npm run agents:snapshot > before.txt
-// Secret values print as <secret>; key and token files are never opened.
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -15,11 +9,8 @@ type Line = string;
 
 interface Walk {
   root: string;
-  /** How many folder levels below the root to list; Infinity lists everything. */
   depth: number;
-  /** Hash file contents (skill folders), or list names only (caches). */
   hash: boolean;
-  /** Folder names listed but not entered: Claude's account skills, Codex's built-ins. */
   skip?: string[];
 }
 
@@ -28,10 +19,8 @@ const SECRET_KEY =
 
 /** Timestamps an agent rewrites on its own (Claude refreshes marketplaces at session start). */
 const VOLATILE_KEY = /^(lastUpdated)$/;
-/** A command-line flag whose value is a secret: --api-key, --token=…, --auth-header. */
 const SECRET_FLAG = /^--?[\w-]*(?:token|key|secret|password|auth|credential)[\w-]*$/i;
 
-/** A string with the secrets it can carry hidden: a URL's user and query values, a secret flag's value. */
 function redactText(text: string): string {
   const flag = /^(--?[\w-]+)=/.exec(text);
   if (flag?.[1] && SECRET_FLAG.test(flag[1])) return `${flag[1]}=<secret>`;
@@ -40,10 +29,6 @@ function redactText(text: string): string {
     .replace(/([?&][^=&#\s]*=)[^&#\s]+/g, "$1<secret>");
 }
 
-/**
- * Keeps a config's shape and names but hides every value under a secret-bearing key, a URL's
- * user and query values, and the argument after a flag that names a secret.
- */
 export function redact(value: unknown, secret = false): unknown {
   if (Array.isArray(value))
     return value.map((item, at) => {
@@ -63,7 +48,6 @@ export function redact(value: unknown, secret = false): unknown {
   return typeof value === "string" ? redactText(value) : value;
 }
 
-/** True when redact would hide part of the value: it holds a secret a backup can't keep. */
 export function holdsSecret(value: unknown): boolean {
   const sorted = (at: unknown): unknown =>
     Array.isArray(at)

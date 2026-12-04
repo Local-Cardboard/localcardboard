@@ -1,16 +1,7 @@
 import { readFileSync } from "node:fs";
 
-// No test sends to Scryfall (decision 139). Vitest starts each test worker with
-// REFUSE_SCRYFALL set (vitest.config.ts), and a command a test runs inherits it with the
-// test's environment. A command started with an environment built from scratch doesn't,
-// but the processes above it keep the environments they were started with, which Linux
-// shows the account's own processes in /proc. So a process started without it, under
-// one started with it, refuses Scryfall too. A process started with it goes by its
-// environment as it is now, so a test whose fake network stands in for Scryfall can lift
-// it there.
 const REFUSAL = "REFUSE_SCRYFALL";
 
-// Whether a process was started with the refusal set: false where /proc can't show it.
 function startedWithRefusal(pid: number): boolean {
   try {
     return readFileSync(`/proc/${pid}/environ`, "latin1")
@@ -39,8 +30,6 @@ function startedUnderRefusal(): boolean {
   return false;
 }
 
-// Read as the process starts, while the processes above it are there: a command a test
-// left running, as after the test timed out, may send after its worker has ended.
 const underRefusal = startedUnderRefusal();
 
 export function refusesScryfall(): boolean {

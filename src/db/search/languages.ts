@@ -6,10 +6,6 @@ import type { Term } from "@/lib/search/reader";
 import { copy } from "./copies";
 import type { CopyCondition, WordGroup } from "./word-group";
 
-// lang: (language:), a copy word (#108; decision 65): lang:ja finds a shop's Japanese
-// copy, and a card with no fitting copy through a Japanese printing; our card file
-// holds English, or the only printed language. lang:any matches every copy and
-// printing. Research note §2, "Languages".
 export const languageWords: WordGroup = {
   copyConditions: { lang: language },
 };

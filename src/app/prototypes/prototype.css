@@ -1,18 +1,7 @@
-/* Home screen prototype styles (/prototypes/landing): search bar takeover choreography,
-   transitions-pro gooey morph, transitions-dev input clear dissolve / sliding tabs /
-   menu dropdown / theme toggle, and prototype-specific layout rules.
-   Hooks use data-* attributes so JSX classNames hold only design-system Tailwind classes.
-   Only the prototype pages import this file (landing/page.tsx, palette-variants/page.tsx), so
-   no other route downloads it. Its tokens and the theme's come from src/app/globals.css, which
-   the root layout loads first. */
 @layer components {
   :root {
-    /* Search takeover choreography on the motion scale (src/app/globals.css). The WAAPI
-       clock in search-palette/palette.tsx reads the open, drop, close and spring tokens. */
     --search-takeover-ease: var(--ease-smooth-out);
     --search-takeover-fade-ease: var(--ease-out);
-    /* The subtle horizontal-only bounce as the bar widens. Overshoot belongs to the open
-       only: the close runs on --search-takeover-ease. */
     --search-takeover-spring: cubic-bezier(0.34, 1.22, 0.64, 1);
     --search-takeover-open-dur: var(--duration-fast);
     --search-takeover-drop-delay: var(--duration-micro);
@@ -31,23 +20,13 @@
     --search-takeover-press-scale: 0.96;
     --search-takeover-clear-pre-scale: 0.84;
 
-    /* transitions-pro organic-shimmer tokens: the foil shimmer (FoilShimmer) at the values the
-       recipe ships. No scale duration runs a 3 s loop, so --shimmer-dur names its own. The
-       scale lists linear for a shimmer, but the recipe paces its sweep ease-out. */
     --shimmer-dur: 3000ms;
     --shimmer-ease: var(--ease-out);
-    /* The travelling mask is 280% of the layer, and the band fills 26% of it. */
     --shimmer-mask-size: 280%;
     --shimmer-band-span: 26%;
-    /* The recipe's band is tuned for a plain grey tile and vanishes over card art, so its
-       colours are four times the recipe's and dodge the art beneath. --shimmer-opacity sets
-       the strength: 0.75 is three times the recipe's, 1 four times, 0.25 the recipe's own. */
     --shimmer-opacity: 0.75;
     --shimmer-band-blend: color-dodge;
-    /* Under reduced motion the sweep holds still here, the band across the card's middle. */
     --shimmer-still-position: 50%;
-    /* Pixel values are tuned for a 142px tile; --shimmer-scale on each card scales them. The
-       band and edge beam overhang the card, so the sweep enters and leaves off it. */
     --shimmer-overhang: 20px;
     --shimmer-band-blur: 5px;
     --shimmer-ring-width: 1px;
@@ -57,15 +36,12 @@
     --shimmer-glow-belt: 44px;
     --shimmer-glow-blur: 20px;
     --shimmer-bloom-belt: 26px;
-    /* The band's warp field (#t-shimmer-warp), mirrored onto the SVG filter as it mounts. */
     --shimmer-warp-frequency: 0.009 0.015;
     --shimmer-warp-scale: 46;
 
-    /* transitions-pro gooey-plus-menu filter knobs (unitless, mirrored onto SVG filter). */
     --goo-blur: 6.2;
     --goo-contrast: 24;
 
-    /* transitions-dev 13-input-clear-dissolve tokens. */
     --clear-dur: 850ms;
     --clear-out-dur: var(--duration-slow);
     --clear-in-dur: var(--duration-slow);
@@ -79,14 +55,12 @@
     --glow-opacity: 0.42;
     --glow-spread: 1.5;
 
-    /* transitions-dev 05-menu-dropdown tokens. */
     --dropdown-open-dur: var(--duration-fast);
     --dropdown-close-dur: var(--duration-quick);
     --dropdown-pre-scale: var(--scale-medium);
     --dropdown-closing-scale: var(--scale-tiny);
     --dropdown-ease: var(--ease-smooth-out);
 
-    /* transitions-dev 16-tabs-sliding tokens. */
     --tabs-dur: var(--duration-fast);
     --tabs-ease: var(--ease-smooth-out);
     --tabs-text-muted: var(--muted-foreground);
@@ -94,7 +68,6 @@
     --tabs-bar-bg: color-mix(in oklab, var(--foreground) 6%, transparent);
     --tabs-pill-bg: var(--accent);
 
-    /* transitions-dev 09-icon-swap & 27-toggle tokens. */
     --icon-swap-dur: var(--duration-fast);
     --icon-swap-blur: var(--blur-small);
     --icon-swap-start-scale: 0.25;
@@ -106,14 +79,10 @@
     --toggle-track: 0ms;
     --toggle-ease: cubic-bezier(0.34, 1.35, 0.64, 1);
 
-    /* Resting search pill surface: 6% of text over page background, opaque. */
     --bar-resting-bg: color-mix(in oklab, var(--foreground) 6%, var(--background));
     --bar-resting-hover: color-mix(in oklab, var(--foreground) 11%, var(--background));
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Home screen prototype layout & controls                            */
-  /* ------------------------------------------------------------------ */
   [data-proto="nav-header"] {
     position: sticky;
     top: 0;
@@ -358,7 +327,6 @@
     color: var(--muted-foreground);
   }
 
-  /* Advanced dialog placeholder */
   [data-proto="advanced-backdrop"] {
     position: fixed;
     inset: 0;
@@ -407,9 +375,6 @@
     transition-duration: var(--duration-quick);
   }
 
-  /* ------------------------------------------------------------------ */
-  /* transitions-dev 05-menu-dropdown (AreaDropdown)                    */
-  /* ------------------------------------------------------------------ */
   [data-t-dropdown] {
     width: 292px;
     border-radius: var(--radius-2xl);
@@ -455,9 +420,6 @@
       opacity var(--dropdown-close-dur) var(--dropdown-ease);
   }
 
-  /* ------------------------------------------------------------------ */
-  /* transitions-dev 16-tabs-sliding (Scope & Distance pills)           */
-  /* ------------------------------------------------------------------ */
   [data-t-tabs] {
     position: relative;
     display: inline-flex;
@@ -525,8 +487,7 @@
     color: var(--accent-foreground);
   }
 
-  /* Keyboard focus is an outline, never a shadow: it survives forced colours (DESIGN.md,
-     "Spacing, Radii, Containers and Surfaces"). */
+  /* Keyboard focus is an outline, never a shadow: it survives forced colours. */
   [data-t-tab]:focus-visible {
     z-index: 2;
     outline: 2px solid var(--ring);
@@ -557,9 +518,6 @@
     transition: transform var(--tabs-dur) var(--tabs-ease);
   }
 
-  /* ------------------------------------------------------------------ */
-  /* transitions-dev 09-icon-swap & 27-toggle (ThemeSwitch)             */
-  /* ------------------------------------------------------------------ */
   [data-t-icon-swap] {
     position: relative;
     display: inline-grid;
@@ -672,9 +630,6 @@
     }
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Search bar takeover (clip-path, gooey morph, clear dissolve)       */
-  /* ------------------------------------------------------------------ */
   [data-takeover="backdrop"] {
     position: fixed;
     inset: 0;
@@ -694,9 +649,6 @@
   }
 
   [data-takeover="popup"] {
-    /* The resting bar (--bar-h, 40 px on a wide screen) grows into the palette's header
-       (--search-palette-header-height, 48 px). While the palette is closed, what sits in the
-       header is centred in the bar: half the difference above its place in the header. */
     --search-takeover-header-rise: calc((var(--bar-h) - var(--search-palette-header-height)) / 2);
     position: fixed;
     top: var(--bar-top);
@@ -789,8 +741,6 @@
     inset: 0 6px;
     z-index: 20;
     border-radius: var(--radius-5xl);
-    /* The palette's edge: --popover-ring drawn inside the edge, fading in once the open
-       animation's scaled layers have settled. shadow-y carries only the drops. */
     outline: 1px solid var(--popover-ring);
     outline-offset: -1px;
     pointer-events: none;
@@ -821,18 +771,12 @@
     padding-right: 44px;
     box-shadow: inset 0 -1px 0 var(--border-default);
     transform: translateX(0);
-    /* The WAAPI clock animates transform (the horizontal glide). The settle from the bar's
-       centre to the header's is a translate of its own, on the body's drop. */
     translate: 0 0;
     transition: translate var(--search-takeover-open-dur) var(--search-takeover-ease)
       var(--search-takeover-drop-delay);
     will-change: transform;
   }
 
-  /* Closed, the header, the clear button and the Advanced button sit centred in the bar. The
-     entrance carries the settle into the header and the close takes it back, on the
-     takeover's own beats. Reduced motion skips both: the palette fades in with everything
-     already in place. */
   @media (prefers-reduced-motion: no-preference) {
     [data-takeover="popup"][data-starting-style] [data-takeover="header"],
     [data-takeover="popup"][data-starting-style] [data-takeover="clear-wrap"],
@@ -1013,7 +957,6 @@
     color: var(--foreground);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    /* The palette places it centred in the bar; open, it sits centred in the header. */
     translate: 0 calc(var(--search-takeover-header-rise) * -1);
     will-change: transform;
     transition:
@@ -1022,7 +965,6 @@
         var(--search-takeover-drop-delay);
   }
 
-  /* The gooey blob under the Advanced button settles with it. */
   [data-takeover="goo-advanced"] {
     translate: 0 calc(var(--search-takeover-header-rise) * -1);
     transition: translate var(--search-takeover-open-dur) var(--search-takeover-ease)
@@ -1120,7 +1062,6 @@
     outline-offset: 2px;
   }
 
-  /* transitions-dev 13-input-clear-dissolve */
   [data-t-clear] {
     position: relative;
     display: flex;
@@ -1174,7 +1115,6 @@
     mix-blend-mode: screen;
   }
 
-  /* Body layout, list items, preview pane, hints, and group wave choreography */
   [data-takeover="body"] {
     position: relative;
     display: flex;
@@ -1279,7 +1219,6 @@
 
   [data-takeover="row"] {
     display: flex;
-    /* The row role's 24 px line inside --space-2 padding. */
     height: var(--space-10);
     cursor: pointer;
     align-items: center;
@@ -1325,7 +1264,6 @@
     font-family: var(--font-heading);
   }
 
-  /* Preview / stock detail pane: 324px + 6px right bleed so surface stays flush on bounce */
   [data-takeover="pane"] {
     display: flex;
     flex-direction: column;
@@ -1333,7 +1271,6 @@
     margin-right: -6px;
     width: calc(var(--search-palette-detail-width) + 6px);
     flex-shrink: 0;
-    /* Recessed: in dark mode --muted is lighter than the cards on it, which reads as holes. */
     background-color: var(--surface-sunken);
     box-shadow: inset 1px 0 0 var(--border-default);
     padding: var(--space-4) calc(var(--space-4) + 6px) var(--space-4) var(--space-4);
@@ -1395,7 +1332,6 @@
 
   [data-takeover="printing-title-row"] {
     display: flex;
-    /* The title role's line height. */
     min-height: var(--text-palette-title--line-height);
     width: 100%;
     min-width: 0;
@@ -1468,8 +1404,6 @@
   }
 
   [data-takeover="card-picture"] {
-    /* At most --search-palette-card-image-width (264px) wide, with the 12px large-preview corner
-       (DESIGN.md). */
     --shimmer-radius: var(--radius-2xl);
     --shimmer-scale: calc(264 / 142);
     position: relative;
@@ -1486,7 +1420,6 @@
     overflow: clip;
   }
 
-  /* Step 2: Search Palette Printings (3-column art grid + stock cards + actions) */
   [data-takeover="stock-dot"] {
     width: var(--space-2);
     height: var(--space-2);
@@ -1500,7 +1433,6 @@
     background-color: var(--success);
   }
 
-  /* A tab's count keeps the tab's label-sm size and takes the caption's lighter weight. */
   [data-takeover="tab-count"] {
     font-weight: var(--text-palette-caption--font-weight);
     font-variant-numeric: tabular-nums;
@@ -1511,8 +1443,6 @@
     flex: 1;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* The top padding holds a first-row tile's lift (4px) plus its focus outline's 2px gap and
-       2px line, so the scroll clip never cuts the outline. */
     margin-top: calc(var(--space-2) * -1);
     padding: var(--space-2) var(--space-4) var(--space-3);
     scroll-padding-block: var(--space-2);
@@ -1526,7 +1456,6 @@
 
   [data-takeover="printing-tile"] {
     --shimmer-radius: var(--radius-md);
-    /* 116px tiles: the 396px main column less 32px padding and two 8px gaps, over three. */
     --shimmer-scale: calc(116 / 142);
     position: relative;
     aspect-ratio: var(--card-aspect-ratio);
@@ -1537,17 +1466,11 @@
     outline-offset: -1px;
     overflow: clip;
     cursor: pointer;
-    /* Hover's shadow and the press scale ease; the lift and settle change instantly unless a
-       click selected the tile (printings-grid[data-select-motion="animate"]). */
     transition:
       box-shadow var(--duration-quick) var(--ease-out),
       transform var(--duration-quick) var(--ease-out);
   }
 
-  /* Foil shimmer: transitions-pro's organic shimmer, its band strengthened, over the card image
-     of a printing that comes only in foil or etched finishes (decision 156). This layer plays
-     the recipe's tile, and the card it sits in clips the band and beam that overhang it. It
-     isn't isolated, so the band blends with the card image beneath. */
   [data-takeover="foil-shimmer"] {
     position: absolute;
     inset: 0;
@@ -1610,8 +1533,6 @@
     pointer-events: none;
   }
 
-  /* Edge beam: ring, glow and bloom shaped only by a comet-profiled 135deg window on the
-     band's clock, so the edge lights up where the band is passing. */
   [data-foil-shimmer="edge"] {
     position: absolute;
     inset: calc(var(--shimmer-overhang) * -1 * var(--shimmer-scale));
@@ -1671,8 +1592,6 @@
     pointer-events: none;
   }
 
-  /* Ring: nine colour blobs painted into a 1px stroke over a faint neutral base that keeps
-     the stroke from vanishing between blobs as the window travels. */
   [data-foil-shimmer="ring"] {
     padding: calc(var(--shimmer-ring-width) * var(--shimmer-scale));
     opacity: var(--shimmer-ring-strength);
@@ -1697,8 +1616,6 @@
     mask-composite: exclude;
   }
 
-  /* Inner glow: colour blobs plus four neutral corner accents, belt-masked to the edges and
-     softened so the coloured lumps melt together. */
   [data-foil-shimmer="glow"] {
     background:
       radial-gradient(ellipse 27.46% 14.79% at 33% -7.4%, rgba(255, 50, 100, 0.34), transparent),
@@ -1749,8 +1666,6 @@
     mask-composite: add;
   }
 
-  /* Bloom: expanded colour blobs, heavily blurred over a faint neutral wash, in a soft edge
-     belt that isn't ring-clipped, so the blur radiates off the stroke. */
   [data-foil-shimmer="bloom"] {
     background:
       radial-gradient(ellipse 38.73% 21.83% at 33% -7.4%, rgba(255, 50, 100, 0.4), transparent),
@@ -1795,7 +1710,6 @@
     mask-composite: add;
   }
 
-  /* Reduced motion: the sweep holds still across the card, so a foil card keeps its cue. */
   @media (prefers-reduced-motion: reduce) {
     [data-foil-shimmer="band"],
     [data-foil-shimmer="edge"] {
@@ -1805,10 +1719,6 @@
     }
   }
 
-  /* Hover previews the lift's drop shadow, with no rise, no settle and no edge: the edge marks
-     the selected printing in dark and increased contrast (Paper, "Printings step · states and
-     loading"). Raised over the next row so its drop isn't covered; pointer hover only, so a tap
-     leaves no shadow behind. */
   @media (hover: hover) {
     [data-takeover="printing-tile"]:hover {
       z-index: 1;
@@ -1822,7 +1732,6 @@
     translate: 0 var(--selected-card-lift);
   }
 
-  /* Once a printing is selected, every other tile settles back. */
   [data-takeover="printings-grid"]:has([data-selected="true"])
     [data-takeover="printing-tile"]:not([data-selected="true"]) {
     scale: var(--unselected-card-scale);
@@ -1847,9 +1756,6 @@
     outline-offset: 2px;
   }
 
-  /* Loading: each tile's box with its image left out (DESIGN.md, "Skeletons"). Nothing shows
-     for --skeleton-show-delay, so a quick answer swaps straight to the printings; after it the
-     tiles pulse until the printings arrive. */
   [data-takeover="printing-skeleton"] {
     aspect-ratio: var(--card-aspect-ratio);
     width: 100%;
@@ -1875,7 +1781,6 @@
     }
   }
 
-  /* Reduced motion drops the pulse: the tiles appear after the same wait and hold still. */
   @media (prefers-reduced-motion: reduce) {
     [data-takeover="printing-skeleton"] {
       animation: t-skeleton-show 0ms var(--ease-linear) var(--skeleton-show-delay) forwards;
@@ -2150,13 +2055,6 @@
     opacity: 0;
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Search palette type roles (DESIGN.md, "Typography")                */
-  /* ------------------------------------------------------------------ */
-  /* Each part whose look this file draws takes one role: its size, line height, weight and
-     letter spacing together, as a text-palette-<role> class sets them in JSX. No rule above
-     sets one of the four for these parts. */
-  /* Preview pane title: printing set, set or shop. */
   [data-takeover="printing-set-name"],
   [data-takeover="set-title"],
   [data-takeover="shop-title"] {
@@ -2166,7 +2064,6 @@
     letter-spacing: var(--text-palette-title--letter-spacing);
   }
 
-  /* Search and filter text. */
   [data-takeover="input"] {
     font-size: var(--text-palette-input);
     line-height: var(--text-palette-input--line-height);
@@ -2174,7 +2071,6 @@
     letter-spacing: var(--text-palette-input--letter-spacing);
   }
 
-  /* A card's name in a result row, in Texturina. */
   [data-takeover="card-name"] {
     font-size: var(--text-palette-row);
     line-height: var(--text-palette-row--line-height);
@@ -2182,7 +2078,6 @@
     letter-spacing: var(--text-palette-row--letter-spacing);
   }
 
-  /* Name and price inside a shop card. */
   [data-takeover="shop-card-name"],
   [data-takeover="shop-card-price"] {
     font-size: var(--text-palette-card-title);
@@ -2191,7 +2086,6 @@
     letter-spacing: var(--text-palette-card-title--letter-spacing);
   }
 
-  /* Buttons, links and the back control. */
   [data-takeover="back-btn"],
   [data-takeover="empty-action"],
   [data-takeover="primary-cta"],
@@ -2202,7 +2096,6 @@
     letter-spacing: var(--text-palette-label--letter-spacing);
   }
 
-  /* Pane metadata and messages. */
   [data-takeover="printing-meta"],
   [data-takeover="printing-artist"],
   [data-takeover="event-title"],
@@ -2213,7 +2106,6 @@
     letter-spacing: var(--text-palette-body--letter-spacing);
   }
 
-  /* Segmented tabs and group headings. */
   [data-t-tabs][data-tabs-mode="palette"] [data-t-tab],
   [data-takeover="section"] [cmdk-group-heading] {
     font-size: var(--text-palette-label-sm);
@@ -2222,7 +2114,6 @@
     letter-spacing: var(--text-palette-label-sm--letter-spacing);
   }
 
-  /* Shop-card details and keyboard-hint labels. */
   [data-takeover="shop-card-detail"],
   [data-takeover="hints"] {
     font-size: var(--text-palette-caption);
@@ -2231,8 +2122,6 @@
     letter-spacing: var(--text-palette-caption--letter-spacing);
   }
 
-  /* Close: every group fades out at once, in place. The entrance carries the distance;
-     the exit drops it so closing doesn't move content. */
   [data-takeover="popup"][data-ending-style] [data-takeover="group-1"],
   [data-takeover="popup"][data-ending-style] [data-takeover="group-2"],
   [data-takeover="popup"][data-ending-style] [data-takeover="pane"],
@@ -2371,7 +2260,6 @@
   }
 }
 
-/* Theme change cross-fade view transition (150ms ease-in-out). */
 [data-theme-fading="true"]::view-transition-old(root),
 [data-theme-fading="true"]::view-transition-new(root) {
   animation-duration: var(--duration-quick);

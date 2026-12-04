@@ -16,7 +16,6 @@ export const devotionWords: WordGroup = {
 
 function devotionCondition(term: Term): SQL {
   const { colours, count } = readValue(readDevotion(term.value), "devotion");
-  // Any symbol with one of the colours in it.
   const symbol = sql.raw(`'\\{[^}]*[${colours.join("")}][^}]*\\}'`);
   const comparison = operator(term.comparison === ":" ? ">=" : term.comparison);
   const wanted = sql.raw(String(count));

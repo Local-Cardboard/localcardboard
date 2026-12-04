@@ -1,34 +1,15 @@
-// Archives the merged t3/* branches of the repository it runs in, and keeps every other
-// one (decision 148). It reads origin/main and origin/t3/* as they are, so fetch first:
-//   git fetch origin
-//   npm run branches:prune                        sort every t3/* branch; changes nothing
-//   npm run branches:prune -- --unpushed <file>   also write the unpushed ones to <file>, a
-//                                                 new file, and print a command backing them up
-//   npm run branches:prune -- --bundle <file>     also bundle the branches it would archive
-//                                                 into <file>, a new file, and prove it restores
-//   npm run branches:prune -- --apply --bundle <file>   bundle them, then archive them
-// Each branch takes the first class that fits it:
-//   checked-out      a worktree has it checked out, or is rebasing or bisecting it   kept
-//   active           a T3 thread on it was updated in the last 14 days    kept
-//   reflog-only      merged, but the tool can't read reflogs in its ref format, can't
-//                    parse its reflog's object IDs, or finds a reflog commit that neither
-//                    its tip, origin/main nor a merged PR's head contains  kept and named
-//   merged-ancestor  origin/main contains its tip                         archived
-//   merged-squash    a merged PR's last head is its tip or contains it    archived
-//   ahead-of-merged  a PR from it merged, but its tip is past that head   kept and named
-//   pushed-open      origin/<branch> is its tip or contains it            kept and named
-//   unpushed         anything else                                        kept, always
-// When T3's state database can't be read, every branch not checked out counts as active.
-// --apply archives only once the bundle verifies and restores whole in a throwaway
-// repository. Then one transaction moves each branch to
-// refs/lcb-archive/<date>T<time>/<branch>, a namespace of the run's own, and stops if a
-// branch moved. After the transaction it restores missing heads that a worktree started
-// using during the move. It prints a command to restore the remaining missing heads.
-// It keeps the bundle if the transaction was interrupted or the recovery check fails.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -135,6 +116,28 @@ function branches(): Branch[] {
 
 function worktreeLines(): string[] {
   return lines(git(["worktree", "list", "--porcelain"]));
+}
+
+function checkouts(): string[] {
+  const prefix = "worktree ";
+  return worktreeLines()
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => line.slice(prefix.length));
+}
+
+function realPath(path: string): string {
+  const missing: string[] = [];
+  let found = path;
+  while (!existsSync(found)) {
+    missing.unshift(basename(found));
+    found = dirname(found);
+  }
+  return join(realpathSync(found), ...missing);
+}
+
+function isInside(path: string, folder: string): boolean {
+  const way = relative(realPath(folder), realPath(path));
+  return way === "" || (way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way));
 }
 
 function commonDir(): string {
@@ -496,7 +499,20 @@ function prune(argv: string[]): number {
   const bundle = options.bundle && resolve(options.bundle);
   const unpushedFile = options.unpushed && resolve(options.unpushed);
   try {
-    const repo = worktreeLines()[0]!.slice("worktree ".length);
+    const trees = checkouts();
+    for (const [flag, file] of [
+      ["--bundle", bundle],
+      ["--unpushed", unpushedFile],
+    ] as const) {
+      const tree = file && trees.find((folder) => isInside(file, folder));
+      if (tree) {
+        console.error(
+          `${flag} ${file} is inside the checkout ${tree}: give a file outside the repository and its worktrees, as a branch's commits can name private work.\n${USAGE}`,
+        );
+        return 2;
+      }
+    }
+    const repo = trees[0]!;
     const facts = gatherFacts();
     const sorted = sortBranches(facts);
     report(sorted, facts.threads);

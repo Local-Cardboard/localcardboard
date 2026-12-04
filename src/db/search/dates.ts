@@ -7,9 +7,6 @@ import { compared, operator } from "./compare";
 import { isCurrent } from "./set-lookup";
 import type { ValueCheck, WordGroup } from "./word-group";
 
-// Dates (#74), as Scryfall matches them (research note §1.5 and §2). A set's release
-// date comes from the set table (decision 52), from the set its code names now
-// (decision 145).
 export const dateWords: WordGroup = {
   conditions: {
     year: yearCondition,
@@ -78,7 +75,6 @@ function setReleaseDate(term: Term): SQL {
   return sql`(SELECT ${cardSet.releasedAt} FROM ${cardSet} WHERE ${setCoded(term)})`;
 }
 
-// The one set, of those Scryfall still lists, whose code the term's value is.
 function setCoded(term: Term): SQL {
   return sql`${cardSet.code} = lower(${term.value}) AND ${isCurrent(cardSet)}`;
 }

@@ -1,6 +1,3 @@
-// Reading the values of the mana value and stats words, `mv`, `pow`, `tou`, `pt` and
-// `loy`, and the number every number word takes, as Scryfall takes them (research note
-// §1.2, §1.4 and §2). Pure: the search conditions use these readings.
 import { codeAt } from "./string-methods";
 import type { Read } from "./read";
 import type { Comparison } from "./reader";
@@ -24,7 +21,6 @@ export function isStat(word: string): word is Stat {
 
 export const MANA_VALUE_ALIASES = ["manavalue", "cmc"] as const;
 
-// What a number word can compare with besides a number: a stat, or the mana value.
 export type Side = Stat | "mv";
 
 const sideSpellings = new Map<string, Side>();
@@ -177,9 +173,6 @@ export type StatValue = { kind: "number"; number: string } | { kind: "stat"; sta
 
 export type ManaValue = StatValue | { kind: "even" | "odd" };
 
-// The value of a number word: a number, or a stat or the mana value to compare with, by
-// any spelling (pow>tou, mv>pow, usd>toughness, cn:mv; research note §2, "One stat
-// against another" and "Where a number word's value ends").
 export function readNumberValue(typed: string): Read<StatValue> {
   const number = readNumber(typed);
   if (number !== undefined) return { ok: true, value: { kind: "number", number } };

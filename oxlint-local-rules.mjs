@@ -1,6 +1,3 @@
-// Lint rules of our own, switched on in oxlint.config.ts as Oxlint JS plugin rules.
-// Each has its test in test/lint-<rule>.test.ts.
-//
 // Five of them port other projects' rules, their messages and tables included:
 // restricted-syntax and restricted-globals from ESLint (Copyright OpenJS Foundation and
 // other contributors, <www.openjsf.org>), react-no-deprecated and react-class-display-name
@@ -28,8 +25,6 @@
 
 import { createRequire } from "node:module";
 
-// ESLint's no-restricted-syntax, which Oxlint doesn't have (decision 95): each option
-// is a selector and the message to report on a node it matches.
 const restrictedSyntax = {
   meta: {
     type: "suggestion",
@@ -77,7 +72,6 @@ const TYPE_NODES = new Set([
   "TSQualifiedName",
 ]);
 const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"]);
-// What has the value of the expression it wraps: a TypeScript wrapper, or a ?. chain.
 const WRAPPERS = new Set([
   "ChainExpression",
   "TSAsExpression",
@@ -90,7 +84,6 @@ const WRAPPERS = new Set([
 const OWN_ROUTE = /^\/[^/\\]/;
 const DROPPED = /[\t\n\r]/g;
 
-/** A member's or a pattern key's name, when the code spells it out. */
 function staticName(node, key) {
   if (!node.computed && key.type === "Identifier") return key.name;
   if (key.type === "Literal") return String(key.value);
@@ -99,7 +92,6 @@ function staticName(node, key) {
   return undefined;
 }
 
-/** fetch("/api/suggest"), or with a template literal that starts with the path. */
 function callsOwnRoute(identifier) {
   const { parent } = identifier;
   if (parent.type !== "CallExpression" || parent.callee !== identifier) return false;
@@ -132,7 +124,6 @@ const restrictedGlobals = {
   create(context) {
     const { sourceCode } = context;
     const messages = new Map(context.options.map(({ name, message }) => [name, message]));
-    // The paths that lead to a restricted name, such as navigator for navigator.sendBeacon.
     const holders = new Set(
       [...messages.keys()].flatMap((name) =>
         name
@@ -142,9 +133,6 @@ const restrictedGlobals = {
       ),
     );
 
-    // A name taken from the global at path ("" for a global object): reported when it is
-    // restricted, else the path it leads to when that holds a restricted name. A name with
-    // a dot in it is one key, not a path.
     const take = (key, name, path) => {
       if (name === undefined || name.includes(".")) return undefined;
       const taken = path === "" ? (GLOBAL_OBJECTS.has(name) ? "" : name) : `${path}.${name}`;
@@ -157,11 +145,6 @@ const restrictedGlobals = {
       }
       return taken === "" || holders.has(taken) ? taken : undefined;
     };
-    // An expression whose value is the global at path: a member taken from it, a const
-    // it is given to, a pattern it is destructured into, where it is also a default
-    // (({ fetch } = window) => fetch), or a choice whose every side is that global. A
-    // default given to a const may never be used, and nor may one side of a choice.
-    // Each choice holds the path its first side brought until its other side comes.
     const choices = new Map();
     const follow = (node, path) => {
       const { parent } = node;
@@ -186,8 +169,6 @@ const restrictedGlobals = {
         give(parent.left, path);
       }
     };
-    // A pattern or variable that the global at path is given to. Each const is followed
-    // once, as a default can read the const it sets: { window: { window: w } = w }.
     const followed = new Set();
     const give = (target, path) => {
       if (target.type === "AssignmentPattern") {
@@ -199,7 +180,6 @@ const restrictedGlobals = {
           if (taken !== undefined) give(property.value, taken);
         }
       } else if (target.type === "Identifier") {
-        // A const keeps it for good; a let or a parameter could hold anything later.
         const variable = sourceCode.getScope(target).set.get(target.name);
         if (variable?.defs[0]?.parent?.kind !== "const" || followed.has(variable)) return;
         followed.add(variable);
@@ -212,7 +192,6 @@ const restrictedGlobals = {
       Program(node) {
         const browser = node.body.some((statement) => statement.directive === "use client");
         const scope = sourceCode.getScope(node);
-        // A global the environment declares, and one declared nowhere.
         const references = [
           ...scope.variables
             .filter((variable) => variable.defs.length === 0)
@@ -230,13 +209,8 @@ const restrictedGlobals = {
   },
 };
 
-// #377: on #366 a test that checked only the exit code went on passing after
-// the behaviour it guarded had changed. A test whose every expect takes an exit
-// code (a value named code, exitCode or status, bare or as a member's last name)
-// is flagged, so it checks what was printed too.
 const EXIT_CODE_NAMES = new Set(["code", "exitCode", "status"]);
 
-/** test(…), it(…), it.only(…) and the like, or test.each(…)(…). */
 function isTest(callee) {
   const named = (node) =>
     node.type === "Identifier" && (node.name === "test" || node.name === "it");
@@ -245,7 +219,6 @@ function isTest(callee) {
   return callee.type === "CallExpression" && isTest(callee.callee);
 }
 
-/** expect(code), expect(result.exitCode), expect((await ran()).status). */
 function takesExitCode(expectCall) {
   const [value] = expectCall.arguments;
   if (!value) return false;
@@ -268,7 +241,6 @@ const exitCodeOnly = {
     schema: [],
   },
   create(context) {
-    // One entry for each test call being walked: its node and the expects in it.
     const open = [];
     const isCallback = (node) =>
       node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression";
@@ -366,9 +338,6 @@ const banTsComment = {
   },
 };
 
-// eslint-plugin-react's no-deprecated, which Oxlint's react plugin lacks (decision 95),
-// with its defaults: React as the pragma, createReactClass as the ES5 class factory,
-// and the installed React's version, as ESLint's "detect" read it.
 const REACT_VERSION = createRequire(import.meta.url)("react/package.json").version;
 const atLeast = (version) => {
   const [have, want] = [REACT_VERSION, version].map((v) => v.split(/[.-]/, 3).map(Number));
@@ -378,7 +347,6 @@ const atLeast = (version) => {
 const LIFECYCLE_DOCS = (name) =>
   `https://reactjs.org/docs/react-component.html#unsafe_${name.toLowerCase()}. Use https://github.com/reactjs/react-codemod#rename-unsafe-lifecycles to automatically update your components.`;
 const CREATE_ROOT = "https://reactjs.org/link/switch-to-createroot";
-// Name: [version deprecated in, what to use instead, where to read more].
 const DEPRECATED = Object.entries({
   "React.renderComponent": ["0.12.0", "React.render"],
   "React.renderComponentToString": ["0.12.0", "React.renderToString"],
@@ -420,7 +388,6 @@ const DEPRECATED = Object.entries({
   ],
 });
 const DEPRECATED_NOW = new Map(DEPRECATED.filter(([, [since]]) => atLeast(since)));
-// The last name of each, so most member expressions are passed over without their text.
 const LAST_NAMES = new Set([...DEPRECATED_NOW.keys()].map((name) => name.split(".").at(-1)));
 const MODULES = {
   react: ["React"],
@@ -429,7 +396,6 @@ const MODULES = {
   "react-dom/server": ["ReactDOMServer"],
 };
 
-// const { render } = ReactDOM, or = require("react-dom"): the module's name, if it is one.
 function reactModuleName(init) {
   for (const [module, names] of Object.entries(MODULES)) {
     if (init.arguments?.[0]?.value === module) return names[0];
@@ -510,10 +476,6 @@ const reactNoDeprecated = {
   },
 };
 
-// eslint-plugin-react's display-name for a class component without a name, the one kind
-// Oxlint's react/display-name never reports (decision 95). It counts a displayName as the
-// plugin does: a member of the nearest component class around it (#displayName too), or
-// X.displayName (or X.a.displayName) on the variable that holds the class.
 const isDisplayName = (key) =>
   (key.type === "Identifier" && key.name === "displayName") ||
   (key.type === "Literal" && key.value === "displayName");
@@ -533,7 +495,6 @@ function variableNamed(sourceCode, node, name) {
   return undefined;
 }
 
-/** The value a.b.displayName sets the name of, found as the plugin's getRelatedComponent finds it. */
 function namedBy(sourceCode, member) {
   const path = [];
   for (let step = member; step; step = step.object) {
@@ -543,7 +504,6 @@ function namedBy(sourceCode, member) {
   const holder = path.slice(0, -1).join(".");
   const variable = path.length > 0 && variableNamed(sourceCode, member, path.shift());
   if (!variable) return undefined;
-  // Its first use written as a.b: the value assigned there, or the variable's own value.
   const first = variable.references
     .map(({ identifier }) =>
       identifier.parent.type === "MemberExpression" ? identifier.parent : identifier,
@@ -602,9 +562,6 @@ const reactClassDisplayName = {
   },
 };
 
-// Single-owner database boundaries (oxlint.config.ts): keeps tables (import_run,
-// card_price, stock_line) and shared filters (isShown, countedShops) inside the module
-// that owns their invariants.
 const SCHEMA_SOURCE = /(?:^|\/)schema(?:\.ts)?$/;
 
 function matchesFilePath(filename, target) {
@@ -613,6 +570,10 @@ function matchesFilePath(filename, target) {
 
 function matchesPrefix(filename, prefix) {
   return filename.startsWith(prefix) || filename.includes(`/${prefix}`);
+}
+
+function matchesAllowed(filename, path) {
+  return path.endsWith("/") ? matchesPrefix(filename, path) : matchesFilePath(filename, path);
 }
 
 function propertyName(node) {
@@ -640,7 +601,7 @@ const dbBoundaries = {
       items: {
         type: "object",
         properties: {
-          under: { type: "string" },
+          under: { type: "array", items: { type: "string" } },
           allowed: { type: "array", items: { type: "string" } },
           symbols: { type: "array", items: { type: "string" } },
           properties: {
@@ -664,8 +625,10 @@ const dbBoundaries = {
     const filename = context.filename.replaceAll("\\", "/");
     const active = context.options
       .filter((rule) => {
-        if (rule.under && !matchesPrefix(filename, rule.under)) return false;
-        if (rule.allowed?.some((path) => matchesFilePath(filename, path))) return false;
+        if (rule.under && !rule.under.some((prefix) => matchesPrefix(filename, prefix))) {
+          return false;
+        }
+        if (rule.allowed?.some((path) => matchesAllowed(filename, path))) return false;
         return true;
       })
       .map((rule) => ({
@@ -801,16 +764,220 @@ const dbBoundaries = {
   },
 };
 
+// Scryfall's January 2027 image change takes away the small, large, border_crop and
+// art_crop JPEGs, renames normal, and stops PNG hotlinks.
+// Reported in SQL text (image_uris->>'normal', a {image_uris,large} path or a JSON path)
+// and where code reads a picture links object (image_uris.normal, { png } = imageUris).
+const OLD_PICTURE = "(?:small|normal|large|png|border_crop|art_crop)";
+const OLD_PICTURE_NAME = new RegExp(`^${OLD_PICTURE}$`);
+const OLD_PICTURE_SQL = new RegExp(String.raw`image_uris'?\s*(?:->>?\s*'|,\s*|\.)${OLD_PICTURE}\b`);
+const PICTURE_LINKS = new Set(["image_uris", "imageUris"]);
+const PICTURE_MESSAGE =
+  "Show a card picture from Scryfall's WebP links, thumb, grid or display (pictureLinks in src/lib/scryfall/shapes.ts): its January 2027 image change takes away small, normal, large, png, border_crop and art_crop.";
+
+function holdsPictureLinks(node) {
+  while (WRAPPERS.has(node.type)) node = node.expression;
+  if (node.type === "Identifier") return PICTURE_LINKS.has(node.name);
+  return node.type === "MemberExpression" && PICTURE_LINKS.has(propertyName(node));
+}
+
+const scryfallImageLinks = {
+  meta: {
+    type: "problem",
+    docs: { description: "A picture link Scryfall's January 2027 image change takes away" },
+    schema: [],
+  },
+  create(context) {
+    const report = (node) => context.report({ node, message: PICTURE_MESSAGE });
+    const checkText = (node, text) => {
+      if (typeof text === "string" && OLD_PICTURE_SQL.test(text)) report(node);
+    };
+    return {
+      MemberExpression(node) {
+        if (OLD_PICTURE_NAME.test(propertyName(node)) && holdsPictureLinks(node.object)) {
+          report(node);
+        }
+      },
+      VariableDeclarator(node) {
+        if (node.id.type !== "ObjectPattern" || !node.init || !holdsPictureLinks(node.init)) return;
+        for (const property of node.id.properties) {
+          if (property.type !== "Property") continue;
+          if (OLD_PICTURE_NAME.test(staticName(property, property.key))) report(property);
+        }
+      },
+      Literal(node) {
+        checkText(node, node.value);
+      },
+      TemplateElement(node) {
+        checkText(node, node.value.raw);
+      },
+    };
+  },
+};
+
+// Next writes a NEXT_PUBLIC_ variable into the JavaScript every browser downloads, so
+// none holds a credential or the database's address.
+const PUBLIC_CREDENTIAL = /^NEXT_PUBLIC_\w*(?:KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL)/;
+
+const publicEnv = {
+  meta: {
+    type: "problem",
+    docs: { description: "A credential in a variable Next sends to the browser" },
+    schema: [],
+  },
+  create(context) {
+    const reported = new Set();
+    const check = (node, name) => {
+      if (typeof name !== "string" || !PUBLIC_CREDENTIAL.test(name)) return;
+      if (reported.has(node.range[0])) return;
+      reported.add(node.range[0]);
+      context.report({
+        node,
+        message: `${name} is written into the JavaScript every browser downloads, as is every NEXT_PUBLIC_ variable. Keep a key, secret, token, password or the database's address in a server-only variable, without the prefix.`,
+      });
+    };
+    return {
+      Identifier(node) {
+        check(node, node.name);
+      },
+      Literal(node) {
+        check(node, node.value);
+      },
+      TemplateElement(node) {
+        check(node, node.value.cooked);
+      },
+    };
+  },
+};
+
+const CACHE_CONTROL_MESSAGE =
+  'API responses must set an explicit Cache-Control header (for example { headers: { "Cache-Control": "no-store" } }) on both success and error paths.';
+
+function unwrapNode(node) {
+  let current = node;
+  while (current && WRAPPERS.has(current.type)) current = current.expression;
+  return current;
+}
+
+const RESPONSES = new Set(["Response", "NextResponse"]);
+
+function isResponseCall(node) {
+  const { callee } = node;
+  if (node.type === "NewExpression")
+    return callee.type === "Identifier" && RESPONSES.has(callee.name);
+  return (
+    node.type === "CallExpression" &&
+    callee.type === "MemberExpression" &&
+    callee.object.type === "Identifier" &&
+    RESPONSES.has(callee.object.name) &&
+    propertyName(callee) === "json"
+  );
+}
+
+const UNREAD = Symbol("unread");
+const NO_HEADERS = { type: "ObjectExpression", properties: [] };
+
+// A response's options, or their headers, as the file shows them: an object written in
+// place or kept in a const, or a new Headers() of one. Undefined where the file can't tell,
+// such as a parameter, or a const changed after it is made (headers.set(), Object.assign()).
+function heldObject(sourceCode, node, seen = new Set()) {
+  const value = unwrapNode(node);
+  if (value?.type === "ObjectExpression") return value;
+  if (value?.type === "NewExpression" && value.callee.type === "Identifier") {
+    if (value.callee.name !== "Headers") return undefined;
+    const [init] = value.arguments;
+    return init ? heldObject(sourceCode, init, seen) : NO_HEADERS;
+  }
+  if (value?.type !== "Identifier") return undefined;
+  const variable = variableNamed(sourceCode, value, value.name);
+  const definition = variable?.defs[0];
+  if (
+    definition?.type !== "Variable" ||
+    definition.parent.kind !== "const" ||
+    definition.node.id.type !== "Identifier" ||
+    seen.has(variable) ||
+    variable.references.some(changesThrough)
+  ) {
+    return undefined;
+  }
+  return heldObject(sourceCode, definition.node.init, new Set(seen).add(variable));
+}
+
+function changesThrough({ identifier }) {
+  let node = identifier;
+  while (WRAPPERS.has(node.parent.type)) node = node.parent;
+  const { parent } = node;
+  if (parent.type === "MemberExpression") return parent.object === node;
+  return (
+    (parent.type === "CallExpression" || parent.type === "NewExpression") &&
+    parent.arguments.includes(node) &&
+    !isResponseCall(parent) &&
+    !(parent.callee.type === "Identifier" && parent.callee.name === "Headers")
+  );
+}
+
+// The value an object ends up giving the named property, a spread's included. Undefined
+// when it gives none, and UNREAD when a spread the file can't read may give it.
+function givenValue(sourceCode, object, named, seen = new Set()) {
+  if (seen.has(object)) return UNREAD;
+  const inside = new Set(seen).add(object);
+  let given;
+  for (const property of object.properties) {
+    if (property.type === "SpreadElement") {
+      const spread = heldObject(sourceCode, property.argument);
+      const value = spread ? givenValue(sourceCode, spread, named, inside) : UNREAD;
+      if (value !== undefined) given = value;
+    } else if (property.type === "Property") {
+      const name = staticName(property, property.key);
+      if (name !== undefined && named(name)) given = property.value;
+    }
+  }
+  return given;
+}
+
+const apiResponseCacheControl = {
+  meta: {
+    type: "problem",
+    docs: { description: "Require an explicit Cache-Control header on API JSON/Response returns" },
+    schema: [],
+  },
+  create(context) {
+    const { sourceCode } = context;
+    // True only where the file shows the options, and they give no Cache-Control.
+    const missesCacheControl = (initArg) => {
+      const init = heldObject(sourceCode, initArg);
+      if (!init) return false;
+      const headersValue = givenValue(sourceCode, init, (name) => name === "headers");
+      if (headersValue === undefined) return true;
+      const headers = headersValue !== UNREAD && heldObject(sourceCode, headersValue);
+      const isCacheControl = (name) => name.toLowerCase() === "cache-control";
+      return Boolean(headers) && givenValue(sourceCode, headers, isCacheControl) === undefined;
+    };
+
+    const check = (node) => {
+      if (!isResponseCall(node)) return;
+      const initArg = node.arguments[1];
+      if (!initArg || missesCacheControl(initArg)) {
+        context.report({ node, message: CACHE_CONTROL_MESSAGE });
+      }
+    };
+    return { CallExpression: check, NewExpression: check };
+  },
+};
+
 const local = {
   meta: { name: "local" },
   rules: {
+    "api-response-cache-control": apiResponseCacheControl,
     "ban-ts-comment": banTsComment,
     "db-boundaries": dbBoundaries,
     "exit-code-only": exitCodeOnly,
+    "public-env": publicEnv,
     "react-class-display-name": reactClassDisplayName,
     "react-no-deprecated": reactNoDeprecated,
     "restricted-globals": restrictedGlobals,
     "restricted-syntax": restrictedSyntax,
+    "scryfall-image-links": scryfallImageLinks,
   },
 };
 

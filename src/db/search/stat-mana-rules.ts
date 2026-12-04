@@ -4,14 +4,9 @@ import { frontStat } from "./front-stats";
 import { CREATURE, LAND, typeLineHas } from "./type-line";
 import type { WordGroup } from "./word-group";
 
-// The is: words that read a card's stats and mana symbols, as Scryfall was measured to
-// apply them (research note §2, "Bears, vanilla, hybrid and Phyrexian"; #88).
-
-// The front face's power and toughness: the card's own, or its first face's.
 const frontPower = frontStat(cardPrinting.facePower);
 const frontToughness = frontStat(cardPrinting.faceToughness);
 const manaValue = sql`${cardPrinting.faceManaValue}[1]`;
-// The front face's mana cost (a card with one face has only its own).
 const frontCost = sql`(${cardPrinting.faceManaCost}->>0)`;
 
 // A hybrid symbol pairs two colours, or a colour with {2} or {C} ({G/U/P} is one too);
@@ -19,10 +14,8 @@ const frontCost = sql`(${cardPrinting.faceManaCost}->>0)`;
 const HYBRID_SYMBOL = String.raw`\{[WUBRGC2]/[WUBRG]`;
 const PHYREXIAN_SYMBOL = String.raw`/P\}`;
 
-// A creature, on any face, and no land.
 const creature = typeLineHas(CREATURE);
 const land = typeLineHas(LAND);
-// The front face's rules text, reminder text left out.
 const frontRules = sql`btrim(COALESCE(${cardPrinting.faceOracleText}[1], ''), E' \\n')`;
 
 export const statManaRuleWords: WordGroup = {
@@ -40,7 +33,6 @@ export const statManaRuleWords: WordGroup = {
     // The front face's cost alone: Scryfall finds no prepare card hybrid only in its
     // second face, nor a card hybrid only in its rules text.
     hybrid: () => sql`${frontCost} ~* ${HYBRID_SYMBOL}`,
-    // The front face's cost, or any face's rules text, reminder text included.
     phyrexian: () =>
       sql`(${frontCost} ~* ${PHYREXIAN_SYMBOL} OR EXISTS (SELECT 1
         FROM unnest(${cardPrinting.faceFullOracleText}) AS rules WHERE rules ~* ${PHYREXIAN_SYMBOL}))`,

@@ -8,10 +8,6 @@ export function commandArgs(args: string[] = process.argv.slice(2)): string[] {
   return args.map((arg) => (/^-[^-]/.test(arg) ? ` ${arg}` : arg));
 }
 
-// A search area from --place (latitude,longitude) and --miles, which go together
-// (decision 73); none without either. An area search would refuse is refused here,
-// before the command connects (isOnEarth, isDistance), and so is an empty part, which
-// Number reads as 0.
 export function readArea(place: string | undefined, miles: string | undefined): Area | undefined {
   if (place === undefined && miles === undefined) return undefined;
   if (place === undefined) throw new Error("--miles needs --place");

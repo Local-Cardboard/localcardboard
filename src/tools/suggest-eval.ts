@@ -1,43 +1,3 @@
-// Scores card-name autocomplete, suggest (src/db/search/suggest.ts), on the database
-// DATABASE_URL names, with the golden list, test/fixtures/suggest-golden.json: typed
-// texts, each with the card a player means by it, or none.
-//
-//   npm run eval:suggest                    the scores
-//   npm run eval:suggest -- --check-names   the list's names, on the card database
-//   npm run eval:suggest -- --write-cards   the test cards, from the card database
-//
-// It prints the tuning entries' scores, the held-out entries' scores, and the tuning
-// entries' scores group by group (GROUPS). Tune on the tuning entries alone; the
-// held-out ones show whether a change helps texts nobody tuned it for. Each score is a
-// share of the entries it applies to, or "–" when it applies to none:
-//   top-1      the card is the first name; of the entries naming a card
-//   recall@5   the card is among the first five names; of the same entries
-//   MRR        1 / the card's rank among the names, 0 when absent; their mean
-//   precision  of the answers marked confident, those whose first name is the card,
-//              on an entry that may be confident
-//   coverage   of the entries that should be confident, those answered confident with
-//              the card first
-//   mode       the answer reads the text as a name or as search syntax, as the entry
-//              does; of every entry
-//   kept out   of the entries listing names never to suggest, those suggesting none
-// Beside precision, "confident" counts the answers marked confident. The scores compare
-// names, not card keys: an extra named as a card is, such as the Tarmogoyf token,
-// scores as that card. The scores mean something only on the full card database, such
-// as verify-localcardboard's copy, or on the test cards.
-//
-// --check-names runs each entry's card as !"<name>" include:unstocked, and reports it
-// unless search shows a card of exactly that name; and reports each name never to
-// suggest that search shows a card by, or that no printing has. Run it on the full card
-// database after changing the list's names. It exits with 1 on a problem.
-//
-// --write-cards writes the test cards test/suggest-eval.test.ts scores suggest on, from
-// the full card database: a printing of each card the list's answers depend on (the names
-// listed, and the one nearest the text as a whole; cardsAnswerReads), of each card
-// sharing a face's name with one, and of each entry's card; a reversible printing
-// repeating a card's name, where its card has one; a printing of each name never to
-// suggest; and the sets of them all. On them suggest gives each entry the answer it gives
-// on the full database, as every card it depends on is there, so run it after changing the
-// list or how suggest ranks names, then check the scores are the same on both.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
@@ -95,9 +55,7 @@ const entrySchema = z.discriminatedUnion("mode", [
     .strictObject({
       ...shared,
       mode: z.literal("name"),
-      // The card's whole name, spelt as search shows it; null when no one card is meant.
       name: z.string().min(1).nullable(),
-      // "either" where a confident answer and an unsure one are both fair.
       confident: z.union([z.boolean(), z.literal("either")]),
       neverSuggested: z.array(z.string().min(1)).min(1).optional(),
     })
@@ -170,7 +128,6 @@ export type ScoreName = keyof typeof SCORES;
 
 const SCORE_NAMES = Object.keys(SCORES) as ScoreName[];
 
-// A score's mean over the `of` entries it applies to; null when there are none.
 interface Score {
   value: number | null;
   of: number;
@@ -183,7 +140,6 @@ export interface Scores extends Record<ScoreName, Score> {
 export interface Report {
   tuning: Scores;
   heldOut: Scores;
-  // The tuning entries' scores.
   byGroup: Record<Group, Scores>;
 }
 
@@ -316,12 +272,9 @@ export async function checkNames(db: Db, entries: readonly GoldenEntry[]): Promi
   return problems;
 }
 
-// The test cards' files: a Scryfall card line a printing, and a set line a set.
 const TEST_CARDS = new URL("../../test/fixtures/suggest-cards.jsonl", import.meta.url);
 const TEST_SETS = new URL("../../test/fixtures/suggest-sets.jsonl", import.meta.url);
 
-// Of a stored printing, what the import's shape check needs and card_name reads: the
-// pictures, links, artists and the other formats' legalities go.
 const KEPT_FIELDS = [
   "id",
   "oracle_id",
@@ -362,7 +315,6 @@ const KEPT_FACE_FIELDS = [
   "oracle_text",
 ];
 const KEPT_FORMATS = ["commander", "vintage"];
-// Of a stored set, what the import's shape check needs and the extras rule reads.
 const KEPT_SET_FIELDS = [
   "id",
   "code",
@@ -391,7 +343,6 @@ function testCard(data: Record<string, unknown>): string {
   });
 }
 
-// A list of texts, for IN (…).
 function textList(values: readonly string[]) {
   return sql`SELECT jsonb_array_elements_text(${JSON.stringify(values)}::text::jsonb)`;
 }
@@ -422,7 +373,6 @@ async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
     (SELECT DISTINCT ON (${cardPrinting.name}) ${cardPrinting.data} FROM ${cardPrinting}
       WHERE ${cardPrinting.name} IN (${never}) ORDER BY ${cardPrinting.name}, ${id})`,
   );
-  // A card whose one shown printing is reversible is picked twice.
   const byId = new Map(printings.map(({ data }) => [data.id, data]));
   const lines = [...byId.values()].map(testCard).sort();
   const setIds = textList([...new Set([...byId.values()].map((data) => String(data.set_id)))]);

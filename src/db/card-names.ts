@@ -22,22 +22,12 @@ const facesOnce = sql`(SELECT string_agg(face, ${sql.raw(`'${FACE_JOIN}'`)} ORDE
 const bannedForStrength = sql`(${cardPrinting.legalities}->>'commander' = 'banned'
   AND ${cardPrinting.legalities}->>'vintage' IN ('legal', 'restricted'))`;
 
-// The names card-name autocomplete matches typed text with (src/db/search/suggest.ts):
-// for each card a shown printing stands for, extras left out, a row for each face's name
-// and one for a two-faced card's whole name. Its card's whole name, as search shows it
-// with each face once; the face or whole name the row matches on, folded as a name word
-// folds it and with its words kept apart; and how popular the card is. The Scryfall
-// import refreshes it (refreshCardNames).
 export const cardName = pgMaterializedView("card_name", {
   cardKey: uuid("card_key").notNull(),
   name: text().notNull(),
   face: text().notNull(),
-  // foldName(face): letters and digits only.
   folded: text().notNull(),
-  // nameAsSpaced(face): accents, capitals and apostrophes folded, each other mark a space.
   spaced: text().notNull(),
-  // The best EDHREC rank among the card's shown printings, 0 for a card banned for its
-  // strength (bannedForStrength); null for an unranked card.
   prior: integer(),
 }).as(sql`
   WITH printing AS (
@@ -55,7 +45,6 @@ export const cardName = pgMaterializedView("card_name", {
     SELECT unnest(string_to_array(name, ${sql.raw(`'${FACE_JOIN}'`)})) UNION SELECT name
   ) AS faces(face)`);
 
-// Brings card_name up to date with the printings and sets, in the caller's transaction.
 export async function refreshCardNames(db: Db): Promise<void> {
   await db.execute(sql`REFRESH MATERIALIZED VIEW CONCURRENTLY ${cardName}`);
 }

@@ -9,7 +9,6 @@
 // Scryfall's regex page says ("newline-sensitive").
 export function postgresPattern(scryfall: string): string {
   let out = "(?in)";
-  // Capturing groups opened so far, for \smr's back-reference.
   let groups = 0;
   let i = 0;
   while (i < scryfall.length) {
@@ -67,8 +66,6 @@ const SHORTHANDS: Record<string, string> = {
   "\\spp": `(?:\\+${BOOST}\\/\\+${BOOST})`,
   "\\smm": `(?:[-−]${BOOST}\\/[-−]${BOOST})`,
 };
-// The longest first, so \smr isn't read as \sm and an r. \smr is a mana symbol, then
-// the same one again, by a back-reference to the group around the first ({G}{G}).
 const SHORTHAND = /^\\(?:smr|smh|smp|smm|spt|spp|sm|sc|ss)/;
 
 // Where the bracket expression opening at `start` ends: past its `]`, or the end of

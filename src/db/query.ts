@@ -13,7 +13,6 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
   return Array.isArray(result) ? (result as T[]) : (result as { rows: T[] }).rows;
 }
 
-// One read statement. An optional shorter limit and local setting apply to that read.
 export type TimedRead = <T>(
   query: (tx: Db) => Promise<T>,
   options?: { maxMs: number; setting: { name: string; value: string } },
@@ -68,8 +67,6 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
   };
 }
 
-// The pool can be busy past the deadline. This timer covers only acquisition. Once
-// acquired, wait for PostgreSQL to finish or cancel the read before returning.
 function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -85,7 +82,6 @@ function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>)
   });
 }
 
-// Runs a query whose one row has a count `n`.
 export async function count(db: Db, query: SQL | string): Promise<number> {
   const [row] = await rows<{ n: number | string }>(
     db,
@@ -94,7 +90,6 @@ export async function count(db: Db, query: SQL | string): Promise<number> {
   return Number(row?.n ?? 0);
 }
 
-// Lookups as one JSON object, each key its place: a lookup, or an object of them.
 export function jsonObject(lookups: Record<string, unknown>): SQL {
   const pairs = Object.entries(lookups).flatMap(([key, lookup]) => [
     sql.raw(`'${key}'`),
@@ -104,8 +99,6 @@ export function jsonObject(lookups: Record<string, unknown>): SQL {
   return sql`json_build_object(${pairList})`;
 }
 
-// Wraps a data-changing statement ending in RETURNING, so only a count comes
-// back, not every row.
 export function countChanged(db: Db, statement: SQL | string): Promise<number> {
   const inner = typeof statement === "string" ? sql.raw(statement) : statement;
   return count(db, sql`WITH changed AS (${inner}) SELECT count(*) AS n FROM changed`);

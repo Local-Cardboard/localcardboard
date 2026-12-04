@@ -41,24 +41,16 @@ export function escapesAsRead(value: string): string | null {
   return ENDS_IN_A_LONE_BACKSLASH.test(value) ? null : value.replace(/\\(.)/gsu, "$1");
 }
 
-// An odd run of `\` at the end: the last one has nothing after it to make plain.
 const ENDS_IN_A_LONE_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
-// Letters and digits only for plain names, name order (decision 55) and artist
-// credits. Read each letter as nameLettersAsRead reads it.
 export function foldName(text: SQL): SQL {
   return foldLettersAndDigits(lettersAsReadInSql(text));
 }
 
-// Letters and digits only, folded as unaccentedLower folds them.
 export function foldLettersAndDigits(text: SQL): SQL {
   return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
 }
 
-// A name's words folded as foldName folds letters, one space between them: an apostrophe
-// goes (Smuggler's is smugglers), and each other run of marks and spaces is one space
-// (Kiki-Jiki, Mirror Breaker is kiki jiki mirror breaker). For matching typed words to
-// the start of a name's words, and typos to a name.
 export function nameAsSpaced(text: SQL): SQL {
   const words = sql`regexp_replace(${nameLowered(text)}, '[''‘’]', '', 'g')`;
   return sql`btrim(regexp_replace(${words}, '[^a-z0-9]+', ' ', 'g'))`;
@@ -111,8 +103,6 @@ const LETTERS_AS_READ = new Map([
 const LETTERS_READ = [...LETTERS_AS_READ.keys()].join("");
 const LETTER_AS_READ = new RegExp(`[${LETTERS_READ}]`, "giu");
 
-// unaccentedLower keeps these letters, so a typed value is read through this before
-// foldLettersAndDigits, and a stored name through nameLowered.
 export function nameLettersAsRead(value: string): string {
   return value.replace(LETTER_AS_READ, (letter) => LETTERS_AS_READ.get(letter.toLowerCase())!);
 }
@@ -121,8 +111,6 @@ export function nameLettersAsRead(value: string): string {
 // I for ı, which folds to i. ĸ and ŉ have none.
 const CAPITALS_READ = "ÆÐĐØÞẞĦĲĿŁŊŒŦ";
 
-// A name folded as unaccentedLower folds it, each letter nameLettersAsRead reads as
-// others read so first, capitals too, as a typed name word is: for the name folds.
 export function nameLowered(text: SQL): SQL {
   return unaccentedLower(lettersAsReadInSql(text));
 }
@@ -178,8 +166,6 @@ export function nameWordAsMatched(value: string): string {
     .join("");
 }
 
-// A name as Scryfall matches a name word or an exact name with it (decision 123).
-// Names hold no space but the plain one.
 export function nameAsMatched(text: SQL): SQL {
   return sql`translate(${nameLowered(text)}, ${DROPPED_IN_SQL}, '')`;
 }

@@ -1,6 +1,3 @@
-// Reads the agent inventory (~/.agents/inventory.toml): every skill, plugin and MCP server that
-// Claude Code, Codex and Antigravity load on this server. Parsing turns the file's grouped,
-// defaulted form into one flat, fully stated model, so nothing downstream applies a default.
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -28,14 +25,12 @@ export type Transport =
   | { kind: "web"; url: string }
   | { kind: "stdio"; command: string; args: string[] };
 
-/** How one agent gets one server. */
 export type Route =
   | { via: "t3"; transport: Transport; signIn: SignIn; header?: { name: string; prefix: string } }
   | { via: "own"; transport: Transport; signIn: SignIn };
 
 export interface McpServer {
   name: string;
-  /** Workspace folder (~/…) of the T3 project a server is limited to; undefined means every project. */
   project?: string;
   routes: Partial<Record<Agent, Route>>;
 }
@@ -55,15 +50,11 @@ export interface Inventory {
     string,
     { paths: Partial<Record<Agent, string>>; manual: boolean; why: string }
   >;
-  /** Servers an agent gets from somewhere this file doesn't manage, such as T3's own. */
   serversFromElsewhere: ReadonlySet<string>;
-  /** Whether Codex loads ChatGPT's apps (its codex_apps server). */
   codexApps: boolean;
-  /** Servers and plugin marketplaces that come with Ronny's claude.ai and ChatGPT accounts. */
   account: {
     servers: Partial<Record<Agent, string[]>>;
     marketplaces: Partial<Record<Agent, string[]>>;
-    /** Plugin names or marketplaces whose skills come with the account. */
     skillPrefixes: Partial<Record<Agent, string[]>>;
   };
 }

@@ -81,7 +81,6 @@ function symbolCount(cost: SQL, symbol: string): SQL {
   return sql`((length(${cost}) - length(replace(${cost}, ${symbol}, ''))) / ${symbolLength})`;
 }
 
-// A whole number of our own making, written into the query as it is.
 function wholeNumber(value: number): SQL {
   return sql.raw(String(value));
 }

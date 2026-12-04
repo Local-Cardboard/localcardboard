@@ -1,6 +1,3 @@
-// The skills half of the agent inventory. observeSkills reads what is installed, planSkills lists
-// the steps that make it match the inventory, and runSkillStep carries out one step. Steps are
-// planned from what exists, so running the plan again after a crash or a second time is safe.
 import { createHash } from "node:crypto";
 import {
   lstat,
@@ -39,17 +36,13 @@ export interface Layout {
   lock: string;
   links: Record<LinkAgent, string>;
   codexConfig: string;
-  /** Codex's own skill folder: only its built-ins (.system) and per-agent copies belong there. */
   codexSkills: string;
-  /** Each T3 Antigravity instance's skill folder, a link to links.antigravity. */
   instanceSkills: string[];
-  /** Antigravity's skills.json files, whose exclude list hides skills. */
   skillsJson: string[];
   npmSources: string;
 }
 export type LinkAgent = Extract<Agent, "claude" | "antigravity">;
 const LINK_AGENTS: LinkAgent[] = ["claude", "antigravity"];
-/** Entries in Claude's skill folder that Claude itself owns (account skills, its trash). */
 const CLAUDE_OWNED = ["synced", ".trash", ".staging"];
 
 export function layout(home: string, instances: string[] = []): Layout {
@@ -78,15 +71,12 @@ const linkTarget = (paths: Layout, agent: LinkAgent, skill: string) =>
   relative(paths.links[agent], join(paths.canonical, skill));
 const skillMd = (paths: Layout, skill: string) => join(paths.canonical, skill, "SKILL.md");
 
-// ── What is installed ──────────────────────────────────────────────────────────────────────
-
 type Entry =
   | { kind: "link"; target: string; resolves: boolean }
   | { kind: "folder"; hasSkillMd: boolean }
   | { kind: "file" };
 
 export interface Installed {
-  /** Each file's path inside the skill and a hash of its contents; agents/openai.yaml left out. */
   files: Map<string, string>;
   manualInSkillMd: boolean;
   codexImplicit: boolean | undefined;
@@ -94,17 +84,12 @@ export interface Installed {
 
 export interface SkillsState {
   installed: Map<string, Installed>;
-  /** Skills installed from a repo whose files changed since the skills CLI wrote them. */
   edited: Set<string>;
   lock: Map<string, { source: string; commit?: string }>;
-  /** Folders in ~/.codex/skills besides Codex's built-ins. */
   codexOwn: string[];
-  /** Instance skill folders that aren't a link to terminal agy's. */
   instancesApart: string[];
-  /** Each skills.json and the folders its exclude list hides. */
   excluded: { file: string; names: string[] }[];
   links: Record<LinkAgent, Map<string, Entry>>;
-  /** SKILL.md paths Codex's config.toml switches off. */
   codexOff: Set<string>;
 }
 
@@ -265,8 +250,6 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
   };
 }
 
-// ── What to change ─────────────────────────────────────────────────────────────────────────
-
 export type SkillStep =
   | { do: "install"; repo: string; commit: string; skills: string[] }
   | { do: "fetch-npm"; pkg: string; path: string; into: string }
@@ -279,14 +262,12 @@ export type SkillStep =
 
 export interface SkillsPlan {
   steps: SkillStep[];
-  /** What the script can't change: a person has to. */
   problems: string[];
 }
 
 const sameFiles = (a: Map<string, string>, b: Map<string, string>) =>
   a.size === b.size && [...a].every(([file, hash]) => b.get(file) === hash);
 
-/** Codex config entries this script owns: those for skills in ~/.agents/skills and per-agent copies. */
 function ownedCodexPath(paths: Layout, inventory: Inventory, path: string) {
   const perAgent = [...inventory.perAgentSkills.values()].map((skill) => skill.paths.codex);
   return (
@@ -326,7 +307,6 @@ export async function planSkills(
           ? expand(paths.home, source.folder)
           : join(paths.npmSources, source.pkg);
       if (source.kind === "npm" && (await maybe(lstat(from))) === undefined) {
-        // The copy waits for the next pass, once the package is there.
         if (!fetching.has(from))
           steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
         fetching.add(from);
@@ -389,7 +369,6 @@ export async function planSkills(
     }
   }
 
-  // Per-agent copies: each agent's own installer wrote them, so a person reinstalls a missing one.
   for (const [name, { paths: at, manual }] of inventory.perAgentSkills) {
     for (const [agent, path] of Object.entries(at)) {
       const folder = expand(paths.home, path);
@@ -439,8 +418,6 @@ export async function planSkills(
   return { steps, problems };
 }
 
-// ── Carrying a step out ────────────────────────────────────────────────────────────────────
-
 export function describeSkillStep(step: SkillStep): string {
   switch (step.do) {
     case "install":
@@ -466,7 +443,6 @@ async function run(paths: Layout, env: NodeJS.ProcessEnv, command: string, args:
   await runCli(paths.home, env, command, args);
 }
 
-/** Copies a folder into place through a sibling staging folder outside every skill root. */
 async function replaceFolder(from: string, to: string) {
   await mkdir(dirname(to), { recursive: true });
   const staging = await mkdtemp(join(dirname(dirname(to)), ".inventory-staging-"));
@@ -479,7 +455,6 @@ async function replaceFolder(from: string, to: string) {
   }
 }
 
-/** A path with every link along it resolved, including the part that doesn't exist yet. */
 async function realOf(path: string): Promise<string> {
   const real = await maybe(realpath(path));
   if (real !== undefined || path === dirname(path)) return real ?? path;
@@ -506,10 +481,6 @@ async function setCodexPolicy(paths: Layout, skill: string, manual: boolean) {
 
 const CONFIG_PATH = /^\s*path\s*=\s*(?:"([^"\\]*)"|'([^']*)')/;
 
-/**
- * Rewrites only the [[skills.config]] path entries this script owns, then adds one switching
- * off each of `paths`. Every other line of config.toml stays as written.
- */
 export function withCodexOff(
   file: string,
   text: string,
@@ -591,7 +562,6 @@ export async function runSkillStep(
         return run(paths, env, "npx", ["--yes", SKILLS_CLI, "remove", "-g", step.skill, "-y"]);
       return rm(join(paths.canonical, step.skill), { recursive: true, force: true });
     case "link": {
-      // An earlier step in the same pass (a skills CLI install) may have made it already.
       const at = join(paths.links[step.agent], step.skill);
       const target = linkTarget(paths, step.agent, step.skill);
       if ((await maybe(readlink(at))) === target) return;
@@ -600,7 +570,6 @@ export async function runSkillStep(
       return symlink(target, at);
     }
     case "unlink":
-      // force: a skills CLI remove earlier in the pass may have taken the link already.
       return rm(join(paths.links[step.agent], step.entry), { force: true });
     case "codex-policy":
       return setCodexPolicy(paths, step.skill, step.manual);

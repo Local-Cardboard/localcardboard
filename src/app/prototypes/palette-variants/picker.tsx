@@ -1,6 +1,5 @@
 "use client";
 
-// Verbatim prototype variant picker from PICKER.md (chrome, not a contestant).
 import * as React from "react";
 import { RotateCwIcon } from "lucide-react";
 import { ButtonBase } from "@/components/ui/button";

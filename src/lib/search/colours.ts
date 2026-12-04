@@ -1,30 +1,17 @@
-// Reading the values of the colour words, `c:`, `id:` and `produces:`, as Scryfall
-// takes them (research note §1.1 and §1.2). Pure: the lookup columns and the search
-// conditions both use these bits.
 import type { Read } from "./read";
 
-// One bit per colour. Colourless mana is a sixth bit, for produced mana only: as a
-// colour, colourless is no colours at all.
 export const COLOUR_BITS = { W: 1, U: 2, B: 4, R: 8, G: 16 } as const;
 export const COLOURLESS_MANA_BIT = 32;
 
-// A value of c: or id:.
 export type ColourValue =
-  // Exactly these colours, as bits; 0 is none, as a value of marks alone reads (c:.).
   | { kind: "colours"; bits: number }
-  // c, colorless or colourless.
   | { kind: "colourless" }
-  // A number of colours, as in c=2: one digit from 0 to 5, as Scryfall reads it.
   | { kind: "count"; count: number }
-  // m or multicolor: two colours or more.
   | { kind: "multicolour" };
 
 export const bitsOf = (letters: string): number =>
   [...letters].reduce((bits, letter) => bits | COLOUR_BITS[letter as keyof typeof COLOUR_BITS], 0);
 
-// Colour names and the names of colour groups (Scryfall's colour guide): guilds,
-// shards, Strixhaven's colleges, wedges, and the four-colour names, each of which
-// leaves out one colour (chaos has no white).
 const namedColours: Record<string, string> = {
   white: "W",
   blue: "U",
@@ -120,9 +107,6 @@ const BOTH_COLOURED_AND_COLOURLESS: Read<ColourValue> = {
 const EMPTY_MANA: Read<ProducedMana> = { ok: true, value: { kind: "mana", bits: 0 } };
 const MULTICOLOUR_MANA: Read<ProducedMana> = { ok: true, value: { kind: "multicolour" } };
 
-// Every value read by its name. The one-letter spellings (m, c) are left out: a value of
-// one character is read before any name is looked up, and with them the shortest name
-// would be one letter, so every two-letter value (wu, br) would be looked up for nothing.
 const namedColourValues = new Map<string, Read<ColourValue>>();
 const namedManaValues = new Map<string, Read<ProducedMana>>();
 for (const word of MULTICOLOUR) {
@@ -244,12 +228,8 @@ export function readColours(typed: string): Read<ColourValue> {
 }
 
 export type ProducedMana =
-  // Exactly these kinds of mana, as bits, colourless among them.
   | { kind: "mana"; bits: number }
-  // A number of kinds of mana, as in produces=2: one digit from 0 to 6, as Scryfall
-  // reads it.
   | { kind: "count"; count: number }
-  // m or multicolour: two kinds of mana or more.
   | { kind: "multicolour" };
 
 // A value of produces:, in colour letters, with c for colourless mana, a colour's or

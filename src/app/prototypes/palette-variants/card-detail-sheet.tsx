@@ -92,7 +92,6 @@ export function CardDetailPreview({
             <span className="flex items-center gap-1.5 font-medium text-foreground">
               {displayPrinting.symbol && (
                 <>
-                  {/* Original Scryfall set symbol SVG. */}
                   {/* oxlint-disable-next-line next-plugin/no-img-element */}
                   <img src={displayPrinting.symbol} alt="" data-pv="set-symbol" />
                 </>

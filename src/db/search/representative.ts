@@ -6,53 +6,26 @@ import { defaultPrinting } from "./default-printing";
 import { universesBeyond } from "./promo-types";
 import { ownSetIsOne, setHasPrinting } from "./set-lookup";
 
-// Which printing stands for each card (decision 69; #133, #134): from the card's
-// printings that match the search (copies.ts's `matching`), narrowed to those a counted
-// shop has a fitting copy of when there are any, the newest released printing that is
-// is:default, else the newest released; English first; unreleased previews only when
-// nothing else matches; or, after the fitting copy step, as prefer: says (#136, #137). We
-// don't try to match Scryfall's own pick, which isn't documented (research note §3,
-// "Which printing stands for a card"). Not a word group: the engine's `results` part
-// orders each card's matching printings by representativeOrder and keeps the first.
-
-// What the pick reads of each matching printing, worked out once as `matching` is built:
-// its date, set and number, which the orders read too (order.ts), and its own set's ID
-// (decision 145), which ownSetIsOne reads with the code; whether it is:default (null
-// counts as not, as in a search), whether it's English, and the kinds prefer: can put
-// first (#137): is:promo and is:ub.
 export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
   ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id, ${collectorNumberColumns},
   (${defaultPrinting}) IS TRUE AS is_default,
   ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
   ${universesBeyond} AS universes_beyond`;
 
-// The pick, one step a line, over `matching`'s columns: the first printing in this order
-// stands for its card. A later step only settles what the steps above it leave tied.
-
-// An in-stock card by a printing a counted shop has a fitting copy of (#134): one in a
-// passing pair, which the engine marks `in_stock` on each matching printing (stock.ts's
-// hasFittingCopy) before the pick. A card with none is picked by the steps after it
-// alone. First, whatever prefer: says.
 const FITTING_COPY_FIRST = sql`NOT in_stock`;
 
 // The last steps of the default pick and of prefer:'s kinds of printing: by set code and,
 // in one set, by collector number as Scryfall orders them (slz 63, 184, 305; #164).
 const SET_AND_NUMBER = [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER];
 
-// Without prefer:, or with prefer:best.
 const DEFAULT_STEPS: SQL[] = [
-  // Unreleased previews last: a released printing in any language comes first.
   sql`released_at > current_date`,
-  // English first, even before default: a non-English printing only when no English one
-  // matches.
   sql`NOT english`,
   sql`NOT is_default`,
   sql`released_at DESC`,
   ...SET_AND_NUMBER,
 ];
 
-// The default pick's order, for the engine's order of one card's printings with
-// unique:prints (#138).
 export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
 
 // By the date alone, whatever the language or frame, the newest to an unreleased preview
@@ -98,11 +71,6 @@ const BY_PRICE: Record<string, SQL[]> = {
   "usd-high": [sql`${marketPrice} DESC NULLS LAST`, ...DEFAULT_STEPS],
 };
 
-// The steps after the fitting copy one for each built prefer: value (words.ts), in place
-// of the default steps. A kind of printing comes first, so a card with none of that kind
-// matching is picked by the steps after it alone; then promo and atypical go by the date
-// as newest does, and default and ub and notub by the default pick, as Scryfall's do
-// (#137; research note §2, "prefer: by kind of printing").
 const PREFERENCES: Record<string, SQL[]> = {
   best: DEFAULT_STEPS,
   oldest: OLDEST,
@@ -115,8 +83,6 @@ const PREFERENCES: Record<string, SQL[]> = {
   ...BY_PRICE,
 };
 
-// The order the engine's `results` part keeps the first printing of, for the search's
-// prefer: value (canonical), if any.
 export function representativeOrder(preference?: string): SQL {
   const steps =
     preference === undefined

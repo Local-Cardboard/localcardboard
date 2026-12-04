@@ -3,8 +3,6 @@ import type { Term } from "@/lib/search/reader";
 import { member, named, setsOf } from "./set-lookup";
 import type { WordGroup } from "./word-group";
 
-// Blocks and set groups (#71), as Scryfall matches them (research note §1.6 and §2),
-// from the set table (decision 52).
 export const blockWords: WordGroup = {
   conditions: {
     b: blockCondition,

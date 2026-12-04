@@ -1,21 +1,3 @@
-//   npm run deck -- --saved deck.json
-//   npm run deck -- --saved deck.json --include maybe,tokens --mode exact
-//   npm run deck -- --saved deck.json --place 36.154,-95.9928 --miles 15
-//   npm run deck -- --saved deck.json --include maybe --include planes --parse-only
-//   npm run deck -- --paste deck.txt
-//   pbpaste | npm run deck -- --paste -
-//
-// Checks a deck (decision 127) on the database DATABASE_URL names: finds each counted
-// entry's card and ranks the counted shops by the copies they cover. --saved names a
-// file holding the JSON body of Moxfield's deck call; --paste, instead, a file holding a
-// deck list as text, as Moxfield, MTG Arena, Magic Online, Archidekt or Cockatrice
-// exports it, or - to read it from standard input. --include adds optional boards to
-// the ones that count: maybe, tokens, planes or schemes, comma-separated or repeated.
-// --mode any (the default) counts any printing, cheapest copies first; --mode exact only
-// the printing the entry names. --place (latitude,longitude) and --miles set a search
-// area, and go together. --parse-only prints the deck list without the database. A deck
-// the reader refuses, a missing file, a flag it doesn't know or a check past its time
-// limit exits with 1.
 import { readFileSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
@@ -185,16 +167,12 @@ function dollars(cents: bigint): string {
   return `$${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
-// What npm run deck reads and writes besides its arguments: the database, which only a
-// check connects to, standard input for --paste -, and the lines it prints.
 interface DeckIo {
   withDb<T>(work: (db: Db) => Promise<T>): Promise<T>;
   readStdin(): Promise<string>;
   print(text: string): void;
 }
 
-// Runs npm run deck on its arguments. A wrong flag or flag value, a deck it can't read
-// or a check past its time limit throws.
 export async function runDeckCommand(args: string[], { withDb, readStdin, print }: DeckIo) {
   const { values } = parseArgs({
     args,

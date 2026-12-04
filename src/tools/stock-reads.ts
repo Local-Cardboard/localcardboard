@@ -1,19 +1,3 @@
-// Times the stock module's reads on the database DATABASE_URL names, with a search area
-// and without, and prints how Postgres read the stock for each (LOC-60).
-// It only reads. Run it on a copy of the development database (the verify-localcardboard
-// skill's `launch`), on an idle machine, and run it again after a change to compare:
-//   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///<copy> npm run stock-reads
-//   ... npm run stock-reads -- --runs 9      more timed runs of each read (5 by default)
-//
-// The reads: the deck check (checkDeck) and its stock read (cardsStock) on the counted
-// cards of test/fixtures/moxfield-deck.json, cardsStock on its first 3 cards, and a card's
-// stock (cardStock) for Plains, with 833 shown printings. The area is the deck
-// command's usage example, 15 miles around downtown Tulsa. Each read runs once untimed,
-// then --runs times; a line gives the median and range in ms, the share of the machine's
-// CPU time that went to anything while it ran (the timings are worth little past about
-// 10%), and the lines the read returned. Each stock read is then run once under EXPLAIN
-// ANALYZE, for each of its table scans: the rows Postgres expected and found on each pass,
-// and the rows it looked at on all of them.
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { sql, type SQL } from "drizzle-orm";
@@ -45,8 +29,6 @@ function nodes(node: PlanNode): PlanNode[] {
   return [node, ...(node.Plans ?? []).flatMap(nodes)];
 }
 
-// Each of a plan's table scans: the rows Postgres expected and found on each pass, and the
-// rows it looked at on all of them.
 function describePlan(plan: PlanNode): string[] {
   return nodes(plan).flatMap((node) => {
     const table = node["Relation Name"];
@@ -66,7 +48,6 @@ function describePlan(plan: PlanNode): string[] {
   });
 }
 
-// The database's plan for each statement `read` sends, run under EXPLAIN ANALYZE.
 async function explained(db: Db, read: (db: Db) => Promise<unknown>): Promise<string[]> {
   const found: string[] = [];
   const explaining = new Proxy(db, {
@@ -84,7 +65,6 @@ async function explained(db: Db, read: (db: Db) => Promise<unknown>): Promise<st
   return found;
 }
 
-// The machine's CPU time so far, busy and idle, from /proc/stat.
 function cpuTimes(): { busy: number; idle: number } {
   const [, ...fields] = readFileSync("/proc/stat", "utf8").split("\n")[0]!.trim().split(/\s+/);
   const [user, nice, system, idle, iowait, irq, softirq] = fields.map(Number);

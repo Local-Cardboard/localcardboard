@@ -5,10 +5,6 @@ import { fullArt, hasFrameEffect, inFrames, oversized, textless } from "./printi
 import { fractureFoil, galaxyFoil, glossy, hasPromoType, surgeFoil } from "./promo-types";
 import { setTypeIs } from "./set-lookup";
 
-// A default printing, as Scryfall's is:default matches it (research note §2, "Default
-// and atypical printings"): what is:default and is:atypical (default.ts) and the
-// representative printing's pick (representative.ts) share.
-
 // The criteria Scryfall published ("Introducing is:default"): a traditional frame;
 // nonfoil or a traditional foil; a black, white or silver border, which leaves out
 // borderless printings; no special frame treatment (showcase, colorshifted; the

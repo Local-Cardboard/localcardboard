@@ -73,7 +73,7 @@ describe("the process kill fence", () => {
   it("reads the code and the shell scripts", () => {
     const kinds = Object.fromEntries(files.map((path) => [path, kindOf(path, read(path))]));
     expect(kinds).toMatchObject({
-      ".claude/skills/verify-localcardboard/scripts/lcb-verify.sh": "script",
+      "src/tools/lcb-verify.sh": "script",
       ".claude/hooks/card-database-tests.mjs": "code",
       "src/tools/machine-lock.ts": "code",
       "vitest.config.ts": "code",

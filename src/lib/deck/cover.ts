@@ -5,27 +5,19 @@ import type { DeckEntry } from "./deck-list";
 // are whole cents, and a subtotal is a bigint: the largest deck list at the dearest shop
 // price a stock line holds costs more cents than a number keeps exact.
 
-// "any": any printing of a card counts, the cheapest copies first. "exact": only the
-// printing the deck list names counts.
 export const PRINTING_MODES = ["any", "exact"] as const;
 export type PrintingMode = (typeof PRINTING_MODES)[number];
 
-// A deck list's entry whose card was found: its quantity's copies of that card.
 export interface Need {
   entry: DeckEntry;
   cardKey: string;
-  // The Scryfall ID of the shown printing the entry names, when its ID or its set code
-  // and collector number found one; null for a card found by name.
   printing: string | null;
 }
 
-// A counted shop's copies on one stock line, as cover reads them.
 export interface Copies {
-  // The shop's slug.
   shop: string;
   cardKey: string;
   scryfallId: string;
-  // Null when the shop says only that it has the printing in stock: one copy, maybe more.
   quantity: number | null;
   shopPriceCents: number | null;
 }
@@ -37,11 +29,8 @@ interface Shop {
 
 export interface NeedCover {
   need: Need;
-  // Copies the shop covers: at least these, when mayHaveMore.
   covered: number;
-  // Short of the need, but a stock line it could take from gives no count.
   mayHaveMore: boolean;
-  // The shop has the printing the entry names in stock.
   hasExactPrinting: boolean;
 }
 
@@ -49,17 +38,13 @@ export interface ShopCover<S extends Shop> {
   shop: S;
   covered: number;
   mayHaveMore: boolean;
-  // What the covered copies with a shop price cost, and how many have none.
   pricedSubtotalCents: bigint;
   unpricedCopies: number;
-  // In the needs' order.
   needs: NeedCover[];
 }
 
 export interface DeckCover<S extends Shop> {
-  // With exact printings, the copies whose entry names no printing: no shop covers them.
   exactShortfall: number;
-  // Most copies covered first, then nearest, then by slug.
   shops: ShopCover<S>[];
 }
 
@@ -141,8 +126,6 @@ function coverAtShop<S extends Shop>(
   };
 }
 
-// The needs' places, those naming a printing first, so each takes its own printing from
-// copies at one shop price before a need naming none can.
 function needsNamingAPrintingFirst(needs: readonly Need[]): number[] {
   const namesNone = (place: number) => Number(needs[place]!.printing === null);
   return [...needs.keys()].sort((a, b) => namesNone(a) - namesNone(b));

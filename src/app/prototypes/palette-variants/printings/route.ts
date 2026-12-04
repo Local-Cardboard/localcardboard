@@ -1,5 +1,3 @@
-// Throwaway (prototype only): returns a card's shown printings, artists, set symbols,
-// and counted-shop stock within the chosen Tulsa search distance.
 import { loadCardPrintings, parseDistance } from "../load-printings";
 
 const headers = { "Cache-Control": "no-store" };

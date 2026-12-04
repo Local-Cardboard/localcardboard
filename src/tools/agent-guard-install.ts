@@ -1,31 +1,3 @@
-// Installs the shell guard (decision 147) for Codex and Antigravity, whose hooks live on
-// the host and run an installed copy of it; Claude's run the checkout's own copy
-// (.claude/settings.json). Each command takes --home <folder> to work on another home:
-//   npm run guard:install                 copy the guard from origin/main, just fetched,
-//                                          into ~/.local/share/lcb-agent-guard/releases/
-//                                          <sha12>/, run the test table on the copy, point
-//                                          current at it, register it, keep 3 releases
-//   npm run guard:install -- --rollback   point current back at the release before it
-//   npm run guard:install -- --self-test  run the test table on current, changing nothing
-//   npm run guard:status                  the release, how it compares to origin/main as
-//                                          last fetched, the mode, each registration, each
-//                                          dialect's heartbeat and its last 24 h of calls;
-//                                          exits 1 when something needs fixing: a dialect
-//                                          with no call in 24 h, a rule turned off, a
-//                                          heartbeat or decision log wider than 0600, or a
-//                                          call the guard couldn't fully analyze (P0) in 24 h
-//   npm run guard:review-shadow [-- --days <n>] [-- --review <file>]   each command a
-//                                          shadowed rule caught over the last n days (7 by
-//                                          default), by SHA-256, with its rules and shape,
-//                                          and its line "<sha256> TP|FP <note>" in the
-//                                          review file (review.txt in the guard's folder);
-//                                          exits 1 while a command has no such line or a
-//                                          caught call has no SHA-256
-// The registrations: Codex's PreToolUse group in ~/.codex/hooks.json and its kill rules in
-// ~/.codex/rules/lcb.rules, and the "lcb-agent-guard" group in Antigravity's
-// ~/.gemini/config/hooks.json, linked into each T3 Antigravity provider's config that has
-// no hooks.json and merged into each that has one. Other hooks in those files are kept,
-// and a file is copied to the guard folder's backups/<time>/ before it is changed.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -52,7 +24,6 @@ import { DIALECTS } from "../../.claude/hooks/guard-dialects.mjs";
 import { RULES } from "../../.claude/hooks/guard-rules.mjs";
 import { denies, passes, payload } from "../../.claude/hooks/guard-self-test.mjs";
 
-/** A file's text, or undefined when it is missing. */
 export type ReadText = (file: string) => string | undefined;
 type Paths = { home: string; guard: string; repo: string; read: ReadText };
 type Hook = { type: string; command: string; timeout?: number };
@@ -69,19 +40,11 @@ type Decision = {
   shape?: string;
 };
 type Review = { verdict: string; note: string };
-/**
- * A problem guard:status names, by what it is about: the release, origin/main and the
- * registrations; a dialect's heartbeat; or the guard's state, which is mode.json, its
- * logs' modes and the calls it couldn't fully analyze. Until guard:install first runs
- * there is no release, registration or heartbeat, but the state already counts: Claude's
- * hook runs the checkout's guard, which reads mode.json and logs once the folder exists.
- */
 export type GuardProblem =
   | { about: "release" | "state"; text: string }
   | { about: "heartbeat"; dialect: string; text: string };
 export type GuardStatus = { lines: string[]; installed: boolean; problems: GuardProblem[] };
 
-/** Each file of a release, by its path in the release, from its path in the repository. */
 export const RELEASE_FILES: Record<string, string> = {
   "agent-guard.mjs": ".claude/hooks/agent-guard.mjs",
   "guard-dialects.mjs": ".claude/hooks/guard-dialects.mjs",
@@ -141,8 +104,6 @@ const jsonText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const releaseOf = (folder: string, read: ReadText = readText) =>
   JSON.parse(textOf(read, join(folder, "release.json"))) as Release;
 
-// A release already installed with these files is kept as it is, so the hooks that run
-// it never see its folder go.
 function intact(release: string, files: Record<string, string>): boolean {
   return Object.entries(files).every(([path, hash]) => {
     const file = join(release, path);
@@ -457,7 +418,6 @@ function releaseProblems(paths: Paths, release: string, lines: string[]): string
   return problems;
 }
 
-/** What guard:status prints, whether guard:install has run, and each problem it names. */
 export function status(paths: Paths, now = Date.now()): GuardStatus {
   const lines: string[] = [];
   const problems: GuardProblem[] = [];
@@ -518,7 +478,6 @@ export function status(paths: Paths, now = Date.now()): GuardStatus {
   return { lines, installed, problems };
 }
 
-/** The review file's verdicts, by command SHA-256: lines of `<sha256> TP|FP <note>`. */
 export function readReviews(file: string): Map<string, Review> {
   const reviews = new Map<string, Review>();
   if (!existsSync(file)) return reviews;
@@ -530,11 +489,6 @@ export function readReviews(file: string): Map<string, Review> {
   return reviews;
 }
 
-/**
- * Each command a shadowed rule caught since `days` ago, most often first: its SHA-256,
- * rules, count, verdict from `reviewFile` and shape; how many have no verdict; and how
- * many calls a rule caught, in any mode, have no SHA-256 to review.
- */
 export function reviewShadow(
   paths: Paths,
   days: number,

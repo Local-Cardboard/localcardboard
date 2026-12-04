@@ -6,7 +6,6 @@ import { getDb } from "@/db/client";
 import { isShown } from "@/db/shown-printings";
 import { HomeScreenPrototype } from "./landing";
 
-// Fixed selections for this design round. Art and set names come from the card database.
 const cardExamples = [
   { name: "Lightning Bolt", setCode: "m11" },
   { name: "Sol Ring", setCode: "cmm" },

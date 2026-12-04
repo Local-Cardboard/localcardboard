@@ -13,10 +13,6 @@ import type { Term } from "@/lib/search/reader";
 import { hasType } from "./type-line";
 import type { ValueCheck, WordGroup } from "./word-group";
 
-// The type line and text words (#39, built in six parts: #63 to #68): t:, o:, fo:, kw:
-// and ft:. kw:'s check ignores, with a warning, a keyword no printing lists (decision
-// 56): `!"Llanowar Elves" kw:fly` finds the card, and says "Unknown keyword
-// “fly”" (Oct 30, 2026).
 export const textWords: WordGroup = {
   conditions: {
     t: typeCondition,
@@ -56,11 +52,8 @@ function typeCondition(term: Term): SQL {
   if (term.form === "regex") return inside;
   const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
   if (typed === null) return sql`false`;
-  // Whatever its capitals and however many spaces it has: t:"time  lord" is Time Lord.
   const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
   const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
-  // With card_type empty (before the first import), no type is known, so t: matches
-  // inside longer words, as before #101.
   const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
   return sql`(CASE WHEN ${known} THEN ${hasType(types)} ELSE ${inside} END)`;
 }
@@ -129,10 +122,6 @@ function flavourTextCondition(term: Term): SQL {
     ELSE COALESCE(${textMatches(front, term)}, false) END)`;
 }
 
-// True when one face's text, from a column holding each face's text, matches the
-// term. Nineteen printings in twenty have one face, tested as it stands: going through
-// the faces of every printing took 50 ms more in each of three searches with an o: word
-// (o:/draw (a|two) cards?/ 362 ms to 311).
 function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
   const onlyFace = textMatches(sql`(${faces})[1]`, term);
   const match = textMatches(sql`face.text`, term);
@@ -141,7 +130,6 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
 }
 
 export function textPattern(value: string): string {
-  // A literal Æ expands before pattern parsing, so [æ] reads as [ae] (LOC-86).
   return postgresPattern(foldAeLigature(marksAsRead(value)));
 }
 

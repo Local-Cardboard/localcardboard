@@ -1,6 +1,3 @@
-// Throwaway (prototype only): what the palette's pane shows for one set or one shop.
-// A set: its set symbol, card count and its most played card first printed in it (by
-// EDHREC rank). A shop: its whole entry in data/shops.json, schedule included.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";

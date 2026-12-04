@@ -1,5 +1,3 @@
-// Runs an agent's or vendor's CLI against one home folder, so the same step works on the real
-// home and on a sandbox copy. Output stays in memory; only a failing command's tail is shown.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { runCommand } from "../host-files";
@@ -78,7 +76,6 @@ export async function overRpc<T>(
   try {
     return await talk(call, notify);
   } finally {
-    // Wait for it to go, so a caller can remove the folder it wrote in.
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, "close");
       child.kill();

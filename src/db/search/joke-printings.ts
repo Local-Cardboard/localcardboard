@@ -4,9 +4,6 @@ import { cardPrinting, cardSet } from "@/db/schema";
 import { hasPromoType } from "./promo-types";
 import { ownSetIsOne } from "./set-lookup";
 
-// Joke cards' printings: what is:funny (set-kinds.ts) and the extras hidden by default
-// (extras.ts) share.
-
 const joke = alias(cardPrinting, "joke");
 
 // What makes a printing a joke card's, as near as Scryfall's is:funny can be measured
