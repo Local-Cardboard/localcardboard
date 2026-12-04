@@ -39,10 +39,9 @@ export interface McpPaths {
   t3State: string;
   claudeJson: string;
   codexConfig: string;
-  /** Terminal agy's mcp_config.json first, the one each T3 instance links to. */
-  antigravity: string[];
-  /** The folders where agy keeps each server's tool list. */
-  agyCaches: string[];
+  antigravityConfig: string;
+  antigravityLinks: string[];
+  agyToolListDirs: string[];
 }
 
 export function mcpPaths(home: string, instances: string[]): McpPaths {
@@ -52,11 +51,9 @@ export function mcpPaths(home: string, instances: string[]): McpPaths {
     t3State: join(home, ".t3", "userdata", "statev2.sqlite"),
     claudeJson: join(home, ".claude.json"),
     codexConfig: join(home, ".codex", "config.toml"),
-    antigravity: [
-      join(home, ".gemini", "config", "mcp_config.json"),
-      ...instances.map((i) => join(i, "config", "mcp_config.json")),
-    ],
-    agyCaches: [
+    antigravityConfig: join(home, ".gemini", "config", "mcp_config.json"),
+    antigravityLinks: instances.map((i) => join(i, "config", "mcp_config.json")),
+    agyToolListDirs: [
       join(home, ".gemini", "antigravity-cli", "mcp"),
       ...instances.map((i) => join(i, "antigravity-acp", "mcp")),
     ],
@@ -81,20 +78,16 @@ export interface T3Entry {
 export interface AgyFile {
   file: string;
   exists: boolean;
-  /** Where the file leads when it is a link. */
-  link?: string;
-  /** Physical directory of this config, used to avoid linking a file onto itself. */
-  dir?: string;
-  /** Physical path this config resolves to on disk. */
+  linkTarget?: string;
+  realDir?: string;
   realPath?: string;
   servers: Map<string, { transport?: Transport; disabled: boolean; extra: boolean }>;
 }
 
-/** An agent's own entry for a server. `extra` marks headers, env or a token it holds. */
 export interface OwnEntry {
   name: string;
   transport?: Transport;
-  extra: boolean;
+  hasSecretFields: boolean;
 }
 
 export interface McpState {
@@ -217,7 +210,6 @@ export async function agyTakesWebServers(env: NodeJS.ProcessEnv): Promise<AgyWeb
           cwd: dir,
           mcpServers: [{ type: "http", name: "inventory-probe", url: probe.url, headers: [] }],
         });
-        // An agy that has exited can no longer connect.
         const gone = closed.then(() => false);
         return {
           advertised: mcp.http === true,
@@ -268,7 +260,7 @@ const SECRET_FIELDS = [
   "env_http_headers",
   "bearer_token_env_var",
 ];
-const holdsExtra = (entry: Json) =>
+const hasSecretFields = (entry: Json) =>
   SECRET_FIELDS.some(
     (key) =>
       entry[key] !== undefined && !(isObject(entry[key]) && Object.keys(entry[key]).length === 0),
@@ -322,7 +314,7 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
   const claudeProjects = isObject(claudeJson.projects) ? claudeJson.projects : {};
   const claudeEntry = ([name, raw]: [string, unknown]): OwnEntry => {
     const entry = isObject(raw) ? raw : {};
-    return { name, transport: claudeTransport(entry), extra: holdsExtra(entry) };
+    return { name, transport: claudeTransport(entry), hasSecretFields: hasSecretFields(entry) };
   };
   const claude: McpState["claude"] = Object.entries(
     isObject(claudeJson.mcpServers) ? claudeJson.mcpServers : {},
@@ -352,7 +344,7 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
       return {
         name,
         transport: codexTransport(entry),
-        extra: holdsExtra(entry),
+        hasSecretFields: hasSecretFields(entry),
         enabled: entry.enabled !== false,
       };
     },
@@ -363,7 +355,7 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
   };
 
   const antigravity: AgyFile[] = [];
-  for (const file of paths.antigravity) {
+  for (const file of [paths.antigravityConfig, ...paths.antigravityLinks]) {
     const config = await readJson(paths.home, file);
     const servers: AgyFile["servers"] = new Map();
     for (const [name, raw] of Object.entries(
@@ -379,14 +371,14 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
       );
       servers.set(name, { transport: agyTransport(server), disabled, extra });
     }
-    const link = await linkOf(file);
-    const dir = await realpath(dirname(file)).catch(() => undefined);
+    const linkTarget = await linkOf(file);
+    const realDir = await realpath(dirname(file)).catch(() => undefined);
     const realPath = await realpath(file).catch(() => undefined);
     antigravity.push({
       file,
       exists: config !== undefined,
-      ...(link ? { link } : {}),
-      ...(dir ? { dir } : {}),
+      ...(linkTarget ? { linkTarget } : {}),
+      ...(realDir ? { realDir } : {}),
       ...(realPath ? { realPath } : {}),
       servers,
     });
@@ -394,7 +386,7 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
 
   const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
   const caches: McpState["caches"] = [];
-  for (const dir of paths.agyCaches) {
+  for (const dir of paths.agyToolListDirs) {
     const entries = (await orMissing(readdir(dir, { withFileTypes: true }))) ?? [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -595,9 +587,8 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     );
   };
   const matches = (entry: OwnEntry | undefined, transport: Transport) =>
-    entry !== undefined && !entry.extra && sameTransport(entry.transport, transport);
+    entry !== undefined && !entry.hasSecretFields && sameTransport(entry.transport, transport);
 
-  // An own route keeps one user-wide entry per agent: a wrong one is replaced, a missing one added.
   for (const server of inventory.mcp.values()) {
     const { name } = server;
     const claude = server.routes.claude;
@@ -653,23 +644,23 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
   if (inventory.codexApps ? !state.codexApps.on : state.codexApps.on || state.codexApps.tables > 0)
     steps.push({ do: "codex-apps", on: inventory.codexApps });
 
-  // Terminal agy reads ~/.gemini/config/mcp_config.json. Each T3 instance's file links to it, so
-  // both read one list.
   const own: Record<string, AgyServer> = {};
   for (const server of [...inventory.mcp.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const route = server.routes.antigravity;
     if (route?.via === "own") own[server.name] = agyServer(route.transport);
   }
-  const [canonicalPath, ...linkPaths] = paths.antigravity;
+  const canonicalPath = paths.antigravityConfig;
   const canonical = state.antigravity.find((file) => file.file === canonicalPath);
-  const instanceFiles = state.antigravity.filter((file) => linkPaths.includes(file.file));
+  const instanceFiles = state.antigravity.filter((file) =>
+    paths.antigravityLinks.includes(file.file),
+  );
   const needed =
     Object.keys(own).length > 0 ||
     canonical?.exists === true ||
     instanceFiles.some((file) => file.exists);
   const written =
     canonical?.exists === true &&
-    canonical.link === undefined &&
+    canonical.linkTarget === undefined &&
     canonical.servers.size === Object.keys(own).length &&
     [...canonical.servers].every(([name, s]) => {
       const want = inventory.mcp.get(name)?.routes.antigravity;
@@ -681,14 +672,14 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     if (!written) steps.push({ do: "antigravity-write", file: canonicalPath, servers: own });
     for (const file of instanceFiles) {
       const sameEntry =
-        canonical?.dir !== undefined &&
-        file.dir === canonical.dir &&
+        canonical?.realDir !== undefined &&
+        file.realDir === canonical.realDir &&
         basename(file.file) === basename(canonicalPath);
       const linksToCanonical =
-        file.link !== undefined &&
+        file.linkTarget !== undefined &&
         (canonical?.realPath !== undefined
           ? file.realPath === canonical.realPath
-          : file.link === canonicalPath);
+          : file.linkTarget === canonicalPath);
       if (!sameEntry && !linksToCanonical)
         steps.push({ do: "antigravity-link", link: file.file, target: canonicalPath });
     }
@@ -885,7 +876,6 @@ export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.Pro
         basename(step.link) === basename(step.target)
       )
         return;
-      // One fixed name, so a run that stopped midway leaves nothing the next run won't clear.
       const staging = `${step.link}.inventory-link`;
       await rm(staging, { force: true });
       await symlink(step.target, staging);

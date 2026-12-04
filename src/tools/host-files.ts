@@ -36,8 +36,7 @@ const OWNER_ONLY = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
-// Checked when present, with no warning when absent. These are leftover Graphify and Mem0 keys
-// (decision 158), agy's plugin secrets, and Claude's copies of ~/.claude.json.
+// Leftover Graphify and Mem0 keys (decision 158), agy's plugin secrets, and Claude's ~/.claude.json copies.
 const OPTIONAL_OWNER_ONLY = [
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",

@@ -54,6 +54,8 @@ type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
+const LOOPBACK_PROBE_FILES = ["src/tools/agent-inventory/probe-server.ts"];
+
 const restrictedImports = (...bans: ImportBans[]): ImportBans => ({
   paths: bans.flatMap((ban) => ban.paths),
   patterns: bans.flatMap((ban) => ban.patterns),
@@ -531,7 +533,7 @@ export default defineConfig({
         "src/lib/http-client/moxfield.ts",
         "src/lib/http-client/scryfall-transport.ts",
         "src/lib/moxfield/deck.ts",
-        "src/tools/agent-inventory/probe-server.ts",
+        ...LOOPBACK_PROBE_FILES,
       ],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(TRANSPORT_IMPORTS, UI_SDK_IMPORTS)],
@@ -548,8 +550,7 @@ export default defineConfig({
       },
     },
     {
-      // A loopback server that waits for an agent to connect; it sends no request out.
-      files: ["src/tools/agent-inventory/probe-server.ts"],
+      files: LOOPBACK_PROBE_FILES,
       rules: {
         "no-restricted-imports": [
           "error",

@@ -285,12 +285,12 @@ antigravity = "t3"
     projects: [repo],
     t3: [],
     claude: [
-      { name: "paper", transport: paper, extra: false },
-      { name: "linear-server", transport: paper, extra: false },
-      { name: "knip", folder: "/h/repo", extra: false },
+      { name: "paper", transport: paper, hasSecretFields: false },
+      { name: "linear-server", transport: paper, hasSecretFields: false },
+      { name: "knip", folder: "/h/repo", hasSecretFields: false },
     ],
     claudeOff: [],
-    codex: [{ name: "paper", transport: paper, extra: false, enabled: true }],
+    codex: [{ name: "paper", transport: paper, hasSecretFields: false, enabled: true }],
     codexApps: { on: true, tables: 0 },
     caches: [],
     antigravity: [
@@ -551,9 +551,9 @@ why = "test"
   const state = (change: Partial<McpState> = {}): McpState => ({
     projects: [],
     t3: [{ name: "context7", enabled: true, transport: context7, headers: [], env: [] }],
-    claude: [{ name: "linear", transport: linear, extra: false }],
+    claude: [{ name: "linear", transport: linear, hasSecretFields: false }],
     claudeOff: [],
-    codex: [{ name: "linear", transport: linear, extra: false, enabled: true }],
+    codex: [{ name: "linear", transport: linear, hasSecretFields: false, enabled: true }],
     codexApps: { on: true, tables: 0 },
     antigravity: [
       {
@@ -564,7 +564,7 @@ why = "test"
       {
         file: "/h/instance/config/mcp_config.json",
         exists: true,
-        link: canonical,
+        linkTarget: canonical,
         servers: new Map([["context7", { transport: context7, disabled: false, extra: false }]]),
       },
     ],
@@ -591,19 +591,21 @@ why = "test"
     const old = { kind: "web" as const, url: "https://old.example/mcp" };
     expect(
       plan({
-        claude: [{ name: "linear", transport: old, extra: false }],
-        codex: [{ name: "linear", transport: linear, extra: false, enabled: false }],
+        claude: [{ name: "linear", transport: old, hasSecretFields: false }],
+        codex: [{ name: "linear", transport: linear, hasSecretFields: false, enabled: false }],
       }).steps.map((step) => step.do),
     ).toEqual(["claude-remove", "claude-add", "codex-add"]);
     expect(
-      plan({ codex: [{ name: "linear", transport: linear, extra: true, enabled: true }] }).steps,
+      plan({
+        codex: [{ name: "linear", transport: linear, hasSecretFields: true, enabled: true }],
+      }).steps,
     ).toEqual([{ do: "codex-add", name: "linear", transport: linear, signIn: "oauth" }]);
   });
 
   it("drops a copy local to one project, which would shadow the user-wide entry there", () => {
     expect(
       plan({
-        claude: [...state().claude, { name: "linear", folder: "/h/repo", extra: false }],
+        claude: [...state().claude, { name: "linear", folder: "/h/repo", hasSecretFields: false }],
       }).steps,
     ).toEqual([{ do: "claude-remove", name: "linear", folder: "/h/repo", signsInAgain: true }]);
   });
@@ -634,7 +636,7 @@ why = "test"
   it("writes the shared file once and links each T3 instance to it", () => {
     const [shared, instance] = state().antigravity;
     if (!shared || !instance) throw new Error("fixture");
-    const { link: _link, ...regular } = instance;
+    const { linkTarget: _link, ...regular } = instance;
     expect(
       plan({ antigravity: [{ ...shared, exists: false, servers: new Map() }, regular] }).steps,
     ).toEqual([
@@ -899,7 +901,6 @@ url = "https://mcp.paper.design/"
 sign_in = "oauth"
 antigravity = "own"
 `);
-  // Claude's CLI, cut down to the two MCP calls apply and rollback make.
   const fakeClaude = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -1356,7 +1357,12 @@ antigravity = "own"
         projects: [{ id: "p1", folder: "/h/repo" }],
         t3: [{ ...knip, project: { id: "p1", folder: "/h/repo" } }],
         claude: [
-          { name: "old", folder: "/h/repo/sub", unreachable: "the folder is gone", extra: false },
+          {
+            name: "old",
+            folder: "/h/repo/sub",
+            unreachable: "the folder is gone",
+            hasSecretFields: false,
+          },
         ],
       }),
     );
@@ -2039,7 +2045,6 @@ describe("a backup", () => {
       { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
     ]);
 
-    // Once T3's server is removed or swapped to another clientId, rollback asks for a fresh secretRef.
     await put(
       ".t3/userdata/settings.json",
       JSON.stringify({
@@ -2101,7 +2106,6 @@ describe("a backup", () => {
       expect(listing.stdout).toContain(".claude/plugins/data/mem0-mem0-plugins/state.json");
       expect(listing.stdout).not.toContain("api-key");
 
-      // Rotate api-key to a symlink pointing at an external vault file.
       const vaultKey = join(parent, "vault-mem0-key");
       await writeFile(vaultKey, "secret-v2");
       await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
@@ -2120,7 +2124,6 @@ describe("a backup", () => {
         await readFile(join(home, ".claude/plugins/data/mem0-mem0-plugins/state.json"), "utf8"),
       ).toBe('{"ok":true}');
 
-      // Rotating api-key to a file that was already inside the archive must not overwrite its target.
       const archivedFile = join(home, ".claude/plugins/data/mem0-mem0-plugins/state.json");
       await writeFile(archivedFile, "secret-v3-in-archived-file");
       await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
@@ -2142,7 +2145,6 @@ describe("a backup", () => {
       const paths = await pathsFor(home);
       const folder = await backup(paths, join(backups(), "parent-link"), undoFor([]));
 
-      // Rotate api-key to the target behind symlinked .gemini/config.
       const rotatedTarget = join(external, "mcp_config.json");
       await writeFile(rotatedTarget, "ROTATED_CREDENTIAL_CONTENT");
       await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
@@ -2187,8 +2189,6 @@ codex = "own"
       expect(await readFile(keptTarget, "utf8")).toBe('model = "kept"\n');
       expect(await readFile(join(extCache, "stale/tool.json"), "utf8")).toBe('{"name":"tool"}');
 
-      // If an ancestor of the external cache becomes a symlink whose target holds a rotated
-      // credential, rollback preserves that credential while restoring ordinary siblings.
       const redirected = join(external, "redirected");
       await mkdir(join(redirected, "mcp/stale"), { recursive: true });
       const rotatedCacheFile = join(redirected, "mcp/stale/tool.json");
@@ -2218,7 +2218,6 @@ codex = "own"
     const paths = await pathsFor(home);
     const folder = await backup(paths, join(backups(), "literal"), undoFor([]));
 
-    // Rotate api-key to [a].txt, mutate a.txt, and replace loop-a with a nested symlink loop.
     const bracketFile = join(home, ".agents/skills/x/[a].txt");
     await writeFile(bracketFile, "ROTATED_BRACKET_SECRET");
     await writeFile(join(home, ".agents/skills/x/a.txt"), "mutated-plain");
@@ -2251,113 +2250,131 @@ codex = "own"
     }
   });
 
-  it("stops before deleting files when a linked target or external cache hits a permission error", async () => {
-    const external = await mkdtemp(join(tmpdir(), "agent-inventory-perm-dest-"));
+  const makeExternalBackupFixture = async (
+    prefix: string,
+    cacheFile = "tool.json",
+    body = "{}",
+  ) => {
+    const external = await mkdtemp(join(tmpdir(), prefix));
     const linkedDir = join(external, "linked");
     const cacheDir = join(external, "cache-parent");
+    await mkdir(linkedDir, { recursive: true });
+    await writeFile(join(linkedDir, "codex.toml"), 'model = "x"\n');
+    await mkdir(join(home, ".codex"), { recursive: true });
+    await symlink(join(linkedDir, "codex.toml"), join(home, ".codex/config.toml"));
+    await mkdir(join(cacheDir, "mcp/stale"), { recursive: true });
+    await writeFile(join(cacheDir, "mcp/stale", cacheFile), body);
+    await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
+    await symlink(join(cacheDir, "mcp"), join(home, ".gemini/antigravity-cli/mcp"));
+    await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
+    const paths = await pathsFor(home);
+    const folder = await backup(paths, join(backups(), prefix), {
+      ...undoFor([]),
+      prunedAntigravityCaches: [join(home, ".gemini/antigravity-cli/mcp/stale")],
+    });
+    await put(".agents/skills/keep/extra.txt", "live-work");
+    return {
+      external,
+      linkedDir,
+      cacheDir,
+      liveStale: join(cacheDir, "mcp/stale"),
+      savedCache: join(folder, "caches/0"),
+      paths,
+      folder,
+    };
+  };
+
+  it("aborts before deleting files when a linked target, cache parent, live cache, or saved cache is 0000", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-perm-dest-");
     try {
-      await mkdir(linkedDir, { recursive: true });
-      await writeFile(join(linkedDir, "codex.toml"), 'model = "x"\n');
-      await mkdir(join(home, ".codex"), { recursive: true });
-      await symlink(join(linkedDir, "codex.toml"), join(home, ".codex/config.toml"));
-      await mkdir(join(cacheDir, "mcp/stale"), { recursive: true });
-      await writeFile(join(cacheDir, "mcp/stale/tool.json"), "{}");
-      await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
-      await symlink(join(cacheDir, "mcp"), join(home, ".gemini/antigravity-cli/mcp"));
-      await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
+      for (const target of [
+        fixture.linkedDir,
+        fixture.cacheDir,
+        fixture.liveStale,
+        fixture.savedCache,
+      ]) {
+        await chmod(target, 0o000);
+        try {
+          await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
+            code: "EACCES",
+          });
+          expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+            "live-work",
+          );
+        } finally {
+          await chmod(target, 0o755);
+        }
+      }
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      const paths = await pathsFor(home);
-      const folder = await backup(paths, join(backups(), "dest-eacces"), {
-        ...undoFor([]),
-        antigravityCaches: [join(home, ".gemini/antigravity-cli/mcp/stale")],
-      });
-      await put(".agents/skills/keep/extra.txt", "live-work");
-
-      await chmod(linkedDir, 0o000);
-      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
-      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
-      await chmod(linkedDir, 0o755);
-
-      await chmod(cacheDir, 0o000);
-      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
-      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
-      await chmod(cacheDir, 0o755);
-
-      // Unreadable live cache directory fails before clearing unrelated live files.
-      const liveStale = join(cacheDir, "mcp/stale");
-      await chmod(liveStale, 0o000);
-      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
-      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
-      await chmod(liveStale, 0o755);
-
-      // Unreadable saved cache directory inside the backup fails before clearing live files.
-      const savedCache = join(folder, "caches/0");
-      await chmod(savedCache, 0o000);
-      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
-      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
-      await chmod(savedCache, 0o755);
-
-      // A saved directory that can be listed (0400) but not traversed must fail before cleanup,
-      // even when the live cache has a symlink at that path (or an ancestor) pointing to a
-      // protected directory.
-      await mkdir(join(savedCache, "sub/deep"), { recursive: true });
-      await writeFile(join(savedCache, "sub/child.json"), "{}");
-      await writeFile(join(savedCache, "sub/deep/leaf.json"), "{}");
-      const protectedOutside = join(external, "protected-dir");
+  it("aborts before cleanup when a 0400 saved cache dir sits behind a live symlink to a protected dir", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-0400-saved-");
+    try {
+      await mkdir(join(fixture.savedCache, "sub/deep"), { recursive: true });
+      await writeFile(join(fixture.savedCache, "sub/child.json"), "{}");
+      await writeFile(join(fixture.savedCache, "sub/deep/leaf.json"), "{}");
+      const protectedOutside = join(fixture.external, "protected-dir");
       await mkdir(protectedOutside, { recursive: true });
       await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
       await symlink(protectedOutside, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
-      await symlink(protectedOutside, join(liveStale, "sub"));
-      await chmod(join(savedCache, "sub"), 0o400);
-      try {
-        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
-          code: "EACCES",
-        });
-        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
-          "live-work",
-        );
-      } finally {
-        await chmod(join(savedCache, "sub"), 0o755);
-      }
-      await chmod(join(savedCache, "sub/deep"), 0o400);
-      try {
-        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
-          code: "EACCES",
-        });
-        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
-          "live-work",
-        );
-      } finally {
-        await chmod(join(savedCache, "sub/deep"), 0o755);
-      }
-      await rm(join(liveStale, "sub"));
-      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await symlink(protectedOutside, join(fixture.liveStale, "sub"));
 
-      // A read-only (0500) live cache directory with children fails before clearing live files.
-      await chmod(liveStale, 0o500);
+      for (const dir of [join(fixture.savedCache, "sub"), join(fixture.savedCache, "sub/deep")]) {
+        await chmod(dir, 0o400);
+        try {
+          await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
+            code: "EACCES",
+          });
+          expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+            "live-work",
+          );
+        } finally {
+          await chmod(dir, 0o755);
+        }
+      }
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts before cleanup when a non-empty live cache directory is read-only (0500)", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-0500-live-");
+    try {
+      await chmod(fixture.liveStale, 0o500);
       try {
-        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+        await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
           code: "EACCES",
         });
         expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
           "live-work",
         );
       } finally {
-        await chmod(liveStale, 0o755);
+        await chmod(fixture.liveStale, 0o755);
       }
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      // A protected, unreadable subtree inside the cache is skipped rather than aborting rollback,
-      // and an empty 0000 directory added after backup is still removed through its writable parent.
-      const emptyLocked = join(home, ".agents/skills/empty-locked");
+  it("skips a protected 0000 cache subtree and still removes an empty 0000 live directory", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-protected-0000-");
+    const emptyLocked = join(home, ".agents/skills/empty-locked");
+    const protectedSub = join(fixture.liveStale, "sub");
+    try {
+      await mkdir(join(fixture.savedCache, "sub"), { recursive: true });
+      await writeFile(join(fixture.savedCache, "sub/child.json"), "{}");
       await mkdir(emptyLocked, { recursive: true });
       await chmod(emptyLocked, 0o000);
-      const protectedSub = join(liveStale, "sub");
       await mkdir(protectedSub, { recursive: true });
       await writeFile(join(protectedSub, "child.json"), "KEEP");
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
       await symlink(protectedSub, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
       await chmod(protectedSub, 0o000);
       try {
-        await expect(rollback(paths, folder, process.env)).resolves.toMatchObject({
+        await expect(rollback(fixture.paths, fixture.folder, process.env)).resolves.toMatchObject({
           forAgent: [],
         });
       } finally {
@@ -2366,87 +2383,87 @@ codex = "own"
       }
       expect(await readFile(join(protectedSub, "child.json"), "utf8")).toBe("KEEP");
       await expect(lstat(emptyLocked)).rejects.toThrow();
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      // A retained 0500 cache directory still succeeds when its only saved child is an existing
-      // writable subdirectory holding a rotated credential beside an ordinary file.
-      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
-      await rm(join(liveStale, "tool.json"), { force: true });
-      await rm(join(savedCache, "tool.json"), { force: true });
-      await writeFile(join(savedCache, "sub/ordinary.json"), "RESTORED");
+  it("restores into a writable subdirectory beneath a retained 0500 cache directory", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-0500-merge-");
+    const protectedSub = join(fixture.liveStale, "sub");
+    try {
+      await rm(join(fixture.liveStale, "tool.json"), { force: true });
+      await rm(join(fixture.savedCache, "tool.json"), { force: true });
+      await mkdir(join(fixture.savedCache, "sub"), { recursive: true });
+      await writeFile(join(fixture.savedCache, "sub/ordinary.json"), "RESTORED");
+      await mkdir(protectedSub, { recursive: true });
       await writeFile(join(protectedSub, "ordinary.json"), "DRIFT");
       await writeFile(join(protectedSub, "secret.json"), "ROTATED");
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
       await symlink(
         join(protectedSub, "secret.json"),
         join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
       );
-      await chmod(liveStale, 0o500);
+      await chmod(fixture.liveStale, 0o500);
       try {
-        await expect(rollback(paths, folder, process.env)).resolves.toMatchObject({
+        await expect(rollback(fixture.paths, fixture.folder, process.env)).resolves.toMatchObject({
           forAgent: [],
         });
       } finally {
-        await chmod(liveStale, 0o755);
+        await chmod(fixture.liveStale, 0o755);
       }
       expect(await readFile(join(protectedSub, "ordinary.json"), "utf8")).toBe("RESTORED");
       expect(await readFile(join(protectedSub, "secret.json"), "utf8")).toBe("ROTATED");
     } finally {
-      await chmod(linkedDir, 0o755).catch(() => {});
-      await chmod(cacheDir, 0o755).catch(() => {});
-      await chmod(join(cacheDir, "mcp/stale"), 0o755).catch(() => {});
-      await rm(external, { recursive: true, force: true });
+      await rm(fixture.external, { recursive: true, force: true });
     }
   });
 
-  it("aborts before cleanup on destination conflicts, 0500 archive parents, and preserves locked dir mode", async () => {
-    const external = await mkdtemp(join(tmpdir(), "agent-inventory-conflicts-"));
-    const linkedDir = join(external, "linked");
-    const cacheDir = join(external, "cache-parent");
+  it("aborts before cleanup when a saved cache file collides with a retained live directory", async () => {
+    const fixture = await makeExternalBackupFixture(
+      "agent-inventory-cache-eisdir-",
+      "item",
+      "saved-file",
+    );
     try {
-      await mkdir(linkedDir, { recursive: true });
-      await writeFile(join(linkedDir, "codex.toml"), 'model = "x"\n');
-      await mkdir(join(home, ".codex"), { recursive: true });
-      await symlink(join(linkedDir, "codex.toml"), join(home, ".codex/config.toml"));
-      await mkdir(join(cacheDir, "mcp/stale"), { recursive: true });
-      await writeFile(join(cacheDir, "mcp/stale/item"), "saved-file");
-      await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
-      await symlink(join(cacheDir, "mcp"), join(home, ".gemini/antigravity-cli/mcp"));
-      await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
-
-      const paths = await pathsFor(home);
-      const folder = await backup(paths, join(backups(), "conflicts"), {
-        ...undoFor([]),
-        antigravityCaches: [join(home, ".gemini/antigravity-cli/mcp/stale")],
-      });
-      await put(".agents/skills/keep/extra.txt", "live-work");
-
-      // 1. Saved cache file colliding with a retained live directory fails before cleanup.
-      const liveStale = join(cacheDir, "mcp/stale");
-      await rm(join(liveStale, "item"));
-      await mkdir(join(liveStale, "item"), { recursive: true });
-      await writeFile(join(liveStale, "item/secret"), "KEEP_ME");
+      await rm(join(fixture.liveStale, "item"));
+      await mkdir(join(fixture.liveStale, "item"), { recursive: true });
+      await writeFile(join(fixture.liveStale, "item/secret"), "KEEP_ME");
       await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
       await symlink(
-        join(liveStale, "item/secret"),
+        join(fixture.liveStale, "item/secret"),
         join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
       );
-      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EISDIR" });
+      await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
+        code: "EISDIR",
+      });
       expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
-      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
-      await rm(join(liveStale, "item"), { recursive: true, force: true });
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      // 2. Linked config target replaced by a directory fails before cleanup.
-      await rm(join(linkedDir, "codex.toml"));
-      await mkdir(join(linkedDir, "codex.toml"));
-      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EISDIR" });
+  it("aborts before cleanup when a linked config target has become a directory", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-linked-eisdir-");
+    try {
+      await rm(join(fixture.linkedDir, "codex.toml"));
+      await mkdir(join(fixture.linkedDir, "codex.toml"));
+      await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
+        code: "EISDIR",
+      });
       expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
-      await rm(join(linkedDir, "codex.toml"), { recursive: true, force: true });
-      await writeFile(join(linkedDir, "codex.toml"), 'model = "y"\n');
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      // 3. Missing archived config under a 0500 parent fails before cleanup.
+  it("aborts before cleanup when a missing archived config sits under a 0500 parent", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-0500-parent-");
+    try {
       await rm(join(home, ".codex/config.toml"));
       await chmod(join(home, ".codex"), 0o500);
       try {
-        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+        await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
           code: "EACCES",
         });
         expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
@@ -2455,18 +2472,24 @@ codex = "own"
       } finally {
         await chmod(join(home, ".codex"), 0o755);
       }
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      // 4. Special mode bits (03000) and inode of an empty locked dir survive an aborted preflight.
-      const emptySpecial = join(home, ".agents/skills/empty-special");
+  it("preserves inode and special mode bits (03000) of an empty locked dir on aborted preflight", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-03000-meta-");
+    const emptySpecial = join(home, ".agents/skills/empty-special");
+    const nonEmptyLocked = join(home, ".agents/skills/nonempty-locked");
+    try {
       await mkdir(emptySpecial);
       await chmod(emptySpecial, 0o3000);
       const beforeIno = (await lstat(emptySpecial)).ino;
-      const nonEmptyLocked = join(home, ".agents/skills/nonempty-locked");
       await mkdir(nonEmptyLocked);
       await writeFile(join(nonEmptyLocked, "file.txt"), "stay");
       await chmod(nonEmptyLocked, 0o000);
       try {
-        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+        await expect(rollback(fixture.paths, fixture.folder, process.env)).rejects.toMatchObject({
           code: "EACCES",
         });
         const afterStats = await lstat(emptySpecial);
@@ -2479,21 +2502,26 @@ codex = "own"
         await chmod(nonEmptyLocked, 0o755);
         await chmod(emptySpecial, 0o755);
       }
-      await rm(nonEmptyLocked, { recursive: true, force: true });
-      await rm(emptySpecial, { recursive: true, force: true });
+    } finally {
+      await rm(fixture.external, { recursive: true, force: true });
+    }
+  });
 
-      // 5. An archived directory that was emptied and set to 0000 still restores cleanly.
+  it("restores an archived directory that was emptied and set to 0000", async () => {
+    const fixture = await makeExternalBackupFixture("agent-inventory-empty-0000-restore-");
+    try {
       await rm(join(home, ".agents/skills/keep/SKILL.md"));
       await rm(join(home, ".agents/skills/keep/extra.txt"));
       await chmod(join(home, ".agents/skills/keep"), 0o000);
-      await expect(rollback(paths, folder, process.env)).resolves.toMatchObject({ forAgent: [] });
+      await expect(rollback(fixture.paths, fixture.folder, process.env)).resolves.toMatchObject({
+        forAgent: [],
+      });
       expect(await readFile(join(home, ".agents/skills/keep/SKILL.md"), "utf8")).toBe(
         skillMd("keep"),
       );
     } finally {
-      await chmod(join(home, ".codex"), 0o755).catch(() => {});
       await chmod(join(home, ".agents/skills/keep"), 0o755).catch(() => {});
-      await rm(external, { recursive: true, force: true });
+      await rm(fixture.external, { recursive: true, force: true });
     }
   });
 
@@ -2526,7 +2554,7 @@ codex = "own"
     }
   });
 
-  it("guards plugins, orphan skills, ordinary plugin files, and unreadable MCP caches", async () => {
+  it("ignores ordinary plugin files and refuses removing protected plugin or orphan skill dirs", async () => {
     const instance = ".t3/userdata/providers/antigravity/inst1";
     await put(`${instance}/config/plugins/README.md`, "not a plugin");
     await put(`${instance}/config/plugins/stray/key-target`, "PLUGIN_SECRET");
@@ -2582,10 +2610,12 @@ codex = "own"
     expect(await readFile(join(home, ".agents/skills/orphan/key-target"), "utf8")).toBe(
       "SKILL_SECRET",
     );
+  });
 
-    // An unreadable Antigravity MCP cache parent fails observation instead of reporting empty.
+  it("propagates EACCES when observing an unreadable Antigravity MCP cache parent", async () => {
     const cacheParent = join(home, ".gemini/antigravity-cli/mcp");
     await put(".gemini/antigravity-cli/mcp/stale/tool.json", "{}");
+    const paths = await pathsFor(home);
     await chmod(cacheParent, 0o000);
     try {
       await expect(observeMcp(paths.mcp)).rejects.toMatchObject({ code: "EACCES" });
@@ -2594,11 +2624,9 @@ codex = "own"
     }
   });
 
-  it("recovers from symlink loops, file-over-dir, unreadable caches on rollback, and guards linked uninstall, install, and fetch-npm", async () => {
-    const external = await mkdtemp(join(tmpdir(), "agent-inventory-v13-"));
+  it("restores a symlink-loop skill dir, a file occupying .claude/skills, and ignores an unreadable symlinked MCP cache", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-recover-loop-"));
     try {
-      // 1. Rollback restores a skill dir turned into a symlink loop, a file occupying
-      // .claude/skills, and ignores an unreadable symlinked Antigravity MCP cache.
       await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
       await put(".claude/skills/keep/SKILL.md", skillMd("keep"));
       const lockedCache = join(external, "locked-cache");
@@ -2606,7 +2634,7 @@ codex = "own"
       await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
       await symlink(lockedCache, join(home, ".gemini/antigravity-cli/mcp"));
       const paths = await pathsFor(home);
-      const folder = await backup(paths, join(backups(), "v13-recover"), undoFor([]));
+      const folder = await backup(paths, join(backups(), "recover-loop"), undoFor([]));
 
       await rm(join(home, ".agents/skills/keep"), { recursive: true, force: true });
       await symlink(join(home, ".agents/skills/keep"), join(home, ".agents/skills/keep"));
@@ -2627,8 +2655,14 @@ codex = "own"
       expect(await readFile(join(home, ".claude/skills/keep/SKILL.md"), "utf8")).toBe(
         skillMd("keep"),
       );
+    } finally {
+      await rm(external, { recursive: true, force: true });
+    }
+  });
 
-      // 2. Linked global Antigravity plugin with protected plugin_data is blocked in plan and run.
+  it("blocks uninstalling a linked global Antigravity plugin whose plugin_data holds a protected target", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-linked-plugin-"));
+    try {
       const linkedPlugin = join(external, "linked-plugin");
       await mkdir(linkedPlugin, { recursive: true });
       await mkdir(join(home, ".gemini/config/plugins"), { recursive: true });
@@ -2650,21 +2684,25 @@ codex = "own"
           process.env,
         ),
       ).rejects.toThrow("holds a key or token path");
-      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+    } finally {
+      await rm(external, { recursive: true, force: true });
+    }
+  });
 
-      // 3. Queued install refuses protected destinations, and fetch-npm is blocked during planning.
-      await put(".agents/skills/target-skill/secret", "INSTALL_SECRET");
-      await symlink(
-        join(home, ".agents/skills/target-skill/secret"),
-        join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
-      );
-      await put("skill-sources/npm/demo@1.0.0/secret", "NPM_SECRET");
-      await mkdir(join(home, ".codex/plugins/data/mem0-mem0-plugins"), { recursive: true });
-      await symlink(
-        join(home, "skill-sources/npm/demo@1.0.0/secret"),
-        join(home, ".codex/plugins/data/mem0-mem0-plugins/api-key"),
-      );
-      const skillInv = parseInventory(`version = 1
+  it("blocks protected fetch-npm during planning and refuses queued installs into protected skill dirs", async () => {
+    await put(".agents/skills/target-skill/secret", "INSTALL_SECRET");
+    await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+    await symlink(
+      join(home, ".agents/skills/target-skill/secret"),
+      join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+    );
+    await put("skill-sources/npm/demo@1.0.0/secret", "NPM_SECRET");
+    await mkdir(join(home, ".codex/plugins/data/mem0-mem0-plugins"), { recursive: true });
+    await symlink(
+      join(home, "skill-sources/npm/demo@1.0.0/secret"),
+      join(home, ".codex/plugins/data/mem0-mem0-plugins/api-key"),
+    );
+    const skillInv = parseInventory(`version = 1
 [sources.demo-npm]
 npm = "demo@1.0.0"
 path = "skills"
@@ -2673,29 +2711,34 @@ path = "skills"
 agents = ["claude"]
 manual = false
 `);
-      const freshPaths = await pathsFor(home);
-      const skillPlan = await plan(freshPaths, skillInv, ["skills"]);
-      expect(skillPlan.steps.filter((s) => s.step.do === "fetch-npm")).toEqual([]);
-      expect(skillPlan.problems.some((p) => p.includes("skill-sources/npm/demo@1.0.0"))).toBe(true);
-      await expect(
-        runSkillStep(
-          freshPaths.skills,
-          skillInv,
-          {
-            do: "install",
-            repo: "example/repo",
-            commit: "0123456789abcdef0123456789abcdef01234567",
-            skills: ["target-skill"],
-          },
-          process.env,
-        ),
-      ).rejects.toThrow("holds a key or token path");
+    const freshPaths = await pathsFor(home);
+    const skillPlan = await plan(freshPaths, skillInv, ["skills"]);
+    expect(skillPlan.steps.filter((s) => s.step.do === "fetch-npm")).toEqual([]);
+    expect(skillPlan.problems.some((p) => p.includes("skill-sources/npm/demo@1.0.0"))).toBe(true);
+    await expect(
+      runSkillStep(
+        freshPaths.skills,
+        skillInv,
+        {
+          do: "install",
+          repo: "example/repo",
+          commit: "0123456789abcdef0123456789abcdef01234567",
+          skills: ["target-skill"],
+        },
+        process.env,
+      ),
+    ).rejects.toThrow("holds a key or token path");
+  });
 
-      // 4. Ordinary unreadable Antigravity cache directory does not crash rollback's final snapshot,
-      // and .claude/skills linked to an unreadable directory is unlinked and restored cleanly.
+  it("reports an unreadable direct MCP cache in rollback snapshot and restores a symlinked .claude/skills dir", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-unreadable-snap-"));
+    try {
+      await put(".claude/skills/keep/SKILL.md", skillMd("keep"));
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "unreadable-snap"), undoFor([]));
+
       const lockedTarget = join(external, "locked-skills-target");
       await mkdir(lockedTarget, { recursive: true });
-      await rm(join(home, ".gemini/antigravity-cli/mcp"));
       await mkdir(join(home, ".gemini/antigravity-cli/mcp/stale"), { recursive: true });
       await rm(join(home, ".claude/skills"), { recursive: true, force: true });
       await symlink(lockedTarget, join(home, ".claude/skills"));
@@ -2711,8 +2754,14 @@ manual = false
       expect(await readFile(join(home, ".claude/skills/keep/SKILL.md"), "utf8")).toBe(
         skillMd("keep"),
       );
+    } finally {
+      await rm(external, { recursive: true, force: true });
+    }
+  });
 
-      // 5. isProtectedTarget checks the resolved parent + basename even for an outward symlink.
+  it("detects an outward symlink inside a protected parent reached through another symlink", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-outward-link-"));
+    try {
       const protectedParent = join(external, "protected-parent");
       const outwardTarget = join(external, "outward-target");
       const linkedParent = join(external, "linked-parent");

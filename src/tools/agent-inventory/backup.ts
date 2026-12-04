@@ -36,8 +36,7 @@ export interface Undo {
   codexPlugins: string[];
   codexMarketplaces: string[];
   antigravityPlugins: string[];
-  /** Cached tool lists Antigravity keeps per server, which apply prunes for servers it lost. */
-  antigravityCaches: string[];
+  prunedAntigravityCaches: string[];
 }
 
 type ServerEntry = Record<string, unknown>;
@@ -115,7 +114,7 @@ function governed(home: string, instances: string[], undo: Undo): Governed[] {
       { path: `.gemini/config/plugins/${name}` },
       { path: `.gemini/antigravity-cli/plugin_data/${name}` },
     ]),
-    ...undo.antigravityCaches.map((cache) => ({ path: rel(cache) })),
+    ...undo.prunedAntigravityCaches.map((cache) => ({ path: rel(cache) })),
     { path: "skill-sources" },
     ...instances.flatMap((instance) => [
       { path: inInstance(instance, "config", "skills.json") },
@@ -197,10 +196,6 @@ const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
     };
   });
 
-/**
- * Moves a finished backup to `folder`, or to `folder-2` and on when that is taken, so a backup
- * folder either holds every file or doesn't exist.
- */
 async function moveIntoPlace(staging: string, folder: string): Promise<string> {
   for (let n = 1; ; n++) {
     const at = n === 1 ? folder : `${folder}-${n}`;
@@ -218,7 +213,6 @@ async function moveIntoPlace(staging: string, folder: string): Promise<string> {
 const ARCHIVE = "files.tar.zst";
 const LEGACY_ARCHIVE = "files.tar";
 
-/** The backup's archive and the tar flags that read it. Backups made before zstd hold a plain tar. */
 async function archiveIn(folder: string): Promise<{ file: string; flags: string[] }> {
   if (await exists(join(folder, ARCHIVE)))
     return { file: join(folder, ARCHIVE), flags: ["--zstd"] };
@@ -264,7 +258,7 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
   const secrets = await secretPaths(home, instances);
   const inHomeCaches: string[] = [];
   const externalCacheTargets: string[] = [];
-  for (const cache of undo.antigravityCaches) {
+  for (const cache of undo.prunedAntigravityCaches) {
     const logical = join(home, relative(paths.home, cache));
     const realCache = await orMissing(realpath(cache));
     if (
@@ -276,7 +270,7 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
     else if (realCache !== undefined) externalCacheTargets.push(realCache);
     else if (logical.startsWith(`${home}/`)) inHomeCaches.push(logical);
   }
-  const normalizedUndo: Undo = { ...undo, antigravityCaches: inHomeCaches };
+  const normalizedUndo: Undo = { ...undo, prunedAntigravityCaches: inHomeCaches };
   const claude = await claudeServers(home, mcp);
   const t3 = t3Rebuild(await observeT3Mcp(mcp));
   for (const call of t3)
@@ -654,20 +648,14 @@ async function preflightCopy(
   if (stats.isSymbolicLink()) await readlink(savedAt);
 }
 
-export async function rollback(paths: Paths, folder: string, env: NodeJS.ProcessEnv) {
-  const home = await realpath(paths.home);
-  const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
-  const manifestHome = (await orMissing(realpath(manifest.home))) ?? manifest.home;
-  if (manifestHome !== home)
-    throw new Error(`backup was made for ${manifest.home}, not ${paths.home}`);
-  const { file: files, flags } = await archiveIn(folder);
-  const members = (await tar(home, [...flags, "-tf", files, "--quoting-style=literal"]))
-    .split("\n")
-    .filter((line) => line.length > 0);
-
-  const instances = await antigravityInstances(home);
-  const mcp = mcpPaths(home, instances);
-  const secrets = await secretPaths(home, instances);
+async function preflightRollback(
+  home: string,
+  folder: string,
+  manifest: Manifest,
+  mcp: McpPaths,
+  members: string[],
+  secrets: string[],
+): Promise<string[]> {
   const homeRoots = [
     ...manifest.absent.map((path) => ({ at: join(home, path), keep: secrets })),
     ...manifest.present.map((each) => {
@@ -701,18 +689,16 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   const hasClearedNonDirAncestor = async (path: string): Promise<boolean> => {
     const rel = relative(home, path);
     if (!rel || rel.startsWith("..")) return false;
-    const parts = rel.split("/").slice(0, -1);
     let cur = home;
-    for (const part of parts) {
+    for (const part of rel.split("/").slice(0, -1)) {
       cur = join(cur, part);
       const stats = await lstat(cur).catch(() => undefined);
       if (!stats) return false;
-      if (!stats.isDirectory()) {
-        const parentReal = await realpathOrLoop(dirname(cur));
-        const resolved = parentReal ? join(parentReal, basename(cur)) : cur;
-        if (willClearEntry(cur, resolved, false)) return true;
-        if (!stats.isSymbolicLink()) return false;
-      }
+      if (stats.isDirectory()) continue;
+      const parentReal = await realpathOrLoop(dirname(cur));
+      const resolved = parentReal ? join(parentReal, basename(cur)) : cur;
+      if (willClearEntry(cur, resolved, false)) return true;
+      if (!stats.isSymbolicLink()) return false;
     }
     return false;
   };
@@ -744,8 +730,6 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   const isExcludedMember = (relPath: string) =>
     [...excludedPrefixes].some((prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`));
 
-  // Check every live cleanup, archive destination, linked target, and saved external cache
-  // before deleting any live file, so a permission or type conflict aborts rollback cleanly.
   await observeT3Mcp(mcp);
   for (const { target, saved } of manifest.linked ?? []) {
     if (await isProtectedDest(secrets, target)) continue;
@@ -767,6 +751,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     await preflightCopy(join(folder, saved), target, resolvedTarget, secrets, true);
   }
   for (const { at, keep } of homeRoots) await preflightClear(at, keep);
+
   const lstatMaybeCleared = async (path: string) => {
     if (await hasClearedNonDirAncestor(path)) return undefined;
     try {
@@ -803,6 +788,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       throw error;
     }
   };
+
   for (const member of members) {
     const isDir = member.endsWith("/");
     const relPath = member.replace(/\/$/, "").replace(/^\.\//, "");
@@ -837,7 +823,24 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       cur = parent;
     }
   }
-  const secretExcludes = [...excludeFlags];
+  return [...excludeFlags];
+}
+
+export async function rollback(paths: Paths, folder: string, env: NodeJS.ProcessEnv) {
+  const home = await realpath(paths.home);
+  const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
+  const manifestHome = (await orMissing(realpath(manifest.home))) ?? manifest.home;
+  if (manifestHome !== home)
+    throw new Error(`backup was made for ${manifest.home}, not ${paths.home}`);
+  const { file: files, flags } = await archiveIn(folder);
+  const members = (await tar(home, [...flags, "-tf", files, "--quoting-style=literal"]))
+    .split("\n")
+    .filter((line) => line.length > 0);
+
+  const instances = await antigravityInstances(home);
+  const mcp = mcpPaths(home, instances);
+  const secrets = await secretPaths(home, instances);
+  const secretExcludes = await preflightRollback(home, folder, manifest, mcp, members, secrets);
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
   for (const each of manifest.present) {
     const at = join(home, each.path);

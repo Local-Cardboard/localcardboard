@@ -101,7 +101,7 @@ export const describe = (step: Step) =>
       ? describeMcpStep(step.step)
       : describePluginStep(step.step);
 
-const runnable = (step: Step) => !(step.part === "mcp" && forAgent(step.step));
+const runsOnThisMachine = (step: Step) => !(step.part === "mcp" && forAgent(step.step));
 
 async function run(paths: Paths, inventory: Inventory, step: Step, env: NodeJS.ProcessEnv) {
   if (step.part === "skills") return runSkillStep(paths.skills, inventory, step.step, env);
@@ -118,9 +118,12 @@ export async function apply(
 ) {
   for (let pass = 1; pass <= PASSES; pass++) {
     const found = await plan(paths, inventory, parts);
-    const mine = found.steps.filter(runnable);
+    const mine = found.steps.filter(runsOnThisMachine);
     if (mine.length === 0)
-      return { problems: found.problems, forAgent: found.steps.filter((step) => !runnable(step)) };
+      return {
+        problems: found.problems,
+        forAgent: found.steps.filter((step) => !runsOnThisMachine(step)),
+      };
     for (const step of mine) {
       say(`  ${describe(step)}`);
       await run(paths, inventory, step, env);
@@ -138,11 +141,11 @@ export function undoFor(steps: Step[]): Undo {
     codexPlugins: [],
     codexMarketplaces: [],
     antigravityPlugins: [],
-    antigravityCaches: [],
+    prunedAntigravityCaches: [],
   };
   for (const { part, step } of steps) {
     if (part === "mcp" && step.do === "antigravity-prune-cache")
-      undo.antigravityCaches.push(join(step.dir, step.name));
+      undo.prunedAntigravityCaches.push(join(step.dir, step.name));
     if (part !== "plugins") continue;
     if (step.do === "claude-uninstall") undo.claudePlugins.push(step.id);
     if (step.do === "claude-marketplace-remove") undo.claudeMarketplaces.push(step.name);
@@ -227,8 +230,7 @@ async function main() {
   }
   if (command === "apply") {
     const first = await plan(paths, inventory, parts);
-    // Only an agent changes T3's list. With nothing to change here, there is nothing to back up.
-    if (!first.steps.some(runnable)) {
+    if (!first.steps.some(runsOnThisMachine)) {
       say(first.steps.length ? "nothing to change on this machine" : "nothing to change");
       printAgentCalls(first.steps, say);
       for (const problem of first.problems) say(`needs a person: ${problem}`);

@@ -111,7 +111,6 @@ export function tomlHeader(line: string): TomlHeader | undefined {
   return { name: (match[2] ?? "").replace(/\s*\.\s*/g, "."), array: match[1] === "[[" };
 }
 
-/** The key segments of a TOML table header, decoded by the TOML parser. */
 export function tomlHeaderKeys(name: string): string[] {
   try {
     let at: unknown = parseToml(`[${name}]\n`);
@@ -222,6 +221,16 @@ export function withoutTomlMember(
     }
   };
 
+  const nextAssignment = (body: string[], start: number) => {
+    for (let end = start + 1; end <= body.length; end++) {
+      const chunk = body.slice(start, end).join("\n");
+      try {
+        return { end, chunk, parsed: parseToml(chunk) };
+      } catch {}
+    }
+    return undefined;
+  };
+
   const filterBody = (body: string[], inSection: boolean) => {
     const kept: string[] = [];
     let removed = false;
@@ -232,23 +241,13 @@ export function withoutTomlMember(
         i++;
         continue;
       }
-      let parsed: Json | undefined;
-      let chunk = "";
-      let end = i + 1;
-      for (; end <= body.length; end++) {
-        chunk = body.slice(i, end).join("\n");
-        try {
-          parsed = parseToml(chunk);
-          break;
-        } catch {
-          // Multi-line assignment continues onto the next line.
-        }
-      }
-      if (!parsed) {
+      const assignment = nextAssignment(body, i);
+      if (!assignment) {
         kept.push(line);
         i++;
         continue;
       }
+      const { end, chunk, parsed } = assignment;
       if (inSection && Object.hasOwn(parsed, key)) {
         removedValues.push(parsed[key]);
         removed = true;

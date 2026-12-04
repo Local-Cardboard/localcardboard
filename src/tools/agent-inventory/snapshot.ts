@@ -127,8 +127,8 @@ export async function snapshot(home: string): Promise<Line[]> {
       await walk({ root, depth, hash, skip }, level + 1, join(at, child));
   }
 
-  // The secret check comes before the read. A parse error names the file alone, since JSON.parse's
-  // and smol-toml's errors quote the text they read.
+  // A parse error names the file alone, since JSON.parse's and smol-toml's errors quote the text
+  // they read.
   async function section(
     file: string,
     parse: (body: string) => unknown,

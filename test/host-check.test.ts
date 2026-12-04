@@ -140,8 +140,6 @@ const inHome = (path: string, content: string, mode?: number) =>
 const inInstance = (path: string, content: string, mode?: number) =>
   write(join(instance, path), content, mode);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
-// agy's ACP server, as far as H15's probe talks to it. The reply file says whether initialize
-// advertises web MCP servers (http) and whether session/new connects to the one it is handed.
 const FAKE_ACP = `import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const read = (name) => {
@@ -344,8 +342,6 @@ const fails = (id: string, text: string) => ({
   text: expect.stringContaining(text),
 });
 
-// The fixture's layout, written as an inventory: Antigravity keeps its five servers, and
-// Codex's own Linear goes, since the inventory doesn't give it to Codex.
 const INVENTORY = [
   "version = 1",
   ...SERVER_NAMES.flatMap((name) => [

@@ -217,7 +217,6 @@ async function editedSince(paths: Layout, skills: { name: string; hash: string }
   return edited;
 }
 
-/** The skills T3's settings switch off, for every project and for single projects. */
 async function t3SwitchedOff(paths: Layout): Promise<SkillsState["t3Off"]> {
   const text = await readConfig(paths.home, paths.t3Settings);
   if (text === undefined) return [];
@@ -367,8 +366,7 @@ export async function planSkills(
     (secretsPromise ??= antigravityInstances(paths.home).then((instances) =>
       secretPaths(paths.home, instances),
     ));
-  // A skill neither installed nor on its way gets no links, which would lead nowhere.
-  const blocked = new Set<string>();
+  const unlinkable = new Set<string>();
 
   for (const skill of inventory.skills.values()) {
     const have = state.installed.get(skill.name);
@@ -380,7 +378,7 @@ export async function planSkills(
           problems.push(
             `${join(paths.canonical, skill.name)} holds a protected key or secret; move it out before installing ${skill.name}`,
           );
-          if (!have) blocked.add(skill.name);
+          if (!have) unlinkable.add(skill.name);
         } else {
           const key = `${source.repo}#${source.commit}`;
           const group = installs.get(key) ?? {
@@ -412,18 +410,18 @@ export async function planSkills(
             );
             protectedNpmReported.add(from);
           }
-          if (!have) blocked.add(skill.name);
+          if (!have) unlinkable.add(skill.name);
           continue;
         }
         if (!fetching.has(from))
           steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
         fetching.add(from);
-        if (!have) blocked.add(skill.name);
+        if (!have) unlinkable.add(skill.name);
         continue;
       }
       if (!hasSkillMd) {
         problems.push(`${skill.name}: ${from} has no ${skill.name}/SKILL.md`);
-        if (!have) blocked.add(skill.name);
+        if (!have) unlinkable.add(skill.name);
         continue;
       }
       const folder = (await maybe(lstat(join(from, skill.name)))) ? join(from, skill.name) : from;
@@ -432,14 +430,14 @@ export async function planSkills(
           problems.push(
             `${join(paths.canonical, skill.name)} holds a protected key or secret; move it out before updating ${skill.name}`,
           );
-          if (!have) blocked.add(skill.name);
+          if (!have) unlinkable.add(skill.name);
         } else {
           steps.push({ do: "copy", skill: skill.name, from: folder });
         }
       }
     } else if (!have) {
       problems.push(`${skill.name} is missing; it comes from a signed-in tool: ${source.command}`);
-      blocked.add(skill.name);
+      unlinkable.add(skill.name);
     }
     if (skill.agents.has("codex") && state.codexOffNames.has(skill.name)) {
       problems.push(
@@ -483,7 +481,7 @@ export async function planSkills(
         .map((skill) => skill.name),
     );
     for (const name of want) {
-      if (blocked.has(name)) continue;
+      if (unlinkable.has(name)) continue;
       const entry = state.links[agent].get(name);
       if (entry?.kind === "link" && entry.target === linkTarget(paths, agent, name)) continue;
       if (entry?.kind === "link") steps.push({ do: "unlink", agent, entry: name });
