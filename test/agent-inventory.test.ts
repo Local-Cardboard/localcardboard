@@ -2293,13 +2293,59 @@ codex = "own"
       expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
       await chmod(savedCache, 0o755);
 
-      // A protected, unreadable subtree inside the cache is skipped rather than aborting rollback.
-      await mkdir(join(savedCache, "sub"), { recursive: true });
+      // A saved directory that can be listed (0400) but not traversed must fail before cleanup,
+      // even when the live cache has a symlink at that path (or an ancestor) pointing to a
+      // protected directory.
+      await mkdir(join(savedCache, "sub/deep"), { recursive: true });
       await writeFile(join(savedCache, "sub/child.json"), "{}");
+      await writeFile(join(savedCache, "sub/deep/leaf.json"), "{}");
+      const protectedOutside = join(external, "protected-dir");
+      await mkdir(protectedOutside, { recursive: true });
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+      await symlink(protectedOutside, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await symlink(protectedOutside, join(liveStale, "sub"));
+      await chmod(join(savedCache, "sub"), 0o400);
+      try {
+        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+          "live-work",
+        );
+      } finally {
+        await chmod(join(savedCache, "sub"), 0o755);
+      }
+      await chmod(join(savedCache, "sub/deep"), 0o400);
+      try {
+        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+          "live-work",
+        );
+      } finally {
+        await chmod(join(savedCache, "sub/deep"), 0o755);
+      }
+      await rm(join(liveStale, "sub"));
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+
+      // A read-only (0500) live cache directory with children fails before clearing live files.
+      await chmod(liveStale, 0o500);
+      try {
+        await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+        expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe(
+          "live-work",
+        );
+      } finally {
+        await chmod(liveStale, 0o755);
+      }
+
+      // A protected, unreadable subtree inside the cache is skipped rather than aborting rollback.
       const protectedSub = join(liveStale, "sub");
       await mkdir(protectedSub, { recursive: true });
       await writeFile(join(protectedSub, "child.json"), "KEEP");
-      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
       await symlink(protectedSub, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
       await chmod(protectedSub, 0o000);
       try {
