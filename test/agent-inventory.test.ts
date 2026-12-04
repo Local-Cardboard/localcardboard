@@ -2277,9 +2277,43 @@ codex = "own"
       await chmod(cacheDir, 0o000);
       await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
       expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+      await chmod(cacheDir, 0o755);
+
+      // Unreadable live cache directory fails before clearing unrelated live files.
+      const liveStale = join(cacheDir, "mcp/stale");
+      await chmod(liveStale, 0o000);
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+      await chmod(liveStale, 0o755);
+
+      // Unreadable saved cache directory inside the backup fails before clearing live files.
+      const savedCache = join(folder, "caches/0");
+      await chmod(savedCache, 0o000);
+      await expect(rollback(paths, folder, process.env)).rejects.toMatchObject({ code: "EACCES" });
+      expect(await readFile(join(home, ".agents/skills/keep/extra.txt"), "utf8")).toBe("live-work");
+      await chmod(savedCache, 0o755);
+
+      // A protected, unreadable subtree inside the cache is skipped rather than aborting rollback.
+      await mkdir(join(savedCache, "sub"), { recursive: true });
+      await writeFile(join(savedCache, "sub/child.json"), "{}");
+      const protectedSub = join(liveStale, "sub");
+      await mkdir(protectedSub, { recursive: true });
+      await writeFile(join(protectedSub, "child.json"), "KEEP");
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+      await symlink(protectedSub, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await chmod(protectedSub, 0o000);
+      try {
+        await expect(rollback(paths, folder, process.env)).resolves.toMatchObject({
+          forAgent: [],
+        });
+      } finally {
+        await chmod(protectedSub, 0o755);
+      }
+      expect(await readFile(join(protectedSub, "child.json"), "utf8")).toBe("KEEP");
     } finally {
       await chmod(linkedDir, 0o755).catch(() => {});
       await chmod(cacheDir, 0o755).catch(() => {});
+      await chmod(join(cacheDir, "mcp/stale"), 0o755).catch(() => {});
       await rm(external, { recursive: true, force: true });
     }
   });

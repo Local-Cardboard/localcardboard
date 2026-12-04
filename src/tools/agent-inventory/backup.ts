@@ -436,15 +436,30 @@ async function isProtectedDest(secrets: string[], dest: string): Promise<boolean
   );
 }
 
-async function savedDescendants(root: string, inside = ""): Promise<string[]> {
-  const entries = await readdir(join(root, inside), { withFileTypes: true }).catch(() => []);
-  const out: string[] = [];
-  for (const entry of entries) {
+async function preflightClear(at: string, keep: string[]) {
+  const stats = await orMissing(lstat(at));
+  if (!stats) return;
+  const realAt = !stats.isSymbolicLink() ? await realpathOrLoop(at) : undefined;
+  const inside = keep.flatMap((path) => {
+    if (path === at || path.startsWith(`${at}/`)) return [path];
+    if (realAt !== undefined && realAt !== at) {
+      if (path === realAt) return [at];
+      if (path.startsWith(`${realAt}/`)) return [join(at, relative(realAt, path))];
+    }
+    return [];
+  });
+  if (inside.includes(at) || !stats.isDirectory()) return;
+  for (const child of await readdir(at)) await preflightClear(join(at, child), inside);
+}
+
+async function preflightCopy(savedRoot: string, target: string, secrets: string[], inside = "") {
+  const dest = inside ? join(target, inside) : target;
+  if (await isProtectedDest(secrets, dest)) return;
+  for (const entry of await readdir(join(savedRoot, inside), { withFileTypes: true })) {
     const rel = inside ? join(inside, entry.name) : entry.name;
-    out.push(rel);
-    if (entry.isDirectory()) out.push(...(await savedDescendants(root, rel)));
+    if (entry.isDirectory()) await preflightCopy(savedRoot, target, secrets, rel);
+    else await isProtectedDest(secrets, join(target, rel));
   }
-  return out;
 }
 
 export async function rollback(paths: Paths, folder: string, env: NodeJS.ProcessEnv) {
@@ -477,11 +492,14 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   }
   // Resolve every linked and external cache destination before deleting any live file, so a
   // permission error aborts rollback cleanly with nothing touched.
-  for (const { target } of manifest.linked ?? []) await isProtectedDest(secrets, target);
+  for (const { target, saved } of manifest.linked ?? []) {
+    if (await isProtectedDest(secrets, target)) continue;
+    await readFile(join(folder, saved), "utf8");
+  }
   for (const { target, saved } of manifest.externalCaches ?? []) {
     if (await isProtectedDest(secrets, target)) continue;
-    for (const rel of await savedDescendants(join(folder, saved)))
-      await isProtectedDest(secrets, join(target, rel));
+    await preflightClear(target, secrets);
+    await preflightCopy(join(folder, saved), target, secrets);
   }
   const secretExcludes = [...excludeFlags];
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
