@@ -347,6 +347,12 @@ export function compare(
   const wanted = new Set(wantedServers(agent, inventory, home, project));
   const running = new Map(loaded.servers.map((s) => [s.name, s]));
   for (const name of wanted) if (!running.has(name)) report.missing.push(`server ${name}`);
+  if (
+    agent === "antigravity" &&
+    inventory.serversFromElsewhere.has("t3-code") &&
+    !running.has("t3-code")
+  )
+    report.missing.push("server t3-code");
   for (const server of loaded.servers) {
     // Claude names a plugin's server plugin:<plugin>:<server>, Antigravity <plugin>_<server>.
     const fromPlugin =

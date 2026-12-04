@@ -420,6 +420,63 @@ antigravity = "t3"
       "mcp knip: T3 has no project for ~/repo",
     ]);
   });
+
+  it("keeps a registered T3 OAuth client when sign_in is oauth, and flags one when it isn't", () => {
+    const web = (url: string) => ({ kind: "web" as const, url });
+    const oauth = { clientId: "client-1", hasSecret: true };
+    const matched = state({
+      t3: [
+        {
+          name: "paper",
+          enabled: true,
+          transport: web("https://mcp.paper.design/"),
+          headers: [],
+          env: [],
+          oauth,
+        },
+        {
+          name: "docs",
+          enabled: true,
+          transport: web("https://docs.example/mcp"),
+          headers: [{ name: "Authorization", secret: true }],
+          env: [],
+        },
+        {
+          name: "knip",
+          project: repo,
+          enabled: true,
+          transport: { kind: "stdio", command: "npx", args: ["-y", "@knip/mcp@0.0.38"] },
+          headers: [],
+          env: [],
+        },
+      ],
+    });
+    expect(planMcp(paths, inventory, matched).steps.filter((s) => s.do === "t3-set")).toEqual([]);
+
+    const disabled = state({
+      t3: matched.t3.map((e) => (e.name === "paper" ? { ...e, enabled: false } : e)),
+    });
+    expect(planMcp(paths, inventory, disabled).steps.filter((s) => s.do === "t3-set")).toEqual([
+      {
+        do: "t3-set",
+        name: "paper",
+        project: undefined,
+        server: {
+          url: "https://mcp.paper.design/",
+          oauth: { clientId: "client-1", clientSecret: { stored: true } },
+        },
+      },
+    ]);
+
+    const mismatch = state({
+      t3: matched.t3.map((e) => (e.name === "docs" ? { ...e, oauth } : e)),
+    });
+    const planMismatch = planMcp(paths, inventory, mismatch);
+    expect(planMismatch.steps.filter((s) => s.do === "t3-set" && s.name === "docs")).toEqual([]);
+    expect(planMismatch.problems).toContain(
+      'T3\'s docs holds a registered OAuth client, though the inventory sets sign_in = "key"; remove that OAuth client in T3\'s settings or set sign_in = "oauth"',
+    );
+  });
 });
 
 describe("an agent's own MCP servers", () => {
@@ -586,6 +643,30 @@ describe("linking a T3 instance's MCP list", () => {
     expect(await readlink(link)).toBe(target);
     expect(await readdir(join(home, "instance/config"))).toEqual(["mcp_config.json"]);
   });
+
+  it("materializes the shared file before relinking an instance when the shared file linked to it", async () => {
+    const instanceDir = ".t3/userdata/providers/antigravity/abc";
+    const instanceFile = join(home, instanceDir, "config/mcp_config.json");
+    const canonicalFile = join(home, ".gemini/config/mcp_config.json");
+    const inventory = parseInventory(`version = 1
+[mcp.context7]
+url = "https://mcp.context7.com/mcp"
+sign_in = "oauth"
+antigravity = "own"
+`);
+    await put(
+      `${instanceDir}/config/mcp_config.json`,
+      JSON.stringify({ mcpServers: { context7: { serverUrl: "https://mcp.context7.com/mcp" } } }),
+    );
+    await mkdir(join(home, ".gemini/config"), { recursive: true });
+    await symlink(instanceFile, canonicalFile);
+    const paths = await pathsFor(home);
+    await apply(paths, inventory, process.env, () => {}, ["mcp"]);
+    expect((await lstat(canonicalFile)).isFile()).toBe(true);
+    expect((await lstat(instanceFile)).isSymbolicLink()).toBe(true);
+    expect(await readlink(instanceFile)).toBe(canonicalFile);
+    expect(await plan(paths, inventory, ["mcp"])).toEqual({ steps: [], problems: [] });
+  });
 });
 
 describe("Codex's own server entry", () => {
@@ -636,6 +717,29 @@ describe("Codex's own server entry", () => {
     expect(withCodexServer("config.toml", text, "linear", web)).toBe(
       '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n',
     );
+  });
+
+  it("replaces an inline table under [mcp_servers] and top-level dotted or inline entries", () => {
+    const underSection = [
+      "[mcp_servers]",
+      'linear = { url = "https://old.example/", enabled = false }',
+      'other = { command = "npx" }',
+      "",
+    ].join("\n");
+    const replacedSection = withCodexServer("config.toml", underSection, "linear", web);
+    expect(replacedSection).toContain('other = { command = "npx" }');
+    expect(replacedSection).toContain('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"');
+
+    const onlyEntry = '[mcp_servers]\nlinear = { url = "https://old.example/", enabled = false }\n';
+    expect(withCodexServer("config.toml", onlyEntry, "linear", web)).toBe(
+      '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n',
+    );
+
+    const topLevelInline =
+      'model = "x"\nmcp_servers = { linear = { url = "https://old.example/" }, other = { command = "npx" } }\n';
+    const replacedTop = withCodexServer("config.toml", topLevelInline, "linear", web);
+    expect(replacedTop).toContain('model = "x"');
+    expect(replacedTop).toContain('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"');
   });
 });
 
@@ -969,6 +1073,15 @@ why = "test"
         "t3-code: delegate_task is not among the tools it can call",
       ],
     });
+  });
+
+  it("misses t3-code when Antigravity omits it from its server list", async () => {
+    const [found] = await report({
+      ...listing(),
+      mcpServers: [server("paper"), server("mem0_mem0")],
+      t3CodeTools: [],
+    });
+    expect(found?.missing).toContain("server t3-code");
   });
 
   it("names a server whose tool cache is older than the session", async () => {
@@ -1396,6 +1509,12 @@ beta = { agents = ["antigravity"] }
     );
   });
 
+  it("clears an owned entry whose keys or header are quoted", () => {
+    const text =
+      '[["skills"."config"]]\n"path" = "/h/.agents/skills/alpha/SKILL.md"\n"enabled" = false\n';
+    expect(withCodexOff("config.toml", text, owned, [])).toBe("");
+  });
+
   it("names a skill Codex or T3 switches off by name, though the inventory gives it out", async () => {
     await put(
       ".codex/config.toml",
@@ -1434,6 +1553,7 @@ describe("a SKILL.md's front matter", () => {
     expect(parseFrontMatter(body)).toEqual({ description: "x" });
     expect(saysManual(body)).toBe(false);
     expect(parseFrontMatter("---\nname: [unclosed\n---\n")).toEqual({});
+    expect(parseFrontMatter("---\nname: *missing\n---\n")).toEqual({});
     expect(saysManual("disable-model-invocation: true\n")).toBe(false);
   });
 
@@ -1474,6 +1594,7 @@ folder = "~/src"
 delta = {}
 `);
     await put(".agents/skills/orphan-dir/README.md", "junk");
+    await put(".agents/skills/README.md", "keep ordinary top-level files");
     await mkdir(join(home, "skill-sources/npm/fake-pkg@1.0.0"), { recursive: true });
     await mkdir(join(home, "src"), { recursive: true });
     const { steps, problems } = await plan(await pathsFor(home), inventory, ["skills"]);
@@ -1759,6 +1880,53 @@ describe("a backup", () => {
       },
       { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
     ]);
+
+    // Once T3's server is removed, rollback asks for a fresh secretRef rather than stored: true.
+    await put(".t3/userdata/settings.json", JSON.stringify({ mcpServers: {} }));
+    const restored = await rollback(await pathsFor(home), folder, process.env);
+    expect(restored.forAgent).toEqual([
+      {
+        name: "g",
+        server: {
+          url: "https://g.example/",
+          oauth: {
+            clientId: "id",
+            clientSecret: { secretRef: "<secretRef from request_secret>" },
+          },
+        },
+      },
+      { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
+    ]);
+  });
+
+  it("excludes secrets from the archive and preserves rotated secrets on rollback under a symlinked home", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "agent-inventory-link-home-"));
+    try {
+      const linked = join(parent, "home-link");
+      await symlink(home, linked);
+      await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "secret-v1");
+      await put(".claude/plugins/data/mem0-mem0-plugins/state.json", '{"ok":true}');
+      const undo = { ...undoFor([]), claudePlugins: ["mem0@mem0-plugins"] };
+      const folder = await backup(await pathsFor(linked), join(backups(), "sym"), undo);
+      const listing = spawnSync("tar", ["--zstd", "-tf", join(folder, "files.tar.zst")], {
+        encoding: "utf8",
+      });
+      expect(listing.status).toBe(0);
+      expect(listing.stdout).toContain(".claude/plugins/data/mem0-mem0-plugins/state.json");
+      expect(listing.stdout).not.toContain("api-key");
+
+      await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "secret-v2");
+      await put(".claude/plugins/data/mem0-mem0-plugins/state.json", '{"ok":false}');
+      await rollback(await pathsFor(linked), folder, process.env);
+      expect(
+        await readFile(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"), "utf8"),
+      ).toBe("secret-v2");
+      expect(
+        await readFile(join(home, ".claude/plugins/data/mem0-mem0-plugins/state.json"), "utf8"),
+      ).toBe('{"ok":true}');
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1768,5 +1936,26 @@ describe("the loopback probe server", () => {
     const waiting = probe.reached(30);
     await probe.close();
     expect(await waiting).toBe(false);
+  });
+
+  it("rejects null or non-RPC JSON without crashing or counting as reached", async () => {
+    const probe = await probeServer();
+    try {
+      const badNull = await fetch(probe.url, { method: "POST", body: "null" });
+      expect(badNull.status).toBe(400);
+      const badEmpty = await fetch(probe.url, { method: "POST", body: "{}" });
+      expect(badEmpty.status).toBe(400);
+      expect(await probe.reached(0.05)).toBe(false);
+
+      const good = await fetch(probe.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      });
+      expect(good.status).toBe(200);
+      expect(await probe.reached(0.05)).toBe(true);
+    } finally {
+      await probe.close();
+    }
   });
 });

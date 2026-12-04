@@ -13,6 +13,7 @@ import {
   cp,
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { parseDocument } from "yaml";
 import {
   checkedTomlEdit,
@@ -20,6 +21,7 @@ import {
   parseJson,
   parseTomlFile,
   readConfig,
+  tomlHeaderKeys,
   withoutTables,
   writeAtomically,
   type Json,
@@ -135,8 +137,12 @@ export function parseFrontMatter(text: string): Json {
   if (block === undefined) return {};
   const document = parseDocument(block);
   if (document.errors.length > 0) return {};
-  const value: unknown = document.toJS();
-  return isObject(value) ? value : {};
+  try {
+    const value: unknown = document.toJS();
+    return isObject(value) ? value : {};
+  } catch {
+    return {};
+  }
 }
 
 /** Claude and Antigravity keep a skill from the model when its SKILL.md says so. */
@@ -231,10 +237,11 @@ async function t3SwitchedOff(paths: Layout): Promise<SkillsState["t3Off"]> {
 export async function observeSkills(paths: Layout): Promise<SkillsState> {
   const installed = new Map<string, Installed>();
   const orphans: string[] = [];
-  for (const name of (await maybe(readdir(paths.canonical))) ?? []) {
+  for (const entry of (await maybe(readdir(paths.canonical, { withFileTypes: true }))) ?? []) {
+    const { name } = entry;
     const text = await maybe(readFile(join(paths.canonical, name, "SKILL.md"), "utf8"));
     if (text === undefined) {
-      if (!name.startsWith(".")) orphans.push(name);
+      if (!name.startsWith(".") && entry.isDirectory()) orphans.push(name);
       continue;
     }
     const policy = await maybe(
@@ -558,9 +565,6 @@ async function setCodexPolicy(paths: Layout, skill: string, manual: boolean) {
   await writeAtomically(file, document.toString());
 }
 
-const CONFIG_PATH = /^\s*path\s*=\s*(?:"([^"\\]*)"|'([^']*)')/;
-const CONFIG_ENABLED = /^\s*enabled\s*=\s*(true|false)\b/;
-
 /**
  * Sets the owned [[skills.config]] entries that switch skills off to `paths`. An owned entry that
  * switches a skill on stays, unless it names one of `paths`, and every name entry stays.
@@ -575,10 +579,18 @@ export function withCodexOff(
   const replaced = (path: string | undefined, enabled: boolean | undefined) =>
     path !== undefined && owned(path) && (enabled === false || wanted.has(path));
   const lines = withoutTables(text.split("\n"), (header, body) => {
-    if (!header.array || header.name !== "skills.config") return false;
-    const path = body.map((line) => CONFIG_PATH.exec(line)).find(Boolean);
-    const enabled = body.map((line) => CONFIG_ENABLED.exec(line)).find(Boolean);
-    return replaced(path?.[1] ?? path?.[2], enabled ? enabled[1] === "true" : undefined);
+    const keys = header.array ? tomlHeaderKeys(header.name) : [];
+    if (keys.length !== 2 || keys[0] !== "skills" || keys[1] !== "config") return false;
+    let entry: Json;
+    try {
+      entry = parseToml(body.join("\n"));
+    } catch {
+      return false;
+    }
+    return replaced(
+      typeof entry.path === "string" ? entry.path : undefined,
+      typeof entry.enabled === "boolean" ? entry.enabled : undefined,
+    );
   });
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
   for (const path of paths)

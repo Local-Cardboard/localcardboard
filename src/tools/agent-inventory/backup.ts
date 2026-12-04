@@ -5,14 +5,15 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import { runCommand, secretPaths } from "../host-files";
+import { antigravityInstances, orMissing, runCommand, secretPaths } from "../host-files";
 import { isObject, parseJson, readConfig } from "./files";
-import { observeMcp, type T3Entry } from "./mcp";
+import { mcpPaths, observeMcp, SECRET_PLACEHOLDER, type McpPaths, type T3Entry } from "./mcp";
 import { runCli } from "./run";
 import { holdsSecret, snapshot } from "./snapshot";
 import type { Paths } from "./cli";
@@ -57,9 +58,8 @@ const split = (id: string) => ({
   market: id.slice(id.lastIndexOf("@") + 1),
 });
 
-function governed(paths: Paths, undo: Undo): Governed[] {
-  const { instances } = paths;
-  const rel = (path: string) => relative(paths.home, path);
+function governed(home: string, instances: string[], undo: Undo): Governed[] {
+  const rel = (path: string) => relative(home, path);
   const inInstance = (instance: string, ...parts: string[]) => rel(join(instance, ...parts));
   const codexMarkets = new Set([
     ...undo.codexMarketplaces,
@@ -116,9 +116,9 @@ async function tar(home: string, args: string[]) {
   if (ran.status !== 0) throw new Error(`tar ${args.join(" ")}: ${ran.stderr.slice(-1000)}`);
 }
 
-async function claudeServers(paths: Paths): Promise<Manifest["claude"]> {
-  const file = paths.mcp.claudeJson;
-  const parsed = parseJson(file, (await readConfig(paths.home, file)) ?? "{}");
+async function claudeServers(home: string, mcp: McpPaths): Promise<Manifest["claude"]> {
+  const file = mcp.claudeJson;
+  const parsed = parseJson(file, (await readConfig(home, file)) ?? "{}");
   const clean = (servers: unknown, where: string) => {
     const kept: Record<string, ServerEntry> = {};
     for (const [name, entry] of Object.entries(isObject(servers) ? servers : {})) {
@@ -205,19 +205,41 @@ async function archiveIn(folder: string): Promise<{ file: string; flags: string[
 }
 
 async function clearExcept(at: string, keep: string[]) {
-  const inside = keep.filter((path) => path === at || path.startsWith(`${at}/`));
-  if (inside.includes(at)) return;
   const stats = await lstat(at).catch(() => undefined);
   if (!stats) return;
+  const realAt = stats.isDirectory() ? await orMissing(realpath(at)) : undefined;
+  const inside = keep.flatMap((path) => {
+    if (path === at || path.startsWith(`${at}/`)) return [path];
+    if (realAt !== undefined && realAt !== at) {
+      if (path === realAt) return [at];
+      if (path.startsWith(`${realAt}/`)) return [join(at, relative(realAt, path))];
+    }
+    return [];
+  });
+  if (inside.includes(at)) return;
   if (inside.length === 0 || !stats.isDirectory()) return rm(at, { recursive: true, force: true });
   for (const child of await readdir(at)) await clearExcept(join(at, child), inside);
 }
 
+const isSecretOrInside = (secrets: string[], candidate: string) =>
+  secrets.some((secret) => candidate === secret || candidate.startsWith(`${secret}/`));
+
 export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<string> {
-  const { home, instances } = paths;
+  const home = await realpath(paths.home);
+  const instances = await antigravityInstances(home);
+  const mcp = mcpPaths(home, instances);
+  const normalizedUndo: Undo = {
+    ...undo,
+    antigravityCaches: await Promise.all(
+      undo.antigravityCaches.map(
+        async (cache) =>
+          (await orMissing(realpath(cache))) ?? join(home, relative(paths.home, cache)),
+      ),
+    ),
+  };
   const secrets = await secretPaths(home, instances);
-  const claude = await claudeServers(paths);
-  const t3 = t3Rebuild((await observeMcp(paths.mcp)).t3);
+  const claude = await claudeServers(home, mcp);
+  const t3 = t3Rebuild((await observeMcp(mcp)).t3);
   for (const call of t3)
     if (holdsSecret({ url: call.server?.url, args: call.server?.args }))
       throw new Error(
@@ -225,19 +247,35 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       );
   const present: Governed[] = [];
   const absent: string[] = [];
-  for (const each of governed(paths, undo)) {
+  for (const each of governed(home, instances, normalizedUndo)) {
     const at = join(home, each.path);
-    if (secrets.some((secret) => at === secret || at.startsWith(`${secret}/`)))
+    const realAt = await orMissing(realpath(at));
+    if (
+      isSecretOrInside(secrets, at) ||
+      (realAt !== undefined && isSecretOrInside(secrets, realAt))
+    )
       throw new Error(`${each.path} is a secret path`);
     if (await exists(at)) present.push(each);
     else absent.push(each.path);
   }
-  const inside = (each: Governed) => (secret: string) =>
-    secret.startsWith(`${join(home, each.path)}/`);
-  const excludes = present.flatMap((each) => [
-    ...(each.keep ?? []).map((child) => `--exclude=./${each.path}/${child}`),
-    ...secrets.filter(inside(each)).map((secret) => `--exclude=./${relative(home, secret)}`),
-  ]);
+  const excludes = (
+    await Promise.all(
+      present.map(async (each) => {
+        const at = join(home, each.path);
+        const realAt = await orMissing(realpath(at));
+        const secretFlags = new Set<string>();
+        for (const secret of secrets) {
+          if (secret.startsWith(`${at}/`)) secretFlags.add(`--exclude=./${relative(home, secret)}`);
+          else if (realAt !== undefined && secret.startsWith(`${realAt}/`))
+            secretFlags.add(`--exclude=./${each.path}/${relative(realAt, secret)}`);
+        }
+        return [
+          ...(each.keep ?? []).map((child) => `--exclude=./${each.path}/${child}`),
+          ...secretFlags,
+        ];
+      }),
+    )
+  ).flat();
   await mkdir(dirname(wanted), { recursive: true, mode: 0o700 });
   const staging = await mkdtemp(join(dirname(wanted), `.staging-${process.pid}-`));
   try {
@@ -251,7 +289,7 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
       ...(present.length ? present.map((each) => `./${each.path}`) : ["--files-from=/dev/null"]),
     ]);
     await chmod(archive, 0o600);
-    const manifest: Manifest = { home, present, absent, undo, claude, t3 };
+    const manifest: Manifest = { home, present, absent, undo: normalizedUndo, claude, t3 };
     await writeFile(join(staging, "manifest.json"), JSON.stringify(manifest, null, 2), {
       mode: 0o600,
     });
@@ -266,14 +304,54 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+function restoreT3Call(call: T3CallArgs, live: T3Entry | undefined): T3CallArgs {
+  if (!call.server) return call;
+  const next: Record<string, unknown> = { ...call.server };
+  if (
+    isObject(call.server.oauth) &&
+    isObject(call.server.oauth.clientSecret) &&
+    call.server.oauth.clientSecret.stored === true &&
+    !live?.oauth?.hasSecret
+  ) {
+    next.oauth = { ...call.server.oauth, clientSecret: { secretRef: SECRET_PLACEHOLDER } };
+  }
+  if (isObject(call.server.headers)) {
+    const liveHeaders = new Set((live?.headers ?? []).map((h) => h.name));
+    next.headers = Object.fromEntries(
+      Object.entries(call.server.headers).map(([name, value]) => [
+        name,
+        isObject(value) && value.stored === true && !liveHeaders.has(name)
+          ? { secretRef: SECRET_PLACEHOLDER }
+          : value,
+      ]),
+    );
+  }
+  if (isObject(call.server.env)) {
+    const liveEnv = new Set(live?.env ?? []);
+    next.env = Object.fromEntries(
+      Object.entries(call.server.env).map(([name, value]) => [
+        name,
+        isObject(value) && value.stored === true && !liveEnv.has(name)
+          ? { secretRef: SECRET_PLACEHOLDER }
+          : value,
+      ]),
+    );
+  }
+  return { ...call, server: next };
+}
+
 export async function rollback(paths: Paths, folder: string, env: NodeJS.ProcessEnv) {
-  const { home } = paths;
+  const home = await realpath(paths.home);
   const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
-  if (manifest.home !== home) throw new Error(`backup was made for ${manifest.home}, not ${home}`);
+  const manifestHome = (await orMissing(realpath(manifest.home))) ?? manifest.home;
+  if (manifestHome !== home)
+    throw new Error(`backup was made for ${manifest.home}, not ${paths.home}`);
   const { file: files, flags } = await archiveIn(folder);
   await tar(home, [...flags, "-tf", files]);
 
-  const secrets = await secretPaths(home, paths.instances);
+  const instances = await antigravityInstances(home);
+  const mcp = mcpPaths(home, instances);
+  const secrets = await secretPaths(home, instances);
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
   for (const each of manifest.present) {
     const at = join(home, each.path);
@@ -289,7 +367,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     await tar(home, [...flags, "-xpf", files, "./.codex/config.toml"]);
 
   // Claude's own servers, through its CLI: ~/.claude.json also holds its sign-in state.
-  const now = await claudeServers(paths);
+  const now = await claudeServers(home, mcp);
   const restore = async (
     wanted: Record<string, ServerEntry>,
     have: Record<string, ServerEntry>,
@@ -322,18 +400,24 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   }
 
   // T3's list: only an agent can change it, so the calls come back.
-  const current = t3Rebuild((await observeMcp(paths.mcp)).t3);
+  const currentEntries = (await observeMcp(mcp)).t3;
+  const current = t3Rebuild(currentEntries);
   const key = (call: T3CallArgs) => `${call.projectId ?? ""}/${call.name}`;
+  const liveByKey = new Map(
+    currentEntries.map((entry) => [`${entry.project?.id ?? ""}/${entry.name}`, entry]),
+  );
   const wanted = new Map(manifest.t3.map((call) => [key(call), call]));
   const forAgent: T3CallArgs[] = [
     ...current.filter((call) => !wanted.has(key(call))).map((call) => ({ ...call, server: null })),
-    ...manifest.t3.filter(
-      (call) =>
-        !same(
-          current.find((c) => key(c) === key(call)),
-          call,
-        ),
-    ),
+    ...manifest.t3
+      .filter(
+        (call) =>
+          !same(
+            current.find((c) => key(c) === key(call)),
+            call,
+          ),
+      )
+      .map((call) => restoreT3Call(call, liveByKey.get(key(call)))),
   ];
 
   const before = (await readFile(join(folder, "snapshot.txt"), "utf8")).trimEnd().split("\n");

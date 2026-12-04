@@ -23,7 +23,9 @@ import {
   readConfig,
   tableEnd,
   tomlHeader,
+  tomlHeaderKeys,
   withoutTables,
+  withoutTomlMember,
   writeAtomically,
   type Json,
 } from "./files";
@@ -379,7 +381,11 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
 }
 
 export type T3Server =
-  | { url: string; headers?: Record<string, { secretRef: string; prefix: string }> }
+  | {
+      url: string;
+      headers?: Record<string, { secretRef: string; prefix: string }>;
+      oauth?: { clientId: string; clientSecret?: { stored: true } | { secretRef: string } };
+    }
   | { command: string; args: string[] };
 
 export type AgyServer = { serverUrl: string } | { command: string; args: string[] };
@@ -409,7 +415,7 @@ export interface McpPlan {
   problems: string[];
 }
 
-const SECRET_PLACEHOLDER = "<secretRef from request_secret>";
+export const SECRET_PLACEHOLDER = "<secretRef from request_secret>";
 const sameTransport = (a: Transport | undefined, b: Transport) =>
   a?.kind === b.kind &&
   (a.kind === "web"
@@ -421,10 +427,14 @@ const expand = (home: string, path: string) =>
 
 function t3Want(
   server: McpServer,
-): { transport: Transport; key?: { name: string; prefix: string } } | undefined {
+): { transport: Transport; signIn: SignIn; key?: { name: string; prefix: string } } | undefined {
   const route = Object.values(server.routes).find((r) => r.via === "t3");
   if (!route || route.via !== "t3") return undefined;
-  return { transport: route.transport, key: route.signIn === "key" ? route.header : undefined };
+  return {
+    transport: route.transport,
+    signIn: route.signIn,
+    key: route.signIn === "key" ? route.header : undefined,
+  };
 }
 
 function t3Matches(entry: T3Entry, want: NonNullable<ReturnType<typeof t3Want>>): boolean {
@@ -432,7 +442,7 @@ function t3Matches(entry: T3Entry, want: NonNullable<ReturnType<typeof t3Want>>)
     !entry.enabled ||
     !sameTransport(entry.transport, want.transport) ||
     entry.env.length > 0 ||
-    entry.oauth !== undefined
+    (want.signIn !== "oauth" && entry.oauth !== undefined)
   )
     return false;
   const headers = entry.headers
@@ -442,7 +452,10 @@ function t3Matches(entry: T3Entry, want: NonNullable<ReturnType<typeof t3Want>>)
   return headers === (want.key ? `${want.key.name}:true` : "");
 }
 
-const t3Server = (want: NonNullable<ReturnType<typeof t3Want>>): T3Server =>
+const t3Server = (
+  want: NonNullable<ReturnType<typeof t3Want>>,
+  oauth?: T3Entry["oauth"],
+): T3Server =>
   want.transport.kind === "web"
     ? {
         url: want.transport.url,
@@ -450,6 +463,14 @@ const t3Server = (want: NonNullable<ReturnType<typeof t3Want>>): T3Server =>
           ? {
               headers: {
                 [want.key.name]: { secretRef: SECRET_PLACEHOLDER, prefix: want.key.prefix },
+              },
+            }
+          : {}),
+        ...(want.signIn === "oauth" && oauth
+          ? {
+              oauth: {
+                clientId: oauth.clientId,
+                ...(oauth.hasSecret ? { clientSecret: { stored: true as const } } : {}),
               },
             }
           : {}),
@@ -491,10 +512,18 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     }
     wanted.set(server.name, { project, want });
   }
+  const blockedT3 = new Set<string>();
   for (const [name, { project, want }] of wanted) {
     const entry = state.t3.find((e) => e.name === name && sameProject(e.project, project));
+    if (entry?.oauth && want.signIn !== "oauth") {
+      problems.push(
+        `T3's ${name} holds a registered OAuth client, though the inventory sets sign_in = "${want.signIn}"; remove that OAuth client in T3's settings or set sign_in = "oauth"`,
+      );
+      blockedT3.add(name);
+      continue;
+    }
     if (!entry || !t3Matches(entry, want))
-      steps.push({ do: "t3-set", name, project, server: t3Server(want) });
+      steps.push({ do: "t3-set", name, project, server: t3Server(want, entry?.oauth) });
   }
   for (const entry of state.t3) {
     const keep = wanted.get(entry.name);
@@ -508,7 +537,11 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
    */
   const inT3 = (name: string) => {
     const keep = wanted.get(name);
-    return keep !== undefined && !steps.some((s) => forAgent(s) && s.name === name);
+    return (
+      keep !== undefined &&
+      !blockedT3.has(name) &&
+      !steps.some((s) => forAgent(s) && s.name === name)
+    );
   };
   const matches = (entry: OwnEntry | undefined, transport: Transport) =>
     entry !== undefined && !entry.extra && sameTransport(entry.transport, transport);
@@ -585,6 +618,7 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     instanceFiles.some((file) => file.exists);
   const written =
     canonical?.exists === true &&
+    canonical.link === undefined &&
     canonical.servers.size === Object.keys(own).length &&
     [...canonical.servers].every(([name, s]) => {
       const want = inventory.mcp.get(name)?.routes.antigravity;
@@ -695,11 +729,13 @@ export function withCodexApps(file: string, text: string, on: boolean): string {
  */
 export function withCodexServer(file: string, text: string, name: string, transport: Transport) {
   const table = `mcp_servers.${name}`;
-  const lines = withoutTables(text.split("\n"), (header) => {
-    const key = header.name.replaceAll(/["']/g, "");
-    return key === table || key.startsWith(`${table}.`);
+  const stripped = withoutTables(text.split("\n"), (header) => {
+    const keys = header.array ? [] : tomlHeaderKeys(header.name);
+    return keys[0] === "mcp_servers" && keys[1] === name;
   });
+  const { lines, displaced } = withoutTomlMember(stripped, "mcp_servers", name);
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+  if (displaced.length > 0) lines.push(...(lines.length > 0 ? [""] : []), ...displaced);
   const entry =
     transport.kind === "web"
       ? { url: transport.url }
@@ -763,7 +799,7 @@ export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.Pro
       const config = (await readJson(paths.home, step.file)) ?? {};
       const next = { ...config, mcpServers: step.servers };
       await mkdir(dirname(step.file), { recursive: true });
-      await writeAtomically(step.file, `${JSON.stringify(next, null, 2)}\n`);
+      await writeAtomically(step.file, `${JSON.stringify(next, null, 2)}\n`, { followLink: false });
       return;
     }
     case "antigravity-link": {

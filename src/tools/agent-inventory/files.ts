@@ -1,5 +1,5 @@
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { antigravityInstances, isDirectRead, orMissing, secretPaths } from "../host-files";
 
 export type Json = Record<string, unknown>;
@@ -36,9 +36,14 @@ export function parseTomlFile(file: string, text: string): Json {
   }
 }
 
-export async function writeAtomically(file: string, text: string) {
-  const target = await realpath(file).catch(() => file);
-  const mode = ((await stat(target).catch(() => undefined))?.mode ?? 0o644) & 0o777;
+export async function writeAtomically(
+  file: string,
+  text: string,
+  { followLink = true }: { followLink?: boolean } = {},
+) {
+  const target = followLink ? await realpath(file).catch(() => file) : file;
+  const stats = await stat(target).catch(() => undefined);
+  const mode = (stats?.isFile() ? stats.mode : 0o644) & 0o777;
   const staging = `${target}.inventory-staging-${process.pid}`;
   try {
     await writeFile(staging, text, { mode });
@@ -64,6 +69,125 @@ export function tomlHeader(line: string): TomlHeader | undefined {
   const match = HEADER.exec(line);
   if (!match) return undefined;
   return { name: (match[2] ?? "").replace(/\s*\.\s*/g, "."), array: match[1] === "[[" };
+}
+
+/** The key segments of a TOML table header, decoded by the TOML parser. */
+export function tomlHeaderKeys(name: string): string[] {
+  try {
+    let at: unknown = parseToml(`[${name}]\n`);
+    const keys: string[] = [];
+    while (isObject(at)) {
+      const entries = Object.entries(at);
+      if (entries.length !== 1) break;
+      const [key, next] = entries[0]!;
+      keys.push(key);
+      at = next;
+    }
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Removes every TOML assignment targeting `section.<key>` from top-level dotted keys, inline
+ * tables, or a `[section]` table, returning the remaining lines and any sibling entries displaced
+ * from a top-level inline table.
+ */
+export function withoutTomlMember(
+  lines: string[],
+  section: string,
+  key: string,
+): { lines: string[]; displaced: string[] } {
+  const out: string[] = [];
+  const displaced: Json = {};
+  const isBlankOrComment = (line: string) => /^\s*(#.*)?$/.test(line);
+
+  const filterBody = (body: string[], inSection: boolean) => {
+    const kept: string[] = [];
+    let removed = false;
+    for (let i = 0; i < body.length;) {
+      const line = body[i] ?? "";
+      if (isBlankOrComment(line)) {
+        kept.push(line);
+        i++;
+        continue;
+      }
+      let parsed: Json | undefined;
+      let end = i + 1;
+      for (; end <= body.length; end++) {
+        try {
+          parsed = parseToml(body.slice(i, end).join("\n"));
+          break;
+        } catch {
+          // Multi-line assignment continues onto the next line.
+        }
+      }
+      if (!parsed) {
+        kept.push(line);
+        i++;
+        continue;
+      }
+      if (inSection && Object.hasOwn(parsed, key)) {
+        removed = true;
+        i = end;
+        continue;
+      }
+      if (
+        !inSection &&
+        Object.hasOwn(parsed, section) &&
+        isObject(parsed[section]) &&
+        Object.hasOwn(parsed[section], key)
+      ) {
+        for (const [sibling, value] of Object.entries(parsed[section])) {
+          if (sibling !== key) displaced[sibling] = value;
+        }
+        removed = true;
+        i = end;
+        continue;
+      }
+      kept.push(...body.slice(i, end));
+      i = end;
+    }
+    return { kept, removed };
+  };
+
+  for (let at = 0; at < lines.length;) {
+    const header = tomlHeader(lines[at] ?? "");
+    if (!header) {
+      let end = at;
+      while (end < lines.length && !tomlHeader(lines[end] ?? "")) end++;
+      out.push(...filterBody(lines.slice(at, end), false).kept);
+      at = end;
+      continue;
+    }
+    const end = tableEnd(lines, at);
+    const keys = header.array ? [] : tomlHeaderKeys(header.name);
+    if (keys.length === 1 && keys[0] === section) {
+      const { kept, removed } = filterBody(lines.slice(at + 1, end), true);
+      const hasKeys = kept.some((line) => !isBlankOrComment(line));
+      if (!removed || hasKeys) out.push(lines[at] ?? "", ...kept);
+      else {
+        while (/^\s*#/.test(out.at(-1) ?? "")) out.pop();
+        if ((out.length === 0 || out.at(-1)?.trim() === "") && lines[end]?.trim() === "") {
+          at = end + 1;
+          continue;
+        }
+      }
+      at = end;
+      continue;
+    }
+    out.push(...lines.slice(at, end));
+    at = end;
+  }
+
+  const displacedLines =
+    Object.keys(displaced).length > 0
+      ? stringifyToml({ [section]: displaced })
+          .trimEnd()
+          .split("\n")
+      : [];
+  return { lines: out, displaced: displacedLines };
 }
 
 export function tableEnd(lines: string[], start: number): number {

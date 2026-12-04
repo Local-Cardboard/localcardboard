@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { isObject, type Json } from "./files";
+import { isObject } from "./files";
 
 /**
  * A web MCP server on the loopback address that answers initialize and tools/list, for seeing
@@ -14,13 +14,17 @@ export async function probeServer() {
     request.setEncoding("utf8");
     request.on("data", (chunk: string) => (body += chunk));
     request.on("end", () => {
-      settle(true);
-      let message: Json = {};
+      let parsed: unknown;
       try {
-        message = JSON.parse(body) as Json;
+        parsed = JSON.parse(body);
       } catch {
         return void response.writeHead(405).end();
       }
+      if (!isObject(parsed) || typeof parsed.method !== "string") {
+        return void response.writeHead(400).end();
+      }
+      const message = parsed;
+      settle(true);
       if (message.id === undefined) return void response.writeHead(202).end();
       const params = isObject(message.params) ? message.params : {};
       const result =
