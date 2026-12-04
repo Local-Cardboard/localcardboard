@@ -1,6 +1,6 @@
 # Local Cardboard verification map
 
-The maintained source for verifying what a user of Local Cardboard sees. Read this index before driving the app, then use the matching feature file as the recipe. `$V` is `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh`; its commands are in [`../SKILL.md`](../SKILL.md).
+The maintained source for verifying what a user of Local Cardboard sees. Read this index before driving the app, then use the matching feature file as the recipe. `$V` is `src/tools/lcb-verify.sh`; its commands are in [`../SKILL.md`](../SKILL.md).
 
 ## Baseline preconditions
 

@@ -21,15 +21,16 @@
 //
 // A usual or deep run prints `inputs:`, the hash of its worker bundle, normalized
 // launcher, and Node majors. When every property holds, --write-record adds that
-// hash and the counts to the coverage record (coverage.json, beside the skill), and
-// with --part, as one part held, until every part has held on the same files;
-// --check-record runs no proof, and exits 1 when the files differ from the entry's.
+// hash and the counts to the coverage record (prove-search-text-coverage.json, beside
+// this file), and with --part, as one part held, until every part has held on the same
+// files; --check-record runs no proof, and exits 1 when the files differ from the entry's.
 // Both take --deep for the deep scope's entry, and --record-file <path> for another
-// file than coverage.json. --inputs-hash prints the hash alone.
+// file. --inputs-hash prints the hash alone.
 
 import { once } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { parentPort, Worker, workerData } from "node:worker_threads";
 import {
@@ -678,7 +679,7 @@ export function sameOptionsBesides(
   return true;
 }
 
-function inEffect(options: DisplayOptions, word: string, value: string): boolean {
+export function inEffect(options: DisplayOptions, word: string, value: string): boolean {
   if (word === "order") return options.order === value;
   if (word === "include") {
     return value === "unstocked" ? options.unstockedShown : options.extrasShown;
@@ -1185,7 +1186,10 @@ interface CoverageRecord {
   parts?: Partial<Record<Scope, PartsEntry>>;
 }
 
-const RECORD_FILE = ".claude/skills/prove-search-text/coverage.json";
+const RECORD_FILE = "src/tools/prove-search-text-coverage.json";
+// How long a writer waits for another live one to finish with the record.
+const RECORD_LOCK_WAIT_MS = 60_000;
+const RECORD_LOCK_RETRY_MS = 25;
 
 // The record in the file, with no entry when there is no file.
 function readRecord(file: string): CoverageRecord {
@@ -1197,9 +1201,68 @@ function readRecord(file: string): CoverageRecord {
   }
 }
 
+// Written beside the file and renamed over it, so a reader sees the old record or the new
+// one whole.
 function writeRecord(file: string, { usual, deep, parts }: CoverageRecord): void {
   const anyParts = parts?.usual || parts?.deep ? parts : undefined;
-  writeFileSync(file, JSON.stringify({ usual, deep, parts: anyParts }, null, 2) + "\n");
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify({ usual, deep, parts: anyParts }, null, 2) + "\n");
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+// Runs `body` while this process holds <file>.lock, which names it, so runs that finish
+// together take turns at reading and rewriting the record and none drops another's part.
+// A lock whose process has ended is removed.
+async function withRecordLock(file: string, body: () => void): Promise<void> {
+  const lock = `${file}.lock`;
+  const giveUp = Date.now() + RECORD_LOCK_WAIT_MS;
+  let said = false;
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    let holder: number;
+    try {
+      holder = Number(readFileSync(lock, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    // A lock just made may not name its process yet.
+    if (Number.isSafeInteger(holder) && holder > 0 && !isRunning(holder)) {
+      rmSync(lock, { force: true });
+      continue;
+    }
+    if (Date.now() > giveUp) {
+      throw new Error(
+        `${lock} is still held by process ${holder}; remove it if that isn't a prover`,
+      );
+    }
+    if (!said) console.error(`Waiting for ${lock}, held by process ${holder}.`);
+    said = true;
+    await sleep(RECORD_LOCK_RETRY_MS);
+  }
+  try {
+    body();
+  } finally {
+    rmSync(lock, { force: true });
+  }
 }
 
 function partsLeft({ of, held }: PartsEntry): number[] {
@@ -1406,7 +1469,7 @@ async function main(data: MainData): Promise<void> {
     console.log(`Wrote no ${scope} entry to ${recordFile}: a property is broken.`);
     return;
   }
-  recordRun(recordFile, scope, part, {
+  const run: CoverageEntry = {
     date: today(),
     inputsSha256: data.inputsSha256,
     pieces: PIECES.length,
@@ -1414,7 +1477,8 @@ async function main(data: MainData): Promise<void> {
     texts: checked,
     properties: Object.keys(PROPERTIES).length,
     knownBreaks,
-  });
+  };
+  await withRecordLock(recordFile, () => recordRun(recordFile, scope, part, run));
 }
 
 function isProofData(value: unknown): value is ProofData {

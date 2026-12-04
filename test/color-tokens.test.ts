@@ -44,7 +44,10 @@ function read(file: string, imports: string[]): Declaration[] {
     } else if (statement.startsWith("--") && open.length > 0) {
       const colon = statement.indexOf(":");
       const name = statement.slice(0, colon).trim();
-      const value = statement.slice(colon + 1).trim();
+      const value = statement
+        .slice(colon + 1)
+        .trim()
+        .replace(/\s+/g, " ");
       out.push({ file, block: open.at(-1)!, at: open.slice(0, -1), name, value });
     }
     if (char === "}") open.pop();
@@ -106,12 +109,14 @@ function resolve(winners: Map<string, Declaration>, value: string, path: string[
     const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
     return { r: r!, g: g!, b: b!, alpha: 1 };
   }
-  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value);
+  const rgba =
+    /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value) ??
+    /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/.exec(value);
   if (rgba) {
     const [r, g, b] = rgba.slice(1, 4).map((channel) => Number(channel) / 255);
     return { r: r!, g: g!, b: b!, alpha: Number(rgba[4]) };
   }
-  throw new Error(`${trail} is ${value}, not a hex or rgba() sRGB colour`);
+  throw new Error(`${trail} is ${value}, not a hex, rgba() or rgb() sRGB colour`);
 }
 
 function opaque(winners: Map<string, Declaration>, name: string): Colour {
@@ -120,7 +125,46 @@ function opaque(winners: Map<string, Declaration>, name: string): Colour {
   return colour;
 }
 
+// A shadow's layers, split at the commas outside brackets.
+function layers(shadow: string): string[] {
+  const found = [""];
+  let depth = 0;
+  for (const char of shadow) {
+    depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    if (char === "," && depth === 0) found.push("");
+    else found[found.length - 1] += char;
+  }
+  return found.map((layer) => layer.trim());
+}
+
+// The colour of a raised edge: a ring token's own colour, or a shadow token's first layer
+// when that is a 1px ring.
+function ringColour(winners: Map<string, Declaration>, name: string): Colour {
+  const [first = ""] = layers(winners.get(name)?.value ?? "");
+  const ring = /^(?:inset )?0 0 0 1px (.+)$/.exec(first)?.[1] ?? first;
+  return resolve(winners, ring, [name]);
+}
+
+// A translucent colour painted over an opaque one, blended as browsers blend, in sRGB.
+function over(top: Colour, bottom: Colour): Colour {
+  const blend = (above: number, below: number) => above * top.alpha + below * (1 - top.alpha);
+  return {
+    r: blend(top.r, bottom.r),
+    g: blend(top.g, bottom.g),
+    b: blend(top.b, bottom.b),
+    alpha: 1,
+  };
+}
+
 const linear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
+// CIELAB L*, 0 for black to 100 for white, from sRGB's relative luminance (D65).
+function lightness({ r, g, b }: Colour): number {
+  const y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y;
+}
+
+const lightnessGap = (one: Colour, other: Colour) => Math.abs(lightness(one) - lightness(other));
 
 // WCAG 2.1's contrast ratio.
 function wcag(one: Colour, other: Colour): number {
@@ -218,6 +262,22 @@ const APCA_FLOORS: [string, string, number][] = [
 ];
 
 const STATUS_FILLS = ["--success", "--warning", "--danger-solid"];
+
+// DESIGN.md, "Spacing, Radii, Containers and Surfaces": a raised surface's translucent 1px
+// ring, painted over the surface it edges, differs in CIELAB lightness from that surface at
+// least as much as the border it replaces differs from --card.
+const RINGS: [ring: string, surface: string, border: string][] = [
+  ["--popover-ring", "--popover", "--border"],
+  ["--shadow-card", "--card", "--border"],
+  ["--shadow-card-hover", "--card", "--border-default"],
+];
+// Under prefers-contrast: more, the rings are those borders, solid.
+const MORE_CONTRAST_RINGS: [ring: string, border: string][] = [
+  ["--popover-ring", "--border"],
+  ["--shadow-card", "--border"],
+  ["--shadow-card-hover", "--border-default"],
+  ["--shadow-selected-card", "--border-strong"],
+];
 
 describe("Radix Colors imports", () => {
   it("imports each light scale before its dark one", () => {
@@ -331,5 +391,68 @@ describe.each(MODES)("$name", (mode) => {
   it.each(STATUS_FILLS)("keeps %s at least 15° of OKLCH hue from --primary", (status) => {
     const gap = Math.abs(hue(opaque(winners, status)) - hue(opaque(winners, "--primary")));
     expect(Math.min(gap, 360 - gap)).toBeGreaterThanOrEqual(15);
+  });
+
+  it("raises --card above --surface-sunken, and --popover at least as far as --card", () => {
+    const [sunken, card, popover] = ["--surface-sunken", "--card", "--popover"].map((name) =>
+      lightness(opaque(winners, name)),
+    );
+    expect(card).toBeGreaterThan(sunken!);
+    expect(popover).toBeGreaterThanOrEqual(card!);
+  });
+});
+
+describe.each(MODES.filter((mode) => !mode.moreContrast))("$name rings", (mode) => {
+  const winners = cascade(mode);
+  const card = opaque(winners, "--card");
+
+  it.each(RINGS)("draws %s on %s at least as visibly as %s on --card", (ring, surface, border) => {
+    const behind = opaque(winners, surface);
+    const edge = over(ringColour(winners, ring), behind);
+    expect(lightnessGap(edge, behind)).toBeGreaterThanOrEqual(
+      lightnessGap(opaque(winners, border), card),
+    );
+  });
+
+  it.each(RINGS)("draws %s in translucent black, or white when dark", (ring) => {
+    const { r, g, b, alpha } = ringColour(winners, ring);
+    const ink = mode.dark ? 1 : 0;
+    expect({ r, g, b }).toEqual({ r: ink, g: ink, b: ink });
+    expect(alpha).toBeGreaterThan(0);
+    expect(alpha).toBeLessThan(1);
+  });
+});
+
+describe.each(MODES.filter((mode) => mode.moreContrast))("$name rings", (mode) => {
+  const winners = cascade(mode);
+
+  it.each(MORE_CONTRAST_RINGS)("draws %s in solid %s", (ring, border) => {
+    expect(ringColour(winners, ring)).toEqual(opaque(winners, border));
+  });
+});
+
+describe("the lightness and ring checks", () => {
+  const white = { r: 1, g: 1, b: 1, alpha: 1 };
+  const black = { r: 0, g: 0, b: 0, alpha: 1 };
+
+  it("measure L* from black to white, and blend a ring over its surface", () => {
+    expect(lightness(black)).toBe(0);
+    expect(lightness(white)).toBeCloseTo(100, 10);
+    expect(lightness({ r: 0.5, g: 0.5, b: 0.5, alpha: 1 })).toBeCloseTo(53.39, 2);
+    expect(over({ ...black, alpha: 0.25 }, white)).toEqual({ r: 0.75, g: 0.75, b: 0.75, alpha: 1 });
+  });
+
+  it("read a ring from a token or a shadow's first layer, and refuse a shadow with none", () => {
+    const winners = new Map(
+      Object.entries({
+        "--edge": "rgb(0 0 0 / 0.15)",
+        "--card-shadow": "inset 0 0 0 1px var(--edge), 0 1px 2px rgb(0 0 0 / 0.06)",
+        "--drop": "0 10px 20px -8px rgb(0 0 0 / 0.4)",
+      }).map(([name, value]) => [name, { file: "x.css", block: ":root", at: [], name, value }]),
+    );
+    const edge = { r: 0, g: 0, b: 0, alpha: 0.15 };
+    expect(ringColour(winners, "--edge")).toEqual(edge);
+    expect(ringColour(winners, "--card-shadow")).toEqual(edge);
+    expect(() => ringColour(winners, "--drop")).toThrow("not a hex, rgba() or rgb() sRGB colour");
   });
 });

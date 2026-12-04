@@ -13,10 +13,10 @@ What a user touches today:
 - **The site**, `next dev`: the home screen `/`; and its production build, `npm run build` and `npm run start`.
 - **The change checks**, `npm run db:generate`, `stock-reads`, `bench:suggest` and `ci:usage`, and Scryfall's side of a search, `scryfall:search` and `side-by-side`.
 
-Everything goes through one helper, `.claude/skills/verify-localcardboard/scripts/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
+Everything goes through one helper, `src/tools/lcb-verify.sh` (`$V` below). It gives each checkout one run: a throwaway database named for the checkout, a dev site on a port of its own, and an evidence folder outside the repository.
 
 ```sh
-V=.claude/skills/verify-localcardboard/scripts/lcb-verify.sh
+V=src/tools/lcb-verify.sh
 ```
 
 Read [`features/README.md`](features/README.md) before driving, then the feature's own file for its recipe.
@@ -112,4 +112,3 @@ Run cleanup after a failed attempt too. Then check: `$V doctor` says the databas
 - Postgres here gives non-superusers 57 of its 60 connections, as `superuser_reserved_connections` keeps 3. Every agent shares those 57. Don't run several searches at once from one run alongside tests in another. While all 57 are taken, a command that asks Postgres stops with psql's `remaining connection slots are reserved` error instead of calling a database missing or acting on a count it didn't get; run it again once a slot is free.
 - `side-by-side` without `--ours`, `scryfall:search`, and the nightly imports call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, and run each at most once per proof.
 - There is no search, card or shop screen yet. When one is added, add its feature file and drive it with `page` and agent-browser.
-- Keep this skill and the feature map current with `/maintain-verification-skill`.

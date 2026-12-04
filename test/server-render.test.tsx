@@ -452,6 +452,34 @@ describe("each ready-made component", () => {
     expect(Object.keys(COMPONENTS).sort()).toEqual(files.toSorted());
   });
 
+  // shadcn's naming (design-system skill): a kebab-case file and PascalCase components,
+  // beside camelCase hooks (useComboboxAnchor) and cva helpers (buttonVariants).
+  it("names each file in kebab case, and each component it exports in PascalCase", async () => {
+    const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+    const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
+    const NOT_COMPONENT = /^use[A-Z][A-Za-z0-9]*$|^[a-z][A-Za-z0-9]*Variants$/;
+    expect(files.filter((file) => !KEBAB.test(file))).toEqual([]);
+    const misnamed: string[] = [];
+    for (const file of files) {
+      const exported = Object.keys(await import(`../src/components/ui/${file}.tsx`));
+      expect(exported.length, file).toBeGreaterThan(0);
+      misnamed.push(
+        ...exported
+          .filter((name) => !PASCAL.test(name) && !NOT_COMPONENT.test(name))
+          .map((name) => `${file}: ${name}`),
+      );
+    }
+    expect(misnamed).toEqual([]);
+    expect(["input-group", "inputGroup", "Input_Group"].filter((name) => KEBAB.test(name))).toEqual(
+      ["input-group"],
+    );
+    expect(
+      ["Button", "buttonVariants", "useButton", "button", "Button_Base", "draw"].filter(
+        (name) => PASCAL.test(name) || NOT_COMPONENT.test(name),
+      ),
+    ).toEqual(["Button", "buttonVariants", "useButton"]);
+  });
+
   // outtrue's index-in-sync counts a file named anywhere in the index, and checks only
   // the last part of a row's path, so a row can go or name a wrong folder unseen.
   it("has a row of its own in src/components/INDEX.md, ending with its import path", () => {

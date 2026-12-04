@@ -145,7 +145,7 @@ describe("Scryfall's fences", () => {
     expect(files).toEqual(
       expect.arrayContaining([
         "package.json",
-        ".claude/skills/verify-localcardboard/scripts/lcb-verify.sh",
+        "src/tools/lcb-verify.sh",
         "oxlint-local-rules.mjs",
         "src/tools/build-commissioner-woff2.py",
       ]),

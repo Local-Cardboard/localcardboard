@@ -34,11 +34,12 @@ import {
   type SearchReading,
   type Term,
 } from "@/lib/search/reader";
-import { canonicalValue, isSwitchOption } from "@/lib/search/words";
+import { canonicalValue, isSwitchOption, searchWords } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 import {
   CHECKED_DISPLAY_OPTION_KEYS,
   CLEARS,
+  inEffect,
   optionsBesides,
   outline,
   PIECES,
@@ -597,6 +598,111 @@ it("records a scope run in parts only once every part has held on the same files
     expect((await proveIn(checkout, "--check-record", "--record-file", file)).code).toBe(0);
   });
 }, 60_000);
+
+// A run of the tool as a process of its own, so several finish together: `waiting` settles
+// once it says it waits for the record's lock, and fails if it ends first.
+function startPart(checkout: string, part: string, file: string) {
+  const tool = resolve(checkout, "src/tools/prove-search-text.mjs");
+  const args = [tool, "--workers", "2", "--part", part, "--write-record", "--record-file", file];
+  const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+  child.stderr.setEncoding("utf8");
+  const ended = once(child, "close").then(([code]) => ({ code: code as number, out, err }));
+  const waiting = new Promise<void>((resolve, reject) => {
+    child.stderr.on("data", (chunk: string) => {
+      err += chunk;
+      if (err.includes(`Waiting for ${file}.lock`)) resolve();
+    });
+    void ended.then(() => reject(new Error(`part ${part} ended without waiting:\n${out}${err}`)));
+  });
+  waiting.catch(() => {});
+  return { child, waiting, ended };
+}
+
+it("keeps every part that finishes together, and takes over a lock its run left", async () => {
+  await inCheckoutCopy(async (checkout) => {
+    await replaceIn(checkout, {
+      file: "src/tools/prove-search-text.ts",
+      find: "const MAX_PIECES = 4;",
+      replace: "const MAX_PIECES = 2;",
+    });
+    const file = join(checkout, "coverage.json");
+    const lock = `${file}.lock`;
+    const held = async () =>
+      (
+        JSON.parse(await readFile(file, "utf8")) as {
+          parts?: { usual?: { held: { part: number }[] } };
+        }
+      ).parts?.usual?.held.map(({ part }) => part);
+
+    // This process holds the lock until all three parts wait for it, then lets them go at once.
+    await writeFile(lock, String(process.pid));
+    const parts = ["1/4", "2/4", "3/4"].map((part) => startPart(checkout, part, file));
+    try {
+      await Promise.all(parts.map(({ waiting }) => waiting));
+      expect(await readdir(checkout)).not.toContain("coverage.json");
+      await rm(lock);
+      for (const { code, err } of await Promise.all(parts.map(({ ended }) => ended))) {
+        expect({ code, err }).toEqual({ code: 0, err: expect.stringMatching(/^Waiting for /) });
+      }
+    } finally {
+      for (const { child } of parts) child.kill();
+    }
+    expect(await held()).toEqual([1, 2, 3]);
+
+    // A lock naming a process that has ended is taken over.
+    const { pid: ended } = spawnSync(process.execPath, ["-e", ""]);
+    await writeFile(lock, String(ended));
+    const last = await proveIn(checkout, "--part", "4/4", "--write-record", "--record-file", file);
+    expect(last).toMatchObject({ code: 0, err: "" });
+    expect(last.out).toContain(`Wrote the usual entry to ${file}, from its 4 parts.`);
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+      usual: { texts: textsOfUpTo(2).length },
+    });
+    expect((await readdir(checkout)).filter((name) => name.startsWith("coverage.json"))).toEqual([
+      "coverage.json",
+    ]);
+  });
+}, 60_000);
+
+// The display options the search screens can't set or clear, each with why.
+const NOT_EDITED: Record<string, string> = {
+  display: "search builds none of its values: it only changes the layout of Scryfall's own pages",
+};
+
+it("clears every display option, and knows each of its built values in effect", () => {
+  const builtValues = (word: string) =>
+    Object.entries(searchWords[word]!.values ?? {})
+      .filter(([, value]) => value.built)
+      .map(([name]) => name);
+  const options = Object.keys(searchWords).filter(
+    (word) => searchWords[word]!.kind === "display-option",
+  );
+  const stale = Object.keys(NOT_EDITED).filter(
+    (word) => !options.includes(word) || builtValues(word).length > 0,
+  );
+  expect(stale).toEqual([]);
+
+  const edited = options.filter((word) => !(word in NOT_EDITED));
+  const cleared = CLEARS.map(({ word, value }) => `${word}:${value ?? ""}`);
+  const wanted = edited.flatMap((word) =>
+    isSwitchOption(word) ? builtValues(word).map((value) => `${word}:${value}`) : [`${word}:`],
+  );
+  expect(cleared.toSorted()).toEqual(wanted.toSorted());
+
+  const unseen = edited.flatMap((word) =>
+    builtValues(word)
+      .filter((value) => {
+        const reading = readAnyLength(setDisplayOption("t:b", word, value));
+        return !inEffect(displayOptionsOf(reading), word, value);
+      })
+      .map((value) => `${word}:${value}`),
+  );
+  expect(edited.flatMap(builtValues).length).toBeGreaterThan(edited.length);
+  expect(unseen).toEqual([]);
+});
 
 it("visits the exact same multiset of texts as a nested piece enumeration", () => {
   for (const most of [0, 1, 2, 3]) {

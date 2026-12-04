@@ -25,10 +25,20 @@
 // branch moved. After the transaction it restores missing heads that a worktree started
 // using during the move. It prints a command to restore the remaining missing heads.
 // It keeps the bundle if the transaction was interrupted or the recovery check fails.
+// It refuses a --bundle or --unpushed file inside the repository or any of its worktrees,
+// as a branch's commits can name private work.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -135,6 +145,30 @@ function branches(): Branch[] {
 
 function worktreeLines(): string[] {
   return lines(git(["worktree", "list", "--porcelain"]));
+}
+
+// The main checkout first, then each worktree.
+function checkouts(): string[] {
+  const prefix = "worktree ";
+  return worktreeLines()
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => line.slice(prefix.length));
+}
+
+// The path with every symlink in its folders followed, for a file that may not exist yet.
+function realPath(path: string): string {
+  const missing: string[] = [];
+  let found = path;
+  while (!existsSync(found)) {
+    missing.unshift(basename(found));
+    found = dirname(found);
+  }
+  return join(realpathSync(found), ...missing);
+}
+
+function isInside(path: string, folder: string): boolean {
+  const way = relative(realPath(folder), realPath(path));
+  return way === "" || (way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way));
 }
 
 function commonDir(): string {
@@ -496,7 +530,20 @@ function prune(argv: string[]): number {
   const bundle = options.bundle && resolve(options.bundle);
   const unpushedFile = options.unpushed && resolve(options.unpushed);
   try {
-    const repo = worktreeLines()[0]!.slice("worktree ".length);
+    const trees = checkouts();
+    for (const [flag, file] of [
+      ["--bundle", bundle],
+      ["--unpushed", unpushedFile],
+    ] as const) {
+      const tree = file && trees.find((folder) => isInside(file, folder));
+      if (tree) {
+        console.error(
+          `${flag} ${file} is inside the checkout ${tree}: give a file outside the repository and its worktrees, as a branch's commits can name private work.\n${USAGE}`,
+        );
+        return 2;
+      }
+    }
+    const repo = trees[0]!;
     const facts = gatherFacts();
     const sorted = sortBranches(facts);
     report(sorted, facts.threads);
