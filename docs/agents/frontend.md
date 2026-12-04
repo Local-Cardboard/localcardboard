@@ -7,7 +7,7 @@ Read [the design rules](../../DESIGN.md) before changing anything a player or sh
   - **Looks:** `DESIGN.md`.
   - **Motion:** the transitions.dev skills (`transitions-dev`, `transitions-polish`, `transitions-pro`). Emil Kowalski's `choreograph` and `gestures` cover what those leave out, and lose to them where they disagree.
   - **Phones:** Emil's `mobile-native`, within the browser floor below.
-  - **What `DESIGN.md` leaves open:** Emil's `design-foundations`, `surfaces`, `typography`, `ui-polish` and `touch-and-accessibility`, with `ui-review` to review a change. They advise and never fill a key `DESIGN.md` marks **Not decided**. On colour, decision 128 and `better-colors` win over them.
+  - **What `DESIGN.md` leaves open:** Emil's `surfaces`, `typography`, `ui-polish` and `touch-and-accessibility`, with `ui-review` to review a change. They advise and never fill a key `DESIGN.md` marks **Not decided**. On colour, decision 128 and `better-colors` win over them.
   - **Animation speed:** `animation-performance`.
 - For a component shadcn lacks, read `node_modules/@ui-sdk/react/docs/llms.txt`.
 - Support Safari 16.4, Chrome 111 and Firefox 128 and later (decision 91). Use Baseline Widely available features freely. Use Newly available features only as enhancements the page works without. Avoid features only one browser supports.
