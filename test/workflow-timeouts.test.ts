@@ -42,7 +42,7 @@ it("runs the required CI check on every PR and push to main", () => {
   }
 });
 
-const LONGER_ON_PRS = ["ci.yml: ci", "every-word.yml: every-word"];
+const LONGER_ON_PRS = ["ci.yml: ci"];
 
 it("keeps each job a PR or push starts within 5 minutes", () => {
   const queue = [...workflows].filter(([, { on }]) => "pull_request" in on || "push" in on);
