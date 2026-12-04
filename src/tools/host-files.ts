@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdir, realpath } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
 
 export interface Ran {
   status: number;
@@ -92,13 +92,23 @@ export async function privateFiles(home: string, instances: string[]) {
 }
 
 export async function secretPaths(home: string, instances: string[]): Promise<string[]> {
+  const realHome = (await orMissing(realpath(home))) ?? home;
   const { files } = await privateFiles(home, instances);
   const paths = [
     ...files,
     ...[...PRIVATE_FOLDERS, ...TOKEN_HOLDERS].map((path) => join(home, path)),
   ];
-  const real = await Promise.all(paths.map((path) => orMissing(realpath(path))));
-  return real.filter((path) => path !== undefined);
+  const found = new Set<string>();
+  await Promise.all(
+    paths.map(async (path) => {
+      if ((await orMissing(lstat(path))) === undefined) return;
+      const parent = await orMissing(realpath(dirname(path)));
+      found.add(parent ? join(parent, basename(path)) : join(realHome, relative(home, path)));
+      const real = await orMissing(realpath(path));
+      if (real !== undefined) found.add(real);
+    }),
+  );
+  return [...found];
 }
 
 export async function antigravityInstances(home: string): Promise<string[]> {

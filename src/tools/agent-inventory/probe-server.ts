@@ -20,12 +20,18 @@ export async function probeServer() {
       } catch {
         return void response.writeHead(405).end();
       }
-      if (!isObject(parsed) || typeof parsed.method !== "string") {
+      if (!isObject(parsed) || parsed.jsonrpc !== "2.0" || typeof parsed.method !== "string") {
         return void response.writeHead(400).end();
       }
       const message = parsed;
+      if (message.id === undefined) {
+        if (message.method === "initialize") return void response.writeHead(400).end();
+        return void response.writeHead(202).end();
+      }
+      if (typeof message.id !== "string" && typeof message.id !== "number") {
+        return void response.writeHead(400).end();
+      }
       settle(true);
-      if (message.id === undefined) return void response.writeHead(202).end();
       const params = isObject(message.params) ? message.params : {};
       const result =
         message.method === "initialize"

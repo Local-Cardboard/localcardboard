@@ -476,6 +476,25 @@ antigravity = "t3"
     expect(planMismatch.problems).toContain(
       'T3\'s docs holds a registered OAuth client, though the inventory sets sign_in = "key"; remove that OAuth client in T3\'s settings or set sign_in = "oauth"',
     );
+
+    const movedToProject = parseInventory(`version = 1
+[mcp.paper]
+url = "https://mcp.paper.design/"
+sign_in = "oauth"
+project = "~/repo"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+`);
+    const movePlan = planMcp(paths, movedToProject, matched);
+    expect(
+      movePlan.steps.filter(
+        (s) => (s.do === "t3-set" || s.do === "t3-remove") && s.name === "paper",
+      ),
+    ).toEqual([]);
+    expect(movePlan.problems).toContain(
+      "T3's paper holds a registered OAuth client; moving it between T3 scopes loses that registration, so re-register it in T3's settings first",
+    );
   });
 });
 
@@ -667,6 +686,35 @@ antigravity = "own"
     expect(await readlink(instanceFile)).toBe(canonicalFile);
     expect(await plan(paths, inventory, ["mcp"])).toEqual({ steps: [], problems: [] });
   });
+
+  it("does not link onto itself when the instance config folder links to ~/.gemini/config", async () => {
+    const instanceDir = ".t3/userdata/providers/antigravity/shared";
+    const canonicalConfig = join(home, ".gemini/config");
+    const inventory = parseInventory(`version = 1
+[mcp.context7]
+url = "https://mcp.context7.com/mcp"
+sign_in = "oauth"
+antigravity = "own"
+`);
+    await put(
+      ".gemini/config/mcp_config.json",
+      JSON.stringify({ mcpServers: { context7: { serverUrl: "https://mcp.context7.com/mcp" } } }),
+    );
+    await mkdir(join(home, instanceDir), { recursive: true });
+    await symlink(canonicalConfig, join(home, instanceDir, "config"));
+    const paths = await pathsFor(home);
+    expect(await plan(paths, inventory, ["mcp"])).toEqual({ steps: [], problems: [] });
+    await runMcpStep(
+      paths.mcp,
+      {
+        do: "antigravity-link",
+        link: join(home, instanceDir, "config/mcp_config.json"),
+        target: join(canonicalConfig, "mcp_config.json"),
+      },
+      process.env,
+    );
+    expect((await lstat(join(canonicalConfig, "mcp_config.json"))).isFile()).toBe(true);
+  });
 });
 
 describe("Codex's own server entry", () => {
@@ -740,6 +788,12 @@ describe("Codex's own server entry", () => {
     const replacedTop = withCodexServer("config.toml", topLevelInline, "linear", web);
     expect(replacedTop).toContain('model = "x"');
     expect(replacedTop).toContain('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"');
+
+    const sealedInline =
+      'model = "x"\nmcp_servers = { paper = { url = "https://mcp.paper.design/" } }\n';
+    const addedToSealed = withCodexServer("config.toml", sealedInline, "linear", web);
+    expect(addedToSealed).toContain('[mcp_servers.paper]\nurl = "https://mcp.paper.design/"');
+    expect(addedToSealed).toContain('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"');
   });
 });
 
@@ -1515,6 +1569,22 @@ beta = { agents = ["antigravity"] }
     expect(withCodexOff("config.toml", text, owned, [])).toBe("");
   });
 
+  it("clears and updates owned entries stored as an inline skills.config array", () => {
+    const inlineSection =
+      '[skills]\nconfig = [{ path = "/h/.agents/skills/alpha/SKILL.md", enabled = false }]\n';
+    expect(withCodexOff("config.toml", inlineSection, owned, [])).toBe("");
+
+    const mixedTop =
+      'skills = { extra = true, config = [{ path = "/h/.agents/skills/alpha/SKILL.md", enabled = false }, { name = "keep", enabled = false }] }\n';
+    const updated = withCodexOff("config.toml", mixedTop, owned, [
+      "/h/.agents/skills/beta/SKILL.md",
+    ]);
+    expect(updated).toContain("extra = true");
+    expect(updated).toContain('name = "keep"');
+    expect(updated).toContain('path = "/h/.agents/skills/beta/SKILL.md"');
+    expect(updated).not.toContain("/alpha/");
+  });
+
   it("names a skill Codex or T3 switches off by name, though the inventory gives it out", async () => {
     await put(
       ".codex/config.toml",
@@ -1881,7 +1951,35 @@ describe("a backup", () => {
       { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
     ]);
 
-    // Once T3's server is removed, rollback asks for a fresh secretRef rather than stored: true.
+    // Once T3's server is removed or swapped to another clientId, rollback asks for a fresh secretRef.
+    await put(
+      ".t3/userdata/settings.json",
+      JSON.stringify({
+        mcpServers: {
+          g: {
+            transport: {
+              url: "https://g.example/",
+              oauth: { clientId: "other-id", clientSecret: "S2" },
+            },
+          },
+        },
+      }),
+    );
+    const swapped = await rollback(await pathsFor(home), folder, process.env);
+    expect(swapped.forAgent).toEqual([
+      {
+        name: "g",
+        server: {
+          url: "https://g.example/",
+          oauth: {
+            clientId: "id",
+            clientSecret: { secretRef: "<secretRef from request_secret>" },
+          },
+        },
+      },
+      { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
+    ]);
+
     await put(".t3/userdata/settings.json", JSON.stringify({ mcpServers: {} }));
     const restored = await rollback(await pathsFor(home), folder, process.env);
     expect(restored.forAgent).toEqual([
@@ -1915,9 +2013,18 @@ describe("a backup", () => {
       expect(listing.stdout).toContain(".claude/plugins/data/mem0-mem0-plugins/state.json");
       expect(listing.stdout).not.toContain("api-key");
 
-      await put(".claude/plugins/data/mem0-mem0-plugins/api-key", "secret-v2");
+      // Rotate api-key to a symlink pointing at an external vault file.
+      const vaultKey = join(parent, "vault-mem0-key");
+      await writeFile(vaultKey, "secret-v2");
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+      await symlink(vaultKey, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
       await put(".claude/plugins/data/mem0-mem0-plugins/state.json", '{"ok":false}');
       await rollback(await pathsFor(linked), folder, process.env);
+      expect(
+        (
+          await lstat(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"))
+        ).isSymbolicLink(),
+      ).toBe(true);
       expect(
         await readFile(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"), "utf8"),
       ).toBe("secret-v2");
@@ -1945,6 +2052,16 @@ describe("the loopback probe server", () => {
       expect(badNull.status).toBe(400);
       const badEmpty = await fetch(probe.url, { method: "POST", body: "{}" });
       expect(badEmpty.status).toBe(400);
+      const badInitNoRpc = await fetch(probe.url, {
+        method: "POST",
+        body: JSON.stringify({ method: "initialize" }),
+      });
+      expect(badInitNoRpc.status).toBe(400);
+      const badInitNoId = await fetch(probe.url, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", method: "initialize" }),
+      });
+      expect(badInitNoId.status).toBe(400);
       expect(await probe.reached(0.05)).toBe(false);
 
       const good = await fetch(probe.url, {

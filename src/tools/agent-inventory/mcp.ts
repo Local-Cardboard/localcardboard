@@ -82,6 +82,8 @@ export interface AgyFile {
   exists: boolean;
   /** Where the file leads when it is a link. */
   link?: string;
+  /** Physical directory of this config, used to avoid linking a file onto itself. */
+  dir?: string;
   servers: Map<string, { transport?: Transport; disabled: boolean; extra: boolean }>;
 }
 
@@ -369,7 +371,14 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
       servers.set(name, { transport: agyTransport(server), disabled, extra });
     }
     const link = await linkOf(file);
-    antigravity.push({ file, exists: config !== undefined, ...(link ? { link } : {}), servers });
+    const dir = await realpath(dirname(file)).catch(() => undefined);
+    antigravity.push({
+      file,
+      exists: config !== undefined,
+      ...(link ? { link } : {}),
+      ...(dir ? { dir } : {}),
+      servers,
+    });
   }
 
   const caches: McpState["caches"] = [];
@@ -513,7 +522,21 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     wanted.set(server.name, { project, want });
   }
   const blockedT3 = new Set<string>();
+  const oauthElsewhere = new Map<string, T3Entry>();
+  for (const entry of state.t3) {
+    if (!entry.oauth) continue;
+    const keep = wanted.get(entry.name);
+    if (keep && !sameProject(keep.project, entry.project)) oauthElsewhere.set(entry.name, entry);
+  }
   for (const [name, { project, want }] of wanted) {
+    const elsewhere = oauthElsewhere.get(name);
+    if (elsewhere) {
+      problems.push(
+        `T3's ${name} holds a registered OAuth client${elsewhere.project ? ` for ${elsewhere.project.folder || elsewhere.project.id}` : ""}; moving it between T3 scopes loses that registration, so re-register it in T3's settings first`,
+      );
+      blockedT3.add(name);
+      continue;
+    }
     const entry = state.t3.find((e) => e.name === name && sameProject(e.project, project));
     if (entry?.oauth && want.signIn !== "oauth") {
       problems.push(
@@ -527,7 +550,7 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
   }
   for (const entry of state.t3) {
     const keep = wanted.get(entry.name);
-    if (unresolved.has(entry.name)) continue;
+    if (unresolved.has(entry.name) || oauthElsewhere.has(entry.name)) continue;
     if (!keep || !sameProject(keep.project, entry.project))
       steps.push({ do: "t3-remove", name: entry.name, project: entry.project });
   }
@@ -628,9 +651,14 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     });
   if (canonicalPath && needed) {
     if (!written) steps.push({ do: "antigravity-write", file: canonicalPath, servers: own });
-    for (const file of instanceFiles)
-      if (file.link !== canonicalPath)
+    for (const file of instanceFiles) {
+      const sameEntry =
+        canonical?.dir !== undefined &&
+        file.dir === canonical.dir &&
+        basename(file.file) === basename(canonicalPath);
+      if (!sameEntry && file.link !== canonicalPath)
         steps.push({ do: "antigravity-link", link: file.file, target: canonicalPath });
+    }
   }
 
   // agy keeps a server's tool list after the server goes; a stale one would pass for loaded.
@@ -804,6 +832,16 @@ export async function runMcpStep(paths: McpPaths, step: McpStep, env: NodeJS.Pro
     }
     case "antigravity-link": {
       await mkdir(dirname(step.link), { recursive: true });
+      const [linkDir, targetDir] = await Promise.all([
+        realpath(dirname(step.link)).catch(() => undefined),
+        realpath(dirname(step.target)).catch(() => undefined),
+      ]);
+      if (
+        linkDir !== undefined &&
+        linkDir === targetDir &&
+        basename(step.link) === basename(step.target)
+      )
+        return;
       // One fixed name, so a run that stopped midway leaves nothing the next run won't clear.
       const staging = `${step.link}.inventory-link`;
       await rm(staging, { force: true });

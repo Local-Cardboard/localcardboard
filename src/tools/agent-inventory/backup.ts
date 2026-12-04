@@ -311,7 +311,7 @@ function restoreT3Call(call: T3CallArgs, live: T3Entry | undefined): T3CallArgs 
     isObject(call.server.oauth) &&
     isObject(call.server.oauth.clientSecret) &&
     call.server.oauth.clientSecret.stored === true &&
-    !live?.oauth?.hasSecret
+    !(live?.oauth?.hasSecret && live.oauth.clientId === call.server.oauth.clientId)
   ) {
     next.oauth = { ...call.server.oauth, clientSecret: { secretRef: SECRET_PLACEHOLDER } };
   }

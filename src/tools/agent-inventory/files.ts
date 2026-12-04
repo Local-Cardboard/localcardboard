@@ -91,17 +91,28 @@ export function tomlHeaderKeys(name: string): string[] {
 
 /**
  * Removes every TOML assignment targeting `section.<key>` from top-level dotted keys, inline
- * tables, or a `[section]` table, returning the remaining lines and any sibling entries displaced
- * from a top-level inline table.
+ * tables, or a `[section]` table, returning the remaining lines, any sibling entries displaced
+ * from a sealed top-level inline table, and the removed values.
  */
 export function withoutTomlMember(
   lines: string[],
   section: string,
   key: string,
-): { lines: string[]; displaced: string[] } {
+  { array = false, adding = true }: { array?: boolean; adding?: boolean } = {},
+): { lines: string[]; displaced: string[]; removed: unknown[] } {
   const out: string[] = [];
   const displaced: Json = {};
+  const removedValues: unknown[] = [];
   const isBlankOrComment = (line: string) => /^\s*(#.*)?$/.test(line);
+  const sealsSection = (chunk: string) => {
+    const header = array ? `[[${section}.${key}]]` : `[${section}.${key}]`;
+    try {
+      parseToml(`${chunk}\n${header}\n`);
+      return false;
+    } catch {
+      return true;
+    }
+  };
 
   const filterBody = (body: string[], inSection: boolean) => {
     const kept: string[] = [];
@@ -114,10 +125,12 @@ export function withoutTomlMember(
         continue;
       }
       let parsed: Json | undefined;
+      let chunk = "";
       let end = i + 1;
       for (; end <= body.length; end++) {
+        chunk = body.slice(i, end).join("\n");
         try {
-          parsed = parseToml(body.slice(i, end).join("\n"));
+          parsed = parseToml(chunk);
           break;
         } catch {
           // Multi-line assignment continues onto the next line.
@@ -129,22 +142,22 @@ export function withoutTomlMember(
         continue;
       }
       if (inSection && Object.hasOwn(parsed, key)) {
+        removedValues.push(parsed[key]);
         removed = true;
         i = end;
         continue;
       }
-      if (
-        !inSection &&
-        Object.hasOwn(parsed, section) &&
-        isObject(parsed[section]) &&
-        Object.hasOwn(parsed[section], key)
-      ) {
-        for (const [sibling, value] of Object.entries(parsed[section])) {
-          if (sibling !== key) displaced[sibling] = value;
+      if (!inSection && Object.hasOwn(parsed, section) && isObject(parsed[section])) {
+        const hasKey = Object.hasOwn(parsed[section], key);
+        if (hasKey || (adding && sealsSection(chunk))) {
+          if (hasKey) removedValues.push(parsed[section][key]);
+          for (const [sibling, value] of Object.entries(parsed[section])) {
+            if (sibling !== key) displaced[sibling] = value;
+          }
+          removed = true;
+          i = end;
+          continue;
         }
-        removed = true;
-        i = end;
-        continue;
       }
       kept.push(...body.slice(i, end));
       i = end;
@@ -187,7 +200,7 @@ export function withoutTomlMember(
           .trimEnd()
           .split("\n")
       : [];
-  return { lines: out, displaced: displacedLines };
+  return { lines: out, displaced: displacedLines, removed: removedValues };
 }
 
 export function tableEnd(lines: string[], start: number): number {

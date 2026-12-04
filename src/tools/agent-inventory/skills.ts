@@ -13,7 +13,7 @@ import {
   cp,
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { parseDocument } from "yaml";
 import {
   checkedTomlEdit,
@@ -23,6 +23,7 @@ import {
   readConfig,
   tomlHeaderKeys,
   withoutTables,
+  withoutTomlMember,
   writeAtomically,
   type Json,
 } from "./files";
@@ -578,7 +579,7 @@ export function withCodexOff(
   const wanted = new Set(paths);
   const replaced = (path: string | undefined, enabled: boolean | undefined) =>
     path !== undefined && owned(path) && (enabled === false || wanted.has(path));
-  const lines = withoutTables(text.split("\n"), (header, body) => {
+  const stripped = withoutTables(text.split("\n"), (header, body) => {
     const keys = header.array ? tomlHeaderKeys(header.name) : [];
     if (keys.length !== 2 || keys[0] !== "skills" || keys[1] !== "config") return false;
     let entry: Json;
@@ -592,7 +593,29 @@ export function withCodexOff(
       typeof entry.enabled === "boolean" ? entry.enabled : undefined,
     );
   });
+  const { lines, displaced, removed } = withoutTomlMember(stripped, "skills", "config", {
+    array: true,
+    adding: paths.length > 0,
+  });
+  const keptInline = removed
+    .flatMap((value) => (Array.isArray(value) ? value : []))
+    .filter(
+      (entry) =>
+        !(
+          isObject(entry) &&
+          typeof entry.path === "string" &&
+          replaced(entry.path, typeof entry.enabled === "boolean" ? entry.enabled : undefined)
+        ),
+    );
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+  if (displaced.length > 0) lines.push(...(lines.length > 0 ? [""] : []), ...displaced);
+  if (keptInline.length > 0)
+    lines.push(
+      ...(lines.length > 0 ? [""] : []),
+      ...stringifyToml({ skills: { config: keptInline } })
+        .trimEnd()
+        .split("\n"),
+    );
   for (const path of paths)
     lines.push(
       ...(lines.length > 0 ? [""] : []),
