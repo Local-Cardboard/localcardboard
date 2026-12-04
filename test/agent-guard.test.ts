@@ -159,6 +159,62 @@ describe("the shell guard's rules", () => {
     }
   });
 
+  it("stops a folder copy, move or delete that reaches the guard's files through a symlinked folder above them", () => {
+    const start = mkdtempSync(join(root, "guard-trees-"));
+    const made = makeHome(start, table.layout);
+    const treeHome = made.home;
+    for (const file of [
+      ".local/share/lcb-agent-guard/mode.json",
+      ".codex/hooks.json",
+      ".codex/rules/lcb.rules",
+      ".codex/notes.txt",
+    ]) {
+      mkdirSync(join(treeHome, file, ".."), { recursive: true });
+      writeFileSync(join(treeHome, file), "placeholder\n");
+    }
+    const links = join(start, "links");
+    const empty = join(start, "empty");
+    mkdirSync(links);
+    mkdirSync(empty);
+    for (const [link, target] of [
+      ["codex", join(treeHome, ".codex")],
+      ["share", join(treeHome, ".local/share")],
+      ["home", treeHome],
+      ["repo", join(treeHome, "localcardboard")],
+    ]) {
+      symlinkSync(target!, join(links, link!));
+    }
+    const rules = (command: string) =>
+      DIALECTS.map((dialect) =>
+        decide(dialect, payload(dialect, command, made.worktree), { mode: ENFORCE, home: treeHome })
+          .hits.map((hit) => hit.rule)
+          .join(" "),
+      );
+    for (const command of [
+      `rsync -a --delete ${empty}/ ${links}/codex/`,
+      `rsync -a --delete ${empty}/ ${links}/home/.codex/rules/`,
+      `cp -r ${empty}/. ${links}/share/`,
+      `cp -r ${empty}/. ${links}/repo/`,
+      `rm -rf ${links}/codex/`,
+      `rm -r ${links}/share/`,
+      `mv ${links}/codex/rules /tmp/old-rules`,
+      `mv ${links}/home/.codex /tmp/old-codex`,
+    ]) {
+      expect(rules(command), command).toContain("G1");
+    }
+    for (const command of [
+      `rm -rf ${links}/codex`,
+      `mv ${links}/share ${links}/old-share`,
+      `rsync -a ${links}/codex/ /tmp/codex-backup/`,
+      `cp ${empty}/../links/codex/notes.txt /tmp/notes.txt`,
+      `cp notes.txt ${links}/codex/`,
+      `rm ${links}/codex/notes.txt`,
+      `mv ${links}/codex/notes.txt ${links}/codex/notes.old`,
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => ""));
+    }
+  });
+
   it("keeps a known secret when a find path search exceeds the listing limit", () => {
     const start = mkdtempSync(join(home, "find-limit-"));
     const files = join(start, "files");

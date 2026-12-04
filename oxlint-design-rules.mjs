@@ -205,10 +205,22 @@ function classStrings(node, sourceCode, objects = "keys", visiting = new Set(), 
   }
 }
 
-// A fallback class covers a string only where it applies whenever that string does.
-function coveredBy(fallbacks, string) {
-  return fallbacks.some((fallback) =>
-    fallback.conditions.every((condition) => string.conditions.includes(condition)),
+// Each fallback class (overscroll-contain, forced-colors:outline) in a class list, with its
+// string's JavaScript conditions and its own Tailwind variants.
+function fallbacksIn(strings, isFallback) {
+  return strings.flatMap(({ conditions, tokens }) =>
+    tokens.filter(isFallback).map((token) => ({ conditions, variants: variantsOf(token) })),
+  );
+}
+
+// A fallback covers a class only where it applies whenever that class does: its conditions
+// and its variants are all the class's own, bar the variants the fallback must `add`.
+function coveredBy(fallbacks, string, token, add = []) {
+  const variants = variantsOf(token);
+  return fallbacks.some(
+    (fallback) =>
+      fallback.conditions.every((condition) => string.conditions.includes(condition)) &&
+      fallback.variants.every((variant) => add.includes(variant) || variants.includes(variant)),
   );
 }
 
@@ -493,7 +505,40 @@ function enclosingElement(opening, test) {
   return null;
 }
 
-const CONTROLS = new Set(["Button", "ButtonBase", "a", "button", "input", "select", "textarea"]);
+// The elements a player presses or types into, and the src/components/ui/ parts and Next's
+// Link that render them.
+const CONTROLS = new Set([
+  "a",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "Button",
+  "ButtonBase",
+  "Combobox",
+  "ComboboxChip",
+  "ComboboxChipsInput",
+  "ComboboxInput",
+  "ComboboxItem",
+  "ComboboxTrigger",
+  "Command",
+  "CommandField",
+  "CommandInput",
+  "CommandItem",
+  "CommandRow",
+  "DialogClose",
+  "DialogTrigger",
+  "DrawerClose",
+  "DrawerTrigger",
+  "Input",
+  "InputGroupButton",
+  "InputGroupInput",
+  "InputGroupTextarea",
+  "Link",
+  "PopoverTrigger",
+  "Textarea",
+  "TooltipTrigger",
+]);
 
 const tooltipTextOnly = {
   meta: { type: "problem" },
@@ -572,13 +617,25 @@ function insideClassList(node) {
   return false;
 }
 
+// Tailwind 4's outline utilities that draw one: a style (outline-solid) or a width above zero
+// (outline, outline-2, outline-[1px]). outline-none and outline-hidden turn it off, and an
+// offset or a colour alone draws none.
+function drawsOutline(utility) {
+  const width = /^outline-(?:(\d*\.?\d+)|\[(\d*\.?\d+)[a-z]*\])$/.exec(utility);
+  if (width) return Number(width[1] ?? width[2]) > 0;
+  return /^outline(?:-(?:solid|dashed|dotted|double|\[length:[^\]]+\]|\(length:[^)]+\)))?$/.test(
+    utility,
+  );
+}
+
 const isForcedOutline = (token) =>
-  variantsOf(token).includes("forced-colors") && /^outline(?:-|$)/.test(utilityOf(token));
+  variantsOf(token).includes("forced-colors") && drawsOutline(utilityOf(token));
 
 // Forced colours remove box shadows, so src/app/globals.css outlines the bare shadow-*
 // utilities that draw an edge or a selection. Behind a variant (hover:shadow-card-hover) the
 // class is another one, which that outline misses, so its class list (a className, or cn()
-// and the like outside one) carries a forced-colors:outline of its own.
+// and the like outside one) carries a forced-colors:outline of its own, under no condition
+// or variant the shadow lacks.
 const forcedColorsShadows = {
   meta: { type: "suggestion" },
   create(context) {
@@ -588,16 +645,19 @@ const forcedColorsShadows = {
         ...string,
         tokens: string.text.split(/\s+/).filter(Boolean),
       }));
-      const outlines = strings.filter(({ tokens }) => tokens.some(isForcedOutline));
+      const outlines = fallbacksIn(strings, isForcedOutline);
       for (const string of strings) {
         const token = string.tokens.find(
-          (one) => variantsOf(one).length > 0 && OUTLINED_SHADOWS.has(utilityOf(one)),
+          (one) =>
+            variantsOf(one).length > 0 &&
+            OUTLINED_SHADOWS.has(utilityOf(one)) &&
+            !coveredBy(outlines, string, one, ["forced-colors"]),
         );
-        if (!token || reported.has(string.node) || coveredBy(outlines, string)) continue;
+        if (!token || reported.has(string.node)) continue;
         reported.add(string.node);
         context.report({
           node: string.node,
-          message: `${token} draws a shadow behind a variant, which the forced-colours outline in src/app/globals.css misses. Add forced-colors:outline to the same class list, with no condition or the shadow's own.`,
+          message: `${token} draws a shadow behind a variant, which the forced-colours outline in src/app/globals.css misses. Add forced-colors:outline to the same class list, with no condition or variant the shadow lacks.`,
         });
       }
     };
@@ -716,16 +776,17 @@ const overflowNeedsOverscrollContain = {
         ...string,
         tokens: string.text.split(/\s+/).filter(Boolean),
       }));
-      const contained = strings.filter(({ tokens }) =>
-        tokens.some((token) => OVERSCROLL_CONTAIN.test(utilityOf(token))),
-      );
+      const contained = fallbacksIn(strings, (token) => OVERSCROLL_CONTAIN.test(utilityOf(token)));
       for (const string of strings) {
-        const scrollToken = string.tokens.find((t) => VERTICAL_SCROLL_UTILITY.test(utilityOf(t)));
-        if (!scrollToken || reported.has(string.node) || coveredBy(contained, string)) continue;
+        const scrollToken = string.tokens.find(
+          (token) =>
+            VERTICAL_SCROLL_UTILITY.test(utilityOf(token)) && !coveredBy(contained, string, token),
+        );
+        if (!scrollToken || reported.has(string.node)) continue;
         reported.add(string.node);
         context.report({
           node: string.node,
-          message: `${scrollToken} scrolls without overscroll-contain, so wheel and touch scroll can chain behind it. Add overscroll-contain to the same class list, with no condition or the scroll's own.`,
+          message: `${scrollToken} scrolls without overscroll-contain, so wheel and touch scroll can chain behind it. Add overscroll-contain to the same class list, with no condition or variant the scroll lacks.`,
         });
       }
     };

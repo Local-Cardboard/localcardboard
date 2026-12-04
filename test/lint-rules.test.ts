@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import * as button from "@/components/ui/button";
 import * as combobox from "@/components/ui/combobox";
 import * as command from "@/components/ui/command";
 import * as dialog from "@/components/ui/dialog";
 import * as drawer from "@/components/ui/drawer";
+import * as input from "@/components/ui/input";
 import * as inputGroup from "@/components/ui/input-group";
 import * as popover from "@/components/ui/popover";
+import * as textarea from "@/components/ui/textarea";
 import * as tooltip from "@/components/ui/tooltip";
 import { type Finding, lintAs } from "./lint";
 
@@ -753,11 +756,19 @@ const COMPOSITE = "src/components/shop-stock.tsx";
 
 const withTooltip = (inside: string) =>
   [
+    'import Link from "next/link";',
     'import { Button, ButtonBase } from "@/components/ui/button";',
+    'import { Combobox, ComboboxInput, ComboboxTrigger } from "@/components/ui/combobox";',
+    'import { Command, CommandInput } from "@/components/ui/command";',
+    'import { DialogTrigger } from "@/components/ui/dialog";',
+    'import { Input } from "@/components/ui/input";',
+    'import { InputGroupButton, InputGroupInput } from "@/components/ui/input-group";',
     'import { Kbd } from "@/components/ui/kbd";',
+    'import { PopoverTrigger } from "@/components/ui/popover";',
+    'import { Textarea } from "@/components/ui/textarea";',
     'import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";',
     `export const Probe = () => <><Button>Open</Button><Tooltip><TooltipTrigger>Advanced search</TooltipTrigger><TooltipContent>${inside}</TooltipContent></Tooltip></>;`,
-    "export const parts = [Button, ButtonBase, Kbd];",
+    "export const parts = [Link, Button, ButtonBase, Combobox, ComboboxInput, ComboboxTrigger, Command, CommandInput, DialogTrigger, Input, InputGroupButton, InputGroupInput, Kbd, PopoverTrigger, Textarea];",
     "",
   ].join("\n");
 const controlsInTooltip: [string, string][] = [
@@ -768,6 +779,18 @@ const controlsInTooltip: [string, string][] = [
   ["select", '<select aria-label="Sort" />'],
   ["textarea", '<textarea aria-label="Note" />'],
   ["Button", "<p>Pick colours <span><Button>Open</Button></span></p>"],
+  ["Input", '<Input aria-label="Card name" />'],
+  ["Textarea", '<Textarea aria-label="Deck list" />'],
+  ["Combobox", '<Combobox items={["Sol Ring"]} />'],
+  ["ComboboxInput", '<ComboboxInput aria-label="Card name" />'],
+  ["ComboboxTrigger", "<ComboboxTrigger />"],
+  ["Command", '<Command label="Cards" />'],
+  ["CommandInput", "<CommandInput />"],
+  ["InputGroupInput", '<InputGroupInput aria-label="Card name" />'],
+  ["InputGroupButton", "<InputGroupButton>Clear</InputGroupButton>"],
+  ["DialogTrigger", "<DialogTrigger>Advanced search</DialogTrigger>"],
+  ["PopoverTrigger", "<PopoverTrigger>Search area</PopoverTrigger>"],
+  ["Link", '<Link href="/help">Help</Link>'],
 ];
 const labelInTooltip = withTooltip("Advanced search <Kbd>A</Kbd>");
 const TOOLTIP = "design-gaps(tooltip-text-only)";
@@ -890,6 +913,13 @@ const variantShadows = [
   '<div className={cn("hover:shadow-card-hover", props.wide && "forced-colors:outline")} />',
   '<div className={props.wide ? "hover:shadow-card-hover" : "forced-colors:outline"} />',
   '<div className={cn(props.wide && "hover:shadow-card-hover", props.tone && "forced-colors:outline")} />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-offset-2" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-none" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-hidden" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-0" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-ring" />',
+  '<div className="hover:shadow-card-hover md:forced-colors:outline" />',
+  '<div className="hover:shadow-card-hover focus-visible:forced-colors:outline-2" />',
 ].map(onPage);
 const outlinedShadows = [
   '<div className="shadow-card hover:shadow-card-hover forced-colors:outline" />',
@@ -898,6 +928,11 @@ const outlinedShadows = [
   '<div className={props.wide ? "hover:shadow-card-hover forced-colors:outline" : "shadow-card"} />',
   '<div className="shadow-card" />',
   '<div className="hover:shadow-none" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-2 forced-colors:outline-offset-2" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-solid" />',
+  '<div className="hover:shadow-card-hover hover:forced-colors:outline" />',
+  '<div className="hover:shadow-card-hover forced-colors:hover:outline" />',
+  '<div className="md:hover:shadow-card-hover md:forced-colors:outline" />',
 ].map(onPage);
 const SHADOWS = "design-gaps(forced-colors-shadows)";
 
@@ -968,6 +1003,17 @@ describe("a tooltip's contents", () => {
       expect(reported(path, code, TOOLTIP)).toEqual([
         expect.stringMatching(new RegExp(`^<${name}> inside <TooltipContent>.+Use a Popover`)),
       ]);
+    }
+  });
+
+  it("names styled controls that src/components/ui exports", () => {
+    const exported = [button, combobox, command, dialog, input, inputGroup, popover, textarea];
+    const styled = controlsInTooltip.filter(([name]) => /^[A-Z]/.test(name) && name !== "Link");
+    for (const [name] of styled) {
+      expect(
+        exported.some((parts) => name in parts),
+        name,
+      ).toBe(true);
     }
   });
 
@@ -1847,12 +1893,18 @@ const overscrollUnderOtherConditions = [
   'cn("max-h-72 overflow-y-auto", wide && "overscroll-contain")',
   'cn(tall && "max-h-72 overflow-y-auto", wide && "overscroll-contain")',
   'cn({ "overflow-y-auto": tall, "overscroll-contain": wide })',
+  '"max-h-72 overflow-y-auto md:overscroll-contain"',
+  '"max-h-72 md:overflow-y-auto lg:overscroll-contain"',
+  'cn("max-h-72 overflow-y-auto", wide && "md:overscroll-contain")',
 ].map(scrollingList);
 const overscrollUnderTheScrollsConditions = [
   'cn(wide && "max-h-72 overflow-y-auto", "overscroll-contain")',
   'cn(wide && "max-h-72 overflow-y-auto", wide && "overscroll-contain")',
   'wide ? "max-h-72 overflow-y-auto overscroll-contain" : "overflow-hidden"',
   'cn({ "overflow-y-auto": wide, "overscroll-contain": wide })',
+  '"max-h-72 md:overflow-y-auto overscroll-contain"',
+  '"max-h-72 md:overflow-y-auto md:overscroll-contain"',
+  'cn(wide && "max-h-72 md:overflow-y-auto", "md:overscroll-contain")',
 ].map(scrollingList);
 
 const CACHE_CONTROL = "local(api-response-cache-control)";
@@ -1904,13 +1956,13 @@ describe("ablation failure-mode lint rules", () => {
     "refuses overscroll-contain that a scroll can apply without: %s",
     (code) => {
       expect(reported("src/components/probe.tsx", code, OVERSCROLL)).toEqual([
-        expect.stringContaining("with no condition or the scroll's own"),
+        expect.stringContaining("with no condition or variant the scroll lacks"),
       ]);
     },
   );
 
   it.each(overscrollUnderTheScrollsConditions)(
-    "allows overscroll-contain with no condition or the scroll's own: %s",
+    "allows overscroll-contain with no condition or variant the scroll lacks: %s",
     (code) => {
       expect(reported("src/components/probe.tsx", code, OVERSCROLL)).toEqual([]);
     },

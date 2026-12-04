@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
@@ -169,6 +169,9 @@ function checkRun(fields, command, commands, state, depth, hits) {
   }
   for (const field of placedPaths(program, args, argFields)) {
     if (isHookControlFile(field, state, followsLink)) hits.add("G1");
+  }
+  for (const { field, tree } of changedTrees(program, args, argFields)) {
+    if (isHookControlFile(field, state, followsLink, tree)) hits.add("G1");
   }
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
@@ -1027,9 +1030,40 @@ function placedPaths(program, args, fields) {
     : fields[operands.at(-1)?.index ?? -1];
   if (folder === undefined) return [];
   return (target ? operands : operands.slice(0, -1)).flatMap(({ index }) => {
+    // rsync copies the contents of src/ into the destination itself.
+    if (program === "rsync" && fields[index].endsWith("/")) return [folder];
     const name = fields[index].replace(/\/+$/, "").split("/").at(-1);
     return name ? [`${folder.replace(/\/+$/, "")}/${name}`] : [];
   });
+}
+
+const RECURSIVE = new Set(["-r", "-R", "--recursive"]);
+
+// Folders a call removes, moves or fills as a whole: each rm -r operand, each mv source,
+// each rsync --remove-source-files source, and the folder each cp or rsync source
+// fills, which is the destination itself for cp -T.
+function changedTrees(program, args, fields) {
+  if (program === "rm") {
+    const { options, operands } = commandOptions(args, RM_OPTIONS);
+    if (!options.some(({ name }) => RECURSIVE.has(name))) return [];
+    return operands.map(({ index }) => ({ field: fields[index], tree: "removed" }));
+  }
+  if (program !== "mv" && program !== "cp" && program !== "rsync") return [];
+  const spec = COPY_OPTIONS[program];
+  const { options, operands } = commandOptions(args, spec);
+  const named = (...names) => options.some(({ name }) => names.includes(name));
+  const targeted = spec && named("--target-directory", "-t");
+  const sources = targeted ? operands : operands.slice(0, -1);
+  const removed =
+    program === "mv" || named("--remove-source-files")
+      ? sources.map(({ index }) => ({ field: fields[index], tree: "removed" }))
+      : [];
+  if (program === "mv") return removed;
+  const filled = placedPaths(program, args, fields);
+  const destination = operands.at(-1);
+  if (spec && !targeted && destination && named("--no-target-directory", "-T"))
+    filled.push(fields[destination.index]);
+  return [...removed, ...filled.map((field) => ({ field, tree: "filled" }))];
 }
 
 const GUARD_FOLDER = ".local/share/lcb-agent-guard";
@@ -1049,14 +1083,19 @@ const MOST_LINKS = 40;
 
 // A change reaches a guard file by its own path, or through a symlink: the path's own, or
 // a folder's above it. A trailing slash follows the path's own link for any program.
-function isHookControlFile(field, state, followsLink = true) {
+// A whole folder `tree` removed or moved also reaches every guard file in it, and one
+// filled by a copy also reaches a repository's hooks and config in it.
+function isHookControlFile(field, state, followsLink = true, tree = undefined) {
   if (field.includes(UNKNOWN)) return false;
   const protectedPath = (path, home) => {
     if (/\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path)) return true;
+    if (tree && holdsGuardFile(path, home)) return true;
+    if (tree === "filled" && (basename(path) === ".git" || isFolder(join(path, ".git"))))
+      return true;
     const inHome = relative(home, path);
     return (
       GUARD_CONTROL_FILES.some((place) => isPlace(inHome, place)) ||
-      GUARD_CONTROL_TREES.some((tree) => isInside(inHome, tree, true))
+      GUARD_CONTROL_TREES.some((folder) => isInside(inHome, folder, true))
     );
   };
   const follows = followsLink || field.endsWith("/");
@@ -1072,6 +1111,28 @@ function isHookControlFile(field, state, followsLink = true) {
     return reachesProtected(resolve(state.cwd ?? "/", textBeforeGlob(field)));
   }
   return reachesProtected(resolve(state.cwd ?? "/", unescape(field)));
+}
+
+// Whether `path` is a guard file or folder, or a folder above one, home and its parents included.
+function holdsGuardFile(path, home) {
+  if (isInside(home, path, true)) return true;
+  if (!isInside(path, home)) return false;
+  const names = relative(home, path).split("/");
+  return [...GUARD_CONTROL_FILES, ...GUARD_CONTROL_TREES].some((place) => {
+    const wanted = place.split("/");
+    return (
+      names.length <= wanted.length &&
+      names.every((name, i) => wanted[i] === "*" || wanted[i] === name)
+    );
+  });
+}
+
+function isFolder(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 // Where an absolute path leads with every symlink in it followed, as a write would, a link
@@ -1098,8 +1159,7 @@ function linkTarget(path) {
 function deletes(program, args, fields, state) {
   if (program === "rm") {
     const { options, operands } = commandOptions(args, RM_OPTIONS);
-    if (!options.some(({ name }) => name === "--recursive" || name === "-r" || name === "-R"))
-      return false;
+    if (!options.some(({ name }) => RECURSIVE.has(name))) return false;
     return operands.some(({ index }) => deletesProtected(fields[index], state, false));
   }
   if (program === "find" && args.includes("-delete")) {
