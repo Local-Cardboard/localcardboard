@@ -21,11 +21,14 @@ afterAll(() => {
   }
 });
 
+// Loaded here, before the test file: a file that mocks a module test/db.ts imports would
+// otherwise be the one to load it, and every later file in the worker would get the mocked
+// helper (LCB-299). An import statement would load it before DATABASE_URL is set above.
+const { closeOpenTestDatabases } = await import("./db");
+
 // A beforeAll's cleanup runs once every afterAll and later cleanup in the file has run, so a
-// database the file closes in one of those counts as closed. Imported here, not above: an
-// import would load test/db.ts before DATABASE_URL is set.
+// database the file closes in one of those counts as closed.
 beforeAll(() => async () => {
-  const { closeOpenTestDatabases } = await import("./db");
   const open = await closeOpenTestDatabases();
   if (open.length > 0) {
     throw new Error(
