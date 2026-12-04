@@ -7,11 +7,6 @@ import { frontArt, reprint } from "./card-printings";
 import { layoutIn } from "./layout-lookup";
 import type { WordGroup } from "./word-group";
 
-// The new: words (#126), as Scryfall answers them (research note §2, "New printings"):
-// the printings that were a card's first at a rarity, with an artwork, with a flavour
-// text or in a frame, among every printing of the card, whatever the rest of the search
-// matches; and new:artist, all but new art by an artist the card already had.
-// new:language is ignored for lack of data (words.ts).
 export const newPrintingWords: WordGroup = {
   conditions: {
     new: newCondition,
@@ -20,7 +15,6 @@ export const newPrintingWords: WordGroup = {
 
 function newCondition(term: Term): SQL {
   const makeCondition = isNew[canonicalValue(term.word, term.value) ?? ""];
-  // words.ts validates player input before this check for a missing implementation.
   if (!makeCondition) throw new Error(`search has no condition for new:${term.value}`);
   return makeCondition();
 }
@@ -40,7 +34,6 @@ const isNew: Record<string, () => SQL> = {
   frame: () => firstWith(sql`${cardPrinting.frame}`),
 };
 
-// Who drew it, as a: reads it (every face's artist, folded); none when no artist is named.
 const artist = sql`NULLIF(${cardPrinting.foldedArtist}, '')`;
 
 // The layouts whose printings have faces (card_faces), in our card file (Nov 2, 2026).
@@ -81,12 +74,6 @@ function frontFlavor(): SQL {
 // never new on Scryfall, at anything (Nov 2, 2026).
 const picturePrinting = layoutIn(["art_series", "front_card"]);
 
-// True of each card's first printing with each `value` (never a missing one), by
-// `order`, which picks it as Scryfall does from the inner query's columns: BY_DATE
-// unless it says otherwise. Worked out once for the search, as
-// cardsWhose is (card-printings.ts), and `IS TRUE` for the same reason. The inner query
-// works out each printing's value once (`OFFSET 0` keeps Postgres from working it out
-// again to test it: new:flavor's took 1.2 s, now 0.8 s).
 function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
   return sql`(${cardPrinting.scryfallId} IN (
     SELECT DISTINCT ON (card, value) id FROM (

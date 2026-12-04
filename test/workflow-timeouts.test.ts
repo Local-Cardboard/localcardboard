@@ -42,8 +42,6 @@ it("runs the required CI check on every PR and push to main", () => {
   }
 });
 
-// A PR waits on its checks, so a job a PR or push starts, or a reusable workflow it calls,
-// stops within 5 minutes; the two named here check every word or the whole suite.
 const LONGER_ON_PRS = ["ci.yml: ci", "every-word.yml: every-word"];
 
 it("keeps each job a PR or push starts within 5 minutes", () => {

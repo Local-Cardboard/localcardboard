@@ -11,8 +11,6 @@ import { compared, numberValue } from "./compare";
 import { copy } from "./copies";
 import { NEEDS_A_COPY, type CopyCondition, type WordGroup } from "./word-group";
 
-// The price words (#109): copy words, so a shop counts only when one copy fits the
-// price with the rest of the search (decisions 65 and 68). Research note §2, "Prices".
 export const priceWords: WordGroup = {
   conditions: { usdfoil: usdFoilCondition },
   copyConditions: {
@@ -36,9 +34,6 @@ function usdCondition(term: Term): CopyCondition {
   };
 }
 
-// `shopprice<5` (ours) compares the copy's shop price. A copy with no shop price never
-// meets it, so -shopprice<5 keeps it (Ronny, Nov 1, 2026), and a card with no fitting
-// copy never matches it, with a minus sign or without.
 function shopPriceCondition(term: Term): CopyCondition {
   const meets = compared(copy.shopPrice, term.comparison, numberValue(term));
   return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
@@ -56,9 +51,6 @@ function usdFoilCondition(term: Term): SQL {
   );
 }
 
-// A market price against the term's value: `meets` tests it against a number in one
-// list of prices, hashed once. A stat is the printing's own, which that list can't read,
-// so against one the price is looked up for each printing or copy instead (`lookup`).
 function priceIs(term: Term, lookup: SQL, meets: (test: (price: SQL) => SQL) => SQL): SQL {
   const value = numberValue(term);
   if (value.kind === "stat") return compared(lookup, term.comparison, value);

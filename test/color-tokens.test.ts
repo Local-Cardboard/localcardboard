@@ -1,11 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// The colour tokens (DESIGN.md, "Colour") as a browser's cascade applies them to <html>:
-// src/app/globals.css, with each @radix-ui/colors file it imports read in place from
-// node_modules, so no colour is copied here. Every rule that sets a token has the
-// specificity of one class, so the last declaration in source order wins.
-
 const GLOBALS = "src/app/globals.css";
 const RADIX = "node_modules/@radix-ui/colors";
 const RADIX_IMPORT = /^@import "@radix-ui\/colors\/([a-z-]+\.css)"$/;
@@ -13,13 +8,10 @@ const P3_SUPPORTS = "@supports (color: color(display-p3 1 1 1))";
 const P3_MEDIA = "@media (color-gamut: p3)";
 const MORE_CONTRAST = "@media (prefers-contrast: more)";
 const P3_VALUE = /^color\(display-p3 [\d.]+ [\d.]+ [\d.]+( \/ [\d.]+)?\)$/;
-// A colour scale step: --sand-11, --broadwater-9, --black-a8 (excludes length tokens like --space-4).
 const STEP = /^--(?!space-)([a-z]+-a?)(\d+)$/;
 
 type Declaration = { file: string; block: string; at: string[]; name: string; value: string };
 
-// Every custom property a file declares, in source order, with the block it sits in and
-// the at-rules around that block. A Radix import is read where it stands.
 function read(file: string, imports: string[]): Declaration[] {
   const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const out: Declaration[] = [];
@@ -69,8 +61,6 @@ const DARK_P3: Mode = { name: "dark, P3 screen", dark: true, moreContrast: false
 
 const selectors = (block: string) => block.split(",").map((selector) => selector.trim());
 
-// Whether a declaration reaches <html> in a mode. A wrapper this file doesn't know fails
-// the run, so a new kind of override can't slip past the checks.
 function applies({ block, at }: Declaration, mode: Mode): boolean {
   const met = new Map([
     [P3_SUPPORTS, mode.p3],
@@ -84,7 +74,6 @@ function applies({ block, at }: Declaration, mode: Mode): boolean {
   return matches && at.every((wrapper) => met.get(wrapper));
 }
 
-// The declaration that wins for each custom property in a mode.
 function cascade(mode: Mode): Map<string, Declaration> {
   const winners = new Map<string, Declaration>();
   for (const one of declarations) if (applies(one, mode)) winners.set(one.name, one);
@@ -93,8 +82,6 @@ function cascade(mode: Mode): Map<string, Declaration> {
 
 type Colour = { r: number; g: number; b: number; alpha: number };
 
-// A value with every var() followed, as an sRGB colour with channels 0 to 1. The path
-// holds the custom properties followed so far, for the error.
 function resolve(winners: Map<string, Declaration>, value: string, path: string[]): Colour {
   const trail = path.join(" -> ");
   const reference = /^var\((--[a-z0-9-]+)\)$/.exec(value)?.[1];
@@ -125,7 +112,6 @@ function opaque(winners: Map<string, Declaration>, name: string): Colour {
   return colour;
 }
 
-// A shadow's layers, split at the commas outside brackets.
 function layers(shadow: string): string[] {
   const found = [""];
   let depth = 0;
@@ -137,15 +123,12 @@ function layers(shadow: string): string[] {
   return found.map((layer) => layer.trim());
 }
 
-// The colour of a raised edge: a ring token's own colour, or a shadow token's first layer
-// when that is a 1px ring.
 function ringColour(winners: Map<string, Declaration>, name: string): Colour {
   const [first = ""] = layers(winners.get(name)?.value ?? "");
   const ring = /^(?:inset )?0 0 0 1px (.+)$/.exec(first)?.[1] ?? first;
   return resolve(winners, ring, [name]);
 }
 
-// A translucent colour painted over an opaque one, blended as browsers blend, in sRGB.
 function over(top: Colour, bottom: Colour): Colour {
   const blend = (above: number, below: number) => above * top.alpha + below * (1 - top.alpha);
   return {
@@ -263,15 +246,11 @@ const APCA_FLOORS: [string, string, number][] = [
 
 const STATUS_FILLS = ["--success", "--warning", "--danger-solid"];
 
-// DESIGN.md, "Spacing, Radii, Containers and Surfaces": a raised surface's translucent 1px
-// ring, painted over the surface it edges, differs in CIELAB lightness from that surface at
-// least as much as the border it replaces differs from --card.
 const RINGS: [ring: string, surface: string, border: string][] = [
   ["--popover-ring", "--popover", "--border"],
   ["--shadow-card", "--card", "--border"],
   ["--shadow-card-hover", "--card", "--border-default"],
 ];
-// Under prefers-contrast: more, the rings are those borders, solid.
 const MORE_CONTRAST_RINGS: [ring: string, border: string][] = [
   ["--popover-ring", "--border"],
   ["--shadow-card", "--border"],

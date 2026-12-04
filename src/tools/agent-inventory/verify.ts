@@ -1,15 +1,3 @@
-// The proof that each agent loads exactly what the inventory lists, read from fresh sessions:
-//   npm run agents:verify                     one new T3 thread per agent, in the check project
-//   npm run agents:verify -- --thread claude=<id> --thread codex=<id> [--project <folder>]
-//                                             read earlier threads, run in that T3 project
-// The check project is ~/server-docs/agent-checks, a folder that isn't a git checkout, so T3
-// runs each thread in place instead of making a worktree for it; verify adds it to T3 once.
-// A server limited to another project (knip) is checked by agents:plan, not here.
-// Claude's skills, plugins and servers come from the system/init event T3 logs for the thread;
-// Codex's servers from its MCP startup events in that log, and its skills from its app-server's
-// skills/list for the same folder (T3 passes Codex no skills of its own); Antigravity's from its
-// own structured copy of its system prompt. Each thread it starts is printed so the agent
-// running this can archive it.
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -32,7 +20,6 @@ export interface Report {
   missing: string[];
   unexplained: string[];
   notConnected: string[];
-  /** Skills that ship with the agent or come from the project's own folders: not governed. */
   ungoverned: string[];
 }
 
@@ -67,8 +54,6 @@ const ANTIGRAVITY_SHAPE = {
   },
 };
 
-// ── Reading a thread's provider log ────────────────────────────────────────────────────────
-
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -93,14 +78,12 @@ async function logLines(home: string, threadId: string): Promise<Json[]> {
     try {
       lines.push(JSON.parse(line.slice(at)) as Json);
     } catch (error) {
-      // A line cut off mid-write.
       if (!(error instanceof SyntaxError)) throw error;
     }
   }
   return lines;
 }
 
-/** Each skill in ~/.claude/skills by the name Claude shows (its SKILL.md's name, else its folder's). */
 async function claudeSkillFolders(home: string): Promise<Map<string, string>> {
   const root = join(home, ".claude", "skills");
   const found = new Map<string, string>();
@@ -158,7 +141,6 @@ export async function codexServers(home: string, threadId: string): Promise<Load
   return [...latest].map(([name, status]) => ({ name, status }));
 }
 
-/** Codex's skills for a folder, from its app-server (the same loader a T3 session uses). */
 export async function codexSkills(
   home: string,
   cwd: string,
@@ -190,11 +172,6 @@ export async function codexSkills(
     }));
 }
 
-/**
- * Antigravity's skills and servers from its own copy of its system prompt. A skill's path is
- * followed to the folder it links to, so a T3 instance's link counts as the skill it points at; a
- * path that doesn't exist means the copy can't be trusted.
- */
 export async function antigravityLoaded(output: unknown): Promise<Loaded> {
   const skills = isObject(output) && Array.isArray(output.skills) ? output.skills : [];
   const servers = isObject(output) && Array.isArray(output.mcpServers) ? output.mcpServers : [];
@@ -217,7 +194,6 @@ export async function antigravityLoaded(output: unknown): Promise<Loaded> {
   };
 }
 
-/** Skills Antigravity keeps from its model, because their SKILL.md says they're manual-only. */
 async function hiddenFromAntigravity(home: string, inventory: Inventory): Promise<Set<string>> {
   const hidden = new Set(
     [...inventory.skills.values()]
@@ -233,8 +209,6 @@ async function hiddenFromAntigravity(home: string, inventory: Inventory): Promis
   }
   return hidden;
 }
-
-// ── Comparing with the inventory ───────────────────────────────────────────────────────────
 
 const expand = (home: string, path: string) =>
   path.startsWith("~/") ? join(home, path.slice(2)) : path;
@@ -262,8 +236,6 @@ export function compare(
   const account = new Set(inventory.account.servers[agent] ?? []);
   const accountSkills = inventory.account.skillPrefixes[agent] ?? [];
 
-  // Skills: every listed one loads; a loaded one is listed, a listed plugin's, the account's,
-  // or not governed (built in, or the project's own).
   const listed = new Set([
     ...[...inventory.skills.values()].filter((s) => s.agents.has(agent)).map((s) => s.name),
     ...[...inventory.perAgentSkills].filter(([, p]) => p.paths[agent]).map(([name]) => name),
@@ -277,12 +249,10 @@ export function compare(
     join(home, ".gemini", "config", "skills"),
     join(home, ".codex", "skills"),
   ];
-  // A T3 Antigravity instance's own skill folder, when it is a real folder instead of a link.
   const instanceSkills = new RegExp(
     `^${escape(join(home, ".t3", "userdata", "providers", "antigravity"))}/[^/]+/config/skills/`,
   );
   for (const skill of loaded.skills) {
-    // A plugin's skill answers to its plugin, whatever its name.
     if (skill.plugin) {
       const prefix = skill.plugin.split("@")[0] ?? "";
       if (pluginNames.has(prefix) || pluginIds.has(skill.plugin)) continue;
@@ -309,7 +279,6 @@ export function compare(
     else report.ungoverned.push(skill.name);
   }
 
-  // Servers: every listed one starts; a running one is listed, T3's own, a listed plugin's or the account's.
   const wanted = new Set(
     [...inventory.mcp.values()]
       .filter((s) => s.routes[agent] && (!s.project || expand(home, s.project) === project))
@@ -362,9 +331,6 @@ export function compare(
   return report;
 }
 
-// ── Starting the sessions ──────────────────────────────────────────────────────────────────
-
-/** Starts a thread and waits for it; Antigravity's answers in ANTIGRAVITY_SHAPE. */
 async function startThread(
   agent: Agent,
   folder: string,
@@ -398,7 +364,6 @@ async function startThread(
     try {
       reply = JSON.parse(ran.stdout) as Json;
     } catch (error) {
-      // Reported below.
       if (!(error instanceof SyntaxError)) throw error;
     }
     if (typeof reply.threadId !== "string")
@@ -413,7 +378,6 @@ async function startThread(
 
 export const checkFolder = (home: string) => join(home, "server-docs", "agent-checks");
 
-/** Compares the threads' loads with the inventory; `folder` is the T3 project they ran in. */
 export async function verify(
   home: string,
   inventory: Inventory,

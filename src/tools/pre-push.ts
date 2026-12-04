@@ -1,23 +1,3 @@
-// The pre-push hook (package.json's simple-git-hooks): formats, lints and typechecks
-// what a push changes before it leaves: about 2 s on this server's 12 cores, 5 s on two.
-// It typechecks with tsrs, where CI's Typecheck step uses bun check.
-//   git push   runs it; git passes the remote's name and each pushed ref
-// The diff base of each pushed ref is the commit the remote already has for it, or for a
-// new branch, where it forks from the remote's default branch. Without either, such as a
-// push to a bare URL, every file is checked. A deleted ref adds nothing. A rename counts
-// as its old path deleted and its new path added.
-// Checks run on the working tree, so a pushed ref must be HEAD and no code file may have
-// uncommitted changes; otherwise the hook stops instead of checking other content.
-// Which checks run, from the changed paths (code is any file not *.md and not under docs/):
-// - Oxfmt: every file when a format setting changed, otherwise the changed files.
-//   A format setting changes how Oxfmt formats every other file: its config, and the
-//   packages, which pin its version.
-// - Oxlint: every file when a TypeScript file or a lint setting changed, since its
-//   type-aware rules read other files' types; otherwise the changed JavaScript files.
-//   A lint setting is a file Oxlint reads besides the ones it lints: its config, its
-//   plugins, the theme the design rules read, tsconfig.json and the packages.
-// - Typecheck (next typegen, then tsrs), Knip and Knip in production mode: the whole
-//   project when code changed.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -71,7 +51,6 @@ function parsePushedRefs(input: string): PushedRef[] {
     });
 }
 
-// Where the remote's default branch is, if this clone tracks the remote by that name.
 function defaultBranch(remote: string): string | undefined {
   return (
     tryGit("symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`) ??
@@ -87,7 +66,6 @@ function diffBase(ref: PushedRef, commit: string, remote: string): string | unde
   return trunk === undefined ? undefined : tryGit("merge-base", commit, trunk);
 }
 
-// Every changed path, or "all" when some ref has no base to compare with.
 function changedPaths(refs: PushedRef[], remote: string): Set<string> | "all" {
   const head = git("rev-parse", "HEAD").trim();
   const paths = new Set<string>();
@@ -110,7 +88,6 @@ function changedPaths(refs: PushedRef[], remote: string): Set<string> | "all" {
   return all ? "all" : paths;
 }
 
-// Code files whose working-tree copy isn't the committed one, untracked ones included.
 function uncommittedCode(): string[] {
   const fields = git("status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0");
   const paths: string[] = [];

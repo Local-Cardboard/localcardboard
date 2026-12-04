@@ -48,11 +48,8 @@ describe("the graph-update hook", () => {
   const now = Date.now() / 1000;
   const graph = () => join(repo, "graphify-out", "graph.json");
   const state = () => join(repo, "graphify-out", "graph-update.state");
-  /** Sets a file's modified time to `now` plus this many seconds. */
   const age = (file: string, seconds: number) => utimesSync(file, now + seconds, now + seconds);
 
-  // Each case gets a repository of its own: one case moves and commits files the
-  // others read, so a shared one made them depend on the order they ran in.
   beforeEach(() => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "graph-update-")));
     repo = join(home, "repo");
@@ -67,7 +64,6 @@ describe("the graph-update hook", () => {
     mkdirSync(join(repo, "src"));
     writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
     git("add", ".");
-    // The commit is dated an hour ago, so a graph made since is newer than it.
     execFileSync("git", ["-C", repo, "commit", "-q", "-m", "first"], {
       env: { ...process.env, GIT_COMMITTER_DATE: `${Math.floor(now - 3600)} +0000` },
     });
@@ -75,7 +71,6 @@ describe("the graph-update hook", () => {
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-  /** Runs the hook as a turn ends in `cwd`; returns its exit code, its output and graphify's calls. */
   const stop = (cwd = repo, bin = graphify, cutoff = "", ownRepo = repo) => {
     rmSync(calls, { force: true });
     const input = JSON.stringify({ hook_event_name: "Stop", cwd, stop_hook_active: false });
@@ -102,39 +97,32 @@ describe("the graph-update hook", () => {
   const ranOnce = () => `update . in ${repo}\n`;
 
   it("updates a graph older than a changed file, from the top of the checkout, and leaves a current one alone", () => {
-    // With no remembered checkout, the update runs once.
     writeFileSync(graph(), "{}");
     age(join(repo, "src", "a.ts"), -100);
     const updated = ranOnce();
     expect(callsAfterUpdate()).toBe(updated);
     expect(callsAfterUpdate()).toBe("");
 
-    // An update that leaves the graph as it was (a doc edit) still counts: it runs once.
     writeFileSync(join(repo, "README.md"), "hello\n");
     expect(callsAfterUpdate()).toBe(updated);
     expect(callsAfterUpdate()).toBe("");
 
-    // A changed file, then a new one, newer than the remembered checkout.
     writeFileSync(join(repo, "src", "a.ts"), "export const a = 2;\n");
     expect(callsAfterUpdate(join(repo, "src"))).toBe(updated);
     expect(callsAfterUpdate()).toBe("");
     writeFileSync(join(repo, "src", "b.ts"), "export const b = 1;\n");
     expect(callsAfterUpdate()).toBe(updated);
 
-    // A listed file edited again: the list is the same, but the file is newer.
     age(state(), -100);
     writeFileSync(join(repo, "src", "b.ts"), "export const b = 2;\n");
     expect(callsAfterUpdate()).toBe(updated);
     expect(callsAfterUpdate()).toBe("");
 
-    // Committed.
     git("add", ".");
     git("commit", "-q", "-m", "second");
     expect(callsAfterUpdate()).toBe(updated);
     expect(callsAfterUpdate()).toBe("");
 
-    // A file edited while the update runs is still newer than the remembered
-    // checkout: the next turn's end updates again, and the one after that does not.
     const editing = join(home, "editing");
     const edit = `[ -f '${home}/edited' ] || { sleep 0.1; echo late >> README.md; touch '${home}/edited'; }`;
     writeFileSync(editing, `#!/bin/sh\necho "$* in $(pwd)" >> '${calls}'\n${edit}\n`);
@@ -147,7 +135,6 @@ describe("the graph-update hook", () => {
     expect(callsAfterUpdate()).toBe(updated);
   });
 
-  /** Brings the graph up to date with the checkout as it is, so the next turn's end is quiet. */
   const settle = () => {
     writeFileSync(graph(), "{}");
     callsAfterUpdate();
@@ -176,7 +163,6 @@ describe("the graph-update hook", () => {
     git("add", ".");
     git("commit", "-q", "-m", "second");
     settle();
-    // The first commit, dated an hour ago.
     git("checkout", "-q", "--detach", git("rev-list", "--max-parents=0", "HEAD").trim());
     expect(callsAfterUpdate()).toBe(ranOnce());
     expect(callsAfterUpdate()).toBe("");
@@ -238,7 +224,6 @@ describe("the graph-update hook", () => {
     expect(stop(repo, failing)).toEqual(quiet);
     expect(stop(home)).toEqual(quiet);
 
-    // An update that ignores the signal to end is cut off all the same.
     const hanging = join(home, "hanging");
     writeFileSync(hanging, "#!/bin/sh\ntrap '' TERM\nsleep 4\n");
     chmodSync(hanging, 0o755);
@@ -246,13 +231,10 @@ describe("the graph-update hook", () => {
     expect(stop(repo, hanging, "200")).toEqual(quiet);
     expect(Date.now() - before).toBeLessThan(2000);
 
-    // A graph that can't be read (a link to itself): nothing runs.
     symlinkSync("graph.json", graph());
     expect(stop()).toEqual(quiet);
     rmSync(graph(), { force: true });
 
-    // A remembered checkout that can't be read or written (a folder in its place):
-    // the update runs, silently, at every turn's end.
     writeFileSync(graph(), "{}");
     rmSync(state(), { force: true });
     mkdirSync(state());

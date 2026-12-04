@@ -53,16 +53,12 @@ export type MoxfieldAnswer =
 
 type LoopbackAddress = "127.0.0.1" | "::1";
 
-// A test's own HTTPS server. The request is the one sent to Moxfield, its host name,
-// TLS hello and headers included; only the addresses it connects to and the certificate
-// it trusts change.
 export interface LoopbackEndpoint {
   addresses: readonly [LoopbackAddress, ...LoopbackAddress[]];
   port: number;
   ca: string | Buffer;
 }
 
-// Why no request can be sent, without the value itself, or undefined when one can.
 export function moxfieldUserAgentProblem(): string | undefined {
   const read = readUserAgent();
   return read.ok ? undefined : read.problem;

@@ -59,17 +59,11 @@ export type CardPrintingsResponse = {
 
 export type CardSelection = {
   card: Suggestion;
-  /** Defined when the player intentionally chose a specific printing/set in the palette. */
   printing: CardPrintingOption | null;
-  /** The printing shown as hero image (either chosen printing or card representative). */
   displayPrinting: CardPrintingOption;
-  /** All printings payload for rendering the simulated card detail screen. */
   data: CardPrintingsResponse;
-  /** How this variant framed the handoff to the card detail screen. */
   handoffMode: "all-printings" | "specific-printing";
-  /** Optional counted shop the player clicked directly inside the palette. */
   selectedShopSlug?: string;
-  /** The variant that originated this navigation. */
   variant: VariantId;
 };
 

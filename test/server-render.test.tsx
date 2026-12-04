@@ -71,10 +71,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
-// The HTML Next sends from the server, read back as each element's tag, attributes and the
-// text right inside it. Keyboard handling and popups (a dialog, a drawer, a combobox's list)
-// mount in the browser, so a page that first uses one tests them there.
-
 type Drawn = { tag: string; text: string } & Record<string, string>;
 
 // React's server markup quotes every attribute value and escapes text, so one pattern reads
@@ -111,7 +107,6 @@ describe("the home screen", () => {
   });
 });
 
-// Each component in src/components/ui, by file name, drawn as a page would use it.
 const COMPONENTS: Record<
   string,
   { draws: string; scene: ReactElement; check: (page: Drawn[]) => void }
@@ -355,8 +350,6 @@ const COMPONENTS: Record<
         expect.objectContaining({ tag: "kbd", text: "K", "data-size": "default" }),
         expect.objectContaining({ tag: "kbd", text: "Esc", "data-size": "palette" }),
       ]);
-      // The type classes a key carries: Tailwind's placeholder scale by default, and in the
-      // search palette its label-sm role alone, which sets all four parts.
       const type = (key: Drawn | undefined) =>
         key?.class
           ?.split(" ")
@@ -452,8 +445,6 @@ describe("each ready-made component", () => {
     expect(Object.keys(COMPONENTS).sort()).toEqual(files.toSorted());
   });
 
-  // shadcn's naming (design-system skill): a kebab-case file and PascalCase components,
-  // beside camelCase hooks (useComboboxAnchor) and cva helpers (buttonVariants).
   it("names each file in kebab case, and each component it exports in PascalCase", async () => {
     const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
     const PASCAL = /^[A-Z][A-Za-z0-9]*$/;

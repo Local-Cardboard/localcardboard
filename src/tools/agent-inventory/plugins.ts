@@ -1,7 +1,3 @@
-// The plugin half of the agent inventory. Plugins are exceptions: the apply script never
-// installs one, it only removes plugins and marketplaces the inventory doesn't list, each
-// through the agent's own CLI. It never touches ~/.codex/plugins/cache itself; `codex plugin
-// remove` deletes the removed plugin's folder there.
 import { lstat, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { antigravityInstances, secretPaths } from "../host-files";
@@ -15,7 +11,6 @@ export interface PluginPaths {
   claudeMarketplaces: string;
   claudeSettings: string;
   codexConfig: string;
-  /** Antigravity's plugin folders: terminal agy's, then each T3 instance's. */
   antigravity: string[];
 }
 
@@ -35,20 +30,13 @@ export function pluginPaths(home: string, instances: string[]): PluginPaths {
 
 export interface PluginState {
   claude: {
-    /** Each plugin's installs: its scope, and the folder a project or local install belongs to. */
     installed: Map<string, { scope: string; folder?: string }[]>;
     enabled: Map<string, boolean>;
-    /** Marketplaces Claude's CLI added, and ones only settings.json's extraKnownMarketplaces names. */
     marketplaces: Set<string>;
     extraMarketplaces: Set<string>;
-    /** Plugins whose data folder holds a key file, which a backup never copies. */
     keyInData: Set<string>;
   };
   codex: { plugins: Map<string, boolean>; marketplaces: Set<string> };
-  /**
-   * Each plugin folder's entries (a link points into terminal agy's folder), and the plugins its
-   * config.json switches off.
-   */
   antigravity: {
     folder: string;
     plugins: Map<string, "link" | "folder" | "dangling">;
@@ -270,7 +258,6 @@ export function describePluginStep(step: PluginStep): string {
   }
 }
 
-/** Drops one entry from a table in Claude's settings.json, keeping everything else. */
 async function editClaudeSettings(paths: PluginPaths, table: string, entry: string) {
   const text = await readConfig(paths.home, paths.claudeSettings);
   if (text === undefined) return;

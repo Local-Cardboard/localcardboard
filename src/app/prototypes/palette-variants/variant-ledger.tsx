@@ -73,7 +73,6 @@ function LedgerShopPane({
         <div className="flex items-start gap-2">
           {shown.symbol && (
             <span data-pv="step2-symbol-box">
-              {/* Original Scryfall set symbol SVG. */}
               {/* oxlint-disable-next-line next-plugin/no-img-element */}
               <img src={shown.symbol} alt="" data-pv="set-symbol" />
             </span>

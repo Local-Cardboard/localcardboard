@@ -1,25 +1,15 @@
 import { weekdays, type ShopEntry, type WeeklyEventEntry, type Weekday } from "@/lib/shop-file";
 
-// The schedule module (spec #187): a shop's schedule (glossary) in, "open at this
-// moment?" and "this week's events" out. No database and nothing Node-only, so it runs
-// in the browser as well as on the server.
-
-// A shop's opening hours and weekly events, in its own time zone, as the shop file gives
-// them: a shop entry is one. No hours means the hours aren't known.
 export type Schedule = Pick<ShopEntry, "timeZone" | "hours" | "weeklyEvents">;
 
-// A weekly event on its date this week, in the shop's calendar: "2026-11-05".
 export type DatedEvent = WeeklyEventEntry & { date: string };
 
 interface LocalMoment {
-  // The shop's calendar date as UTC midnight, for counting days.
   date: Date;
   day: Weekday;
-  // "HH:MM:SS"
   time: string;
 }
 
-// The shop's date, weekday and time of day at a moment, through daylight-saving changes.
 function localMoment(timeZone: string, moment: Date): LocalMoment {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
@@ -43,11 +33,7 @@ function localMoment(timeZone: string, moment: Date): LocalMoment {
   };
 }
 
-// Whether the shop is open at a moment, in its own time zone. A closing time earlier
-// than the opening time runs past midnight into the next day, so the day before's
-// hours can decide the small hours. A day with an empty list is closed; a shop with no
-// hours has unknown hours.
-// @internal Only tests call it until the shop page does (LOC-216).
+// @internal
 export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "unknown" {
   const { hours } = schedule;
   if (!hours) return "unknown";
@@ -63,9 +49,6 @@ export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "u
   return openToday || openFromDayBefore ? "open" : "closed";
 }
 
-// A schedule as the database keeps it (shop.hours, shop.time_zone and the
-// shop_weekly_event rows, in order): hours as JSON by weekday, null when unknown; weekly
-// events by ISO day (Monday is 1) with times like "18:00:00" and null for what isn't given.
 export interface StoredSchedule {
   timeZone: string;
   hours: NonNullable<Schedule["hours"]> | null;
@@ -96,8 +79,6 @@ export function toStoredSchedule({ timeZone, hours, weeklyEvents }: Schedule): S
   };
 }
 
-// The stored form back to the shop file's form, exactly as it went in; no weekly events
-// read back as none listed.
 export function fromStoredSchedule({ timeZone, hours, weeklyEvents }: StoredSchedule): Schedule {
   const schedule: Schedule = { timeZone };
   if (hours) schedule.hours = hours;
@@ -117,9 +98,7 @@ export function fromStoredSchedule({ timeZone, hours, weeklyEvents }: StoredSche
   return schedule;
 }
 
-// This week's events: each weekly event once, on its date from the shop's today through
-// six days on, in the shop's time zone; by date, then starting time.
-// @internal Only tests call it until the shop page does (LOC-217).
+// @internal
 export function eventsThisWeek(schedule: Schedule, moment: Date): DatedEvent[] {
   const today = localMoment(schedule.timeZone, moment);
   const todayIndex = weekdays.indexOf(today.day);

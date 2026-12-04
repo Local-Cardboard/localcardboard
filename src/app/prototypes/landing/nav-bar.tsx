@@ -1,8 +1,5 @@
 "use client";
 
-// Home screen prototype's top nav bar, Mirrored (Ronny's pick, Nov 27, 2026). Wordmark at
-// left, search pill in the middle with advanced search beside it, and the search area in
-// the right corner (decision 73: beside the search text, never in it).
 import * as React from "react";
 import {
   ChevronDownIcon,
@@ -34,7 +31,6 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SlidingTabs, barTextOf, type Recent } from "../search-palette/palette";
 
-// The pilot's only place is Tulsa, and its default search distance is 25 miles.
 export type Distance = "10" | "25" | "50" | "any";
 const DISTANCES: { id: Distance; label: string }[] = [
   { id: "10", label: "10 mi" },
@@ -43,7 +39,6 @@ const DISTANCES: { id: Distance; label: string }[] = [
   { id: "any", label: "Anywhere" },
 ];
 
-// "Tulsa · 25 mi", or "Anywhere" with no search area.
 function PlaceText({ distance }: { distance: Distance }) {
   if (distance === "any") {
     return <span className="truncate text-foreground">Anywhere</span>;
@@ -55,7 +50,6 @@ function PlaceText({ distance }: { distance: Distance }) {
   );
 }
 
-// Search area popup using transitions.dev's Menu dropdown from top-right.
 function AreaDropdown({
   distance,
   onDistance,
@@ -147,7 +141,6 @@ export function NavBar({
       </span>
       <div className="flex min-w-0 items-center gap-2">
         <div ref={anchorRef} data-proto="search-pill" data-hidden={takingOver ? "true" : undefined}>
-          {/* Clicking opens the palette with the current text selected; typing opens with that key. */}
           <ButtonBase
             type="button"
             aria-label={chosen ? undefined : "Search for a card"}
@@ -211,7 +204,6 @@ export function NavBar({
   );
 }
 
-// Placeholder for the advanced search dialog, designed in a later round.
 export function AdvancedDialog({
   open,
   onOpenChange,

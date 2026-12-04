@@ -6,7 +6,6 @@ import { isScryfallId, printingShape } from "./shapes";
 
 export interface StagedPrinting {
   id: string;
-  // The printing as JSON, without prices and purchase links.
   json: string;
 }
 
@@ -22,17 +21,11 @@ export interface DigitalPrinting {
   variation: boolean;
 }
 
-// A printing that fails the shape check (e.g. a fresh spoiler still being entered), or
-// whose kept text Postgres can't store, is an odd record (decision 39).
 export type PrintingLineResult =
   | { kind: "printing"; printing: StagedPrinting; hasTcgplayerProductId: boolean; set: string }
-  // A digital-only printing's keywords are kept for kw: (research note §2), and what the
-  // print counts read of it (#166).
   | { kind: "digital"; keywords: string[]; printing: DigitalPrinting }
   | { kind: "odd"; odd: Omit<OddRecord, "file"> };
 
-// One line of the bulk file: check its shape, skip it if no shop could stock it,
-// and drop the fields we never keep.
 export function processPrintingLine(line: string, lineNumber: number): PrintingLineResult {
   let value: unknown;
   try {
@@ -55,15 +48,12 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
   }
 
   const printing = result.data;
-  // A printing ID in one spelling, Postgres's for a UUID: lines with it in either case are
-  // one printing, staged and kept under it (decision 39).
   const id = printing.id.toLowerCase();
   const unstorable = (problem: string): PrintingLineResult => ({
     kind: "odd",
     odd: { line: lineNumber, id, problem },
   });
   if (printing.digital || !printing.games.includes("paper")) {
-    // Of a digital-only printing, its keywords and set are the text the import keeps.
     const problem = unstorableText({ keywords: printing.keywords, set: printing.set });
     if (problem) return unstorable(problem);
     return {
@@ -96,13 +86,10 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
   };
 }
 
-// What a line that passed its checks adds to the counts and to what the save derives,
-// besides its staged printing: taken back when its printing ID turns odd (decision 39).
 type Counted =
   | { kind: "printing"; set: string; hasTcgplayerProductId: boolean }
   | { kind: "digital"; printing: DigitalPrinting; keywords: string[] };
 
-// Each value with how many printings gave it, so that one printing's can be taken back.
 class CountedValues {
   private readonly counts = new Map<string, number>();
 
@@ -120,22 +107,15 @@ class CountedValues {
 export class PrintingTally {
   lines = 0;
   kept = 0;
-  // Lines with a printing ID that an earlier line which passed its checks has.
   repeated = 0;
   digitalSkipped = 0;
   withoutTcgplayerProductId = 0;
   readonly odd = new OddRecordList();
-  // The digital-only printings skipped, for the print counts.
   digitalPrintings: DigitalPrinting[] = [];
-  // The sets of the paper printings kept, and the keywords of the digital-only ones
-  // skipped (a kept one carries its own).
   private readonly setCodeCounts = new CountedValues();
   private readonly digitalKeywordCounts = new CountedValues();
-  // Each printing ID's first line that passed its checks, and its first that failed them.
   private readonly firstLines = new Map<string, number>();
   private readonly oddLines = new Map<string, number>();
-  // The printing IDs with a line that passed its checks and another line, and those
-  // other lines that passed: `settle` reads them again (decision 39).
   private readonly unsettled = new Set<string>();
   private readonly repeatLines = new Set<number>();
 
@@ -151,7 +131,6 @@ export class PrintingTally {
     return this.digitalKeywordCounts.values();
   }
 
-  // A line that fails its checks (decision 39).
   addOdd(odd: OddRecord): void {
     this.odd.add(odd);
     if (!odd.id || this.oddLines.has(odd.id)) return;
@@ -159,8 +138,6 @@ export class PrintingTally {
     if (this.firstLines.has(odd.id)) this.unsettled.add(odd.id);
   }
 
-  // A line that passed its checks. True when it is the first with its printing ID: that
-  // one is counted, and its printing staged. A later one is repeated, left to `settle`.
   addRead(id: string, line: number, counted: Counted): boolean {
     if (this.firstLines.has(id)) {
       this.repeated += 1;
@@ -174,11 +151,6 @@ export class PrintingTally {
     return true;
   }
 
-  // Reads the lines of the printing IDs that have more than one again, from `lines`, the
-  // same card file. An ID with a line that failed its checks, or two lines that would
-  // store different data, is one more odd record, at its first line that passed, and
-  // leaves the counts, its sets and its keywords: the save keeps its stored rows
-  // (decision 39). Most nights no ID has two lines, and the file is read once.
   async settle(lines: () => AsyncIterable<string>, file: string): Promise<void> {
     if (this.unsettled.size === 0) return;
     const wanted = new Set(this.repeatLines);
@@ -186,7 +158,6 @@ export class PrintingTally {
     const firsts = new Map<string, { digest: string; counted: Counted }>();
     const differing = new Map<string, number>();
     let line = 0;
-    // Numbered as the first reading numbers them.
     for await (const text of lines()) {
       if (text.trim() === "") continue;
       line += 1;
@@ -238,14 +209,8 @@ export class PrintingTally {
   }
 }
 
-// What reading the card file found. The run log and the --check report both carry it.
 export type ReadingCounts = ReturnType<PrintingTally["summary"]>;
 
-// Streams a .jsonl.gz file one printing at a time, so memory holds one line, besides a
-// line number for each printing ID. It reads the file again only when a printing ID is
-// on more than one line (decision 39). Throws once there are too many odd records. A
-// generator, so the file is opened only once the first printing is asked for: readline
-// drops lines no one is reading yet, and COPY takes a moment to start (Greptile on #188).
 export async function* readPrintings(
   path: string,
   tally: PrintingTally,
@@ -254,8 +219,6 @@ export async function* readPrintings(
   await tally.settle(() => gzipLines(path), fileName(path));
 }
 
-// Each line of the card file `file` through the shape check and the tally, yielding the
-// printings kept.
 async function* tallyPrintings(
   lines: AsyncIterable<string> | Iterable<string>,
   file: string,
@@ -276,8 +239,6 @@ async function* tallyPrintings(
 
 type PassedLine = Exclude<PrintingLineResult, { kind: "odd" }>;
 
-// What a line adds to the counts: a paper printing's leaves out its JSON, which `settle`
-// would otherwise hold for each printing ID that repeats.
 function countedOf(result: PassedLine): Counted {
   if (result.kind === "digital") return result;
   return { kind: "printing", set: result.set, hasTcgplayerProductId: result.hasTcgplayerProductId };

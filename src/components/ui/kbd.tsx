@@ -6,9 +6,7 @@ const kbdVariants = cva(
   {
     variants: {
       size: {
-        // A placeholder: type sizes outside the search palette are Not decided (DESIGN.md).
         default: "text-xs leading-4 font-medium tracking-kbd",
-        // A keycap in the search palette, in its label-sm type role (13 / 16 px).
         palette: "text-palette-label-sm",
       },
     },

@@ -2,11 +2,6 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// Code, tests, comments and the agents' docs speak GLOSSARY.md: a word it lists under
-// _Avoid_ fails here, in prose and in names (landingPage, landing_page, landing-page).
-// GLOSSARY.md is the one list. A word avoided there is checked unless UNCHECKED says
-// why it can't be; a word that is itself a glossary term (card, slug, art tag) is
-// avoided only as the name of another term, which a word match can't tell apart.
 const UNCHECKED: Record<string, string> = {
   user: "a dev tool's user, and User-Agent",
   store: "Store access is a term, and code stores things",
@@ -34,8 +29,6 @@ const UNCHECKED: Record<string, string> = {
   sync: "an ordinary word: a synchronous call",
 };
 
-// The folders checked. Scryfall's and MTGJSON's own data (test/fixtures) keeps their
-// words, and this file names the unchecked ones.
 const ROOTS = [
   "src",
   "test",
@@ -49,10 +42,6 @@ const ROOTS = [
 ];
 const SKIPPED = ["test/fixtures", "test/glossary.test.ts"];
 
-// docs/domain-modeling/GLOSSARY-FORMAT.md: under ## Language each paragraph is a ###
-// subheading or an entry, **Term**: on a line of its own, a one-line meaning and maybe an
-// _Avoid_: line. Each other paragraph, and each term given twice, is a misfit, so no entry
-// drops out of the avoided words below unseen.
 function readGlossary(text: string) {
   const entries: { term: string; avoid: string }[] = [];
   const language = /^## Language$/m.exec(text);
@@ -84,7 +73,6 @@ const glossary = readGlossary(readFileSync("GLOSSARY.md", "utf8"));
 const { entries } = glossary;
 const terms = new Set(entries.map(({ term }) => term.toLowerCase()));
 
-// Each avoided word, and the term to say instead.
 const avoided = new Map<string, string>();
 for (const { term, avoid } of entries) {
   for (const word of avoid.replace(/\([^)]*\)/g, "").split(",")) {
@@ -93,8 +81,6 @@ for (const { term, avoid } of entries) {
   }
 }
 
-// Names split into words, case and separators dropped, comment marks taken off each line,
-// so a term reads the same in prose, in a name and across a wrapped comment.
 function asWords(text: string): string {
   return text
     .replace(/^[ \t]*(\/\/+|\/?\*+\/?|#+|>)/gm, "")

@@ -18,7 +18,6 @@ const migrationsFolder = "./drizzle";
 
 export interface TestDatabase {
   backend: "postgres" | "pglite";
-  // Stages rows as the imports do: COPY on real Postgres, inserts on PGlite.
   db: Db & ImportDb;
   rows<T>(query: SQL): Promise<T[]>;
   close(): Promise<void>;
@@ -28,8 +27,6 @@ export interface TestDatabase {
 // On Postgres a worker's files share this module, so one a file leaves open stays open.
 const openDatabases = new Map<TestDatabase, string>();
 
-// Closes each database still open, and says where each was opened:
-// test/worker-database-setup.ts fails the file that left one open.
 export async function closeOpenTestDatabases(): Promise<string[]> {
   const open = [...openDatabases];
   await Promise.allSettled(open.map(([database]) => database.close()));
@@ -37,8 +34,6 @@ export async function closeOpenTestDatabases(): Promise<string[]> {
   return open.map(([, opened]) => opened);
 }
 
-// Real Postgres when DATABASE_URL is set (CI, the source of truth);
-// otherwise an in-process PGlite with the same extensions.
 export async function openTestDatabase(): Promise<TestDatabase> {
   const opened = (new Error().stack ?? "")
     .split("\n")
@@ -98,21 +93,18 @@ async function connectTestDatabase(): Promise<TestDatabase> {
 
 export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
 
-// Empties the shop tables, for tests that load their own shops.
 export async function resetShops(database: TestDatabase): Promise<void> {
   await database.rows(
     sql`TRUNCATE stock_line, dropped_stock_line, stock_arrival, shop_weekly_event, shop RESTART IDENTITY`,
   );
 }
 
-// Empties the Scryfall tables, the prices and stock that point at them, and the run log.
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
     sql`TRUNCATE stock_line, dropped_stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, digital_printing, card_type, import_run RESTART IDENTITY`,
   );
 }
 
-// Empties the tag tables and the tag imports' runs.
 export async function resetTags(database: TestDatabase): Promise<void> {
   const sources = sql.join(
     Object.values(TAG_FILES).map(({ source }) => sql`${source}`),
@@ -130,7 +122,6 @@ export interface WatchedDatabase {
   loadUnlessHeld(load: () => Promise<void>): Promise<void>;
 }
 
-// Closing the database drops the watch.
 export async function watchDatabaseWrites(
   database: TestDatabase,
   { leftEmpty = [] }: { leftEmpty?: string[] } = {},

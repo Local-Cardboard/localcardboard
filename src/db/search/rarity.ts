@@ -5,7 +5,6 @@ import { compared, numberValue, operator } from "./compare";
 import { RARITIES, rarityPlace } from "./rarities";
 import type { WordGroup } from "./word-group";
 
-// Rarity and EDHREC rank (#72), as Scryfall matches them (research note §1.7 and §2).
 export const rarityWords: WordGroup = {
   conditions: {
     r: rarityCondition,
@@ -13,8 +12,6 @@ export const rarityWords: WordGroup = {
   },
 };
 
-// Compare by position in Scryfall's rarity order. A printing with an unlisted
-// rarity matches nothing.
 function rarityCondition(term: Term): SQL {
   const typed = term.value.toLowerCase();
   const wanted = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);

@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { isStorableText, UNSTORABLE_PROBLEM } from "@/lib/parse";
 
-// What we rely on in Scryfall's objects. Fields we don't name here pass through
-// untouched and are stored as they are, so Scryfall adding a field changes nothing.
-
 // Scryfall's IDs are UUIDs; guid() checks the shape without RFC version rules.
 export const scryfallId = z.guid();
 
@@ -11,7 +8,6 @@ export function isScryfallId(value: unknown): value is string {
   return scryfallId.safeParse(value).success;
 }
 
-// TCGplayer's product and group IDs, which must fit their integer columns.
 const tcgplayerId = z.int32().nullish();
 
 // A date Postgres can store: the ISO check alone lets year 0 through.
@@ -24,8 +20,6 @@ const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 
 const colours = z.array(z.enum(["W", "U", "B", "R", "G"]));
 const producedMana = z.array(z.enum(["W", "U", "B", "R", "G", "C", "T"]));
 
-// The stat lookup columns read these as text (decision 52), on the card and on its
-// first two faces.
 const stats = {
   power: z.string().nullish(),
   toughness: z.string().nullish(),
@@ -33,9 +27,6 @@ const stats = {
 };
 const statFields = Object.keys(stats) as (keyof typeof stats)[];
 
-// The mana cost lookup columns read a face's cost as braced symbols ({2}{R}), and a
-// card's as the same, its faces' costs joined by " // " (decision 52). Devotion reads
-// type lines as text.
 const faceManaCost = z.string().regex(/^(\{[^{}]+\})*$/, "not braced card symbols");
 const cardManaCost = z
   .string()
@@ -49,16 +40,11 @@ export const MOST_FACES = 5;
 // JPEG links after Scryfall's January 2027 image change (research note §2.4 and §6).
 const pictureLinks = z.looseObject({ thumb: z.url(), grid: z.url(), display: z.url() });
 
-// The keyword column folds the list's JSON text, splitting it where an entry ends:
-// a bar, a quote or a backslash inside a keyword would upset that.
 const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
 
-// The two kinds of tag, one per tag file (tags.ts). Here, not there, so the schema
-// can name them.
 export type TagKind = "function" | "art";
 export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind[];
 
-// The bulk files we load, by their type in Scryfall's bulk-data list.
 export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags";
 
 // Text Postgres can store, for a field stored as text: half of a surrogate pair would be
@@ -66,8 +52,6 @@ export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags";
 const storable = <T extends z.ZodType<string>>(text: T) =>
   text.refine(isStorableText, UNSTORABLE_PROBLEM);
 
-// One file's entry in the bulk-data list, which must be the type asked for. The run log
-// stores its address.
 export function bulkListingShape(type: BulkFileType) {
   return z.looseObject({
     type: z.literal(type),
@@ -83,9 +67,6 @@ export const listPageShape = z.looseObject({
   next_page: z.url().nullish(),
 });
 
-// One of Scryfall's catalogs: a list of names, never empty, each written without
-// spaces at its ends, in text Postgres can store, and listed once, as many as Scryfall
-// says it holds. One that isn't fails the run, with no odd records allowed (decision 39).
 export const catalogShape = z
   .looseObject({
     object: z.literal("catalog"),
@@ -115,36 +96,24 @@ export const printingShape = z
     layout: z.string().min(1),
     name: z.string().min(1),
     set: z.string().min(1),
-    // The set_id lookup column reads this as a UUID: the printing's own set (decision 145).
     set_id: scryfallId,
     collector_number: z.string().min(1),
     lang: z.string().min(1),
     released_at: date,
     rarity: z.string().min(1),
-    // PostgreSQL casts this JSON field to integer in the rank lookup column.
     edhrec_rank: z.int32().nullish(),
-    // The penny rank and preview date lookup columns read these as an integer and as a
-    // day (#146).
     penny_rank: z.int32().nullish(),
     preview: z.looseObject({ previewed_at: date.nullish() }).nullish(),
     finishes: z.array(z.string()),
-    // The legalities and games lookup columns keep these as Scryfall's own JSON: each
-    // format's legality ("legal", "banned", …) and the games the printing is in.
     legalities: z.record(z.string(), z.string()),
     games: z.array(z.string()),
-    // The artist lookup columns fold the artist as text and count the artist IDs.
     artist: z.string().nullish(),
     artist_ids: z.array(scryfallId).nullish(),
-    // The watermark, border and stamp lookup columns read these as text; every
-    // printing has a border colour.
     watermark: z.string().nullish(),
     border_color: z.string().min(1),
     security_stamp: z.string().nullish(),
-    // The frame lookup columns read the frame edition as text, which every printing
-    // has, and test the frame effects list for a name.
     frame: z.string().min(1),
     frame_effects: z.array(z.string()).nullish(),
-    // The meld lookup finds the printing's own related-card entry by name.
     all_parts: z
       .array(z.looseObject({ id: scryfallId, name: z.string(), component: z.string() }))
       .nullish(),
@@ -163,16 +132,12 @@ export const printingShape = z
     // On the printing, or on each face of a two-picture printing; a printing with no
     // pictures yet has neither.
     image_uris: pictureLinks.nullish(),
-    // The present-fields column lists each of these the printing has, on the card or
-    // on a face, and the card back column reads its back's ID. Each must be what
-    // Scryfall documents, so a field of the wrong kind can't count as present.
     color_indicator: colours.nullish(),
     multiverse_ids: z.array(z.int()).nullish(),
     arena_id: z.int().nullish(),
     mtgo_id: z.int().nullish(),
     cardmarket_id: z.int().nullish(),
     resource_id: z.string().nullish(),
-    // And the illustration IDs column, which reads it and each face's as a UUID (#116).
     illustration_id: scryfallId.nullish(),
     flavor_name: z.string().nullish(),
     printed_name: z.string().nullish(),
@@ -195,7 +160,6 @@ export const printingShape = z
     mana_cost: cardManaCost.nullish(),
     type_line: z.string().nullish(),
     ...stats,
-    // The rules text columns read it from the card, or from each face (decision 52).
     oracle_text: z.string().nullish(),
     flavor_text: z.string().nullish(),
     keywords: z.array(keyword),
@@ -203,7 +167,6 @@ export const printingShape = z
     card_faces: z
       .array(
         z.looseObject({
-          // The rules text columns with ~ write each face's name as ~.
           name: z.string().min(1),
           // The face layouts column lists it, which only a reversible printing's faces have.
           layout: z.string().min(1).optional(),
@@ -225,7 +188,6 @@ export const printingShape = z
           ...stats,
         }),
       )
-      // The rules text and illustration IDs columns read the first five faces only.
       .max(MOST_FACES)
       .nullish(),
   })
@@ -238,7 +200,6 @@ export const printingShape = z
       path: ["cmc"],
     },
   )
-  // The stat columns read the first two faces only.
   .refine(
     (printing) =>
       (printing.card_faces ?? [])
@@ -255,7 +216,6 @@ export const printingShape = z
       path: ["colors"],
     },
   )
-  // The type line column takes the card's own, else joins its two sides'.
   .refine(
     (printing) =>
       printing.type_line != null ||
@@ -266,7 +226,6 @@ export const printingShape = z
       path: ["type_line"],
     },
   )
-  // The rules text columns take each face's text, else the card's.
   .refine(
     (printing) =>
       printing.card_faces
@@ -291,7 +250,6 @@ export const printingShape = z
     message: "missing (only reversible_card may leave it out)",
     path: ["oracle_id"],
   })
-  // The oracle ID formula compares the two sides, so it can't drop one quietly.
   .refine(
     (printing) => printing.layout !== "reversible_card" || printing.card_faces?.length === 2,
     {

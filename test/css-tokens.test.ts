@@ -2,11 +2,6 @@ import { globSync, readFileSync } from "node:fs";
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 
-// The colour, token and card-shape rules (DESIGN.md, design-system skill) for every
-// stylesheet but src/app/globals.css, which defines the tokens: components read semantic
-// tokens, never a colour scale step; only globals.css and the prototypes' own stylesheet
-// declare custom properties; and a card's shape is --card-aspect-ratio, never its numbers.
-
 const GLOBALS = "src/app/globals.css";
 const PROTOTYPE = "src/app/prototypes/prototype.css";
 const SCALE_STEP = /--(?:sand|green|amber|red|black|white|broadwater)-a?\d{1,2}\b/;
@@ -15,7 +10,6 @@ const CARD_RATIO = /\b(?:63\s*\/\s*88|488\s*\/\s*680)\b/;
 const where = (file: string, node: postcss.Node, text: string) =>
   `${file}:${node.source?.start?.line}: ${text}`;
 
-// Each declaration value or at-rule condition that names a scale step.
 function scaleSteps(file: string, css: string): string[] {
   const found: string[] = [];
   postcss.parse(css, { from: file }).walk((node) => {
@@ -25,7 +19,6 @@ function scaleSteps(file: string, css: string): string[] {
   return found;
 }
 
-// Each custom property the stylesheet declares.
 function customProperties(file: string, css: string): string[] {
   const found: string[] = [];
   postcss.parse(css, { from: file }).walkDecls(/^--/, (decl) => {
@@ -34,7 +27,6 @@ function customProperties(file: string, css: string): string[] {
   return found;
 }
 
-// Each declaration that writes a card's shape as numbers.
 function cardRatios(file: string, css: string): string[] {
   const found: string[] = [];
   postcss.parse(css, { from: file }).walkDecls((decl) => {

@@ -1,12 +1,3 @@
-// Refreshes the model's reading of the docs in the main checkout's code graph
-// (docs/agents/code-graph.md, "Refreshing the reading of the docs"). It runs graphify
-// extract with Ronny's Anthropic key, read from its file here, so the key is never typed
-// into a shell, printed or passed as an argument.
-//   npm run graph:extract                      read the changed docs again (step 1)
-//   npm run graph:extract -- --allow-partial   the second run after a refusal (step 3)
-//   npm run graph:extract -- --help            prints its usage, without reading the key
-// --key-file <file> reads the key from another file, the tests' fake one. LCB_GRAPHIFY
-// names the graphify to run, as for the graph-update hook. It exits with graphify's code.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";

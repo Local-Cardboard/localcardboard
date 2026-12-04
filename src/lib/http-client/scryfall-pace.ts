@@ -3,20 +3,12 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-// At most one request a second from this machine to Scryfall, its API and its file hosts
-// alike, whichever process sends it (Ronny, Nov 27, 2026; decision 139).
 export const SCRYFALL_GAP_MS = 1000;
 
-// A send may start at the first reserved turn and must start before the last reserved
-// turn's send window closes. The shortest gap is from that window's end to the next
-// turn's start. The extra 200 ms allow for delays before the write and on the network.
 const SEND_WINDOW_MS = 50;
 const CLOCK_SLACK_MS = 200;
 const TURN_MS = SCRYFALL_GAP_MS + SEND_WINDOW_MS + CLOCK_SLACK_MS;
 
-// The machine holds its requests for at most a minute after a 429; a job asked to wait
-// longer stops instead (decision 139). So a pause further off than this is left from
-// before the machine restarted, when the clock had run further.
 const LONGEST_PAUSE_MS = 60_000;
 
 // The machine's monotonic clock, in milliseconds: one clock for every process, which
@@ -40,18 +32,11 @@ export function isScryfall(url: string): boolean {
 }
 
 export interface ScryfallPace {
-  // Calls `request` in a turn of its own and gives back what it returns. The call is made
-  // in the same tick as the check that the turn is still open.
   send<T>(request: () => Promise<T>): Promise<T>;
-  // Holds every request to Scryfall from this machine for `ms`, a minute at most, as
-  // after a 429.
   pause(ms: number): Promise<void>;
 }
 
 interface ScryfallPaceOptions {
-  // Each turn and each pause is a file of its own here, created only if it isn't there:
-  // no process rewrites another's, so a process killed at any point leaves nothing
-  // half-written.
   dir: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -66,9 +51,6 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     for (let wait = time - now(); wait > 0; wait = time - now()) await sleep(wait);
   }
 
-  // When the latest pause ends. Files no request can use any more go on the way: a turn
-  // whose window has closed, a pause that has ended or is left from before a restart. A
-  // turn left from before a restart is only skipped, as a taken one, until it closes.
   async function pausedUntil(): Promise<number> {
     const names = await readdir(dir);
     const at = now();
@@ -99,10 +81,6 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     return at - turn * TURN_MS < SEND_WINDOW_MS ? turn : turn + 1;
   }
 
-  // `span` free turns in a row. Their files are the reservation, made before sleeping, so
-  // every process that asks later sees them. The run counts only if its first turn's
-  // window is still open once all are made: a turn already used, and removed once its
-  // window closed, can be made again by a process that stalled, but never sent in.
   async function claimTurns(span: number): Promise<number> {
     for (let first = firstOpenTurn(); ;) {
       const files = turnFiles(first, span);
@@ -119,8 +97,6 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     }
   }
 
-  // Makes the files in order and stops at the first that another process holds: how many
-  // it made.
   async function makeEach(files: string[]): Promise<number> {
     for (const [made, file] of files.entries()) {
       try {
@@ -136,14 +112,10 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
   return {
     async send(request) {
       await mkdir(dir, { recursive: true });
-      // A request holds one more turn in a row each time its process wakes too late, and
-      // may go out until the last one's window closes, so a process whose timers always
-      // run late still sends. No other process can send inside the run.
       for (let span = 1; ;) {
         await sleepUntil(await pausedUntil());
         const first = await claimTurns(span);
         await sleepUntil(first * TURN_MS);
-        // A 429 while this one waited: its turns are given up, and the pause waited out.
         if ((await pausedUntil()) > now()) continue;
         if (now() < (first + span - 1) * TURN_MS + SEND_WINDOW_MS) return request();
         span++;
@@ -156,7 +128,6 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
       try {
         await writeFile(join(dir, `pause-${end}`), "", { flag: "wx" });
       } catch (error) {
-        // Another process recorded the same pause.
         if (!alreadyThere(error)) throw error;
       }
     },
@@ -167,9 +138,6 @@ function alreadyThere(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === "EEXIST";
 }
 
-// One folder for every process this account runs: every agent and tool on the server
-// runs as one account. It comes from the account's own record, not HOME, so a process
-// started with another HOME still takes its turn with the rest.
 export const scryfallPace = createScryfallPace({
   dir: join(userInfo().homedir, ".cache", "localcardboard", "scryfall-pace"),
 });

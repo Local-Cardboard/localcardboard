@@ -12,18 +12,11 @@ import {
   type WordGroup,
 } from "./word-group";
 
-// shop: (#110), our own copy word (decision 68): shop:planar-games-tulsa (a slug) or
-// shop:"gaming hoard" (part of a name) finds what the shops it names have, through the
-// counted shops with a name (src/db/shops.ts). Every pair's shop is already counted, so a
-// named shop outside the search area has no pair; its kept warning says so, as it does
-// of a text naming no shop (decision 73). Research note §2, "Shops".
 export const shopWords: WordGroup = {
   copyConditions: { shop: shopCondition },
   keptWarnings: { shop: shopWarning },
 };
 
-// The copy is at a shop the text names; a card with no fitting copy never matches it,
-// with a minus sign or without.
 function shopCondition(term: Term): CopyCondition {
   const named = countedShops({ name: term.value });
   return {
@@ -32,9 +25,6 @@ function shopCondition(term: Term): CopyCondition {
   };
 }
 
-// Why the term matches nothing, when it doesn't: it names no listed shop, or only shops
-// outside the search area. A text naming a shop inside the area gets no warning, though
-// it may name others outside it.
 async function shopWarning(
   read: TimedRead,
   term: Term,
@@ -48,7 +38,6 @@ async function shopWarning(
     : { kind: "no-such-shop", reason: `no shop matches "${term.value}"` };
 }
 
-// "Test OKC Collectibles is 97.8 miles away, outside the 10-mile search area".
 function outsideReason(shops: FoundShop[], area: Area): string {
   const away = shops.map(
     ({ name, distanceMiles = 0 }) => `${name} is ${distanceMiles.toFixed(1)} miles away`,

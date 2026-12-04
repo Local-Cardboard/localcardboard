@@ -3,18 +3,11 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { readRepoFile as read, repoFiles as files, scan } from "./repo-files";
 
-// Every request to Scryfall takes the machine's turns, at most one a second (decision
-// 139). Lint keeps the global fetch and Node's network modules in the transports; these
-// fences keep the rest: Scryfall's addresses where requests to them are built, curl and
-// wget out of the code, the client's fake network, stand-in and pace in the tests, and
-// the tests away from Scryfall.
-
 const THIS_FILE = "test/scryfall-fences.test.ts";
 const CLIENT = "src/lib/http-client/index.ts";
 const PACE = "src/lib/http-client/scryfall-pace.ts";
 const TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 
-// Where a Scryfall address may be written outside the tests, and why.
 const ADDRESSES: Record<string, string> = {
   [PACE]: "the hosts it paces",
   "src/lib/scryfall/api.ts": "the API's address, which its requests to the client are built on",
@@ -22,9 +15,6 @@ const ADDRESSES: Record<string, string> = {
   "src/db/search/printing-nicknames.ts": "a printing's link on scryfall.com, compared in SQL",
 };
 
-// Where a test may write a Scryfall address, and why: each answers it from a fake or a
-// stand-in, or refuses it. Anywhere else, a test could hand one to a program that sends
-// past the client, such as a command started with an environment of its own (LOC-203).
 const TEST_ADDRESSES: Record<string, string> = {
   [THIS_FILE]: "the code these fences must find",
   "test/import-scryfall.test.ts": "the fake Scryfall's file and symbol addresses",
@@ -41,33 +31,24 @@ const TEST_ADDRESSES: Record<string, string> = {
 };
 
 const CODE = /\.[cm]?[jt]sx?$/;
-// The tests answer from fakes, the docs and migrations send nothing.
 const UNSENT = /^(?:test|docs|drizzle)\/|\.md$/;
 
 const sources = files.filter((path) => path.startsWith("src/") && CODE.test(path));
-// The code outside the tests: src, the scripts, the hooks and the configs.
 const allCode = files.filter((path) => !UNSENT.test(path) && CODE.test(path));
 const testCode = files.filter((path) => path.startsWith("test/") && CODE.test(path));
 
-// Any of Scryfall's hosts: scryfall.com, scryfall.io and every name under them.
 const SCRYFALL_HOST = /(?<![\w-])scryfall\.(?:com|io)(?![\w-])/i;
 
-// The text of every string and template literal in a file, as TypeScript reads them.
 const literals = (path: string, source: string) =>
   scan(path, source).literals.map(({ text }) => text);
 
-// Whether a file writes a Scryfall address: in a literal, for code, or anywhere, for any
-// other text, such as a script in another language or a config.
 function namesScryfall(path: string, source: string): boolean {
   if (CODE.test(path)) return literals(path, source).some((text) => SCRYFALL_HOST.test(text));
   return SCRYFALL_HOST.test(source);
 }
 
-// Text, not a font or a picture: no NUL byte.
 const isText = (bytes: Buffer) => !bytes.includes(0);
 
-// curl or wget named as a program to run, as execFile("curl", …) or exec("curl -s …")
-// would: they send what they are given straight out, past the client.
 const DOWNLOADER = /^\s*(curl|wget)(?:\s|$)/;
 
 function runsDownloader(path: string, source: string): boolean {
@@ -79,8 +60,6 @@ function runsDownloader(path: string, source: string): boolean {
 
 const TEST_OPTIONS = new Set(["fetch", "scryfallStandIn", "scryfallPace"]);
 
-// Where the refusal every test gets is named, and why. Anywhere else, a test could lift
-// it and reach Scryfall.
 const REFUSAL = "REFUSE_SCRYFALL";
 const REFUSAL_NAMED: Record<string, string> = {
   "src/lib/http-client/scryfall-refusal.ts":
@@ -90,9 +69,6 @@ const REFUSAL_NAMED: Record<string, string> = {
   "vitest.config.ts": "sets it for every test and each command a test runs",
 };
 
-// Each place a file uses createHttpClient other than by calling it with none of the
-// tests' options: passing a fake network, a stand-in or a pace, an argument lint can't
-// read, or the function itself taken under another name.
 function untestedUses(path: string, source: string): string[] {
   if (!names(path, source).has("createHttpClient")) return [];
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
@@ -127,7 +103,6 @@ function plainUse(node: ts.Node): boolean {
   );
 }
 
-// Every identifier and string in a file, as TypeScript reads them.
 const names = (path: string, source: string) => scan(path, source).names;
 
 const THREADS = new Set(["worker_threads", "node:worker_threads"]);
@@ -156,18 +131,15 @@ describe("Scryfall's fences", () => {
     const checked = files.filter((path) => !UNSENT.test(path) && isText(readFileSync(path)));
     const named = checked.filter((path) => namesScryfall(path, read(path)));
     expect(named.filter((path) => !(path in ADDRESSES))).toEqual([]);
-    // Each allowed file still needs its place on the list.
     expect(Object.keys(ADDRESSES).filter((path) => !named.includes(path))).toEqual([]);
   });
 
   it("write a Scryfall address in a test only where it is answered by a fake or refused", () => {
     const named = testCode.filter((path) => namesScryfall(path, read(path)));
     expect(named.filter((path) => !(path in TEST_ADDRESSES))).toEqual([]);
-    // Each allowed file still needs its place on the list.
     expect(Object.keys(TEST_ADDRESSES).filter((path) => !named.includes(path))).toEqual([]);
   });
 
-  // A test's curl or wget would send past the client and the refusals in Node (LOC-203).
   it("run neither curl nor wget from the code or the tests", () => {
     const code = [...allCode, ...testCode.filter((path) => path !== THIS_FILE)];
     expect(code).toEqual(expect.arrayContaining(sources));
@@ -198,8 +170,6 @@ describe("Scryfall's fences", () => {
     expect(allCode.flatMap((path) => untestedUses(path, read(path)))).toEqual([]);
   });
 
-  // Lint finds the global fetch by its name; a string reaches it past lint, as in
-  // Reflect.get(globalThis, "fetch").
   it("name the global fetch in a string only in the client", () => {
     const outside = sources.filter(
       (path) => path !== CLIENT && literals(path, read(path)).includes("fetch"),

@@ -6,11 +6,6 @@ import { createCn } from "cn/config";
 // colour, drops the colour class beside it and keeps the text-sm and font-medium it should
 // replace. A later text-xs or text-sm replaces the role. test/cn.test.ts checks this list
 // against globals.css.
-//
-// A role is written on the palette's own elements. A page never passes one to a primitive's
-// className, which only places the primitive (design-system/layout-only-classname): a
-// primitive that holds palette text takes its role through a variant of its own, as Kbd does
-// with size="palette".
 export const PALETTE_TYPE_ROLES = [
   "palette-title",
   "palette-input",

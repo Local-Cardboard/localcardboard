@@ -2,11 +2,6 @@ import { inPaper, readUnique, type SearchAnswer, type Unique } from "@/lib/scryf
 import { unclosedOf } from "@/lib/search/reader";
 import { isKeptWarning, type SearchResult } from "./engine";
 
-// The test searches run on our side and on Scryfall's, as listed in
-// src/tools/side-by-side.txt: one a line, a label, then any of Scryfall's options as
-// `npm run scryfall:search` takes them (--extras, --unique prints|art), then the search.
-// Lines starting with # are comments.
-
 export interface ListedSearch {
   label: string;
   query: string;
@@ -29,7 +24,6 @@ export function readSearchList(text: string): ListedSearch[] {
   return searches;
 }
 
-// The search is kept as written, spaces inside quotes and all.
 function readLine(line: string, where: string): ListedSearch {
   const words = [...line.matchAll(/\S+/g)];
   const listed: ListedSearch = { label: words.shift()![0], query: "", includeExtras: false };
@@ -50,20 +44,13 @@ function readLine(line: string, where: string): ListedSearch {
 }
 
 export interface Sides {
-  // Our search on the full card database, in an area holding no shop.
   ours: (text: string) => Promise<SearchResult>;
-  // Scryfall's search, one request at a time, each in the machine's turn (decision 139).
   scryfall: (
     query: string,
     options: { unique?: Unique; includeExtras: boolean },
   ) => Promise<SearchAnswer>;
 }
 
-// Our side counts the printings alone, as Scryfall does (include:unstocked, with the
-// area holding no shop), and counts the way the line's options make Scryfall count. The
-// words go after the search, or before it when it leaves a bracket or quote open at its
-// end, where they would land inside it: in an open `(` the search would be refused for
-// a display option in brackets instead of for its brackets (LOC-183).
 function ourSearchText({ query, unique, includeExtras }: ListedSearch): string {
   const words = ["include:unstocked"];
   if (includeExtras) words.push("include:extras");
@@ -72,9 +59,6 @@ function ourSearchText({ query, unique, includeExtras }: ListedSearch): string {
   return unclosedOf(query) ? `${ourWords} ${query}` : `${query} ${ourWords}`;
 }
 
-// Runs each search on both sides and prints one line for it as it goes: label, search,
-// our count, Scryfall's, and ours less Scryfall's; then what either side ignored or
-// warned about, to explain a difference.
 export async function runSideBySide(
   searches: ListedSearch[],
   sides: Sides,
@@ -122,9 +106,6 @@ export async function runSideBySide(
   print(`${total}: ${same} the same, ${different} different, ${refused} refused`);
 }
 
-// Runs each search on our side alone and prints its label and our count, or its
-// refusal: no date and no times, so a run before a change and one after diff cleanly
-// when the change should keep every count (a refactor's "same counts as main").
 export async function runOursOnly(
   searches: ListedSearch[],
   ours: Sides["ours"],
@@ -138,7 +119,6 @@ export async function runOursOnly(
   }
 }
 
-// A search as its line lists it, options first.
 function shown({ query, unique, includeExtras }: ListedSearch): string {
   return [includeExtras ? "--extras" : "", unique ? `--unique ${unique}` : "", query]
     .filter(Boolean)

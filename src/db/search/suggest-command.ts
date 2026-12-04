@@ -1,13 +1,3 @@
-// Tries card-name autocomplete on the database DATABASE_URL names, until a search bar
-// shows it, and prints the names it suggests for a typed text, best first, each with how
-// it matched, and whether the first is the card the player surely means.
-//
-//   npm run suggest -- 'lightnig bolt'
-//   npm run suggest -- -bolt
-//
-// Quote the text so the shell passes it as it is; separate words are joined with
-// spaces. A text may start with a minus. Search syntax gets no names. A flag it doesn't
-// know exits with 1.
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import { commandArgs } from "@/lib/command-args";

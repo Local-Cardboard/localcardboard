@@ -649,7 +649,6 @@ describe("self-hosted Commissioner 1.012 font", () => {
   });
 });
 
-// Every next/font import in a module: where, from which loader, and the names it binds.
 function nextFontImports(path: string, source: string): string[] {
   const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   return sourceFile.statements.flatMap((statement) => {
@@ -670,11 +669,8 @@ function nextFontImports(path: string, source: string): string[] {
   });
 }
 
-// Optical sizing switched off, in CSS or in a React style object.
 const OPTICAL_SIZING_OFF = /font-optical-sizing\s*:\s*none|fontOpticalSizing\s*:\s*["'`]none["'`]/;
 
-// DESIGN.md, "Typography": two families, Texturina from Google and Commissioner, self-hosted,
-// and Texturina keeps its optical size axis on.
 describe("the site's fonts", () => {
   it("loads Texturina from next/font/google and Commissioner from next/font/local, and no third family", () => {
     const imports = globSync("src/**/*.{ts,tsx}").flatMap((path) =>

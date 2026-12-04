@@ -21,7 +21,6 @@ const metaShape = z.looseObject({
 });
 
 export interface MtgjsonMeta {
-  // The build's date, e.g. "2026-10-28"; every price in it carries this date.
   date: string;
   version: string;
 }
@@ -36,7 +35,6 @@ export async function fetchMeta(client: HttpClient): Promise<MtgjsonMeta> {
   return { date: data.date, version: data.version };
 }
 
-// Downloads `url` to `path`, checked against the SHA-256 MTGJSON publishes beside it.
 export async function downloadChecked(
   client: HttpClient,
   url: string,

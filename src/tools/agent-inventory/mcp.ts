@@ -1,8 +1,3 @@
-// The MCP half of the agent inventory. Claude and Codex take every server from T3's shared list;
-// Antigravity takes local servers from it and web servers from its own mcp_config.json files.
-// observeMcp reads all four places, planMcp lists the steps that make them match, runMcpStep
-// carries out one. A script can't change T3's list (only an agent's t3_mcp_server_update can),
-// so those steps come back as calls for the agent running apply to make.
 import { DatabaseSync } from "node:sqlite";
 import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +24,6 @@ export interface McpPaths {
   t3State: string;
   claudeJson: string;
   codexConfig: string;
-  /** Antigravity's own server files: terminal agy's, then each T3 instance's. */
   antigravity: string[];
 }
 
@@ -47,15 +41,11 @@ export function mcpPaths(home: string, instances: string[]): McpPaths {
   };
 }
 
-// ── What each place holds ──────────────────────────────────────────────────────────────────
-
-/** A T3 project the list can be limited to. */
 export interface T3Project {
   id: string;
   folder: string;
 }
 
-/** One entry of T3's list, with header and env values left out: only their names and whether T3 keeps them as secrets. */
 export interface T3Entry {
   name: string;
   project?: T3Project;
@@ -68,17 +58,14 @@ export interface T3Entry {
 export interface AgyFile {
   file: string;
   exists: boolean;
-  /** `extra`: the entry holds more than its address or command, such as headers or env values. */
   servers: Map<string, { transport?: Transport; disabled: boolean; extra: boolean }>;
 }
 
 export interface McpState {
   projects: T3Project[];
   t3: T3Entry[];
-  /** `unreachable` says why Claude's CLI can't reach a folder's entry to remove it. */
   claude: { name: string; folder?: string; unreachable?: string }[];
   codex: string[];
-  /** Codex's ChatGPT apps: whether [features] leaves them on, and its [apps.<id>] tables. */
   codexApps: { on: boolean; tables: number };
   antigravity: AgyFile[];
 }
@@ -117,7 +104,6 @@ function t3Entries(servers: unknown, project?: T3Project): T3Entry[] {
   });
 }
 
-/** T3's projects, from its state database, opened read-only. */
 export function t3Projects(path: string): T3Project[] {
   let db: DatabaseSync;
   try {
@@ -202,7 +188,6 @@ async function claudeCantReach(folder: string): Promise<string | undefined> {
 
 export async function observeMcp(paths: McpPaths): Promise<McpState> {
   const projects = t3Projects(paths.t3State);
-  // settings.json also holds a GitHub token: only the two MCP keys are kept.
   const settings = (await readJson(paths.home, paths.t3Settings)) ?? {};
   const overrides = isObject(settings.projectSettingsOverrides)
     ? settings.projectSettingsOverrides
@@ -217,7 +202,6 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
     ),
   ];
 
-  // ~/.claude.json holds sign-in state as well; only server names are kept.
   const claudeJson = (await readJson(paths.home, paths.claudeJson)) ?? {};
   const claudeProjects = isObject(claudeJson.projects) ? claudeJson.projects : {};
   const claude: McpState["claude"] = Object.keys(
@@ -264,9 +248,6 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
   return { projects, t3, claude, codex, codexApps, antigravity };
 }
 
-// ── The steps ──────────────────────────────────────────────────────────────────────────────
-
-/** The `server` argument of t3_mcp_server_update. A key header is filled in through request_secret. */
 export type T3Server =
   | { url: string; headers?: Record<string, { secretRef: string; prefix: string }> }
   | { command: string; args: string[] };
@@ -281,7 +262,6 @@ export type McpStep =
   | { do: "codex-apps"; on: boolean }
   | { do: "antigravity-write"; file: string; servers: Record<string, AgyServer> };
 
-/** Steps only an agent can make: a call to T3's t3_mcp_server_update tool. */
 export const forAgent = (step: McpStep): step is Extract<McpStep, { do: "t3-set" | "t3-remove" }> =>
   step.do === "t3-set" || step.do === "t3-remove";
 
@@ -300,7 +280,6 @@ const sameTransport = (a: Transport | undefined, b: Transport) =>
 const expand = (home: string, path: string) =>
   path.startsWith("~/") ? join(home, path.slice(2)) : path;
 
-/** The T3 entry a server needs, or undefined when no agent takes it from T3. */
 function t3Want(
   server: McpServer,
 ): { transport: Transport; key?: { name: string; prefix: string } } | undefined {
@@ -343,12 +322,10 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
   const problems: string[] = [];
   const sameProject = (a?: T3Project, b?: T3Project) => a?.id === b?.id;
 
-  // T3's list: one entry per server some agent takes from it, at the right scope.
   const wanted = new Map<
     string,
     { project?: T3Project; want: NonNullable<ReturnType<typeof t3Want>> }
   >();
-  // A server whose project T3 can't name is left alone, so a failed lookup removes nothing.
   const unresolved = new Set<string>();
   for (const server of inventory.mcp.values()) {
     const want = t3Want(server);
@@ -385,7 +362,6 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     return keep !== undefined && !steps.some((s) => forAgent(s) && s.name === name);
   };
 
-  // Claude and Codex keep no servers of their own. One they take from T3 waits for T3's copy.
   const ownGoes = (agent: "claude" | "codex", name: string) =>
     !inventory.mcp.get(name)?.routes[agent] || inT3(name);
   for (const { name, folder, unreachable } of state.claude) {
@@ -406,12 +382,9 @@ export function planMcp(paths: McpPaths, inventory: Inventory, state: McpState):
     if (ownGoes("codex", name)) steps.push({ do: "codex-remove", name });
   }
 
-  // ChatGPT's apps reach Codex through the account's codex_apps server. Switched off, they leave
-  // no [apps.<id>] table behind either, since one would say nothing.
   if (inventory.codexApps ? !state.codexApps.on : state.codexApps.on || state.codexApps.tables > 0)
     steps.push({ do: "codex-apps", on: inventory.codexApps });
 
-  // Antigravity's own files hold exactly the servers routed "own" to it.
   const own: Record<string, AgyServer> = {};
   for (const server of [...inventory.mcp.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const route = server.routes.antigravity;
@@ -458,7 +431,6 @@ export function describeMcpStep(step: McpStep): string {
   }
 }
 
-/** The t3_mcp_server_update arguments for a step only an agent can make. */
 export function t3Call(step: Extract<McpStep, { do: "t3-set" | "t3-remove" }>) {
   return {
     name: step.name,
@@ -469,10 +441,6 @@ export function t3Call(step: Extract<McpStep, { do: "t3-set" | "t3-remove" }>) {
 
 const APPS_MARK = "# ChatGPT's apps stay off on this server (agent inventory)";
 
-/**
- * Switches ChatGPT's apps on or off for Codex with `apps` in config.toml's [features] table.
- * Switching them off also drops every [apps.<id>] table. Every other line stays.
- */
 export function withCodexApps(file: string, text: string, on: boolean): string {
   let lines = text.split("\n").filter((line) => line !== APPS_MARK);
   if (!on) lines = withoutTables(lines, ({ name }) => name === "apps" || name.startsWith("apps."));

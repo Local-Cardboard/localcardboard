@@ -1,5 +1,3 @@
-// Throwaway (prototype only): returns a card's shown printings, set symbols, artists,
-// and counted-shop stock within the chosen search area.
 import { loadPalettePrintings, parsePaletteDistance } from "../load-printings";
 
 const headers = { "Cache-Control": "no-store" };

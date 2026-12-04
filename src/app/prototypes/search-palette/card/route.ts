@@ -1,5 +1,3 @@
-// Throwaway (prototype only): one printing's picture and set for a card key, so the
-// palette can show the card. A simplified pick, not decision 69's representative printing.
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { cardPrinting } from "@/db/schema";

@@ -55,7 +55,6 @@ describe("the shell guard's rules", () => {
     expect(RULES.G2).toContain("git merge origin/main");
   });
 
-  // The table's home has no guard files, and a glob matches only what is on disk.
   it("stops a glob that changes the guard's files and lets one that reads them through", () => {
     const start = mkdtempSync(join(root, "guard-files-"));
     const guardHome = makeHome(start, table.layout).home;
@@ -325,9 +324,6 @@ describe("the guard as each agent runs it", () => {
   ];
   const LET_THROUGH = ["git commit --no-gpg-sign -m x", "cat .env.example"];
 
-  // Every call in every dialect, one test per dialect so none nears Vitest's 5 s: each
-  // guard process takes about 0.1 s to start (LCB-265). Two cut-down versions each missed a
-  // reply only one dialect wrote wrong (#830's reviews), so every call still runs in each.
   it.each(DIALECTS)("stops and lets through the plan's calls as %s runs it", (dialect) => {
     for (const command of STOPPED) {
       expect

@@ -14,13 +14,9 @@ import { Readable } from "node:stream";
 // turn. So createHttpClient sends to Scryfall's hosts through node:http and node:https,
 // which send each request once and follow no redirect (decision 139).
 
-// fetch's own waits, kept: for a connection to open, and for an answer and between its
-// parts, which starts when the request is sent, not while it waits for its turn.
 const CONNECT_TIMEOUT_MS = 10_000;
 const TIMEOUT_MS = 300_000;
 
-// A connection stays open for the next request, as fetch keeps one. An open connection
-// keeps no process running.
 const agents: Record<string, HttpAgent> = {
   "http:": new HttpAgent({ keepAlive: true }),
   "https:": new HttpsAgent({ keepAlive: true }),
@@ -40,9 +36,6 @@ export function scryfallRequestHeaders(headers: Record<string, string>): Record<
   return { ...headers, "Accept-Encoding": "identity" };
 }
 
-// A test's own server on this machine, in place of Scryfall: the request is the one sent
-// to Scryfall, its host name and headers included; only the address it connects to and
-// the certificate it trusts change.
 export interface ScryfallStandIn {
   port: number;
   ca?: string | Buffer;
@@ -53,7 +46,6 @@ const toLoopback: LookupFunction = (_hostname, options, callback) => {
   else callback(null, "127.0.0.1", 4);
 };
 
-// A body that fails when read, and only then: letting it go, as after a 429, still works.
 function unreadable(problem: string): ReadableStream<Uint8Array> {
   return new ReadableStream(
     { pull: (controller) => controller.error(new Error(problem)) },
@@ -61,9 +53,6 @@ function unreadable(problem: string): ReadableStream<Uint8Array> {
   );
 }
 
-// The answer as fetch would give it. Nothing here decodes a body, so the request asks for
-// none to be encoded. An encoded answer keeps its status and headers, so a 429 still
-// holds every process, and its body fails when read.
 function answerOf(message: IncomingMessage): Response {
   const status = message.statusCode ?? 0;
   const headers = new Headers();
@@ -85,20 +74,7 @@ function answerOf(message: IncomingMessage): Response {
   return new Response(Readable.toWeb(message) as ReadableStream<Uint8Array>, { status, headers });
 }
 
-// The client's only way to Scryfall, an object so that a command's fake network
-// (test/fake-downloads.ts) can answer in its place.
 export const scryfallTransport = {
-  // Opens a connection for one GET of `url` with these headers, or takes the one kept
-  // open, and gives back the call that sends it. Nothing is sent before that call, which
-  // writes the request on the open connection at once: it goes out in its turn however
-  // long the connection took to open, where one written as its connection opened would
-  // reach Scryfall late, closer to the request after it (decision 139). The call gives
-  // back the answer once its head is in. A connection that fails or doesn't open in
-  // CONNECT_TIMEOUT_MS rejects here; one that closes before the call fails the call with
-  // nothing sent, as does one answered before it, as a server answers a connection left
-  // idle with a 408. An answer that stops for TIMEOUT_MS, or a request that closes with no
-  // answer, fails the call or errors the body. Nothing is sent again. `unsent` closes the
-  // connection of a request whose call never comes.
   async open(
     url: string,
     headers: Record<string, string>,
@@ -140,7 +116,6 @@ export const scryfallTransport = {
       // A request can close with neither an answer nor an error, as after a 101.
       sent.on("close", () => reject(new Error("closed with no answer")));
     });
-    // A failure while the request waits for its turn is given at the call.
     answered.catch(() => {});
     await new Promise<Socket>((opened, failed) => {
       answered.catch(failed);

@@ -3,9 +3,6 @@ import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { readShopFile, testShop } from "./fixtures";
 import { changeOf, thisChange } from "./pr-change";
 
-// The rules data/shops.json must follow: it parses, slugs are unique,
-// and every shop lies in Oklahoma. Not how many shops there are, or their listing,
-// inventory routes or time zones, which change as shops join.
 function checkShopFile(file: unknown): void {
   for (const { slug, state, location } of parseShopFile(file)) {
     expect(state, slug).toBe("OK");
@@ -16,8 +13,6 @@ function checkShopFile(file: unknown): void {
   }
 }
 
-// A shop leaves the site with "listed": false and is never deleted (GLOSSARY.md, Listed):
-// each slug the base lists that the head doesn't.
 function deletedShopSlugs(
   baseShops: readonly { slug: string }[],
   headShops: readonly { slug: string }[],

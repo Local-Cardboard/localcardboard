@@ -10,9 +10,6 @@ export type ShopFileCounts = LoadSummary & {
   shops: number;
 };
 
-// The shop file as a source of the import run. It has no file date, so it is always
-// loaded. Reading checks the whole file before anything touches the shops; saving
-// writes it in the run's transaction (docs/agents/data-sources.md).
 function shopFileSource(path: string) {
   let entries: ShopEntry[] | undefined;
   const source: ImportSource<SourceFile, ShopFileCounts> = {
@@ -43,7 +40,6 @@ export function describeShopLosses(lost: ShopLosses): string[] {
   });
 }
 
-// A failed save rolls back all shop updates. The undated file is loaded on every run.
 export async function importShopFile(
   db: ImportDb,
   path: string,

@@ -1,38 +1,3 @@
-// How fast CI answers a push to a ready PR and what Blacksmith bills, against decision 152's
-// bar, from GitHub's records of runs and jobs and from Blacksmith's own bill.
-//   npm run ci:usage                                        the last 7 full UTC days
-//   npm run ci:usage -- --from 2026-11-01 --to 2026-11-30   whole UTC days, both included
-//   npm run ci:usage -- --check   also compares the window's pool minutes with `blacksmith
-//                                 usage` and exits 1 when they are more than 1% apart
-// It asks GitHub through `gh` and Blacksmith through ~/.local/bin/blacksmith, so it runs on
-// the server: CI can't run Blacksmith's CLI.
-// - A push is a CI run for a PR whose commit differs from the PR's CI run before it. A later
-//   CI run on the same commit (the PR reopened or marked ready for review) is counted apart
-//   and not timed.
-// - An answer's time runs from GitHub creating a push's CI run to the end of the last job
-//   that push started, in CI or in a check its changed files chose, matched to the push by
-//   PR and commit, then by time. First attempts only, passes and failures both.
-// - A push is left out and counted when a newer run for its PR cancelled one of its jobs:
-//   a run of that job's workflow, created before the job ended, in a workflow whose
-//   concurrency cancels in progress. Any other cancelled job, a timeout among them, ends an
-//   answer like any other. A push with a run GitHub cancelled before making its jobs counts
-//   as cancelled too: every-word's runs wait one at a time, and a newer run from any PR
-//   replaces one still waiting. One with a run GitHub hasn't made jobs for yet is still
-//   running.
-// - GitHub's records don't say why a run started, so two rare cases come out wrong: a PR
-//   reopened on a branch that another PR used since is counted as the newer PR's, and a
-//   reopen that cancels its commit's first run leaves that push out as cancelled.
-// - A pool minute is one minute of 2 vCPU: each job's runtime rounded up to a whole minute,
-//   times vCPUs / 2, times 0.625 on ARM, as Blacksmith bills. A job that never got a runner
-//   isn't billed. 10,000 a month are free, then each costs $0.002. A flex job
-//   (`;scheduling=flex`) counts in full, as `blacksmith usage` reports it (Dec 1, 2026),
-//   though Blacksmith's price page says flex costs 60%: the invoice will say which.
-// - A job is billed when it started, whichever run it belongs to: runs are read from 30
-//   days before the window, as long as GitHub lets a run be re-run, and their jobs when
-//   GitHub last updated the run in the window or later.
-// - The month-end forecast is the budget guard's: the month so far plus the last 7 days'
-//   daily rate times the days left, from GitHub's job records. Above it, the month so far
-//   as Blacksmith bills it, and its sticky disks.
 import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -43,8 +8,6 @@ import { z } from "zod";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const CI = ".github/workflows/ci.yml";
-// The checks a push's changed files add beside CI, the one the budget guard keeps on longest
-// first. Deep's workflow is not built yet.
 const OPTIONAL_CHECKS = {
   deep: ".github/workflows/deep.yml",
   "every-word": ".github/workflows/every-word.yml",
@@ -59,11 +22,9 @@ const STOP_SECONDS = 300;
 export const FREE_POOL_MINUTES = 10_000;
 export const DOLLARS_PER_POOL_MINUTE = 0.002;
 const CHECK_TOLERANCE = 0.01;
-// gh calls in flight at once: a month is about 2,000 of them.
 const CALLS_AT_ONCE = 16;
 const USAGE = "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]";
 
-// A time GitHub gives: one that doesn't parse doesn't fit.
 const Time = z.string().refine((text) => Number.isFinite(Date.parse(text)), "not a time");
 const GitHubJob = z.object({
   id: z.number(),
@@ -98,8 +59,6 @@ export type GitHubJob = z.infer<typeof GitHubJob>;
 export type RunWithJobs = GitHubRun & { jobs: GitHubJob[] };
 export type Pull = z.infer<typeof GitHubPull>;
 
-// One run as GitHub records it. `pr` names the PR a pull_request run is for, null on main
-// and on a schedule. `push` is the CI run of the push it answers, null when it answers none.
 export type Run = {
   id: number;
   workflow: string;
@@ -111,7 +70,6 @@ export type Run = {
   url: string;
 };
 
-// One job as GitHub records it, from any attempt of its run.
 export type Job = {
   run: Run;
   name: string;
@@ -137,7 +95,6 @@ export function runner(labels: string[]): { vcpus: number; rate: number } {
   return { vcpus: 0, rate: 0 };
 }
 
-// What Blacksmith bills a job that ended, in pool minutes.
 export function billed(job: GitHubJob): number {
   const { vcpus, rate } = runner(job.labels);
   if (!job.runner_name || job.conclusion === "skipped") return 0;
@@ -176,8 +133,6 @@ export function toRecords(listed: RunWithJobs[], pulls: Pull[]): { runs: Run[]; 
     const pr = prs.get(run.id);
     return pr ? `${pr} ${run.head_sha}` : null;
   };
-  // CI's runs for each PR, oldest first. A run is a push when its commit differs from the
-  // PR's run before it, so a PR pushed back to an earlier commit pushes again.
   const byPr = new Map<string, RunWithJobs[]>();
   for (const run of unique) {
     const pr = prs.get(run.id);
@@ -240,8 +195,6 @@ const checkOf = (job: Job): Check | undefined =>
 
 type Answer = { push: Run; seconds: number; last: Job; checks: Check[] };
 
-// Each push to a ready PR in the window: answered, cancelled before it answered, or
-// still running. Then CI's later runs on a commit already pushed.
 function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlySet<string>) {
   const ranCi = new Set<number>();
   const ranFor = new Map<number, Job[]>();
@@ -275,7 +228,6 @@ function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlyS
   const cancelledEarly = pushesOf("cancelled");
   for (const run of runs) {
     if (run.workflow !== CI || !run.pr || !within(run.created, window)) continue;
-    // CI skips a draft PR's runs.
     if (!ranCi.has(run.id) && !run.jobless) continue;
     if (run.push !== run.id) {
       later++;
@@ -309,7 +261,6 @@ function answers(runs: Run[], jobs: Job[], window: Window, cancelling: ReadonlyS
   return { answered, cancelled, kept, running, later };
 }
 
-// The nearest-rank percentile.
 function percentile(values: number[], q: number): number | undefined {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)];
@@ -325,8 +276,6 @@ export const monthStart = (now: number) => {
 
 const dollars = (pool: number) => Math.max(0, pool - FREE_POOL_MINUTES) * DOLLARS_PER_POOL_MINUTE;
 
-// The month so far plus the last 7 days' daily rate times the days left, for the required
-// work and each optional check.
 function forecast(jobs: Job[], now: number) {
   const month = { from: monthStart(now), to: now };
   const daysLeft = (monthStart(month.from + 32 * DAY) - now) / DAY;
@@ -354,7 +303,6 @@ function timesLine(label: string, found: Answer[]): string {
 export function report(input: {
   runs: Run[];
   jobs: Job[];
-  // The workflows whose concurrency cancels a run in progress.
   cancelling: ReadonlySet<string>;
   window: Window;
   now: number;
@@ -468,7 +416,6 @@ function headers(answer: string): Map<string, string> {
 
 export type Calls = { remaining: number; reset: number };
 
-// The calls left this hour by GitHub's answer, and when its count starts again, in seconds.
 export function callsIn(answer: string): Calls | null {
   const found = headers(answer);
   const remaining = Number(found.get("x-ratelimit-remaining"));
@@ -476,8 +423,6 @@ export function callsIn(answer: string): Calls | null {
   return Number.isFinite(remaining) && Number.isFinite(reset) ? { remaining, reset } : null;
 }
 
-// The fewest calls left any answer has given since GitHub's count last started again: calls
-// run several at once, so their answers can come back out of order.
 let calls: Calls | null = null;
 export const callsLeft = (): Calls | null => calls;
 function noteCalls(answer: string): void {
@@ -487,8 +432,6 @@ function noteCalls(answer: string): void {
   }
 }
 
-// How long one call to GitHub may take. The largest answer, a page of 100 runs (1.4 MB), took
-// 2.4 s from the homelab on Dec 1, 2026.
 export const CALL_SECONDS = 10;
 
 export type Ask = (
@@ -498,9 +441,6 @@ export type Ask = (
   signal?: AbortSignal,
 ) => Promise<unknown>;
 
-// GitHub's answer to one call on this repo; null when it answers with no body. Once
-// CALL_SECONDS pass, or the caller's `signal` aborts first, gh's process is killed and the
-// call fails.
 export const gh: Ask = async (path, method, fields = {}, signal) => {
   const limit = new AbortController();
   const timer = setTimeout(
@@ -535,20 +475,14 @@ export const gh: Ask = async (path, method, fields = {}, signal) => {
   return body.trim() ? JSON.parse(body) : null;
 };
 
-// What GitHub answered of a list it gives in parts, pages or days, and why each part that
-// didn't come failed: none when all of it came.
 export type Listing<T> = { found: T[]; failed: string[] };
 
-// GitHub's HTTP status for a call that failed, from what `gh api --include` printed: null
-// when GitHub didn't answer.
 function statusOf(error: unknown): number | null {
   const answer = String((Object(error) as { stdout?: unknown }).stdout ?? "");
   const status = answer.match(/^HTTP\/\S+ (\d{3})/)?.[1];
   return status ? Number(status) : null;
 }
 
-// `body` as `schema` reads it. One that doesn't fit throws, naming the call and the first
-// field that doesn't fit.
 function fit<T>(schema: z.ZodType<T>, body: unknown, path: string): T {
   const read = schema.safeParse(body);
   if (read.success) return read.data;
@@ -572,9 +506,6 @@ export async function twice<T>(ask: Ask, path: string, schema: z.ZodType<T>): Pr
   }
 }
 
-// Every page of a list GitHub pages 100 at a time, until a short page or `more` says stop, or
-// a page fails twice: the pages before it are kept, and `status` is GitHub's HTTP status for
-// the page that failed, null when none did or GitHub didn't answer.
 async function allPages<T>(
   path: string,
   schema: z.ZodType<T[]>,
@@ -594,14 +525,11 @@ async function allPages<T>(
   }
 }
 
-// What a listing found, thrown away for its first failure when part of it didn't come:
-// ci:usage reports its window read in full or says it couldn't read it.
 function whole<T>({ found, failed }: Listing<T>): T[] {
   if (failed.length) throw new Error(failed[0]);
   return found;
 }
 
-// Calls `each` on every item, CALLS_AT_ONCE at a time. Once one fails, none starts after it.
 export async function inTurns<T, R>(items: T[], each: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
@@ -623,7 +551,6 @@ const RunsPage = z.object({ total_count: z.number(), workflow_runs: z.array(GitH
 const JobsPage = z.object({ jobs: z.array(GitHubJob) }).transform((page) => page.jobs);
 const PullsPage = z.array(GitHubPull);
 
-// The UTC days, as YYYY-MM-DD, that overlap [from, to).
 export function utcDays(from: number, to: number): string[] {
   const days: string[] = [];
   for (let day = Math.floor(from / DAY) * DAY; day < to; day += DAY) {
@@ -632,14 +559,8 @@ export function utcDays(from: number, to: number): string[] {
   return days;
 }
 
-// A time as GitHub's `created` filter takes it, to the second.
 const second = (time: number) => new Date(time).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-// Every run GitHub created from `from` to `to`, whole seconds both included, from one page of
-// up to 100. A range GitHub counts more runs in than its page lists is listed again as two
-// halves, until each fits on one page. No listing reads a second page, which a run deleted
-// meanwhile would shift. A second that still doesn't fit fails, and so does a page that fails
-// twice. A range whose half fails keeps what its own page listed.
 async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<GitHubRun>> {
   const range = `${second(from)}..${second(to)}`;
   let page: z.infer<typeof RunsPage>;
@@ -667,11 +588,8 @@ async function listCreated(from: number, to: number, ask: Ask): Promise<Listing<
   return { found: [...found, ...kept], failed };
 }
 
-// One UTC day's runs, as YYYY-MM-DD, from each page that answered.
 export type DayListing = Listing<GitHubRun> & { day: string };
 
-// Every run GitHub created on these UTC days, a day at a time. A day that fails doesn't stop
-// the others.
 export function listRuns(days: string[], ask: Ask = gh): Promise<DayListing[]> {
   return inTurns(days, async (day) => {
     const start = Date.parse(`${day}T00:00:00Z`);
@@ -679,11 +597,8 @@ export function listRuns(days: string[], ask: Ask = gh): Promise<DayListing[]> {
   });
 }
 
-// One run's jobs, from each page that answered. `gone` when they answer 404: GitHub no longer
-// has the run, as after a deletion.
 export type Jobs = Listing<GitHubJob> & { gone: boolean };
 
-// Every attempt's jobs in one run.
 export async function readJobs(run: number, ask: Ask = gh): Promise<Jobs> {
   const path = `actions/runs/${run}/jobs?filter=all`;
   const { found, failed, status } = await allPages(path, JobsPage, undefined, ask);
@@ -691,8 +606,6 @@ export async function readJobs(run: number, ask: Ask = gh): Promise<Jobs> {
   return { found, failed: gone ? [] : failed, gone };
 }
 
-// Every run GitHub created on these UTC days, with every attempt's jobs when GitHub last
-// updated the run at `jobsFrom` or later. A run deleted meanwhile is left out.
 async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]> {
   const listed = await listRuns(days);
   const runs = whole({
@@ -707,7 +620,6 @@ async function readRuns(days: string[], jobsFrom: number): Promise<RunWithJobs[]
   return read.filter((run) => run !== null);
 }
 
-// Every PR GitHub updated at `from` or later, which every PR with a run since then is.
 async function readPulls(from: number): Promise<Pull[]> {
   return whole(
     await allPages(
@@ -720,8 +632,6 @@ async function readPulls(from: number): Promise<Pull[]> {
 
 const Cancelling = z.object({ concurrency: z.object({ "cancel-in-progress": z.literal(true) }) });
 
-// The workflows among `paths` whose file in this checkout cancels a run in progress. A
-// workflow no longer in the checkout cancels none.
 function cancellingWorkflows(paths: Iterable<string>): Set<string> {
   const cancels = (path: string) => {
     let text;
@@ -780,13 +690,11 @@ function readBill(window: Window | null, now: number): Bill {
   };
 }
 
-// The first line of what gh printed for a failed call, or of any other error's message.
 export const firstLine = (error: unknown) => {
   const { stderr, message } = Object(error) as { stderr?: unknown; message?: unknown };
   return (String(stderr ?? "").trim() || String(message ?? error)).split("\n")[0] ?? "";
 };
 
-// The window as whole UTC days, `to` included, or null when the arguments don't parse.
 function readOptions(args: string[]): { window: Window; check: boolean } | null {
   let values;
   try {
@@ -815,8 +723,6 @@ async function main(args: string[]): Promise<number> {
   }
   const { window, check } = options;
   const now = Date.now();
-  // The forecast reads the month and the last 7 days. Runs from 30 days before either catch
-  // a re-run that started in it, and a day past the window a newer run that cancelled one.
   const forecastFrom = Math.min(monthStart(now), now - 7 * DAY);
   const days = [
     ...new Set([

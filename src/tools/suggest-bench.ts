@@ -1,32 +1,3 @@
-// Times card-name autocomplete's endpoint, GET /api/suggest (src/app/api/suggest/route.ts),
-// on a production build of the site and the database DATABASE_URL names:
-//
-//   npm run bench:suggest              5 runs of each kind, about 4 minutes in all
-//   npm run bench:suggest -- --runs 1  1 run of each kind, about a minute: to see that the
-//                                      bench works before a result, which takes 5
-//
-// It builds the site (next build) and serves the build on 127.0.0.1:3170 (next start). It
-// sends each text once, one request at a time: every text in the golden list
-// (test/fixtures/suggest-golden.json), and the starts of the 500 names with the best
-// EDHREC rank (card_name's prior), up to their 2nd to 8th letter or digit. It does that 5
-// times, or --runs times, on a server just started (cold), each time followed by once
-// more on the same server (warm) and once through suggest in this process (direct): the
-// endpoint's work without HTTP, Next and its time limit.
-//
-// For each run it prints the p50, p95 and slowest answer in ms, the first answer, the late
-// answers and errors, the load average, the busy cores, and the CPU seconds the server,
-// Postgres and this process used. Then the median and range of the runs' p50 and p95
-// for each kind, beside the target, p95 under 30 ms: over every text, then apart over
-// those under 3 letters and digits, whose middle no trigram holds, and the rest
-// (LOC-127). It checks the work was done: each answer the endpoint sent in time is
-// suggest's own, each name listed is a card's, and the start of a name finds a name
-// starting so, unless it reads as search syntax. It exits with 1 on an error, a late
-// answer or a failed check: a late answer did no work.
-//
-// Run it on the full card database with every migration applied, such as
-// verify-localcardboard's copy, on a quiet machine: busy cores well above 2 during a run
-// mean other work shared it. It waits first for any other heavy run on the machine, such
-// as a deep search text proof (src/tools/machine-lock.ts).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -132,7 +103,6 @@ async function processTicks(): Promise<Map<number, { group: number; ticks: numbe
         ticks: Number(fields[11]) + Number(fields[12]),
       });
     } catch (error) {
-      // The process ended while being read.
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "EACCES" && code !== "EPERM" && code !== "ESRCH") {
         throw error;
@@ -390,7 +360,6 @@ function listed(label: string, items: readonly string[]): string[] {
   return [`  ${label}: ${items.length}`, ...shown, ...more];
 }
 
-// How many runs of each kind: 5, or what --runs says.
 function readRuns(): number {
   const { values } = parseArgs({ options: { runs: { type: "string", default: "5" } } });
   const runs = Number(values.runs);

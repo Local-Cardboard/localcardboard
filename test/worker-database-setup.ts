@@ -2,9 +2,6 @@ import { afterAll, beforeAll, inject } from "vitest";
 import { captureEnvironment, findEnvironmentLeaks } from "./test-isolation";
 import { createDatabase, workerDatabaseUrl } from "./worker-databases";
 
-// Runs in each worker before every test file: points DATABASE_URL at the worker's own
-// database before any test reads it (test/worker-databases.ts), then verifies the file
-// leaves shared worker state clean when it finishes (decision 93).
 const testDatabase = inject("testDatabase");
 if (testDatabase.kind !== "pglite") {
   const url = workerDatabaseUrl(testDatabase.url, process.env.VITEST_POOL_ID!);
@@ -12,8 +9,6 @@ if (testDatabase.kind !== "pglite") {
   process.env.DATABASE_URL = url;
 }
 
-// Captured before the test file is imported so top-level env, global, argv, spy and
-// timer mutations are caught alongside test-body leaks.
 const baseline = captureEnvironment();
 
 afterAll(() => {

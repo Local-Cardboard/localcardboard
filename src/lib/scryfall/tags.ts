@@ -4,8 +4,6 @@ import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, scryfallId, type BulkFileType, type TagKind } from "./shapes";
 
-// One tag as we read it. Taggings' weights and annotations are read past and not
-// kept (decision 57).
 export interface TagRead {
   id: string;
   kind: TagKind;
@@ -15,7 +13,6 @@ export interface TagRead {
   description: string | null;
   parentIds: string[];
   childIds: string[];
-  // What it is attached to: oracle IDs for a function tag, illustration IDs for an art tag.
   taggings: string[];
 }
 
@@ -34,23 +31,15 @@ const artTagging = z
   .transform((tagging) => tagging.illustration_id);
 
 interface TagFile {
-  // Its type in Scryfall's bulk-data list, and its name there.
   bulkType: BulkFileType;
   name: string;
-  // The `type` each of its tag lines carries.
   lineType: string;
-  // One of its taggings, read as the ID it tags.
   tagging: z.ZodType<string>;
-  // Its run log's source: each file has its own, so it is skipped, braked and failed
-  // on its own (decision 57).
   source: string;
   taggedColumn: "oracle_id" | "illustration_id";
   oneTag: string;
 }
 
-// What differs between Scryfall's two tag files, by the kind of tag each holds: its
-// Oracle Tags file holds function tags, tagging oracle IDs; its Art Tags file holds art
-// tags, tagging illustration IDs (research note §1, §3).
 export const TAG_FILES = {
   function: {
     bulkType: "oracle_tags",
@@ -104,9 +93,6 @@ const tagLineShapes = { function: tagLineShape("function"), art: tagLineShape("a
 
 type TagLineResult = { tag: TagRead } | { odd: Omit<OddRecord, "file"> };
 
-// One line of a tag file: one tag, with its taggings, through the shape check. A
-// line that fails it, or whose kept text Postgres can't store, is an odd record
-// (decision 39), carrying the tag's ID when it shows one.
 function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLineResult {
   let value: unknown;
   try {
@@ -116,7 +102,6 @@ function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLin
   }
   const result = tagLineShapes[kind].safeParse(value);
   if (result.success) {
-    // The rest of what a tag keeps is Scryfall IDs, which the shape check holds to.
     const { id, slug, label, aliases, description } = result.data;
     const problem = unstorableText({ slug, label, aliases, description });
     return problem ? { odd: { line: lineNumber, id, problem } } : { tag: result.data };
@@ -131,16 +116,12 @@ function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLin
   };
 }
 
-// What a run read from one tag file. Its tags and taggings are those the run applies:
-// a tag whose ID an odd record shows isn't counted, whichever line comes first.
 export class TagTally {
   lines = 0;
   tags = 0;
   taggings = 0;
   readonly odd = new OddRecordList();
-  // Each tag ID read, with where and how many taggings: a few thousand IDs.
   private readonly read = new Map<string, { file: string; line: number; taggings: number }>();
-  // The tag IDs odd records show, read or not.
   private readonly skipped = new Set<string>();
 
   count(tag: TagRead, file: string, line: number): void {
@@ -154,18 +135,14 @@ export class TagTally {
     return this.odd.records;
   }
 
-  // The line a tag ID was first read on.
   lineOf(id: string): number | undefined {
     return this.read.get(id)?.line;
   }
 
-  // Whether any line held a tag, skipped or not.
   get anyRead(): boolean {
     return this.read.size > 0;
   }
 
-  // Lists an odd record; more than 10 fail the run (decision 39). The tag under its ID
-  // is skipped with it, so it no longer counts as read, nor when read later.
   skip(odd: OddRecord): void {
     this.odd.add(odd);
     const id = odd.id?.toLowerCase();
@@ -177,7 +154,6 @@ export class TagTally {
     this.taggings -= read.taggings;
   }
 
-  // Skips a tag already read, as an odd record on the line it was read from.
   skipRead(id: string, problem: string): void {
     const read = this.read.get(id);
     if (!read) throw new Error(`tag ${id} wasn't read`);
@@ -194,14 +170,6 @@ export class TagTally {
   }
 }
 
-// Streams a tag file (.jsonl.gz) one tag at a time from disk, so a line of over
-// 1 MB is fine and memory stays flat however big the file is (decision 35). A file
-// that isn't one tag per line, or holds no tags, has changed format and fails the
-// run. A line failing the shape check, or holding text Postgres can't store in what
-// the tag keeps, is an odd record, skipped and listed; more than 10 fail the run
-// (decisions 39 and 57). So is a second line with a tag ID already read:
-// it isn't known which line is right, so the run keeps that tag as stored, and the
-// tally stops counting the first line.
 export async function* readTags(
   kind: TagKind,
   path: string,

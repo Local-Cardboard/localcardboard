@@ -45,8 +45,6 @@ function declaresUiSdkLayerFirst(css: string): boolean {
   return layer !== -1 && tailwind !== -1 && layer < tailwind;
 }
 
-// ui-sdk's default look styles parts by data-slot name, as shadcn's components do, so it
-// stays out (decision 89): no stylesheet or module may load it.
 const UI_SDK_LOOK = /["']@ui-sdk\/(?:react|core)\/web\.css["']/;
 
 describe("the site's stylesheet", () => {

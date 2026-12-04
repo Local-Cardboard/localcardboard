@@ -1,15 +1,8 @@
-// The shell guard's rules (decision 147): what a shell line would do that this shared
-// server can't take back. Each rule reads the line as the shell would run it: past
-// wrappers (`env`, `timeout`, `xargs`), into `bash -c`, `eval` and a shell's heredoc, up to
-// three shells deep, with the variables, `cd`s, `for` lists and globs the line itself sets.
-// A value set outside the line, such as a variable from an earlier tool call, can't be
-// seen (docs/agents/agent-guard.md).
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
 
-/** Each rule's name and the reason for its hit. */
 export const RULES = {
   P0: "The guard could not fully analyze this call. Run it again as plain shell with fewer argument combinations and no more than three nested shells.",
   K1: "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern (pkill, killall, kill $(pgrep …)), and never pause one with kill -STOP (LOC-127).",
@@ -24,17 +17,10 @@ export const RULES = {
 
 const UNKNOWN = "\u0000";
 const MOST_SHELLS = 3;
-// A command's words are checked in every combination of their values up to this many;
-// past it, in enough combinations to take each value of each word once.
 const MOST_CHOICES = 64;
-// The values one word or variable takes before the rest count as unknown.
 const MOST_VALUES = 5000;
 const MOST_GLOB_ENTRIES = 5000;
 
-/**
- * The rules a shell line breaks, as `{ rule, reason }`, in rule order, run in `cwd`
- * (undefined when unknown) by an account whose home is `home`.
- */
 export function checkCommand({ command, cwd, home, shellArgv = false }) {
   const hits = new Set();
   const state = {
@@ -44,7 +30,6 @@ export function checkCommand({ command, cwd, home, shellArgv = false }) {
     worktree: cwd && worktreeOf(cwd),
     main: join(home, "localcardboard"),
   };
-  // The explicit outer shell in argv carries the same command a string supplies directly.
   checkLine(command, state, shellArgv ? -1 : 0, hits);
   return Object.keys(RULES)
     .filter((rule) => hits.has(rule))
@@ -361,9 +346,6 @@ function findTakes(args, fields, home) {
   };
 }
 
-// The paths find hands {}: each start folder, unless every -name test misses it, and what
-// below it the tests can take: the start's own entries and each secret the guard knows of at
-// any depth.
 function foundPaths(args, fields, state) {
   const { names, checkNestedNames, takes: takesPrinted } = findTakes(args, fields, state.home);
   return findStarts(args, fields).flatMap((start) => {
@@ -399,8 +381,6 @@ function startFolders(start, state) {
   return [resolve(state.cwd ?? "/", text)];
 }
 
-// The secrets the guard knows of below a folder: each secret file, and what each secret
-// folder holds, or the folder itself when it holds more than MOST_GLOB_ENTRIES.
 function secretsBelow(folder, home) {
   const found = SECRET_FILES.flatMap((place) => globPaths(join(home, place), undefined) ?? []);
   const unlisted = [];
@@ -415,8 +395,6 @@ function secretsBelow(folder, home) {
   return { found: found.filter((path) => isInside(path, folder)), unlisted };
 }
 
-// The paths in a folder, and in each folder below it when `deep`, as find walks them
-// without following a link; undefined past MOST_GLOB_ENTRIES.
 function listing(folder, deep) {
   const paths = [];
   const folders = [folder];
@@ -445,8 +423,6 @@ function findStarts(args, fields) {
   return starts.length ? starts : ["."];
 }
 
-// A field as a word whose expansion gives the field back: its globs unquoted, the rest
-// quoted, so no brace, tilde or setting is read into it again.
 function wordOf(field) {
   const parts = [];
   for (let i = 0; i < field.length; i++) {
@@ -459,7 +435,6 @@ function wordOf(field) {
 }
 
 const DECLARES = new Set(["export", "declare", "typeset", "local", "readonly"]);
-// Programs whose -i names a key they use without showing it.
 const KEY_USERS = new Set(["ssh", "scp", "sftp"]);
 
 const KILLS_BY_NAME = new Set(["pkill", "killall"]);
@@ -766,8 +741,6 @@ function forcesPush(names, operands, options) {
   });
 }
 
-// Parse only the selected command's options. Keep source positions for path operands
-// and attached values so filesystem rules can use the original shell fields.
 function commandOptions(args, { flags = "", values = "", stopAtOperand = false } = {}) {
   const valueOptions = new Set(values.split(" ").filter(Boolean));
   const longNames = [...new Set([...flags.split(" "), ...valueOptions])].filter((name) =>
@@ -862,7 +835,6 @@ function showsNoContents(program, args) {
   );
 }
 
-/** Whether a path, as the guard reads one, names a secret: `~` is `home`. */
 export function isSecret(path, home) {
   return secretKind(path, home) !== undefined;
 }
@@ -889,7 +861,6 @@ function secretKind(path, home) {
   return SECRET_FILES.some((place) => isPlace(inHome, place)) ? "path" : undefined;
 }
 
-// Whether a path in the home is a secret file's place, where a * stands for one folder.
 function isPlace(inHome, place) {
   const names = inHome.split("/");
   const wanted = place.split("/");
@@ -898,7 +869,6 @@ function isPlace(inHome, place) {
   );
 }
 
-// The files T3's request_secret hands a session to read in the command it asked for.
 const T3_SECRET_DELIVERY_DIR = ".t3/userdata/secrets/files/";
 
 const SECRET_FOLDERS = [
@@ -909,7 +879,6 @@ const SECRET_FOLDERS = [
   ".cache/lcb-github",
   ".t3/userdata/secrets",
 ];
-// Each secret file the guard knows the place of; find -exec looks for them below its start.
 const SECRET_FILES = [
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
@@ -1046,8 +1015,6 @@ function changedPaths(program, args, fields) {
   return destination === undefined ? [] : [fields[destination.index]];
 }
 
-// cp, ln, mv, install and rsync put each source into a destination folder under its own
-// name: cp lcb.rules ~/.codex/rules/ writes ~/.codex/rules/lcb.rules.
 function placedPaths(program, args, fields) {
   const spec = Object.hasOwn(COPY_OPTIONS, program) ? COPY_OPTIONS[program] : undefined;
   if (!spec && program !== "rsync") return [];
@@ -1064,9 +1031,6 @@ function placedPaths(program, args, fields) {
   });
 }
 
-// What keeps the hooks running: a Git hook or config file, and the shell guard's own files
-// in the home, the places npm run guard:install writes and the mode only Ronny writes.
-// `current` and `releases` are the guard Codex and Antigravity run, whole.
 const GUARD_FOLDER = ".local/share/lcb-agent-guard";
 const GUARD_CONTROL_FILES = [
   GUARD_FOLDER,
@@ -1268,8 +1232,6 @@ function allFields(word, state) {
   return braceWords(word).flatMap((each) => expand(each, state).flat());
 }
 
-// A word's values, each as the fields it splits into: `$NAME` takes each value the line
-// gave it, so a word with a `for` variable has one value a choice.
 function expand(word, state) {
   let choices = [[""]];
   word.parts.forEach((part, index) => {
@@ -1394,7 +1356,6 @@ function braceTokens(tokens) {
   return [tokens];
 }
 
-// Unquoted text comes back as a part of its own: every other part is a token whole.
 function partsOf(tokens) {
   const parts = [];
   for (const token of tokens) {

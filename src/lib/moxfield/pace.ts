@@ -37,7 +37,6 @@ export function claimMoxfieldSlot(db: Db): Promise<SlotClaim> {
     if (paused > 0) return { ok: false, why: "paused", waitMs: paused };
     if (inFlight > 0) return { ok: false, why: "in-flight", waitMs: inFlight };
     if (tooSoon > 0) return { ok: false, why: "too-soon", waitMs: tooSoon };
-    // The lease's own time, to the microsecond, is what finishing it matches on.
     const [claimed] = await tx
       .update(moxfieldPace)
       .set({ inFlightUntil: msFromNow(LEASE_MS), updatedAt: sql`clock_timestamp()` })
@@ -47,8 +46,6 @@ export function claimMoxfieldSlot(db: Db): Promise<SlotClaim> {
   });
 }
 
-// Clears the lease unless another process took the row after it ran out, and pushes the
-// next start and any pause later, never earlier.
 export async function finishMoxfieldSlot(
   db: Db,
   lease: string,

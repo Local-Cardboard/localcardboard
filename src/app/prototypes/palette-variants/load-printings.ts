@@ -1,5 +1,3 @@
-// Throwaway (prototype only): fetches all shown printings of a card with artist,
-// set symbol, card image, and counted-shop stock and shop prices inside the search area.
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
@@ -251,7 +249,6 @@ export async function loadCardPrintings(
     };
   });
 
-  // Sort printings with local stock first (most shops first), then newest release date.
   printings.sort((a, b) => {
     if (a.shopCount !== b.shopCount) return b.shopCount - a.shopCount;
     if (a.releasedAt !== b.releasedAt) return b.releasedAt.localeCompare(a.releasedAt);

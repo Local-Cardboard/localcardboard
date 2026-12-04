@@ -4,8 +4,6 @@ import { representativeOrder } from "@/db/search/representative";
 import { readSearch } from "@/lib/search/reader";
 import { everyBuiltListedValue, searchWords, type ValueSpec } from "@/lib/search/words";
 
-// Every entry in the word list whose treatment search can reach: each word, unless
-// all its values come from its list, and each listed value.
 function entries(): [string, ValueSpec][] {
   return Object.entries(searchWords).flatMap(([word, spec]) => [
     ...(!spec.values || spec.otherValues ? [[word, spec] as [string, ValueSpec]] : []),
@@ -16,7 +14,6 @@ function entries(): [string, ValueSpec][] {
 }
 
 describe("the search word list", () => {
-  // Search answers every word and value our data can, so none is left unmarked.
   it("marks every word and value either built or as having no data", () => {
     const marked = entries().map(([entry, spec]) => [entry, spec.built === true, !!spec.noData]);
     expect(marked.filter(([, built, noData]) => built === noData)).toEqual([]);
@@ -35,8 +32,6 @@ describe("the search word list", () => {
     );
   });
 
-  // Many groups add is: words, so two could claim one value, and one group's condition
-  // would quietly replace the other's.
   it("routes each built is: word to the one word group that answers it", () => {
     const built = Object.entries(searchWords.is?.values ?? {})
       .filter(([, spec]) => spec.built)
@@ -47,8 +42,6 @@ describe("the search word list", () => {
     expect(answering.toSorted()).toEqual(built.toSorted());
   });
 
-  // termCondition throws for a built word no group gives a condition. is: goes by its value
-  // (the test above), and a display option changes how results show, not which are found.
   it("gives each built word a word group's condition, and no other word one", () => {
     const answerable = Object.entries(searchWords)
       .filter(([word, spec]) => word !== "is" && spec.kind !== "display-option")
@@ -63,7 +56,6 @@ describe("the search word list", () => {
   });
 
   it("routes each word, and each word's value check, to one word group", () => {
-    // A copy word's conditions are a word's conditions, and a copy is: word's an is: word's.
     const kinds = [
       ["conditions", "copyConditions"],
       ["checks"],

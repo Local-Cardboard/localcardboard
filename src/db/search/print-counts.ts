@@ -29,7 +29,6 @@ export const printCountWords: WordGroup = {
   },
 };
 
-// The printings a count reads: the shown ones, or every game's (card-printings.ts).
 const shown = { cardsWhose, totals: cardTotals };
 const everyGame = { cardsWhose: cardsWhoseEveryGame, totals: everyGameTotals };
 

@@ -6,13 +6,10 @@ import { cardPrinting } from "@/db/schema";
 // (Westvale Abbey) has none (#141).
 type FaceStats = typeof cardPrinting.facePower;
 
-// The card's own power or toughness, else its front face's.
 export function frontStat(stats: FaceStats): SQL {
   return sql`COALESCE(${stats}[1], ${stats}[2])`;
 }
 
-// The front face's total of power and toughness, one face's pair, never the card's own
-// power with a face's toughness.
 const ownTotal = sql`${cardPrinting.facePower}[1] + ${cardPrinting.faceToughness}[1]`;
 const firstFaceTotal = sql`${cardPrinting.facePower}[2] + ${cardPrinting.faceToughness}[2]`;
 export const frontTotal: SQL = sql`COALESCE(${ownTotal}, ${firstFaceTotal})`;

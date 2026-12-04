@@ -115,17 +115,12 @@ const name = basename(root)
   .replace(/[^a-z0-9]/g, "_");
 const runDatabase = `lcb_verify_${name}`;
 
-// The real script, with its run folder in a temporary one and stubs on PATH for every
-// tool it would reach a database or a test run with: a psql that says the run's database
-// is there (unless `database` is false) and names any other statement it is given, and an
-// npm, npx and dropdb that say they ran.
 describe("lcb-verify.sh", () => {
   const refusal =
     "lcb-verify: run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify\n";
   let folder: string;
   let runs: string;
   let bin: string;
-  // The fake dev sites a test started, stopped after it whatever cleanup did.
   let sites: number[];
 
   beforeEach(() => {
@@ -149,7 +144,6 @@ describe("lcb-verify.sh", () => {
       try {
         process.kill(-pid, "SIGKILL");
       } catch (error) {
-        // Already stopped.
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
       }
     }
@@ -178,9 +172,6 @@ describe("lcb-verify.sh", () => {
     );
   const runFolder = () => join(runs, name);
 
-  // A process group of its own, as launch --web starts the dev site in: a leader and a
-  // child, like npx and next, with its folder `cwd`. Its parent exits once both are
-  // running, as launch's does. Gives the leader, whose ID is the group's.
   const startSite = (cwd: string) => {
     const started = [
       "setsid sh -c 'sleep 60 & exec sleep 60' </dev/null >/dev/null 2>&1 &",
@@ -198,7 +189,6 @@ describe("lcb-verify.sh", () => {
       .stdout.split("\n")
       .filter(Boolean)
       .map(Number);
-  // Gone, or a zombie its new parent has yet to collect, is stopped.
   const running = (pid: number) => {
     try {
       return !/^\d+ \(.*\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
@@ -206,7 +196,6 @@ describe("lcb-verify.sh", () => {
       return false;
     }
   };
-  // A run folder as launch --web leaves it: state naming the dev site, logs and evidence.
   const launched = (sitePid: number) => {
     mkdirSync(join(runFolder(), "evidence"), { recursive: true });
     writeFileSync(
@@ -662,8 +651,6 @@ exit 0
   });
 });
 
-// The feature entry contract in features/README.md: an H1 title first, then exactly these
-// H2 sections in this order, the driving one opening with its preconditions.
 const FEATURE_SECTIONS = [
   "Sub-features",
   "How to get to it (user POV)",
@@ -688,7 +675,6 @@ function contractProblems(entry: string): string[] {
   ];
 }
 
-// Each Markdown link's target that is a path, without its #fragment.
 function linkedPaths(text: string): string[] {
   return [...text.matchAll(/\]\(([^)\s]+)\)/g)]
     .map(([, target]) => target!.split("#")[0]!)
@@ -713,13 +699,8 @@ it("finds what breaks the feature entry contract", () => {
   ]);
 });
 
-// The verify-localcardboard skill, prose only, can be left out of a checkout; lcb-verify.sh
-// and its tests above don't need it.
 const features = resolve(".claude/skills/verify-localcardboard/features");
 if (existsSync(features)) {
-  // Every command a person runs from package.json has a step in a feature file's "Driving
-  // it with lcb-verify" section, so a new script can't land with no way to prove it in the
-  // real app (LOC-54). A script with no step says why here.
   describe("the feature map", () => {
     const NO_STEP: Record<string, string> = {
       dev: "launch --web runs its command, next dev",
@@ -751,9 +732,6 @@ if (existsSync(features)) {
       .map((name) => read(name).split(/^## /m))
       .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
       .join("\n");
-    // A script counts as driven only inside a command the helper runs, `$V run <label> --
-    // …npm run <script>`, or as `$V search`, the helper's npm run -s search. A sentence that
-    // only names `npm run <script>` doesn't count.
     const driven = new Set(
       [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
         ([, script, search]) => script ?? search,
