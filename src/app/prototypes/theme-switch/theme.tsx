@@ -1,7 +1,5 @@
 "use client";
 
-// Theme switch for the Home screen prototype (Ronny, Nov 27, 2026). Follows the device
-// scheme until the player switches; D switches too (Modern Web Guidance dark-mode-toggle).
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { MoonIcon, SunIcon } from "lucide-react";
@@ -30,8 +28,8 @@ function writeStored(v: Scheme | null) {
   try {
     if (v) localStorage.setItem(KEY, v);
     else localStorage.removeItem(KEY);
-  } catch {
-    // Site data blocked: keep the choice in memory for this session.
+  } catch (error) {
+    if (!(error instanceof DOMException) && !(error instanceof ReferenceError)) throw error;
   }
   for (const listener of storageListeners) listener();
 }
@@ -69,8 +67,6 @@ function serverLight(): Scheme {
   return "light";
 }
 
-// The page's scheme: the stored choice, else the device's. Applied as the .dark class
-// globals.css keys its dark colours on, holding transitions for one frame on flip.
 export function useScheme() {
   const stored = React.useSyncExternalStore(subscribeStorage, readStored, serverNull);
   const device = React.useSyncExternalStore(subscribeDeviceScheme, readDeviceScheme, serverLight);
@@ -102,7 +98,6 @@ export function useScheme() {
   return { shown, flip };
 }
 
-// Cross-fades the page through a view transition when supported and motion is allowed.
 export function fade(change: () => void) {
   if (
     !("startViewTransition" in document) ||
@@ -119,7 +114,6 @@ export function fade(change: () => void) {
   });
 }
 
-// transitions.dev Toggle + Icon swap for dark mode.
 export function ThemeSwitch({
   shown,
   flips,

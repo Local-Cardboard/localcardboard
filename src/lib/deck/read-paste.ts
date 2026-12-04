@@ -11,10 +11,6 @@ import {
   type DeckSection,
 } from "./deck-list";
 
-// A deck list pasted as text, as Moxfield, MTG Arena, Magic Online, Archidekt and
-// Cockatrice write one (the research note for #207). A line it can't read is left out,
-// never guessed at.
-
 const BOARD_NAMES = new Map<string, DeckSection>([
   ["deck", "main"],
   ["mainboard", "main"],
@@ -36,8 +32,6 @@ const BOARD_NAMES = new Map<string, DeckSection>([
   ["tokens", "tokens"],
 ]);
 
-// The categories that move a card to a board. The rest are the player's own: a deck card
-// that makes tokens is often in a Tokens category.
 const CATEGORY_BOARDS: ReadonlySet<DeckSection> = new Set([
   "commander",
   "companion",

@@ -1,5 +1,3 @@
-// Facts about this server's files that host:check and the agent inventory both need: which
-// paths hold secrets, where T3's Antigravity instances live, and running a CLI with a deadline.
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";

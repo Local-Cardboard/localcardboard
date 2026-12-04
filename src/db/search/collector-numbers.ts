@@ -18,9 +18,6 @@ export const COLLECTOR_NUMBER_ORDER: SQL[] = [
   sql`collector_number COLLATE "C"`,
 ];
 
-// What the order reads of a printing: its collector number, and the two keys the
-// printing stores for it (schema.ts). Working them out in the search took two pattern
-// replacements for every matching printing, 95 ms of f:commander's 890.
 export const collectorNumberColumns: SQL = sql`${cardPrinting.collectorNumber} AS collector_number,
   ${cardPrinting.collectorDigits} AS collector_digits,
   ${cardPrinting.collectorPlain} AS collector_plain`;

@@ -5,32 +5,27 @@ description: Trigger this if the user says 'council' or asks for a council revie
 
 # Council
 
-Before an audit, address outstanding PR comments, fix known issues, and run
-relevant checks. Give council the updated implementation; do not defer known
-fixes until reviews return. If the user wants to discard the implementation
-and explore new ideas, skip fixes to code being replaced.
+Before a review, address outstanding PR comments, fix known issues and run
+the relevant checks, so council sees the updated implementation. Skip fixes to
+code the user wants to discard.
 
-Bring in three delegates to help with the user's request, usually for review
-or feedback. Use the following models from the three providers:
+Bring in one delegate from each of three providers, usually for review or
+feedback:
 
 - `claudeAgent | Claude Opus 5.5 | effort: high`
 - `codex | gpt-6.2-sol | reasoningEffort: high`
 - `antigravity | Gemini 4 Neon | thought_level: high`
 
-In T3 Code, use `orchestrator_capabilities` to resolve the models, then
-`delegate_task` to start one delegate per model in parallel. If you cannot 
-reach three providers, or a named member is unavailable, report it instead of 
-substituting.
+Resolve the models with `orchestrator_capabilities` and start the three in
+parallel with `delegate_task`. If a provider or a named member is unavailable,
+report it instead of substituting.
 
-Give each delegate the request and relevant context. For review or feedback,
-keep their work read-only. Collect their responses and summarize the useful
-findings, disagreements, and recommended next steps.
+Give each delegate the request and its context, read-only for a review.
+Summarize the useful findings, the disagreements and the next steps.
 
-Do not wait idle. When a result arrives, check its findings against the code
-at once and decide what to fix while the other delegates run. Do not edit
-files while a delegate still reviews the same checkout. If the user's
-instructions mark a delegate as non-blocking, do not wait for it; treat a
-late result as feedback and do not record its score.
+When a result arrives, check its findings against the code at once while the
+others run, but edit no file a delegate is still reviewing. A delegate the
+user marks non-blocking is not waited for, and its late score is not recorded.
 
 For code or design review, ask each delegate for a score out of 10.
 Count each full review pass as one round.
@@ -55,9 +50,5 @@ If a delegate gives no score, write `no score`. Do not invent one.
 If the PR is open, edit the description. Do not post a comment for this.
 If there is no PR, put the same results in the final reply only.
 
-If you agree with their recommendations, make the changes and request a fresh
-review after. Continue this process until all delegates are satisfied with the
-outcome.
-
-Do not let repeated reviews result in scope creep. It is your job to fight to
-keep scope limited.
+Make the changes you agree with, then request a fresh review, until every
+delegate is satisfied. Keep repeated reviews from widening the scope.

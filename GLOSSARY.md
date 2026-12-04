@@ -35,7 +35,7 @@ A printing with a whole card on each side, usually the same card with different 
 _Avoid_: double-faced card (one card with two faces, a different thing)
 
 **Extras**:
-Cards Scryfall leaves out of results unless a search names them: tokens, emblems, art-series cards, planes and phenomena, schemes, vanguards, memorabilia, helper cards typed Card, and playtest, holiday, HasCon and Heroes of the Realm cards and The List's Unfinity cards (Scryfall's word). Un-set cards are not extras. They have printings and stock lines like any other card.
+Cards Scryfall leaves out of results unless a search names them, such as tokens, emblems and art-series cards (Scryfall's word). Un-set cards are not extras, and `src/db/search/extras.ts` holds the full list.
 
 **Content warning**:
 Scryfall's flag on a printing it advises against using, e.g. the printings of the seven cards Wizards removed from play in 2020 over racist depictions.
@@ -187,7 +187,7 @@ The cards of one deck a player brings us, each with its quantity and its board (
 _Avoid_: decklist
 
 **Check a deck**:
-What a player does with a deck list: we find each of its cards and show which counted shops have copies of them in stock. A Moxfield deck is read once for it. Turning a board on or off, or asking for exact printings, checks the same deck list again without asking Moxfield.
+What a player does with a deck list: we show which counted shops have its cards in stock. A Moxfield deck is read from Moxfield once per check.
 _Avoid_: deck import (an import loads Scryfall, MTGJSON or shop data on a schedule)
 
 ### Shops
@@ -218,7 +218,7 @@ A record in a source file that doesn't look right. It is skipped and listed; a f
 An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
 
 **Missing**:
-A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, but neither search nor screens show a missing printing. A missing set keeps its code, and a new set may take it: a code names the set that isn't missing.
+A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, and search and screens never show a missing printing.
 
 **Import run**:
 One run of one import for one source (the Scryfall card file, MTGJSON's prices, one tag file, the shop file, one shop's stock), recorded in the run log, skipped and failed runs too.

@@ -28,13 +28,9 @@ const extraLayout = layoutIn(["emblem", "art_series", "planar", "scheme", "vangu
 // List's Unfinity cards) are hidden; no field we hold sets the two apart.
 const UN_SETS = inList(["ugl", "unh", "ust", "und", "unf", "sunf", "ptg"]);
 
-// A set whose every printing is an extra.
 const inExtraSet = setTypeIs("memorabilia", "token", "minigame");
 const inFunnySet = setTypeIs("funny");
 
-// A type line with the word in it that matches the pattern, which must need the word,
-// capitals and all. The plain LIKE passes over nearly every printing: extraPrinting tests
-// every printing a search reads, and the three patterns alone cost it 150 ms of f:commander.
 const typedAs = (word: string, pattern: string): SQL =>
   sql`(${cardPrinting.typeLine} LIKE ${sql.raw(`'%${word}%'`)}
     AND ${cardPrinting.typeLine} ~ ${sql.raw(`'${pattern}'`)})`;
@@ -136,12 +132,8 @@ export function extrasCondition(part: Part): SQL {
   return sql`(${sql.join(shown, sql` OR `)})`;
 }
 
-// true when a term shows extras whatever the database holds; else the conditions, one
-// a set word, under which a term shows them.
 function showingTerms(part: Part, negated: boolean): true | SQL[] {
   const isNegated = negated !== part.negated;
-  // A term searched as a name word shows what a name word shows: t>token is the name word
-  // ttoken, which shows no extras (LOC-138).
   if (part.type === "term") return termShows(asNameWord(part) ?? part, isNegated);
   const found: SQL[] = [];
   for (const inner of part.parts) {

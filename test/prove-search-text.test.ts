@@ -34,11 +34,12 @@ import {
   type SearchReading,
   type Term,
 } from "@/lib/search/reader";
-import { canonicalValue, isSwitchOption } from "@/lib/search/words";
+import { canonicalValue, isSwitchOption, searchWords } from "@/lib/search/words";
 import { writeSearch } from "@/lib/search/writer";
 import {
   CHECKED_DISPLAY_OPTION_KEYS,
   CLEARS,
+  inEffect,
   optionsBesides,
   outline,
   PIECES,
@@ -51,6 +52,7 @@ import {
   visitUnit,
   without,
 } from "@/tools/prove-search-text.js";
+import { isFlockAvailable } from "@/tools/machine-lock";
 
 async function inTemporaryDirectory(body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "lcb-search-record-"));
@@ -162,7 +164,6 @@ const proveIn = (checkout: string, ...args: string[]) =>
   runner!.prove(resolve(checkout, "src/tools/prove-search-text.mjs"), args);
 const prove = (...args: string[]) => proveIn(".", ...args);
 
-// A checkout of its own for the proof, holding the files it loads, to edit freely.
 async function inCheckoutCopy(body: (checkout: string) => Promise<void>) {
   await inTemporaryDirectory(async (checkout) => {
     const loaded = [
@@ -186,7 +187,6 @@ interface Replacement {
   replace: string;
 }
 
-// Makes the replacement in the checkout's file, and returns what puts the file back.
 async function replaceIn(checkout: string, { file, find, replace }: Replacement) {
   const path = join(checkout, file);
   const original = await readFile(path, "utf8");
@@ -195,7 +195,6 @@ async function replaceIn(checkout: string, { file, find, replace }: Replacement)
   return () => writeFile(path, original);
 }
 
-// Every text of the prefix and up to `remaining` pieces more, in visiting order.
 function extensionsOf(prefix: string, remaining: number): string[] {
   const texts: string[] = [];
   const walk = (current: string, left: number) => {
@@ -379,7 +378,7 @@ it("keys coverage to bundled code, launcher code, and the Node major", async () 
     const edits = [
       { file: ts, find: "MAX_PIECES  =  4", replace: "MAX_PIECES  =  5" },
       { file: launcher, find: "process.exitCode = code;", replace: "process.exitCode = -code;" },
-      { file: ts, find: '"a", // a name word', replace: '"b", // a name word' },
+      { file: ts, find: '"\\u200b",\n  "a",', replace: '"\\u200b",\n  "b",' },
       { file: ".nvmrc", find: nodeMajor, replace: String(Number(nodeMajor) + 1) },
     ];
     for (const edit of edits) {
@@ -542,7 +541,6 @@ it("has a usual entry in the coverage record for the files as they are", async (
 
 it("records a scope run in parts only once every part has held on the same files", async () => {
   await inCheckoutCopy(async (checkout) => {
-    // Up to two pieces, so each part runs in a moment.
     await replaceIn(checkout, {
       file: "src/tools/prove-search-text.ts",
       find: "const MAX_PIECES = 4;",
@@ -568,11 +566,10 @@ it("records a scope run in parts only once every part has held on the same files
       "Parts 1, 3 of 3 held on these files; still to run with --part:\n  2\n",
     );
 
-    // Changing a piece drops the parts held on the old scope.
     const putBack = await replaceIn(checkout, {
       file: "src/tools/prove-search-text.ts",
-      find: '"a", // a name word',
-      replace: '"b", // a name word',
+      find: '"\\u200b",\n  "a",',
+      replace: '"\\u200b",\n  "b",',
     });
     const edited = (await part("2/3")).out;
     expect(edited).toContain(
@@ -581,7 +578,6 @@ it("records a scope run in parts only once every part has held on the same files
     expect(edited).toContain(wrote("2/3", "1, 3"));
     await putBack();
 
-    // So does another count of parts.
     expect((await part("1/2")).out).toContain("Dropped the usual parts held before");
     expect((await part("1/3")).out).toContain(wrote("1/3", "2, 3"));
     expect((await part("2/3")).out).toContain(wrote("2/3", "3"));
@@ -597,6 +593,126 @@ it("records a scope run in parts only once every part has held on the same files
     expect((await proveIn(checkout, "--check-record", "--record-file", file)).code).toBe(0);
   });
 }, 60_000);
+
+function startPart(checkout: string, part: string, file: string) {
+  const tool = resolve(checkout, "src/tools/prove-search-text.mjs");
+  const args = [tool, "--workers", "2", "--part", part, "--write-record", "--record-file", file];
+  const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+  child.stderr.setEncoding("utf8");
+  const ended = once(child, "close").then(([code]) => ({ code: code as number, out, err }));
+  const waiting = new Promise<void>((resolve, reject) => {
+    child.stderr.on("data", (chunk: string) => {
+      err += chunk;
+      if (err.includes(`Waiting for another prover to finish writing ${file}.`)) resolve();
+    });
+    void ended.then(() => reject(new Error(`part ${part} ended without waiting:\n${out}${err}`)));
+  });
+  waiting.catch(() => {});
+  return { child, waiting, ended };
+}
+
+it.skipIf(!isFlockAvailable())(
+  "keeps every part that waits together on a prover that died holding the record's lock",
+  async () => {
+    await inCheckoutCopy(async (checkout) => {
+      await replaceIn(checkout, {
+        file: "src/tools/prove-search-text.ts",
+        find: "const MAX_PIECES = 4;",
+        replace: "const MAX_PIECES = 2;",
+      });
+      const file = join(checkout, "coverage.json");
+      const held = async () =>
+        (
+          JSON.parse(await readFile(file, "utf8")) as {
+            parts?: { usual?: { held: { part: number }[] } };
+          }
+        ).parts?.usual?.held.map(({ part }) => part);
+
+      // A prover that holds the lock, in a process group of its own to kill whole.
+      const holder = spawn("flock", [checkout, "sh", "-c", "echo held; exec sleep 600"], {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const killHolder = () => {
+        if (holder.exitCode === null && holder.signalCode === null) {
+          process.kill(-holder.pid!, "SIGKILL");
+        }
+      };
+      const parts: ReturnType<typeof startPart>[] = [];
+      try {
+        await once(holder.stdout, "data");
+        parts.push(...["1/4", "2/4", "3/4"].map((part) => startPart(checkout, part, file)));
+        await Promise.all(parts.map(({ waiting }) => waiting));
+        expect(await readdir(checkout)).not.toContain("coverage.json");
+        killHolder();
+        for (const { code, err } of await Promise.all(parts.map(({ ended }) => ended))) {
+          expect({ code, err }).toEqual({ code: 0, err: expect.stringMatching(/^Waiting for /) });
+        }
+      } finally {
+        for (const { child } of parts) child.kill();
+        killHolder();
+      }
+      expect(await held()).toEqual([1, 2, 3]);
+
+      const last = await proveIn(
+        checkout,
+        "--part",
+        "4/4",
+        "--write-record",
+        "--record-file",
+        file,
+      );
+      expect(last).toMatchObject({ code: 0, err: "" });
+      expect(last.out).toContain(`Wrote the usual entry to ${file}, from its 4 parts.`);
+      expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+        usual: { texts: textsOfUpTo(2).length },
+      });
+      expect((await readdir(checkout)).filter((name) => name.startsWith("coverage.json"))).toEqual([
+        "coverage.json",
+      ]);
+    });
+  },
+  60_000,
+);
+
+const NOT_EDITED: Record<string, string> = {
+  display: "search builds none of its values: it only changes the layout of Scryfall's own pages",
+};
+
+it("clears every display option, and knows each of its built values in effect", () => {
+  const builtValues = (word: string) =>
+    Object.entries(searchWords[word]!.values ?? {})
+      .filter(([, value]) => value.built)
+      .map(([name]) => name);
+  const options = Object.keys(searchWords).filter(
+    (word) => searchWords[word]!.kind === "display-option",
+  );
+  const stale = Object.keys(NOT_EDITED).filter(
+    (word) => !options.includes(word) || builtValues(word).length > 0,
+  );
+  expect(stale).toEqual([]);
+
+  const edited = options.filter((word) => !(word in NOT_EDITED));
+  const cleared = CLEARS.map(({ word, value }) => `${word}:${value ?? ""}`);
+  const wanted = edited.flatMap((word) =>
+    isSwitchOption(word) ? builtValues(word).map((value) => `${word}:${value}`) : [`${word}:`],
+  );
+  expect(cleared.toSorted()).toEqual(wanted.toSorted());
+
+  const unseen = edited.flatMap((word) =>
+    builtValues(word)
+      .filter((value) => {
+        const reading = readAnyLength(setDisplayOption("t:b", word, value));
+        return !inEffect(displayOptionsOf(reading), word, value);
+      })
+      .map((value) => `${word}:${value}`),
+  );
+  expect(edited.flatMap(builtValues).length).toBeGreaterThan(edited.length);
+  expect(unseen).toEqual([]);
+});
 
 it("visits the exact same multiset of texts as a nested piece enumeration", () => {
   for (const most of [0, 1, 2, 3]) {
@@ -645,8 +761,6 @@ it.each([
   },
 );
 
-// The comparators' reference, written apart from the proof's own code: plain values to
-// compare whole.
 interface Asked {
   word: string;
   value: string | undefined;
@@ -675,8 +789,6 @@ const meaningOf = ({ word, typed, comparison, value, form, exact, negated }: Ter
 
 type Rest = ReturnType<typeof meaningOf> | { join: Join; negated: boolean; parts: Rest[] };
 
-// The part without the terms `dropped` names. A group left with one part is that part,
-// under the group's minus sign too, and one left with none is nothing.
 function restOf(part: Part | null, dropped: (term: Term) => boolean): Rest | null {
   if (!part) return null;
   if (part.type === "term") return dropped(part) ? null : meaningOf(part);
@@ -716,9 +828,6 @@ const read = (text: string): Read => {
 
 const ASKED: Asked[] = [...SETS, ...CLEARS];
 
-// Brackets inside brackets with minus signs before them, where taking a display option
-// out leaves a group of one part more than once over, and display options by an alias,
-// a shorthand or in another case.
 const NESTED = [
   "a",
   "-a",
@@ -809,7 +918,6 @@ it("judges two readings the same as a reference written apart from the proof doe
   }
 
   expect(disagreements).toEqual([]);
-  // Each verdict many times over: agreeing on one alone would show little.
   expect(verdicts.same).toBeGreaterThan(1000);
   expect(verdicts.different).toBeGreaterThan(1000);
 });
@@ -846,7 +954,6 @@ it("tells apart two sets of display options that differ in any one field", () =>
   }
 });
 
-// Texts where a value is cut short, or a quote or a slash decides what stays open.
 const CUT_SHORT = [
   "",
   " ",
@@ -913,8 +1020,6 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
       wrong.push(`readSyntax(${JSON.stringify(text)})`);
     }
     if (unclosedOf(text) !== full.unclosed) wrong.push(`unclosedOf(${JSON.stringify(text)})`);
-    // unclosedOf keeps its last two answers by the slice, so each end slice rounds,
-    // counts from the back or clamps comes just before an integer one.
     const ends = [NaN, Infinity, -Infinity];
     for (let end = -text.length - 1; end <= text.length + 1; end += 1) {
       ends.push(end - 0.5, end + 0.5, end);
@@ -928,9 +1033,6 @@ it("keeps unclosedOf and readSyntax equivalent to readAnyLength on every text of
   expect(wrong).toEqual([]);
 });
 
-// Search refuses a text whose brackets don't pair. The set and clear
-// properties count skipped stretches, so they see an edit that adds a ) closing nothing
-// (LOC-123), but not one that leaves a ( open: that is text left unclosed, not skipped.
 it("never sets or clears a display option into brackets that don't pair, on every text of two pieces", () => {
   const wrong: string[] = [];
   const check = (text: string, did: string, result: string) => {
@@ -952,7 +1054,6 @@ it("never sets or clears a display option into brackets that don't pair, on ever
 
 const CLEAR_EDIT = "if (!doomed) return text;\n  return edit(text, deletions(reading, doomed));";
 
-// Taking a term out no longer leaves a space where its neighbours would touch.
 const JOINS_NEIGHBOURS: Replacement = {
   file: "src/lib/search/display-options.ts",
   find: "return !isSpaceAt(text, start - 1) && !isSpaceAt(text, end);",
@@ -969,8 +1070,6 @@ it("reports BROKEN on every property when search-text code is broken", async () 
         text: "a",
         property: "reads-any-text",
       },
-      // unclosedOf calls a bracket inside a colour's value open, so setting a display
-      // option closes it with a `)` that the reader skips (LOC-123).
       {
         file: "src/lib/search/reader.ts",
         find: "if (!startsTermAt(text, i))",
@@ -1064,7 +1163,6 @@ it("reports BROKEN on every property when search-text code is broken", async () 
 
 it("reports the same breaks across three worker threads as on one, and across parts as whole, and writes no record", async () => {
   await inCheckoutCopy(async (checkout) => {
-    // Up to three pieces: enough texts for several worker threads to share and merge.
     await replaceIn(checkout, {
       file: "src/tools/prove-search-text.ts",
       find: "const MAX_PIECES = 4;",
@@ -1107,7 +1205,6 @@ it("reports the same breaks across three worker threads as on one, and across pa
     );
     expect(normalize(three.out)).toBe(normalizedOne);
 
-    // Two parts check the scope's texts between them, and find its breaks.
     const counts = (out: string) =>
       [...out.matchAll(/^([\d,]+) texts checked|^ {8}([\d,]+) breaks/gm)].map((match) =>
         Number((match[1] ?? match[2])!.replaceAll(",", "")),

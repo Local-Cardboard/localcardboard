@@ -58,7 +58,6 @@ function theGate(): Gate {
   return holder[KEY];
 }
 
-// For tests: forgets every call, pause and wait, as a new process would.
 export function resetMoxfieldGate(): void {
   const holder = globalThis as WithGate;
   clearTimeout(holder[KEY]?.timer);
@@ -83,8 +82,6 @@ export function callMoxfield(
   return follow(gate, publicId, shared, signal);
 }
 
-// A dropped call leaves at once, so a request arriving as it winds down starts its own
-// call, and the dropped call's cleanup later never removes that one.
 function forget(gate: Gate, publicId: string, call: Call): void {
   if (gate.calls.get(publicId)?.call === call) gate.calls.delete(publicId);
 }
@@ -166,8 +163,6 @@ async function claimSlot(
     if (drop.aborted) return { kind: "aborted" };
     const claim = await claimMoxfieldSlot(db);
     if (claim.ok) {
-      // Sent from here, in the tick that checked drop: a player who leaves now no longer
-      // drops the call.
       if (!drop.aborted && performance.now() <= deadline) {
         call.sent = true;
         return claim.lease;

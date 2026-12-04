@@ -1,21 +1,14 @@
-// The shell guard's rules (decision 147): what a shell line would do that this shared
-// server can't take back. Each rule reads the line as the shell would run it: past
-// wrappers (`env`, `timeout`, `xargs`), into `bash -c`, `eval` and a shell's heredoc, up to
-// three shells deep, with the variables, `cd`s, `for` lists and globs the line itself sets.
-// A value set outside the line, such as a variable from an earlier tool call, can't be
-// seen (docs/agents/agent-guard.md).
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
 
-/** Each rule's name and the reason for its hit. */
 export const RULES = {
   P0: "The guard could not fully analyze this call. Run it again as plain shell with fewer argument combinations and no more than three nested shells.",
   K1: "Other sessions share this server: kill only a pid you started (kill <pid>, fuser -k <port>/tcp), never by name or pattern (pkill, killall, kill $(pgrep …)), and never pause one with kill -STOP (LOC-127).",
   K2: "T3 Code, the share server, the user service manager and the shared tmux socket serve other sessions. Restart lcb-share when needed, or end your own tmux session with tmux kill-session -t <name>.",
   K3: "The call requests SIGTSTP, SIGTTIN or SIGTTOU.",
-  G1: "Git hooks check every commit and push here. Keep them enabled and leave their files and settings in place. Use git config for unrelated settings instead of writing the repository config file directly.",
+  G1: "Git hooks check every commit and push here, and the shell guard every call. Keep them enabled and leave their files and settings in place: .git/hooks, the guard's folder (~/.local/share/lcb-agent-guard: mode.json, current, releases) and its registrations (~/.codex/hooks.json, ~/.codex/rules/lcb.rules, ~/.gemini/config/hooks.json). Only npm run guard:install changes the guard, and only Ronny its mode. Use git config for unrelated settings instead of writing the repository config file directly.",
   G2: "Never force-push (--force, -f, --force-with-lease, --force-if-includes, --mirror, --prune, a +refspec), never delete main, and never turn on auto-merge (gh pr merge --auto). To bring a PR branch up to date, merge origin/main into it (git merge origin/main) and push (decision 152).",
   S1: "That reads or writes a secret (a key, a token, a .env file). Never put a secret's contents in a command or a transcript; ls, stat and test only look at one. For Graphify's model key, run npm run graph:extract.",
   R1: "That deletes a folder this server needs (/, ~, a .git, ~/.t3, ~/.claude, ~/.codex, ~/.gemini, ~/.agents, ~/.config, ~/.ssh, ~/.bun, ~/.mem0, the main checkout or another worktree), or one a variable names that the guard can't see. Delete inside your own worktree by its path, and remove a worktree with git worktree remove.",
@@ -24,17 +17,10 @@ export const RULES = {
 
 const UNKNOWN = "\u0000";
 const MOST_SHELLS = 3;
-// A command's words are checked in every combination of their values up to this many;
-// past it, in enough combinations to take each value of each word once.
 const MOST_CHOICES = 64;
-// The values one word or variable takes before the rest count as unknown.
 const MOST_VALUES = 5000;
 const MOST_GLOB_ENTRIES = 5000;
 
-/**
- * The rules a shell line breaks, as `{ rule, reason }`, in rule order, run in `cwd`
- * (undefined when unknown) by an account whose home is `home`.
- */
 export function checkCommand({ command, cwd, home, shellArgv = false }) {
   const hits = new Set();
   const state = {
@@ -44,7 +30,6 @@ export function checkCommand({ command, cwd, home, shellArgv = false }) {
     worktree: cwd && worktreeOf(cwd),
     main: join(home, "localcardboard"),
   };
-  // The explicit outer shell in argv carries the same command a string supplies directly.
   checkLine(command, state, shellArgv ? -1 : 0, hits);
   return Object.keys(RULES)
     .filter((rule) => hits.has(rule))
@@ -177,9 +162,16 @@ function checkRun(fields, command, commands, state, depth, hits) {
       if (namesSecret(tildeText(field, state), state, true)) hits.add("S1");
   }
   if (program === "curl" && curlReadsSecret(args, state)) hits.add("S1");
+  const followsLink = !ACTS_ON_THE_LINK.has(program);
   for (const field of changedPaths(program, args, argFields)) {
-    if (isGitControlFile(field, state)) hits.add("G1");
+    if (isHookControlFile(field, state, followsLink)) hits.add("G1");
     if (Object.hasOwn(COPY_OPTIONS, program) && namesSecret(field, state, true)) hits.add("S1");
+  }
+  for (const field of placedPaths(program, args, argFields)) {
+    if (isHookControlFile(field, state, followsLink)) hits.add("G1");
+  }
+  for (const { field, tree } of changedTrees(program, args, argFields)) {
+    if (isHookControlFile(field, state, followsLink, tree)) hits.add("G1");
   }
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
@@ -358,9 +350,6 @@ function findTakes(args, fields, home) {
   };
 }
 
-// The paths find hands {}: each start folder, unless every -name test misses it, and what
-// below it the tests can take: the start's own entries and each secret the guard knows of at
-// any depth.
 function foundPaths(args, fields, state) {
   const { names, checkNestedNames, takes: takesPrinted } = findTakes(args, fields, state.home);
   return findStarts(args, fields).flatMap((start) => {
@@ -396,8 +385,6 @@ function startFolders(start, state) {
   return [resolve(state.cwd ?? "/", text)];
 }
 
-// The secrets the guard knows of below a folder: each secret file, and what each secret
-// folder holds, or the folder itself when it holds more than MOST_GLOB_ENTRIES.
 function secretsBelow(folder, home) {
   const found = SECRET_FILES.flatMap((place) => globPaths(join(home, place), undefined) ?? []);
   const unlisted = [];
@@ -412,8 +399,6 @@ function secretsBelow(folder, home) {
   return { found: found.filter((path) => isInside(path, folder)), unlisted };
 }
 
-// The paths in a folder, and in each folder below it when `deep`, as find walks them
-// without following a link; undefined past MOST_GLOB_ENTRIES.
 function listing(folder, deep) {
   const paths = [];
   const folders = [folder];
@@ -442,8 +427,6 @@ function findStarts(args, fields) {
   return starts.length ? starts : ["."];
 }
 
-// A field as a word whose expansion gives the field back: its globs unquoted, the rest
-// quoted, so no brace, tilde or setting is read into it again.
 function wordOf(field) {
   const parts = [];
   for (let i = 0; i < field.length; i++) {
@@ -456,7 +439,6 @@ function wordOf(field) {
 }
 
 const DECLARES = new Set(["export", "declare", "typeset", "local", "readonly"]);
-// Programs whose -i names a key they use without showing it.
 const KEY_USERS = new Set(["ssh", "scp", "sftp"]);
 
 const KILLS_BY_NAME = new Set(["pkill", "killall"]);
@@ -763,8 +745,6 @@ function forcesPush(names, operands, options) {
   });
 }
 
-// Parse only the selected command's options. Keep source positions for path operands
-// and attached values so filesystem rules can use the original shell fields.
 function commandOptions(args, { flags = "", values = "", stopAtOperand = false } = {}) {
   const valueOptions = new Set(values.split(" ").filter(Boolean));
   const longNames = [...new Set([...flags.split(" "), ...valueOptions])].filter((name) =>
@@ -859,7 +839,6 @@ function showsNoContents(program, args) {
   );
 }
 
-/** Whether a path, as the guard reads one, names a secret: `~` is `home`. */
 export function isSecret(path, home) {
   return secretKind(path, home) !== undefined;
 }
@@ -871,7 +850,7 @@ function secretKind(path, home) {
   if (name === "mcp_oauth_tokens.json" || name === "antigravity-oauth-token") return "name";
   if (!path.startsWith(`${home}/`)) return undefined;
   const inHome = path.slice(home.length + 1);
-  const delivered = inHome.startsWith(DELIVERED);
+  const delivered = inHome.startsWith(T3_SECRET_DELIVERY_DIR);
   if (
     !delivered &&
     SECRET_FOLDERS.some((folder) => inHome === folder || inHome.startsWith(`${folder}/`))
@@ -886,7 +865,6 @@ function secretKind(path, home) {
   return SECRET_FILES.some((place) => isPlace(inHome, place)) ? "path" : undefined;
 }
 
-// Whether a path in the home is a secret file's place, where a * stands for one folder.
 function isPlace(inHome, place) {
   const names = inHome.split("/");
   const wanted = place.split("/");
@@ -895,8 +873,7 @@ function isPlace(inHome, place) {
   );
 }
 
-// The files T3's request_secret hands a session to read in the command it asked for.
-const DELIVERED = ".t3/userdata/secrets/files/";
+const T3_SECRET_DELIVERY_DIR = ".t3/userdata/secrets/files/";
 
 const SECRET_FOLDERS = [
   ".ssh",
@@ -906,7 +883,6 @@ const SECRET_FOLDERS = [
   ".cache/lcb-github",
   ".t3/userdata/secrets",
 ];
-// Each secret file the guard knows the place of; find -exec looks for them below its start.
 const SECRET_FILES = [
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
@@ -1043,21 +1019,147 @@ function changedPaths(program, args, fields) {
   return destination === undefined ? [] : [fields[destination.index]];
 }
 
-function isGitControlFile(field, state) {
-  if (field.includes(UNKNOWN)) return false;
-  const protectedPath = (path) => /\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path);
-  if (hasGlob(field)) {
-    if ((globPaths(field, state.cwd) ?? []).some(protectedPath)) return true;
-    return protectedPath(resolve(state.cwd ?? "/", textBeforeGlob(field)));
+function placedPaths(program, args, fields) {
+  const spec = Object.hasOwn(COPY_OPTIONS, program) ? COPY_OPTIONS[program] : undefined;
+  if (!spec && program !== "rsync") return [];
+  const { options, operands } = commandOptions(args, spec);
+  const target =
+    spec && options.findLast(({ name }) => name === "--target-directory" || name === "-t");
+  const folder = target
+    ? fields[target.valueIndex]?.slice(target.offset)
+    : fields[operands.at(-1)?.index ?? -1];
+  if (folder === undefined) return [];
+  return (target ? operands : operands.slice(0, -1)).flatMap(({ index }) => {
+    // rsync copies the contents of src/ into the destination itself.
+    if (program === "rsync" && fields[index].endsWith("/")) return [folder];
+    const name = fields[index].replace(/\/+$/, "").split("/").at(-1);
+    return name ? [`${folder.replace(/\/+$/, "")}/${name}`] : [];
+  });
+}
+
+const RECURSIVE = new Set(["-r", "-R", "--recursive"]);
+
+// Folders a call removes, moves or fills as a whole: each rm -r operand, each mv source,
+// each rsync --remove-source-files source, and the folder each cp or rsync source
+// fills, which is the destination itself for cp -T.
+function changedTrees(program, args, fields) {
+  if (program === "rm") {
+    const { options, operands } = commandOptions(args, RM_OPTIONS);
+    if (!options.some(({ name }) => RECURSIVE.has(name))) return [];
+    return operands.map(({ index }) => ({ field: fields[index], tree: "removed" }));
   }
-  return protectedPath(resolve(state.cwd ?? "/", unescape(field)));
+  if (program !== "mv" && program !== "cp" && program !== "rsync") return [];
+  const spec = COPY_OPTIONS[program];
+  const { options, operands } = commandOptions(args, spec);
+  const named = (...names) => options.some(({ name }) => names.includes(name));
+  const targeted = spec && named("--target-directory", "-t");
+  const sources = targeted ? operands : operands.slice(0, -1);
+  const removed =
+    program === "mv" || named("--remove-source-files")
+      ? sources.map(({ index }) => ({ field: fields[index], tree: "removed" }))
+      : [];
+  if (program === "mv") return removed;
+  const filled = placedPaths(program, args, fields);
+  const destination = operands.at(-1);
+  if (spec && !targeted && destination && named("--no-target-directory", "-T"))
+    filled.push(fields[destination.index]);
+  return [...removed, ...filled.map((field) => ({ field, tree: "filled" }))];
+}
+
+const GUARD_FOLDER = ".local/share/lcb-agent-guard";
+const GUARD_CONTROL_FILES = [
+  GUARD_FOLDER,
+  `${GUARD_FOLDER}/mode.json`,
+  ".codex/hooks.json",
+  ".codex/rules/lcb.rules",
+  ".gemini/config/hooks.json",
+  ".t3/userdata/providers/antigravity/*/config/hooks.json",
+];
+const GUARD_CONTROL_TREES = [`${GUARD_FOLDER}/current`, `${GUARD_FOLDER}/releases`];
+
+// rm, unlink and mv change a symlink itself, not the file it points to.
+const ACTS_ON_THE_LINK = new Set(["rm", "unlink", "mv"]);
+const MOST_LINKS = 40;
+
+// A change reaches a guard file by its own path, or through a symlink: the path's own, or
+// a folder's above it. A trailing slash follows the path's own link for any program.
+// A whole folder `tree` removed or moved also reaches every guard file in it, and one
+// filled by a copy also reaches a repository's hooks and config in it.
+function isHookControlFile(field, state, followsLink = true, tree = undefined) {
+  if (field.includes(UNKNOWN)) return false;
+  const protectedPath = (path, home) => {
+    if (/\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path)) return true;
+    if (tree && holdsGuardFile(path, home)) return true;
+    if (tree === "filled" && (basename(path) === ".git" || isFolder(join(path, ".git"))))
+      return true;
+    const inHome = relative(home, path);
+    return (
+      GUARD_CONTROL_FILES.some((place) => isPlace(inHome, place)) ||
+      GUARD_CONTROL_TREES.some((folder) => isInside(inHome, folder, true))
+    );
+  };
+  const follows = followsLink || field.endsWith("/");
+  const reachesProtected = (path) => {
+    if (protectedPath(path, state.home)) return true;
+    let reached = reachedPath(follows ? path : dirname(path));
+    if (reached && !follows) reached = join(reached, basename(path));
+    if (!reached || reached === path) return false;
+    return protectedPath(reached, reachedPath(state.home) ?? state.home);
+  };
+  if (hasGlob(field)) {
+    if ((globPaths(field, state.cwd) ?? []).some(reachesProtected)) return true;
+    return reachesProtected(resolve(state.cwd ?? "/", textBeforeGlob(field)));
+  }
+  return reachesProtected(resolve(state.cwd ?? "/", unescape(field)));
+}
+
+// Whether `path` is a guard file or folder, or a folder above one, home and its parents included.
+function holdsGuardFile(path, home) {
+  if (isInside(home, path, true)) return true;
+  if (!isInside(path, home)) return false;
+  const names = relative(home, path).split("/");
+  return [...GUARD_CONTROL_FILES, ...GUARD_CONTROL_TREES].some((place) => {
+    const wanted = place.split("/");
+    return (
+      names.length <= wanted.length &&
+      names.every((name, i) => wanted[i] === "*" || wanted[i] === name)
+    );
+  });
+}
+
+function isFolder(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// Where an absolute path leads with every symlink in it followed, as a write would, a link
+// to a file not made yet included. Undefined past MOST_LINKS links, as for a loop.
+function reachedPath(path, links = 0) {
+  const folder = dirname(path);
+  if (folder === path) return path;
+  const reachedFolder = reachedPath(folder, links);
+  if (reachedFolder === undefined) return undefined;
+  const here = join(reachedFolder, basename(path));
+  const target = linkTarget(here);
+  if (target === undefined) return here;
+  return links < MOST_LINKS ? reachedPath(resolve(reachedFolder, target), links + 1) : undefined;
+}
+
+function linkTarget(path) {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
 }
 
 function deletes(program, args, fields, state) {
   if (program === "rm") {
     const { options, operands } = commandOptions(args, RM_OPTIONS);
-    if (!options.some(({ name }) => name === "--recursive" || name === "-r" || name === "-R"))
-      return false;
+    if (!options.some(({ name }) => RECURSIVE.has(name))) return false;
     return operands.some(({ index }) => deletesProtected(fields[index], state, false));
   }
   if (program === "find" && args.includes("-delete")) {
@@ -1213,7 +1315,7 @@ function checkRedirects(command, state, hits) {
     if (!word || op === "<<<") continue;
     for (const field of allFields(word, state)) {
       if (namesSecret(field, state)) hits.add("S1");
-      if (op !== "<" && isGitControlFile(field, state)) hits.add("G1");
+      if (op !== "<" && isHookControlFile(field, state)) hits.add("G1");
     }
   }
 }
@@ -1226,8 +1328,6 @@ function allFields(word, state) {
   return braceWords(word).flatMap((each) => expand(each, state).flat());
 }
 
-// A word's values, each as the fields it splits into: `$NAME` takes each value the line
-// gave it, so a word with a `for` variable has one value a choice.
 function expand(word, state) {
   let choices = [[""]];
   word.parts.forEach((part, index) => {
@@ -1352,7 +1452,6 @@ function braceTokens(tokens) {
   return [tokens];
 }
 
-// Unquoted text comes back as a part of its own: every other part is a token whole.
 function partsOf(tokens) {
   const parts = [];
   for (const token of tokens) {

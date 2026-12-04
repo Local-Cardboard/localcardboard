@@ -24,10 +24,8 @@ import { VariantLedger } from "./variant-ledger";
 import { VariantTabs } from "./variant-tabs";
 import { VariantWide } from "./variant-wide";
 
-// page.tsx loads the seed's printings at this distance.
 const SEED_DISTANCE: Distance = "25";
 
-// A card detail preview shows data loaded at one distance, so its area labels name that distance.
 type Destination = { selection: CardSelection; distance: Distance };
 
 function atDistance(selection: CardSelection, data: CardPrintingsResponse): CardSelection {
@@ -75,7 +73,6 @@ export function PaletteVariantsHarness({
   const [paletteOpen, setPaletteOpen] = React.useState(true);
   const [autoFocusInput, setAutoFocusInput] = React.useState(false);
   const [paletteSeed, setPaletteSeed] = React.useState<InitialPaletteSeed>(seed);
-  // Start in Step 2 on Lightning Bolt so flipping 1-4 compares the refined visual pickers directly.
   const [drilledState, setDrilledState] = React.useState<{
     card: Suggestion;
     data: CardPrintingsResponse;
@@ -88,7 +85,6 @@ export function PaletteVariantsHarness({
   const anchorRef = React.useRef<HTMLDivElement>(null);
   const advancedRef = React.useRef<HTMLButtonElement>(null);
 
-  // Seed client cache synchronously so first paint renders Lightning Bolt printings immediately.
   seedCardPrintings(seed.highlightedCard, SEED_DISTANCE, seed.highlightedPrintings);
 
   const handleDistanceChange = React.useCallback((next: Distance) => {
@@ -96,7 +92,6 @@ export function PaletteVariantsHarness({
     setDrilledState(null);
   }, []);
 
-  // Reload a shown card detail preview at the new distance; until then it keeps its own labels.
   React.useEffect(() => {
     if (!destination || destination.distance === distance) return;
     let live = true;

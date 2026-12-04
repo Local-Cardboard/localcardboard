@@ -11,7 +11,7 @@ const files = execFileSync(
   },
 )
   .split("\0")
-  .filter(Boolean);
+  .filter((file) => Boolean(file) && existsSync(file));
 
 describe("the agents' instructions", () => {
   // Claude's guidance keeps a memory file under 200 lines; Antigravity cuts its rules at
@@ -23,9 +23,9 @@ describe("the agents' instructions", () => {
     expect(bytes.length).toBeLessThanOrEqual(16_000);
   });
 
-  it("can follow the relative Markdown links in AGENTS.md and its task guides", () => {
+  it("can follow the relative Markdown links in AGENTS.md, README.md and the task guides", () => {
     const guides = files.filter(
-      (file) => file === "AGENTS.md" || /^docs\/agents\/.*\.md$/.test(file),
+      (file) => file === "AGENTS.md" || file === "README.md" || /^docs\/agents\/.*\.md$/.test(file),
     );
     for (const file of guides) {
       const markdown = readFileSync(file, "utf8");
@@ -43,6 +43,55 @@ describe("the agents' instructions", () => {
       /^(AGENTS|CLAUDE|GEMINI)(\.override)?\.md$/.test(basename(file)),
     );
     expect(instructionFiles.sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
+  });
+
+  // Claude reads CLAUDE.md, Codex and Antigravity AGENTS.md: one import keeps them one text.
+  it("give Claude AGENTS.md through a CLAUDE.md that only imports it", () => {
+    expect(readFileSync("CLAUDE.md", "utf8")).toBe("@AGENTS.md\n");
+  });
+});
+
+describe("the agents' settings", () => {
+  const json = <T>(file: string) => JSON.parse(readFileSync(file, "utf8")) as T;
+
+  it("keep Greptile from reviewing on its own or approving", () => {
+    expect(json<object>(".greptile/config.json")).toMatchObject({
+      autoReview: [],
+      triggerOnDrafts: false,
+      autoApprove: { enabled: false },
+    });
+  });
+
+  it("give Greptile only files that exist", () => {
+    const { files: context } = json<{ files: { path: string }[] }>(".greptile/files.json");
+    expect(context.map(({ path }) => path).filter((path) => !existsSync(path))).toEqual([]);
+  });
+
+  it("keep Claude's memory off and its denials in place", () => {
+    const settings = json<{ autoMemoryEnabled?: boolean; permissions: { deny: string[] } }>(
+      ".claude/settings.json",
+    );
+    expect(settings.autoMemoryEnabled).toBe(false);
+    expect(settings.permissions.deny).toEqual(
+      expect.arrayContaining([
+        "Bash(gh auth *)",
+        "Read(./.env)",
+        "Read(./.env.local)",
+        "Read(./secrets/**)",
+        "Edit(~/.local/share/lcb-agent-guard/**)",
+        "Write(~/.local/share/lcb-agent-guard/**)",
+      ]),
+    );
+  });
+
+  it("have no .mwgrc", () => {
+    expect(existsSync(".mwgrc")).toBe(false);
+  });
+
+  it("start the site on 127.0.0.1 alone", () => {
+    const { scripts } = json<{ scripts: Record<string, string> }>("package.json");
+    expect(scripts.dev).toMatch(/^next dev .*-H 127\.0\.0\.1(?: |$)/);
+    expect(scripts.start).toMatch(/^next start .*-H 127\.0\.0\.1(?: |$)/);
   });
 
   // A lone carriage return joins two patterns into one, and git keeps a trailing tab in the

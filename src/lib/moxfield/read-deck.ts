@@ -11,7 +11,7 @@ import {
 import { describeProblem } from "@/lib/parse";
 
 // The deck list is in boards alone: tokens, main and the other top-level fields name
-// printings the deck doesn't hold, so nothing reads them (docs/research/moxfield-api.md).
+// printings the deck doesn't hold, so nothing reads them.
 
 const BOARDS = {
   main: "mainboard",

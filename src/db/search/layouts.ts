@@ -29,25 +29,19 @@ export const layoutWords: WordGroup = {
     split: layoutIs("split"),
     flip: layoutIs("flip"),
     transform: layoutIs("transform"),
-    // Both meld parts and the result.
     meld: layoutIs("meld"),
     leveler: layoutIs("leveler"),
     adventure: layoutIs("adventure"),
     class: layoutIs("class"),
     prepare: layoutIs("prepare"),
-    // The Un-set augments and the hosts they join.
     augmentation: layoutIs("augment", "host"),
     reversible: layoutIs("reversible_card"),
-    // Its layout or its type line (layout-lookup.ts).
     token: () => token,
     artseries: layoutIs("art_series"),
-    // Planes and phenomena.
     planar: layoutIs("planar"),
-    // The face words (#86).
     mdfc: layoutIs("modal_dfc"),
     dfc: doubleFaced,
     doublesided: doubleFaced,
-    // Its own entry in its related cards, found by name (the meld role lookup column).
     meldpart: meldRoleIs("meld_part"),
     meldresult: meldRoleIs("meld_result"),
   },

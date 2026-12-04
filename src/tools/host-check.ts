@@ -1,18 +1,3 @@
-// Checks this server's agent setup: the instruction file every agent loads, the modes of key
-// and token files, Claude's settings, Antigravity's state and plugins, the shell guard, T3's
-// managed policy, and that Notion and Mem0 stay gone. Each check prints ok, warn or FAIL, and
-// any FAIL exits 1. Anywhere but this server it prints "not this server" and exits 0. The
-// shell guard's checks are guard:status's findings (agent-guard-install.ts):
-// H10 the release against origin/main, the registrations, mode.json and the guard's logs,
-// and H11 a heartbeat for each provider that ran a turn in T3 in the last 24 h.
-//   npm run host:check             file checks and quick CLI listings, about a second
-//   npm run host:check -- --live   also claude mcp list, Codex's first prompt, agy mcp list and
-//                                  whether agy now takes web MCP servers from T3, about 5 seconds
-// Its own process opens no key or token file, by its path or through a symlink, except
-// ~/.claude.json, which H15 reads for Claude's MCP server names alone. It writes nothing, and
-// prints no setting's value or CLI output. The CLIs it runs read
-// their own sign-ins and may refresh them, as claude mcp list does with
-// ~/.claude/.credentials.json.
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
@@ -53,7 +38,6 @@ export interface Host {
   hostname: string;
   live: boolean;
   env: NodeJS.ProcessEnv;
-  /** The checkout whose origin/main the guard's release is checked against: this one. */
   repo?: string;
 }
 
@@ -859,8 +843,6 @@ const CHECKS: Check[] = [
           ),
         ];
       }
-      // The inventory code reads each agent's config through its own guard, which refuses a
-      // key or token file just as this script's reader does.
       const { steps, problems } = await planInventory(
         await inventoryPaths(home),
         parseInventory(inventory),
@@ -915,8 +897,6 @@ const CHECKS: Check[] = [
     },
   },
   {
-    // The inventory routes web servers to Antigravity through its own mcp_config.json because
-    // agy drops T3's; this says when that reason goes away.
     id: "H15",
     live: true,
     async run({ env }) {

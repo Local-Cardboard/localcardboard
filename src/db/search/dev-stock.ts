@@ -1,19 +1,3 @@
-// Fills the development database with made-up stock, so the search command has
-// something in stock to show. Made-up stock never reaches the live database.
-// This refuses any database not labelled as a development one, and
-// any not reached through this machine's local socket. Label a development database
-// once, when you create it; never label the live one:
-//
-//   psql -d localcardboard -c "COMMENT ON DATABASE localcardboard IS 'development'"
-//   PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run dev-stock
-//
-// Run it after import:shops, import:scryfall and import:prices. Each run replaces the
-// last run's made-up stock: each listed shop gets about one printing in 20, in the
-// printing's first finish and language, Near Mint, 1 to 4 copies, at the market price
-// plus a tenth when there is one. It writes each shop's made-up stock through the stock
-// module, from the source "made-up", so the stock table's rules hold as for real stock.
-// It is a development seeder, not an import, so it logs no run and doesn't use the
-// shared import code. It takes no arguments, and refuses any before writing.
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
@@ -46,7 +30,6 @@ export async function readDatabaseFacts(
   return { localSocket: facts?.local_socket ?? false, label: facts?.label ?? null };
 }
 
-// Why the connected database mustn't take made-up stock, or null when it may.
 export function databaseFactsProblem(facts: { localSocket: boolean; label: string | null }) {
   if (facts.label !== "development") {
     return "the database isn't labelled as a development one (its comment must be 'development')";
@@ -55,8 +38,6 @@ export function databaseFactsProblem(facts: { localSocket: boolean; label: strin
   return null;
 }
 
-// The made-up stock described above, by shop slug: listed shops only, and printings
-// that aren't missing.
 async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
   const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
   const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
@@ -114,7 +95,6 @@ async function main() {
       const shops = await rows<{ slug: string }>(tx, sql`SELECT ${shop.slug} AS slug FROM ${shop}`);
       const arrivedAt = new Date();
       let total = 0;
-      // Every shop, so one no longer listed loses its earlier made-up stock.
       for (const { slug } of shops) {
         const lines = picks.get(slug) ?? [];
         const written = await writeShopStock(tx, { shop: slug, source: SOURCE, arrivedAt, lines });

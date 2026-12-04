@@ -7,8 +7,6 @@ import { compared, numberValue } from "./compare";
 import { borderless, hasFrameEffect, inFrames } from "./printing-look";
 import type { WordGroup } from "./word-group";
 
-// Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
-// matches them (research note §1.9 and §2).
 export const lookWords: WordGroup = {
   conditions: {
     a: artistCondition,
@@ -84,8 +82,6 @@ function stampCondition(term: Term): SQL {
   return sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`;
 }
 
-// `frame:2015` matches the printing's frame edition, `frame:old` either old one, and
-// `frame:legendary` one of its frame effects, by any name Scryfall takes for it.
 function frameCondition(term: Term): SQL {
   const editions = frameEditionsOf(term.value);
   if (editions) return inFrames(editions);

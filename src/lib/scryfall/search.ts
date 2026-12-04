@@ -3,17 +3,11 @@ import { parseOrThrow } from "@/lib/parse";
 import { readSyntax, unpairedBracket } from "@/lib/search/reader";
 import { z } from "zod";
 
-// Asks Scryfall's search what it answers for a query, to check our search against it.
-// Search is never called from the site (decision 58); this is for people and agents.
-// Each search waits for the machine's turn in the client, at most one a second across
-// every process (decision 139), inside Scryfall's own 2 a second for searches.
-
 export type Unique = "cards" | "art" | "prints";
 
 export interface SearchOptions {
   unique?: Unique;
   includeExtras?: boolean;
-  // From 1; Scryfall's first page when left out.
   page?: number;
 }
 
@@ -34,8 +28,6 @@ export function inPaper(query: string): string {
   return unpairedBracket(readSyntax(query)) ? `game:paper ${query}` : `(${query}) game:paper`;
 }
 
-// A card as Scryfall's search shows it, with the printing that stands for it, to check
-// prefer: against.
 export interface FoundCard {
   name: string;
   printing: {
@@ -50,19 +42,12 @@ export interface FoundCard {
 export interface SearchAnswer {
   total: number;
   warnings: string[];
-  // The page's cards, in Scryfall's order.
   cards: FoundCard[];
-  // Another page follows this one.
   hasMore?: true;
-  // Why nothing matched, or why Scryfall refused the search.
   details?: string;
-  // Scryfall refused the search (every term ignored), rather than finding nothing.
   refused?: true;
 }
 
-// A card as --ids prints it, on npm run scryfall:search and npm run search alike, so the
-// two outputs compare line for line: the Scryfall ID, set and number of the printing
-// that stands for it, then its name.
 export function idLine({
   name,
   printing,
@@ -103,7 +88,6 @@ const answerShape = z.union([
 // Those are what a check is after, so both are read as answers.
 const ANSWERS = [400, 404];
 
-// A run's searches share its one client, so a second 429 stops the run (decision 139).
 export async function searchScryfall(
   client: HttpClient,
   query: string,

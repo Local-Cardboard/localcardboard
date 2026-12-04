@@ -47,15 +47,10 @@ function formatFinish(raw: string): string {
   return FINISH_LABEL[raw.toLowerCase()] ?? raw;
 }
 
-// A printing that comes only in foil or etched finishes, such as SLD 1638★ beside the
-// nonfoil SLD 1638 with the same art. Its card wears the foil shimmer.
 export function isFoilOnly(printing: CardPrintingOption): boolean {
   return printing.finishes.length > 0 && !printing.finishes.includes("nonfoil");
 }
 
-// transitions-pro's organic shimmer over the card image (decision 156): a warped colour band
-// sweeping over the card and an edge beam on the same clock. Render it after the card's image, inside
-// a card that sets --shimmer-radius and --shimmer-scale, with ShimmerWarpFilter on the page.
 export function FoilShimmer() {
   return (
     <span data-takeover="foil-shimmer" aria-hidden="true">
@@ -71,8 +66,6 @@ export function FoilShimmer() {
   );
 }
 
-// The fractal-noise field that waves the shimmer's band, once per page. Its knobs are the
-// --shimmer-warp-* tokens in prototype.css, mirrored onto the filter as it mounts.
 export function ShimmerWarpFilter() {
   const turbulenceRef = React.useRef<SVGFETurbulenceElement>(null);
   const displacementRef = React.useRef<SVGFEDisplacementMapElement>(null);
@@ -123,8 +116,6 @@ function printingMetaLine(printing: CardPrintingOption): string {
   return parts.join(" · ");
 }
 
-// A shop's copies can differ in finish and condition, so the line names every one, and
-// the price reads as the lowest of them.
 function shopDetailLine(shop: PrintingShopSummary): string {
   const parts: string[] = [];
   if (shop.finishes.length > 0) parts.push(shop.finishes.map(formatFinish).join(" / "));
@@ -161,7 +152,6 @@ function matchesFilter(printing: CardPrintingOption, query: string): boolean {
   return hay.includes(query);
 }
 
-// Spatial candidate selection from live bounding geometry (Modern Web Guidance: spatial-navigation).
 function findSpatialNeighbor(
   current: HTMLElement,
   candidates: HTMLElement[],
@@ -226,7 +216,6 @@ export function PrintingHeader({ printing }: { printing: CardPrintingOption | un
         <div data-takeover="printing-title-row">
           {printing?.symbol && (
             <>
-              {/* Original Scryfall set symbol SVG. */}
               {/* oxlint-disable-next-line next-plugin/no-img-element */}
               <img src={printing.symbol} alt="" data-takeover="set-symbol" />
             </>
@@ -277,21 +266,15 @@ export function PrintingsDrillIn({
   const [filter, setFilter] = React.useState("");
   const [groupOverride, setGroupOverride] = React.useState<StockGroup | null>(null);
   const [selectedId, setSelectedId] = React.useState<string>("");
-  // A click selects a printing and animates the lift and the settle; arrow keys and focus select
-  // instantly, so keyboard browsing never lags (DESIGN.md). Hovering only shows the lift's
-  // shadow: it doesn't select, so a pointer crossing the grid never sets every tile moving.
   const [selectAnimates, setSelectAnimates] = React.useState(false);
   const selectInstantly = React.useCallback((id: string) => {
     setSelectAnimates(false);
     setSelectedId(id);
   }, []);
-  // A filter or group change can move the selection to another printing; that never animates.
   const changeFilter = React.useCallback((next: string) => {
     setSelectAnimates(false);
     setFilter(next);
   }, []);
-  // Keyboard selection scrolls its tile into view after React commits it, so the scroll measures
-  // the tile lifted and at full size, not still settled to --unselected-card-scale.
   const scrollSelectedIntoView = React.useRef(false);
   const [tabAnimated, setTabAnimated] = React.useState(false);
 
@@ -319,7 +302,6 @@ export function PrintingsDrillIn({
   const group: StockGroup = groupOverride ?? defaultGroup;
   const shown = group === "in-stock" ? inStock : noStock;
 
-  // Nothing is selected when the filter or group shows no printings.
   const activePrinting: CardPrintingOption | undefined =
     shown.find((p) => p.scryfallId === selectedId) ?? shown[0];
   const activeId = activePrinting?.scryfallId;
@@ -362,8 +344,6 @@ export function PrintingsDrillIn({
       const root = rootRef.current;
       const popup = root?.closest('[role="dialog"]');
       if (!popup) return;
-      // Tab switches the group from the filter. From the grid, the shops and the actions,
-      // it moves focus as usual.
       const active = document.activeElement;
       const fromFilter =
         !active ||
@@ -383,7 +363,6 @@ export function PrintingsDrillIn({
     (printing: CardPrintingOption) => {
       const el = tileRefs.current.get(printing.scryfallId);
       el?.focus({ preventScroll: true });
-      // Already selected: nothing re-renders, so scroll now. Otherwise after the commit.
       if (printing.scryfallId === activeId)
         el?.scrollIntoView({ block: "nearest", inline: "nearest" });
       else {
@@ -649,8 +628,6 @@ export function PrintingsDrillIn({
                             if (!isSelected) selectInstantly(printing.scryfallId);
                           }}
                           onClick={() => {
-                            // Compare with the shown selection: before any click it falls back
-                            // to the first printing while selectedId is still empty.
                             if (isSelected) return;
                             setSelectAnimates(true);
                             setSelectedId(printing.scryfallId);

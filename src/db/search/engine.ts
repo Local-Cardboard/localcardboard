@@ -75,58 +75,24 @@ import {
   type WordGroup,
 } from "./word-group";
 
-// The search engine's one entry point: search text in, one page of cards out (spec
-// #35). It reads only our own database, never Scryfall (decision 58). By default it
-// shows only cards a counted shop has in stock (decision 60): a listed shop, inside
-// the search area when there is one (decision 73), and leaves out extras unless the
-// search names them or says include:extras (decision 55, extras.ts). A copy word (a
-// finish, a language, a price or a shop) must fit one copy at such a shop, with the
-// rest of the search (the fitting copy rule, copies.ts). Each card is shown by one of
-// its matching printings, one a shop has a fitting copy of when there is one, picked by
-// decision 69's rules (representative.ts), or by prefer:'s (#136). With unique:prints
-// each matching printing is a result of its own (#138), and with unique:art each artwork
-// (#139), shown by one of its printings as a card is. Results come in name order, or
-// as order: and direction: say (order.ts, #140).
-
 export interface SearchRequest {
   text: string;
-  // Beside the text, never in it, so a shared search never carries the player's
-  // location (decision 73).
   area?: Area;
-  // From 1.
   page?: number;
   pageSize?: number;
-  // The IDs of the tags to switch off (decision 57): data/hidden-tags.json's unless
-  // given, so a test can hide its own fixture tags.
   hiddenTags?: readonly string[];
 }
 
-// One result: a card, or with unique:prints one printing of it (#138), or with
-// unique:art one artwork (#139).
-// Its display fields are those of the shown printing it is shown by (shown-printings.ts),
-// its card's key among them.
 export interface SearchCard extends ShownPrinting {
-  // Only matching printings with a fitting copy are eligible when the result has any.
-  // representative.ts applies prefer: or the default from decision 69.
   printing: ShownPrinting["printing"];
-  // False only for a result shown by include:unstocked.
   inStock: boolean;
-  // The counted shops with a fitting copy: one of a matching printing (with
-  // unique:prints, of the result's printing; with unique:art, of one with its artwork)
-  // that passes the whole search with it.
   shops: SearchShop[];
 }
 
-// A stretch of the search text that search left out, and why; or a term it kept that
-// matches nothing, and why (a KeptTermWarning).
 export interface SearchWarning {
-  // The stretch as typed: the search text cut at `span`.
   text: string;
   kind: Exclude<Treatment["kind"], "searched"> | "skipped" | KeptTermWarning;
   reason: string;
-  // Where the stretch sits in the search text, so the search bar can mark it (#179). A
-  // term's takes in its minus sign, and the brackets of a term alone in them, which
-  // search leaves out with it (`-(kw:fly)`).
   span: Span;
 }
 
@@ -147,33 +113,23 @@ export type SearchResult =
   | {
       ok: true;
       cards: SearchCard[];
-      // Every result shown, on every page: cards, or with unique:prints printings, or
-      // with unique:art artworks.
       total: number;
-      // Matching results left out because no counted shop has them; 0 with
-      // include:unstocked.
       leftOut: number;
       page: number;
       pageSize: number;
       warnings: SearchWarning[];
-      // A name to suggest when a name search finds no card at all, and the corrected
-      // search its link runs (names.ts, #49, #180).
       didYouMean?: DidYouMean;
     }
   | { ok: false; refusal: Refusal; message: string; warnings: SearchWarning[] };
 
-// Scryfall's page size, until M5 picks its own.
 const DEFAULT_PAGE_SIZE = 175;
 
-// A search still running after this is stopped, so one search can't slow the shared
-// server (decision 71).
 export const TIME_LIMIT_MS = 5_000;
 
 export function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   return searchWithTimeLimit(db, request, TIME_LIMIT_MS);
 }
 
-// `search` with another time limit, so tests of the limit wait less than 5 seconds.
 export async function searchWithTimeLimit(
   db: Db,
   request: SearchRequest,
@@ -222,7 +178,6 @@ export async function searchWithTimeLimit(
     const unpaired = unpairedBracket(reading);
     if (unpaired) return refuse("unpaired-bracket", unpairedMessage(unpaired, reading.unclosed));
     const order = resultOrder(displayOptions.order, displayOptions.direction);
-    // Without prefer:, as the order says (order:usd's cheapest printing, #145).
     const preference = displayOptions.prefer ?? order.pick;
     const filter = withoutIgnored(withoutDisplayOptions(reading.root));
     if (!filter && warnings.length > 0) {
@@ -231,7 +186,6 @@ export async function searchWithTimeLimit(
         "Every search word was ignored, so there's nothing to search for.",
       );
     }
-    // include: words switch results on; with nothing else, there's nothing to search for.
     if (!filter) return refuse("empty", "Type something to search for.");
 
     const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
@@ -252,7 +206,6 @@ export async function searchWithTimeLimit(
       page,
       pageSize,
     });
-    // The search as read, ignored terms too (#549); not null, as `filter` isn't.
     const didYouMean = foundNothing(found)
       ? await suggestionIfInTime(read, reading.root!, extras, text)
       : undefined;
@@ -268,13 +221,10 @@ export async function searchWithTimeLimit(
   }
 }
 
-// Whether the search matched no card at all: not one left out because no counted shop
-// has it, which is no typo.
 function foundNothing({ total, leftOut }: { total: number; leftOut: number }): boolean {
   return total === 0 && leftOut === 0;
 }
 
-// "Did you mean" (#49): none, rather than a refusal, when the lookup takes too long.
 async function suggestionIfInTime(
   read: TimedRead,
   typed: Part,
@@ -314,8 +264,6 @@ async function markIgnoredTerms(
       const problem = await patternProblem(read, pattern);
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
-      // A term searched as a name word takes none of its word's checks: kw<fly is the name
-      // word kwfly, not the keyword fly.
       const searched = asNameWord(term) ?? term;
       const checks = [groupChecks[searched.word]?.(searched, context) ?? []].flat();
       for (const check of checks) {
@@ -345,10 +293,6 @@ async function patternProblem(read: TimedRead, pattern: string): Promise<string 
   }
 }
 
-// Each term that matches nothing though it stays in the search, and why: its word
-// group's kept warning (word-group.ts), such as shop:'s (decision 73). Unlike an
-// ignored term, shop:nowhere t:goblin finds nothing, and shop:nowhere or t:goblin the
-// goblins.
 async function collectKeptWarnings(
   read: TimedRead,
   reading: SearchReading,
@@ -364,8 +308,6 @@ async function collectKeptWarnings(
   }
 }
 
-// A `"` with no `"` after it runs to the end of the text (not followed, #165), so a `)`
-// typed after it closes nothing there: `(o:"flying)` leaves its `(` open.
 function unpairedMessage(bracket: UnpairedBracket, unclosed: string): string {
   if (bracket === ")") return "This search has a ) that closes no bracket.";
   const quote = unclosed.startsWith('"')
@@ -374,8 +316,6 @@ function unpairedMessage(bracket: UnpairedBracket, unclosed: string): string {
   return `This search has a ( that no ) closes${quote}.`;
 }
 
-// Every ignored term and skipped stretch, and the kept terms' warnings, in the order of
-// the text.
 function warningsFor(reading: SearchReading, kept: SearchWarning[]): SearchWarning[] {
   const found: SearchWarning[] = [...kept];
   for (const { span, treatment } of reading.terms) {
@@ -398,10 +338,6 @@ function withoutIgnored(part: Part | null): Part | null {
   return parts.length > 0 ? { ...part, parts } : null;
 }
 
-// What a search is tested on (the fitting copy rule, copies.ts): a pair of a printing
-// and one of its copies, or a printing alone, for a card with no fitting copy. A
-// printing word tests the printing either way. A printing's condition may be null, so
-// never met, where a word that needs a copy decides it (NEEDS_A_COPY, word-group.ts).
 type Side = keyof CopyCondition;
 
 function condition(part: Part, side: Side, context: SearchContext): SQL {
@@ -417,8 +353,6 @@ function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
   return sql`(${joined})`;
 }
 
-// The word groups, each in a file of its own (docs/agents/search-words.md). A new
-// group adds its file and one line here.
 export const WORD_GROUPS: WordGroup[] = [
   nameWords,
   textWords,
@@ -459,8 +393,6 @@ export const WORD_GROUPS: WordGroup[] = [
   printingNicknameWords,
 ];
 
-// Every group's entries of one kind in one list. A test checks that no two groups list
-// the same entry, which would quietly replace one group's with the other's.
 function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGroup[K]> {
   const lists = WORD_GROUPS.map((group) => group[kind]);
   return Object.assign({}, ...lists);
@@ -473,9 +405,6 @@ const groupIsWords = fromEveryGroup("isWords");
 const groupCopyConditions = fromEveryGroup("copyConditions");
 const groupCopyIsWords = fromEveryGroup("copyIsWords");
 
-// The group entry for the term: its word's, or for an is: word, the one listed under
-// its value (`spotlight`, not its alias `story`). has: is the same word, and not: the
-// same word negated.
 function groupEntry<T>(
   term: Term,
   byWord: Record<string, T>,
@@ -492,11 +421,9 @@ function copyConditionMaker(term: Term): ((term: Term) => CopyCondition) | undef
 
 function hasCopyWord(part: Part): boolean {
   if (part.type === "group") return part.parts.some(hasCopyWord);
-  // A term searched as a name word is no copy word: usd>abc is the name word usdabc.
   return copyConditionMaker(asNameWord(part) ?? part) !== undefined;
 }
 
-// One side of a copy word's conditions, with NEEDS_A_COPY as null (word-group.ts).
 function copySide(copyCondition: CopyCondition, side: Side): SQL {
   const test = copyCondition[side];
   return test === NEEDS_A_COPY ? sql`NULL::boolean` : test;
@@ -520,8 +447,6 @@ function termCondition(term: Term, side: Side, context: SearchContext): SQL {
 interface PageRow {
   total: number | string;
   left_out: number | string;
-  // The display fields as JSON (shown-printings.ts). Null on the one row a page past
-  // the last returns, which carries only the total; the other columns are null with it.
   display: string | null;
   in_stock: boolean;
   shops: string;
@@ -538,8 +463,6 @@ const backRepeatsFront = sql`CASE
   THEN COALESCE(${frontArt} = ${backArt}, false)
   ELSE false END`;
 
-// What one result stands for, by the search's unique: value (words.ts), read through
-// cardPrinting: a card, a printing (#138), or an artwork (#139).
 const RESULT_KEYS: Record<string, SQL> = {
   cards: cardKey,
   prints: sql`${cardPrinting.scryfallId}`,
@@ -566,9 +489,7 @@ function resultKey(unique: string): SQL {
 interface FindOptions {
   fitting: FittingSearch;
   includeUnstocked: boolean;
-  // The search's prefer: value, canonical (representative.ts).
   preference: string | undefined;
-  // The order results are shown in, over the columns of `kept` (order.ts).
   order: ResultOrder;
   page: number;
   pageSize: number;

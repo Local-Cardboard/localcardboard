@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import * as button from "@/components/ui/button";
 import * as combobox from "@/components/ui/combobox";
 import * as command from "@/components/ui/command";
 import * as dialog from "@/components/ui/dialog";
 import * as drawer from "@/components/ui/drawer";
+import * as input from "@/components/ui/input";
 import * as inputGroup from "@/components/ui/input-group";
 import * as popover from "@/components/ui/popover";
+import * as textarea from "@/components/ui/textarea";
 import * as tooltip from "@/components/ui/tooltip";
 import { type Finding, lintAs } from "./lint";
 
@@ -20,6 +23,9 @@ const SHOWN = expect.stringContaining(
   "Check whether a printing is shown through isShown (src/db/shown-printings.ts)",
 );
 const SHOPS = expect.stringContaining("Filter listed shops through countedShops (src/db/shops.ts)");
+const CARD_KEY = expect.stringContaining(
+  "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards (src/db/shown-printings.ts)",
+);
 const STAGING = expect.stringContaining("Stage rows through src/db/staging.ts");
 const PAGE_EXPORTS = expect.stringContaining("A page or layout exports only what Next reads");
 
@@ -76,6 +82,27 @@ const shopBypass = [
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE listed`;",
   "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`WHERE shop.listed`;",
 ];
+const APP_MODULE = "src/app/shops/read-shops.ts";
+const APP_PROTOTYPE = "src/app/prototypes/landing/read-shops.ts";
+const cardKeyBypass = [
+  'import { cardPrinting } from "@/db/schema";\nexport const key = () => cardPrinting.oracleId;',
+  'import { cardPrinting as cp } from "@/db/schema";\nexport const key = () => cp.oracleId;',
+  'import * as schema from "@/db/schema";\nexport const key = () => schema.cardPrinting.oracleId;',
+  'import { cardPrinting } from "@/db/schema";\nconst { oracleId } = cardPrinting;\nexport const key = () => oracleId;',
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`SELECT DISTINCT oracle_id FROM card_printing`;",
+];
+const cardKeyOwners = [
+  "src/db/search/tags.ts",
+  "src/db/search/fields.ts",
+  "src/db/search/card-printings.ts",
+  "src/db/search/joke-printings.ts",
+  "src/db/search/sets.ts",
+  "src/db/shown-printings.ts",
+];
+const otherOracleIds = [
+  'import { tagging } from "@/db/schema";\nexport const key = () => tagging.oracleId;',
+  "export const word = { oracleid: (value: string) => value };",
+];
 
 const allowedCases = [
   { path: "src/db/import-run.ts", code: importRunBypass[0]! },
@@ -94,7 +121,6 @@ const allowedCases = [
   { path: "src/db/shops.ts", code: shopBypass[0]! },
   { path: "src/db/search/dev-stock.ts", code: shownBypass[1]! },
   { path: "src/db/search/dev-stock.ts", code: shopBypass[0]! },
-  // cardSet.missingSince is not cardPrinting.missingSince (src/db/search/card-printings.ts).
   {
     path: "src/db/search/card-printings.ts",
     code: 'import { cardSet } from "@/db/schema";\nexport const check = () => cardSet.missingSince;',
@@ -120,6 +146,14 @@ const allowedCases = [
     code: "export const message = (label: string) => `${label} is listed twice`;",
   },
   { path: "src/imports/prices.ts", code: "// logged in import_run\nexport const ok = 1;" },
+  ...[shownBypass[0]!, shownBypass[7]!, shopBypass[0]!, shopBypass[4]!].map((code) => ({
+    path: APP_PROTOTYPE,
+    code,
+  })),
+  ...cardKeyOwners.flatMap((path) =>
+    [cardKeyBypass[0]!, cardKeyBypass[4]!].map((code) => ({ path, code })),
+  ),
+  ...otherOracleIds.map((code) => ({ path: "src/db/search/colors.ts", code })),
 ];
 
 const overlapStaging =
@@ -136,6 +170,8 @@ const boundaryCases = [
   { path: "src/lib/reexport.ts", code: reexportAllSchema },
   ...shownBypass.map((code) => ({ path: "src/db/search/flags.ts", code })),
   ...shopBypass.map((code) => ({ path: "src/db/search/shops.ts", code })),
+  ...[...shownBypass, ...shopBypass].map((code) => ({ path: APP_MODULE, code })),
+  ...cardKeyBypass.map((code) => ({ path: "src/db/search/colors.ts", code })),
   ...allowedCases,
   { path: "src/db/prices.ts", code: overlapStaging },
   { path: "src/app/cards/page.tsx", code: overlapPage },
@@ -182,6 +218,21 @@ describe("single-owner database boundaries", () => {
     expect(errors("src/db/search/shops.ts", code)).toEqual([SHOPS]);
   });
 
+  it.each(shownBypass)("refuses raw shown-printing checks in src/app: %s", (code) => {
+    expect(errors(APP_MODULE, code)).toEqual([SHOWN]);
+  });
+
+  it.each(shopBypass)("refuses raw shop.listed checks in src/app: %s", (code) => {
+    expect(errors(APP_MODULE, code)).toEqual([SHOPS]);
+  });
+
+  it.each(cardKeyBypass)(
+    "refuses the oracle ID in src/db/search outside its readers, and names cardKey: %s",
+    (code) => {
+      expect(errors("src/db/search/colors.ts", code)).toEqual([CARD_KEY]);
+    },
+  );
+
   it.each(allowedCases)(
     "allows owning modules and explicit exceptions: $path",
     ({ path, code }) => {
@@ -195,10 +246,6 @@ describe("single-owner database boundaries", () => {
   });
 });
 
-// The design-system rules in oxlint.config.ts (decision 130), outtrue's and the
-// design-gaps ones in oxlint-design-rules.mjs: which ones run, and where. index-in-sync has
-// no sample: test/server-render.test.tsx holds the stricter check of the component index.
-
 const onPage = (element: string) =>
   `import { cn } from "@/lib/cn";\nimport { Button } from "@/components/ui/button";\nimport { Combobox } from "@ui-sdk/react/combobox";\nexport const Probe = (props: { tone: string; wide: boolean; className?: string }) => <>{props.tone}<Button /><Combobox />${element}</>;\n`;
 
@@ -210,25 +257,19 @@ const refusedElements: [string, string][] = [
   ["<div style={{ width: 13 }} />", "design-system(no-inline-style)"],
   ["<button>Search</button>", "design-system(no-rebuilt-primitives)"],
   ['<Button className="rounded-none" />', "design-system(layout-only-classname)"],
-  // A type role on a primitive is a look too: the primitive takes it through a variant.
   ['<Button className="text-palette-label" />', "design-system(layout-only-classname)"],
   ['<Combobox className="rounded-none" />', "design-system(layout-only-classname)"],
   ['<div className="dark:bg-card" />', "design-system(no-theme-overrides)"],
-  // What @shadcn/lint refused and outtrue lets through.
   ['<div className="w-[calc(100%-1rem)]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="leading-[1.3]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="w-[var(--panel)]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="[mask-type:luminance]" />', "design-gaps(no-arbitrary-values)"],
-  // Tailwind 4's shorthand for the same thing: a scale step, an opacity variable, or a
-  // variable nothing declares.
   ['<div className="text-(--sand-11)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="hover:bg-(--broadwater-9)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="bg-card/(--alpha)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="w-(--does-not-exist)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="text-(length:--panel-text)" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="shadow-(--shadow-popover)" />', "design-gaps(no-arbitrary-values)"],
-  // A fallback inside the shorthand, a modifier in brackets, and a custom property set in
-  // place, none of which outtrue's no-raw-values reads.
   ['<div className="bg-(--sand-1,var(--card))" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="w-(--panel,calc(100%-1rem))" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="bg-card/(--alpha,var(--opacity))" />', "design-gaps(no-arbitrary-values)"],
@@ -236,7 +277,6 @@ const refusedElements: [string, string][] = [
   ['<div className="bg-card/[0.37]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="text-sm/[17px]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="[--x:#ff0000]" />', "design-gaps(no-arbitrary-values)"],
-  // Quoted and escaped delimiters inside brackets keep the enclosing arbitrary value balanced.
   ["<div className=\"before:content-['(']\" />", "design-gaps(no-arbitrary-values)"],
   ["<div className=\"before:content-[']']\" />", "design-gaps(no-arbitrary-values)"],
   ["<div className=\"before:content-['\\'(']\" />", "design-gaps(no-arbitrary-values)"],
@@ -244,8 +284,6 @@ const refusedElements: [string, string][] = [
   ["<div className={'before:content-[\"[\"]'} />", "design-gaps(no-arbitrary-values)"],
   ['<div className="before:content-[\\(]" />', "design-gaps(no-arbitrary-values)"],
   ['<div className="before:content-[\\)]" />', "design-gaps(no-arbitrary-values)"],
-  // An object's keys in cn() are its classes, and so is a template literal with nothing
-  // filled in.
   [
     '<div className={cn({ "text-(--sand-11)": props.wide })} />',
     "design-gaps(no-arbitrary-values)",
@@ -269,16 +307,11 @@ const allowedElements = [
   '<div className="group peer/row dark data-[state=open]:mt-2 text-sm font-heading bg-primary" />',
   '<Button className={props.wide ? "w-full" : "w-auto"} />',
   '<Button className={cn("mt-4", props.className)} />',
-  // The theme's own classes, where the shorthand would read their variables in place.
   '<div className="aspect-card rounded-2xl bg-card text-palette-body text-muted-foreground shadow-popover" />',
-  // Outside the search palette, type sizes are Not decided and keep Tailwind's scale.
   '<p className="text-xs leading-4 font-medium tracking-tight" />',
-  // Quoted delimiters inside a variant leave a semantic utility untouched.
   "<div className=\"data-[label='(']:bg-card\" />",
 ];
 
-// Classes held outside a className: in a const, a + with nothing filled in, a const object's
-// property, and a cva() object's values, whose variant names aren't classes.
 const withCva = (classes: string) =>
   `import { cva } from "class-variance-authority";\nexport const probeVariants = cva("mt-4", { variants: { size: { default: "${classes}" } } });\n`;
 const refusedHolders: [string, string][] = [
@@ -294,16 +327,12 @@ const refusedHolders: [string, string][] = [
 ];
 const allowedCva = withCva("w-full");
 
-// A library a primitive wraps: Base UI from outtrue's own list, and cmdk, which
-// oxlint.config.ts adds to it.
 const refusedImports = [
   'import { Command } from "cmdk";\nexport { Command };',
   'import { Dialog } from "@base-ui/react/dialog";\nexport { Dialog };',
 ];
 const allowedImports = ['import type { Command } from "cmdk";\nexport type { Command };'];
 
-// The one cn is src/lib/cn.ts's: the package's own reads a text-palette-<role> class as a
-// colour. No file imports another, a primitive and a prototype included.
 const otherCn = [
   'import { cn } from "cn";\nexport const classes = cn("mt-4");',
   'import { cn } from "@/lib/utils";\nexport const classes = cn("mt-4");',
@@ -325,10 +354,8 @@ const ourCn = [
     code: 'import { createCn } from "cn/config";\nexport const cn = createCn({});',
   },
 ];
-// Nor through require(), which is refused in every file.
 const requiredCn = 'const { cn } = require("cn");\nmodule.exports = cn("mt-4");\n';
 
-// The parts with no look of their own (src/components/INDEX.md), for the prototypes alone.
 const prototypeParts: [string, string][] = [
   ["ButtonBase", "button"],
   ["CommandRoot", "command"],
@@ -351,7 +378,6 @@ const withIcon = (element: string) =>
 const unnamedIconButton = withIcon("<ButtonBase><XIcon /></ButtonBase>");
 const namedIconButton = withIcon('<ButtonBase aria-label="Clear search"><XIcon /></ButtonBase>');
 
-// A composable primitive on a page, with every part it needs or one short.
 const composing = (element: string) =>
   [
     'import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";',
@@ -366,7 +392,6 @@ const composing = (element: string) =>
     "",
   ].join("\n");
 const incomplete = [
-  // The dialog src/app/prototypes/palette-variants/palette-shell.tsx had: no title.
   '<Dialog open={props.open}><DialogPortal><DialogBackdrop /><DialogPopup aria-label="Search" /></DialogPortal></Dialog>',
   "<Dialog><DialogTrigger>Advanced search</DialogTrigger><DialogContent><DialogDescription>Pick what the bar finds.</DialogDescription></DialogContent></Dialog>",
   "<Dialog><DialogTrigger>Advanced search</DialogTrigger></Dialog>",
@@ -388,11 +413,8 @@ const complete = [
   '<Command label="Cards"><CommandInput /><CommandList><CommandEmpty>No cards found</CommandEmpty></CommandList></Command>',
   '<Combobox items={["Sol Ring"]}><ComboboxInput aria-label="Card name" /><ComboboxContent><ComboboxList>{(name: string) => <ComboboxItem key={name} value={name}>{name}</ComboboxItem>}</ComboboxList></ComboboxContent></Combobox>',
   '<InputGroup><InputGroupInput aria-label="Card name" /><InputGroupAddon><InputGroupButton>Clear</InputGroupButton></InputGroupAddon></InputGroup>',
-  // A part may come from the caller, so a root that renders its children is left alone.
   "<Dialog open={props.open}>{props.children}</Dialog>",
 ].map(composing);
-// Every other part a composable primitive's file exports, alone under its root. The rule
-// knows each one, so none hides a part from it, and the parts the root lacks are reported.
 const composable: [string, string, object][] = [
   ["Combobox", "combobox", combobox],
   ["Command", "command", command],
@@ -412,8 +434,6 @@ const loneParts = composable.flatMap(([root, file, exports]) =>
     })),
 );
 
-// Search palette text takes a type role (DESIGN.md, "Typography"): one part of a type style
-// from Tailwind's scale is refused in the palette's files, in a constant too.
 const PALETTE = "src/app/prototypes/search-palette/probe.tsx";
 const typeParts = [
   '<p className="text-xs text-muted-foreground" />',
@@ -472,10 +492,6 @@ const typeRoles = [
   '<p className={cn("text-palette-caption", props.wide ? "text-foreground" : "text-muted-foreground")} />',
 ].map(onPage);
 
-// The rules that read a primitive's own file, and the import layers, compare the file's path
-// from the run's working folder with src/components/ui, so each of these is linted from its
-// own folder. There the primitives folder holds the probe alone, which has no line in the
-// component index: index-in-sync says so each time and is left out of what is compared.
 const PRIMITIVE = "src/components/ui/probe.tsx";
 const inPrimitive = (body: string) =>
   `import { cva, type VariantProps } from "class-variance-authority";\nimport { cn } from "@/lib/cn";\nexport const probeVariants = cva("inline-flex", { variants: { size: { default: "h-5", palette: "h-6" } } });\nexport type Size = VariantProps<typeof probeVariants>;\n${body}\n`;
@@ -529,8 +545,6 @@ const allowedPrimitives = [
       'import { Button } from "@/components/ui/button";\nexport function Probe({ className, size, ...props }: React.ComponentProps<"kbd"> & Size) { return <kbd className={cn(probeVariants({ size }), className)} {...props}><Button /></kbd>; }',
     ),
   },
-  // shadcn's own source as its CLI writes it (decision 89): the rules for a page's classes
-  // don't read it.
   {
     path: PRIMITIVE,
     code: 'export const Probe = () => <div className="text-[0.8rem] rounded-huge origin-(--transform-origin) aspect-(--ratio) bg-(--drawer-bleed-background,var(--color-popover))" />;\n',
@@ -581,8 +595,6 @@ const designCases = [
   })),
 ];
 
-// What the design-system rules report when linting the text as that file, and their names,
-// one a finding.
 function designFindings(path: string, code: string): Finding[] {
   return findings({ path, code }).filter(
     ({ rule }) => rule.startsWith("design-system(") || rule.startsWith("design-gaps("),
@@ -683,8 +695,11 @@ describe("a composable primitive on a page", () => {
     expect(designRules(PROTOTYPE, code)).toEqual([]);
   });
 
-  it.each(loneParts)("refuses <$root> with only <$part> under it", ({ code }) => {
-    expect(designRules(PROTOTYPE, code)).toEqual(["design-system(complete-composition)"]);
+  it.each(loneParts)("refuses <$root> with only <$part> under it", ({ part, code }) => {
+    expect(designRules(PROTOTYPE, code)).toEqual([
+      "design-system(complete-composition)",
+      ...(part === "DialogOverlay" ? DEPRECATED : []),
+    ]);
   });
 });
 
@@ -731,8 +746,399 @@ describe("a primitive's own file, and the import layers", () => {
   });
 });
 
-// Knip leaves the exports of pages and test files alone, so oxlint.config.ts holds a
-// page or layout to the names Next reads, and a test file to none (Greptile on #459).
+function reported(path: string, code: string, rule: string): string[] {
+  return findings({ path, code })
+    .filter((finding) => finding.rule === rule)
+    .map((finding) => finding.text);
+}
+
+const COMPOSITE = "src/components/shop-stock.tsx";
+
+const withTooltip = (inside: string) =>
+  [
+    'import Link from "next/link";',
+    'import { Button, ButtonBase } from "@/components/ui/button";',
+    'import { Combobox, ComboboxInput, ComboboxTrigger } from "@/components/ui/combobox";',
+    'import { Command, CommandInput } from "@/components/ui/command";',
+    'import { DialogTrigger } from "@/components/ui/dialog";',
+    'import { Input } from "@/components/ui/input";',
+    'import { InputGroupButton, InputGroupInput } from "@/components/ui/input-group";',
+    'import { Kbd } from "@/components/ui/kbd";',
+    'import { PopoverTrigger } from "@/components/ui/popover";',
+    'import { Textarea } from "@/components/ui/textarea";',
+    'import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";',
+    `export const Probe = () => <><Button>Open</Button><Tooltip><TooltipTrigger>Advanced search</TooltipTrigger><TooltipContent>${inside}</TooltipContent></Tooltip></>;`,
+    "export const parts = [Link, Button, ButtonBase, Combobox, ComboboxInput, ComboboxTrigger, Command, CommandInput, DialogTrigger, Input, InputGroupButton, InputGroupInput, Kbd, PopoverTrigger, Textarea];",
+    "",
+  ].join("\n");
+const controlsInTooltip: [string, string][] = [
+  ["Button", "<Button>Open</Button>"],
+  ["a", '<a href="/help">Help</a>'],
+  ["button", '<button type="button">Open</button>'],
+  ["input", '<input aria-label="Card name" />'],
+  ["select", '<select aria-label="Sort" />'],
+  ["textarea", '<textarea aria-label="Note" />'],
+  ["Button", "<p>Pick colours <span><Button>Open</Button></span></p>"],
+  ["Input", '<Input aria-label="Card name" />'],
+  ["Textarea", '<Textarea aria-label="Deck list" />'],
+  ["Combobox", '<Combobox items={["Sol Ring"]} />'],
+  ["ComboboxInput", '<ComboboxInput aria-label="Card name" />'],
+  ["ComboboxTrigger", "<ComboboxTrigger />"],
+  ["Command", '<Command label="Cards" />'],
+  ["CommandInput", "<CommandInput />"],
+  ["InputGroupInput", '<InputGroupInput aria-label="Card name" />'],
+  ["InputGroupButton", "<InputGroupButton>Clear</InputGroupButton>"],
+  ["DialogTrigger", "<DialogTrigger>Advanced search</DialogTrigger>"],
+  ["PopoverTrigger", "<PopoverTrigger>Search area</PopoverTrigger>"],
+  ["Link", '<Link href="/help">Help</Link>'],
+];
+const labelInTooltip = withTooltip("Advanced search <Kbd>A</Kbd>");
+const TOOLTIP = "design-gaps(tooltip-text-only)";
+
+const inList = (list: string) =>
+  [
+    'import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";',
+    'import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";',
+    'import { Empty, EmptyTitle } from "@/components/ui/empty";',
+    'import { Item, ItemTitle } from "@/components/ui/item";',
+    `export const Probe = () => ${list};`,
+    "export const parts = [Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList, Command, CommandEmpty, CommandInput, CommandItem, CommandList, Empty, EmptyTitle, Item, ItemTitle];",
+    "",
+  ].join("\n");
+const inCombobox = (row: string) =>
+  `<Combobox items={["Sol Ring"]}><ComboboxInput aria-label="Card name" /><ComboboxContent><ComboboxList>${row}</ComboboxList></ComboboxContent></Combobox>`;
+const inCommand = (row: string) =>
+  `<Command label="Cards"><CommandInput /><CommandList>${row}</CommandList></Command>`;
+const otherListParts: [string, string][] = [
+  [inList(inCombobox("<Item>Sol Ring</Item>")), "use ComboboxItem"],
+  [inList(inCombobox("<Empty>No cards found</Empty>")), "use ComboboxEmpty"],
+  [inList(inCommand("<Item>Sol Ring</Item>")), "use CommandItem"],
+  [inList(inCommand("<Empty>No cards found</Empty>")), "use CommandEmpty"],
+];
+const ownListParts = [
+  inList(
+    inCombobox(
+      '<ComboboxItem value="Sol Ring">Sol Ring</ComboboxItem><ComboboxEmpty>No cards found</ComboboxEmpty>',
+    ),
+  ),
+  inList(
+    inCommand("<CommandItem>Sol Ring</CommandItem><CommandEmpty>No cards found</CommandEmpty>"),
+  ),
+  inList(
+    "<><Item><ItemTitle>Sol Ring</ItemTitle></Item><Empty><EmptyTitle>No shops</EmptyTitle></Empty></>",
+  ),
+];
+const LIST_PARTS = "design-gaps(list-parts)";
+
+const withOverlay =
+  'import { DialogOverlay } from "@/components/ui/dialog";\nexport const Probe = () => <DialogOverlay />;\n';
+const overlayFiles = ["src/app/probe.tsx", COMPOSITE, PRIMITIVE, PROTOTYPE];
+
+const withAspectRatio = (ratio: string) =>
+  `import { AspectRatio } from "@/components/ui/aspect-ratio";\nexport const Probe = () => <AspectRatio ratio={${ratio}} />;\n`;
+const typedCardShapes = [
+  withAspectRatio("488 / 680"),
+  withAspectRatio("63 / 88"),
+  "export const CARD_RATIO = 63 / 88;\n",
+  "export const height = (width: number) => width * (680 / 488);\n",
+  'export const shape = { aspectRatio: "488 / 680" };\n',
+  'export const ratio = "63/88";\n',
+  "export const ratio = `488/680`;\n",
+];
+const themeCardShapes = [
+  'export const Probe = () => <div className="aspect-card" />;\n',
+  withAspectRatio("16 / 9"),
+  "export const half = 488 / 2;\n",
+];
+const CARD_SHAPE = "design-gaps(card-shape)";
+const shapeFiles = ["src/app/probe.tsx", COMPOSITE, "src/lib/scryfall/card-shape.tsx"];
+
+const ringFocus = [
+  '<div tabIndex={0} className="focus-visible:ring-3" />',
+  '<div tabIndex={0} className="focus:ring" />',
+  '<div className="focus-within:ring-2" />',
+  '<div className="group-focus-visible:ring-2" />',
+  '<div tabIndex={0} className={cn("rounded-lg", "focus-visible:ring-ring")} />',
+].map(onPage);
+const outlineFocus = [
+  '<div tabIndex={0} className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />',
+  '<div className="ring-1 ring-border" />',
+].map(onPage);
+const FOCUS = "design-gaps(palette-focus-outline)";
+
+const animating = (body: string) =>
+  `export function run(el: HTMLElement, m: { openMs: number }) {\n  ${body}\n}\n`;
+const typedTimings: [string, string][] = [
+  [animating("el.animate([{ opacity: 0 }, { opacity: 1 }], 200);"), "duration"],
+  [animating('el.animate([{ opacity: 1 }], { duration: 200, fill: "forwards" });'), "duration"],
+  [animating("el.animate([{ opacity: 1 }], { duration: m.openMs, delay: 80 });"), "delay"],
+  [
+    animating(
+      'el.animate([{ opacity: 1 }], { duration: m.openMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });',
+    ),
+    "easing",
+  ],
+  [
+    animating(
+      'el.animate([{ opacity: 0, easing: "ease-out" }, { opacity: 1 }], { duration: m.openMs });',
+    ),
+    "easing",
+  ],
+  [
+    animating(
+      'const timing = { duration: 150, fill: "forwards" } as const;\n  el.animate([{ opacity: 1 }], timing);',
+    ),
+    "duration",
+  ],
+  [
+    animating("const OPEN_MS = 250;\n  el.animate([{ opacity: 1 }], { duration: OPEN_MS });"),
+    "duration",
+  ],
+];
+const tokenTimings = [
+  animating(
+    'el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: m.openMs, fill: "forwards" });',
+  ),
+  animating("el.animate([{ opacity: 1 }], { duration: 0 });"),
+  animating(
+    'const timing: KeyframeAnimationOptions = { duration: m.openMs, fill: "forwards" };\n  el.animate([{ opacity: 1 }], timing);',
+  ),
+];
+const MOTION = "design-gaps(palette-motion-tokens)";
+
+const variantShadows = [
+  '<div className="rounded-lg shadow-card hover:shadow-card-hover" />',
+  '<div tabIndex={0} className="focus-visible:shadow-card" />',
+  '<div className={cn("shadow-card", props.wide && "data-[selected=true]:shadow-selected-card")} />',
+  '<div className={cn("hover:shadow-card-hover", props.wide && "forced-colors:outline")} />',
+  '<div className={props.wide ? "hover:shadow-card-hover" : "forced-colors:outline"} />',
+  '<div className={cn(props.wide && "hover:shadow-card-hover", props.tone && "forced-colors:outline")} />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-offset-2" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-none" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-hidden" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-0" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-ring" />',
+  '<div className="hover:shadow-card-hover md:forced-colors:outline" />',
+  '<div className="hover:shadow-card-hover focus-visible:forced-colors:outline-2" />',
+].map(onPage);
+const outlinedShadows = [
+  '<div className="shadow-card hover:shadow-card-hover forced-colors:outline" />',
+  '<div className={cn(props.wide && "hover:shadow-card-hover", "forced-colors:outline")} />',
+  '<div className={cn(props.wide && "hover:shadow-card-hover", props.wide && "forced-colors:outline")} />',
+  '<div className={props.wide ? "hover:shadow-card-hover forced-colors:outline" : "shadow-card"} />',
+  '<div className="shadow-card" />',
+  '<div className="hover:shadow-none" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-2 forced-colors:outline-offset-2" />',
+  '<div className="hover:shadow-card-hover forced-colors:outline-solid" />',
+  '<div className="hover:shadow-card-hover hover:forced-colors:outline" />',
+  '<div className="hover:shadow-card-hover forced-colors:hover:outline" />',
+  '<div className="md:hover:shadow-card-hover md:forced-colors:outline" />',
+].map(onPage);
+const SHADOWS = "design-gaps(forced-colors-shadows)";
+
+const WIDGET_ROLE_NAMES = [
+  "listbox",
+  "menu",
+  "dialog",
+  "tablist",
+  "separator",
+  "switch",
+  "slider",
+  "radiogroup",
+  "toolbar",
+  "tree",
+];
+const handRolledWidgets = [
+  ...WIDGET_ROLE_NAMES.map((role) => `<div role="${role}" />`),
+  '<ul role="listbox" aria-label="Cards" />',
+  '<div role={"menu"} />',
+].map(onPage);
+const otherRoles = ['<div role="group" aria-label="Sort shops" />', '<p role="status" />'].map(
+  onPage,
+);
+const WIDGETS = "design-gaps(no-hand-rolled-widgets)";
+
+const docRuleCases = [
+  ...[...controlsInTooltip.map(([, control]) => withTooltip(control)), labelInTooltip].flatMap(
+    (code) => [
+      { path: "src/app/probe.tsx", code },
+      { path: COMPOSITE, code },
+      { path: PRIMITIVE, code },
+    ],
+  ),
+  ...[...otherListParts.map(([code]) => code), ...ownListParts].flatMap((code) => [
+    { path: "src/app/probe.tsx", code },
+    { path: COMPOSITE, code },
+    { path: PRIMITIVE, code },
+  ]),
+  ...overlayFiles.map((path) => ({ path, code: withOverlay })),
+  { path: "src/components/ui/dialog.tsx", code: withOverlay },
+  ...[...typedCardShapes, ...themeCardShapes].flatMap((code) =>
+    shapeFiles.map((path) => ({ path, code })),
+  ),
+  ...[
+    ...ringFocus,
+    ...outlineFocus,
+    ...typedTimings.map(([code]) => code),
+    ...tokenTimings,
+  ].flatMap((code) => [
+    { path: PALETTE, code },
+    { path: PROTOTYPE, code },
+  ]),
+  ...[...variantShadows, ...outlinedShadows].flatMap((code) => [
+    { path: "src/app/probe.tsx", code },
+    { path: PROTOTYPE, code },
+    { path: COMPOSITE, code },
+  ]),
+  ...[...handRolledWidgets, ...otherRoles].flatMap((code) => [
+    { path: "src/app/probe.tsx", code },
+    { path: PROTOTYPE, code },
+  ]),
+];
+
+describe("a tooltip's contents", () => {
+  it.each(controlsInTooltip)("refuses <%s> inside TooltipContent: %s", (name, control) => {
+    const code = withTooltip(control);
+    for (const path of ["src/app/probe.tsx", COMPOSITE]) {
+      expect(reported(path, code, TOOLTIP)).toEqual([
+        expect.stringMatching(new RegExp(`^<${name}> inside <TooltipContent>.+Use a Popover`)),
+      ]);
+    }
+  });
+
+  it("names styled controls that src/components/ui exports", () => {
+    const exported = [button, combobox, command, dialog, input, inputGroup, popover, textarea];
+    const styled = controlsInTooltip.filter(([name]) => /^[A-Z]/.test(name) && name !== "Link");
+    for (const [name] of styled) {
+      expect(
+        exported.some((parts) => name in parts),
+        name,
+      ).toBe(true);
+    }
+  });
+
+  it("allows a label and a key, and a Button outside the tooltip", () => {
+    expect(designRules("src/app/probe.tsx", labelInTooltip)).toEqual([]);
+    expect(designRules(COMPOSITE, labelInTooltip)).toEqual([]);
+  });
+
+  it("leaves the primitives' own files alone", () => {
+    expect(reported(PRIMITIVE, withTooltip(controlsInTooltip[0]![1]), TOOLTIP)).toEqual([]);
+  });
+});
+
+describe("a Combobox's and a Command's rows", () => {
+  it.each(otherListParts)("refuses another list's part: %s", (code, instead) => {
+    for (const path of ["src/app/probe.tsx", COMPOSITE]) {
+      expect(designFindings(path, code)).toEqual([
+        { rule: LIST_PARTS, text: expect.stringContaining(instead) },
+      ]);
+    }
+  });
+
+  it.each(ownListParts)(
+    "allows the list's own parts, and Item or Empty outside one: %s",
+    (code) => {
+      expect(designRules("src/app/probe.tsx", code)).toEqual([]);
+      expect(designRules(COMPOSITE, code)).toEqual([]);
+    },
+  );
+
+  it("leaves the primitives' own files alone", () => {
+    expect(reported(PRIMITIVE, otherListParts[0]![0], LIST_PARTS)).toEqual([]);
+  });
+});
+
+describe("DialogOverlay", () => {
+  it.each(overlayFiles)("refuses it in %s, and names DialogContent", (path) => {
+    expect(designFindings(path, withOverlay)).toEqual([
+      {
+        rule: DEPRECATED[0],
+        text: expect.stringContaining("Use DialogContent, which renders its own overlay"),
+      },
+    ]);
+  });
+
+  it("allows it in src/components/ui/dialog.tsx, which renders it inside DialogContent", () => {
+    expect(designRules("src/components/ui/dialog.tsx", withOverlay)).toEqual([]);
+  });
+});
+
+describe("the card's shape", () => {
+  it.each(typedCardShapes)("refuses a card ratio typed in: %s", (code) => {
+    for (const path of shapeFiles) {
+      expect(designFindings(path, code)).toEqual([
+        { rule: CARD_SHAPE, text: expect.stringContaining("the aspect-card class") },
+      ]);
+    }
+  });
+
+  it.each(themeCardShapes)("allows aspect-card and other ratios: %s", (code) => {
+    for (const path of shapeFiles) expect(designRules(path, code)).toEqual([]);
+  });
+});
+
+describe("search palette focus and motion", () => {
+  it.each(ringFocus)("refuses a focus ring in the search palette: %s", (code) => {
+    expect(designFindings(PALETTE, code)).toEqual([
+      { rule: FOCUS, text: expect.stringContaining("focus-visible:outline-2") },
+    ]);
+  });
+
+  it.each(outlineFocus)("allows the focus outline, and a ring that isn't focus: %s", (code) => {
+    expect(designRules(PALETTE, code)).toEqual([]);
+  });
+
+  it.each(typedTimings)("refuses a typed-in timing in animate(): %s", (code, timing) => {
+    expect(designFindings(PALETTE, code)).toEqual([
+      { rule: MOTION, text: expect.stringContaining(`animate() types in its ${timing}`) },
+    ]);
+  });
+
+  it.each(tokenTimings)("allows timing read from the tokens, and 0: %s", (code) => {
+    expect(designRules(PALETTE, code)).toEqual([]);
+  });
+
+  it("leaves both to the other prototypes", () => {
+    expect(designRules(PROTOTYPE, ringFocus[0]!)).toEqual([]);
+    expect(designRules(PROTOTYPE, typedTimings[1]![0])).toEqual([]);
+  });
+});
+
+describe("a shadow behind a variant", () => {
+  it.each(variantShadows)("refuses it without a forced-colours outline in src/app: %s", (code) => {
+    for (const path of ["src/app/probe.tsx", PROTOTYPE]) {
+      expect(designFindings(path, code)).toEqual([
+        { rule: SHADOWS, text: expect.stringContaining("Add forced-colors:outline") },
+      ]);
+    }
+  });
+
+  it.each(outlinedShadows)("allows it with one, and a shadow globals.css outlines: %s", (code) => {
+    expect(designRules("src/app/probe.tsx", code)).toEqual([]);
+    expect(designRules(PROTOTYPE, code)).toEqual([]);
+  });
+
+  it("leaves src/components to its own rules", () => {
+    expect(reported(COMPOSITE, variantShadows[0]!, SHADOWS)).toEqual([]);
+  });
+});
+
+describe("a widget built by hand", () => {
+  it.each(handRolledWidgets)("refuses it on a page: %s", (code) => {
+    expect(designFindings("src/app/probe.tsx", code)).toEqual([
+      { rule: WIDGETS, text: expect.stringContaining("Use one from src/components/ui/") },
+    ]);
+  });
+
+  it.each(otherRoles)("allows a role no primitive takes: %s", (code) => {
+    expect(designRules("src/app/probe.tsx", code)).toEqual([]);
+  });
+
+  it("leaves the prototypes to build theirs", () => {
+    expect(reported(PROTOTYPE, handRolledWidgets[0]!, WIDGETS)).toEqual([]);
+  });
+});
 
 const PAGE = "src/app/page.tsx";
 const TEST = "test/stock.test.ts";
@@ -769,7 +1175,6 @@ const exportCases = [
   { path: "test/db.ts", code: "export const probe = 1;" },
 ];
 
-// Whether linting the text as that file's refuses it.
 function refused(path: string, code: string): boolean {
   return findings({ path, code }).some((finding) => finding.rule === "local(restricted-syntax)");
 }
@@ -798,10 +1203,6 @@ describe("exports from a test file", () => {
   });
 });
 
-// oxlint.config.ts holds every import to the shared code the Scryfall and MTGJSON
-// imports share: HTTP through createHttpClient, the command line through
-// runImportCommand, staging through src/db/staging.ts.
-
 const HTTP = expect.stringContaining(
   "Fetch through createHttpClient (src/lib/http-client/index.ts)",
 );
@@ -816,12 +1217,9 @@ const COMMAND = expect.stringContaining("Go through runImportCommand (src/import
 
 const globalFetch = [
   'export const get = () => fetch("https://api.example.invalid/sets");',
-  // The way a second client would copy http-client/index.ts.
   "export const pick = (options: { fetch?: typeof fetch }) => options.fetch ?? fetch;",
   'export const get = () => globalThis.fetch("https://mtgjson.com/api/v5/Meta.json");',
 ];
-// The global fetch reached through a global object: Node's global, a chain of them, a
-// TypeScript wrapper, a computed member, destructuring, a const that keeps one.
 const throughGlobalObject = [
   'export const get = () => global.fetch("https://api.example.invalid/sets");',
   'export const get = () => global["fetch"]("https://api.example.invalid/sets");',
@@ -842,15 +1240,12 @@ const throughGlobalObject = [
   'const g = globalThis?.window;\nexport const get = () => g.fetch("https://api.example.invalid/sets");',
   'const { window: w = window } = window;\nexport const get = () => w.fetch("https://api.example.invalid/sets");',
   'export const { "fetch": get } = globalThis;',
-  // A choice whose every side is a global object.
   'const root = typeof window === "undefined" ? global : window;\nexport const get = () => root.fetch("https://api.example.invalid/sets");',
   'const g = window ?? globalThis;\nexport const get = () => g.fetch("https://api.example.invalid/sets");',
   'export const get = () => (self || window).fetch("https://api.example.invalid/sets");',
   'export const get = (a: boolean, b: boolean) => (a ? window : b ? self : globalThis.window).fetch("x");',
   "export const { fetch } = typeof window === 'undefined' ? global : (window as Window);",
 ];
-// Requests the browser sends without fetch could go anywhere, so lint refuses them in all
-// of src, our own routes included.
 const otherRequests = [
   'export const get = () => {\n  const request = new XMLHttpRequest();\n  request.open("GET", "https://api.example.invalid/sets");\n  request.send();\n};',
   'export const events = () => new EventSource("https://api.example.invalid/sets");',
@@ -872,22 +1267,15 @@ const otherFetch = [
   "export const call = (fetch: (url: string) => void) => fetch('x');",
   "export const take = (options: { fetch?: typeof fetch }) => options.fetch;",
   "export const take = (window: { fetch: () => void }) => window.fetch;",
-  // A const that keeps a global object but takes something else from it, and a
-  // parameter of the same name.
   "const holder = globalThis as { gate?: number };\nexport const gate = () => holder.gate;",
   "const g = globalThis;\nexport const call = (g: { fetch: () => void }) => g.fetch();\nexport const all = g;",
-  // The rest of navigator, and a sendBeacon that isn't the browser's.
   "export const copy = (text: string) => navigator.clipboard.writeText(text);",
   "const n = window.navigator;\nexport const agent = () => n.userAgent;",
   "export const send = (navigator: { sendBeacon: (url: string) => boolean }) => navigator.sendBeacon('x');",
-  // A default the value never needs, a key with a dot in it, and defaults that read the
-  // const they set.
   'const { client = window } = { client: { fetch: () => Promise.resolve("cached") } };\nexport const load = () => client.fetch();',
   'const globals = globalThis as Record<string, unknown>;\nexport const on = () => globals["navigator.sendBeacon"];',
   "const { window: w = w } = window;\nexport const name = () => w.name;",
   "const { window: { window: w } = w } = window;\nexport const name = () => w.name;",
-  // A choice with another value on one side, which may never hold the global; one whose
-  // test alone is a global object; and one between two different globals.
   'const cached = { fetch: () => Promise.resolve("cached") };\nconst g = typeof window === "undefined" ? cached : window;\nexport const load = () => g.fetch();',
   "export const load = (cached?: { fetch: () => void }) => (cached ?? window).fetch();",
   "export const load = (cached: { fetch: () => void }) => (window || cached).fetch();",
@@ -895,7 +1283,6 @@ const otherFetch = [
   'const n = self.window ? navigator : globalThis;\nexport const beacon = () => n.sendBeacon("x");',
 ];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
-// Next runs a page, layout, template and default, and a route handler, on the server.
 const pageFetch = ["fetch", "globalThis.fetch"].map(
   (call) =>
     `export default async function Page() {\n  await ${call}("https://api.example.invalid/sets");\n  return null;\n}`,
@@ -909,15 +1296,11 @@ const pages = [
 const routeFetch = ["fetch", "globalThis.fetch"].map(
   (call) => `export const GET = () => ${call}("https://api.example.invalid/sets");`,
 );
-// Server code beside a page: a server action, a module a page imports, a server component.
 const serverModules = [
   { path: "src/app/decks/actions.ts", directive: '"use server";\n' },
   { path: "src/app/decks/read-deck.ts", directive: "" },
   { path: "src/components/shop-stock.tsx", directive: "" },
 ];
-// A module that starts with "use client" runs in the browser, where createHttpClient
-// can't, and calls our own routes with the bare fetch: an address of one slash and a
-// path. Anything else could send the player's browser to Scryfall's API.
 const clientModules = ["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"];
 const USE_CLIENT = '"use client";\n';
 const ownRoutes = [
@@ -976,20 +1359,17 @@ const transport = [
   'import * as moxfield from "@/lib/http-client/moxfield.js";\nexport const transport = moxfield;',
   'import { moxfieldDeckId } from "../http-client/moxfield";\nexport const id = moxfieldDeckId;',
   'import { moxfieldDeckId } from "../http-client/moxfield.ts";\nexport const id = moxfieldDeckId;',
-  // As http-client/index.ts, beside the transport, would write it.
   'import * as moxfield from "./moxfield";\nexport const transport = moxfield;',
   'import * as moxfield from "./moxfield.ts";\nexport const transport = moxfield;',
   'export const load = () => import("@/lib/http-client/moxfield");',
   'export const load = () => import("@/lib/http-client/moxfield.js");',
   'export const load = () => import("./moxfield");',
-  // A ./ segment inside the path names the same file.
   'import * as moxfield from "@/lib/http-client/./moxfield";\nexport const transport = moxfield;',
   'import * as moxfield from "././moxfield";\nexport const transport = moxfield;',
   'import * as moxfield from "../http-client/./moxfield";\nexport const transport = moxfield;',
 ];
 const transportTypes =
   'import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";\nexport type Answer = MoxfieldAnswer;';
-// The folder src/lib/moxfield/ is not the transport.
 const moxfieldFolder =
   'import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";\nexport const read = readMoxfieldDeck;';
 const outsideTransport = [
@@ -1183,9 +1563,113 @@ describe("staging", () => {
   });
 });
 
-// Name a piece before putting it in a query or template literal: lint refuses a call
-// nested in a call inside a sql`…` template, and a list built and joined in place inside
-// any template literal, in every kind of file the repository has.
+const PICTURES = expect.stringContaining(
+  "Show a card picture from Scryfall's WebP links, thumb, grid or display",
+);
+const PUBLIC_ENV = expect.stringContaining(
+  "is written into the JavaScript every browser downloads, as is every NEXT_PUBLIC_ variable",
+);
+const UI_SDK = expect.stringContaining(
+  "Import a ui-sdk component from its own React entry, @ui-sdk/react/<name>",
+);
+
+const inSql = (text: string) =>
+  `export const q = (sql: (s: TemplateStringsArray) => unknown) => sql\`${text}\`;`;
+const oldPictures = [
+  inSql("SELECT data->'image_uris'->>'normal' FROM card_printing"),
+  inSql("SELECT data->'card_faces'->0->image_uris->'large' FROM card_printing"),
+  "export const q = \"SELECT data #>> '{image_uris,art_crop}' FROM card_printing\";",
+  "export const q = \"SELECT jsonb_path_query(data, '$.image_uris.png') FROM card_printing\";",
+  "export const picture = (card: { image_uris: Record<string, string> }) => card.image_uris.normal;",
+  "export const picture = (card: { image_uris?: Record<string, string> }) => card.image_uris?.border_crop;",
+  'export const picture = (imageUris: Record<string, string>) => imageUris["small"];',
+  "export const picture = (card: { imageUris: Record<string, string> }) => {\n  const { large } = card.imageUris;\n  return large;\n};",
+];
+const webpPictures = [
+  inSql("SELECT data->'image_uris'->>'grid', data->'image_uris'->>'thumb' FROM card_printing"),
+  "export const q = \"SELECT data #>> '{image_uris,display}' FROM card_printing\";",
+  "export const picture = (card: { image_uris: { grid: string } }) => card.image_uris.grid;",
+  "export const size = (sizes: { normal: number; large: number }) => sizes.normal + sizes.large;",
+  "export const layout = \"WHERE layout = 'normal'\";",
+];
+const pictureFiles = ["src/lib/scryfall/pictures.ts", "src/app/cards/read-picture.ts"];
+
+const publicCredentials = [
+  "export const key = process.env.NEXT_PUBLIC_MAPS_API_KEY;",
+  'export const secret = process.env["NEXT_PUBLIC_SESSION_SECRET"];',
+  "export const { NEXT_PUBLIC_GITHUB_TOKEN } = process.env;",
+  "export const address = process.env.NEXT_PUBLIC_DATABASE_URL;",
+  "export const password = process.env.NEXT_PUBLIC_ADMIN_PASSWORD;",
+];
+const publicSettings = [
+  "export const site = process.env.NEXT_PUBLIC_SITE_URL;",
+  "export const key = process.env.SCRYFALL_API_KEY;",
+];
+const envFiles = ["src/lib/maps.ts", "src/app/decks/deck-form.tsx"];
+
+const otherUiSdkEntries = [
+  'import { Combobox } from "@ui-sdk/react";\nexport { Combobox };',
+  'export { Tree } from "@ui-sdk/react";',
+  'import { createListbox } from "@ui-sdk/core/internal/listbox";\nexport { createListbox };',
+  'import { Select } from "@ui-sdk/vue/select";\nexport { Select };',
+  'import { Select } from "@ui-sdk/svelte";\nexport { Select };',
+  'import { Slider } from "@ui-sdk/solid/slider";\nexport { Slider };',
+  'import "@ui-sdk/web";',
+];
+const reactEntries = [
+  'import { Combobox } from "@ui-sdk/react/combobox";\nexport { Combobox };',
+  'import { createListbox } from "@ui-sdk/core";\nexport { createListbox };',
+];
+const uiSdkFiles = [
+  "src/app/probe.tsx",
+  COMPOSITE,
+  "src/imports/stock.ts",
+  "src/lib/http-client/moxfield.ts",
+  "src/lib/http-client/scryfall-transport.ts",
+  "src/lib/moxfield/deck.ts",
+];
+
+const srcBoundaryCases = [
+  ...[...oldPictures, ...webpPictures].flatMap((code) =>
+    pictureFiles.map((path) => ({ path, code })),
+  ),
+  ...[...publicCredentials, ...publicSettings].flatMap((code) =>
+    envFiles.map((path) => ({ path, code })),
+  ),
+  ...[...otherUiSdkEntries, ...reactEntries].flatMap((code) =>
+    uiSdkFiles.map((path) => ({ path, code })),
+  ),
+];
+
+describe("Scryfall's picture links", () => {
+  it.each(oldPictures)("refuses a link its January 2027 image change takes away: %s", (code) => {
+    for (const path of pictureFiles) expect(errors(path, code), path).toEqual([PICTURES]);
+  });
+
+  it.each(webpPictures)("allows thumb, grid and display, and the words elsewhere: %s", (code) => {
+    for (const path of pictureFiles) expect(errors(path, code), path).toEqual([]);
+  });
+});
+
+describe("a credential in a NEXT_PUBLIC_ variable", () => {
+  it.each(publicCredentials)("refuses it: %s", (code) => {
+    for (const path of envFiles) expect(errors(path, code), path).toEqual([PUBLIC_ENV]);
+  });
+
+  it.each(publicSettings)("allows a public setting, and a server-only key: %s", (code) => {
+    for (const path of envFiles) expect(errors(path, code), path).toEqual([]);
+  });
+});
+
+describe("ui-sdk's entries", () => {
+  it.each(otherUiSdkEntries)("refuses anything but a React component's entry: %s", (code) => {
+    for (const path of uiSdkFiles) expect(errors(path, code), path).toEqual([UI_SDK]);
+  });
+
+  it.each(reactEntries)("allows a React component's entry and the core: %s", (code) => {
+    for (const path of uiSdkFiles) expect(errors(path, code), path).toEqual([]);
+  });
+});
 
 const NESTED = expect.stringContaining("Name a piece before putting it inside a query");
 const JOINED = expect.stringContaining("Name the list before joining it inside a template literal");
@@ -1237,10 +1721,6 @@ describe("naming a piece before putting it in a query", () => {
     expect(errors(path, named)).toEqual([]);
   });
 });
-
-// The local react-class-display-name (oxlint-local-rules.mjs): eslint-plugin-react's
-// display-name for a class component without a name, which Oxlint's react/display-name
-// never reports (decision 95).
 
 const component = (code: string) => ({
   path: "src/components/probe.tsx",
@@ -1297,9 +1777,6 @@ describe("a class component's display name", () => {
   });
 });
 
-// The local react-no-deprecated (oxlint-local-rules.mjs): eslint-plugin-react's
-// no-deprecated, which Oxlint's react plugin lacks (decision 95).
-
 const deprecatedCalls = [
   {
     path: "src/components/probe.tsx",
@@ -1341,14 +1818,211 @@ describe("React's deprecated calls", () => {
   });
 });
 
+const failureModeCases = [
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const Card = () => <article className="rounded-xl border border-border bg-card p-4" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const Card = () => <article className="rounded-xl bg-card p-4 shadow-card" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const Track = () => <div className="h-2 w-full rounded-full border border-border bg-card" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const Dashed = () => <article className="rounded-xl border border-dashed border-border bg-card p-4" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'import { cn } from "@/lib/cn";\nexport const Conditional = ({ on }: { on: boolean }) => <article className={cn("rounded-xl bg-card p-4", on && "border")} />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const List = () => <ul className="max-h-72 overflow-y-auto" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const ResponsiveList = () => <ul className="max-h-72 md:overflow-y-auto" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const List = () => <ul className="max-h-72 overflow-y-auto overscroll-contain" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: 'export const TableWrap = () => <div className="overflow-x-auto" />;\n',
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: "export function Items({ items }: { items: string[] }) { return <ul>{items.map((x, i) => <li key={i}>{x}</li>)}</ul>; }\n",
+  },
+  {
+    path: "src/components/probe.tsx",
+    code: "export function Items({ items }: { items: string[] }) { return <ul>{items.map((x) => <li key={x}>{x}</li>)}</ul>; }\n",
+  },
+  {
+    path: "src/db/probe-endpoint.ts",
+    code: 'export const bad = () => Response.json({ error: "bad" }, { status: 400 });\n',
+  },
+  {
+    path: "src/db/probe-endpoint.ts",
+    code: "export const badNoInit = () => Response.json({ ok: true });\n",
+  },
+  {
+    path: "src/app/api/probe/route.ts",
+    code: 'export const badHeader = () => new Response("nope", { status: 400, headers: { "Content-Type": "text/plain" } });\n',
+  },
+  {
+    path: "src/db/probe-endpoint.ts",
+    code: 'export const good = () => Response.json({ error: "bad" }, { status: 400, headers: { "Cache-Control": "no-store" } });\n',
+  },
+  {
+    path: "src/db/helper.ts",
+    code: "export const helper = () => Response.json({ ok: true });\n",
+  },
+];
+
+const OVERSCROLL = "design-gaps(overflow-needs-overscroll-contain)";
+const scrollingList = (classes: string) =>
+  `import { cn } from "@/lib/cn";\nexport const List = ({ wide, tall }: { wide: boolean; tall: boolean }) => <ul className={${classes}} data-tall={tall} />;\n`;
+const overscrollUnderOtherConditions = [
+  'wide ? "max-h-72 overflow-y-auto" : "overscroll-contain"',
+  'cn("max-h-72 overflow-y-auto", wide && "overscroll-contain")',
+  'cn(tall && "max-h-72 overflow-y-auto", wide && "overscroll-contain")',
+  'cn({ "overflow-y-auto": tall, "overscroll-contain": wide })',
+  '"max-h-72 overflow-y-auto md:overscroll-contain"',
+  '"max-h-72 md:overflow-y-auto lg:overscroll-contain"',
+  'cn("max-h-72 overflow-y-auto", wide && "md:overscroll-contain")',
+].map(scrollingList);
+const overscrollUnderTheScrollsConditions = [
+  'cn(wide && "max-h-72 overflow-y-auto", "overscroll-contain")',
+  'cn(wide && "max-h-72 overflow-y-auto", wide && "overscroll-contain")',
+  'wide ? "max-h-72 overflow-y-auto overscroll-contain" : "overflow-hidden"',
+  'cn({ "overflow-y-auto": wide, "overscroll-contain": wide })',
+  '"max-h-72 md:overflow-y-auto overscroll-contain"',
+  '"max-h-72 md:overflow-y-auto md:overscroll-contain"',
+  'cn(wide && "max-h-72 md:overflow-y-auto", "md:overscroll-contain")',
+].map(scrollingList);
+
+const CACHE_CONTROL = "local(api-response-cache-control)";
+const ENDPOINT = "src/db/probe-endpoint.ts";
+const constantsWithoutCacheControl = [
+  "const headers = {};\nexport const bad = () => Response.json({ ok: true }, { headers });\n",
+  'const init = { status: 400 };\nexport const bad = () => Response.json({ error: "bad" }, init);\n',
+  'const init = { headers: { "Content-Type": "text/plain" } };\nexport const bad = () => new Response("nope", init);\n',
+  'const headers = new Headers({ "Content-Type": "text/plain" });\nexport const bad = () => new Response("nope", { headers });\n',
+  'export const bad = () => new Response("nope", { headers: new Headers() });\n',
+  'const JSON_TYPE = { "Content-Type": "application/json" };\nexport const bad = () => Response.json({ ok: true }, { headers: { ...JSON_TYPE } });\n',
+  'const base = { status: 400 };\nexport const bad = () => Response.json({ error: "bad" }, { ...base });\n',
+];
+const constantsWithCacheControl = [
+  'const headers = { "Cache-Control": "no-store" };\nexport const good = () => Response.json({ ok: true }, { headers });\n',
+  'const init = { status: 400, headers: { "cache-control": "no-store" } };\nexport const good = () => Response.json({ error: "bad" }, init);\n',
+  'const NO_STORE = { "Cache-Control": "no-store" };\nexport const good = () => Response.json({ ok: true }, { headers: { ...NO_STORE, "Content-Type": "application/json" } });\n',
+  'const headers = new Headers({ "Cache-Control": "no-store" });\nexport const good = () => new Response("ok", { headers });\n',
+  'const headers = new Headers();\nheaders.set("Cache-Control", "no-store");\nexport const good = () => new Response("ok", { headers });\n',
+  "export const good = (init: ResponseInit) => Response.json({ ok: true }, init);\n",
+];
+
+describe("ablation failure-mode lint rules", () => {
+  it("refuses solid border on padded bg-card without shadow-card, while allowing tracks, dashed cards, and conditional borders", () => {
+    expect(findings(failureModeCases[0]!)).toContainEqual({
+      rule: "design-gaps(card-uses-shadow-not-border)",
+      text: expect.stringContaining("shadow-card"),
+    });
+    expect(findings(failureModeCases[1]!)).toEqual([]);
+    expect(findings(failureModeCases[2]!)).toEqual([]);
+    expect(findings(failureModeCases[3]!)).toEqual([]);
+    expect(findings(failureModeCases[4]!)).toEqual([]);
+  });
+
+  it("refuses vertical scrollable containers (including responsive variants) without overscroll-contain, while allowing overflow-x-auto", () => {
+    expect(findings(failureModeCases[5]!)).toContainEqual({
+      rule: "design-gaps(overflow-needs-overscroll-contain)",
+      text: expect.stringContaining("overscroll-contain"),
+    });
+    expect(findings(failureModeCases[6]!)).toContainEqual({
+      rule: "design-gaps(overflow-needs-overscroll-contain)",
+      text: expect.stringContaining("overscroll-contain"),
+    });
+    expect(findings(failureModeCases[7]!)).toEqual([]);
+    expect(findings(failureModeCases[8]!)).toEqual([]);
+  });
+
+  it.each(overscrollUnderOtherConditions)(
+    "refuses overscroll-contain that a scroll can apply without: %s",
+    (code) => {
+      expect(reported("src/components/probe.tsx", code, OVERSCROLL)).toEqual([
+        expect.stringContaining("with no condition or variant the scroll lacks"),
+      ]);
+    },
+  );
+
+  it.each(overscrollUnderTheScrollsConditions)(
+    "allows overscroll-contain with no condition or variant the scroll lacks: %s",
+    (code) => {
+      expect(reported("src/components/probe.tsx", code, OVERSCROLL)).toEqual([]);
+    },
+  );
+
+  it("refuses raw array index React keys while allowing stable keys", () => {
+    expect(findings(failureModeCases[9]!)).toContainEqual({
+      rule: "react(no-array-index-key)",
+      text: expect.stringMatching(/index|key/i),
+    });
+    expect(findings(failureModeCases[10]!)).toEqual([]);
+  });
+
+  it("refuses API endpoint responses without an explicit Cache-Control header", () => {
+    for (const index of [11, 12, 13]) {
+      expect(findings(failureModeCases[index]!)).toContainEqual({
+        rule: "local(api-response-cache-control)",
+        text: expect.stringContaining("Cache-Control"),
+      });
+    }
+    expect(findings(failureModeCases[14]!)).toEqual([]);
+    expect(findings(failureModeCases[15]!)).toEqual([]);
+  });
+
+  it.each(constantsWithoutCacheControl)(
+    "refuses options or headers kept in a const without Cache-Control: %s",
+    (code) => {
+      expect(reported(ENDPOINT, code, CACHE_CONTROL)).toEqual([
+        expect.stringContaining("Cache-Control"),
+      ]);
+    },
+  );
+
+  it.each(constantsWithCacheControl)(
+    "allows options or headers kept in a const with Cache-Control, or ones the file can't show: %s",
+    (code) => {
+      expect(reported(ENDPOINT, code, CACHE_CONTROL)).toEqual([]);
+    },
+  );
+});
+
 const cases = [
   ...boundaryCases,
   ...designCases,
+  ...docRuleCases,
   ...exportCases,
   ...importCases,
+  ...srcBoundaryCases,
   ...namedPieceCases,
   ...classComponents,
   ...deprecatedCalls,
+  ...failureModeCases,
+  ...[...overscrollUnderOtherConditions, ...overscrollUnderTheScrollsConditions].map((code) => ({
+    path: "src/components/probe.tsx",
+    code,
+  })),
+  ...[...constantsWithoutCacheControl, ...constantsWithCacheControl].map((code) => ({
+    path: ENDPOINT,
+    code,
+  })),
 ];
 const results = await lintAs(cases);
 

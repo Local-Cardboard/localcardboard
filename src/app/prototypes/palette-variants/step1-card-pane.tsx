@@ -81,7 +81,6 @@ export function Step1CardPane({
           <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
             {shown.symbol && (
               <>
-                {/* Original Scryfall set symbol SVG. */}
                 {/* oxlint-disable-next-line next-plugin/no-img-element */}
                 <img src={shown.symbol} alt="" data-pv="set-symbol" />
               </>

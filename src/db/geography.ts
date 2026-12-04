@@ -15,13 +15,11 @@ export const geographyPoint = customType<{ data: LatLng; driverData: string }>({
 
 const METRES_PER_MILE = 1609.344;
 
-// A place and a straight-line distance in miles around it.
 export interface Area {
   place: LatLng;
   miles: number;
 }
 
-// The straight-line distance in miles from a geography column to a point.
 export function milesBetween(column: unknown, point: LatLng): SQL<number> {
   return sql<number>`(ST_Distance(${column}, ${pointSql(point)}) / ${METRES_PER_MILE})`;
 }

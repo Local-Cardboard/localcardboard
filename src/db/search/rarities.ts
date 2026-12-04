@@ -9,7 +9,6 @@ import { inList } from "./compare";
 // order:rarity (order.ts).
 export const RARITIES = ["common", "uncommon", "rare", "special", "mythic", "bonus"];
 
-// A rarity's place in that order, from 1 for common; null for one not in it.
 export function rarityPlace(rarity: SQL): SQL {
   const order = sql`ARRAY[${inList(RARITIES)}]`;
   return sql`array_position(${order}, ${rarity})`;

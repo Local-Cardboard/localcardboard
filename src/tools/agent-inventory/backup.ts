@@ -1,7 +1,3 @@
-// Backs up everything the apply script may change, and puts it back exactly. A backup is a
-// folder (0700) holding files.tar (symlinks and modes kept), manifest.json (which paths existed,
-// what apply removes through the agents' CLIs, Claude's and T3's server entries) and
-// snapshot.txt (the listing a rollback must reproduce). Secret files are never copied in.
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { runCommand, secretPaths } from "../host-files";
@@ -11,13 +7,11 @@ import { runCli } from "./run";
 import { holdsSecret, snapshot } from "./snapshot";
 import type { Paths } from "./cli";
 
-/** A path under home the apply script may change. `keep` names children it leaves alone. */
 interface Governed {
   path: string;
   keep?: string[];
 }
 
-/** What apply is about to remove through the agents' own CLIs; a rollback reinstalls it. */
 export interface Undo {
   claudePlugins: string[];
   claudeMarketplaces: string[];
@@ -39,12 +33,10 @@ interface Manifest {
   present: Governed[];
   absent: string[];
   undo: Undo;
-  /** Claude's own servers (~/.claude.json is a secret file, so only these entries are kept). */
   claude: {
     user: Record<string, ServerEntry>;
     projects: Record<string, Record<string, ServerEntry>>;
   };
-  /** T3's list, as the t3_mcp_server_update calls that rebuild it. */
   t3: T3CallArgs[];
 }
 
@@ -70,7 +62,6 @@ function governed(paths: Paths, undo: Undo): Governed[] {
     { path: ".claude/plugins/known_marketplaces.json" },
     ...undo.claudePlugins.flatMap((id) => {
       const { name, market } = split(id);
-      // Its marketplace goes too once nothing else uses it, which apply finds out a pass later.
       return [
         { path: `.claude/plugins/cache/${market}/${name}` },
         { path: `.claude/plugins/data/${name}-${market}` },
@@ -112,7 +103,6 @@ async function tar(home: string, args: string[]) {
   if (ran.status !== 0) throw new Error(`tar ${args.join(" ")}: ${ran.stderr.slice(-1000)}`);
 }
 
-/** Claude's own server entries. One holding a header or env value can't be kept without copying a secret. */
 async function claudeServers(paths: Paths): Promise<Manifest["claude"]> {
   const file = paths.mcp.claudeJson;
   const parsed = parseJson(file, (await readConfig(paths.home, file)) ?? "{}");
@@ -141,7 +131,6 @@ async function claudeServers(paths: Paths): Promise<Manifest["claude"]> {
   };
 }
 
-/** The calls that rebuild T3's list; a project's entry that only switches a server keeps just that. */
 const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
   entries.map((entry) => {
     const where = entry.project ? { projectId: entry.project.id } : {};
@@ -166,7 +155,6 @@ const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
     };
   });
 
-/** Makes a new folder at `folder`, or beside it with -2, -3… when that name is taken; returns it. */
 async function freshFolder(folder: string): Promise<string> {
   await mkdir(dirname(folder), { recursive: true, mode: 0o700 });
   for (let n = 1; ; n++) {
@@ -180,7 +168,6 @@ async function freshFolder(folder: string): Promise<string> {
   }
 }
 
-/** Removes `at` and everything in it except the paths in `keep`, and the folders that hold them. */
 async function clearExcept(at: string, keep: string[]) {
   const inside = keep.filter((path) => path === at || path.startsWith(`${at}/`));
   if (inside.includes(at)) return;
@@ -190,11 +177,9 @@ async function clearExcept(at: string, keep: string[]) {
   for (const child of await readdir(at)) await clearExcept(join(at, child), inside);
 }
 
-/** Backs up into a new folder at `wanted` (or beside it, when that name is taken); returns the folder. */
 export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<string> {
   const { home, instances } = paths;
   const secrets = await secretPaths(home, instances);
-  // Everything that can refuse comes first, so a refused backup leaves no folder behind.
   const claude = await claudeServers(paths);
   const t3 = t3Rebuild((await observeMcp(paths.mcp)).t3);
   for (const call of t3)
@@ -236,16 +221,13 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Puts every governed path back as the backup found it; returns the snapshot's differences and T3 calls still to make. */
 export async function rollback(paths: Paths, folder: string, env: NodeJS.ProcessEnv) {
   const { home } = paths;
   const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
   if (manifest.home !== home) throw new Error(`backup was made for ${manifest.home}, not ${home}`);
   const files = join(folder, "files.tar");
-  // Nothing is removed until the archive reads to its end.
   await tar(home, ["-tf", files]);
 
-  // Key files were never copied in, so they stay where they are, as do the children a path keeps.
   const secrets = await secretPaths(home, paths.instances);
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
   for (const each of manifest.present) {

@@ -218,7 +218,6 @@ function SetPane({ set }: { set: SetItem }) {
         <div className="mb-1 flex h-8 items-center">
           {detail?.symbol && (
             <>
-              {/* Original Scryfall set symbol SVG. */}
               {/* oxlint-disable-next-line next-plugin/no-img-element */}
               <img
                 src={detail.symbol}
@@ -547,7 +546,6 @@ export function PaletteShell({
     onActiveCardChange?.(activeCard, printingsData);
   }, [activeCard, printingsData, onActiveCardChange]);
 
-  // The chosen row becomes the preview, so a pending or failed request shows there.
   const openCardRow = (value: string, card: Suggestion) => {
     setSelected(value);
     openingRef.current = card.cardKey;
@@ -635,7 +633,6 @@ export function PaletteShell({
           <span className="flex size-4 shrink-0 items-center justify-center">
             {s.symbol && (
               <>
-                {/* Original Scryfall set symbol SVG. */}
                 {/* oxlint-disable-next-line next-plugin/no-img-element */}
                 <img src={s.symbol} alt="" data-pv="set-symbol" />
               </>
@@ -671,7 +668,6 @@ export function PaletteShell({
   const placeholderText = `Search for ${scope === "cards" ? "a card" : scope === "sets" ? "a set" : "a shop"}`;
 
   return (
-    // trap-focus keeps the variant picker above the scrim clickable while the palette is open.
     <Dialog
       open={open}
       modal="trap-focus"
@@ -846,7 +842,6 @@ export function PaletteShell({
                             <span className="flex size-4 shrink-0 items-center justify-center">
                               {s.symbol && (
                                 <>
-                                  {/* Original Scryfall set symbol SVG. */}
                                   {/* oxlint-disable-next-line next-plugin/no-img-element */}
                                   <img src={s.symbol} alt="" data-pv="set-symbol" />
                                 </>

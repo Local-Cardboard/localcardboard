@@ -1,10 +1,5 @@
-// Reading the values of the mana cost word, `m:`, as Scryfall takes them (research
-// note §1.2). Pure: the search conditions use these readings.
 import type { Read } from "./read";
 
-// A mana cost as a search asks for it: its generic mana as a whole number of any size
-// ({2} is 2) and how many of each other symbol, braced and spelled as Scryfall prints
-// them ({G/W}).
 export interface ManaCost {
   generic: bigint;
   symbols: Record<string, number>;
@@ -18,7 +13,6 @@ const MANA_CARD_SYMBOLS = `W U B R G C S X Y Z H L HW HR ½ ∞
   .trim()
   .split(/\s+/);
 
-// Each symbol by its parts in any order, so {W/G} is Scryfall's {G/W}.
 const symbolsByParts = new Map(MANA_CARD_SYMBOLS.map((symbol) => [partsKey(symbol), symbol]));
 
 function partsKey(symbol: string): string {
@@ -33,7 +27,6 @@ export function readManaCost(typed: string): Read<ManaCost> {
   const cost: ManaCost = { generic: 0n, symbols: {} };
   const value = typed.toUpperCase();
   if (value === "") return { ok: false, problem: "no card symbols" };
-  // A braced symbol, a number, or one letter: 2WW is {2}{W}{W}.
   for (const found of value.matchAll(/\{([^{}]*)\}|(\d+)|(.)/gu)) {
     const [whole, braced, number, letter] = found;
     if (number !== undefined || (braced !== undefined && /^\d+$/.test(braced))) {
@@ -54,8 +47,6 @@ function unknown(symbol: string): Read<never> {
   return { ok: false, problem: `unknown card symbol "${symbol}"` };
 }
 
-// A value of devotion:, as the colours it counts and how many symbols: {u/b}{u/b}{u/b}
-// counts blue and black, three times.
 export interface Devotion {
   colours: string[];
   count: number;

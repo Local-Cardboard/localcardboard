@@ -108,24 +108,19 @@ describe("isTestArgv", () => {
   });
 });
 
-const script = resolve(".claude/skills/verify-localcardboard/scripts/lcb-verify.sh");
+const script = resolve("src/tools/lcb-verify.sh");
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 const name = basename(root)
   .toLowerCase()
   .replace(/[^a-z0-9]/g, "_");
 const runDatabase = `lcb_verify_${name}`;
 
-// The real script, with its run folder in a temporary one and stubs on PATH for every
-// tool it would reach a database or a test run with: a psql that says the run's database
-// is there (unless `database` is false) and names any other statement it is given, and an
-// npm, npx and dropdb that say they ran.
 describe("lcb-verify.sh", () => {
   const refusal =
     "lcb-verify: run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify\n";
   let folder: string;
   let runs: string;
   let bin: string;
-  // The fake dev sites a test started, stopped after it whatever cleanup did.
   let sites: number[];
 
   beforeEach(() => {
@@ -148,8 +143,8 @@ describe("lcb-verify.sh", () => {
     for (const pid of sites) {
       try {
         process.kill(-pid, "SIGKILL");
-      } catch {
-        // Already stopped.
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
       }
     }
     rmSync(folder, { recursive: true, force: true });
@@ -177,9 +172,6 @@ describe("lcb-verify.sh", () => {
     );
   const runFolder = () => join(runs, name);
 
-  // A process group of its own, as launch --web starts the dev site in: a leader and a
-  // child, like npx and next, with its folder `cwd`. Its parent exits once both are
-  // running, as launch's does. Gives the leader, whose ID is the group's.
   const startSite = (cwd: string) => {
     const started = [
       "setsid sh -c 'sleep 60 & exec sleep 60' </dev/null >/dev/null 2>&1 &",
@@ -197,7 +189,6 @@ describe("lcb-verify.sh", () => {
       .stdout.split("\n")
       .filter(Boolean)
       .map(Number);
-  // Gone, or a zombie its new parent has yet to collect, is stopped.
   const running = (pid: number) => {
     try {
       return !/^\d+ \(.*\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
@@ -205,7 +196,6 @@ describe("lcb-verify.sh", () => {
       return false;
     }
   };
-  // A run folder as launch --web leaves it: state naming the dev site, logs and evidence.
   const launched = (sitePid: number) => {
     mkdirSync(join(runFolder(), "evidence"), { recursive: true });
     writeFileSync(
@@ -661,56 +651,120 @@ exit 0
   });
 });
 
-// Every command a person runs from package.json has a step in a feature file's "Driving
-// it with lcb-verify" section, so a new script can't land with no way to prove it in the
-// real app (LOC-54). A script with no step says why here.
-describe("the feature map", () => {
-  const NO_STEP: Record<string, string> = {
-    dev: "launch --web runs its command, next dev",
-    "db:migrate": "launch runs it on the run's database",
-    lint: "checks the code, not the app",
-    format: "rewrites the code's layout, which lint checks",
-    typecheck: "checks the code, not the app",
-    test: "the tests, which reset tables, so run refuses them",
-    prepare: "installs the git hooks",
-    "prove:search-text": "the prove-search-text skill drives it",
-    "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
-    "graph:extract": "a paid refresh of the code graph's reading of the docs, in the main checkout",
-    "guard:install": "installs the shell guard for the agents on the host, not the app",
-    "guard:status": "reads the installed shell guard's state on the host, not the app",
-    "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",
-    "branches:prune": "sorts and archives git branches, not the app",
-    "host:check": "checks this server's agent setup, not the app",
-    "agents:plan": "compares this server's agents with the agent inventory, not the app",
-    "agents:apply": "changes this server's agents to match the agent inventory, not the app",
-    "agents:rollback": "puts back this server's agents from an inventory backup, not the app",
-    "agents:snapshot": "lists what this server's agents load, not the app",
-    "agents:verify": "checks fresh T3 sessions of this server's agents, not the app",
-  };
-  const features = resolve(".claude/skills/verify-localcardboard/features");
-  const steps = readdirSync(features)
-    .filter((name) => name.endsWith(".md"))
-    .map((name) => readFileSync(join(features, name), "utf8").split(/^## /m))
-    .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
-    .join("\n");
-  // A script counts as driven only inside a command the helper runs, `$V run <label> --
-  // …npm run <script>`, or as `$V search`, the helper's npm run -s search. A sentence that
-  // only names `npm run <script>` doesn't count.
-  const driven = new Set(
-    [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
-      ([, script, search]) => script ?? search,
-    ),
-  );
-  const scripts = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).scripts);
+const FEATURE_SECTIONS = [
+  "Sub-features",
+  "How to get to it (user POV)",
+  "Driving it with lcb-verify",
+  "Gotchas",
+];
 
-  it("drives every script but those it says why it doesn't", () => {
-    expect(scripts.filter((script) => !(script in NO_STEP) && !driven.has(script))).toEqual([]);
-  });
+function contractProblems(entry: string): string[] {
+  const text = entry.replace(/^```[\s\S]*?^```/gm, "");
+  const headings = [...text.matchAll(/^(#{1,2}) (.+)$/gm)];
+  const titles = headings.filter(([, marks]) => marks === "#");
+  const sections = headings.filter(([, marks]) => marks === "##").map(([, , title]) => title);
+  const driving = text.split(/^## /m).find((section) => section.startsWith(FEATURE_SECTIONS[2]!));
+  const firstLine = driving
+    ?.split("\n")
+    .slice(1)
+    .find((line) => line.trim() !== "");
+  return [
+    ...(text.startsWith("# ") && titles.length === 1 ? [] : ["one H1 title, first"]),
+    ...(sections.join("\n") === FEATURE_SECTIONS.join("\n") ? [] : [`H2s ${sections.join(", ")}`]),
+    ...(firstLine?.startsWith("Preconditions:") ? [] : ["driving opens with Preconditions:"]),
+  ];
+}
 
-  it("says why only for scripts that are there and have no step", () => {
-    const stale = Object.keys(NO_STEP).filter(
-      (script) => !scripts.includes(script) || driven.has(script),
-    );
-    expect(stale).toEqual([]);
-  });
+function linkedPaths(text: string): string[] {
+  return [...text.matchAll(/\]\(([^)\s]+)\)/g)]
+    .map(([, target]) => target!.split("#")[0]!)
+    .filter((target) => target !== "" && !/^[a-z][a-z+.-]*:/i.test(target));
+}
+
+it("finds what breaks the feature entry contract", () => {
+  const entry = (sections: string[], driving = "Preconditions: launched.") =>
+    ["# Search", "", "What a player sees.", ...sections.map((title) => `\n## ${title}\n`)]
+      .join("\n")
+      .replace(`## ${FEATURE_SECTIONS[2]}\n`, `## ${FEATURE_SECTIONS[2]}\n\n${driving}\n`);
+  expect(contractProblems(entry(FEATURE_SECTIONS))).toEqual([]);
+  expect(contractProblems(entry(FEATURE_SECTIONS.toReversed()))).toHaveLength(1);
+  expect(contractProblems(entry(FEATURE_SECTIONS.slice(0, 3)))).toHaveLength(1);
+  expect(contractProblems(entry(FEATURE_SECTIONS, "Run $V launch."))).toEqual([
+    "driving opens with Preconditions:",
+  ]);
+  expect(contractProblems(`Intro\n${entry(FEATURE_SECTIONS)}`)).toEqual(["one H1 title, first"]);
+  expect(linkedPaths("[a](./a.md) [b](../SKILL.md#top) [c](https://x.dev) [d](#gotchas)")).toEqual([
+    "./a.md",
+    "../SKILL.md",
+  ]);
 });
+
+const features = resolve(".claude/skills/verify-localcardboard/features");
+if (existsSync(features)) {
+  describe("the feature map", () => {
+    const NO_STEP: Record<string, string> = {
+      dev: "launch --web runs its command, next dev",
+      "db:migrate": "launch runs it on the run's database",
+      lint: "checks the code, not the app",
+      format: "rewrites the code's layout, which lint checks",
+      typecheck: "checks the code, not the app",
+      test: "the tests, which reset tables, so run refuses them",
+      prepare: "installs the git hooks",
+      "prove:search-text": "the prove-search-text skill drives it",
+      "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
+      "graph:extract":
+        "a paid refresh of the code graph's reading of the docs, in the main checkout",
+      "guard:install": "installs the shell guard for the agents on the host, not the app",
+      "guard:status": "reads the installed shell guard's state on the host, not the app",
+      "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",
+      "branches:prune": "sorts and archives git branches, not the app",
+      "host:check": "checks this server's agent setup, not the app",
+      "agents:plan": "compares this server's agents with the agent inventory, not the app",
+      "agents:apply": "changes this server's agents to match the agent inventory, not the app",
+      "agents:rollback": "puts back this server's agents from an inventory backup, not the app",
+      "agents:snapshot": "lists what this server's agents load, not the app",
+      "agents:verify": "checks fresh T3 sessions of this server's agents, not the app",
+    };
+    const files = readdirSync(features).filter((name) => name.endsWith(".md"));
+    const entries = files.filter((name) => name !== "README.md");
+    const read = (name: string) => readFileSync(join(features, name), "utf8");
+    const steps = files
+      .map((name) => read(name).split(/^## /m))
+      .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
+      .join("\n");
+    const driven = new Set(
+      [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
+        ([, script, search]) => script ?? search,
+      ),
+    );
+    const scripts = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).scripts);
+
+    it("drives every script but those it says why it doesn't", () => {
+      expect(scripts.filter((script) => !(script in NO_STEP) && !driven.has(script))).toEqual([]);
+    });
+
+    it("says why only for scripts that are there and have no step", () => {
+      const stale = Object.keys(NO_STEP).filter(
+        (script) => !scripts.includes(script) || driven.has(script),
+      );
+      expect(stale).toEqual([]);
+    });
+
+    it.each(entries)("%s keeps the feature entry contract", (name) => {
+      expect(contractProblems(read(name))).toEqual([]);
+    });
+
+    it("links every feature file from its README, with no broken link", () => {
+      const linked = linkedPaths(read("README.md")).map((path) => resolve(features, path));
+      expect(linked.filter((path) => !existsSync(path))).toEqual([]);
+      expect(entries.filter((name) => !linked.includes(join(features, name)))).toEqual([]);
+    });
+
+    it("leaves no broken link in the skill's own page", () => {
+      const skill = resolve(features, "..");
+      const linked = linkedPaths(readFileSync(join(skill, "SKILL.md"), "utf8"));
+      expect(linked).toContain("features/search.md");
+      expect(linked.filter((path) => !existsSync(resolve(skill, path)))).toEqual([]);
+    });
+  });
+}

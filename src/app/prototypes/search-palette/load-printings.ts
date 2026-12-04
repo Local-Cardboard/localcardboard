@@ -1,5 +1,3 @@
-// Throwaway (prototype only): fetches a card's shown printings, set symbols, artists,
-// finishes, and counted-shop stock inside the player's search area.
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
@@ -243,7 +241,6 @@ export async function loadPalettePrintings(
     };
   });
 
-  // Printings in stock first (most shops first), then newest release date.
   printings.sort((a, b) => {
     if (a.shopCount !== b.shopCount) return b.shopCount - a.shopCount;
     if (a.releasedAt !== b.releasedAt) return b.releasedAt.localeCompare(a.releasedAt);

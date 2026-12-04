@@ -5,7 +5,6 @@ import { canonicalValue } from "@/lib/search/words";
 import { BANNED, LEGAL, legalityIn, RESTRICTED } from "./legality";
 import type { WordGroup } from "./word-group";
 
-// Formats and games (#73), as Scryfall matches them (research note §1.11 and §2).
 export const formatWords: WordGroup = {
   conditions: {
     f: (term) => legalityCondition(term, LEGAL),
@@ -22,8 +21,6 @@ function legalityCondition(term: Term, legalities: string[]): SQL {
   return legalityIn(format, legalities);
 }
 
-// `game:arena` finds the paper printings that are also on Arena: we keep no other
-// printings (decision 31).
 function gameCondition(term: Term): SQL {
   return sql`${cardPrinting.games} ? ${term.value.toLowerCase()}`;
 }

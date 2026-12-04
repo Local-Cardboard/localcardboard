@@ -13,7 +13,6 @@ import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 const DECK_HOSTS = new Set(["moxfield.com", "www.moxfield.com"]);
 const DECK_PATH = /^\/decks\/([^/]+)\/?$/;
 
-// A deck page's address, with or without https:// and www., or the id on its own.
 export function parseMoxfieldDeckUrl(input: string): MoxfieldDeckId | undefined {
   const text = input.trim();
   const id = moxfieldDeckId(text);
@@ -43,8 +42,6 @@ type MoxfieldDeckResult =
   | { ok: true; deck: DeckList }
   | { ok: false; why: DeckProblem; message: string };
 
-// Sends nothing for an address that isn't a deck's, or without the user-agent, and
-// otherwise one call at most, when the gate and the moxfield_pace row allow it.
 export async function getMoxfieldDeck(
   db: Db,
   urlOrId: string,

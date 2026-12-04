@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import postcss, { type PluginCreator } from "postcss";
 import { describe, expect, it } from "vitest";
@@ -29,6 +29,24 @@ async function selectors(css: string): Promise<string[]> {
 const globals = readFileSync(GLOBALS, "utf8");
 const stylesheet = await selectors(globals);
 
+// Whether `@layer ui-sdk;` comes before Tailwind's import, so the layer ui-sdk's behaviours
+// add their CSS to is declared first and every later layer wins over it.
+function declaresUiSdkLayerFirst(css: string): boolean {
+  const statements = postcss.parse(css).nodes;
+  const at = (found: (node: (typeof statements)[number]) => boolean) => statements.findIndex(found);
+  const layer = at(
+    (node) =>
+      node.type === "atrule" && node.name === "layer" && node.params === "ui-sdk" && !node.nodes,
+  );
+  const tailwind = at(
+    (node) =>
+      node.type === "atrule" && node.name === "import" && /^"tailwindcss"/.test(node.params),
+  );
+  return layer !== -1 && tailwind !== -1 && layer < tailwind;
+}
+
+const UI_SDK_LOOK = /["']@ui-sdk\/(?:react|core)\/web\.css["']/;
+
 describe("the site's stylesheet", () => {
   it("has the classes the site's code uses", () => {
     expect(stylesheet).toContain(`.${SITE_CLASS}`);
@@ -47,5 +65,22 @@ describe("the site's stylesheet", () => {
   it("would have that class if a scanned file used it", async () => {
     const named = `${globals}\n@source inline("${TEST_ONLY_CLASS}");\n`;
     expect(await selectors(named)).toContain(`.${TEST_ONLY_CLASS}`);
+  });
+
+  it("declares the ui-sdk layer before it imports Tailwind", () => {
+    expect(declaresUiSdkLayerFirst(globals)).toBe(true);
+    const tailwindFirst = globals
+      .replace("@layer ui-sdk;", "")
+      .replace(/(@import "tw-animate-css";)/, "$1\n@layer ui-sdk;");
+    expect(declaresUiSdkLayerFirst(tailwindFirst)).toBe(false);
+  });
+
+  it("loads ui-sdk's default look nowhere", () => {
+    const loads = globSync("src/**/*.{css,ts,tsx}").filter((file) =>
+      UI_SDK_LOOK.test(readFileSync(file, "utf8")),
+    );
+    expect(loads).toEqual([]);
+    expect(UI_SDK_LOOK.test('@import "@ui-sdk/react/web.css";')).toBe(true);
+    expect(UI_SDK_LOOK.test("import '@ui-sdk/core/web.css';")).toBe(true);
   });
 });

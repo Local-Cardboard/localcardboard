@@ -13,14 +13,8 @@ import {
   type Treatment,
 } from "./words";
 
-// Reads search text into parts: terms, joined into groups by "and" and "or", each
-// remembering the stretch of text it came from, so the writer can change one part
-// and leave the player's own typing alone (decision 73). As on Scryfall,
-// spaces mean "and", which binds tighter than "or", and a minus sign negates.
-
 export type Comparison = ":" | "=" | "!=" | "<" | "<=" | ">" | ">=";
 
-// A stretch of the search text, from `start` up to but not including `end`.
 export interface Span {
   start: number;
   end: number;
@@ -28,15 +22,10 @@ export interface Span {
 
 export type SyntaxTerm = {
   type: "term";
-  // The canonical search word (`t` for `type:`), or the word as typed when we don't
-  // know it. Plain words, quoted phrases and exact names are `name`.
   word: string;
-  // The word as typed: "" for a plain word, quoted phrase or exact name.
   typed: string;
   comparison: Comparison;
-  // Without its quotes or slashes. A pattern keeps its escapes, such as `\/`.
   value: string;
-  // `!` before a name: the whole name, not a part of it.
   exact: boolean;
   negated: boolean;
   span: Span;
@@ -46,8 +35,6 @@ export type Term = SyntaxTerm & {
   treatment: Treatment;
 };
 
-// How a term's value was written. A quoted value keeps its kind of quote mark, as its
-// straight mark (`"` or `'`), for the writer to write it back with.
 type Quote = '"' | "'";
 type Written = { form: "plain" | "regex" } | { form: "quoted"; quote: Quote };
 
@@ -63,7 +50,6 @@ export interface Group {
 
 export type Part = Term | Group;
 
-// A stretch the reader couldn't make sense of, such as a stray bracket, and why.
 interface Skipped {
   text: string;
   span: Span;
@@ -93,16 +79,10 @@ export interface SyntaxReading {
 export interface SearchReading {
   ok: true;
   text: string;
-  // Null when the text holds no term at all.
   root: Part | null;
-  // Every term, in the order of the text.
   terms: Term[];
   skipped: readonly Skipped[];
-  // The stretch of each bracketed part, from its minus sign or opening bracket to its
-  // closing one.
   brackets: readonly Span[];
-  // What the text leaves open at its end, as the characters that would close it:
-  // a quote, brackets, or both.
   unclosed: string;
 }
 
@@ -156,12 +136,6 @@ const NO_OPENING_BRACKET = "has no opening bracket";
 
 export type UnpairedBracket = "(" | ")";
 
-// The bracket that keeps a reading's brackets from pairing, if any: a `)` that closes
-// nothing, or else a `(` left open at the end. A `(` a name word runs on through is none
-// (nameWordEnd), nor is a bracket inside quotes or a pattern. Scryfall refuses such a
-// search, "Your search contains unclosed parentheses.", and search refuses it too (Nov 27,
-// 2026; LOC-122). The reader reads on: it skips the `)`, and `unclosed`
-// keeps the `(` for the display options module to close.
 export function unpairedBracket(
   reading: Pick<SyntaxReading, "skipped" | "unclosed">,
 ): UnpairedBracket | undefined {
@@ -169,20 +143,14 @@ export function unpairedBracket(
   return reading.unclosed.endsWith(")") ? "(" : undefined;
 }
 
-// The reader without the length limit, for the writer.
 export function readAnyLength(text: string): SearchReading {
   return readInternal(text, true);
 }
 
-// Syntax-only reading, skipping term treatment for callers that never inspect it
-// (display-options and writer). Its narrower return type omits `treatment`, so passing
-// it to a caller that needs treatment (such as displayOptionsOf) fails typecheck.
 export function readSyntax(text: string): SyntaxReading {
   return readInternal(text, false);
 }
 
-// Without treatment each term still holds SEARCHED, so the terms of both readings keep
-// one runtime shape; the false overload hides it at compile time as SyntaxReading.
 function readInternal(text: string, withTreatment: true): SearchReading;
 function readInternal(text: string, withTreatment: false): SyntaxReading;
 function readInternal(text: string, withTreatment: boolean): SearchReading {
@@ -229,8 +197,6 @@ function textAsRead(text: string): string {
   return copied === 0 ? text : out + sliceOf(text, copied);
 }
 
-// A hyphen that doesn't pair with the next character into an em dash: a hyphen with no
-// hyphen after it, or a non-breaking hyphen that textAsRead kept.
 function isLoneHyphen(text: string, i: number, len = text.length): boolean {
   const code = codeAt(text, i);
   return code === 8209 || (code === 45 && (i + 1 === len || codeAt(text, i + 1) !== 45));
@@ -342,8 +308,6 @@ function endsBareTerm(code: number): boolean {
   return code === 47 || isPlainEndCode(code);
 }
 
-// Whether an em dash ends right before `i`: a typed one, or the second of two hyphens
-// paired from the left, as Scryfall pairs them.
 function emDashBefore(text: string, i: number): boolean {
   const before = codeAt(text, i - 1);
   if (before === 8212) return true;
@@ -371,7 +335,6 @@ function shorthandAt(text: string, pos: number, len = text.length): Shorthand | 
   return undefined;
 }
 
-// "or" or "and" as a word of its own from `start` to `end`.
 function isConnector(text: string, start: number, end: number): boolean {
   const length = end - start;
   return (
@@ -486,9 +449,6 @@ function scanQuotedValue(text: string, start: number, first: number, len: number
   return start;
 }
 
-// After a bare comparison leaves a double quote open, a double quote at a later
-// term boundary only opens a phrase if it can close. Removing a quoted sort value
-// must not change how the reader pairs quote marks in the remaining text.
 function isUnpairedDoubleQuote(text: string, pos: number, len: number): boolean {
   return codeAt(text, pos) === 34 && scanQuotedValue(text, pos, 34, len) === UNCLOSED_QUOTE;
 }
@@ -531,10 +491,6 @@ function scanPlainOrQuotedValue(text: string, start: number, len: number): numbe
   return end;
 }
 
-// What `readAnyLength(text.slice(0, end)).unclosed` returns, without building terms,
-// groups or spans. The scan stops at the end of that slice, the text the answer is kept
-// by, so an end that slice rounds, counts from the back or clamps (1.5, -1, NaN,
-// Infinity) reads the same text as the answer kept for it.
 export function unclosedOf(text: string, end = text.length): string {
   const read = end === text.length ? text : sliceOf(text, 0, end);
   if (read === lastRead) return lastUnclosed;
@@ -563,8 +519,6 @@ function unclosedUpTo(text: string, end: number): string {
     if (code > 47 && code < 128) continue;
     if (code === 40) {
       if (pastQuoteMark) return unclosedSlow(text, end);
-      // Only a bracket that starts a term opens one here; any other may be inside a name
-      // word (nameWordEnd).
       if (!startsTermAt(text, i)) return unclosedSlow(text, end);
       openBrackets += 1;
     } else if (code === 41) {
@@ -577,8 +531,6 @@ function unclosedUpTo(text: string, end: number): string {
   return formatUnclosed(false, openBrackets);
 }
 
-// Whether a term starts at `i` for certain: at the start, after a space or a bracket, or
-// after a minus sign, a hyphen or a non-breaking hyphen, that does.
 function startsTermAt(text: string, i: number): boolean {
   if (i === 0) return true;
   const before = codeAt(text, i - 1);
@@ -743,8 +695,6 @@ function unclosedSlow(text: string, len: number): string {
         }
         const wordStart = pos;
         pos = end;
-        // What a number word's or an is: value cuts off is read as more text, which runs on
-        // as a name word through a bracket right after the value.
         if (hasQuoteOrSlash || (end < len && codeAt(s, end) === 40)) {
           const spec = searchWordAt(s, wordStart, wordEnd, pureLower, spelling);
           const leading =
@@ -784,7 +734,6 @@ function unclosedSlow(text: string, len: number): string {
   return formatUnclosed(openQuote, openBrackets);
 }
 
-// `not:x` is `-is:x`, so the word itself negates the term.
 export function isNegatingWord(typed: string, comparison: Comparison): boolean {
   return (
     (comparison === ":" || comparison === "=") &&
@@ -813,7 +762,6 @@ class Reader {
     private readonly withTreatment: boolean,
   ) {}
 
-  // Parts up to the end of the text, or the `)` that closes the current bracket.
   level(depth: number): Part | null {
     const { text, terms } = this;
     const len = text.length;
@@ -825,7 +773,6 @@ class Reader {
       let first = 0;
       while (pos < len) {
         first = codeAt(text, pos);
-        // Bare slashes separate terms, as in power/x/ and power/x (LCB-221).
         if (
           (this.sawBareComparisonQuote && isUnpairedDoubleQuote(text, pos, len)) ||
           first === 47
@@ -906,7 +853,6 @@ class Reader {
           opCode = code;
           break;
         }
-        // "or" and "and" as words of their own, not the start of a longer word.
         const wordLength = wordEnd - pos;
         if (
           !negated &&
@@ -1063,8 +1009,6 @@ class Reader {
     return firstPart;
   }
 
-  // "or" splits the items into alternatives; within one, parts are joined by "and".
-  // A connector with nothing on one side is skipped.
   private combine(items: Item[]): Part | null {
     let alternatives: Part[] | undefined;
     let current: Part[] = [];
@@ -1119,7 +1063,6 @@ class Reader {
       this.skip(start, this.pos, "has nothing inside");
       return null;
     }
-    // The brackets and the minus sign belong to the part's stretch of text.
     const span = { start, end: this.pos };
     if (this.brackets === null) this.brackets = [span];
     else this.brackets.push(span);
@@ -1187,8 +1130,6 @@ class Reader {
     let rawValue = this.value(!spec?.plainValue);
     let form = this.valueForm;
     const quote = this.valueQuote;
-    // When a comparison searches for a name, its quotes are part of the bare word.
-    // f>"ire dragon" reads as fire dragon, and f>"ire"dragon reads as firedragon (LCB-168).
     if (form === "quoted" && compiledReadsAsName(spec, rawValue, form, comparison)) {
       const quotedEnd = this.openQuote ? UNCLOSED_QUOTE : this.pos;
       this.openQuote = openQuote;
@@ -1201,7 +1142,6 @@ class Reader {
       rawValue = sliceOf(this.text, opEnd, this.pos);
       form = "plain";
     } else if (form === "regex" && compiledReadsAsName(spec, "", "plain", comparison)) {
-      // A slash ends the bare word and leaves its contents to be read as more search text.
       this.pos = opEnd;
       rawValue = "";
       form = "plain";
@@ -1356,8 +1296,6 @@ class Reader {
       );
     }
 
-    // Nothing but quotes is no word, and nothing after a lone minus sign a name word of
-    // nothing, negated, which matches no name.
     let value = this.value(false);
     if (value === "" && this.valueForm === "quoted") return this.skip(start, this.pos, "is empty");
     if (this.valueForm === "plain" && pos < text.length) {
@@ -1378,8 +1316,6 @@ class Reader {
     );
   }
 
-  // A value: in quotes, a pattern between slashes (where `patterns` allows one), or
-  // everything up to the next space or bracket.
   private value(patterns: boolean): string {
     const { text } = this;
     const len = text.length;
@@ -1422,8 +1358,6 @@ class Reader {
           if (code === 34 || code === 8220 || code === 8221) break;
           close += 1;
         }
-        // Unlike any other mark, a `"` with none of its kind after it runs to the end of
-        // the text, which the writer and the display options module close (#165).
         if (close < len || first === 34) {
           if (close === len) this.openQuote = true;
           this.pos = close < len ? close + 1 : len;
@@ -1451,7 +1385,6 @@ class Reader {
       }
     }
     if (patterns && first === 47) {
-      // `\` escapes the next character, so `\/` doesn't end the pattern.
       for (let i = start + 1; i < len;) {
         const code = codeAt(text, i);
         if (code === 47) {
@@ -1481,7 +1414,6 @@ class Reader {
   }
 }
 
-// Parts joined into a group; a single part stands alone, and none makes nothing.
 function group(join: Join, parts: Part[]): Part | null {
   if (parts.length <= 1) return parts[0] ?? null;
   const span = { start: parts[0]!.span.start, end: parts[parts.length - 1]!.span.end };

@@ -5,11 +5,6 @@ import { tokenLayout } from "./layout-lookup";
 import { CREATURE, frontTypeLine, hasType, typeLineHas, wholeWords } from "./type-line";
 import type { WordGroup } from "./word-group";
 
-// The is: words that follow the type line, on the rules Scryfall publishes, as it was
-// measured to apply them (research note §2, "Spells, permanents, historic, party and
-// outlaw"; #87). Each reads the type line across faces, as t: does (Land // Legendary
-// Creature — Demon), and matches whole words in it, whatever their capitals.
-
 // Seven old cards are typed "Summon" (Old Fogey, "Summon — Dinosaur"), as creatures once
 // were. Scryfall counts them as creature spells and permanents, though its t:creature
 // doesn't find them (Ronny, Oct 31, 2026: copy Scryfall).
