@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { backup, rollback } from "../src/tools/agent-inventory/backup";
 import { apply, pathsFor, plan, undoFor, type Step } from "../src/tools/agent-inventory/cli";
-import { readConfig } from "../src/tools/agent-inventory/files";
+import { isProtectedTarget, readConfig } from "../src/tools/agent-inventory/files";
 import { parseInventory } from "../src/tools/agent-inventory/inventory";
 import {
   describeMcpStep,
@@ -2690,6 +2690,38 @@ manual = false
           process.env,
         ),
       ).rejects.toThrow("holds a key or token path");
+
+      // 4. Ordinary unreadable Antigravity cache directory does not crash rollback's final snapshot,
+      // and .claude/skills linked to an unreadable directory is unlinked and restored cleanly.
+      const lockedTarget = join(external, "locked-skills-target");
+      await mkdir(lockedTarget, { recursive: true });
+      await rm(join(home, ".gemini/antigravity-cli/mcp"));
+      await mkdir(join(home, ".gemini/antigravity-cli/mcp/stale"), { recursive: true });
+      await rm(join(home, ".claude/skills"), { recursive: true, force: true });
+      await symlink(lockedTarget, join(home, ".claude/skills"));
+      await chmod(join(home, ".gemini/antigravity-cli/mcp"), 0o000);
+      await chmod(lockedTarget, 0o000);
+      try {
+        expect(await rollback(paths, folder, process.env)).toMatchObject({ forAgent: [] });
+      } finally {
+        await chmod(join(home, ".gemini/antigravity-cli/mcp"), 0o755);
+        await chmod(lockedTarget, 0o755);
+      }
+      expect((await lstat(join(home, ".claude/skills"))).isDirectory()).toBe(true);
+      expect(await readFile(join(home, ".claude/skills/keep/SKILL.md"), "utf8")).toBe(
+        skillMd("keep"),
+      );
+
+      // 5. isProtectedTarget checks the resolved parent + basename even for an outward symlink.
+      const protectedParent = join(external, "protected-parent");
+      const outwardTarget = join(external, "outward-target");
+      const linkedParent = join(external, "linked-parent");
+      await mkdir(protectedParent, { recursive: true });
+      await mkdir(outwardTarget, { recursive: true });
+      await symlink(outwardTarget, join(protectedParent, "entry"));
+      await symlink(protectedParent, linkedParent);
+      expect(await isProtectedTarget([protectedParent], join(protectedParent, "entry"))).toBe(true);
+      expect(await isProtectedTarget([protectedParent], join(linkedParent, "entry"))).toBe(true);
     } finally {
       await rm(external, { recursive: true, force: true });
     }

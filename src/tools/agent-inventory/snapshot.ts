@@ -91,11 +91,19 @@ export async function snapshot(home: string): Promise<Line[]> {
       return "dir";
     }
     const real = await realpath(path);
-    const body = !hash
-      ? ""
-      : isSecret(real)
-        ? " secret, not read"
-        : ` ${sha(await readFile(real))}`;
+    let body = "";
+    if (hash) {
+      if (isSecret(real)) body = " secret, not read";
+      else {
+        try {
+          body = ` ${sha(await readFile(real))}`;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EACCES" || code === "EPERM") body = " unreadable";
+          else throw error;
+        }
+      }
+    }
     lines.push(`${show(path)}\tfile\t${mode(stats.mode)}${body}`);
     return "other";
   }
@@ -104,7 +112,17 @@ export async function snapshot(home: string): Promise<Line[]> {
     const kind = await entry(at, hash);
     if (kind !== "dir" || level >= depth) return;
     if (level > 0 && skip.includes(at.slice(root.length + 1))) return;
-    const children = (await readdir(at)).sort();
+    let children: string[];
+    try {
+      children = (await readdir(at)).sort();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EACCES" || code === "EPERM") {
+        lines.push(`${show(at)}\tunreadable`);
+        return;
+      }
+      throw error;
+    }
     for (const child of children)
       await walk({ root, depth, hash, skip }, level + 1, join(at, child));
   }

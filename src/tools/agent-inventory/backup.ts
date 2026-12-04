@@ -690,6 +690,39 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
         !overlapsKeep(keep, logicalDir) &&
         !overlapsKeep(keep, physicalDir),
     );
+  const willClearEntry = (logical: string, physical: string, isDirectory: boolean) =>
+    homeRoots.some(
+      ({ at, keep }) =>
+        (logical === at || logical.startsWith(`${at}/`)) &&
+        !isSecretOrInside(keep, logical) &&
+        !isSecretOrInside(keep, physical) &&
+        (!isDirectory || (!overlapsKeep(keep, logical) && !overlapsKeep(keep, physical))),
+    );
+  const hasClearedNonDirAncestor = async (path: string): Promise<boolean> => {
+    const rel = relative(home, path);
+    if (!rel || rel.startsWith("..")) return false;
+    const parts = rel.split("/").slice(0, -1);
+    let cur = home;
+    for (const part of parts) {
+      cur = join(cur, part);
+      const stats = await lstat(cur).catch(() => undefined);
+      if (!stats) return false;
+      if (!stats.isDirectory()) {
+        const parentReal = await realpathOrLoop(dirname(cur));
+        const resolved = parentReal ? join(parentReal, basename(cur)) : cur;
+        if (willClearEntry(cur, resolved, false)) return true;
+        if (!stats.isSymbolicLink()) return false;
+      }
+    }
+    return false;
+  };
+  const isClearedSymlink = async (path: string): Promise<boolean> => {
+    const stats = await lstat(path).catch(() => undefined);
+    if (!stats?.isSymbolicLink()) return false;
+    const parentReal = await realpathOrLoop(dirname(path));
+    const resolved = parentReal ? join(parentReal, basename(path)) : path;
+    return willClearEntry(path, resolved, false);
+  };
   const excludedPrefixes = new Set(
     secrets
       .filter((secret) => secret.startsWith(`${home}/`))
@@ -700,7 +733,9 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const raw = member.replace(/\/$/, "");
     const relPath = raw.replace(/^\.\//, "");
     if (!relPath) continue;
-    if (await isProtectedDest(secrets, join(home, relPath), isClearableDir)) {
+    const dest = join(home, relPath);
+    if ((await hasClearedNonDirAncestor(dest)) || (await isClearedSymlink(dest))) continue;
+    if (await isProtectedDest(secrets, dest, isClearableDir)) {
       excludedPrefixes.add(relPath);
       excludeFlags.add(`--exclude=./${relPath}`);
       excludeFlags.add(`--exclude=${raw}`);
@@ -731,16 +766,9 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const resolvedTarget = parent ? join(parent.full, basename(target)) : undefined;
     await preflightCopy(join(folder, saved), target, resolvedTarget, secrets, true);
   }
-  const willClearEntry = (logical: string, physical: string, isDirectory: boolean) =>
-    homeRoots.some(
-      ({ at, keep }) =>
-        (logical === at || logical.startsWith(`${at}/`)) &&
-        !isSecretOrInside(keep, logical) &&
-        !isSecretOrInside(keep, physical) &&
-        (!isDirectory || (!overlapsKeep(keep, logical) && !overlapsKeep(keep, physical))),
-    );
   for (const { at, keep } of homeRoots) await preflightClear(at, keep);
   const lstatMaybeCleared = async (path: string) => {
+    if (await hasClearedNonDirAncestor(path)) return undefined;
     try {
       return await orMissing(lstat(path));
     } catch (error) {

@@ -32,13 +32,12 @@ export async function realpathOrMissing(path: string): Promise<string | undefine
 export async function isProtectedTarget(secrets: string[], target: string): Promise<boolean> {
   const realTarget = await realpathOrMissing(target);
   if (holdsProtectedPath(secrets, target, realTarget)) return true;
-  const tail: string[] = [];
-  let cur = target;
+  const tail = [basename(target)];
+  let cur = dirname(target);
   for (;;) {
     const resolved = await realpathOrMissing(cur);
     if (resolved !== undefined) {
-      const full = tail.length ? join(resolved, ...tail.reverse()) : resolved;
-      return holdsProtectedPath(secrets, target, full);
+      return holdsProtectedPath(secrets, target, join(resolved, ...tail.reverse()));
     }
     const parent = dirname(cur);
     if (parent === cur) return false;
