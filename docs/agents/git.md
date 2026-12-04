@@ -22,12 +22,11 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 ## CI
 
 - CI runs on every push to `main` and to a ready PR, never on a draft, so work in progress costs no CI minutes.
-- The bar (decision 152): a ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5, and Blacksmith's bill stays at or under $15 a month. Measure a CI change against both with `npm run ci:usage`.
+- The bar (decision 152): a ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5. Measure a CI change against it with `npm run ci:usage`.
 - `CI` is the only check `main` requires. Keep the job's name and keep it reporting on every ready PR. A path filter or a rename leaves a PR waiting forever. The ruleset doesn't require an up-to-date head, so the reviewer checks the merge rule above.
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Lint, typecheck, tests and the build stay in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.
 - A CI failure on `main` or in the nightly run goes to a Linear issue in LCB's Triage, never a GitHub issue. The failure alert files it.
-- The budget guard turns optional checks off until the 1st when the month would pass $15. To keep a check on anyway, turn its workflow back on in the Actions tab, and the guard leaves it on until the 1st. A workflow turned off by hand stays off.
 - When `bun audit` fails on a PR that changed no dependency, a new advisory was published. Run `bun audit fix` in a PR of its own.
 - The nightly run can only be rerun from GitHub's Actions tab, which needs Ronny, because the GitHub App's Actions access is read-only.
 - When choosing checks for a renamed file, consider both its old and new paths.
