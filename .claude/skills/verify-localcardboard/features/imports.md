@@ -61,7 +61,7 @@ Preconditions:
 
 ## Gotchas
 
-- The nightly imports and `--check` call Scryfall or MTGJSON. Read `docs/agents/scryfall.md` first, read the usage comment at the top of `src/imports/<name>.ts`, and run each at most once per proof. `import:scryfall` downloads about 76 MB.
+- The nightly imports and `--check` call Scryfall or MTGJSON. Read `docs/agents/data-sources.md` first, read the usage comment at the top of `src/imports/<name>.ts`, and run each at most once per proof. `import:scryfall` downloads about 76 MB.
 - Scryfall publishes new files about 10:00 and 22:00 UTC. A copied database loaded before then sees a newer file and loads it: that is a real load, not an unchanged run.
 - `--check` proves the reader against today's files and nothing about what a run stores.
 - `--allow-missing` lets a run past the safety brake. Never pass it to make a run succeed; a brake that stops a run is a result to report. The brake recipe passes it only for the 20 sets it added itself.

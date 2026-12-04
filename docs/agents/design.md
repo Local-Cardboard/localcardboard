@@ -1,8 +1,6 @@
 # Designing with Ronny
 
-How a Paper board is made, read, changed, and reviewed. `src/app/globals.css` is canonical for executable design tokens (decision 131), `DESIGN.md` is the status and rules record, and Paper file `01M7VPWFBX6VAVTZSGFEAP44JT` is the visual workshop where tokens are mirrored for sketches. Read `DESIGN.md` before any design work.
-
-Cleared again on Nov 19, 2026, for the second fresh start (`DESIGN.md`, "The second fresh start").
+How a Paper board is made, read, changed and reviewed. Paper is the visual workshop. `src/app/globals.css` holds the tokens (decision 131) and `DESIGN.md` their status, so read `DESIGN.md` before any design work.
 
 ## The file
 
@@ -19,21 +17,17 @@ Paper file "Local Cardboard – Fresh start v2", fileId `01M7VPWFBX6VAVTZSGFEAP4
 | Home screen (`p-5-0`) | Surfaces | `6TH-1` |
 | Home screen (`p-5-0`) | Search Palette · Printings · States & loading | `731-2` |
 
-The home screen boards on page `p-5-0` are the `/prototypes/landing` prototype at 1440 px wide, measured in Chromium on Nov 30, 2026: the resting screen, and the screen with the search palette open over the scrim. Desktop only; no phone board. Page `p-5-0` also holds the search palette's preview-pane exploration boards (the sketch board and the printing-picker, stock, set-picker, rows, and "Grouped picker" rounds).
+The home screen boards are the `/prototypes/landing` prototype at 1440 px wide, desktop only. **Search Palette Flow** holds the decided search palette, one frame a step. Its frames Search Palette · Cards (`10P-1`) and Search Palette · Printings Grid/Detail (`4IO-1`) are the boards `DESIGN.md` calls **Search Palette** and **Search Palette Printings**. Its text is bound to the type role tokens, so read a part's role with `get_computed_styles`, never from a screenshot.
 
-The search palette is **Decided** (`DESIGN.md`, "Components"), and **Search Palette Flow** holds it at 720 × 576 px, one frame a step: Search Palette · Cards (`10P-1`), Search Palette · Printings Grid/Detail (`4IO-1`), Search Palette Printings · No stock Grid/Detail (`4VZ-1`), Search Palette · Sets (`4QZ-1`), Shops preview · 6 Stock card (`5ZI-1`) and the Cards step's states (`6R0-1`). `DESIGN.md` calls the first two the **Search Palette** and **Search Palette Printings** boards. Its text is bound to the `--text-palette-<role>` tokens, so read a part's type role from the board (`get_computed_styles`), not from a screenshot. Search Palette Flow · Dark is the same flow in the dark theme, Surfaces (`6TH-1`) holds the elevation and outline tokens, and Search Palette · Printings · States & loading is the board `DESIGN.md` names "Printings step · states and loading" ("Skeletons").
-
-Its tokens mirror shadcn's theme names from `src/app/globals.css` (`--font-sans`, `--font-heading`, `--background`, `--primary`, `--radius`, and the spacing, radius, and typography tokens as they are added), so sketches stay aligned with code (decision 131; issue #495).
-
-The type, spacing and container tokens (`--text-*`, `--text-*-line-height`, `--font-weight-*`, `--spacing-*`, `--container-6xl`) copy Tailwind's defaults, which the code uses without declaring them in `src/app/globals.css`. A spacing step with a dot is written with an underscore (`--spacing-1_5` is Tailwind's `1.5`). They are placeholders: outside the search palette, sizes and spacing are still **Not decided** (`DESIGN.md`). The search palette's own type roles (`--text-palette-*`, **Decided**) and the spacing, radius, container and surface tokens (`--space-*`, `--radius-*`, `--search-palette-*`, `--shadow-*`, **In Paper**) are mirrored from `src/app/globals.css` under the code's names, with a single dash before a type role's suffix (`--text-palette-row-line-height`).
+The file's tokens use the code's names from `src/app/globals.css`, so a board's token is the code's token. Tailwind's default type and spacing tokens are mirrored too, as placeholders: outside the search palette, sizes and spacing are **Not decided**.
 
 The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3XRDTZ9DZA0SN`), is left as it was. Take nothing from it but the fonts.
 
 ## Who does what
 
 - **Ronny leads.** He decides what is drawn next, and picks and approves.
-- **A component starts from shadcn's.** Draw the shadcn component in Paper and restyle it there; the code takes it with `npx shadcn add` and the tokens in `src/app/globals.css` (`DESIGN.md`, "Components"; decision 131).
-- **Several builders can share a board, one node each.** Tested Nov 19, 2026: two agents each wrote eight rows into one frame at the same moment, and all sixteen landed, none lost or doubled, each builder's rows in its own order; their edits to different nodes both held. When two builders change the same node, the later write wins with no warning. Give each builder its own cards or frames, and never two builders the same node.
+- **A component starts from shadcn's.** Draw the shadcn component in Paper and restyle it there. The code takes it with `npx shadcn add`.
+- **Several builders can share a board, one node each.** When two builders change the same node, the later write wins with no warning (tested Nov 19, 2026). Give each builder its own cards or frames.
 - **A three-vendor review** runs when Ronny says "council" (`.claude/skills/council/SKILL.md`).
 - **Versions side by side** are drawn only when Ronny asks, each on a board of its own.
 
@@ -74,9 +68,9 @@ What Paper does differently from a browser.
 
 ## Reading a board
 
-Call `get_guide` once, with `topic: "paper-mcp-instructions"`, before any other Paper call. `get_guide` takes only `topic`, and `list_resources`, which finds a file, takes none; a call that reads or changes a file takes its `fileId`. Passing `fileId` to either of those two makes the call fail.
+Call `get_guide` with `topic: "paper-mcp-instructions"` before any other Paper call. Passing `fileId` to `get_guide` or `list_resources` makes the call fail.
 
-Start with the board's outline (`get_tree_summary`), then read one cell at a time (`get_jsx`, `get_computed_styles`, a screenshot of that cell). Two reads grow far larger than what they are usually wanted for: `get_basic_info` returns every token in the file with the list of boards (about 55 KB for the first file's 364 colour tokens), and `get_jsx` on a whole board returned 130 KB for its Typography board. Read the tokens with `get_tokens` and a board cell by cell instead.
+Start with the board's outline (`get_tree_summary`), then read one cell at a time. `get_basic_info` returns every token in the file and `get_jsx` on a whole board can return 130 KB, so read tokens with `get_tokens` and a board cell by cell.
 
 ## Showing measurements
 
@@ -84,7 +78,7 @@ A board that teaches sizes shows them the way Ronny's reference does (Nov 17, 20
 
 - **A gap is a band:** a see-through fill exactly the gap's size, the full width of the example, with a dashed outline. Padding around a rounded shape is banded along its straight edges only, so the corners stay in view.
 - **Numbers sit outside the example,** in the margin beside an I-shaped tick exactly as tall as the gap, at the same distance from the example on every side and every example. Only a gap inside a row carries its number on the example, on a patch of the surface colour, clear of the text.
-- **One mark colour that isn't in the design** (the first file's was `#C7368F`, lighter on dark). It means one thing: this is a step on the scale. Anything else measured (a device's own areas) is neutral gray. Its numbers are text and pass 4.5:1: on a light board they are a darker `#B42F80` (5.27:1 on the light page), since `#C7368F` is 4.43:1 there.
+- **One mark colour that isn't in the design** means one thing: this is a step on the scale. Anything else measured is neutral gray. Its numbers are text and pass 4.5:1.
 - **Marks live in one layer named "Measures"** above each example, so the plain example is one click away.
 - **Show a roomy example first,** each step once, then the real rows.
 

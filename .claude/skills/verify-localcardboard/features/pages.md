@@ -28,7 +28,7 @@ Preconditions:
 ## Gotchas
 
 - CI builds the site too. The production build recipe proves the build serves the same pages locally.
-- `npm run start` alone listens on every address of the server. Always pass `-H 127.0.0.1` and a port other than 3000.
+- `npm run start` listens on 127.0.0.1 only, from its `-H 127.0.0.1` in `package.json`. Pass a port other than 3000, which is the dev site Ronny looks at.
 - Stopping npm alone leaves the production server running. The recipe starts it in a process group of its own (`setsid`) and stops that whole group, never a process by its port, which could be another run's.
 - A 200 response can still come back without a picture if the capture failed. Check that the PNG exists and open it before citing it.
 - A route's first load compiles it and can take many seconds. `page` waits; a hand-written `curl` with a short timeout may not.
