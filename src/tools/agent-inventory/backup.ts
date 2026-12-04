@@ -1,4 +1,14 @@
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { runCommand, secretPaths } from "../host-files";
 import { isObject, parseJson, readConfig } from "./files";
@@ -142,6 +152,14 @@ const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
         ? {
             url: entry.transport.url,
             ...(entry.headers.length ? { headers: stored(entry.headers.map((h) => h.name)) } : {}),
+            ...(entry.oauth
+              ? {
+                  oauth: {
+                    clientId: entry.oauth.clientId,
+                    ...(entry.oauth.hasSecret ? { clientSecret: { stored: true } } : {}),
+                  },
+                }
+              : {}),
           }
         : {
             command: entry.transport.command,
@@ -155,17 +173,32 @@ const t3Rebuild = (entries: T3Entry[]): T3CallArgs[] =>
     };
   });
 
-async function freshFolder(folder: string): Promise<string> {
-  await mkdir(dirname(folder), { recursive: true, mode: 0o700 });
+/**
+ * Moves a finished backup to `folder`, or to `folder-2` and on when that is taken, so a backup
+ * folder either holds every file or doesn't exist.
+ */
+async function moveIntoPlace(staging: string, folder: string): Promise<string> {
   for (let n = 1; ; n++) {
     const at = n === 1 ? folder : `${folder}-${n}`;
+    if (await exists(at)) continue;
     try {
-      await mkdir(at, { mode: 0o700 });
+      await rename(staging, at);
       return at;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? ""))
+        throw error;
     }
   }
+}
+
+const ARCHIVE = "files.tar.zst";
+const LEGACY_ARCHIVE = "files.tar";
+
+/** The backup's archive and the tar flags that read it. Backups made before zstd hold a plain tar. */
+async function archiveIn(folder: string): Promise<{ file: string; flags: string[] }> {
+  if (await exists(join(folder, ARCHIVE)))
+    return { file: join(folder, ARCHIVE), flags: ["--zstd"] };
+  return { file: join(folder, LEGACY_ARCHIVE), flags: [] };
 }
 
 async function clearExcept(at: string, keep: string[]) {
@@ -202,21 +235,30 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
     ...(each.keep ?? []).map((child) => `--exclude=./${each.path}/${child}`),
     ...secrets.filter(inside(each)).map((secret) => `--exclude=./${relative(home, secret)}`),
   ]);
-  const folder = await freshFolder(wanted);
-  // tar refuses to make an empty archive from no names, so an empty list comes from /dev/null.
-  await tar(home, [
-    "-cpf",
-    join(folder, "files.tar"),
-    ...excludes,
-    ...(present.length ? present.map((each) => `./${each.path}`) : ["--files-from=/dev/null"]),
-  ]);
-  const manifest: Manifest = { home, present, absent, undo, claude, t3 };
-  await writeFile(join(folder, "manifest.json"), JSON.stringify(manifest, null, 2), {
-    mode: 0o600,
-  });
-  const listing = (await snapshot(home)).join("\n");
-  await writeFile(join(folder, "snapshot.txt"), `${listing}\n`, { mode: 0o600 });
-  return folder;
+  await mkdir(dirname(wanted), { recursive: true, mode: 0o700 });
+  const staging = await mkdtemp(join(dirname(wanted), `.staging-${process.pid}-`));
+  try {
+    const archive = join(staging, ARCHIVE);
+    // tar refuses to make an empty archive from no names, so an empty list comes from /dev/null.
+    await tar(home, [
+      "--zstd",
+      "-cpf",
+      archive,
+      ...excludes,
+      ...(present.length ? present.map((each) => `./${each.path}`) : ["--files-from=/dev/null"]),
+    ]);
+    await chmod(archive, 0o600);
+    const manifest: Manifest = { home, present, absent, undo, claude, t3 };
+    await writeFile(join(staging, "manifest.json"), JSON.stringify(manifest, null, 2), {
+      mode: 0o600,
+    });
+    const listing = (await snapshot(home)).join("\n");
+    await writeFile(join(staging, "snapshot.txt"), `${listing}\n`, { mode: 0o600 });
+    return await moveIntoPlace(staging, wanted);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -225,8 +267,8 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   const { home } = paths;
   const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8")) as Manifest;
   if (manifest.home !== home) throw new Error(`backup was made for ${manifest.home}, not ${home}`);
-  const files = join(folder, "files.tar");
-  await tar(home, ["-tf", files]);
+  const { file: files, flags } = await archiveIn(folder);
+  await tar(home, [...flags, "-tf", files]);
 
   const secrets = await secretPaths(home, paths.instances);
   for (const path of manifest.absent) await clearExcept(join(home, path), secrets);
@@ -234,13 +276,14 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const at = join(home, each.path);
     await clearExcept(at, [...secrets, ...(each.keep ?? []).map((child) => join(at, child))]);
   }
-  await tar(home, ["-xpf", files]);
+  await tar(home, [...flags, "-xpf", files]);
 
   // Codex's plugin cache is Codex's to write: reinstall through its CLI from the restored
   // marketplace copy, then put config.toml back, since an install switches the plugin on.
   for (const id of manifest.undo.codexPlugins)
     await runCli(home, env, "codex", ["plugin", "add", id, "--json"]);
-  if (manifest.undo.codexPlugins.length) await tar(home, ["-xpf", files, "./.codex/config.toml"]);
+  if (manifest.undo.codexPlugins.length)
+    await tar(home, [...flags, "-xpf", files, "./.codex/config.toml"]);
 
   // Claude's own servers, through its CLI: ~/.claude.json also holds its sign-in state.
   const now = await claudeServers(paths);

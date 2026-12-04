@@ -53,6 +53,7 @@ export interface T3Entry {
   transport?: Transport;
   headers: { name: string; secret: boolean }[];
   env: string[];
+  oauth?: { clientId: string; hasSecret: boolean };
 }
 
 export interface AgyFile {
@@ -75,7 +76,7 @@ async function readJson(home: string, path: string): Promise<Json | undefined> {
   return text === undefined ? undefined : parseJson(path, text);
 }
 
-function t3Transport(raw: unknown): Pick<T3Entry, "transport" | "headers" | "env"> {
+function t3Transport(raw: unknown): Pick<T3Entry, "transport" | "headers" | "env" | "oauth"> {
   if (!isObject(raw)) return { headers: [], env: [] };
   const variables = (list: unknown) =>
     (Array.isArray(list) ? list : [])
@@ -86,6 +87,14 @@ function t3Transport(raw: unknown): Pick<T3Entry, "transport" | "headers" | "env
       transport: { kind: "web", url: String(raw.url) },
       headers: variables(raw.headers),
       env: [],
+      ...(isObject(raw.oauth)
+        ? {
+            oauth: {
+              clientId: String(raw.oauth.clientId),
+              hasSecret: raw.oauth.clientSecret !== undefined,
+            },
+          }
+        : {}),
     };
   }
   const args = Array.isArray(raw.args) ? raw.args.map(String) : [];
@@ -289,7 +298,12 @@ function t3Want(
 }
 
 function t3Matches(entry: T3Entry, want: NonNullable<ReturnType<typeof t3Want>>): boolean {
-  if (!entry.enabled || !sameTransport(entry.transport, want.transport) || entry.env.length > 0)
+  if (
+    !entry.enabled ||
+    !sameTransport(entry.transport, want.transport) ||
+    entry.env.length > 0 ||
+    entry.oauth !== undefined
+  )
     return false;
   const headers = entry.headers
     .map((h) => `${h.name}:${h.secret}`)

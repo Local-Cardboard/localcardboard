@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,6 +18,12 @@ const W6_READ_DENIES = [
   "Read(~/.codex/.credentials.json)",
   "Read(~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token)",
   "Read(~/.t3/userdata/providers/antigravity/*/antigravity-acp/acp_token.json)",
+];
+const PERIMETER_READ_DENIES = [
+  "Read(~/.t3/userdata/settings.json)",
+  "Read(~/.config/antigravity/**)",
+  "Read(~/.claude/backups/**)",
+  "Read(~/.claude/.claude.json)",
 ];
 const READ_DENIES = [
   "Read(~/.config/lcb-github/**)",
@@ -40,6 +46,7 @@ const READ_DENIES = [
   "Read(~/.t3/userdata/secrets/**)",
   "Read(./.env)",
   ...W6_READ_DENIES,
+  ...PERIMETER_READ_DENIES,
 ];
 const KEYS = [
   ".ssh/t3-device-host",
@@ -186,6 +193,7 @@ beforeEach(async () => {
 
   for (const key of KEYS) await inHome(key, "x", 0o600);
   await mkdir(join(home, ".t3/userdata/secrets"), { mode: 0o700 });
+  await chmod(join(home, ".t3/userdata"), 0o700);
   await inInstance("antigravity-acp/antigravity-oauth-token", "x", 0o600);
   await inInstance("antigravity-acp/acp_token.json", "x", 0o600);
   await symlink(
@@ -558,6 +566,19 @@ describe("host:check", () => {
     ]);
   });
 
+  it("fails agy's plugin secrets, a copy of ~/.claude.json and T3's settings folder others can read", async () => {
+    await inHome(".config/antigravity/plugin-secrets.json", "x", 0o644);
+    await inHome(".config/antigravity/credential-user-scope", "x", 0o600);
+    await inHome(".claude/backups/.claude.json.backup.1764800000000", "x", 0o644);
+    await inHome(".claude/.claude.json", "x", 0o600);
+    await chmod(join(home, ".t3/userdata"), 0o755);
+    expect((await findings()).problems).toMatchObject([
+      fails("H3", "~/.config/antigravity/plugin-secrets.json is 644"),
+      fails("H3", "~/.claude/backups/.claude.json.backup.1764800000000 is 644"),
+      fails("H3", "~/.t3/userdata is 755"),
+    ]);
+  });
+
   it("fails a home its group can write in", async () => {
     await chmod(home, 0o770);
     expect((await findings()).problems).toMatchObject([
@@ -639,13 +660,16 @@ describe("host:check", () => {
     ]);
   });
 
-  it.each(W6_READ_DENIES)("fails Claude's settings without %s", async (missing) => {
-    await settings((value) => {
-      value.permissions = { deny: READ_DENIES.filter((rule) => rule !== missing) };
-    });
+  it.each([...W6_READ_DENIES, ...PERIMETER_READ_DENIES])(
+    "fails Claude's settings without %s",
+    async (missing) => {
+      await settings((value) => {
+        value.permissions = { deny: READ_DENIES.filter((rule) => rule !== missing) };
+      });
 
-    expect((await findings()).problems).toMatchObject([fails("H6", missing)]);
-  });
+      expect((await findings()).problems).toMatchObject([fails("H6", missing)]);
+    },
+  );
 
   it("fails plugin versions that differ, and a plugin agy can't validate", async () => {
     await rm(join(home, ".codex/plugins/cache/t3-pstack/t3-pstack/2.8.1"), { recursive: true });
@@ -1504,6 +1528,33 @@ describe("host:check", () => {
       );
       await reply("agy mcp list", output);
       expect((await findings({ live: true })).problems).toEqual([]);
+    });
+
+    it("runs each CLI in ~ alone, whatever config folders the caller points at", async () => {
+      const seen = join(root, "seen-env");
+      await write(
+        join(root, "bin", "claude"),
+        [
+          "#!/bin/sh",
+          `echo "home=$HOME claude=$CLAUDE_CONFIG_DIR codex=$CODEX_HOME state=$XDG_STATE_HOME" >> ${seen}`,
+          'reply="$REPLIES/$(basename "$0") $1 $2"',
+          'cat "$reply" 2>/dev/null',
+          'exit "$(cat "$reply.status" 2>/dev/null || echo 0)"',
+        ].join("\n"),
+        0o755,
+      );
+      await checkHost({
+        home,
+        hostname: SERVER,
+        live: true,
+        env: {
+          ...environment(),
+          CLAUDE_CONFIG_DIR: "/poisoned/claude",
+          CODEX_HOME: "/poisoned/codex",
+          XDG_STATE_HOME: "/poisoned/state",
+        },
+      });
+      expect(readFileSync(seen, "utf8")).toBe(`home=${home} claude= codex= state=\n`);
     });
 
     it("fails a Codex prompt with mcp__mem0", async () => {

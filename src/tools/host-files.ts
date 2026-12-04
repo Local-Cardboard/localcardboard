@@ -36,12 +36,16 @@ const OWNER_ONLY = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
-// Leftover Graphify and Mem0 credential files stay owner-only while on disk, without warning once removed (decision 158).
+// Checked when present, with no warning when absent. These are leftover Graphify and Mem0 keys
+// (decision 158), agy's plugin secrets, and Claude's copies of ~/.claude.json.
 const OPTIONAL_OWNER_ONLY = [
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
   ".claude/plugins/data/mem0-mem0-plugins/api-key",
   ".codex/plugins/data/mem0-mem0-plugins/api-key",
+  ".config/antigravity/plugin-secrets.json",
+  ".config/antigravity/credential-user-scope",
+  ".claude/.claude.json",
 ];
 const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
 const PRIVATE_FOLDERS = [
@@ -50,27 +54,47 @@ const PRIVATE_FOLDERS = [
   ".config/lcb-github",
   ".cache/lcb-github",
   ".config/localcardboard",
+  ".config/antigravity",
+  ".claude/backups",
   ".t3/userdata/secrets",
+];
+// T3 writes its settings 0664 inside this folder, so the folder keeps them private.
+const OWNER_ONLY_FOLDERS = [".t3/userdata"];
+// T3's settings hold a GitHub token beside the MCP and skill lists the inventory reads, so only a
+// direct read of the file itself is let through, as for ~/.claude.json.
+const TOKEN_HOLDERS = [".t3/userdata/settings.json"];
+
+/** Files read directly, never through a link, though they sit inside the secret perimeter. */
+export const directReads = (home: string) => [
+  join(home, ".claude.json"),
+  join(home, ".t3", "userdata", "settings.json"),
 ];
 
 export async function privateFiles(home: string, instances: string[]) {
-  const mem0Keys = [
+  const claudeCopies = (await names(join(home, ".claude", "backups")))
+    .filter((name) => name.startsWith(".claude.json.backup."))
+    .map((name) => join(home, ".claude", "backups", name));
+  const optional = [
     ...OPTIONAL_OWNER_ONLY.map((path) => join(home, path)),
     ...(await names(join(home, ".mem0"))).map((name) => join(home, ".mem0", name, "api-key")),
+    ...claudeCopies,
   ];
   const files = [
     ...OWNER_ONLY.map((path) => join(home, path)),
-    ...mem0Keys,
+    ...optional,
     ...instances.flatMap((instance) =>
       INSTANCE_OWNER_ONLY.map((name) => join(instance, "antigravity-acp", name)),
     ),
   ];
-  return { files, mem0Keys };
+  return { files, optional, folders: OWNER_ONLY_FOLDERS.map((path) => join(home, path)) };
 }
 
 export async function secretPaths(home: string, instances: string[]): Promise<string[]> {
   const { files } = await privateFiles(home, instances);
-  const paths = [...files, ...PRIVATE_FOLDERS.map((folder) => join(home, folder))];
+  const paths = [
+    ...files,
+    ...[...PRIVATE_FOLDERS, ...TOKEN_HOLDERS].map((path) => join(home, path)),
+  ];
   const real = await Promise.all(paths.map((path) => orMissing(realpath(path))));
   return real.filter((path) => path !== undefined);
 }

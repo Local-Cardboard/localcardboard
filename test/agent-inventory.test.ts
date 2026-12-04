@@ -1,4 +1,5 @@
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -15,6 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { backup, rollback } from "../src/tools/agent-inventory/backup";
 import { apply, pathsFor, plan, undoFor, type Step } from "../src/tools/agent-inventory/cli";
+import { readConfig } from "../src/tools/agent-inventory/files";
 import { parseInventory } from "../src/tools/agent-inventory/inventory";
 import {
   describeMcpStep,
@@ -27,6 +29,7 @@ import { planPlugins, type PluginState } from "../src/tools/agent-inventory/plug
 import { withCodexOff } from "../src/tools/agent-inventory/skills";
 import { redact, snapshot } from "../src/tools/agent-inventory/snapshot";
 import { compare, verify, type Loaded } from "../src/tools/agent-inventory/verify";
+import { secretPaths } from "../src/tools/host-files";
 
 let home: string;
 
@@ -811,8 +814,8 @@ claude = ["mem0-plugins"]
     await put(".claude/settings.json", "{}");
     const paths = await pathsFor(home);
     const folder = await backup(paths, join(home, "backups", "b"), undoFor([]));
-    await writeFile(join(folder, "files.tar"), "not an archive");
-    await expect(rollback(paths, folder, process.env)).rejects.toThrow(/^tar -tf/);
+    await writeFile(join(folder, "files.tar.zst"), "not an archive");
+    await expect(rollback(paths, folder, process.env)).rejects.toThrow(/^tar --zstd -tf/);
     expect(await exists(".claude/settings.json")).toBe(true);
   });
 
@@ -1014,21 +1017,171 @@ describe("the apply command", () => {
     );
   };
 
-  it("backs up inside --home even when only T3's list changes, and exits 1 on a problem", async () => {
+  it("makes no backup when only T3's list differs, and exits 1 while an agent's call remains", async () => {
     await put(
       ".t3/userdata/settings.json",
       JSON.stringify({ mcpServers: { old: { transport: { url: "https://old.example/" } } } }),
     );
     const t3Only = await run("version = 1\n");
-    expect(t3Only.stdout).toContain("backup: " + join(home, "server-docs", "backups"));
+    expect(t3Only.stdout).toContain("nothing to change on this machine");
     expect(t3Only.stdout).toContain('{"name":"old","server":null}');
-    expect(t3Only.status).toBe(0);
-    expect(await readdir(join(home, "server-docs", "backups"))).toHaveLength(1);
+    expect(t3Only.stdout).not.toContain("backup:");
+    expect(t3Only.status).toBe(1);
+    expect(await exists("server-docs/backups")).toBe(false);
 
     const problem = await run(
       'version = 1\n[sources.mine]\nfolder = "~/nowhere"\n[sources.mine.skills]\nx = {}\n',
     );
     expect(problem.stdout).toContain("needs a person: x: ");
     expect(problem.status).toBe(1);
+
+    await put("src/x/SKILL.md", skillMd("x"));
+    const both = await run(
+      'version = 1\n[sources.mine]\nfolder = "~/src"\n[sources.mine.skills]\nx = { agents = ["codex"] }\n',
+    );
+    expect(both.stdout).toContain("this machine matches the inventory, apart from T3's list");
+    expect(both.stdout).toContain('{"name":"old","server":null}');
+    expect(both.status).toBe(1);
+    expect(await readdir(join(home, "server-docs", "backups"))).toHaveLength(1);
+  });
+});
+
+describe("the secret perimeter", () => {
+  const instance = ".t3/userdata/providers/antigravity/abc";
+
+  it("refuses a config that leads to agy's plugin secrets or into T3's settings, and reads T3's settings directly", async () => {
+    await put(".config/antigravity/plugin-secrets.json", '{"token":"SECRET"}');
+    await put(".t3/userdata/settings.json", JSON.stringify({ mcpServers: {} }));
+    await mkdir(join(home, ".codex"), { recursive: true });
+    await symlink(
+      join(home, ".config/antigravity/plugin-secrets.json"),
+      join(home, ".codex/config.toml"),
+    );
+    await expect(readConfig(home, join(home, ".codex/config.toml"))).rejects.toThrow(
+      "leads to a key or token file",
+    );
+    await mkdir(join(home, instance, "config"), { recursive: true });
+    await symlink(
+      join(home, ".t3/userdata/settings.json"),
+      join(home, instance, "config/mcp_config.json"),
+    );
+    await expect(readConfig(home, join(home, instance, "config/mcp_config.json"))).rejects.toThrow(
+      "leads to a key or token file",
+    );
+    expect(await readConfig(home, join(home, ".t3/userdata/settings.json"))).toBe(
+      JSON.stringify({ mcpServers: {} }),
+    );
+    expect(await secretPaths(home, [])).toEqual(
+      expect.arrayContaining([
+        join(home, ".config/antigravity"),
+        join(home, ".config/antigravity/plugin-secrets.json"),
+        join(home, ".t3/userdata/settings.json"),
+      ]),
+    );
+  });
+
+  it("checks a link before reading it, and names a file that doesn't parse without quoting it", async () => {
+    await put(".config/antigravity/plugin-secrets.json", "RAW_NON_JSON_SECRET");
+    await mkdir(join(home, ".t3/userdata"), { recursive: true });
+    await symlink(
+      join(home, ".config/antigravity/plugin-secrets.json"),
+      join(home, ".t3/userdata/settings.json"),
+    );
+    expect(await snapshot(home)).toContain("~/.t3/userdata/settings.json\tsecret, not read");
+
+    await put(".claude.json", "RAW_NON_JSON_NOTES");
+    const failed = await snapshot(home).catch((error: Error) => error.message);
+    expect(failed).toBe("~/.claude.json does not parse");
+  });
+
+  it("lists T3's switched-off skills, so a rollback names them", async () => {
+    const settings = (off: unknown) =>
+      put(
+        ".t3/userdata/settings.json",
+        JSON.stringify({
+          disabledSkills: off,
+          projectSettingsOverrides: { p1: { disabledSkills: { beta: true } } },
+          sourceControlHosts: { github: { token: "SECRET" } },
+        }),
+      );
+    await settings([]);
+    const paths = await pathsFor(home);
+    const folder = await backup(paths, join(home, "backups", "b"), undoFor([]));
+    const listed = await snapshot(home);
+    expect(listed).toContain(
+      '~/.t3/userdata/settings.json#projectSettingsOverrides.p1.disabledSkills\tconfig\t{"beta":true}',
+    );
+    expect(listed.join("\n")).not.toContain("SECRET");
+    await settings(["alpha"]);
+    expect((await rollback(paths, folder, process.env)).differences).toEqual([
+      '+ ~/.t3/userdata/settings.json#disabledSkills\tconfig\t["alpha"]',
+    ]);
+  });
+});
+
+describe("a backup", () => {
+  const backups = () => join(home, "backups");
+
+  it("is a zstd archive only its owner reads, moved into place whole", async () => {
+    await put(".claude/settings.json", "{}");
+    const paths = await pathsFor(home);
+    const folder = await backup(paths, join(backups(), "b"), undoFor([]));
+    expect((await readdir(folder)).sort()).toEqual([
+      "files.tar.zst",
+      "manifest.json",
+      "snapshot.txt",
+    ]);
+    for (const name of await readdir(folder))
+      expect((await lstat(join(folder, name))).mode & 0o777).toBe(0o600);
+    expect(await readdir(backups())).toEqual(["b"]);
+  });
+
+  it("leaves no folder behind when the archive fails", async () => {
+    await put(".agents/skills/x/SKILL.md", skillMd("x"));
+    const paths = await pathsFor(home);
+    await chmod(join(home, ".agents/skills/x"), 0o000);
+    const failed = await backup(paths, join(backups(), "b"), undoFor([])).catch(
+      (error: Error) => error.message,
+    );
+    await chmod(join(home, ".agents/skills/x"), 0o755);
+    expect(failed).toMatch(/^tar --zstd -cpf/);
+    expect(await readdir(backups())).toEqual([]);
+  });
+
+  it("rolls back from a plain tar made before zstd", async () => {
+    await put(".claude/settings.json", '{"before":true}');
+    const paths = await pathsFor(home);
+    const folder = await backup(paths, join(backups(), "b"), undoFor([]));
+    const unpacked = spawnSync("zstd", ["-d", "-q", "--rm", join(folder, "files.tar.zst")]);
+    expect(unpacked.status).toBe(0);
+    await put(".claude/settings.json", '{"after":true}');
+    expect(await rollback(paths, folder, process.env)).toEqual({ differences: [], forAgent: [] });
+    expect(await readFile(join(home, ".claude/settings.json"), "utf8")).toBe('{"before":true}');
+  });
+
+  it("keeps the OAuth client T3 holds for a server, its secret by reference", async () => {
+    await put(
+      ".t3/userdata/settings.json",
+      JSON.stringify({
+        mcpServers: {
+          g: {
+            transport: { url: "https://g.example/", oauth: { clientId: "id", clientSecret: "S" } },
+          },
+          h: { transport: { url: "https://h.example/", oauth: { clientId: "open" } } },
+        },
+      }),
+    );
+    const folder = await backup(await pathsFor(home), join(backups(), "b"), undoFor([]));
+    const manifest = JSON.parse(await readFile(join(folder, "manifest.json"), "utf8"));
+    expect(manifest.t3).toEqual([
+      {
+        name: "g",
+        server: {
+          url: "https://g.example/",
+          oauth: { clientId: "id", clientSecret: { stored: true } },
+        },
+      },
+      { name: "h", server: { url: "https://h.example/", oauth: { clientId: "open" } } },
+    ]);
   });
 });

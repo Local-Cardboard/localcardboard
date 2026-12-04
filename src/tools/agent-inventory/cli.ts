@@ -220,10 +220,12 @@ async function main() {
   }
   if (command === "apply") {
     const first = await plan(paths, inventory, parts);
-    if (first.steps.length === 0) {
-      say("nothing to change");
+    // Only an agent changes T3's list. With nothing to change here, there is nothing to back up.
+    if (!first.steps.some(runnable)) {
+      say(first.steps.length ? "nothing to change on this machine" : "nothing to change");
+      printAgentCalls(first.steps, say);
       for (const problem of first.problems) say(`needs a person: ${problem}`);
-      process.exitCode = first.problems.length ? 1 : 0;
+      process.exitCode = first.steps.length || first.problems.length ? 1 : 0;
       return;
     }
     const { date, time } = stamp();
@@ -233,9 +235,7 @@ async function main() {
       undoFor(first.steps),
     );
     say(`backup: ${folder}`);
-    const { problems, forAgent } = first.steps.some(runnable)
-      ? await apply(paths, inventory, process.env, say, parts)
-      : { problems: first.problems, forAgent: first.steps };
+    const { problems, forAgent } = await apply(paths, inventory, process.env, say, parts);
     say(
       forAgent.length
         ? "this machine matches the inventory, apart from T3's list"
@@ -244,7 +244,7 @@ async function main() {
     printAgentCalls(forAgent, say);
     for (const problem of problems) say(`needs a person: ${problem}`);
     say(`undo with: npm run agents:rollback -- ${folder}${values.home ? ` --home ${home}` : ""}`);
-    process.exitCode = problems.length ? 1 : 0;
+    process.exitCode = problems.length || forAgent.length ? 1 : 0;
     return;
   }
   throw new Error(
