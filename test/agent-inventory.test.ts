@@ -26,7 +26,7 @@ import {
   type McpState,
 } from "../src/tools/agent-inventory/mcp";
 import { planPlugins, type PluginState } from "../src/tools/agent-inventory/plugins";
-import { withCodexOff } from "../src/tools/agent-inventory/skills";
+import { parseFrontMatter, saysManual, withCodexOff } from "../src/tools/agent-inventory/skills";
 import { redact, snapshot } from "../src/tools/agent-inventory/snapshot";
 import { compare, verify, type Loaded } from "../src/tools/agent-inventory/verify";
 import { secretPaths } from "../src/tools/host-files";
@@ -917,6 +917,177 @@ describe("a repo skill edited in place", () => {
     expect(await problems()).toEqual([
       `x: its files differ from o/r at aaaaaaa; delete ${home}/.agents/skills/x and run agents:apply to reinstall it`,
     ]);
+  });
+
+  it("hashes a folder as git does: modes, links, folder order and empty folders", async () => {
+    const x = (path: string) => join(home, ".agents/skills/x", path);
+    await put(".agents/skills/x/SKILL.md", skillMd("x"));
+    await put(".agents/skills/x/a/inner.md", "inner");
+    await put(".agents/skills/x/a-b.md", "dash");
+    await put(".agents/skills/x/a.c", "dot");
+    await put(".agents/skills/x/.gitignore", "ignored.md\n");
+    await put(".agents/skills/x/scripts/run.sh", "#!/bin/sh\n");
+    await chmod(x("scripts/run.sh"), 0o755);
+    await symlink("a/inner.md", x("link.md"));
+    await mkdir(x("empty"), { recursive: true });
+    const skillFolderHash = treeHash(x(""));
+    await put(
+      ".agents/.skill-lock.json",
+      JSON.stringify({ skills: { x: { source: "o/r", commit, skillFolderHash } } }),
+    );
+    const paths = await pathsFor(home);
+    const problems = async () => (await plan(paths, inventory, ["skills"])).problems;
+    const edited = [
+      `x: its files differ from o/r at aaaaaaa; delete ${home}/.agents/skills/x and run agents:apply to reinstall it`,
+    ];
+
+    expect(await problems()).toEqual([]);
+    await chmod(x("scripts/run.sh"), 0o644);
+    expect(await problems()).toEqual(edited);
+    await chmod(x("scripts/run.sh"), 0o755);
+    await put(".agents/skills/x/ignored.md", "a file git add would skip");
+    expect(await problems()).toEqual(edited);
+  });
+});
+
+describe("Codex's skill switches", () => {
+  const inventory = parseInventory(`version = 1
+[sources.mine]
+folder = "~/src"
+[sources.mine.skills]
+alpha = { agents = ["claude", "codex"] }
+beta = { agents = ["antigravity"] }
+`);
+  const owned = (path: string) => path.startsWith("/h/.agents/skills/");
+
+  beforeEach(async () => {
+    await put("src/alpha/SKILL.md", skillMd("alpha"));
+    await put("src/beta/SKILL.md", skillMd("beta"));
+  });
+
+  it("drops the last owned entry and converges, with no other entry left", async () => {
+    await put(
+      ".codex/config.toml",
+      `[[skills.config]]\npath = "${home}/.agents/skills/alpha/SKILL.md"\nenabled = false\n`,
+    );
+    const everyAgent = parseInventory(
+      'version = 1\n[sources.mine]\nfolder = "~/src"\n[sources.mine.skills]\nalpha = {}\n',
+    );
+    const paths = await pathsFor(home);
+    await apply(paths, everyAgent, process.env, () => {}, ["skills"]);
+    expect((await plan(paths, everyAgent, ["skills"])).steps).toEqual([]);
+    expect(await readFile(join(home, ".codex/config.toml"), "utf8")).toBe("");
+  });
+
+  it("keeps an owned entry that switches a skill on, unless the inventory switches that one off", () => {
+    const text = [
+      "[[skills.config]]",
+      'path = "/h/.agents/skills/on/SKILL.md"',
+      "enabled = true",
+      "",
+      "[[skills.config]]",
+      'path = "/h/.agents/skills/off/SKILL.md"',
+      "enabled = true",
+      "",
+    ].join("\n");
+    expect(withCodexOff("config.toml", text, owned, ["/h/.agents/skills/off/SKILL.md"])).toBe(
+      '[[skills.config]]\npath = "/h/.agents/skills/on/SKILL.md"\nenabled = true\n\n[[skills.config]]\npath = "/h/.agents/skills/off/SKILL.md"\nenabled = false\n',
+    );
+  });
+
+  it("names a skill Codex or T3 switches off by name, though the inventory gives it out", async () => {
+    await put(
+      ".codex/config.toml",
+      '[[skills.config]]\nname = "alpha"\nenabled = false\n\n[[skills.config]]\nname = "beta"\nenabled = false\n',
+    );
+    await put(
+      ".t3/userdata/settings.json",
+      JSON.stringify({
+        disabledSkills: ["Alpha", "beta"],
+        projectSettingsOverrides: { p1: { disabledSkills: { alpha: true, beta: false } } },
+      }),
+    );
+    const paths = await pathsFor(home);
+    await apply(paths, inventory, process.env, () => {}, ["skills"]);
+    expect((await plan(paths, inventory, ["skills"])).problems).toEqual([
+      `${home}/.codex/config.toml switches alpha off by name, though the inventory gives it to Codex; remove that [[skills.config]] entry`,
+      "T3's settings switch alpha off everywhere (disabledSkills), though the inventory gives it to claude and codex; switch it back on in T3's settings",
+      "T3's settings switch alpha off in project p1 (disabledSkills), though the inventory gives it to claude and codex; switch it back on in T3's settings",
+    ]);
+  });
+});
+
+describe("a SKILL.md's front matter", () => {
+  it.each([
+    ["CRLF line endings", "---\r\nname: x\r\ndisable-model-invocation: true\r\n---\r\n# x\r\n"],
+    ["a byte order mark", "\uFEFF---\nname: x\ndisable-model-invocation: true\n---\n"],
+    ["spaces after a fence", "---  \nname: x\ndisable-model-invocation: true\n--- \n"],
+    ["a comment after the value", "---\ndisable-model-invocation: true # typed only\n---\n"],
+    ["a quoted true", '---\ndisable-model-invocation: "true"\n---\n'],
+  ])("reads a manual skill with %s", (_, text) => {
+    expect(saysManual(text)).toBe(true);
+  });
+
+  it("reads nothing from the body, nor from a block that doesn't parse", () => {
+    const body = "---\ndescription: x\n---\n\nname: hijacked\ndisable-model-invocation: true\n";
+    expect(parseFrontMatter(body)).toEqual({ description: "x" });
+    expect(saysManual(body)).toBe(false);
+    expect(parseFrontMatter("---\nname: [unclosed\n---\n")).toEqual({});
+    expect(saysManual("disable-model-invocation: true\n")).toBe(false);
+  });
+
+  it("gives a Claude skill no path from a name in its body", async () => {
+    await put(
+      ".claude/skills/plain/SKILL.md",
+      "---\ndescription: x\n---\n\nname: hijacked-skill\n",
+    );
+    await put(
+      ".t3/userdata/logs/provider/events.t1.log",
+      `${JSON.stringify({ type: "system", subtype: "init", cwd: home, skills: ["hijacked-skill", "plain"], mcp_servers: [], plugins: [] })}\n`,
+    );
+    const [report] = await verify(
+      home,
+      parseInventory("version = 1\n"),
+      { claude: { id: "t1" } },
+      home,
+      process.env,
+    );
+    expect(report).toMatchObject({
+      unexplained: ["skill plain (.claude/skills/plain/SKILL.md)"],
+      ungoverned: ["hijacked-skill"],
+    });
+  });
+});
+
+describe("skill folders with nothing to load", () => {
+  it("removes a folder with no SKILL.md, refetches an npm source without one, and links nothing missing", async () => {
+    const inventory = parseInventory(`version = 1
+[sources.n]
+npm = "fake-pkg@1.0.0"
+path = "skill"
+[sources.n.skills]
+gamma = {}
+[sources.mine]
+folder = "~/src"
+[sources.mine.skills]
+delta = {}
+`);
+    await put(".agents/skills/orphan-dir/README.md", "junk");
+    await mkdir(join(home, "skill-sources/npm/fake-pkg@1.0.0"), { recursive: true });
+    await mkdir(join(home, "src"), { recursive: true });
+    const { steps, problems } = await plan(await pathsFor(home), inventory, ["skills"]);
+    expect(steps.map(({ step }) => step)).toEqual([
+      {
+        do: "fetch-npm",
+        pkg: "fake-pkg@1.0.0",
+        path: "skill",
+        into: join(home, "skill-sources/npm/fake-pkg@1.0.0"),
+      },
+      { do: "remove", skill: "orphan-dir", tracked: false },
+      { do: "link", agent: "claude", skill: "gamma" },
+      { do: "link", agent: "antigravity", skill: "gamma" },
+    ]);
+    expect(problems).toEqual([`delta: ${home}/src has no delta/SKILL.md`]);
   });
 });
 

@@ -7,7 +7,7 @@ import { runCommand } from "../host-files";
 import { inventoryPath, readInventory, type Agent, type Inventory } from "./inventory";
 import { mcpPaths, t3Projects } from "./mcp";
 import { cliEnv, overRpc } from "./run";
-import { saysManual } from "./skills";
+import { parseFrontMatter, saysManual } from "./skills";
 
 export interface Loaded {
   skills: { name: string; path?: string; plugin?: string }[];
@@ -90,10 +90,9 @@ async function claudeSkillFolders(home: string): Promise<Map<string, string>> {
   for (const folder of await readdir(root).catch(() => [])) {
     const path = join(root, folder, "SKILL.md");
     if (!existsSync(path)) continue;
-    const text = await readFile(path, "utf8").catch(() => "");
-    const named = /^---\n[\s\S]*?^name:\s*["']?([^"'\n]+?)["']?\s*$/m.exec(text)?.[1];
+    const named = parseFrontMatter(await readFile(path, "utf8").catch(() => "")).name;
     found.set(folder, path);
-    if (named) found.set(named, path);
+    if (typeof named === "string" && named) found.set(named, path);
   }
   return found;
 }

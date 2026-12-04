@@ -12,9 +12,7 @@ import {
   symlink,
   cp,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { runCommand } from "../host-files";
 import { parseDocument } from "yaml";
 import {
   checkedTomlEdit,
@@ -24,8 +22,10 @@ import {
   readConfig,
   withoutTables,
   writeAtomically,
+  type Json,
 } from "./files";
 import type { Agent, Inventory } from "./inventory";
+import { t3Projects } from "./mcp";
 import { runCli } from "./run";
 
 export const SKILLS_CLI = "skills@1.9.0";
@@ -40,6 +40,8 @@ export interface Layout {
   instanceSkills: string[];
   skillsJson: string[];
   npmSources: string;
+  t3Settings: string;
+  t3State: string;
 }
 export type LinkAgent = Extract<Agent, "claude" | "antigravity">;
 const LINK_AGENTS: LinkAgent[] = ["claude", "antigravity"];
@@ -62,6 +64,8 @@ export function layout(home: string, instances: string[] = []): Layout {
       ...instances.map((instance) => join(instance, "config", "skills.json")),
     ],
     npmSources: join(home, "skill-sources", "npm"),
+    t3Settings: join(home, ".t3", "userdata", "settings.json"),
+    t3State: join(home, ".t3", "userdata", "statev2.sqlite"),
   };
 }
 
@@ -91,6 +95,9 @@ export interface SkillsState {
   excluded: { file: string; names: string[] }[];
   links: Record<LinkAgent, Map<string, Entry>>;
   codexOff: Set<string>;
+  codexOffNames: Set<string>;
+  t3Off: { where?: string; names: string[] }[];
+  orphans: string[];
 }
 
 const missing = (error: unknown) =>
@@ -121,11 +128,22 @@ async function filesOf(folder: string, inside = ""): Promise<Map<string, string>
   return files;
 }
 
-const frontMatter = (text: string) => /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+/** A SKILL.md's YAML front matter, or nothing when it has none that parses. */
+export function parseFrontMatter(text: string): Json {
+  const body = text.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+  const block = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(body)?.[1];
+  if (block === undefined) return {};
+  const document = parseDocument(block);
+  if (document.errors.length > 0) return {};
+  const value: unknown = document.toJS();
+  return isObject(value) ? value : {};
+}
 
 /** Claude and Antigravity keep a skill from the model when its SKILL.md says so. */
-export const saysManual = (text: string) =>
-  /^disable-model-invocation:\s*true\s*$/m.test(frontMatter(text));
+export const saysManual = (text: string) => {
+  const value = parseFrontMatter(text)["disable-model-invocation"];
+  return value === true || value === "true";
+};
 
 async function entryAt(path: string): Promise<Entry> {
   const stats = await lstat(path);
@@ -141,6 +159,39 @@ async function entryAt(path: string): Promise<Entry> {
   return { kind: "file" };
 }
 
+const gitObject = (kind: "blob" | "tree", body: Buffer) =>
+  createHash("sha1").update(`${kind} ${body.length}\0`).update(body).digest();
+
+/**
+ * The tree hash git write-tree gives a folder after git add -A, worked out without git. Every file
+ * counts, ignored ones too. `skip` leaves out one file by its path in the folder.
+ */
+async function treeHash(folder: string, skip?: string, inside = ""): Promise<Buffer | undefined> {
+  const entries: { mode: string; name: string; key: Buffer; hash: Buffer }[] = [];
+  for (const name of (await maybe(readdir(join(folder, inside)))) ?? []) {
+    const path = inside ? `${inside}/${name}` : name;
+    if (name === ".git" || path === skip) continue;
+    const at = join(folder, path);
+    const stats = await lstat(at);
+    const key = Buffer.from(stats.isDirectory() ? `${name}/` : name);
+    if (stats.isDirectory()) {
+      const hash = await treeHash(folder, skip, path);
+      if (hash) entries.push({ mode: "40000", name, key, hash });
+    } else if (stats.isSymbolicLink()) {
+      const target = await readlink(at, { encoding: "buffer" });
+      entries.push({ mode: "120000", name, key, hash: gitObject("blob", target) });
+    } else if (stats.isFile()) {
+      const mode = stats.mode & 0o100 ? "100755" : "100644";
+      entries.push({ mode, name, key, hash: gitObject("blob", await readFile(at)) });
+    }
+  }
+  // git leaves an empty folder out of its parent's tree.
+  if (entries.length === 0 && inside) return undefined;
+  entries.sort((a, b) => Buffer.compare(a.key, b.key));
+  const body = entries.flatMap(({ mode, name, hash }) => [Buffer.from(`${mode} ${name}\0`), hash]);
+  return gitObject("tree", Buffer.concat(body));
+}
+
 /**
  * The skills whose folder no longer matches the skills CLI's skillFolderHash, the git tree hash
  * of the folder it installed. Codex's agents/openai.yaml, which apply may have added, is tried
@@ -148,42 +199,44 @@ async function entryAt(path: string): Promise<Entry> {
  */
 async function editedSince(paths: Layout, skills: { name: string; hash: string }[]) {
   const edited = new Set<string>();
-  if (skills.length === 0) return edited;
-  const scratch = await mkdtemp(join(tmpdir(), "agent-inventory-tree-"));
-  try {
-    const git = async (args: string[], extra: Record<string, string> = {}) => {
-      const ran = await runCommand("git", args, {
-        cwd: scratch,
-        env: { ...process.env, ...extra },
-        seconds: 30,
-      });
-      if (ran.status !== 0) throw new Error(`git ${args[0]} failed in ${scratch}`);
-      return ran.stdout.trim();
-    };
-    const store = join(scratch, "git");
-    await git(["init", "--bare", "-q", store]);
-    for (const { name, hash } of skills) {
-      const env = {
-        GIT_DIR: store,
-        GIT_INDEX_FILE: join(scratch, `index-${name}`),
-        GIT_WORK_TREE: join(paths.canonical, name),
-      };
-      await git(["add", "-A", "."], env);
-      if ((await git(["write-tree"], env)) === hash) continue;
-      await git(["rm", "-q", "--cached", "--ignore-unmatch", "agents/openai.yaml"], env);
-      if ((await git(["write-tree"], env)) !== hash) edited.add(name);
-    }
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
+  for (const { name, hash } of skills) {
+    const folder = join(paths.canonical, name);
+    if ((await treeHash(folder))?.toString("hex") === hash) continue;
+    if ((await treeHash(folder, "agents/openai.yaml"))?.toString("hex") !== hash) edited.add(name);
   }
   return edited;
 }
 
+/** The skills T3's settings switch off, for every project and for single projects. */
+async function t3SwitchedOff(paths: Layout): Promise<SkillsState["t3Off"]> {
+  const text = await readConfig(paths.home, paths.t3Settings);
+  if (text === undefined) return [];
+  const settings = parseJson(paths.t3Settings, text);
+  const global = Array.isArray(settings.disabledSkills) ? settings.disabledSkills.map(String) : [];
+  const overrides = isObject(settings.projectSettingsOverrides)
+    ? settings.projectSettingsOverrides
+    : {};
+  const projects = t3Projects(paths.t3State);
+  const off: SkillsState["t3Off"] = global.length ? [{ names: global }] : [];
+  for (const [id, override] of Object.entries(overrides)) {
+    const switches =
+      isObject(override) && isObject(override.disabledSkills) ? override.disabledSkills : {};
+    const names = Object.entries(switches).flatMap(([name, on]) => (on === true ? [name] : []));
+    const where = projects.find((project) => project.id === id)?.folder || id;
+    if (names.length) off.push({ where, names });
+  }
+  return off;
+}
+
 export async function observeSkills(paths: Layout): Promise<SkillsState> {
   const installed = new Map<string, Installed>();
+  const orphans: string[] = [];
   for (const name of (await maybe(readdir(paths.canonical))) ?? []) {
     const text = await maybe(readFile(join(paths.canonical, name, "SKILL.md"), "utf8"));
-    if (text === undefined) continue;
+    if (text === undefined) {
+      if (!name.startsWith(".")) orphans.push(name);
+      continue;
+    }
     const policy = await maybe(
       readFile(join(paths.canonical, name, "agents", "openai.yaml"), "utf8"),
     );
@@ -217,7 +270,7 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
   const codexEntries =
     (
       (codexText ? parseTomlFile(paths.codexConfig, codexText) : {}) as {
-        skills?: { config?: { path?: string; enabled?: boolean }[] };
+        skills?: { config?: { path?: string; name?: string; enabled?: boolean }[] };
       }
     ).skills?.config ?? [];
   const antigravityReal = await maybe(realpath(paths.links.antigravity));
@@ -247,6 +300,13 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
         .filter((entry) => entry.path && entry.enabled === false)
         .map((entry) => entry.path!),
     ),
+    codexOffNames: new Set(
+      codexEntries
+        .filter((entry) => entry.name && entry.enabled === false)
+        .map((entry) => entry.name!),
+    ),
+    t3Off: await t3SwitchedOff(paths),
+    orphans,
   };
 }
 
@@ -285,6 +345,8 @@ export async function planSkills(
   const problems: string[] = [];
   const installs = new Map<string, { repo: string; commit: string; skills: string[] }>();
   const fetching = new Set<string>();
+  // A skill neither installed nor on its way gets no links, which would lead nowhere.
+  const blocked = new Set<string>();
 
   for (const skill of inventory.skills.values()) {
     const have = state.installed.get(skill.name);
@@ -306,17 +368,18 @@ export async function planSkills(
         source.kind === "folder"
           ? expand(paths.home, source.folder)
           : join(paths.npmSources, source.pkg);
-      if (source.kind === "npm" && (await maybe(lstat(from))) === undefined) {
+      const hasSkillMd =
+        (await maybe(lstat(join(from, skill.name, "SKILL.md")))) !== undefined ||
+        (await maybe(lstat(join(from, "SKILL.md")))) !== undefined;
+      if (source.kind === "npm" && !hasSkillMd) {
         if (!fetching.has(from))
           steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
         fetching.add(from);
         continue;
       }
-      if (
-        (await maybe(lstat(join(from, skill.name, "SKILL.md")))) === undefined &&
-        (await maybe(lstat(join(from, "SKILL.md")))) === undefined
-      ) {
+      if (!hasSkillMd) {
         problems.push(`${skill.name}: ${from} has no ${skill.name}/SKILL.md`);
+        if (!have) blocked.add(skill.name);
         continue;
       }
       const folder = (await maybe(lstat(join(from, skill.name)))) ? join(from, skill.name) : from;
@@ -324,6 +387,20 @@ export async function planSkills(
         steps.push({ do: "copy", skill: skill.name, from: folder });
     } else if (!have) {
       problems.push(`${skill.name} is missing; it comes from a signed-in tool: ${source.command}`);
+      blocked.add(skill.name);
+    }
+    if (skill.agents.has("codex") && state.codexOffNames.has(skill.name)) {
+      problems.push(
+        `${paths.codexConfig} switches ${skill.name} off by name, though the inventory gives it to Codex; remove that [[skills.config]] entry`,
+      );
+    }
+    const gets = (["claude", "codex"] as const).filter((agent) => skill.agents.has(agent));
+    for (const { where, names } of state.t3Off) {
+      if (gets.length === 0 || !names.some((n) => n.toLowerCase() === skill.name.toLowerCase()))
+        continue;
+      problems.push(
+        `T3's settings switch ${skill.name} off ${where ? `in project ${where}` : "everywhere"} (disabledSkills), though the inventory gives it to ${gets.join(" and ")}; switch it back on in T3's settings`,
+      );
     }
     if (have && have.manualInSkillMd !== skill.manual) {
       problems.push(
@@ -336,7 +413,7 @@ export async function planSkills(
   }
   steps.unshift(...[...installs.values()].map((group) => ({ do: "install" as const, ...group })));
 
-  for (const name of new Set([...state.installed.keys(), ...state.lock.keys()])) {
+  for (const name of new Set([...state.installed.keys(), ...state.lock.keys(), ...state.orphans])) {
     if (!inventory.skills.has(name))
       steps.push({ do: "remove", skill: name, tracked: state.lock.has(name) });
   }
@@ -349,6 +426,7 @@ export async function planSkills(
         .map((skill) => skill.name),
     );
     for (const name of want) {
+      if (blocked.has(name)) continue;
       const entry = state.links[agent].get(name);
       if (entry?.kind === "link" && entry.target === linkTarget(paths, agent, name)) continue;
       if (entry?.kind === "link") steps.push({ do: "unlink", agent, entry: name });
@@ -480,18 +558,26 @@ async function setCodexPolicy(paths: Layout, skill: string, manual: boolean) {
 }
 
 const CONFIG_PATH = /^\s*path\s*=\s*(?:"([^"\\]*)"|'([^']*)')/;
+const CONFIG_ENABLED = /^\s*enabled\s*=\s*(true|false)\b/;
 
+/**
+ * Sets the owned [[skills.config]] entries that switch skills off to `paths`. An owned entry that
+ * switches a skill on stays, unless it names one of `paths`, and every name entry stays.
+ */
 export function withCodexOff(
   file: string,
   text: string,
   owned: (path: string) => boolean,
   paths: string[],
 ): string {
+  const wanted = new Set(paths);
+  const replaced = (path: string | undefined, enabled: boolean | undefined) =>
+    path !== undefined && owned(path) && (enabled === false || wanted.has(path));
   const lines = withoutTables(text.split("\n"), (header, body) => {
     if (!header.array || header.name !== "skills.config") return false;
     const path = body.map((line) => CONFIG_PATH.exec(line)).find(Boolean);
-    const value = path?.[1] ?? path?.[2];
-    return value !== undefined && owned(value);
+    const enabled = body.map((line) => CONFIG_ENABLED.exec(line)).find(Boolean);
+    return replaced(path?.[1] ?? path?.[2], enabled ? enabled[1] === "true" : undefined);
   });
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
   for (const path of paths)
@@ -501,13 +587,22 @@ export function withCodexOff(
       `path = ${JSON.stringify(path)}`,
       "enabled = false",
     );
-  return checkedTomlEdit(file, text, `${lines.join("\n")}\n`, (document) => {
+  const after = lines.length > 0 ? `${lines.join("\n")}\n` : "";
+  return checkedTomlEdit(file, text, after, (document) => {
     const skills = isObject(document.skills) ? document.skills : {};
     const kept = (Array.isArray(skills.config) ? skills.config : []).filter(
-      (entry) => !(isObject(entry) && typeof entry.path === "string" && owned(entry.path)),
+      (entry) =>
+        !(
+          isObject(entry) &&
+          typeof entry.path === "string" &&
+          replaced(entry.path, typeof entry.enabled === "boolean" ? entry.enabled : undefined)
+        ),
     );
-    skills.config = [...kept, ...paths.map((path) => ({ path, enabled: false }))];
-    document.skills = skills;
+    const config = [...kept, ...paths.map((path) => ({ path, enabled: false }))];
+    if (config.length > 0) skills.config = config;
+    else delete skills.config;
+    if (Object.keys(skills).length > 0) document.skills = skills;
+    else delete document.skills;
   });
 }
 
