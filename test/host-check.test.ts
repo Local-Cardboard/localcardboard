@@ -140,13 +140,40 @@ const inHome = (path: string, content: string, mode?: number) =>
 const inInstance = (path: string, content: string, mode?: number) =>
   write(join(instance, path), content, mode);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
-// agy's ACP server answers initialize on one line; http: true means it takes web MCP servers.
-const agyInitialize = (http: boolean) =>
-  `${JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    result: { protocolVersion: 1, agentCapabilities: http ? { mcpCapabilities: { http } } : {} },
-  })}\n`;
+// agy's ACP server, as far as H15's probe talks to it. The reply file says whether initialize
+// advertises web MCP servers (http) and whether session/new connects to the one it is handed.
+const FAKE_ACP = `import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const read = (name) => {
+  try {
+    return readFileSync(\`\${process.env.REPLIES}/\${name}\`, "utf8");
+  } catch {
+    return "";
+  }
+};
+const status = Number(read("agy acp.status") || 0);
+if (status !== 0) process.exit(status);
+const { http = false, connects = false } = JSON.parse(read("agy acp") || "{}");
+const send = (message) =>
+  process.stdout.write(\`\${JSON.stringify({ jsonrpc: "2.0", ...message })}\\n\`);
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize")
+    send({ id, result: { protocolVersion: 1, agentCapabilities: http ? { mcpCapabilities: { http } } : {} } });
+  if (method === "authenticate") send({ id, result: {} });
+  if (method === "session/new") {
+    if (connects)
+      await fetch(params.mcpServers[0].url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      });
+    send({ id, result: { sessionId: "probe" } });
+    if (!connects) process.exit(0);
+  }
+}
+`;
+const agyAcp = (http: boolean, connects: boolean) => reply("agy acp", json({ http, connects }));
 
 const codexCache = (plugin: string, version: string) =>
   inHome(
@@ -238,11 +265,15 @@ beforeEach(async () => {
   await mkdir(join(home, ".gemini/antigravity-cli/mcp/linear"), { recursive: true });
   await mkdir(join(instance, "antigravity-acp/mcp/linear"), { recursive: true });
 
+  await write(join(root, "fake-acp.mjs"), FAKE_ACP);
   for (const command of ["t3", "codex", "agy", "claude"]) {
     await write(
       join(root, "bin", command),
       [
         "#!/bin/sh",
+        ...(command === "agy"
+          ? [`[ "$1" = acp ] && exec "${process.execPath}" "${join(root, "fake-acp.mjs")}"`]
+          : []),
         'reply="$REPLIES/$(basename "$0") $1 $2"',
         'cat "$reply" 2>/dev/null',
         'exit "$(cat "$reply.status" 2>/dev/null || echo 0)"',
@@ -251,7 +282,7 @@ beforeEach(async () => {
     );
   }
   await reply("t3 policy show", POLICY);
-  await reply("agy acp --gemini-dir", agyInitialize(false));
+  await agyAcp(false, true);
   await reply("codex mcp list", CODEX_LIST);
   await reply("codex --no-daemon debug", codexPrompt(["mcp__context7", "mcp__linear"]));
   await reply(
@@ -314,7 +345,7 @@ const fails = (id: string, text: string) => ({
 });
 
 // The fixture's layout, written as an inventory: Antigravity keeps its five servers, and
-// Codex's own Linear goes (an inventory gives Claude and Codex servers only through T3).
+// Codex's own Linear goes, since the inventory doesn't give it to Codex.
 const INVENTORY = [
   "version = 1",
   ...SERVER_NAMES.flatMap((name) => [
@@ -335,6 +366,11 @@ async function withInventory() {
   await inHome(".claude.json", "{}", 0o600);
   await mkdir(join(home, ".gemini/config/skills"), { recursive: true });
   await symlink(join(home, ".gemini/config/skills"), join(instance, "config/skills"));
+  await rm(join(instance, "config/mcp_config.json"));
+  await symlink(
+    join(home, ".gemini/config/mcp_config.json"),
+    join(instance, "config/mcp_config.json"),
+  );
   await inHome(
     ".codex/config.toml",
     CODEX_TOML.replace('[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n', ""),
@@ -376,11 +412,9 @@ describe("host:check", () => {
 
     beforeEach(withInventory);
 
-    describe.each([
-      ["standalone Antigravity", (body: string) => inHome(".gemini/config/mcp_config.json", body)],
-      ["T3 Antigravity", (body: string) => inInstance("config/mcp_config.json", body)],
-    ])("H15 reads the disabled field in %s", (provider, writeConfig) => {
-      const file = provider === "T3 Antigravity" ? `${INSTANCE_ID}/config` : ".gemini/config";
+    describe("H15 reads the disabled field in Antigravity's shared mcp_config.json", () => {
+      const file = ".gemini/config";
+      const writeConfig = (body: string) => inHome(".gemini/config/mcp_config.json", body);
       it.each([
         ["omitted", undefined, false],
         ["false", false, false],
@@ -412,6 +446,17 @@ describe("host:check", () => {
           disabled ? [fails("H15", `${file}/mcp_config.json gets`)] : [],
         );
       });
+    });
+
+    it("fails a T3 instance that holds its own mcp_config.json instead of the link", async () => {
+      await rm(join(instance, "config/mcp_config.json"));
+      await inInstance("config/mcp_config.json", json({ mcpServers: SERVERS }), 0o600);
+      expect((await findings()).problems).toEqual([
+        fails(
+          "H15",
+          `${INSTANCE_ID}/config/mcp_config.json to ${home}/.gemini/config/mcp_config.json`,
+        ),
+      ]);
     });
 
     it("passes when the agents match the inventory", async () => {
@@ -1578,19 +1623,48 @@ describe("host:check", () => {
       ]);
     });
 
-    it("warns once agy takes web MCP servers from T3", async () => {
-      await reply("agy acp --gemini-dir", agyInitialize(true));
-      expect((await findings({ live: true })).problems).toEqual([
-        {
-          verdict: "warn",
+    it.each([
+      [false, "though its initialize does not advertise mcpCapabilities.http"],
+      [true, "in session/new"],
+    ])(
+      "passes an agy that connects to a web server T3 hands it (advertised: %s)",
+      async (http, text) => {
+        await agyAcp(http, true);
+        const live = (await findings({ live: true })).all.filter(({ id }) => id === "H15");
+        expect(live).toContainEqual({
+          verdict: "ok",
           id: "H15",
-          text: expect.stringContaining("agy now takes web MCP servers"),
-        },
-      ]);
+          text: expect.stringContaining(text),
+        });
+      },
+    );
+
+    it("passes an agy that ignores web servers while the inventory keeps them in its own config", async () => {
+      await withInventory();
+      await agyAcp(false, false);
+      const { problems, all } = await findings({ live: true });
+      expect(problems).toEqual([]);
+      expect(all).toContainEqual({
+        verdict: "ok",
+        id: "H15",
+        text: expect.stringContaining("agy ignores web MCP servers T3 hands it"),
+      });
+    });
+
+    it("fails an agy that ignores web servers the inventory sends it over T3", async () => {
+      await withInventory();
+      await inHome(
+        ".agents/inventory.toml",
+        `${INVENTORY}\n[mcp.docs]\nurl = "https://docs.example/mcp"\nsign_in = "oauth"\nclaude = "t3"\ncodex = "t3"\nantigravity = "t3"\n`,
+      );
+      await agyAcp(false, false);
+      expect((await findings({ live: true })).problems).toContainEqual(
+        fails("H15", "yet the inventory sends docs to Antigravity over T3"),
+      );
     });
 
     it("fails when agy's ACP server gives no answer", async () => {
-      await reply("agy acp --gemini-dir", "", 1);
+      await reply("agy acp", "", 1);
       expect((await findings({ live: true })).problems).toMatchObject([
         fails("H15", "could not run: agy acp"),
       ]);

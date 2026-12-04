@@ -531,6 +531,7 @@ export default defineConfig({
         "src/lib/http-client/moxfield.ts",
         "src/lib/http-client/scryfall-transport.ts",
         "src/lib/moxfield/deck.ts",
+        "src/tools/agent-inventory/probe-server.ts",
       ],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(TRANSPORT_IMPORTS, UI_SDK_IMPORTS)],
@@ -544,6 +545,16 @@ export default defineConfig({
       files: ["src/lib/moxfield/deck.ts"],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(NETWORK_IMPORTS, UI_SDK_IMPORTS)],
+      },
+    },
+    {
+      // A loopback server that waits for an agent to connect; it sends no request out.
+      files: ["src/tools/agent-inventory/probe-server.ts"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          restrictedImports({ paths: [], patterns: [MOXFIELD_IMPORT] }, UI_SDK_IMPORTS),
+        ],
       },
     },
     {

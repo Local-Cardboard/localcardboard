@@ -135,7 +135,8 @@ export type PluginStep =
   | { do: "codex-remove"; id: string }
   | { do: "codex-marketplace-remove"; name: string }
   | { do: "antigravity-uninstall"; name: string }
-  | { do: "antigravity-unlink"; folder: string; name: string };
+  | { do: "antigravity-unlink"; folder: string; name: string }
+  | { do: "antigravity-remove-dir"; folder: string; name: string };
 
 export interface PluginsPlan {
   steps: PluginStep[];
@@ -228,10 +229,8 @@ export function planPlugins(inventory: Inventory, state: PluginState): PluginsPl
   for (const { folder, plugins } of instances) {
     for (const [name, kind] of plugins) {
       if (agy.has(name)) continue;
-      if (kind !== "folder" && !global?.plugins.has(name))
-        steps.push({ do: "antigravity-unlink", folder, name });
-      if (kind === "folder")
-        problems.push(`Antigravity: ${join(folder, name)} is a plugin the inventory doesn't list`);
+      if (kind === "folder") steps.push({ do: "antigravity-remove-dir", folder, name });
+      else if (!global?.plugins.has(name)) steps.push({ do: "antigravity-unlink", folder, name });
     }
   }
   return { steps, problems };
@@ -255,6 +254,8 @@ export function describePluginStep(step: PluginStep): string {
       return `Antigravity: uninstall plugin ${step.name}`;
     case "antigravity-unlink":
       return `Antigravity: remove the instance's link ${join(step.folder, step.name)}`;
+    case "antigravity-remove-dir":
+      return `Antigravity: remove the instance's plugin folder ${join(step.folder, step.name)}, which the inventory doesn't list`;
   }
 }
 
@@ -298,5 +299,7 @@ export async function runPluginStep(paths: PluginPaths, step: PluginStep, env: N
       return void (await cli("agy", ["plugin", "uninstall", step.name]));
     case "antigravity-unlink":
       return rm(join(step.folder, step.name), { force: true });
+    case "antigravity-remove-dir":
+      return rm(join(step.folder, step.name), { recursive: true, force: true });
   }
 }

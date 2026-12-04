@@ -885,14 +885,26 @@ const CHECKS: Check[] = [
   {
     id: "H15",
     live: true,
-    async run({ env }) {
+    async run({ env, home, text }) {
+      const { advertised, accepted } = await agyTakesWebServers(env);
+      if (accepted)
+        return [
+          ok(
+            `agy connects to a web MCP server T3 hands it in session/new${advertised ? "" : ", though its initialize does not advertise mcpCapabilities.http"}`,
+          ),
+        ];
+      const inventory = await text(inventoryPath(home));
+      const overT3 = [...(inventory ? parseInventory(inventory).mcp.values() : [])]
+        .filter(({ routes }) => routes.antigravity?.via === "t3")
+        .filter(({ routes }) => routes.antigravity?.transport.kind === "web")
+        .map(({ name }) => name);
       return [
-        (await agyTakesWebServers(env))
-          ? warn(
-              "agy now takes web MCP servers from T3 (its initialize reports mcpCapabilities.http): Antigravity's own routes in the inventory could move to T3, once a server T3 hands over no longer loads every tool up front (agy 1.5.20 does, which would overflow its 20,000-token budget)",
+        overT3.length === 0
+          ? ok(
+              "agy ignores web MCP servers T3 hands it, and the inventory keeps Antigravity's web servers in its own config",
             )
-          : ok(
-              "agy still takes only local MCP servers from T3, so Antigravity's web servers stay in its own mcp_config.json",
+          : fail(
+              `agy ignores web MCP servers T3 hands it, yet the inventory sends ${overT3.join(", ")} to Antigravity over T3; give Antigravity its own route for them`,
             ),
       ];
     },

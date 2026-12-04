@@ -1,0 +1,63 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { isObject, type Json } from "./files";
+
+/**
+ * A web MCP server on the loopback address that answers initialize and tools/list, for seeing
+ * whether an agent connects to a server it is handed. It sends nothing out.
+ */
+export async function probeServer() {
+  let connect = () => {};
+  const connected = new Promise<true>((done) => (connect = () => done(true)));
+  const server = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => (body += chunk));
+    request.on("end", () => {
+      connect();
+      let message: Json = {};
+      try {
+        message = JSON.parse(body) as Json;
+      } catch {
+        return void response.writeHead(405).end();
+      }
+      if (message.id === undefined) return void response.writeHead(202).end();
+      const params = isObject(message.params) ? message.params : {};
+      const result =
+        message.method === "initialize"
+          ? {
+              protocolVersion: params.protocolVersion ?? "2025-06-18",
+              capabilities: { tools: {} },
+              serverInfo: { name: "inventory-probe", version: "1" },
+            }
+          : message.method === "tools/list"
+            ? {
+                tools: [{ name: "ping", description: "Answers.", inputSchema: { type: "object" } }],
+              }
+            : {};
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+  });
+  await new Promise<void>((done, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", done);
+  });
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+    reached: async (seconds: number) => {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<false>((done) => (timer = setTimeout(done, seconds * 1000, false)));
+      try {
+        return await Promise.race([connected, late]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    close: () => {
+      server.closeAllConnections();
+      return new Promise<void>((done) => server.close(() => done()));
+    },
+  };
+}

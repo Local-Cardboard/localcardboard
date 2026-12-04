@@ -8,6 +8,7 @@ import {
   readlink,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -22,7 +23,9 @@ import {
   describeMcpStep,
   mcpPaths,
   planMcp,
+  runMcpStep,
   withCodexApps,
+  withCodexServer,
   type McpState,
 } from "../src/tools/agent-inventory/mcp";
 import { planPlugins, type PluginState } from "../src/tools/agent-inventory/plugins";
@@ -57,9 +60,9 @@ describe("reading the inventory", () => {
       /listed under two sources/,
     ],
     [
-      "a web server sent to Antigravity over T3",
+      "a web server on T3's list for Antigravity only",
       `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "oauth"\nantigravity = "t3"\n`,
-      /only local \(stdio\) servers from T3/,
+      /each of them needs t3/,
     ],
     [
       "an API key in an agent's own config",
@@ -67,9 +70,19 @@ describe("reading the inventory", () => {
       /can't hold T3's secret/,
     ],
     [
-      "Claude keeping a server of its own",
-      `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "oauth"\nclaude = "own"\n`,
-      /Claude and Codex take every server from T3's list/,
+      "an API key in Claude's own config",
+      `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "key"\nheader = { name = "Authorization" }\nclaude = "own"\n`,
+      /claude's own config can't hold T3's secret/,
+    ],
+    [
+      "a project limit on Codex's own config",
+      `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "oauth"\nproject = "~/repo"\ncodex = "own"\n`,
+      /project limits only T3's list, not codex's own config/,
+    ],
+    [
+      "a local server Antigravity keeps for itself while T3's list holds it",
+      `[mcp.local]\ncommand = "npx"\nsign_in = "none"\nclaude = "t3"\ncodex = "t3"\nantigravity = "own"\n`,
+      /each of them needs t3/,
     ],
     [
       "a web server on T3's list for Claude only",
@@ -93,6 +106,23 @@ describe("reading the inventory", () => {
     ],
   ])("refuses %s", (_, body, message) => {
     expect(() => parseInventory(`version = 1\n${body}`)).toThrow(message);
+  });
+
+  it.each([
+    [
+      "a server Claude and Codex keep in their own configs",
+      `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "oauth"\nclaude = "own"\ncodex = "own"\n`,
+    ],
+    [
+      "a web server on T3's list that Antigravity keeps in its own config",
+      `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "oauth"\nclaude = "t3"\ncodex = "t3"\nantigravity = "own"\n`,
+    ],
+    [
+      "a web server on T3's list for all three",
+      `[mcp.web]\nurl = "https://example.com/mcp"\nsign_in = "oauth"\nclaude = "t3"\ncodex = "t3"\nantigravity = "t3"\n`,
+    ],
+  ])("takes %s", (_, body) => {
+    expect(() => parseInventory(`version = 1\n${body}`)).not.toThrow();
   });
 });
 
@@ -230,6 +260,7 @@ sign_in = "key"
 header = { name = "Authorization", prefix = "Bearer " }
 claude = "t3"
 codex = "t3"
+antigravity = "t3"
 
 [mcp.knip]
 command = "npx"
@@ -242,12 +273,19 @@ antigravity = "t3"
 `);
   const paths = mcpPaths("/h", ["/h/instance"]);
   const repo = { id: "p1", folder: "/h/repo" };
+  const paper = { kind: "web" as const, url: "https://mcp.paper.design/" };
   const state = (change: Partial<McpState> = {}): McpState => ({
     projects: [repo],
     t3: [],
-    claude: [{ name: "paper" }, { name: "linear-server" }, { name: "knip", folder: "/h/repo" }],
-    codex: ["paper"],
+    claude: [
+      { name: "paper", transport: paper, extra: false },
+      { name: "linear-server", transport: paper, extra: false },
+      { name: "knip", folder: "/h/repo", extra: false },
+    ],
+    claudeOff: [],
+    codex: [{ name: "paper", transport: paper, extra: false, enabled: true }],
     codexApps: { on: true, tables: 0 },
+    caches: [],
     antigravity: [
       {
         file: "/h/.gemini/config/mcp_config.json",
@@ -310,9 +348,9 @@ antigravity = "t3"
       },
       { do: "claude-remove", name: "linear-server", folder: undefined, signsInAgain: false },
       {
-        do: "antigravity-write",
-        file: "/h/instance/config/mcp_config.json",
-        servers: { paper: { serverUrl: "https://mcp.paper.design/" } },
+        do: "antigravity-link",
+        link: "/h/instance/config/mcp_config.json",
+        target: "/h/.gemini/config/mcp_config.json",
       },
     ]);
   });
@@ -358,7 +396,7 @@ antigravity = "t3"
     );
     expect(
       steps.map(
-        (step) => `${step.do} ${"file" in step ? step.file : "name" in step ? step.name : step.on}`,
+        (step) => `${step.do} ${"link" in step ? step.link : "name" in step ? step.name : step.do}`,
       ),
     ).toEqual([
       "t3-remove old",
@@ -366,7 +404,7 @@ antigravity = "t3"
       "claude-remove linear-server",
       "claude-remove knip",
       "codex-remove paper",
-      "antigravity-write /h/instance/config/mcp_config.json",
+      "antigravity-link /h/instance/config/mcp_config.json",
     ]);
     // Claude's `mcp remove` deletes the stored sign-in, so the plan says so for a sign-in server.
     expect(steps.filter((step) => step.do === "claude-remove").map(describeMcpStep)).toEqual([
@@ -383,12 +421,282 @@ antigravity = "t3"
   });
 });
 
+describe("an agent's own MCP servers", () => {
+  const inventory = parseInventory(`version = 1
+[mcp.linear]
+url = "https://mcp.linear.app/mcp"
+sign_in = "oauth"
+claude = "own"
+codex = "own"
+
+[mcp.context7]
+url = "https://mcp.context7.com/mcp"
+sign_in = "oauth"
+claude = "t3"
+codex = "t3"
+antigravity = "own"
+
+[account]
+servers = { antigravity = ["mobbin"] }
+why = "test"
+`);
+  const linear = { kind: "web" as const, url: "https://mcp.linear.app/mcp" };
+  const context7 = { kind: "web" as const, url: "https://mcp.context7.com/mcp" };
+  const canonical = "/h/.gemini/config/mcp_config.json";
+  const state = (change: Partial<McpState> = {}): McpState => ({
+    projects: [],
+    t3: [{ name: "context7", enabled: true, transport: context7, headers: [], env: [] }],
+    claude: [{ name: "linear", transport: linear, extra: false }],
+    claudeOff: [],
+    codex: [{ name: "linear", transport: linear, extra: false, enabled: true }],
+    codexApps: { on: true, tables: 0 },
+    antigravity: [
+      {
+        file: canonical,
+        exists: true,
+        servers: new Map([["context7", { transport: context7, disabled: false, extra: false }]]),
+      },
+      {
+        file: "/h/instance/config/mcp_config.json",
+        exists: true,
+        link: canonical,
+        servers: new Map([["context7", { transport: context7, disabled: false, extra: false }]]),
+      },
+    ],
+    caches: [],
+    ...change,
+  });
+  const plan = (change: Partial<McpState> = {}) =>
+    planMcp(mcpPaths("/h", ["/h/instance"]), inventory, state(change));
+
+  it("leaves matching entries alone", () => {
+    expect(plan()).toEqual({ steps: [], problems: [] });
+  });
+
+  it("adds a missing entry, and replaces a wrong, switched-off or header-holding one", () => {
+    expect(plan({ claude: [], codex: [] }).steps).toEqual([
+      {
+        do: "claude-add",
+        name: "linear",
+        server: { type: "http", url: "https://mcp.linear.app/mcp" },
+        signIn: "oauth",
+      },
+      { do: "codex-add", name: "linear", transport: linear, signIn: "oauth" },
+    ]);
+    const old = { kind: "web" as const, url: "https://old.example/mcp" };
+    expect(
+      plan({
+        claude: [{ name: "linear", transport: old, extra: false }],
+        codex: [{ name: "linear", transport: linear, extra: false, enabled: false }],
+      }).steps.map((step) => step.do),
+    ).toEqual(["claude-remove", "claude-add", "codex-add"]);
+    expect(
+      plan({ codex: [{ name: "linear", transport: linear, extra: true, enabled: true }] }).steps,
+    ).toEqual([{ do: "codex-add", name: "linear", transport: linear, signIn: "oauth" }]);
+  });
+
+  it("drops a copy local to one project, which would shadow the user-wide entry there", () => {
+    expect(
+      plan({
+        claude: [...state().claude, { name: "linear", folder: "/h/repo", extra: false }],
+      }).steps,
+    ).toEqual([{ do: "claude-remove", name: "linear", folder: "/h/repo", signsInAgain: true }]);
+  });
+
+  it("names a server Claude switches off in a project", () => {
+    expect(plan({ claudeOff: [{ name: "linear", folder: "/h/repo" }] }).problems).toEqual([
+      "Claude switches linear off for /h/repo (disabledMcpServers in ~/.claude.json), though the inventory gives it to Claude; switch it on with /mcp there",
+    ]);
+  });
+
+  it("removes T3's entry once each agent keeps its own", () => {
+    const t3 = [
+      ...state().t3,
+      { name: "linear", enabled: true, transport: linear, headers: [], env: [] },
+    ];
+    expect(plan({ t3 }).steps).toEqual([{ do: "t3-remove", name: "linear", project: undefined }]);
+  });
+
+  it("prunes the tool lists Antigravity keeps for servers it no longer gets", () => {
+    const dir = "/h/instance/antigravity-acp/mcp";
+    const caches = ["context7", "linear", "mobbin", "old"].map((name) => ({ dir, name }));
+    expect(plan({ caches }).steps).toEqual([
+      { do: "antigravity-prune-cache", dir, name: "linear" },
+      { do: "antigravity-prune-cache", dir, name: "old" },
+    ]);
+  });
+
+  it("writes the shared file once and links each T3 instance to it", () => {
+    const [shared, instance] = state().antigravity;
+    if (!shared || !instance) throw new Error("fixture");
+    const { link: _link, ...regular } = instance;
+    expect(
+      plan({ antigravity: [{ ...shared, exists: false, servers: new Map() }, regular] }).steps,
+    ).toEqual([
+      {
+        do: "antigravity-write",
+        file: canonical,
+        servers: { context7: { serverUrl: "https://mcp.context7.com/mcp" } },
+      },
+      { do: "antigravity-link", link: "/h/instance/config/mcp_config.json", target: canonical },
+    ]);
+  });
+});
+
+describe("linking a T3 instance's MCP list", () => {
+  it("replaces the instance's file with a link, clearing what a stopped run left", async () => {
+    const link = join(home, "instance/config/mcp_config.json");
+    const target = join(home, ".gemini/config/mcp_config.json");
+    await put("instance/config/mcp_config.json", "{}");
+    await put("instance/config/mcp_config.json.inventory-link", "left by a stopped run");
+    const step = { do: "antigravity-link" as const, link, target };
+    await runMcpStep(mcpPaths(home, [join(home, "instance")]), step, process.env);
+    await runMcpStep(mcpPaths(home, [join(home, "instance")]), step, process.env);
+    expect(await readlink(link)).toBe(target);
+    expect(await readdir(join(home, "instance/config"))).toEqual(["mcp_config.json"]);
+  });
+});
+
+describe("Codex's own server entry", () => {
+  const web = { kind: "web" as const, url: "https://mcp.linear.app/mcp" };
+
+  it("replaces the whole table in place, keeps the rest, and changes nothing the second time", () => {
+    const text = [
+      "# kept",
+      'model = "x"',
+      "",
+      '[mcp_servers."linear"]',
+      'url = "https://old.example/"',
+      "enabled = false",
+      "",
+      "[mcp_servers.linear.http_headers]",
+      'X-Key = "value"',
+      "",
+      "[mcp_servers.other]",
+      'command = "npx"',
+      "",
+    ].join("\n");
+    const once = withCodexServer("config.toml", text, "linear", web);
+    expect(once).toBe(
+      [
+        "# kept",
+        'model = "x"',
+        "",
+        "[mcp_servers.other]",
+        'command = "npx"',
+        "",
+        "[mcp_servers.linear]",
+        'url = "https://mcp.linear.app/mcp"',
+        "",
+      ].join("\n"),
+    );
+    expect(withCodexServer("config.toml", once, "linear", web)).toBe(once);
+  });
+
+  it("writes a local server's command and arguments into an empty file", () => {
+    const stdio = { kind: "stdio" as const, command: "npx", args: ["-y", "pkg@1"] };
+    expect(withCodexServer("config.toml", "", "local", stdio)).toBe(
+      '[mcp_servers.local]\ncommand = "npx"\nargs = ["-y","pkg@1"]\n',
+    );
+  });
+});
+
+describe("applying an agent's own servers", () => {
+  const instance = ".t3/userdata/providers/antigravity/abc";
+  const inventory = parseInventory(`version = 1
+[mcp.linear]
+url = "https://mcp.linear.app/mcp"
+sign_in = "oauth"
+claude = "own"
+codex = "own"
+
+[mcp.paper]
+url = "https://mcp.paper.design/"
+sign_in = "oauth"
+antigravity = "own"
+`);
+  // Claude's CLI, cut down to the two MCP calls apply and rollback make.
+  const fakeClaude = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(process.env.HOME, "claude-calls"), args.join(" ") + "\\n");
+const file = path.join(process.env.HOME, ".claude.json");
+const config = JSON.parse(fs.readFileSync(file, "utf8"));
+config.mcpServers = config.mcpServers || {};
+if (args[1] === "add-json") config.mcpServers[args[2]] = JSON.parse(args[3]);
+else if (args[1] === "remove") delete config.mcpServers[args[2]];
+fs.writeFileSync(file, JSON.stringify(config));
+`;
+
+  it("adds Claude's and Codex's entries, links the instance, prunes stale lists, and rolls back", async () => {
+    await put("bin/claude", fakeClaude);
+    await chmod(join(home, "bin/claude"), 0o755);
+    const env = { ...process.env, PATH: `${join(home, "bin")}:${process.env.PATH}` };
+    await put(".claude.json", JSON.stringify({ mcpServers: {} }));
+    await put(
+      ".codex/config.toml",
+      '[mcp_servers.linear]\nurl = "https://old.example/"\nenabled = false\n',
+    );
+    await put(
+      `${instance}/config/mcp_config.json`,
+      JSON.stringify({ mcpServers: { old: { serverUrl: "https://old.example/" } } }),
+    );
+    await put(`${instance}/antigravity-acp/mcp/old/tool.json`, "{}");
+    await put(`${instance}/antigravity-acp/mcp/paper/tool.json`, "{}");
+    await put(".gemini/antigravity-cli/mcp/old/tool.json", "{}");
+    await put(`${instance}/config/plugins/stray/plugin.json`, "{}");
+    const paths = await pathsFor(home);
+    const before = await snapshot(home);
+    const { steps } = await plan(paths, inventory, ["mcp", "plugins"]);
+    const folder = await backup(paths, join(home, "backups", "b"), undoFor(steps));
+
+    const done = await apply(paths, inventory, env, () => {}, ["mcp", "plugins"]);
+
+    expect(done).toEqual({ problems: [], forAgent: [] });
+    const claude = JSON.parse(await readFile(join(home, ".claude.json"), "utf8"));
+    expect(claude.mcpServers).toEqual({
+      linear: { type: "http", url: "https://mcp.linear.app/mcp" },
+    });
+    expect(await readFile(join(home, ".codex/config.toml"), "utf8")).toBe(
+      '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\n',
+    );
+    const shared = join(home, ".gemini/config/mcp_config.json");
+    expect(await readlink(join(home, instance, "config/mcp_config.json"))).toBe(shared);
+    expect(JSON.parse(await readFile(shared, "utf8"))).toEqual({
+      mcpServers: { paper: { serverUrl: "https://mcp.paper.design/" } },
+    });
+    expect(await exists(`${instance}/antigravity-acp/mcp/old`)).toBe(false);
+    expect(await exists(".gemini/antigravity-cli/mcp/old")).toBe(false);
+    expect(await exists(`${instance}/antigravity-acp/mcp/paper`)).toBe(true);
+    expect(await exists(`${instance}/config/plugins/stray`)).toBe(false);
+    expect((await plan(paths, inventory, ["mcp", "plugins"])).steps).toEqual([]);
+
+    expect(await rollback(paths, folder, env)).toEqual({ differences: [], forAgent: [] });
+    expect(await snapshot(home)).toEqual(before);
+    expect((await lstat(join(home, instance, "config/mcp_config.json"))).isFile()).toBe(true);
+    expect(await exists(`${instance}/antigravity-acp/mcp/old/tool.json`)).toBe(true);
+    expect(await exists(".gemini/antigravity-cli/mcp/old/tool.json")).toBe(true);
+    expect(await exists(`${instance}/config/plugins/stray/plugin.json`)).toBe(true);
+    expect(JSON.parse(await readFile(join(home, ".claude.json"), "utf8")).mcpServers).toEqual({});
+  });
+});
+
 describe("Codex's ChatGPT apps", () => {
   const plan = (on: boolean, codexApps: McpState["codexApps"]) =>
     planMcp(
       mcpPaths("/h", []),
       parseInventory(`version = 1\n[codex-apps]\non = ${on}\nwhy = "test"\n`),
-      { projects: [], t3: [], claude: [], codex: [], codexApps, antigravity: [] },
+      {
+        projects: [],
+        t3: [],
+        claude: [],
+        claudeOff: [],
+        codex: [],
+        codexApps,
+        antigravity: [],
+        caches: [],
+      },
     ).steps;
 
   it("switches them off, leftover app tables included, and back on", () => {
@@ -497,6 +805,16 @@ codex = ["mem0-plugins"]
     ]);
   });
 
+  it("removes an unlisted plugin folder from T3's instance, and keeps a listed one", () => {
+    const found = state();
+    found.antigravity[1]?.plugins.set("mem0", "folder").set("stray", "folder");
+    const { steps, problems } = planPlugins(inventory, found);
+    expect(problems).toEqual([]);
+    expect(steps.filter((step) => step.do === "antigravity-remove-dir")).toEqual([
+      { do: "antigravity-remove-dir", folder: "/h/instance/config/plugins", name: "stray" },
+    ]);
+  });
+
   it("names a listed plugin that is missing or off", () => {
     const missing = state();
     missing.claude.enabled.set("mem0@mem0-plugins", false);
@@ -537,11 +855,11 @@ why = "test"
 `);
   const instance = ".t3/userdata/providers/antigravity/abc";
   const at = (path: string) => join(home, instance, path);
-  const report = (output: unknown) =>
+  const report = (output: unknown, started?: Date) =>
     verify(
       home,
       inventory,
-      { antigravity: { id: "t", output } },
+      { antigravity: { id: "t", output, started } },
       join(home, "checks"),
       process.env,
     );
@@ -562,13 +880,16 @@ why = "test"
   });
 
   const skill = (name: string, path: string) => ({ name, path: at(path) });
+  const server = (name: string, eager = 2, lazy = 0) => ({ name, eager, lazy });
   const listing = () => ({
     skills: [
       skill("beta", "config/skills/beta/SKILL.md"),
       skill("status", "config/plugins/mem0/skills/status/SKILL.md"),
       skill("guide", "antigravity-acp/builtin/skills/guide/SKILL.md"),
     ],
-    mcpServers: ["paper", "mem0_mem0", "t3-code"],
+    excludedSkills: [],
+    mcpServers: [server("paper"), server("mem0_mem0"), server("t3-code")],
+    t3CodeTools: ["delegate_task", "t3_thread_read"],
   });
 
   it("matches a report that holds the model's skills, its plugins' and its servers", async () => {
@@ -585,13 +906,45 @@ why = "test"
 
   it("finds a manual-only skill offered to the model and a server that didn't load", async () => {
     const [found] = await report({
+      ...listing(),
       skills: [...listing().skills, skill("alpha", "config/skills/alpha/SKILL.md")],
-      mcpServers: ["mem0_mem0", "t3-code"],
+      mcpServers: [server("mem0_mem0"), server("t3-code")],
     });
     expect(found).toMatchObject({
       missing: ["server paper"],
       unexplained: ["skill alpha is manual-only, yet offered to the model"],
     });
+  });
+
+  it("names a skill left out for the context budget, a server with no tools, and a lost delegate_task", async () => {
+    const [found] = await report({
+      ...listing(),
+      skills: listing().skills.filter((s) => s.name !== "beta"),
+      excludedSkills: ["beta"],
+      mcpServers: [server("paper", 0, 0), server("mem0_mem0"), server("t3-code", 4, 0)],
+      t3CodeTools: ["t3_thread_read"],
+    });
+    expect(found).toMatchObject({
+      missing: ["skill beta (left out to fit the agent's context budget)"],
+      notConnected: [
+        "paper: no tools",
+        "t3-code: delegate_task is not among the tools it can call",
+      ],
+    });
+  });
+
+  it("names a server whose tool cache is older than the session", async () => {
+    const cache = at("antigravity-acp/mcp/paper");
+    await mkdir(cache, { recursive: true });
+    const before = new Date(Date.now() - 60_000);
+    await utimes(cache, before, before);
+    const [stale] = await report(listing(), new Date());
+    expect(stale?.notConnected).toEqual([
+      "paper: its tool cache is older than this session, so it didn't connect (an expired sign-in looks like this)",
+    ]);
+    await utimes(cache, new Date(), new Date());
+    const [fresh] = await report(listing(), before);
+    expect(fresh?.notConnected).toEqual([]);
   });
 
   it("refuses a report naming a skill that isn't there", async () => {
@@ -677,13 +1030,22 @@ antigravity = "own"
     headers: [],
     env: [],
   };
+  const paper = { kind: "web" as const, url: "https://mcp.paper.design/" };
   const state = (change: Partial<McpState>): McpState => ({
     projects: [],
     t3: [],
     claude: [],
+    claudeOff: [],
     codex: [],
     codexApps: { on: true, tables: 0 },
-    antigravity: [],
+    antigravity: [
+      {
+        file: "/h/.gemini/config/mcp_config.json",
+        exists: true,
+        servers: new Map([["paper", { transport: paper, disabled: false, extra: false }]]),
+      },
+    ],
+    caches: [],
     ...change,
   });
 
@@ -700,7 +1062,9 @@ antigravity = "own"
       state({
         projects: [{ id: "p1", folder: "/h/repo" }],
         t3: [{ ...knip, project: { id: "p1", folder: "/h/repo" } }],
-        claude: [{ name: "old", folder: "/h/repo/sub", unreachable: "the folder is gone" }],
+        claude: [
+          { name: "old", folder: "/h/repo/sub", unreachable: "the folder is gone", extra: false },
+        ],
       }),
     );
     expect(steps).toEqual([]);
@@ -711,7 +1075,6 @@ antigravity = "own"
 
   it("rewrites an Antigravity entry that holds more than its address", () => {
     const file = "/h/.gemini/config/mcp_config.json";
-    const paper = { kind: "web" as const, url: "https://mcp.paper.design/" };
     const { steps } = planMcp(
       mcpPaths("/h", []),
       inventory,

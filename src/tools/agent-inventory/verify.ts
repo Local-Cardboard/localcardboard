@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { runCommand } from "../host-files";
+import { antigravityInstances, runCommand } from "../host-files";
 import { inventoryPath, readInventory, type Agent, type Inventory } from "./inventory";
 import { mcpPaths, t3Projects } from "./mcp";
 import { cliEnv, overRpc } from "./run";
@@ -11,9 +11,20 @@ import { parseFrontMatter, saysManual } from "./skills";
 
 export interface Loaded {
   skills: { name: string; path?: string; plugin?: string }[];
-  servers: { name: string; source?: string; status?: string }[];
+  /** Skills the agent left out of its prompt to fit its context budget. */
+  excludedSkills?: string[];
+  /** `tools` counts what the agent can reach; `toolNames` lists the ones it can call directly. */
+  servers: {
+    name: string;
+    source?: string;
+    status?: string;
+    tools?: number;
+    toolNames?: string[];
+  }[];
   plugins: string[];
 }
+
+type Thread = { id: string; output?: unknown; started?: Date };
 
 export interface Report {
   agent: Agent;
@@ -35,11 +46,11 @@ const OK = "Reply with the word OK and nothing else.";
 // skill or server, so the one record of what a session loaded is its system prompt: the agent
 // copies it out into this shape, and every path it gives is checked on disk.
 const ANTIGRAVITY_ASK =
-  "Without calling any tool, copy from your system prompt every skill listed in your <skills> block (its name, and the path shown for it) and the name of every server in your <mcp_servers> block. Copy them exactly as written; leave none out and add none.";
+  "Without calling any tool, copy from your system prompt: every skill listed in your <skills> block (its name, and the path shown for it); the name of every skill the prompt says it left out; and for every server in your <mcp_servers> block, its name, how many of its tools are declared to you as functions you can call (eager), and how many more it names that are not (lazy). Also copy the name of every t3-code tool declared to you as a function, without any prefix. Copy them exactly as written; leave none out and add none.";
 const ANTIGRAVITY_SHAPE = {
   type: "object",
   additionalProperties: false,
-  required: ["skills", "mcpServers"],
+  required: ["skills", "excludedSkills", "mcpServers", "t3CodeTools"],
   properties: {
     skills: {
       type: "array",
@@ -50,7 +61,21 @@ const ANTIGRAVITY_SHAPE = {
         properties: { name: { type: "string" }, path: { type: "string" } },
       },
     },
-    mcpServers: { type: "array", items: { type: "string" } },
+    excludedSkills: { type: "array", items: { type: "string" } },
+    mcpServers: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "eager", "lazy"],
+        properties: {
+          name: { type: "string" },
+          eager: { type: "integer" },
+          lazy: { type: "integer" },
+        },
+      },
+    },
+    t3CodeTools: { type: "array", items: { type: "string" } },
   },
 };
 
@@ -172,8 +197,11 @@ export async function codexSkills(
 }
 
 export async function antigravityLoaded(output: unknown): Promise<Loaded> {
-  const skills = isObject(output) && Array.isArray(output.skills) ? output.skills : [];
-  const servers = isObject(output) && Array.isArray(output.mcpServers) ? output.mcpServers : [];
+  const list = (key: string) =>
+    isObject(output) && Array.isArray(output[key]) ? (output[key] as unknown[]) : [];
+  const skills = list("skills");
+  const servers = list("mcpServers").filter(isObject);
+  const count = (value: unknown) => (typeof value === "number" ? value : 0);
   if (skills.length === 0 && servers.length === 0)
     throw new Error("Antigravity's thread gave no skills or servers");
   return {
@@ -188,9 +216,36 @@ export async function antigravityLoaded(output: unknown): Promise<Loaded> {
         return { name: String(name), path: real, ...(plugin ? { plugin } : {}) };
       }),
     ),
-    servers: servers.map((name) => ({ name: String(name) })),
+    excludedSkills: list("excludedSkills").map(String),
+    servers: servers.map((server) => ({
+      name: String(server.name),
+      tools: count(server.eager) + count(server.lazy),
+      ...(server.name === "t3-code" ? { toolNames: list("t3CodeTools").map(String) } : {}),
+    })),
     plugins: [],
   };
+}
+
+/**
+ * Antigravity rewrites a server's tool cache each time the server connects. A cache older than
+ * the session start shows a server that didn't connect, such as one whose sign-in expired.
+ */
+export async function staleCaches(
+  instances: string[],
+  names: string[],
+  started: Date,
+): Promise<string[]> {
+  const stale: string[] = [];
+  for (const name of names) {
+    const times = await Promise.all(
+      instances.map(async (instance) => {
+        const cache = join(instance, "antigravity-acp", "mcp", name);
+        return (await stat(cache).catch(() => undefined))?.mtimeMs ?? 0;
+      }),
+    );
+    if (Math.max(0, ...times) < started.getTime()) stale.push(name);
+  }
+  return stale;
 }
 
 async function hiddenFromAntigravity(home: string, inventory: Inventory): Promise<Set<string>> {
@@ -211,6 +266,12 @@ async function hiddenFromAntigravity(home: string, inventory: Inventory): Promis
 
 const expand = (home: string, path: string) =>
   path.startsWith("~/") ? join(home, path.slice(2)) : path;
+
+const wantedServers = (agent: Agent, inventory: Inventory, home: string, project: string) =>
+  [...inventory.mcp.values()]
+    .filter((s) => s.routes[agent] && (!s.project || expand(home, s.project) === project))
+    .map((s) => s.name);
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -235,13 +296,18 @@ export function compare(
   const account = new Set(inventory.account.servers[agent] ?? []);
   const accountSkills = inventory.account.skillPrefixes[agent] ?? [];
 
+  const excluded = new Set(loaded.excludedSkills ?? []);
   const listed = new Set([
     ...[...inventory.skills.values()].filter((s) => s.agents.has(agent)).map((s) => s.name),
     ...[...inventory.perAgentSkills].filter(([, p]) => p.paths[agent]).map(([name]) => name),
   ]);
   const names = new Set(loaded.skills.map((s) => s.name));
-  for (const name of listed)
-    if (!names.has(name) && !hidden?.has(name)) report.missing.push(`skill ${name}`);
+  for (const name of listed) {
+    if (names.has(name) || hidden?.has(name)) continue;
+    report.missing.push(
+      `skill ${name}${excluded.has(name) ? " (left out to fit the agent's context budget)" : ""}`,
+    );
+  }
   const governedRoots = [
     join(home, ".agents", "skills"),
     join(home, ".claude", "skills"),
@@ -278,11 +344,7 @@ export function compare(
     else report.ungoverned.push(skill.name);
   }
 
-  const wanted = new Set(
-    [...inventory.mcp.values()]
-      .filter((s) => s.routes[agent] && (!s.project || expand(home, s.project) === project))
-      .map((s) => s.name),
-  );
+  const wanted = new Set(wantedServers(agent, inventory, home, project));
   const running = new Map(loaded.servers.map((s) => [s.name, s]));
   for (const name of wanted) if (!running.has(name)) report.missing.push(`server ${name}`);
   for (const server of loaded.servers) {
@@ -302,6 +364,9 @@ export function compare(
       account.has(server.name);
     if (!explained)
       report.unexplained.push(`server ${server.name}${server.source ? ` (${server.source})` : ""}`);
+    else if (server.tools === 0) report.notConnected.push(`${server.name}: no tools`);
+    else if (server.toolNames && !server.toolNames.some((tool) => tool.endsWith("delegate_task")))
+      report.notConnected.push(`${server.name}: delegate_task is not among the tools it can call`);
     // Claude reports "connected" and Codex "ready"; a server still pending or starting when the
     // session began isn't proven to load.
     else if (
@@ -330,12 +395,9 @@ export function compare(
   return report;
 }
 
-async function startThread(
-  agent: Agent,
-  folder: string,
-  env: NodeJS.ProcessEnv,
-): Promise<{ id: string; output?: unknown }> {
+async function startThread(agent: Agent, folder: string, env: NodeJS.ProcessEnv): Promise<Thread> {
   const { provider, model } = PROBE[agent];
+  const started = new Date();
   const shapeDir = await mkdtemp(join(tmpdir(), "agents-verify-"));
   const shape = join(shapeDir, "shape.json");
   try {
@@ -369,18 +431,16 @@ async function startThread(
       throw new Error(
         `t3 thread start for ${agent} gave no thread id: ${(ran.stderr || ran.stdout).slice(-500)}`,
       );
-    return { id: reply.threadId, output: reply.output };
+    return { id: reply.threadId, output: reply.output, started };
   } finally {
     await rm(shapeDir, { recursive: true, force: true });
   }
 }
 
-export const checkFolder = (home: string) => join(home, "server-docs", "agent-checks");
-
 export async function verify(
   home: string,
   inventory: Inventory,
-  threads: Partial<Record<Agent, { id: string; output?: unknown }>>,
+  threads: Partial<Record<Agent, Thread>>,
   folder: string,
   env: NodeJS.ProcessEnv,
 ) {
@@ -400,7 +460,16 @@ export async function verify(
   if (threads.antigravity) {
     const loaded = await antigravityLoaded(threads.antigravity.output);
     const hidden = await hiddenFromAntigravity(home, inventory);
-    reports.push(compare("antigravity", inventory, loaded, home, folder, hidden));
+    const report = compare("antigravity", inventory, loaded, home, folder, hidden);
+    const { started } = threads.antigravity;
+    if (started) {
+      const names = wantedServers("antigravity", inventory, home, folder);
+      for (const name of await staleCaches(await antigravityInstances(home), names, started))
+        report.notConnected.push(
+          `${name}: its tool cache is older than this session, so it didn't connect (an expired sign-in looks like this)`,
+        );
+    }
+    reports.push(report);
   }
   return reports;
 }
@@ -415,8 +484,10 @@ async function main() {
   });
   const home = homedir();
   const inventory = await readInventory(values.inventory ?? inventoryPath(home));
-  const folder = values.project ?? checkFolder(home);
-  const threads: Partial<Record<Agent, { id: string; output?: unknown }>> = {};
+  // The project's own skills count toward Antigravity's context budget, so the check runs where
+  // the agents work.
+  const folder = values.project ?? join(home, "localcardboard");
+  const threads: Partial<Record<Agent, Thread>> = {};
   if (values.thread) {
     for (const spec of values.thread) {
       const [agent, id] = spec.split("=");

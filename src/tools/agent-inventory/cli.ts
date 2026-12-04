@@ -138,14 +138,21 @@ export function undoFor(steps: Step[]): Undo {
     codexPlugins: [],
     codexMarketplaces: [],
     antigravityPlugins: [],
+    antigravityCaches: [],
   };
   for (const { part, step } of steps) {
+    if (part === "mcp" && step.do === "antigravity-prune-cache")
+      undo.antigravityCaches.push(join(step.dir, step.name));
     if (part !== "plugins") continue;
     if (step.do === "claude-uninstall") undo.claudePlugins.push(step.id);
     if (step.do === "claude-marketplace-remove") undo.claudeMarketplaces.push(step.name);
     if (step.do === "codex-remove") undo.codexPlugins.push(step.id);
     if (step.do === "codex-marketplace-remove") undo.codexMarketplaces.push(step.name);
-    if (step.do === "antigravity-uninstall" || step.do === "antigravity-unlink")
+    if (
+      step.do === "antigravity-uninstall" ||
+      step.do === "antigravity-unlink" ||
+      step.do === "antigravity-remove-dir"
+    )
       undo.antigravityPlugins.push(step.name);
   }
   undo.antigravityPlugins = [...new Set(undo.antigravityPlugins)];

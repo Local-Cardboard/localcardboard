@@ -28,6 +28,8 @@ export interface Undo {
   codexPlugins: string[];
   codexMarketplaces: string[];
   antigravityPlugins: string[];
+  /** Cached tool lists Antigravity keeps per server, which apply prunes for servers it lost. */
+  antigravityCaches: string[];
 }
 
 type ServerEntry = Record<string, unknown>;
@@ -93,6 +95,7 @@ function governed(paths: Paths, undo: Undo): Governed[] {
       { path: `.gemini/config/plugins/${name}` },
       { path: `.gemini/antigravity-cli/plugin_data/${name}` },
     ]),
+    ...undo.antigravityCaches.map((cache) => ({ path: rel(cache) })),
     { path: "skill-sources" },
     ...instances.flatMap((instance) => [
       { path: inInstance(instance, "config", "skills.json") },
