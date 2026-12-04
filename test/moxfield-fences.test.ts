@@ -5,6 +5,8 @@ const THIS_FILE = "test/moxfield-fences.test.ts";
 const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
 const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
+const PROBE_SERVER = "src/tools/agent-inventory/probe-server.ts";
+const AGENT_MCP = "src/tools/agent-inventory/mcp.ts";
 
 const files = repoFiles.filter((path) => path !== THIS_FILE);
 const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
@@ -55,7 +57,21 @@ describe("Moxfield's fences", () => {
 
   it("keep Node's network modules in the transports, Moxfield's and Scryfall's", () => {
     const src = sources.filter((path) => path.startsWith("src/"));
-    expect(namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT])).toEqual([]);
+    expect(
+      namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT, PROBE_SERVER, AGENT_MCP]),
+    ).toEqual([]);
+    const probe = readRepoFile(PROBE_SERVER);
+    expect(probe).toContain('import { createServer } from "node:http";');
+    expect(probe).toContain('import type { AddressInfo } from "node:net";');
+    expect(probe).toContain('"127.0.0.1"');
+    expect(uses(PROBE_SERVER, probe, "get")).toBe(false);
+    expect(uses(PROBE_SERVER, probe, "fetch")).toBe(false);
+    expect(uses(PROBE_SERVER, probe, "connect")).toBe(false);
+    expect(uses(PROBE_SERVER, probe, "createConnection")).toBe(false);
+    const mcp = readRepoFile(AGENT_MCP);
+    expect(
+      /(?:from|import|require)\s*\(?\s*["'`](?:node:)?(?:https?|http2|tls|net|undici)/.test(mcp),
+    ).toBe(false);
   });
 
   it("find a network module by a path inside it", () => {
