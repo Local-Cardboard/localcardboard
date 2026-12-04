@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
 
 export interface Ran {
   status: number;
@@ -36,12 +37,15 @@ const OWNER_ONLY = [
   ".t3/service.env",
   ".t3/userdata/secrets",
 ];
-// Leftover Graphify and Mem0 credential files stay owner-only while on disk, without warning once removed (decision 158).
+// Leftover Graphify and Mem0 keys (decision 158), agy's plugin secrets, and Claude's ~/.claude.json copies.
 const OPTIONAL_OWNER_ONLY = [
   ".config/localcardboard/anthropic-api-key",
   ".config/localcardboard/mem0.env",
   ".claude/plugins/data/mem0-mem0-plugins/api-key",
   ".codex/plugins/data/mem0-mem0-plugins/api-key",
+  ".config/antigravity/plugin-secrets.json",
+  ".config/antigravity/credential-user-scope",
+  ".claude/.claude.json",
 ];
 const INSTANCE_OWNER_ONLY = ["antigravity-oauth-token", "acp_token.json", "mcp_oauth_tokens.json"];
 const PRIVATE_FOLDERS = [
@@ -50,35 +54,74 @@ const PRIVATE_FOLDERS = [
   ".config/lcb-github",
   ".cache/lcb-github",
   ".config/localcardboard",
+  ".config/antigravity",
+  ".claude/backups",
   ".t3/userdata/secrets",
 ];
+// T3 writes its settings 0664 inside this folder, so the folder keeps them private.
+const OWNER_ONLY_FOLDERS = [".t3/userdata"];
+// T3's settings hold a GitHub token beside the MCP and skill lists the inventory reads, so only a
+// direct read of the file itself is let through, as for ~/.claude.json.
+const TOKEN_HOLDERS = [".t3/userdata/settings.json"];
+
+/** Whether `file` is one of the token-holding configs read directly rather than through a link. */
+export async function isDirectRead(home: string, file: string, real: string): Promise<boolean> {
+  const allowed = [join(home, ".claude.json"), join(home, ".t3", "userdata", "settings.json")];
+  if (!allowed.includes(file)) return false;
+  const realHome = await orMissing(realpath(home));
+  return realHome !== undefined && real === join(realHome, relative(home, file));
+}
 
 export async function privateFiles(home: string, instances: string[]) {
-  const mem0Keys = [
+  const claudeCopies = (await names(join(home, ".claude", "backups")))
+    .filter((name) => name.startsWith(".claude.json.backup."))
+    .map((name) => join(home, ".claude", "backups", name));
+  const optional = [
     ...OPTIONAL_OWNER_ONLY.map((path) => join(home, path)),
     ...(await names(join(home, ".mem0"))).map((name) => join(home, ".mem0", name, "api-key")),
+    ...claudeCopies,
   ];
   const files = [
     ...OWNER_ONLY.map((path) => join(home, path)),
-    ...mem0Keys,
+    ...optional,
     ...instances.flatMap((instance) =>
       INSTANCE_OWNER_ONLY.map((name) => join(instance, "antigravity-acp", name)),
     ),
   ];
-  return { files, mem0Keys };
+  return { files, optional, folders: OWNER_ONLY_FOLDERS.map((path) => join(home, path)) };
 }
 
 export async function secretPaths(home: string, instances: string[]): Promise<string[]> {
+  const realHome = (await orMissing(realpath(home))) ?? home;
   const { files } = await privateFiles(home, instances);
-  const paths = [...files, ...PRIVATE_FOLDERS.map((folder) => join(home, folder))];
-  const real = await Promise.all(paths.map((path) => orMissing(realpath(path))));
-  return real.filter((path) => path !== undefined);
+  const paths = [
+    ...files,
+    ...[...PRIVATE_FOLDERS, ...TOKEN_HOLDERS].map((path) => join(home, path)),
+  ];
+  const found = new Set<string>();
+  await Promise.all(
+    paths.map(async (path) => {
+      if ((await orMissing(lstat(path))) === undefined) return;
+      const parent = await orMissing(realpath(dirname(path)));
+      found.add(parent ? join(parent, basename(path)) : join(realHome, relative(home, path)));
+      const real = await orMissing(realpath(path));
+      if (real !== undefined) found.add(real);
+    }),
+  );
+  return [...found];
 }
 
+const antigravityRoot = (home: string) => join(home, ".t3", "userdata", "providers", "antigravity");
+
 export async function antigravityInstances(home: string): Promise<string[]> {
-  const root = join(home, ".t3", "userdata", "providers", "antigravity");
+  const root = antigravityRoot(home);
   const entries = (await orMissing(readdir(root, { withFileTypes: true }))) ?? [];
   return entries.filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name));
+}
+
+/** The folder of the T3 Antigravity instance `instanceId`, which T3 names by its SHA-256. */
+export function antigravityInstance(home: string, instanceId: string): string {
+  return join(antigravityRoot(home), createHash("sha256").update(instanceId).digest("hex"));
 }
 
 export function runCommand(

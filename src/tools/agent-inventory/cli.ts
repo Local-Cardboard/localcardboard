@@ -101,7 +101,7 @@ export const describe = (step: Step) =>
       ? describeMcpStep(step.step)
       : describePluginStep(step.step);
 
-const runnable = (step: Step) => !(step.part === "mcp" && forAgent(step.step));
+const runsOnThisMachine = (step: Step) => !(step.part === "mcp" && forAgent(step.step));
 
 async function run(paths: Paths, inventory: Inventory, step: Step, env: NodeJS.ProcessEnv) {
   if (step.part === "skills") return runSkillStep(paths.skills, inventory, step.step, env);
@@ -118,9 +118,12 @@ export async function apply(
 ) {
   for (let pass = 1; pass <= PASSES; pass++) {
     const found = await plan(paths, inventory, parts);
-    const mine = found.steps.filter(runnable);
+    const mine = found.steps.filter(runsOnThisMachine);
     if (mine.length === 0)
-      return { problems: found.problems, forAgent: found.steps.filter((step) => !runnable(step)) };
+      return {
+        problems: found.problems,
+        forAgent: found.steps.filter((step) => !runsOnThisMachine(step)),
+      };
     for (const step of mine) {
       say(`  ${describe(step)}`);
       await run(paths, inventory, step, env);
@@ -138,14 +141,21 @@ export function undoFor(steps: Step[]): Undo {
     codexPlugins: [],
     codexMarketplaces: [],
     antigravityPlugins: [],
+    prunedAntigravityCaches: [],
   };
   for (const { part, step } of steps) {
+    if (part === "mcp" && step.do === "antigravity-prune-cache")
+      undo.prunedAntigravityCaches.push(join(step.dir, step.name));
     if (part !== "plugins") continue;
     if (step.do === "claude-uninstall") undo.claudePlugins.push(step.id);
     if (step.do === "claude-marketplace-remove") undo.claudeMarketplaces.push(step.name);
     if (step.do === "codex-remove") undo.codexPlugins.push(step.id);
     if (step.do === "codex-marketplace-remove") undo.codexMarketplaces.push(step.name);
-    if (step.do === "antigravity-uninstall" || step.do === "antigravity-unlink")
+    if (
+      step.do === "antigravity-uninstall" ||
+      step.do === "antigravity-unlink" ||
+      step.do === "antigravity-remove-dir"
+    )
       undo.antigravityPlugins.push(step.name);
   }
   undo.antigravityPlugins = [...new Set(undo.antigravityPlugins)];
@@ -220,10 +230,11 @@ async function main() {
   }
   if (command === "apply") {
     const first = await plan(paths, inventory, parts);
-    if (first.steps.length === 0) {
-      say("nothing to change");
+    if (!first.steps.some(runsOnThisMachine)) {
+      say(first.steps.length ? "nothing to change on this machine" : "nothing to change");
+      printAgentCalls(first.steps, say);
       for (const problem of first.problems) say(`needs a person: ${problem}`);
-      process.exitCode = first.problems.length ? 1 : 0;
+      process.exitCode = first.steps.length || first.problems.length ? 1 : 0;
       return;
     }
     const { date, time } = stamp();
@@ -233,9 +244,7 @@ async function main() {
       undoFor(first.steps),
     );
     say(`backup: ${folder}`);
-    const { problems, forAgent } = first.steps.some(runnable)
-      ? await apply(paths, inventory, process.env, say, parts)
-      : { problems: first.problems, forAgent: first.steps };
+    const { problems, forAgent } = await apply(paths, inventory, process.env, say, parts);
     say(
       forAgent.length
         ? "this machine matches the inventory, apart from T3's list"
@@ -244,7 +253,7 @@ async function main() {
     printAgentCalls(forAgent, say);
     for (const problem of problems) say(`needs a person: ${problem}`);
     say(`undo with: npm run agents:rollback -- ${folder}${values.home ? ` --home ${home}` : ""}`);
-    process.exitCode = problems.length ? 1 : 0;
+    process.exitCode = problems.length || forAgent.length ? 1 : 0;
     return;
   }
   throw new Error(

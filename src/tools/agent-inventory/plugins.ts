@@ -1,7 +1,16 @@
 import { lstat, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { antigravityInstances, secretPaths } from "../host-files";
-import { isObject, parseJson, parseTomlFile, readConfig, writeAtomically } from "./files";
+import {
+  holdsProtectedPath,
+  isObject,
+  isProtectedTarget,
+  parseJson,
+  parseTomlFile,
+  readConfig,
+  realpathOrMissing,
+  writeAtomically,
+} from "./files";
 import type { Agent, Inventory } from "./inventory";
 import { runCli } from "./run";
 
@@ -41,6 +50,7 @@ export interface PluginState {
     folder: string;
     plugins: Map<string, "link" | "folder" | "dangling">;
     off: Set<string>;
+    protected?: Set<string>;
   }[];
 }
 
@@ -77,7 +87,8 @@ export async function observePlugins(paths: PluginPaths): Promise<PluginState> {
       ] as const;
     }),
   );
-  const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+  const instances = await antigravityInstances(paths.home);
+  const secrets = await secretPaths(paths.home, instances);
   const keyInData = new Set(
     [...installs.keys()].filter((id) =>
       secrets.some((secret) => secret.startsWith(`${dataFolder(paths.home, id)}/`)),
@@ -94,16 +105,48 @@ export async function observePlugins(paths: PluginPaths): Promise<PluginState> {
     ]),
   );
   const antigravity: PluginState["antigravity"] = [];
-  for (const folder of paths.antigravity) {
+  for (const [index, folder] of paths.antigravity.entries()) {
     const plugins = new Map<string, "link" | "folder" | "dangling">();
+    const protectedDirs = new Set<string>();
+    const hasProtectedPluginData = async (name: string) => {
+      const dataDirs =
+        index === 0
+          ? [
+              join(paths.home, ".gemini", "antigravity-cli", "plugin_data", name),
+              ...instances.map((instance) =>
+                join(instance, "antigravity-acp", "plugin_data", name),
+              ),
+            ]
+          : [join(dirname(dirname(folder)), "antigravity-acp", "plugin_data", name)];
+      for (const dataAt of dataDirs) {
+        if (await isProtectedTarget(secrets, dataAt)) return true;
+      }
+      return false;
+    };
     for (const name of (
       (await readdir(folder).catch((error: unknown) =>
         missing(error) ? [] : Promise.reject(error),
       )) as string[]
     ).sort()) {
       const at = join(folder, name);
-      if (!(await lstat(at)).isSymbolicLink()) plugins.set(name, "folder");
-      else plugins.set(name, (await stat(at).catch(() => undefined)) ? "link" : "dangling");
+      const stats = await lstat(at);
+      if (stats.isSymbolicLink()) {
+        const target = await stat(at).catch(() => undefined);
+        plugins.set(name, target?.isDirectory() ? "link" : "dangling");
+        const parentReal = await realpathOrMissing(folder);
+        const resolved = parentReal ? join(parentReal, name) : undefined;
+        if (
+          holdsProtectedPath(secrets, at, resolved) ||
+          (index === 0 &&
+            ((await isProtectedTarget(secrets, at)) || (await hasProtectedPluginData(name))))
+        )
+          protectedDirs.add(name);
+        continue;
+      }
+      if (!stats.isDirectory()) continue;
+      plugins.set(name, "folder");
+      if ((await isProtectedTarget(secrets, at)) || (await hasProtectedPluginData(name)))
+        protectedDirs.add(name);
     }
     const config = await json(join(dirname(folder), "config.json"));
     const off = new Set(
@@ -111,7 +154,12 @@ export async function observePlugins(paths: PluginPaths): Promise<PluginState> {
         .filter(([, row]) => isObject(row) && row.enabled === false)
         .map(([name]) => name),
     );
-    antigravity.push({ folder, plugins, off });
+    antigravity.push({
+      folder,
+      plugins,
+      off,
+      ...(protectedDirs.size ? { protected: protectedDirs } : {}),
+    });
   }
   const extra = new Set(keys(settings.extraKnownMarketplaces));
   return {
@@ -135,7 +183,8 @@ export type PluginStep =
   | { do: "codex-remove"; id: string }
   | { do: "codex-marketplace-remove"; name: string }
   | { do: "antigravity-uninstall"; name: string }
-  | { do: "antigravity-unlink"; folder: string; name: string };
+  | { do: "antigravity-unlink"; folder: string; name: string }
+  | { do: "antigravity-remove-dir"; folder: string; name: string };
 
 export interface PluginsPlan {
   steps: PluginStep[];
@@ -223,15 +272,30 @@ export function planPlugins(inventory: Inventory, state: PluginState): PluginsPl
           `Antigravity: ${join(dirname(folder), "config.json")} switches plugin ${name} off`,
         );
   }
-  for (const name of global?.plugins.keys() ?? [])
-    if (!agy.has(name)) steps.push({ do: "antigravity-uninstall", name });
-  for (const { folder, plugins } of instances) {
+  for (const name of global?.plugins.keys() ?? []) {
+    if (agy.has(name)) continue;
+    if (global?.protected?.has(name))
+      problems.push(
+        `Antigravity: plugin ${name} holds a protected key or secret; move it out before uninstalling ${name}`,
+      );
+    else steps.push({ do: "antigravity-uninstall", name });
+  }
+  for (const { folder, plugins, protected: protectedDirs } of instances) {
     for (const [name, kind] of plugins) {
       if (agy.has(name)) continue;
-      if (kind !== "folder" && !global?.plugins.has(name))
-        steps.push({ do: "antigravity-unlink", folder, name });
-      if (kind === "folder")
-        problems.push(`Antigravity: ${join(folder, name)} is a plugin the inventory doesn't list`);
+      if (kind === "folder") {
+        if (protectedDirs?.has(name))
+          problems.push(
+            `Antigravity: ${join(folder, name)} holds a protected key or secret; move it out before removing it`,
+          );
+        else steps.push({ do: "antigravity-remove-dir", folder, name });
+      } else if (!global?.plugins.has(name)) {
+        if (protectedDirs?.has(name))
+          problems.push(
+            `Antigravity: ${join(folder, name)} holds a protected key or secret; move it out before removing it`,
+          );
+        else steps.push({ do: "antigravity-unlink", folder, name });
+      }
     }
   }
   return { steps, problems };
@@ -255,6 +319,8 @@ export function describePluginStep(step: PluginStep): string {
       return `Antigravity: uninstall plugin ${step.name}`;
     case "antigravity-unlink":
       return `Antigravity: remove the instance's link ${join(step.folder, step.name)}`;
+    case "antigravity-remove-dir":
+      return `Antigravity: remove the instance's plugin folder ${join(step.folder, step.name)}, which the inventory doesn't list`;
   }
 }
 
@@ -274,7 +340,10 @@ export async function runPluginStep(paths: PluginPaths, step: PluginStep, env: N
   const cli = (command: string, args: string[]) => runCli(paths.home, env, command, args);
   switch (step.do) {
     case "claude-uninstall": {
-      const keep = step.keepData ? ["--keep-data"] : [];
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      const dataAt = dataFolder(paths.home, step.id);
+      const keep =
+        step.keepData || (await isProtectedTarget(secrets, dataAt)) ? ["--keep-data"] : [];
       return void (await cli("claude", [
         "plugin",
         "uninstall",
@@ -294,9 +363,38 @@ export async function runPluginStep(paths: PluginPaths, step: PluginStep, env: N
       return void (await cli("codex", ["plugin", "remove", step.id, "--json"]));
     case "codex-marketplace-remove":
       return void (await cli("codex", ["plugin", "marketplace", "remove", step.name]));
-    case "antigravity-uninstall":
+    case "antigravity-uninstall": {
+      const instances = await antigravityInstances(paths.home);
+      const secrets = await secretPaths(paths.home, instances);
+      const globalFolder = paths.antigravity[0] ?? join(paths.home, ".gemini", "config", "plugins");
+      const targets = [
+        join(globalFolder, step.name),
+        join(paths.home, ".gemini", "antigravity-cli", "plugin_data", step.name),
+        ...instances.map((instance) => join(instance, "antigravity-acp", "plugin_data", step.name)),
+      ];
+      for (const target of targets) {
+        if (await isProtectedTarget(secrets, target))
+          throw new Error(
+            `Antigravity plugin ${step.name} holds a key or token path, so it is not uninstalled`,
+          );
+      }
       return void (await cli("agy", ["plugin", "uninstall", step.name]));
-    case "antigravity-unlink":
-      return rm(join(step.folder, step.name), { force: true });
+    }
+    case "antigravity-unlink": {
+      const target = join(step.folder, step.name);
+      const parentReal = await realpathOrMissing(step.folder);
+      const resolved = parentReal ? join(parentReal, step.name) : undefined;
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      if (holdsProtectedPath(secrets, target, resolved))
+        throw new Error(`${target} holds a key or token path, so it is not removed`);
+      return rm(target, { force: true });
+    }
+    case "antigravity-remove-dir": {
+      const target = join(step.folder, step.name);
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      if (await isProtectedTarget(secrets, target))
+        throw new Error(`${target} holds a key or token path, so it is not removed`);
+      return rm(target, { recursive: true, force: true });
+    }
   }
 }

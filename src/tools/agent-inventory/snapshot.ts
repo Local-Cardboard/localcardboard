@@ -3,7 +3,7 @@ import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { antigravityInstances, secretPaths } from "../host-files";
+import { antigravityInstances, isDirectRead, secretPaths } from "../host-files";
 
 type Line = string;
 
@@ -91,11 +91,19 @@ export async function snapshot(home: string): Promise<Line[]> {
       return "dir";
     }
     const real = await realpath(path);
-    const body = !hash
-      ? ""
-      : isSecret(real)
-        ? " secret, not read"
-        : ` ${sha(await readFile(real))}`;
+    let body = "";
+    if (hash) {
+      if (isSecret(real)) body = " secret, not read";
+      else {
+        try {
+          body = ` ${sha(await readFile(real))}`;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EACCES" || code === "EPERM") body = " unreadable";
+          else throw error;
+        }
+      }
+    }
     lines.push(`${show(path)}\tfile\t${mode(stats.mode)}${body}`);
     return "other";
   }
@@ -104,24 +112,41 @@ export async function snapshot(home: string): Promise<Line[]> {
     const kind = await entry(at, hash);
     if (kind !== "dir" || level >= depth) return;
     if (level > 0 && skip.includes(at.slice(root.length + 1))) return;
-    const children = (await readdir(at)).sort();
+    let children: string[];
+    try {
+      children = (await readdir(at)).sort();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EACCES" || code === "EPERM") {
+        lines.push(`${show(at)}\tunreadable`);
+        return;
+      }
+      throw error;
+    }
     for (const child of children)
       await walk({ root, depth, hash, skip }, level + 1, join(at, child));
   }
 
+  // A parse error names the file alone, since JSON.parse's and smol-toml's errors quote the text
+  // they read.
   async function section(
     file: string,
     parse: (body: string) => unknown,
-    keys: string[][],
+    keys: (parsed: unknown) => string[][],
     skipEmpty = false,
   ) {
     const real = await realpath(file).catch(() => undefined);
     if (!real) return lines.push(`${show(file)}\tmissing`);
-    if (isSecret(real) && !file.endsWith(".claude.json")) {
+    if (isSecret(real) && !(await isDirectRead(home, file, real))) {
       return lines.push(`${show(file)}\tsecret, not read`);
     }
-    const parsed = parse(await readFile(real, "utf8"));
-    for (const path of keys) {
+    let parsed: unknown;
+    try {
+      parsed = parse(await readFile(real, "utf8"));
+    } catch {
+      throw new Error(`${show(file)} does not parse`);
+    }
+    for (const path of keys(parsed)) {
       let at: unknown = parsed;
       for (const key of path) {
         at =
@@ -134,6 +159,12 @@ export async function snapshot(home: string): Promise<Line[]> {
       }
     }
   }
+  const keysOf = (value: unknown, ...path: string[]) => {
+    let at = value;
+    for (const key of path)
+      at = typeof at === "object" && at !== null ? (at as Record<string, unknown>)[key] : undefined;
+    return typeof at === "object" && at !== null ? Object.keys(at).sort() : [];
+  };
 
   const h = (...parts: string[]) => join(home, ...parts);
   const walks: Walk[] = [
@@ -182,31 +213,27 @@ export async function snapshot(home: string): Promise<Line[]> {
 
   // ~/.claude.json and config.toml change on every session (counters, trusted projects), so
   // only their skill, plugin and MCP sections are listed.
-  const claudeJson = h(".claude.json");
-  const claudeText = await readFile(claudeJson, "utf8").catch(() => "{}");
-  const claude = JSON.parse(claudeText) as { projects?: Record<string, Record<string, unknown>> };
   const projectKeys = [
     "mcpServers",
     "enabledMcpjsonServers",
     "disabledMcpjsonServers",
     "disabledMcpServers",
   ];
-  const claudeSections = [
+  await section(h(".claude.json"), JSON.parse, (claude) => [
     ["mcpServers"],
-    ...Object.keys(claude.projects ?? {})
-      .sort()
-      .flatMap((project) => projectKeys.map((key) => ["projects", project, key])),
-  ];
-  await section(claudeJson, JSON.parse, claudeSections);
-  await section(h(".claude", "plugins", "installed_plugins.json"), JSON.parse, [["plugins"]]);
-  await section(h(".claude", "plugins", "known_marketplaces.json"), JSON.parse, [[]]);
-  await section(h(".claude", "settings.json"), JSON.parse, [
+    ...keysOf(claude, "projects").flatMap((project) =>
+      projectKeys.map((key) => ["projects", project, key]),
+    ),
+  ]);
+  await section(h(".claude", "plugins", "installed_plugins.json"), JSON.parse, () => [["plugins"]]);
+  await section(h(".claude", "plugins", "known_marketplaces.json"), JSON.parse, () => [[]]);
+  await section(h(".claude", "settings.json"), JSON.parse, () => [
     ["enabledPlugins"],
     ["extraKnownMarketplaces"],
     ["deniedMcpServers"],
     ["skillListingBudgetFraction"],
   ]);
-  await section(h(".codex", "config.toml"), parseToml, [
+  await section(h(".codex", "config.toml"), parseToml, () => [
     ["mcp_servers"],
     ["plugins"],
     ["marketplaces"],
@@ -214,22 +241,18 @@ export async function snapshot(home: string): Promise<Line[]> {
     ["apps"],
     ["features"],
   ]);
-  // T3's settings.json also holds a GitHub token: only its MCP lists are read. An empty list
-  // reads the same as none, since T3 can leave one behind when its last server goes.
-  const t3Settings = h(".t3", "userdata", "settings.json");
-  const overrides = (
-    JSON.parse((await readFile(t3Settings, "utf8").catch(() => "{}")) || "{}") as {
-      projectSettingsOverrides?: Record<string, unknown>;
-    }
-  ).projectSettingsOverrides;
+  // T3's settings.json also holds a GitHub token: only its MCP and skill lists are read. An empty
+  // list reads the same as none, since T3 can leave one behind when its last entry goes.
   await section(
-    t3Settings,
+    h(".t3", "userdata", "settings.json"),
     JSON.parse,
-    [
+    (t3) => [
       ["mcpServers"],
-      ...Object.keys(overrides ?? {})
-        .sort()
-        .map((id) => ["projectSettingsOverrides", id, "mcpServers"]),
+      ["disabledSkills"],
+      ...keysOf(t3, "projectSettingsOverrides").flatMap((id) => [
+        ["projectSettingsOverrides", id, "mcpServers"],
+        ["projectSettingsOverrides", id, "disabledSkills"],
+      ]),
     ],
     true,
   );
@@ -237,13 +260,13 @@ export async function snapshot(home: string): Promise<Line[]> {
     h(".gemini", "config", "mcp_config.json"),
     ...instances.map((i) => join(i, "config", "mcp_config.json")),
   ]) {
-    await section(file, JSON.parse, [["mcpServers"]]);
+    await section(file, JSON.parse, () => [["mcpServers"]]);
   }
   for (const file of [
     h(".gemini", "config", "config.json"),
     ...instances.map((i) => join(i, "config", "config.json")),
   ]) {
-    await section(file, JSON.parse, [["plugins"], ["skills"]]);
+    await section(file, JSON.parse, () => [["plugins"], ["skills"]]);
   }
   return lines;
 }

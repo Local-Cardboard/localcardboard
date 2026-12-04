@@ -170,13 +170,7 @@ export function parseInventory(text: string): Inventory {
           ? { kind: "web", url: entry.url }
           : { kind: "stdio", command: entry.command ?? "", args: entry.args };
       const agentSignIn = spelled.sign_in ?? entry.sign_in;
-      if (agent !== "antigravity" && spelled.route !== "t3") {
-        problems.push(`mcp ${server}: Claude and Codex take every server from T3's list`);
-      }
       if (spelled.route === "t3") {
-        if (agent === "antigravity" && transport.kind === "web") {
-          problems.push(`mcp ${server}: Antigravity takes only local (stdio) servers from T3`);
-        }
         if (agentSignIn === "key" && !entry.header)
           problems.push(`mcp ${server}: sign_in "key" needs a header`);
         routes[agent] = { via: "t3", transport, signIn: agentSignIn, header: entry.header };
@@ -184,16 +178,26 @@ export function parseInventory(text: string): Inventory {
         if (agentSignIn === "key") {
           problems.push(`mcp ${server}: ${agent}'s own config can't hold T3's secret; use "oauth"`);
         }
+        if (entry.project && agent !== "antigravity") {
+          problems.push(`mcp ${server}: project limits only T3's list, not ${agent}'s own config`);
+        }
         routes[agent] = { via: "own", transport, signIn: agentSignIn };
       }
     }
     if (Object.keys(routes).length === 0) problems.push(`mcp ${server}: no agent gets it`);
-    // T3 sends its list to every agent: web servers reach Claude and Codex, local ones all three.
+    // T3 sends its list to all three agents, web servers to Antigravity too (T3 20261203 on).
+    // Antigravity's own mcp_config.json entry of the same name wins there, so it may stand in.
     const viaT3 = AGENTS.filter((agent) => routes[agent]?.via === "t3");
-    const reached: readonly Agent[] = entry.url ? ["claude", "codex"] : AGENTS;
-    if (viaT3.length > 0 && reached.some((agent) => routes[agent]?.via !== "t3")) {
+    const standsIn = (agent: Agent) => {
+      const route = routes[agent];
+      return agent === "antigravity" && route?.via === "own" && route.transport.kind === "web";
+    };
+    if (
+      viaT3.length > 0 &&
+      AGENTS.some((agent) => routes[agent]?.via !== "t3" && !standsIn(agent))
+    ) {
       problems.push(
-        `mcp ${server}: T3's list reaches ${reached.join(", ")}, so each of them needs t3`,
+        `mcp ${server}: T3's list reaches ${AGENTS.join(", ")}, so each of them needs t3 (Antigravity may keep a web server in its own config)`,
       );
     }
     const t3Entries = new Set(

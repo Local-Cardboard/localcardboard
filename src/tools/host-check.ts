@@ -9,6 +9,7 @@ import { type GuardStatus, pathsFor, status } from "./agent-guard-install";
 import { describe, pathsFor as inventoryPaths, plan as planInventory } from "./agent-inventory/cli";
 import { inventoryPath, parseInventory } from "./agent-inventory/inventory";
 import { agyTakesWebServers } from "./agent-inventory/mcp";
+import { cliEnv } from "./agent-inventory/run";
 import {
   antigravityInstances,
   isMissing,
@@ -165,6 +166,10 @@ const READ_DENIES = [
   "Read(~/.claude/plugins/data/*/api-key)",
   "Read(~/.codex/plugins/data/*/api-key)",
   "Read(~/.t3/userdata/secrets/**)",
+  "Read(~/.t3/userdata/settings.json)",
+  "Read(~/.config/antigravity/**)",
+  "Read(~/.claude/backups/**)",
+  "Read(~/.claude/.claude.json)",
   "Read(./.env)",
 ];
 const BROAD_DENIES = ["Read(./.env.*)", "Read(~/.config/localcardboard/**)"];
@@ -491,13 +496,13 @@ const CHECKS: Check[] = [
   {
     id: "H3",
     async run({ home, instances }) {
-      const { files, mem0Keys } = await privateFiles(home, instances);
+      const { files, optional, folders } = await privateFiles(home, instances);
       const problems: Finding[] = [];
       let checked = 0;
-      for (const file of files) {
+      for (const file of [...files, ...folders]) {
         const mode = (await orMissing(stat(file)))?.mode;
         if (mode === undefined) {
-          if (!mem0Keys.includes(file)) problems.push(warn(`${shortPath(home, file)} is missing`));
+          if (!optional.includes(file)) problems.push(warn(`${shortPath(home, file)} is missing`));
           continue;
         }
         checked++;
@@ -517,7 +522,7 @@ const CHECKS: Check[] = [
       }
       return problemsOr(
         problems,
-        `${checked} private files are their owner's alone, and ~ is ${homeMode.toString(8)}`,
+        `${checked} private files and folders are their owner's alone, and ~ is ${homeMode.toString(8)}`,
       );
     },
   },
@@ -880,14 +885,26 @@ const CHECKS: Check[] = [
   {
     id: "H15",
     live: true,
-    async run({ env }) {
+    async run({ env, home, text }) {
+      const { advertised, accepted } = await agyTakesWebServers(env);
+      if (accepted)
+        return [
+          ok(
+            `agy connects to a web MCP server T3 hands it in session/new${advertised ? "" : ", though its initialize does not advertise mcpCapabilities.http"}`,
+          ),
+        ];
+      const inventory = await text(inventoryPath(home));
+      const overT3 = [...(inventory ? parseInventory(inventory).mcp.values() : [])]
+        .filter(({ routes }) => routes.antigravity?.via === "t3")
+        .filter(({ routes }) => routes.antigravity?.transport.kind === "web")
+        .map(({ name }) => name);
       return [
-        (await agyTakesWebServers(env))
-          ? warn(
-              "agy now takes web MCP servers from T3 (its initialize reports mcpCapabilities.http): Antigravity's own routes in the inventory could move to T3, once a server T3 hands over no longer loads every tool up front (agy 1.5.20 does, which would overflow its 20,000-token budget)",
+        overT3.length === 0
+          ? ok(
+              "agy ignores web MCP servers T3 hands it, and the inventory keeps Antigravity's web servers in its own config",
             )
-          : ok(
-              "agy still takes only local MCP servers from T3, so Antigravity's web servers stay in its own mcp_config.json",
+          : fail(
+              `agy ignores web MCP servers T3 hands it, yet the inventory sends ${overT3.join(", ")} to Antigravity over T3; give Antigravity its own route for them`,
             ),
       ];
     },
@@ -976,7 +993,7 @@ function memoizedRun(home: string, env: NodeJS.ProcessEnv): Context["run"] {
     const key = [command, ...args].join("\0");
     const known = runs.get(key);
     if (known) return known;
-    const ran = runCommand(command, args, { cwd: home, env: { ...env, HOME: home }, seconds });
+    const ran = runCommand(command, args, { cwd: home, env: cliEnv(home, env), seconds });
     runs.set(key, ran);
     return ran;
   };

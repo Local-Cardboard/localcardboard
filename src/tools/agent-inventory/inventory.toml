@@ -11,7 +11,9 @@
 # Agents: claude, codex, antigravity (T3's instance; terminal agy reads ~/.gemini).
 # Terminal agy also reads ~/.agents/skills by itself (T3's instance doesn't), so a skill whose
 # agents leave out antigravity still reaches terminal agy; ~/.gemini/config/skills.json
-# {"exclude": ["<folder>"]} would hide it there. Every skill below goes to all three today.
+# {"exclude": ["<folder>"]} would hide it there. The UI and motion skills below go to Claude and
+# Codex only: Antigravity's prompt drops skills past a fixed size, and they pushed out others
+# (measured Dec 3, 2026).
 # Built-in skills (Claude's, Codex's .system, claude.ai account skills) and the repo's own
 # skills (.claude/skills, .agents/skills in a checkout) are not listed here.
 version = 1
@@ -43,7 +45,7 @@ agent-browser = {}
 repo = "jakubkrehel/skills"
 commit = "672ae44ace6aaed65b86cbb1e2fd6fbea0e79578"
 [sources.better-colors.skills]
-better-colors = {}
+better-colors = { agents = ["claude", "codex"] }
 
 [sources.mattpocock]
 repo = "mattpocock/skills"
@@ -59,40 +61,40 @@ writing-for-agents = {}
 repo = "Jakubantalik/transitions.dev"
 commit = "add5b467b13be16664d10fd888330ce2f3288b07"
 [sources.transitions.skills]
-transitions-dev = {}
-transitions-polish = {}
+transitions-dev = { agents = ["claude", "codex"] }
+transitions-polish = { agents = ["claude", "codex"] }
 
 [sources.transitions-agent]
 npm = "transitions-agent@0.11.2"
 path = "skill"
 [sources.transitions-agent.skills]
-transitions-agent = {}
+transitions-agent = { agents = ["claude", "codex"] }
 
 [sources.transitions-pro]
 # Recipes download behind Ronny's transitions.dev sign-in (~/.transitions-dev.json).
 tool = "npx transitions-dev@0.3.0 skill --dir ~/.agents/skills/transitions-pro"
 [sources.transitions-pro.skills]
-transitions-pro = {}
+transitions-pro = { agents = ["claude", "codex"] }
 
 [sources.emil]
 repo = "emilkowalski/skills"
 commit = "f2a50de0df80919bea4a498af1c7d2b38bce5ebf"
 [sources.emil.skills]
-animation-performance = {}
-apple-design = {}
+animation-performance = { agents = ["claude", "codex"] }
+apple-design = { agents = ["claude", "codex"] }
 ask-emil = { manual = true }
-ask-sonner = {}
-break-ui = {}
-choreograph = {}
-emil-design-eng = {}
-find-animation-opportunities = {}
-fix-layout-shift = {}
-gestures = {}
+ask-sonner = { agents = ["claude", "codex"] }
+break-ui = { agents = ["claude", "codex"] }
+choreograph = { agents = ["claude", "codex"] }
+emil-design-eng = { agents = ["claude", "codex"] }
+find-animation-opportunities = { agents = ["claude", "codex"] }
+fix-layout-shift = { agents = ["claude", "codex"] }
+gestures = { agents = ["claude", "codex"] }
 learn-taste = { manual = true }
-mobile-native = {}
+mobile-native = { agents = ["claude", "codex"] }
 pick-ui-library = { manual = true }
 prototype = { manual = true }
-remove-animations = {}
+remove-animations = { agents = ["claude", "codex"] }
 review-animations = { manual = true }
 
 [sources.emil-private]
@@ -100,22 +102,25 @@ review-animations = { manual = true }
 # Refresh: unpack a newer zip over this folder, then agents:apply.
 folder = "~/skill-sources/emil-private"
 [sources.emil-private.skills]
-animations = {}
-design-foundations = {}
-surfaces = {}
-touch-and-accessibility = {}
-typography = {}
-ui-polish = {}
-ui-review = {}
+animations = { agents = ["claude", "codex"] }
+surfaces = { agents = ["claude", "codex"] }
+touch-and-accessibility = { agents = ["claude", "codex"] }
+typography = { agents = ["claude", "codex"] }
+ui-polish = { agents = ["claude", "codex"] }
+ui-review = { agents = ["claude", "codex"] }
 
 # ── MCP servers ─────────────────────────────────────────────────────────────────────────────
 # Each agent gets a server through one route:
-#   "t3"     T3's shared list (t3_mcp_server_update). T3 sends it to every agent: web servers
-#            reach Claude and Codex, local (stdio) servers all three. Claude and Codex take every
-#            server this way and keep none of their own.
-#   "own"    Antigravity's own mcp_config.json (terminal agy's in ~/.gemini and T3's instance's).
-#            agy 1.5.20 can't take web servers from T3; host:check warns when it can.
+#   "t3"     T3's shared list (t3_mcp_server_update). T3 sends that list to all three agents, so
+#            a server on it is t3 for each of them, or own for Antigravity when it is a web
+#            server: Antigravity's own entry wins there.
+#   "own"    the agent's own config: Claude's ~/.claude.json (user scope), Codex's
+#            ~/.codex/config.toml, Antigravity's ~/.gemini/config/mcp_config.json (each T3
+#            instance's file links to it).
 #   absent   the agent doesn't get it.
+# Linear and Paper go only to Claude and Codex, through their own configs: on T3's list they
+# would reach Antigravity too, where Linear's many tools pushed out delegate_task and Paper's
+# expired sign-in held up each session's start (measured Dec 3, 2026).
 # sign_in:
 #   "none"   no credential
 #   "oauth"  each agent signs in itself, once; a T3 server with the same name and URL as an
@@ -137,16 +142,14 @@ antigravity = "own"
 [mcp.linear]
 url = "https://mcp.linear.app/mcp"
 sign_in = "oauth"
-claude = "t3"
-codex = "t3"
-antigravity = "own"
+claude = "own"
+codex = "own"
 
 [mcp.paper]
 url = "https://mcp.paper.design/"
 sign_in = "oauth"
-claude = "t3"
-codex = "t3"
-antigravity = "own"
+claude = "own"
+codex = "own"
 
 [mcp.transitions-ui]
 url = "https://api.transitions.dev/ui/mcp"
@@ -185,14 +188,14 @@ codex = ["t3-pstack"]
 # installed included. Off here: apply sets apps = false in ~/.codex/config.toml's [features] and
 # drops any [apps.<id>] table, which says nothing once they're off.
 on = false
-why = "Ronny wants none of them on this server (Dec 2, 2026): Linear comes from T3's linear server, GitHub through the lcb-claude app and gh, and the rest don't belong here."
+why = "Ronny wants none of them on this server (Dec 2, 2026): Linear comes from Codex's own linear server, GitHub through the lcb-claude app and gh, and the rest don't belong here."
 
 [servers-from-elsewhere]
 t3 = ["t3-code", "t3-code-direct"]
 why = "T3 adds its own tools server to every session."
 
 [account]
-servers = { claude = ["claude.ai Claude Docs", "claude.ai Graphify"], codex = ["codex-security"] }
+servers = { claude = ["claude.ai Claude Docs"], codex = ["codex-security"] }
 marketplaces = { codex = ["openai-curated-remote"] }
 skills = { claude = ["anthropic-skills"], codex = ["openai-curated-remote"] }
 why = "Come with Ronny's claude.ai and ChatGPT accounts, not from this machine. Switch one off in claude.ai's connector settings (Claude's deniedMcpServers hides one here) or ChatGPT's settings."

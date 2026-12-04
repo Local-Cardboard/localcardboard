@@ -15,6 +15,7 @@ export async function overRpc<T>(
   talk: (
     call: (method: string, params?: unknown) => Promise<Json>,
     notify: (method: string) => void,
+    closed: Promise<void>,
   ) => Promise<T>,
 ): Promise<T> {
   const child = spawn(command, args, {
@@ -29,8 +30,11 @@ export async function overRpc<T>(
   };
   child.on("error", stop);
   // close, not exit: a reply printed just before exiting is still read.
-  child.on("close", (code) =>
-    stop(new Error(`${command} ${args.join(" ")} exited ${code} mid-call`)),
+  const closed = new Promise<void>((done) =>
+    child.on("close", (code) => {
+      stop(new Error(`${command} ${args.join(" ")} exited ${code} mid-call`));
+      done();
+    }),
   );
   // A server that already left shows as that close, not as a write error.
   child.stdin.on("error", () => {});
@@ -74,7 +78,7 @@ export async function overRpc<T>(
     });
   const notify = (method: string) => void child.stdin.write(frame({ method }));
   try {
-    return await talk(call, notify);
+    return await talk(call, notify, closed);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, "close");
