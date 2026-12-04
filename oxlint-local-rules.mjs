@@ -859,6 +859,82 @@ function unwrapNode(node) {
   return current;
 }
 
+const RESPONSES = new Set(["Response", "NextResponse"]);
+
+function isResponseCall(node) {
+  const { callee } = node;
+  if (node.type === "NewExpression")
+    return callee.type === "Identifier" && RESPONSES.has(callee.name);
+  return (
+    node.type === "CallExpression" &&
+    callee.type === "MemberExpression" &&
+    callee.object.type === "Identifier" &&
+    RESPONSES.has(callee.object.name) &&
+    propertyName(callee) === "json"
+  );
+}
+
+const UNREAD = Symbol("unread");
+const NO_HEADERS = { type: "ObjectExpression", properties: [] };
+
+// A response's options, or their headers, as the file shows them: an object written in
+// place or kept in a const, or a new Headers() of one. Undefined where the file can't tell,
+// such as a parameter, or a const changed after it is made (headers.set(), Object.assign()).
+function heldObject(sourceCode, node, seen = new Set()) {
+  const value = unwrapNode(node);
+  if (value?.type === "ObjectExpression") return value;
+  if (value?.type === "NewExpression" && value.callee.type === "Identifier") {
+    if (value.callee.name !== "Headers") return undefined;
+    const [init] = value.arguments;
+    return init ? heldObject(sourceCode, init, seen) : NO_HEADERS;
+  }
+  if (value?.type !== "Identifier") return undefined;
+  const variable = variableNamed(sourceCode, value, value.name);
+  const definition = variable?.defs[0];
+  if (
+    definition?.type !== "Variable" ||
+    definition.parent.kind !== "const" ||
+    definition.node.id.type !== "Identifier" ||
+    seen.has(variable) ||
+    variable.references.some(changesThrough)
+  ) {
+    return undefined;
+  }
+  return heldObject(sourceCode, definition.node.init, new Set(seen).add(variable));
+}
+
+function changesThrough({ identifier }) {
+  let node = identifier;
+  while (WRAPPERS.has(node.parent.type)) node = node.parent;
+  const { parent } = node;
+  if (parent.type === "MemberExpression") return parent.object === node;
+  return (
+    (parent.type === "CallExpression" || parent.type === "NewExpression") &&
+    parent.arguments.includes(node) &&
+    !isResponseCall(parent) &&
+    !(parent.callee.type === "Identifier" && parent.callee.name === "Headers")
+  );
+}
+
+// The value an object ends up giving the named property, a spread's included. Undefined
+// when it gives none, and UNREAD when a spread the file can't read may give it.
+function givenValue(sourceCode, object, named, seen = new Set()) {
+  if (seen.has(object)) return UNREAD;
+  const inside = new Set(seen).add(object);
+  let given;
+  for (const property of object.properties) {
+    if (property.type === "SpreadElement") {
+      const spread = heldObject(sourceCode, property.argument);
+      const value = spread ? givenValue(sourceCode, spread, named, inside) : UNREAD;
+      if (value !== undefined) given = value;
+    } else if (property.type === "Property") {
+      const name = staticName(property, property.key);
+      if (name !== undefined && named(name)) given = property.value;
+    }
+  }
+  return given;
+}
+
 const apiResponseCacheControl = {
   meta: {
     type: "problem",
@@ -866,53 +942,26 @@ const apiResponseCacheControl = {
     schema: [],
   },
   create(context) {
-    const checkInit = (node, initArg) => {
-      if (!initArg) {
-        context.report({ node, message: CACHE_CONTROL_MESSAGE });
-        return;
-      }
-      const init = unwrapNode(initArg);
-      if (init.type !== "ObjectExpression") return;
-      if (init.properties.some((prop) => prop.type === "SpreadElement")) return;
-      const headersProp = init.properties.find(
-        (prop) => prop.type === "Property" && staticName(prop, prop.key) === "headers",
-      );
-      if (!headersProp) {
-        context.report({ node, message: CACHE_CONTROL_MESSAGE });
-        return;
-      }
-      const headersVal = unwrapNode(headersProp.value);
-      if (headersVal.type !== "ObjectExpression") return;
-      if (headersVal.properties.some((prop) => prop.type === "SpreadElement")) return;
-      const hasCacheControl = headersVal.properties.some(
-        (prop) =>
-          prop.type === "Property" && staticName(prop, prop.key)?.toLowerCase() === "cache-control",
-      );
-      if (!hasCacheControl) {
-        context.report({ node, message: CACHE_CONTROL_MESSAGE });
-      }
+    const { sourceCode } = context;
+    // True only where the file shows the options, and they give no Cache-Control.
+    const missesCacheControl = (initArg) => {
+      const init = heldObject(sourceCode, initArg);
+      if (!init) return false;
+      const headersValue = givenValue(sourceCode, init, (name) => name === "headers");
+      if (headersValue === undefined) return true;
+      const headers = headersValue !== UNREAD && heldObject(sourceCode, headersValue);
+      const isCacheControl = (name) => name.toLowerCase() === "cache-control";
+      return Boolean(headers) && givenValue(sourceCode, headers, isCacheControl) === undefined;
     };
 
-    return {
-      CallExpression(node) {
-        if (
-          node.callee.type === "MemberExpression" &&
-          node.callee.object.type === "Identifier" &&
-          (node.callee.object.name === "Response" || node.callee.object.name === "NextResponse") &&
-          propertyName(node.callee) === "json"
-        ) {
-          checkInit(node, node.arguments[1]);
-        }
-      },
-      NewExpression(node) {
-        if (
-          node.callee.type === "Identifier" &&
-          (node.callee.name === "Response" || node.callee.name === "NextResponse")
-        ) {
-          checkInit(node, node.arguments[1]);
-        }
-      },
+    const check = (node) => {
+      if (!isResponseCall(node)) return;
+      const initArg = node.arguments[1];
+      if (!initArg || missesCacheControl(initArg)) {
+        context.report({ node, message: CACHE_CONTROL_MESSAGE });
+      }
     };
+    return { CallExpression: check, NewExpression: check };
   },
 };
 

@@ -759,5 +759,12 @@ if (existsSync(features)) {
       expect(linked.filter((path) => !existsSync(path))).toEqual([]);
       expect(entries.filter((name) => !linked.includes(join(features, name)))).toEqual([]);
     });
+
+    it("leaves no broken link in the skill's own page", () => {
+      const skill = resolve(features, "..");
+      const linked = linkedPaths(readFileSync(join(skill, "SKILL.md"), "utf8"));
+      expect(linked).toContain("features/search.md");
+      expect(linked.filter((path) => !existsSync(resolve(skill, path)))).toEqual([]);
+    });
   });
 }

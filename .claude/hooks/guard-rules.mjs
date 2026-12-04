@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseShell, plainWord, readsStdin, shellLine, unwrap } from "./call.mjs";
@@ -162,12 +162,13 @@ function checkRun(fields, command, commands, state, depth, hits) {
       if (namesSecret(tildeText(field, state), state, true)) hits.add("S1");
   }
   if (program === "curl" && curlReadsSecret(args, state)) hits.add("S1");
+  const followsLink = !ACTS_ON_THE_LINK.has(program);
   for (const field of changedPaths(program, args, argFields)) {
-    if (isHookControlFile(field, state)) hits.add("G1");
+    if (isHookControlFile(field, state, followsLink)) hits.add("G1");
     if (Object.hasOwn(COPY_OPTIONS, program) && namesSecret(field, state, true)) hits.add("S1");
   }
   for (const field of placedPaths(program, args, argFields)) {
-    if (isHookControlFile(field, state)) hits.add("G1");
+    if (isHookControlFile(field, state, followsLink)) hits.add("G1");
   }
   if (deletes(program, args, argFields, state)) hits.add("R1");
   if (program === "cd" || program === "pushd") state.cwd = changedDirectory(argFields, state);
@@ -1042,21 +1043,56 @@ const GUARD_CONTROL_FILES = [
 ];
 const GUARD_CONTROL_TREES = [`${GUARD_FOLDER}/current`, `${GUARD_FOLDER}/releases`];
 
-function isHookControlFile(field, state) {
+// rm, unlink and mv change a symlink itself, not the file it points to.
+const ACTS_ON_THE_LINK = new Set(["rm", "unlink", "mv"]);
+const MOST_LINKS = 40;
+
+// A change reaches a guard file by its own path, or through a symlink: the path's own, or
+// a folder's above it. A trailing slash follows the path's own link for any program.
+function isHookControlFile(field, state, followsLink = true) {
   if (field.includes(UNKNOWN)) return false;
-  const protectedPath = (path) => {
+  const protectedPath = (path, home) => {
     if (/\/\.git\/(?:hooks(?:\/|$)|config(?:\.worktree)?$)/.test(path)) return true;
-    const inHome = relative(state.home, path);
+    const inHome = relative(home, path);
     return (
       GUARD_CONTROL_FILES.some((place) => isPlace(inHome, place)) ||
       GUARD_CONTROL_TREES.some((tree) => isInside(inHome, tree, true))
     );
   };
+  const follows = followsLink || field.endsWith("/");
+  const reachesProtected = (path) => {
+    if (protectedPath(path, state.home)) return true;
+    let reached = reachedPath(follows ? path : dirname(path));
+    if (reached && !follows) reached = join(reached, basename(path));
+    if (!reached || reached === path) return false;
+    return protectedPath(reached, reachedPath(state.home) ?? state.home);
+  };
   if (hasGlob(field)) {
-    if ((globPaths(field, state.cwd) ?? []).some(protectedPath)) return true;
-    return protectedPath(resolve(state.cwd ?? "/", textBeforeGlob(field)));
+    if ((globPaths(field, state.cwd) ?? []).some(reachesProtected)) return true;
+    return reachesProtected(resolve(state.cwd ?? "/", textBeforeGlob(field)));
   }
-  return protectedPath(resolve(state.cwd ?? "/", unescape(field)));
+  return reachesProtected(resolve(state.cwd ?? "/", unescape(field)));
+}
+
+// Where an absolute path leads with every symlink in it followed, as a write would, a link
+// to a file not made yet included. Undefined past MOST_LINKS links, as for a loop.
+function reachedPath(path, links = 0) {
+  const folder = dirname(path);
+  if (folder === path) return path;
+  const reachedFolder = reachedPath(folder, links);
+  if (reachedFolder === undefined) return undefined;
+  const here = join(reachedFolder, basename(path));
+  const target = linkTarget(here);
+  if (target === undefined) return here;
+  return links < MOST_LINKS ? reachedPath(resolve(reachedFolder, target), links + 1) : undefined;
+}
+
+function linkTarget(path) {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
 }
 
 function deletes(program, args, fields, state) {

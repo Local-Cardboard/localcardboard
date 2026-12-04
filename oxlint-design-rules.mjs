@@ -147,51 +147,69 @@ function staticText(node) {
   }
 }
 
-function classStrings(node, sourceCode, objects = "keys", visiting = new Set()) {
-  const each = (child) => classStrings(child, sourceCode, objects, visiting);
+// Each class string, with the conditions it applies under: a test's source text and the
+// value it needs (an && or ? needs it truthy, an || falsy, a ?? nullish), and for a cva
+// variant the option that picks it. A string with none applies always.
+function classStrings(node, sourceCode, objects = "keys", visiting = new Set(), conditions = []) {
+  const each = (child, ...more) =>
+    classStrings(child, sourceCode, objects, visiting, [...conditions, ...more]);
+  const when = (test, value) => `${sourceCode.getText(test)} ${value}`;
   if (!node) return [];
   switch (node.type) {
     case "Literal":
     case "TemplateLiteral":
     case "BinaryExpression": {
       const text = staticText(node);
-      return text === null ? [] : [{ node, text }];
+      return text === null ? [] : [{ node, text, conditions }];
     }
     case "JSXExpressionContainer":
     case "TSAsExpression":
     case "TSSatisfiesExpression":
       return each(node.expression);
     case "ConditionalExpression":
-      return [...each(node.consequent), ...each(node.alternate)];
-    case "LogicalExpression":
-      return [...each(node.left), ...each(node.right)];
+      return [
+        ...each(node.consequent, when(node.test, "truthy")),
+        ...each(node.alternate, when(node.test, "falsy")),
+      ];
+    case "LogicalExpression": {
+      const needs = { "&&": "truthy", "||": "falsy", "??": "nullish" }[node.operator];
+      return [...each(node.left), ...each(node.right, when(node.left, needs))];
+    }
     case "ArrayExpression":
-      return node.elements.flatMap(each);
+      return node.elements.flatMap((element) => each(element));
     case "ObjectExpression":
       return node.properties.flatMap((property) => {
         if (property.type !== "Property") return [];
-        if (objects === "values") return each(property.value);
+        if (objects === "values") return each(property.value, `option ${property.range[0]}`);
         const { key } = property;
+        const applies = when(property.value, "truthy");
         return key.type === "Identifier" && !property.computed
-          ? [{ node: key, text: key.name }]
-          : each(key);
+          ? [{ node: key, text: key.name, conditions: [...conditions, applies] }]
+          : each(key, applies);
       });
     case "CallExpression": {
       if (!isClassCall(node)) return [];
       const held = node.callee.name === "cva" ? "values" : "keys";
       return node.arguments.flatMap((argument) =>
-        classStrings(argument, sourceCode, held, visiting),
+        classStrings(argument, sourceCode, held, visiting, conditions),
       );
     }
     case "Identifier":
     case "MemberExpression": {
       const value = valueOf(sourceCode, node);
       if (!value || visiting.has(value)) return [];
-      return classStrings(value, sourceCode, objects, new Set(visiting).add(value));
+      return classStrings(value, sourceCode, objects, new Set(visiting).add(value), conditions);
     }
     default:
       return [];
   }
+}
+
+// A fallback class covers a string only where it applies whenever that string does.
+function coveredBy(fallbacks, string) {
+  return fallbacks.some((fallback) =>
+    fallback.conditions.every((condition) => string.conditions.includes(condition)),
+  );
 }
 
 function valueOf(sourceCode, node) {
@@ -567,19 +585,19 @@ const forcedColorsShadows = {
     const reported = new Set();
     const check = (node) => {
       const strings = classStrings(node, context.sourceCode).map((string) => ({
-        node: string.node,
+        ...string,
         tokens: string.text.split(/\s+/).filter(Boolean),
       }));
-      if (strings.some(({ tokens }) => tokens.some(isForcedOutline))) return;
+      const outlines = strings.filter(({ tokens }) => tokens.some(isForcedOutline));
       for (const string of strings) {
         const token = string.tokens.find(
           (one) => variantsOf(one).length > 0 && OUTLINED_SHADOWS.has(utilityOf(one)),
         );
-        if (!token || reported.has(string.node)) continue;
+        if (!token || reported.has(string.node) || coveredBy(outlines, string)) continue;
         reported.add(string.node);
         context.report({
           node: string.node,
-          message: `${token} draws a shadow behind a variant, which the forced-colours outline in src/app/globals.css misses. Add forced-colors:outline to the same class list.`,
+          message: `${token} draws a shadow behind a variant, which the forced-colours outline in src/app/globals.css misses. Add forced-colors:outline to the same class list, with no condition or the shadow's own.`,
         });
       }
     };
@@ -695,18 +713,19 @@ const overflowNeedsOverscrollContain = {
     const reported = new Set();
     const check = (node) => {
       const strings = classStrings(node, context.sourceCode).map((string) => ({
-        node: string.node,
+        ...string,
         tokens: string.text.split(/\s+/).filter(Boolean),
       }));
-      const allUtilities = strings.flatMap((s) => s.tokens.map(utilityOf));
-      if (allUtilities.some((u) => OVERSCROLL_CONTAIN.test(u))) return;
+      const contained = strings.filter(({ tokens }) =>
+        tokens.some((token) => OVERSCROLL_CONTAIN.test(utilityOf(token))),
+      );
       for (const string of strings) {
         const scrollToken = string.tokens.find((t) => VERTICAL_SCROLL_UTILITY.test(utilityOf(t)));
-        if (!scrollToken || reported.has(string.node)) continue;
+        if (!scrollToken || reported.has(string.node) || coveredBy(contained, string)) continue;
         reported.add(string.node);
         context.report({
           node: string.node,
-          message: `${scrollToken} scrolls without overscroll-contain, so wheel and touch scroll can chain behind it. Add overscroll-contain to the same class list.`,
+          message: `${scrollToken} scrolls without overscroll-contain, so wheel and touch scroll can chain behind it. Add overscroll-contain to the same class list, with no condition or the scroll's own.`,
         });
       }
     };

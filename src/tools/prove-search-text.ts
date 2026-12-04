@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { setTimeout as sleep } from "node:timers/promises";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { parentPort, Worker, workerData } from "node:worker_threads";
 import {
@@ -1099,8 +1099,6 @@ interface CoverageRecord {
 }
 
 const RECORD_FILE = "src/tools/prove-search-text-coverage.json";
-const RECORD_LOCK_WAIT_MS = 60_000;
-const RECORD_LOCK_RETRY_MS = 25;
 
 function readRecord(file: string): CoverageRecord {
   try {
@@ -1122,50 +1120,20 @@ function writeRecord(file: string, { usual, deep, parts }: CoverageRecord): void
   }
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
+// flock(1) on the record's folder, which the kernel frees when its holder ends, killed
+// included. Not on the record, which each write replaces with a new file, nor on a lock file
+// of its own, which would stay behind in the checkout. Without flock (macOS) it writes
+// unlocked, as a deep run does.
 async function withRecordLock(file: string, body: () => void): Promise<void> {
-  const lock = `${file}.lock`;
-  const giveUp = Date.now() + RECORD_LOCK_WAIT_MS;
-  let said = false;
-  for (;;) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    let holder: number;
-    try {
-      holder = Number(readFileSync(lock, "utf8"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw error;
-    }
-    if (Number.isSafeInteger(holder) && holder > 0 && !isRunning(holder)) {
-      rmSync(lock, { force: true });
-      continue;
-    }
-    if (Date.now() > giveUp) {
-      throw new Error(
-        `${lock} is still held by process ${holder}; remove it if that isn't a prover`,
-      );
-    }
-    if (!said) console.error(`Waiting for ${lock}, held by process ${holder}.`);
-    said = true;
-    await sleep(RECORD_LOCK_RETRY_MS);
-  }
+  const { acquireMachineLock } = await import("./machine-lock");
+  const lock = await acquireMachineLock({
+    lockPath: dirname(file),
+    onWait: () => console.error(`Waiting for another prover to finish writing ${file}.`),
+  });
   try {
     body();
   } finally {
-    rmSync(lock, { force: true });
+    await lock.release();
   }
 }
 

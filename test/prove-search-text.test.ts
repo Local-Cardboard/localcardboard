@@ -52,6 +52,7 @@ import {
   visitUnit,
   without,
 } from "@/tools/prove-search-text.js";
+import { isFlockAvailable } from "@/tools/machine-lock";
 
 async function inTemporaryDirectory(body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "lcb-search-record-"));
@@ -605,7 +606,7 @@ function startPart(checkout: string, part: string, file: string) {
   const waiting = new Promise<void>((resolve, reject) => {
     child.stderr.on("data", (chunk: string) => {
       err += chunk;
-      if (err.includes(`Waiting for ${file}.lock`)) resolve();
+      if (err.includes(`Waiting for another prover to finish writing ${file}.`)) resolve();
     });
     void ended.then(() => reject(new Error(`part ${part} ended without waiting:\n${out}${err}`)));
   });
@@ -613,49 +614,69 @@ function startPart(checkout: string, part: string, file: string) {
   return { child, waiting, ended };
 }
 
-it("keeps every part that finishes together, and takes over a lock its run left", async () => {
-  await inCheckoutCopy(async (checkout) => {
-    await replaceIn(checkout, {
-      file: "src/tools/prove-search-text.ts",
-      find: "const MAX_PIECES = 4;",
-      replace: "const MAX_PIECES = 2;",
-    });
-    const file = join(checkout, "coverage.json");
-    const lock = `${file}.lock`;
-    const held = async () =>
-      (
-        JSON.parse(await readFile(file, "utf8")) as {
-          parts?: { usual?: { held: { part: number }[] } };
+it.skipIf(!isFlockAvailable())(
+  "keeps every part that waits together on a prover that died holding the record's lock",
+  async () => {
+    await inCheckoutCopy(async (checkout) => {
+      await replaceIn(checkout, {
+        file: "src/tools/prove-search-text.ts",
+        find: "const MAX_PIECES = 4;",
+        replace: "const MAX_PIECES = 2;",
+      });
+      const file = join(checkout, "coverage.json");
+      const held = async () =>
+        (
+          JSON.parse(await readFile(file, "utf8")) as {
+            parts?: { usual?: { held: { part: number }[] } };
+          }
+        ).parts?.usual?.held.map(({ part }) => part);
+
+      // A prover that holds the lock, in a process group of its own to kill whole.
+      const holder = spawn("flock", [checkout, "sh", "-c", "echo held; exec sleep 600"], {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const killHolder = () => {
+        if (holder.exitCode === null && holder.signalCode === null) {
+          process.kill(-holder.pid!, "SIGKILL");
         }
-      ).parts?.usual?.held.map(({ part }) => part);
-
-    await writeFile(lock, String(process.pid));
-    const parts = ["1/4", "2/4", "3/4"].map((part) => startPart(checkout, part, file));
-    try {
-      await Promise.all(parts.map(({ waiting }) => waiting));
-      expect(await readdir(checkout)).not.toContain("coverage.json");
-      await rm(lock);
-      for (const { code, err } of await Promise.all(parts.map(({ ended }) => ended))) {
-        expect({ code, err }).toEqual({ code: 0, err: expect.stringMatching(/^Waiting for /) });
+      };
+      const parts: ReturnType<typeof startPart>[] = [];
+      try {
+        await once(holder.stdout, "data");
+        parts.push(...["1/4", "2/4", "3/4"].map((part) => startPart(checkout, part, file)));
+        await Promise.all(parts.map(({ waiting }) => waiting));
+        expect(await readdir(checkout)).not.toContain("coverage.json");
+        killHolder();
+        for (const { code, err } of await Promise.all(parts.map(({ ended }) => ended))) {
+          expect({ code, err }).toEqual({ code: 0, err: expect.stringMatching(/^Waiting for /) });
+        }
+      } finally {
+        for (const { child } of parts) child.kill();
+        killHolder();
       }
-    } finally {
-      for (const { child } of parts) child.kill();
-    }
-    expect(await held()).toEqual([1, 2, 3]);
+      expect(await held()).toEqual([1, 2, 3]);
 
-    const { pid: ended } = spawnSync(process.execPath, ["-e", ""]);
-    await writeFile(lock, String(ended));
-    const last = await proveIn(checkout, "--part", "4/4", "--write-record", "--record-file", file);
-    expect(last).toMatchObject({ code: 0, err: "" });
-    expect(last.out).toContain(`Wrote the usual entry to ${file}, from its 4 parts.`);
-    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
-      usual: { texts: textsOfUpTo(2).length },
+      const last = await proveIn(
+        checkout,
+        "--part",
+        "4/4",
+        "--write-record",
+        "--record-file",
+        file,
+      );
+      expect(last).toMatchObject({ code: 0, err: "" });
+      expect(last.out).toContain(`Wrote the usual entry to ${file}, from its 4 parts.`);
+      expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+        usual: { texts: textsOfUpTo(2).length },
+      });
+      expect((await readdir(checkout)).filter((name) => name.startsWith("coverage.json"))).toEqual([
+        "coverage.json",
+      ]);
     });
-    expect((await readdir(checkout)).filter((name) => name.startsWith("coverage.json"))).toEqual([
-      "coverage.json",
-    ]);
-  });
-}, 60_000);
+  },
+  60_000,
+);
 
 const NOT_EDITED: Record<string, string> = {
   display: "search builds none of its values: it only changes the layout of Scryfall's own pages",

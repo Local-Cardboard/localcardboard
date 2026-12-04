@@ -5,7 +5,7 @@ description: Drive the real Local Cardboard app to prove a change works, the way
 
 # Verify Local Cardboard
 
-Prove a change on what a user touches: the search command (`npm run search`, the product's search until there is a search screen, with its usage at the top of `src/db/search/command.ts`), the deck command, the imports and the site's pages.
+Prove a change on what a user touches: the search command (`npm run search`, the product's search until there is a search screen, with its flags and what they print in the [search](features/search.md) and [search area](features/stock-and-area.md) recipes), the deck command, the imports and the site's pages.
 
 Every step goes through `src/tools/lcb-verify.sh`, written `$V` in the feature files. Run `src/tools/lcb-verify.sh help` for its commands. It gives each checkout one throwaway copy of the card database, a dev site on a port of its own, and an evidence file for each command. Read [`features/README.md`](features/README.md), then the feature's own file for its recipe. Clean up with `$V cleanup` after every attempt, a failed one too.
 

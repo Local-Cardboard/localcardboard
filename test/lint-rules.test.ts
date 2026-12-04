@@ -887,10 +887,15 @@ const variantShadows = [
   '<div className="rounded-lg shadow-card hover:shadow-card-hover" />',
   '<div tabIndex={0} className="focus-visible:shadow-card" />',
   '<div className={cn("shadow-card", props.wide && "data-[selected=true]:shadow-selected-card")} />',
+  '<div className={cn("hover:shadow-card-hover", props.wide && "forced-colors:outline")} />',
+  '<div className={props.wide ? "hover:shadow-card-hover" : "forced-colors:outline"} />',
+  '<div className={cn(props.wide && "hover:shadow-card-hover", props.tone && "forced-colors:outline")} />',
 ].map(onPage);
 const outlinedShadows = [
   '<div className="shadow-card hover:shadow-card-hover forced-colors:outline" />',
-  '<div className={cn("hover:shadow-card-hover", props.wide && "forced-colors:outline")} />',
+  '<div className={cn(props.wide && "hover:shadow-card-hover", "forced-colors:outline")} />',
+  '<div className={cn(props.wide && "hover:shadow-card-hover", props.wide && "forced-colors:outline")} />',
+  '<div className={props.wide ? "hover:shadow-card-hover forced-colors:outline" : "shadow-card"} />',
   '<div className="shadow-card" />',
   '<div className="hover:shadow-none" />',
 ].map(onPage);
@@ -1834,6 +1839,42 @@ const failureModeCases = [
   },
 ];
 
+const OVERSCROLL = "design-gaps(overflow-needs-overscroll-contain)";
+const scrollingList = (classes: string) =>
+  `import { cn } from "@/lib/cn";\nexport const List = ({ wide, tall }: { wide: boolean; tall: boolean }) => <ul className={${classes}} data-tall={tall} />;\n`;
+const overscrollUnderOtherConditions = [
+  'wide ? "max-h-72 overflow-y-auto" : "overscroll-contain"',
+  'cn("max-h-72 overflow-y-auto", wide && "overscroll-contain")',
+  'cn(tall && "max-h-72 overflow-y-auto", wide && "overscroll-contain")',
+  'cn({ "overflow-y-auto": tall, "overscroll-contain": wide })',
+].map(scrollingList);
+const overscrollUnderTheScrollsConditions = [
+  'cn(wide && "max-h-72 overflow-y-auto", "overscroll-contain")',
+  'cn(wide && "max-h-72 overflow-y-auto", wide && "overscroll-contain")',
+  'wide ? "max-h-72 overflow-y-auto overscroll-contain" : "overflow-hidden"',
+  'cn({ "overflow-y-auto": wide, "overscroll-contain": wide })',
+].map(scrollingList);
+
+const CACHE_CONTROL = "local(api-response-cache-control)";
+const ENDPOINT = "src/db/probe-endpoint.ts";
+const constantsWithoutCacheControl = [
+  "const headers = {};\nexport const bad = () => Response.json({ ok: true }, { headers });\n",
+  'const init = { status: 400 };\nexport const bad = () => Response.json({ error: "bad" }, init);\n',
+  'const init = { headers: { "Content-Type": "text/plain" } };\nexport const bad = () => new Response("nope", init);\n',
+  'const headers = new Headers({ "Content-Type": "text/plain" });\nexport const bad = () => new Response("nope", { headers });\n',
+  'export const bad = () => new Response("nope", { headers: new Headers() });\n',
+  'const JSON_TYPE = { "Content-Type": "application/json" };\nexport const bad = () => Response.json({ ok: true }, { headers: { ...JSON_TYPE } });\n',
+  'const base = { status: 400 };\nexport const bad = () => Response.json({ error: "bad" }, { ...base });\n',
+];
+const constantsWithCacheControl = [
+  'const headers = { "Cache-Control": "no-store" };\nexport const good = () => Response.json({ ok: true }, { headers });\n',
+  'const init = { status: 400, headers: { "cache-control": "no-store" } };\nexport const good = () => Response.json({ error: "bad" }, init);\n',
+  'const NO_STORE = { "Cache-Control": "no-store" };\nexport const good = () => Response.json({ ok: true }, { headers: { ...NO_STORE, "Content-Type": "application/json" } });\n',
+  'const headers = new Headers({ "Cache-Control": "no-store" });\nexport const good = () => new Response("ok", { headers });\n',
+  'const headers = new Headers();\nheaders.set("Cache-Control", "no-store");\nexport const good = () => new Response("ok", { headers });\n',
+  "export const good = (init: ResponseInit) => Response.json({ ok: true }, init);\n",
+];
+
 describe("ablation failure-mode lint rules", () => {
   it("refuses solid border on padded bg-card without shadow-card, while allowing tracks, dashed cards, and conditional borders", () => {
     expect(findings(failureModeCases[0]!)).toContainEqual({
@@ -1859,6 +1900,22 @@ describe("ablation failure-mode lint rules", () => {
     expect(findings(failureModeCases[8]!)).toEqual([]);
   });
 
+  it.each(overscrollUnderOtherConditions)(
+    "refuses overscroll-contain that a scroll can apply without: %s",
+    (code) => {
+      expect(reported("src/components/probe.tsx", code, OVERSCROLL)).toEqual([
+        expect.stringContaining("with no condition or the scroll's own"),
+      ]);
+    },
+  );
+
+  it.each(overscrollUnderTheScrollsConditions)(
+    "allows overscroll-contain with no condition or the scroll's own: %s",
+    (code) => {
+      expect(reported("src/components/probe.tsx", code, OVERSCROLL)).toEqual([]);
+    },
+  );
+
   it("refuses raw array index React keys while allowing stable keys", () => {
     expect(findings(failureModeCases[9]!)).toContainEqual({
       rule: "react(no-array-index-key)",
@@ -1877,6 +1934,22 @@ describe("ablation failure-mode lint rules", () => {
     expect(findings(failureModeCases[14]!)).toEqual([]);
     expect(findings(failureModeCases[15]!)).toEqual([]);
   });
+
+  it.each(constantsWithoutCacheControl)(
+    "refuses options or headers kept in a const without Cache-Control: %s",
+    (code) => {
+      expect(reported(ENDPOINT, code, CACHE_CONTROL)).toEqual([
+        expect.stringContaining("Cache-Control"),
+      ]);
+    },
+  );
+
+  it.each(constantsWithCacheControl)(
+    "allows options or headers kept in a const with Cache-Control, or ones the file can't show: %s",
+    (code) => {
+      expect(reported(ENDPOINT, code, CACHE_CONTROL)).toEqual([]);
+    },
+  );
 });
 
 const cases = [
@@ -1890,6 +1963,14 @@ const cases = [
   ...classComponents,
   ...deprecatedCalls,
   ...failureModeCases,
+  ...[...overscrollUnderOtherConditions, ...overscrollUnderTheScrollsConditions].map((code) => ({
+    path: "src/components/probe.tsx",
+    code,
+  })),
+  ...[...constantsWithoutCacheControl, ...constantsWithCacheControl].map((code) => ({
+    path: ENDPOINT,
+    code,
+  })),
 ];
 const results = await lintAs(cases);
 

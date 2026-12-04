@@ -98,6 +98,67 @@ describe("the shell guard's rules", () => {
     expect(RULES.G1).toContain("~/.local/share/lcb-agent-guard");
   });
 
+  it("stops a change that reaches the guard's files through a symlink to the file or a folder above it", () => {
+    const start = mkdtempSync(join(root, "guard-links-"));
+    const made = makeHome(start, table.layout);
+    const linkHome = made.home;
+    for (const file of [
+      ".local/share/lcb-agent-guard/mode.json",
+      ".codex/hooks.json",
+      ".codex/rules/lcb.rules",
+    ]) {
+      mkdirSync(join(linkHome, file, ".."), { recursive: true });
+      writeFileSync(join(linkHome, file), "placeholder\n");
+    }
+    mkdirSync(join(linkHome, ".gemini/config"), { recursive: true });
+    const links = join(start, "links");
+    mkdirSync(links);
+    writeFileSync(join(links, "notes.txt"), "");
+    for (const [link, target] of [
+      ["guard-hooks", join(linkHome, ".codex/hooks.json")],
+      ["link-to-link", "guard-hooks"],
+      ["hooks-not-made", join(linkHome, ".gemini/config/hooks.json")],
+      ["codex", join(linkHome, ".codex")],
+      ["guard", join(linkHome, ".local/share/lcb-agent-guard")],
+      ["notes-link", join(links, "notes.txt")],
+      ["loop-a", join(links, "loop-b")],
+      ["loop-b", join(links, "loop-a")],
+    ]) {
+      symlinkSync(target!, join(links, link!));
+    }
+    const rules = (command: string) =>
+      DIALECTS.map((dialect) =>
+        decide(dialect, payload(dialect, command, made.worktree), { mode: ENFORCE, home: linkHome })
+          .hits.map((hit) => hit.rule)
+          .join(" "),
+      );
+    for (const command of [
+      `truncate -s 0 ${links}/guard-hooks`,
+      `echo '{}' > ${links}/guard-hooks`,
+      `echo '{}' | tee ${links}/link-to-link`,
+      `echo '{}' > ${links}/hooks-not-made`,
+      `sed -i 's/K1/K2/' ${links}/codex/rules/lcb.rules`,
+      `cp /dev/null ${links}/codex/hooks.json`,
+      `cp hooks.json ${links}/codex/`,
+      `printf x >> ${links}/guard/mode.json`,
+      `touch ${links}/guard/releases/agent-guard.mjs`,
+      `rm -f ${links}/codex/hooks.json`,
+      `rm -rf ${links}/guard/`,
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => "G1"));
+    }
+    for (const command of [
+      `cat ${links}/guard-hooks ${links}/codex/rules/lcb.rules`,
+      `rm ${links}/guard-hooks`,
+      `unlink ${links}/hooks-not-made`,
+      `mv ${links}/link-to-link ${links}/old-link`,
+      `echo note > ${links}/notes-link`,
+      `echo x > ${links}/loop-a`,
+    ]) {
+      expect(rules(command), command).toEqual(DIALECTS.map(() => ""));
+    }
+  });
+
   it("keeps a known secret when a find path search exceeds the listing limit", () => {
     const start = mkdtempSync(join(home, "find-limit-"));
     const files = join(start, "files");
