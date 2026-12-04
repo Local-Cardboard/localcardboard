@@ -15,11 +15,11 @@ import {
 import { basename, dirname, join, relative } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { parseDocument } from "yaml";
-import { antigravityInstances, orMissing, secretPaths } from "../host-files";
+import { antigravityInstances, secretPaths } from "../host-files";
 import {
   checkedTomlEdit,
-  holdsProtectedPath,
   isObject,
+  isProtectedTarget,
   parseJson,
   parseTomlFile,
   readConfig,
@@ -246,8 +246,7 @@ export async function observeSkills(paths: Layout): Promise<SkillsState> {
   for (const entry of (await maybe(readdir(paths.canonical, { withFileTypes: true }))) ?? []) {
     const { name } = entry;
     const at = join(paths.canonical, name);
-    const realAt = entry.isSymbolicLink() ? undefined : await orMissing(realpath(at));
-    if (holdsProtectedPath(secrets, at, realAt)) protectedSkills.add(name);
+    if (await isProtectedTarget(secrets, at)) protectedSkills.add(name);
     const text = await maybe(readFile(join(paths.canonical, name, "SKILL.md"), "utf8"));
     if (text === undefined) {
       if (!name.startsWith(".") && entry.isDirectory()) orphans.push(name);
@@ -362,6 +361,12 @@ export async function planSkills(
   const problems: string[] = [];
   const installs = new Map<string, { repo: string; commit: string; skills: string[] }>();
   const fetching = new Set<string>();
+  const protectedNpmReported = new Set<string>();
+  let secretsPromise: Promise<string[]> | undefined;
+  const secretsForPlan = () =>
+    (secretsPromise ??= antigravityInstances(paths.home).then((instances) =>
+      secretPaths(paths.home, instances),
+    ));
   // A skill neither installed nor on its way gets no links, which would lead nowhere.
   const blocked = new Set<string>();
 
@@ -400,6 +405,16 @@ export async function planSkills(
         (await maybe(lstat(join(from, skill.name, "SKILL.md")))) !== undefined ||
         (await maybe(lstat(join(from, "SKILL.md")))) !== undefined;
       if (source.kind === "npm" && !hasSkillMd) {
+        if (await isProtectedTarget(await secretsForPlan(), from)) {
+          if (!protectedNpmReported.has(from)) {
+            problems.push(
+              `${from} holds a protected key or secret; move it out before fetching ${source.pkg}`,
+            );
+            protectedNpmReported.add(from);
+          }
+          if (!have) blocked.add(skill.name);
+          continue;
+        }
         if (!fetching.has(from))
           steps.push({ do: "fetch-npm", pkg: source.pkg, path: source.path, into: from });
         fetching.add(from);
@@ -687,6 +702,12 @@ export async function runSkillStep(
 ) {
   switch (step.do) {
     case "install": {
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      for (const skill of step.skills) {
+        const target = join(paths.canonical, skill);
+        if (await isProtectedTarget(secrets, target))
+          throw new Error(`${target} holds a key or token path, so it is not replaced`);
+      }
       const picks = step.skills.flatMap((skill) => ["-s", skill]);
       // Codex reads ~/.agents/skills itself, so "-a codex" installs the folder and no agent link;
       // the link steps make every link from the inventory.
@@ -704,7 +725,7 @@ export async function runSkillStep(
     }
     case "fetch-npm": {
       const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
-      if (holdsProtectedPath(secrets, step.into, await orMissing(realpath(step.into))))
+      if (await isProtectedTarget(secrets, step.into))
         throw new Error(`${step.into} holds a key or token path, so it is not replaced`);
       const scratch = await mkdtemp(join(paths.home, ".inventory-npm-"));
       try {
@@ -729,16 +750,14 @@ export async function runSkillStep(
     case "copy": {
       const target = join(paths.canonical, step.skill);
       const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
-      if (holdsProtectedPath(secrets, target, await orMissing(realpath(target))))
+      if (await isProtectedTarget(secrets, target))
         throw new Error(`${target} holds a key or token path, so it is not replaced`);
       return replaceFolder(step.from, target);
     }
     case "remove": {
       const target = join(paths.canonical, step.skill);
-      const stats = await orMissing(lstat(target));
-      const realTarget = stats?.isSymbolicLink() ? undefined : await orMissing(realpath(target));
       const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
-      if (holdsProtectedPath(secrets, target, realTarget))
+      if (await isProtectedTarget(secrets, target))
         throw new Error(`${target} holds a key or token path, so it is not removed`);
       if (step.tracked)
         return run(paths, env, "npx", ["--yes", SKILLS_CLI, "remove", "-g", step.skill, "-y"]);

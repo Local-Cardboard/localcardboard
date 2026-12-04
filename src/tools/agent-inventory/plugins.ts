@@ -1,12 +1,14 @@
-import { lstat, readdir, realpath, rm, stat } from "node:fs/promises";
+import { lstat, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { antigravityInstances, orMissing, secretPaths } from "../host-files";
+import { antigravityInstances, secretPaths } from "../host-files";
 import {
   holdsProtectedPath,
   isObject,
+  isProtectedTarget,
   parseJson,
   parseTomlFile,
   readConfig,
+  realpathOrMissing,
   writeAtomically,
 } from "./files";
 import type { Agent, Inventory } from "./inventory";
@@ -85,7 +87,8 @@ export async function observePlugins(paths: PluginPaths): Promise<PluginState> {
       ] as const;
     }),
   );
-  const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+  const instances = await antigravityInstances(paths.home);
+  const secrets = await secretPaths(paths.home, instances);
   const keyInData = new Set(
     [...installs.keys()].filter((id) =>
       secrets.some((secret) => secret.startsWith(`${dataFolder(paths.home, id)}/`)),
@@ -105,6 +108,21 @@ export async function observePlugins(paths: PluginPaths): Promise<PluginState> {
   for (const [index, folder] of paths.antigravity.entries()) {
     const plugins = new Map<string, "link" | "folder" | "dangling">();
     const protectedDirs = new Set<string>();
+    const hasProtectedPluginData = async (name: string) => {
+      const dataDirs =
+        index === 0
+          ? [
+              join(paths.home, ".gemini", "antigravity-cli", "plugin_data", name),
+              ...instances.map((instance) =>
+                join(instance, "antigravity-acp", "plugin_data", name),
+              ),
+            ]
+          : [join(dirname(dirname(folder)), "antigravity-acp", "plugin_data", name)];
+      for (const dataAt of dataDirs) {
+        if (await isProtectedTarget(secrets, dataAt)) return true;
+      }
+      return false;
+    };
     for (const name of (
       (await readdir(folder).catch((error: unknown) =>
         missing(error) ? [] : Promise.reject(error),
@@ -115,23 +133,19 @@ export async function observePlugins(paths: PluginPaths): Promise<PluginState> {
       if (stats.isSymbolicLink()) {
         const target = await stat(at).catch(() => undefined);
         plugins.set(name, target?.isDirectory() ? "link" : "dangling");
-        const parentReal = await orMissing(realpath(folder));
+        const parentReal = await realpathOrMissing(folder);
         const resolved = parentReal ? join(parentReal, name) : undefined;
-        if (holdsProtectedPath(secrets, at, resolved)) protectedDirs.add(name);
+        if (
+          holdsProtectedPath(secrets, at, resolved) ||
+          (index === 0 &&
+            ((await isProtectedTarget(secrets, at)) || (await hasProtectedPluginData(name))))
+        )
+          protectedDirs.add(name);
         continue;
       }
       if (!stats.isDirectory()) continue;
       plugins.set(name, "folder");
-      const realAt = await orMissing(realpath(at));
-      const dataAt =
-        index === 0
-          ? join(paths.home, ".gemini", "antigravity-cli", "plugin_data", name)
-          : join(dirname(dirname(folder)), "antigravity-acp", "plugin_data", name);
-      const realDataAt = await orMissing(realpath(dataAt));
-      if (
-        holdsProtectedPath(secrets, at, realAt) ||
-        holdsProtectedPath(secrets, dataAt, realDataAt)
-      )
+      if ((await isProtectedTarget(secrets, at)) || (await hasProtectedPluginData(name)))
         protectedDirs.add(name);
     }
     const config = await json(join(dirname(folder), "config.json"));
@@ -326,7 +340,10 @@ export async function runPluginStep(paths: PluginPaths, step: PluginStep, env: N
   const cli = (command: string, args: string[]) => runCli(paths.home, env, command, args);
   switch (step.do) {
     case "claude-uninstall": {
-      const keep = step.keepData ? ["--keep-data"] : [];
+      const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
+      const dataAt = dataFolder(paths.home, step.id);
+      const keep =
+        step.keepData || (await isProtectedTarget(secrets, dataAt)) ? ["--keep-data"] : [];
       return void (await cli("claude", [
         "plugin",
         "uninstall",
@@ -346,11 +363,26 @@ export async function runPluginStep(paths: PluginPaths, step: PluginStep, env: N
       return void (await cli("codex", ["plugin", "remove", step.id, "--json"]));
     case "codex-marketplace-remove":
       return void (await cli("codex", ["plugin", "marketplace", "remove", step.name]));
-    case "antigravity-uninstall":
+    case "antigravity-uninstall": {
+      const instances = await antigravityInstances(paths.home);
+      const secrets = await secretPaths(paths.home, instances);
+      const globalFolder = paths.antigravity[0] ?? join(paths.home, ".gemini", "config", "plugins");
+      const targets = [
+        join(globalFolder, step.name),
+        join(paths.home, ".gemini", "antigravity-cli", "plugin_data", step.name),
+        ...instances.map((instance) => join(instance, "antigravity-acp", "plugin_data", step.name)),
+      ];
+      for (const target of targets) {
+        if (await isProtectedTarget(secrets, target))
+          throw new Error(
+            `Antigravity plugin ${step.name} holds a key or token path, so it is not uninstalled`,
+          );
+      }
       return void (await cli("agy", ["plugin", "uninstall", step.name]));
+    }
     case "antigravity-unlink": {
       const target = join(step.folder, step.name);
-      const parentReal = await orMissing(realpath(step.folder));
+      const parentReal = await realpathOrMissing(step.folder);
       const resolved = parentReal ? join(parentReal, step.name) : undefined;
       const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
       if (holdsProtectedPath(secrets, target, resolved))
@@ -359,9 +391,8 @@ export async function runPluginStep(paths: PluginPaths, step: PluginStep, env: N
     }
     case "antigravity-remove-dir": {
       const target = join(step.folder, step.name);
-      const realTarget = await orMissing(realpath(target));
       const secrets = await secretPaths(paths.home, await antigravityInstances(paths.home));
-      if (holdsProtectedPath(secrets, target, realTarget))
+      if (await isProtectedTarget(secrets, target))
         throw new Error(`${target} holds a key or token path, so it is not removed`);
       return rm(target, { recursive: true, force: true });
     }

@@ -1,4 +1,5 @@
 import { chmod, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { antigravityInstances, isDirectRead, orMissing, secretPaths } from "../host-files";
 
@@ -16,6 +17,34 @@ export function holdsProtectedPath(
       (secret) => secret === path || secret.startsWith(`${path}/`) || path.startsWith(`${secret}/`),
     );
   return overlaps(target) || (realTarget !== undefined && overlaps(realTarget));
+}
+
+export async function realpathOrMissing(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return undefined;
+    throw error;
+  }
+}
+
+export async function isProtectedTarget(secrets: string[], target: string): Promise<boolean> {
+  const realTarget = await realpathOrMissing(target);
+  if (holdsProtectedPath(secrets, target, realTarget)) return true;
+  const tail: string[] = [];
+  let cur = target;
+  for (;;) {
+    const resolved = await realpathOrMissing(cur);
+    if (resolved !== undefined) {
+      const full = tail.length ? join(resolved, ...tail.reverse()) : resolved;
+      return holdsProtectedPath(secrets, target, full);
+    }
+    const parent = dirname(cur);
+    if (parent === cur) return false;
+    tail.push(basename(cur));
+    cur = parent;
+  }
 }
 
 export async function readConfig(home: string, file: string): Promise<string | undefined> {

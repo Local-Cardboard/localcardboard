@@ -20,7 +20,7 @@ import {
 import { basename, dirname, join, relative } from "node:path";
 import { antigravityInstances, orMissing, runCommand, secretPaths } from "../host-files";
 import { isObject, parseJson, readConfig, writeAtomically } from "./files";
-import { mcpPaths, observeMcp, SECRET_PLACEHOLDER, type McpPaths, type T3Entry } from "./mcp";
+import { mcpPaths, observeT3Mcp, SECRET_PLACEHOLDER, type McpPaths, type T3Entry } from "./mcp";
 import { runCli } from "./run";
 import { holdsSecret, snapshot } from "./snapshot";
 import type { Paths } from "./cli";
@@ -278,7 +278,7 @@ export async function backup(paths: Paths, wanted: string, undo: Undo): Promise<
   }
   const normalizedUndo: Undo = { ...undo, antigravityCaches: inHomeCaches };
   const claude = await claudeServers(home, mcp);
-  const t3 = t3Rebuild((await observeMcp(mcp)).t3);
+  const t3 = t3Rebuild(await observeT3Mcp(mcp));
   for (const call of t3)
     if (holdsSecret({ url: call.server?.url, args: call.server?.args }))
       throw new Error(
@@ -711,6 +711,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
 
   // Check every live cleanup, archive destination, linked target, and saved external cache
   // before deleting any live file, so a permission or type conflict aborts rollback cleanly.
+  await observeT3Mcp(mcp);
   for (const { target, saved } of manifest.linked ?? []) {
     if (await isProtectedDest(secrets, target)) continue;
     const targetStats = await orMissing(lstat(target));
@@ -730,12 +731,38 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const resolvedTarget = parent ? join(parent.full, basename(target)) : undefined;
     await preflightCopy(join(folder, saved), target, resolvedTarget, secrets, true);
   }
+  const willClearEntry = (logical: string, physical: string, isDirectory: boolean) =>
+    homeRoots.some(
+      ({ at, keep }) =>
+        (logical === at || logical.startsWith(`${at}/`)) &&
+        !isSecretOrInside(keep, logical) &&
+        !isSecretOrInside(keep, physical) &&
+        (!isDirectory || (!overlapsKeep(keep, logical) && !overlapsKeep(keep, physical))),
+    );
   for (const { at, keep } of homeRoots) await preflightClear(at, keep);
   const lstatMaybeCleared = async (path: string) => {
     try {
       return await orMissing(lstat(path));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ELOOP") {
+        let cur = dirname(path);
+        for (;;) {
+          const parent = dirname(cur);
+          if (parent === cur) throw error;
+          try {
+            const stats = await lstat(cur);
+            if (willClearEntry(cur, cur, stats.isDirectory())) return undefined;
+            throw error;
+          } catch (inner) {
+            if ((inner as NodeJS.ErrnoException).code === "ELOOP") {
+              cur = parent;
+              continue;
+            }
+            throw error;
+          }
+        }
+      }
       if (code !== "EACCES" && code !== "EPERM") throw error;
       const resolved = await resolveThroughExisting(dirname(path), secrets, isClearableDir);
       if (resolved?.blockedByEmpty) return undefined;
@@ -756,7 +783,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
     const destStats = await lstatMaybeCleared(dest);
     const destPhysical =
       destStats && !destStats.isSymbolicLink() ? ((await realpathOrLoop(dest)) ?? dest) : dest;
-    const destClearable = isClearableDir(dest, destPhysical);
+    const destClearable = willClearEntry(dest, destPhysical, destStats?.isDirectory() ?? true);
     if (!destClearable && destStats?.isDirectory()) {
       if (isDir) continue;
       throw Object.assign(new Error(`cannot extract ${relPath} over directory ${dest}`), {
@@ -768,7 +795,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
       const curStats = await lstatMaybeCleared(cur);
       if (curStats) {
         const curPhysical = !curStats.isSymbolicLink() ? ((await realpathOrLoop(cur)) ?? cur) : cur;
-        if (!isClearableDir(cur, curPhysical)) {
+        if (!willClearEntry(cur, curPhysical, curStats.isDirectory())) {
           const resolved = curStats.isSymbolicLink() ? await stat(cur) : curStats;
           if (!resolved.isDirectory()) {
             throw Object.assign(new Error(`${cur} is not a directory`), { code: "ENOTDIR" });
@@ -865,7 +892,7 @@ export async function rollback(paths: Paths, folder: string, env: NodeJS.Process
   }
 
   // T3's list: only an agent can change it, so the calls come back.
-  const currentEntries = (await observeMcp(mcp)).t3;
+  const currentEntries = await observeT3Mcp(mcp);
   const current = t3Rebuild(currentEntries);
   const key = (call: T3CallArgs) => `${call.projectId ?? ""}/${call.name}`;
   const liveByKey = new Map(

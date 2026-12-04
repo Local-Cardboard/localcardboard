@@ -297,13 +297,13 @@ async function linkOf(file: string): Promise<string | undefined> {
   return resolve(parent, await readlink(file));
 }
 
-export async function observeMcp(paths: McpPaths): Promise<McpState> {
+export async function observeT3Mcp(paths: McpPaths): Promise<T3Entry[]> {
   const projects = t3Projects(paths.t3State);
   const settings = (await readJson(paths.home, paths.t3Settings)) ?? {};
   const overrides = isObject(settings.projectSettingsOverrides)
     ? settings.projectSettingsOverrides
     : {};
-  const t3 = [
+  return [
     ...t3Entries(settings.mcpServers),
     ...Object.entries(overrides).flatMap(([id, override]) =>
       t3Entries(
@@ -312,6 +312,11 @@ export async function observeMcp(paths: McpPaths): Promise<McpState> {
       ),
     ),
   ];
+}
+
+export async function observeMcp(paths: McpPaths): Promise<McpState> {
+  const projects = t3Projects(paths.t3State);
+  const t3 = await observeT3Mcp(paths);
 
   const claudeJson = (await readJson(paths.home, paths.claudeJson)) ?? {};
   const claudeProjects = isObject(claudeJson.projects) ? claudeJson.projects : {};

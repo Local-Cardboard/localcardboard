@@ -2148,9 +2148,7 @@ describe("a backup", () => {
       await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
       await symlink(rotatedTarget, join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
 
-      await expect(rollback(paths, folder, process.env)).rejects.toThrow(
-        "leads to a key or token file",
-      );
+      expect(await rollback(paths, folder, process.env)).toMatchObject({ forAgent: [] });
       expect(await readFile(rotatedTarget, "utf8")).toBe("ROTATED_CREDENTIAL_CONTENT");
     } finally {
       await rm(external, { recursive: true, force: true });
@@ -2516,9 +2514,7 @@ codex = "own"
       await rm(join(home, ".gemini/config"), { recursive: true, force: true });
       await symlink(protectedDir, join(home, ".gemini/config"));
 
-      await expect(rollback(paths, folder, process.env)).rejects.toThrow(
-        "leads to a key or token file",
-      );
+      expect(await rollback(paths, folder, process.env)).toMatchObject({ forAgent: [] });
       expect(await readFile(join(protectedDir, "mcp_config.json"), "utf8")).toBe(
         '{"keep":"SECRET"}\n',
       );
@@ -2595,6 +2591,107 @@ codex = "own"
       await expect(observeMcp(paths.mcp)).rejects.toMatchObject({ code: "EACCES" });
     } finally {
       await chmod(cacheParent, 0o755);
+    }
+  });
+
+  it("recovers from symlink loops, file-over-dir, unreadable caches on rollback, and guards linked uninstall, install, and fetch-npm", async () => {
+    const external = await mkdtemp(join(tmpdir(), "agent-inventory-v13-"));
+    try {
+      // 1. Rollback restores a skill dir turned into a symlink loop, a file occupying
+      // .claude/skills, and ignores an unreadable symlinked Antigravity MCP cache.
+      await put(".agents/skills/keep/SKILL.md", skillMd("keep"));
+      await put(".claude/skills/keep/SKILL.md", skillMd("keep"));
+      const lockedCache = join(external, "locked-cache");
+      await mkdir(lockedCache, { recursive: true });
+      await mkdir(join(home, ".gemini/antigravity-cli"), { recursive: true });
+      await symlink(lockedCache, join(home, ".gemini/antigravity-cli/mcp"));
+      const paths = await pathsFor(home);
+      const folder = await backup(paths, join(backups(), "v13-recover"), undoFor([]));
+
+      await rm(join(home, ".agents/skills/keep"), { recursive: true, force: true });
+      await symlink(join(home, ".agents/skills/keep"), join(home, ".agents/skills/keep"));
+      await rm(join(home, ".claude/skills"), { recursive: true, force: true });
+      await put(".claude/skills", "plain file");
+      await chmod(lockedCache, 0o000);
+      try {
+        expect(await rollback(paths, folder, process.env)).toEqual({
+          differences: [],
+          forAgent: [],
+        });
+      } finally {
+        await chmod(lockedCache, 0o755);
+      }
+      expect(await readFile(join(home, ".agents/skills/keep/SKILL.md"), "utf8")).toBe(
+        skillMd("keep"),
+      );
+      expect(await readFile(join(home, ".claude/skills/keep/SKILL.md"), "utf8")).toBe(
+        skillMd("keep"),
+      );
+
+      // 2. Linked global Antigravity plugin with protected plugin_data is blocked in plan and run.
+      const linkedPlugin = join(external, "linked-plugin");
+      await mkdir(linkedPlugin, { recursive: true });
+      await mkdir(join(home, ".gemini/config/plugins"), { recursive: true });
+      await symlink(linkedPlugin, join(home, ".gemini/config/plugins/stray"));
+      await put(".gemini/antigravity-cli/plugin_data/stray/secret", "DATA_SECRET");
+      await mkdir(join(home, ".claude/plugins/data/mem0-mem0-plugins"), { recursive: true });
+      await symlink(
+        join(home, ".gemini/antigravity-cli/plugin_data/stray/secret"),
+        join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+      );
+      const emptyInv = parseInventory("version = 1\n");
+      const pluginPlan = await plan(await pathsFor(home), emptyInv, ["plugins"]);
+      expect(pluginPlan.steps.filter((s) => s.step.do === "antigravity-uninstall")).toEqual([]);
+      expect(pluginPlan.problems.some((p) => p.includes("plugin stray"))).toBe(true);
+      await expect(
+        runPluginStep(
+          (await pathsFor(home)).plugins,
+          { do: "antigravity-uninstall", name: "stray" },
+          process.env,
+        ),
+      ).rejects.toThrow("holds a key or token path");
+      await rm(join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"));
+
+      // 3. Queued install refuses protected destinations, and fetch-npm is blocked during planning.
+      await put(".agents/skills/target-skill/secret", "INSTALL_SECRET");
+      await symlink(
+        join(home, ".agents/skills/target-skill/secret"),
+        join(home, ".claude/plugins/data/mem0-mem0-plugins/api-key"),
+      );
+      await put("skill-sources/npm/demo@1.0.0/secret", "NPM_SECRET");
+      await mkdir(join(home, ".codex/plugins/data/mem0-mem0-plugins"), { recursive: true });
+      await symlink(
+        join(home, "skill-sources/npm/demo@1.0.0/secret"),
+        join(home, ".codex/plugins/data/mem0-mem0-plugins/api-key"),
+      );
+      const skillInv = parseInventory(`version = 1
+[sources.demo-npm]
+npm = "demo@1.0.0"
+path = "skills"
+
+[sources.demo-npm.skills.from-npm]
+agents = ["claude"]
+manual = false
+`);
+      const freshPaths = await pathsFor(home);
+      const skillPlan = await plan(freshPaths, skillInv, ["skills"]);
+      expect(skillPlan.steps.filter((s) => s.step.do === "fetch-npm")).toEqual([]);
+      expect(skillPlan.problems.some((p) => p.includes("skill-sources/npm/demo@1.0.0"))).toBe(true);
+      await expect(
+        runSkillStep(
+          freshPaths.skills,
+          skillInv,
+          {
+            do: "install",
+            repo: "example/repo",
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            skills: ["target-skill"],
+          },
+          process.env,
+        ),
+      ).rejects.toThrow("holds a key or token path");
+    } finally {
+      await rm(external, { recursive: true, force: true });
     }
   });
 
