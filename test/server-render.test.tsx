@@ -70,6 +70,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ariaProblems } from "./aria-rules";
 
 type Drawn = { tag: string; text: string } & Record<string, string>;
 
@@ -80,6 +81,9 @@ const ATTRIBUTE = /\s([^\s=/>]+)(?:="([^"]*)")?/g;
 
 function draw(scene: ReactElement): Drawn[] {
   const html = renderToStaticMarkup(scene);
+  // Four of axe's rules (test/aria-rules.ts), on every scene drawn here. They only warn for
+  // now: ci.yml's ARIA rules step sets ARIA_RULES, and its failure leaves the job green.
+  if (process.env.ARIA_RULES) expect(ariaProblems(html)).toEqual([]);
   return [...html.matchAll(OPENING_TAG)].map(([, tag = "", attributes = "", text = ""]) => {
     const pairs = [...attributes.matchAll(ATTRIBUTE)].map(([, name = "", value = ""]) => [
       name,
