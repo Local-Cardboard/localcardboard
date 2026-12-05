@@ -5,10 +5,16 @@ import { parse } from "yaml";
 
 const WORKFLOWS = ".github/workflows";
 
-type Job = { needs?: string[]; strategy?: { matrix: { job: string[] } } };
+type Permissions = Record<string, string>;
+type Job = {
+  needs?: string[];
+  permissions?: Permissions;
+  strategy?: { matrix: { job: string[] } };
+};
 
 function workflow(file: string): {
   on: Record<string, unknown>;
+  permissions?: Permissions;
   jobs: Record<string, Job>;
 } {
   return parse(readFileSync(join(WORKFLOWS, file), "utf8"));
@@ -28,4 +34,18 @@ it("calls the failure alert for every nightly job, and for CI on main", () => {
   expect(jobs.alert!.needs).toEqual(others);
   expect(jobs.alert!.strategy!.matrix.job).toHaveLength(others.length);
   expect(workflow("ci.yml").jobs.alert).toMatchObject({ needs: "ci", with: { job: "CI" } });
+});
+
+// GitHub refuses a run whose called workflow has a job asking for more than the caller
+// grants. A PR can't run the nightly, so nothing else sees that before the night's run.
+it("grants its call of CI every permission CI's jobs ask for", () => {
+  const granted = workflow("nightly.yml").jobs.ci!.permissions ?? {};
+  const ci = workflow("ci.yml");
+  const levels = ["none", "read", "write"];
+  const short = Object.entries(ci.jobs).flatMap(([id, job]) =>
+    Object.entries(job.permissions ?? ci.permissions ?? {})
+      .filter(([scope, level]) => levels.indexOf(level) > levels.indexOf(granted[scope] ?? "none"))
+      .map(([scope, level]) => `${id} asks for ${scope}: ${level}`),
+  );
+  expect(short).toEqual([]);
 });
