@@ -80,13 +80,20 @@ it.each([
     expected: { search_text: "false", dependencies: "true" },
   },
   {
-    source: "docs/package.json",
-    target: "package.json",
+    source: "docs/bunfig.toml",
+    target: "bunfig.toml",
     expected: { search_text: "false", dependencies: "true" },
   },
+  // A change to a dependency changes bun.lock too, or the frozen install fails. A change to
+  // package.json alone, such as decision 36's version bump, changes no installed package.
   {
     source: "docs/package.json",
-    target: "src/package.json",
+    target: "package.json",
+    expected: { search_text: "false", dependencies: "false" },
+  },
+  {
+    source: "docs/bun.lock",
+    target: "src/bun.lock",
     expected: { search_text: "false", dependencies: "false" },
   },
 ])("classifies a rename from $source to $target", ({ source, target, expected }) => {

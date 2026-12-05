@@ -145,7 +145,7 @@ jobs:
       # could not merge. The prover runs when the files the change
       # touches include code it loads, tsconfig.json, .nvmrc or this workflow,
       # and when there is no base to compare with. The audit runs on a PR by
-      # the same rule, for package.json, bun.lock and this workflow.
+      # the same rule, for bun.lock, bunfig.toml and this workflow.
       - name: Detect what changed
         id: changes
         env:
@@ -173,7 +173,9 @@ jobs:
           else
             echo "search_text=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(package\.json$|bun\.lock$|\.github/workflows/ci\.yml$)' "$changed"; then
+          # bun.lock lists every installed package, and the frozen install fails
+          # unless it matches package.json. bunfig.toml can name another registry.
+          if grep -qE '^(bun\.lock$|bunfig\.toml$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "dependencies=true" >> "$GITHUB_OUTPUT"
           else
             echo "dependencies=false" >> "$GITHUB_OUTPUT"
@@ -242,7 +244,7 @@ jobs:
       # (decision 86). It fails on a known vulnerability in any installed
       # package, until the package is bumped. The list of advisories is live,
       # so a new one fails this step whatever the change was. A PR runs it only
-      # when it changes the dependencies or this workflow. Every push to main
+      # when it changes bun.lock, bunfig.toml or this workflow. Every push to main
       # and every nightly run does, and the failure alert files what it finds.
       # It comes after the other checks, so on main an open advisory hides no
       # other failure.
