@@ -205,6 +205,21 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Four of axe's rules on every scene test/server-render.test.tsx draws
+      # (test/aria-rules.ts). The reader is our own small subset of axe, so it only
+      # warns: continue-on-error shows a failure as an annotation and leaves the job,
+      # and Record the tested tree, green. PGlite mode, which these tests never open,
+      # keeps it off the database. Added Dec 5, 2026. Once it has stayed clean on main
+      # and every PR until Dec 19, 2026, it may block: delete the ARIA_RULES condition in
+      # that file's draw(), so the Test step runs it, and delete this step.
+      - name: ARIA rules (warning)
+        continue-on-error: true
+        env:
+          ARIA_RULES: "1"
+          DATABASE_URL: ""
+          TEST_DATABASE: pglite
+        run: npm test -- test/server-render.test.tsx
+
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run when the code the proof loads
       # changes, when tsconfig.json, .nvmrc or this workflow changes, and when
@@ -256,7 +271,8 @@ jobs:
         run: bun audit
 
       # Main's Tree check reads this notice: the tree this job checked out,
-      # written only once every step before it passed.
+      # written only once every step before it passed. A failed ARIA rules step
+      # doesn't stop it, as that step only warns.
       - name: Record the tested tree
         id: tested-tree
         run: |
