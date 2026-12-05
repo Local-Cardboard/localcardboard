@@ -72,7 +72,22 @@ it.each([
   {
     source: "docs/old.md",
     target: "docs/new.md",
-    expected: { search_text: "false" },
+    expected: { search_text: "false", dependencies: "false" },
+  },
+  {
+    source: "bun.lock",
+    target: "docs/bun.lock",
+    expected: { search_text: "false", dependencies: "true" },
+  },
+  {
+    source: "docs/package.json",
+    target: "package.json",
+    expected: { search_text: "false", dependencies: "true" },
+  },
+  {
+    source: "docs/package.json",
+    target: "src/package.json",
+    expected: { search_text: "false", dependencies: "false" },
   },
 ])("classifies a rename from $source to $target", ({ source, target, expected }) => {
   const script = changesScript();
