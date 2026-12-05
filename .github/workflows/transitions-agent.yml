@@ -25,14 +25,15 @@ permissions:
   contents: read
   pull-requests: write
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   motion:
     name: Motion score
     if: github.event.label.name == 'motion-score'
+    # On the job, not the workflow: any label starts a run, and one for another
+    # label skips this job without cancelling a score in progress.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
