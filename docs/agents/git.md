@@ -22,7 +22,7 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 ## CI
 
 - CI runs on every push to a ready PR, never on a draft, so work in progress costs no CI minutes.
-- On a push to `main`, Tree check looks for a green CI run on the merged PR's head with the same files. On a hit the full CI is skipped and only `bun audit` runs. On a miss, or when the lookup fails, the full CI runs. A PR merged with current `main` in its head, as the rule above asks, gives a hit.
+- On a push to `main`, Tree check looks for a green CI run on the merged PR's head with the same files, tested against the `main` it landed on. On a hit the full CI is skipped and only `bun audit` runs. On a miss, or when the lookup fails, the full CI runs. A PR merged with current `main` in its head, as the rule above asks, gives a hit.
 - The bar (decision 152): a ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5. Measure a CI change against it with `npm run ci:usage`, which also reports the bill.
 - Decision 152's $15 a month limit is on hold. Ronny chose the 4-CPU runner on Dec 5, 2026, knowing it can bill more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - `CI` is the only check `main` requires. Keep the job's name and keep it reporting on every ready PR. A path filter or a rename leaves a PR waiting forever. The ruleset doesn't require an up-to-date head, so the reviewer checks the merge rule above.

@@ -28,10 +28,12 @@ concurrency:
 
 jobs:
   # On a push to main it looks for a CI job on the merged PR's head that passed
-  # on the exact tree that landed. On a hit the ci job below is skipped: the
-  # same checks already passed on the same files. It trusts only the Tested
-  # tree notice the ci job writes last, which names the tree that job checked
-  # out, so a retargeted base, a rerun or the merge method can't make a hit.
+  # on the exact tree that landed, against the main it landed on. On a hit the
+  # ci job below is skipped: the same checks already passed on the same change.
+  # The same files on another main are a miss, as the change picks the prover
+  # and the audit. It trusts only the Tested tree notice the ci job writes
+  # last, which names the tree that job checked out and the main it compared
+  # with, so a retargeted base, a rerun or the merge method can't make a hit.
   # A miss never fails main: the ci job runs. On a PR and when the nightly
   # calls this file, this job is skipped, and the ci job still runs.
   tree-check:
@@ -54,6 +56,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           TREE: ${{ github.event.head_commit.tree_id }}
+          BEFORE: ${{ github.event.before }}
         run: |
           receipt() {
             echo "receipt=$1" >> "$GITHUB_OUTPUT"
@@ -85,6 +88,7 @@ jobs:
             || receipt miss "lookup failed, $pr"
           [ -n "$jobs" ] || receipt miss "no green CI on the head, $pr"
           notices=0
+          other_main=
           while read -r job run; do
             # Only this file's ci job writes the record, as its last step, so one of its jobs
             # that passed wrote exactly one. A second notice anywhere, say one a test
@@ -97,11 +101,15 @@ jobs:
             pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
               --jq '[.[] | select(.title == "Tested tree") | .message]') \
               || receipt miss "lookup failed, $pr"
-            read -r count tested <<< "$(jq -rs 'add | "\(length) \(.[0])"' <<< "$pages")"
-            [ "$count" != 1 ] || [ "$tested" != "$TREE" ] || receipt hit "CI passed on this tree, $pr"
+            read -r count tested base <<< "$(jq -rs 'add | "\(length) \(.[0])"' <<< "$pages")"
+            if [ "$count" = 1 ] && [ "$tested" = "$TREE" ]; then
+              [ -z "$base" ] || [ "$base" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
+              other_main=1
+            fi
             notices=$((notices + count))
           done <<< "$jobs"
           [ "$notices" -gt 0 ] || receipt miss "no tested tree recorded, $pr"
+          [ -z "$other_main" ] || receipt miss "tested on another main, $pr"
           receipt miss "tested tree differs, $pr"
 
   ci:
@@ -259,13 +267,16 @@ jobs:
         if: github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'
         run: bun audit
 
-      # Main's Tree check reads this notice: the tree this job checked out,
-      # written only once every step before it passed.
+      # Main's Tree check reads this notice: the tree this job checked out and
+      # the main it compared the change with, written only once every step before
+      # it passed. On a PR, HEAD is the PR merged into main, and its first parent
+      # is that main.
       - name: Record the tested tree
         id: tested-tree
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
-          echo "::notice title=Tested tree::$tree"
+          base=$(git rev-parse 'HEAD^1')
+          echo "::notice title=Tested tree::$tree $base"
 
   # A hit skips the ci job and its audit with it. The list of advisories changes
   # with no push, so main's lockfile is still audited on every hit. bun audit

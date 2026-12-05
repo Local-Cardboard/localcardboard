@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { parse } from "yaml";
 
-type Step = { id?: string; if?: string; run?: string; uses?: string };
+type Step = {
+  id?: string;
+  name?: string;
+  if?: string;
+  "continue-on-error"?: boolean;
+  run?: string;
+  uses?: string;
+};
 type Job = {
   if?: string;
   needs?: string[];
@@ -60,11 +67,12 @@ const ciRun = (id: number, conclusion = "success", app = "github-actions") => ({
   html_url: `https://github.com/o/r/actions/runs/${100 + id}/job/${id}`,
 });
 const fromCi = { path: ".github/workflows/ci.yml" };
-const testedTree = (tree: string) => ({
+// The record: the tree the job checked out, then the main it compared the change with.
+const testedTree = (tree: string, base = "before") => ({
   path: ".github",
   annotation_level: "notice",
   title: "Tested tree",
-  message: tree,
+  message: base ? `${tree} ${base}` : tree,
 });
 // GitHub's answers when PR #7's head has the landed tree and its CI job passed on it.
 const green = {
@@ -83,7 +91,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function treeCheck(answers: object, tree = "tree", later?: object, seconds?: string) {
+function treeCheck(
+  answers: object,
+  tree = "tree",
+  later?: object,
+  seconds?: string,
+  before = "before",
+) {
   if (!script) throw new Error("Read the tree-check job's receipt step from ci.yml");
   writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
   if (later) writeFileSync(join(dir, "answers.json.later"), JSON.stringify(later));
@@ -99,6 +113,7 @@ function treeCheck(answers: object, tree = "tree", later?: object, seconds?: str
       GITHUB_REPOSITORY: "o/r",
       SHA: "merge",
       TREE: tree,
+      BEFORE: before,
       ...(seconds ? { SECONDS: seconds } : {}),
     },
   });
@@ -142,6 +157,27 @@ it.each([
     when: "the PR passed against another base and was retargeted to main, or a rerun kept an older merge",
     answers: { ...green, [annotations(1)]: [testedTree("merge-with-old-base")] },
     says: "miss: tested tree differs, PR #7 head head",
+  },
+  {
+    when: "the PR passed on the same files against another main, so its change differs",
+    answers: { ...green, [annotations(1)]: [testedTree("tree", "another-main")] },
+    says: "miss: tested on another main, PR #7 head head",
+  },
+  {
+    when: "a rerun passed against this main after a run against another",
+    answers: {
+      ...green,
+      [checkRuns]: { check_runs: [ciRun(1), ciRun(2)] },
+      [workflowRun(2)]: fromCi,
+      [annotations(1)]: [testedTree("tree", "another-main")],
+      [annotations(2)]: [testedTree("tree")],
+    },
+    says: "hit: CI passed on this tree, PR #7 head head",
+  },
+  {
+    when: "the run is from before the ci job recorded its main",
+    answers: { ...green, [annotations(1)]: [testedTree("tree", "")] },
+    says: "miss: tested on another main, PR #7 head head",
   },
   {
     when: "the only green run came through a second PR sharing the head",
@@ -235,8 +271,10 @@ it("gives a hit on the tree the ci job checked out, recorded only once every ste
   expect(record.if).toBeUndefined();
   const recorded = execFileSync("bash", ["-e", "-c", record.run], { encoding: "utf8" });
   const [, title, message] = /^::notice title=([^:]+)::(.+)\n$/.exec(recorded) ?? [];
-  const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
-  expect(message).toBe(tree);
+  const git = (rev: string) => execFileSync("git", ["rev-parse", rev], { encoding: "utf8" }).trim();
+  const tree = git("HEAD^{tree}");
+  const base = git("HEAD^1");
+  expect(message).toBe(`${tree} ${base}`);
   // A checkout git can't read fails the step, so the job writes no record.
   expect(() =>
     execFileSync("bash", ["-e", "-c", record.run!], {
@@ -245,7 +283,18 @@ it("gives a hit on the tree the ci job checked out, recorded only once every ste
     }),
   ).toThrow();
 
-  expect(
-    treeCheck({ ...green, [annotations(1)]: [{ ...testedTree(""), title, message }] }, tree).output,
-  ).toBe("receipt=hit\n");
+  const recordedBy = { ...green, [annotations(1)]: [{ ...testedTree(""), title, message }] };
+  expect(treeCheck(recordedBy, tree, undefined, undefined, base).output).toBe("receipt=hit\n");
+});
+
+// Tree check takes a green ci job as proof that every step passed. A step that only some
+// events run, or that may fail, isn't covered by that, so each is listed with what covers it.
+it("lets only the listed ci steps be skipped or fail in a job that passes", () => {
+  // Both are chosen by the change. A hit needs the same main and the same files, so the same
+  // change. The audit also runs on every push, and on a hit the audit job runs it.
+  expect(ciSteps.filter((step) => step.if !== undefined).map((step) => step.name)).toEqual([
+    "Prove search text",
+    "Audit dependencies",
+  ]);
+  expect(ciSteps.filter((step) => step["continue-on-error"]).map((step) => step.name)).toEqual([]);
 });
