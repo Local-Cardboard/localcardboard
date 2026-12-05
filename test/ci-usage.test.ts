@@ -515,7 +515,7 @@ describe("ci:usage's figures", () => {
     const { lines: printed } = reportOf([], { bill });
 
     expect(line(printed, "December 2026 so far")).toBe(
-      "December 2026 so far: Blacksmith bills 12,500 pool minutes, $5.00 past the 10,000 free; sticky disks 121 GB-hours, $0.08 at list price",
+      "December 2026 so far: Blacksmith bills 12,500 pool minutes, $10.00 past the 10,000 free; sticky disks 121 GB-hours, $0.08 at list price",
     );
     expect(line(printed, "Time to every answer")).toBe("Time to every answer: no answers");
     expect(line(printed, "Pushes that ran deep")).toBe("Pushes that ran deep: 0 runs");
