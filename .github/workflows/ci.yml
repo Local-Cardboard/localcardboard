@@ -13,7 +13,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, exp/tree-skip-2]
   # The nightly run (nightly.yml) calls this file for its full CI job, so the two never
   # drift apart. There the event is the nightly's, so Tree check and the failure alert
   # below, which run on a push, don't: the nightly reports its own failures.
