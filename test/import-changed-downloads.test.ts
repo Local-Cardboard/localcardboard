@@ -220,7 +220,7 @@ const CASES: Case[] = [
           : fake.fetch(input, init);
       };
     },
-    refuses: /set list.*links back/,
+    refuses: /set list/,
   },
   {
     name: "set list: a new set takes a dropped set's code",

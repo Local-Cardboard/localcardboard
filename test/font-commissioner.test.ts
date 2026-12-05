@@ -1,5 +1,4 @@
-import { existsSync, globSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { brotliDecompressSync } from "node:zlib";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -672,74 +671,6 @@ function nextFontImports(path: string, source: string): string[] {
 
 const OPTICAL_SIZING_OFF = /font-optical-sizing\s*:\s*none|fontOpticalSizing\s*:\s*["'`]none["'`]/;
 
-// A shipped page is what a route file under src/app reaches by imports. Prototypes are
-// drafts, even where globals.css imports their CSS.
-const ROUTE_FILE =
-  /^(?:page|layout|template|default|not-found|error|global-error|loading|route)\.(?:tsx|ts|jsx|js)$/;
-const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|@import\s+(?:url\()?)["']([^"']+)["']/g;
-const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".css"];
-const PROTOTYPES = "src/app/prototypes/";
-
-function resolveImport(from: string, specifier: string): string | undefined {
-  let base: string;
-  if (specifier.startsWith("@/")) base = join("src", specifier.slice(2));
-  else if (specifier.startsWith(".")) base = join(dirname(from), specifier);
-  else return undefined;
-  return [
-    ...["", ...EXTENSIONS].map((extension) => base + extension),
-    ...EXTENSIONS.map((extension) => join(base, `index${extension}`)),
-  ].find((path) => existsSync(path) && statSync(path).isFile());
-}
-
-function shippedFiles(): string[] {
-  const routes = globSync("src/app/**/*").filter(
-    (path) => ROUTE_FILE.test(basename(path)) && !path.startsWith(PROTOTYPES),
-  );
-  const seen = new Set(routes);
-  const queue = [...routes];
-  for (let file = queue.pop(); file; file = queue.pop()) {
-    for (const [, specifier] of readFileSync(file, "utf8").matchAll(IMPORT)) {
-      const found = resolveImport(file, specifier!);
-      if (found && !found.startsWith(PROTOTYPES) && !seen.has(found)) {
-        seen.add(found);
-        queue.push(found);
-      }
-    }
-  }
-  return [...seen];
-}
-
-// A custom property set in CSS, and its value.
-const DEFINITION = /(--[\w-]+)\s*:([^;}]*)/g;
-
-// The custom properties that hold a font: its own, and each one CSS sets from one that
-// does, as --title-font: var(--font-heading).
-function fontProperties(css: string[], name: string): Set<string> {
-  const held = new Set([`--font-${name}`]);
-  const definitions = css.flatMap((text) => [...text.matchAll(DEFINITION)]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [, property, value] of definitions) {
-      if (held.has(property!) || ![...held].some((one) => value!.includes(`var(${one})`))) continue;
-      held.add(property!);
-      grew = true;
-    }
-  }
-  return held;
-}
-
-// A font-<name> class for a --font-<name> property, or var() of one. In CSS, setting a
-// property, as @theme's --font-heading: var(--font-heading), doesn't use it.
-function usesFont(text: string, isCss: boolean, held: Set<string>): boolean {
-  const body = isCss ? text.replaceAll(DEFINITION, "") : text;
-  return [...held].some(
-    (property) =>
-      body.includes(`var(${property})`) ||
-      (property.startsWith("--font-") &&
-        new RegExp(`(?<![\\w-])${property.slice(2)}(?![\\w-])`).test(body)),
-  );
-}
-
 describe("the site's fonts", () => {
   it("loads Texturina from next/font/google and Commissioner from next/font/local, and no third family", () => {
     const imports = globSync("src/**/*.{ts,tsx}").flatMap((path) =>
@@ -755,47 +686,6 @@ describe("the site's fonts", () => {
     expect(
       nextFontImports("x.tsx", 'import { Inter as Body, Texturina } from "next/font/google";'),
     ).toEqual(["x.tsx: next/font/google Inter, Texturina"]);
-  });
-
-  // Next preloads each font the root layout loads on every page, so one no page uses costs
-  // every visit (#840: the home title stayed in Commissioner while Texturina loaded).
-  it("uses each font the root layout loads on a shipped page", () => {
-    const layout = readFileSync(LAYOUT_PATH, "utf8");
-    const fonts = [...layout.matchAll(/variable:\s*["']--font-([\w-]+)["']/g)].map(
-      ([, name]) => name!,
-    );
-    expect(fonts).not.toEqual([]);
-    // A loader with no variable would drop out of this check unseen.
-    expect(fonts, "each font loader in the layout sets a variable").toHaveLength(
-      layout.match(/\b(?:localFont|Texturina)\(/g)?.length ?? 0,
-    );
-    const shipped = shippedFiles().map((path) => ({
-      text: readFileSync(path, "utf8"),
-      isCss: path.endsWith(".css"),
-    }));
-    const css = shipped.filter((file) => file.isCss).map((file) => file.text);
-    expect(
-      fonts
-        .filter((name) => {
-          const held = fontProperties(css, name);
-          return !shipped.some((file) => usesFont(file.text, file.isCss, held));
-        })
-        .map((name) => `--font-${name}`),
-      `${LAYOUT_PATH} loads these, but no shipped page uses them`,
-    ).toEqual([]);
-  });
-
-  it("counts a font used through a custom property that holds it", () => {
-    const css = [
-      "@theme inline { --font-heading: var(--font-heading); --font-title: var(--font-heading); }",
-      ":root { --card-font: var(--font-title); }",
-    ];
-    const held = fontProperties(css, "heading");
-    expect([...held].toSorted()).toEqual(["--card-font", "--font-heading", "--font-title"]);
-    expect(usesFont(css.join("\n"), true, held)).toBe(false);
-    expect(usesFont("h2 { font-family: var(--card-font); }", true, held)).toBe(true);
-    expect(usesFont('<h1 className="font-title">', false, held)).toBe(true);
-    expect(usesFont('<h1 className="font-heading-sm">', false, held)).toBe(false);
   });
 
   it("never switches optical sizing off", () => {

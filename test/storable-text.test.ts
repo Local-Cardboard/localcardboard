@@ -141,7 +141,8 @@ const READERS: { name: string; input: Json; read: (input: Json) => Promise<unkno
       leftOut: [{ kind: "unparsed-line", label: "line 3", detail: "1x ???" }],
     },
     // A deck isn't saved: its entries go to Postgres as the card lookup's parameters. Each
-    // one the query casts to jsonb is JSON.
+    // one the query casts to jsonb is JSON. The pattern knows the $n::jsonb spelling: a
+    // lookup that casts another way needs its spelling added here.
     read: async (input) => {
       const deck = deckListShape.safeParse(input);
       if (!deck.success) return REFUSED;
