@@ -1,4 +1,5 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -671,6 +672,57 @@ function nextFontImports(path: string, source: string): string[] {
 
 const OPTICAL_SIZING_OFF = /font-optical-sizing\s*:\s*none|fontOpticalSizing\s*:\s*["'`]none["'`]/;
 
+// A shipped page is what a route file under src/app reaches by imports. Prototypes are
+// drafts, even where globals.css imports their CSS.
+const ROUTE_FILE =
+  /^(?:page|layout|template|default|not-found|error|global-error|loading|route)\.(?:tsx|ts|jsx|js)$/;
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|@import\s+(?:url\()?)["']([^"']+)["']/g;
+const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".css"];
+const PROTOTYPES = "src/app/prototypes/";
+
+function resolveImport(from: string, specifier: string): string | undefined {
+  let base: string;
+  if (specifier.startsWith("@/")) base = join("src", specifier.slice(2));
+  else if (specifier.startsWith(".")) base = join(dirname(from), specifier);
+  else return undefined;
+  return [
+    ...["", ...EXTENSIONS].map((extension) => base + extension),
+    ...EXTENSIONS.map((extension) => join(base, `index${extension}`)),
+  ].find((path) => existsSync(path) && statSync(path).isFile());
+}
+
+function shippedFiles(): string[] {
+  const routes = globSync("src/app/**/*").filter(
+    (path) => ROUTE_FILE.test(basename(path)) && !path.startsWith(PROTOTYPES),
+  );
+  const seen = new Set(routes);
+  const queue = [...routes];
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    for (const [, specifier] of readFileSync(file, "utf8").matchAll(IMPORT)) {
+      const found = resolveImport(file, specifier!);
+      if (found && !found.startsWith(PROTOTYPES) && !seen.has(found)) {
+        seen.add(found);
+        queue.push(found);
+      }
+    }
+  }
+  return [...seen];
+}
+
+// A font-<name> class, or var(--font-<name>) in CSS.
+function usesFont(path: string, name: string): boolean {
+  const text = readFileSync(path, "utf8");
+  const token = new RegExp(`(?<![\\w-])font-${name}(?![\\w-])`);
+  if (!path.endsWith(".css")) return token.test(text);
+  // A custom property's own definition, as @theme's --font-heading: var(--font-heading),
+  // names the font without using it.
+  const body = text
+    .split("\n")
+    .filter((line) => !/^\s*--[\w-]+\s*:/.test(line))
+    .join("\n");
+  return token.test(body) || body.includes(`var(--font-${name})`);
+}
+
 describe("the site's fonts", () => {
   it("loads Texturina from next/font/google and Commissioner from next/font/local, and no third family", () => {
     const imports = globSync("src/**/*.{ts,tsx}").flatMap((path) =>
@@ -686,6 +738,23 @@ describe("the site's fonts", () => {
     expect(
       nextFontImports("x.tsx", 'import { Inter as Body, Texturina } from "next/font/google";'),
     ).toEqual(["x.tsx: next/font/google Inter, Texturina"]);
+  });
+
+  // Next preloads each font the root layout loads on every page, so one no page uses costs
+  // every visit (#840: the home title stayed in Commissioner while Texturina loaded).
+  it("uses each font the root layout loads on a shipped page", () => {
+    const fonts = [
+      ...readFileSync(LAYOUT_PATH, "utf8").matchAll(/variable:\s*["']--font-([\w-]+)["']/g),
+    ].map(([, name]) => name!);
+    expect(fonts).not.toEqual([]);
+    const shipped = shippedFiles();
+    expect(shipped).toContain("src/app/page.tsx");
+    expect(
+      fonts
+        .filter((name) => !shipped.some((path) => usesFont(path, name)))
+        .map((name) => `--font-${name}`),
+      `${LAYOUT_PATH} loads these, but no shipped page uses them`,
+    ).toEqual([]);
   });
 
   it("never switches optical sizing off", () => {
