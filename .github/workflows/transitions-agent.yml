@@ -1,13 +1,15 @@
 name: Motion score
 
 # The Transitions Motion Agent scores a PR's UI motion and comments the score
-# (docs/agents/git.md). Score only: the scan runs on the runner, no file leaves
+# (docs/agents/git.md), once each time someone adds the motion-score label to
+# the PR. To score again after a push, remove the label and add it again.
+# Score only: the scan runs on the runner, no file leaves
 # GitHub, and the score never fails the PR, though the job can still fail on
 # an action error or its timeout. GitHub's own runner, so it spends none of
 # CI's Blacksmith minutes (decision 152).
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [labeled]
     # Only a PR that changes a file the checkout below takes, or this
     # workflow, runs the score: any other PR's score is main's. Main requires
     # only CI, so a PR the filter skips still merges (decision 152).
@@ -30,7 +32,7 @@ concurrency:
 jobs:
   motion:
     name: Motion score
-    if: "!github.event.pull_request.draft"
+    if: github.event.label.name == 'motion-score'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

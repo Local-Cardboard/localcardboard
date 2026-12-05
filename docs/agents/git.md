@@ -31,3 +31,4 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 - When `bun audit` fails on a PR that changed no dependency, a new advisory was published. Run `bun audit fix` in a PR of its own.
 - The nightly run can only be rerun from GitHub's Actions tab, which needs Ronny, because the GitHub App's Actions access is read-only.
 - When choosing checks for a renamed file, consider both its old and new paths.
+- The Motion score runs only when asked. Add the `motion-score` label to a PR that changes `src/app` or `src/components`, and it comments the score once. To score again after a push, remove the label and add it again.
