@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { prune as runPrune } from "@/tools/branch-prune";
 
 const SCRIPT = resolve("src/tools/branch-prune.ts");
 const TSX = resolve("node_modules/.bin/tsx");
@@ -190,19 +191,28 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+function pruneEnv(env: Record<string, string>): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    ...GIT_ENV,
+    T3CODE_HOME: join(root, "t3"),
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    ...env,
+  };
+}
+
+// Runs prune in this process, as npm run branches:prune would from cwd. Starting the command
+// costs about 0.4 s a call before any work.
 function prune(args: string[], env: Record<string, string> = {}, cwd = host) {
-  const result = spawnSync(TSX, [SCRIPT, ...args], {
+  let stdout = "";
+  let stderr = "";
+  const status = runPrune(args, {
     cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      ...GIT_ENV,
-      T3CODE_HOME: join(root, "t3"),
-      PATH: `${bin}${delimiter}${process.env.PATH}`,
-      ...env,
-    },
+    env: pruneEnv(env),
+    print: (line) => (stdout += `${line}\n`),
+    printError: (line) => (stderr += `${line}\n`),
   });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  return { status, stdout, stderr };
 }
 
 function moveBefore(step: string, ref: string, to: string): Record<string, string> {
@@ -744,5 +754,20 @@ describe("npm run branches:prune", () => {
     expect(status).toBe(1);
     expect(stderr).toContain("gh: not logged in");
     expect(refs()).toBe(before);
+  });
+
+  it.each([
+    ["a dry run", []],
+    ["a refusal", ["--apply"]],
+  ])("prints and exits as prune does on %s when started as a command", (_, args) => {
+    const started = spawnSync(TSX, [SCRIPT, ...args], {
+      cwd: host,
+      encoding: "utf8",
+      env: pruneEnv({}),
+    });
+
+    expect({ status: started.status, stdout: started.stdout, stderr: started.stderr }).toEqual(
+      prune(args),
+    );
   });
 });

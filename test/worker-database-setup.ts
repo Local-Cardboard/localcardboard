@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, inject } from "vitest";
 import { captureEnvironment, findEnvironmentLeaks } from "./test-isolation";
-import { createDatabase, workerDatabaseUrl } from "./worker-databases";
+import { createDatabase, templateDatabaseName, workerDatabaseUrl } from "./worker-databases";
 
 const testDatabase = inject("testDatabase");
 if (testDatabase.kind !== "pglite") {
   const url = workerDatabaseUrl(testDatabase.url, process.env.VITEST_POOL_ID!);
-  await createDatabase(testDatabase.url, url);
+  await createDatabase(testDatabase.url, url, templateDatabaseName(testDatabase.url));
   process.env.DATABASE_URL = url;
 }
 
