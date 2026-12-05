@@ -22,7 +22,7 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 ## CI
 
 - CI runs on every push to `main` and to a ready PR, never on a draft, so work in progress costs no CI minutes.
-- The bar (decision 152): a ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5. Measure a CI change against it with `npm run ci:usage`.
+- The bar (decision 152): a ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5, and Blacksmith's bill stays at or under $15 a month. Measure a CI change against both with `npm run ci:usage`.
 - `CI` is the only check `main` requires. Keep the job's name and keep it reporting on every ready PR. A path filter or a rename leaves a PR waiting forever. The ruleset doesn't require an up-to-date head, so the reviewer checks the merge rule above.
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Lint, typecheck, tests and the build stay in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.

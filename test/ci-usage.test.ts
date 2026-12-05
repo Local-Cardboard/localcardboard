@@ -745,8 +745,7 @@ describe("npm run ci:usage", () => {
     }
   });
 
-  // The budget guard keeps what answered of a list. ci:usage reports a window read in full, or
-  // says it couldn't read it.
+  // ci:usage reports a window read in full, or says it couldn't read it.
   it("says it couldn't read CI's runs when one day's runs or a page of a run's jobs fails", () => {
     const wide = fakeRun({
       event: "push",
