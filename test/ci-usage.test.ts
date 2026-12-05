@@ -371,6 +371,22 @@ describe("ci:usage's figures", () => {
     expect(line(printed, "Pool minutes")).toBe("Pool minutes: 4 (billed jobs: 2)");
   });
 
+  it("leaves a run asked for long after the push, as by a label, out of the push's answer", () => {
+    const runs = [
+      fakeRun({ sha: "asked", created: 0, jobs: [{ start: 10, end: 200 }] }),
+      fakeRun({
+        workflow: "transitions-agent.yml",
+        sha: "asked",
+        created: 3600,
+        jobs: [{ name: "Motion score", label: "ubuntu-24.04", start: 3605, end: 3620 }],
+      }),
+    ];
+
+    const { lines: printed } = reportOf(runs);
+
+    expect(line(printed, "Time to every answer")).toMatch(/: p90 200 s, /);
+  });
+
   it("skips a draft PR's push, counts its ready mark's CI run apart without timing it, and counts one still running", () => {
     const runs = [
       fakeRun({ sha: "draft", created: 0, jobs: [{ start: 1, end: 1, conclusion: "skipped" }] }),
