@@ -1573,6 +1573,7 @@ const UI_SDK = expect.stringContaining(
   "Import a ui-sdk component from its own React entry, @ui-sdk/react/<name>",
 );
 const PIPE = expect.stringContaining("Join streams with pipeline (node:stream/promises)");
+const PIPE_WAY_OUT = "// oxlint-disable-next-line local/no-bare-pipe -- ";
 
 const inSql = (text: string) =>
   `export const q = (sql: (s: TemplateStringsArray) => unknown) => sql\`${text}\`;`;
@@ -1616,9 +1617,18 @@ const pipedStreams = [
 ];
 const pipedTwice =
   'import { createGunzip } from "node:zlib";\nimport type { Readable, Writable } from "node:stream";\nexport const unzip = (from: Readable, to: Writable) => from.pipe(createGunzip()).pipe(to);';
+const streamNamedZ =
+  'import { createReadStream, createWriteStream } from "node:fs";\nexport function copy(from: string, to: string) {\n  const z = createReadStream(from);\n  return z.pipe(createWriteStream(to));\n}';
+// The rule reads one file, so another module's export is refused even when it is a schema.
+const untracedPipe =
+  'import { printingShape } from "./shapes";\nexport const strict = printingShape.pipe(printingShape);';
+const markedPipe = untracedPipe.replace("export", `${PIPE_WAY_OUT}a zod schema\nexport`);
 const pipelines = [
   'import { pipeline } from "node:stream/promises";\nimport { createGunzip } from "node:zlib";\nimport type { Readable, Writable } from "node:stream";\nexport const unzip = (from: Readable, to: Writable) => pipeline(from, createGunzip(), to);',
   'import { z } from "zod";\nexport const count = z.string().trim().pipe(z.coerce.number());',
+  'import { z } from "zod";\nconst text = z.string();\nconst trimmed = text.trim();\nexport const count = trimmed.pipe(z.coerce.number());',
+  'import { z as zod } from "zod";\nexport const count = zod.string().pipe(zod.coerce.number());',
+  'import * as z from "zod";\nexport const count = z.string().pipe(z.coerce.number());',
 ];
 const pipeFiles = ["src/lib/mtgjson/files.ts", "src/tools/scryfall-get.ts"];
 const testServer = {
@@ -1658,8 +1668,8 @@ const srcBoundaryCases = [
   ...[...otherUiSdkEntries, ...reactEntries].flatMap((code) =>
     uiSdkFiles.map((path) => ({ path, code })),
   ),
-  ...[...pipedStreams, pipedTwice, ...pipelines].flatMap((code) =>
-    pipeFiles.map((path) => ({ path, code })),
+  ...[...pipedStreams, pipedTwice, streamNamedZ, untracedPipe, markedPipe, ...pipelines].flatMap(
+    (code) => pipeFiles.map((path) => ({ path, code })),
   ),
   testServer,
 ];
@@ -1693,8 +1703,19 @@ describe("a stream joined with .pipe()", () => {
     for (const path of pipeFiles) expect(errors(path, pipedTwice), path).toEqual([PIPE, PIPE]);
   });
 
-  it.each(pipelines)("allows pipeline, and zod's .pipe(): %s", (code) => {
+  it("refuses a stream named z", () => {
+    for (const path of pipeFiles) expect(errors(path, streamNamedZ), path).toEqual([PIPE]);
+  });
+
+  it.each(pipelines)("allows pipeline, and zod's .pipe() under any name or const: %s", (code) => {
     for (const path of pipeFiles) expect(errors(path, code), path).toEqual([]);
+  });
+
+  it("names the comment that keeps a .pipe() it can't trace to zod, and that comment works", () => {
+    for (const path of pipeFiles) {
+      expect(errors(path, untracedPipe), path).toEqual([expect.stringContaining(PIPE_WAY_OUT)]);
+      expect(errors(path, markedPipe), path).toEqual([]);
+    }
   });
 
   it("leaves a test's stand-in server alone", () => {

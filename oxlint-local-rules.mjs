@@ -966,10 +966,14 @@ const apiResponseCacheControl = {
 };
 
 // A stream joined with .pipe() leaves the source stream's errors unheard, so an unreadable
-// download stopped the process instead of failing the run (#787). Zod's schema .pipe() is
-// left alone when its chain starts at z.
+// download stopped the process instead of failing the run (#787). Zod's .pipe() is allowed
+// when its chain starts at zod's import, under any name, or at a const in this file that
+// does. The rule reads one file and no types, so it can't see what a parameter, a
+// function's result or another module's export holds. It refuses those, and its message
+// says how to keep a .pipe() that isn't a stream.
 const PIPE_MESSAGE =
-  "Join streams with pipeline (node:stream/promises): .pipe() leaves a source stream's error unheard, so a bad download crashes the run instead of failing it.";
+  "Join streams with pipeline (node:stream/promises): .pipe() leaves a source stream's error unheard, so a bad download crashes the run instead of failing it. If this isn't a stream, put `// oxlint-disable-next-line local/no-bare-pipe -- <what it is>` above it.";
+const ZOD = /^zod(?:\/|$)/;
 
 function chainRoot(node) {
   for (;;) {
@@ -978,6 +982,22 @@ function chainRoot(node) {
     else if (WRAPPERS.has(node.type)) node = node.expression;
     else return node;
   }
+}
+
+function fromZod(sourceCode, node, seen = new Set()) {
+  const root = chainRoot(node);
+  if (root.type !== "Identifier") return false;
+  const variable = variableNamed(sourceCode, root, root.name);
+  const definition = variable?.defs[0];
+  if (!definition || seen.has(variable)) return false;
+  if (definition.type === "ImportBinding") return ZOD.test(definition.parent.source.value);
+  return (
+    definition.type === "Variable" &&
+    definition.parent.kind === "const" &&
+    definition.node.id.type === "Identifier" &&
+    Boolean(definition.node.init) &&
+    fromZod(sourceCode, definition.node.init, new Set(seen).add(variable))
+  );
 }
 
 const noBarePipe = {
@@ -992,8 +1012,7 @@ const noBarePipe = {
         const { callee } = node;
         if (callee.type !== "MemberExpression") return;
         if (staticName(callee, callee.property) !== "pipe") return;
-        const root = chainRoot(callee.object);
-        if (root.type === "Identifier" && root.name === "z") return;
+        if (fromZod(context.sourceCode, callee.object)) return;
         context.report({ node, message: PIPE_MESSAGE });
       },
     };
