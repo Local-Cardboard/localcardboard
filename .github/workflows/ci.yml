@@ -58,9 +58,10 @@ jobs:
           TREE: ${{ github.event.head_commit.tree_id }}
           BEFORE: ${{ github.event.before }}
         run: |
+          # The output is written last, so a step that fails before it leaves none.
           receipt() {
-            echo "receipt=$1" >> "$GITHUB_OUTPUT"
             echo "::notice title=Tree check::$1: $2"
+            echo "receipt=$1" >> "$GITHUB_OUTPUT"
             exit 0
           }
           # Each call has 20 s and the lookup stops at 3 minutes, so a slow GitHub still
@@ -68,6 +69,8 @@ jobs:
           api() { timeout 20 gh api "$@" < /dev/null; }
           in_time() { [ "$SECONDS" -lt 180 ] || receipt miss "out of time${pr:+, $pr}"; }
           [ -n "$TREE" ] || receipt miss "no tree in the push"
+          # A push that makes the branch has all zeros for what came before.
+          [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] || receipt miss "no main before the push"
           # GitHub links a fresh merge to its PR seconds after the push.
           for wait in 10 20 last; do
             in_time
@@ -92,18 +95,22 @@ jobs:
           while read -r job run; do
             # Only this file's ci job writes the record, as its last step, so one of its jobs
             # that passed wrote exactly one. A second notice anywhere, say one a test
-            # printed, never matches.
+            # printed, never matches. Only a PR's run counts: its record's main is the one
+            # it compared the change with.
             in_time
-            workflow=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path) \
+            from=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.event)"') \
               || receipt miss "lookup failed, $pr"
-            [ "$workflow" = .github/workflows/ci.yml ] || continue
+            [ "$from" = ".github/workflows/ci.yml pull_request" ] || continue
             in_time
             pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
               --jq '[.[] | select(.title == "Tested tree") | .message]') \
               || receipt miss "lookup failed, $pr"
-            read -r count tested base <<< "$(jq -rs 'add | "\(length) \(.[0])"' <<< "$pages")"
-            if [ "$count" = 1 ] && [ "$tested" = "$TREE" ]; then
-              [ -z "$base" ] || [ "$base" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
+            count=$(jq -rs 'add | length' <<< "$pages")
+            record=$(jq -rs 'add | .[0] // ""' <<< "$pages")
+            # A record is the tree, a space and the main: two IDs and nothing else.
+            if [ "$count" = 1 ] && [[ "$record" =~ ^([0-9a-f]{40})\ ([0-9a-f]{40})$ ]] \
+              && [ "${BASH_REMATCH[1]}" = "$TREE" ]; then
+              [ "${BASH_REMATCH[2]}" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
               other_main=1
             fi
             notices=$((notices + count))
@@ -115,10 +122,11 @@ jobs:
   ci:
     name: CI
     needs: tree-check
-    # Runs unless Tree check gave a hit: when it was skipped, gave a miss, failed
-    # or ran out of time. !cancelled() is what lets it run after a Tree check
-    # that was skipped or failed.
-    if: "!cancelled() && needs.tree-check.outputs.receipt != 'hit' && (github.event_name == 'push' || !github.event.pull_request.draft)"
+    # Runs unless Tree check passed with a hit: when it was skipped, gave a miss,
+    # failed or ran out of time, even if it had written a hit by then.
+    # !cancelled() is what lets it run after a Tree check that was skipped or
+    # failed.
+    if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
     # The 4-CPU runner, which Ronny chose on Dec 5, 2026. Test files run four
     # at a time here, one per CPU. Six trial rounds on Dec 4, 2026, on a copy
     # of the suite with five more checks, gave a median answer of 144 s here
@@ -285,7 +293,7 @@ jobs:
   audit:
     name: Audit
     needs: tree-check
-    if: needs.tree-check.outputs.receipt == 'hit'
+    if: needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
