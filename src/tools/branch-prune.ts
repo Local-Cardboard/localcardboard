@@ -73,8 +73,21 @@ const PullRequests = z.array(
   z.object({ state: z.string(), headRefName: z.string(), headRefOid: z.string() }),
 );
 
+// The folder a run works in, its environment, and where it prints. The command passes its
+// own process's. A test passes its own, so it runs prune without starting a process.
+export interface PruneIo {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  print: (line: string) => void;
+  printError: (line: string) => void;
+}
+
+// Set at the start of each prune. prune is synchronous, so two runs never share it.
+let io: PruneIo;
+const here = () => ({ cwd: io.cwd, env: io.env });
+
 function git(args: string[], input?: string): string {
-  return execFileSync("git", args, { encoding: "utf8", input, stdio: "pipe" });
+  return execFileSync("git", args, { ...here(), encoding: "utf8", input, stdio: "pipe" });
 }
 
 function lines(text: string): string[] {
@@ -82,7 +95,7 @@ function lines(text: string): string[] {
 }
 
 function knownToContain(commit: string, tip: string): boolean {
-  return spawnSync("git", ["merge-base", "--is-ancestor", tip, commit]).status === 0;
+  return spawnSync("git", ["merge-base", "--is-ancestor", tip, commit], here()).status === 0;
 }
 
 function reflogSides(name: string, reflogs: string | undefined): string[] | undefined {
@@ -172,11 +185,7 @@ function checkedOut(): Set<string> {
 }
 
 function readThreads(now: number): Threads {
-  const path = join(
-    process.env.T3CODE_HOME ?? join(homedir(), ".t3"),
-    "userdata",
-    "statev2.sqlite",
-  );
+  const path = join(io.env.T3CODE_HOME ?? join(homedir(), ".t3"), "userdata", "statev2.sqlite");
   let rows: Record<string, unknown>[];
   try {
     const db = new DatabaseSync(path, { readOnly: true });
@@ -224,7 +233,7 @@ function mergedHeads(): Map<string, string[]> {
       "--json",
       "number,state,headRefName,headRefOid",
     ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 },
+    { ...here(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 },
   );
   const prs = PullRequests.parse(JSON.parse(out));
   if (prs.length >= PR_LIMIT) {
@@ -241,7 +250,7 @@ function mergedHeads(): Map<string, string[]> {
 }
 
 function gatherFacts(): Facts {
-  if (spawnSync("git", ["rev-parse", "--verify", "-q", TRUNK]).status !== 0) {
+  if (spawnSync("git", ["rev-parse", "--verify", "-q", TRUNK], here()).status !== 0) {
     throw new Error("origin/main is missing: run git fetch origin first.");
   }
   const heads = mergedHeads();
@@ -286,7 +295,7 @@ function quote(text: string): string {
 
 function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
   if (unpushed.length === 0) {
-    console.log("No unpushed branches to list.");
+    io.print("No unpushed branches to list.");
     return;
   }
   const rows = unpushed.map(({ name, tip, date, subject }) => {
@@ -298,10 +307,10 @@ function listUnpushed(file: string, unpushed: Sorted[], repo: string): void {
   });
   const header = "branch\ttip\ttip_date\tcommits\tui\tsubject";
   writeFileSync(file, [header, ...rows].join("\n") + "\n", { mode: 0o600, flag: "wx" });
-  console.log(
+  io.print(
     `Listed the ${unpushed.length} unpushed branches in ${file}. To back them up to origin under backup/:`,
   );
-  console.log(
+  io.print(
     `  tail -n +2 ${quote(file)} | cut -f1 | sed 's|.*|refs/heads/&:refs/heads/backup/&|' | xargs -d '\\n' git -C ${quote(repo)} push --no-verify origin`,
   );
 }
@@ -335,7 +344,7 @@ function proveBundle(file: string, branches: Sorted[]): void {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-  console.log(
+  io.print(
     `Bundled ${branches.length} branches into ${file}, verified and restored in a throwaway repository.`,
   );
 }
@@ -367,14 +376,14 @@ function restoreCheckedOut(branches: Sorted[]): void {
       // An empty old value requires the ref to be absent.
       git(["update-ref", "--no-deref", ref, tip, ""]);
     } catch (error) {
-      if (spawnSync("git", ["show-ref", "--verify", "--quiet", ref]).status === 0) {
-        console.log(`Kept ${name} at its current tip because a worktree is using it.`);
+      if (spawnSync("git", ["show-ref", "--verify", "--quiet", ref], here()).status === 0) {
+        io.print(`Kept ${name} at its current tip because a worktree is using it.`);
       } else {
         failures.push(error instanceof Error ? error.message : String(error));
       }
       continue;
     }
-    console.log(`Restored ${name} because a worktree started using it during archiving.`);
+    io.print(`Restored ${name} because a worktree started using it during archiving.`);
   }
   if (failures.length > 0) throw new Error(failures.join("\n"));
 }
@@ -386,7 +395,11 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
     `delete refs/heads/${name} ${tip}`,
   ]);
   const input = ["start", ...commands, "prepare", "commit", ""].join("\n");
-  const result = spawnSync("git", ["update-ref", "--stdin"], { input, encoding: "utf8" });
+  const result = spawnSync("git", ["update-ref", "--stdin"], {
+    ...here(),
+    input,
+    encoding: "utf8",
+  });
   const inRepo = `git -C ${quote(repo)}`;
   const missing = `${inRepo} rev-parse -q --verify "refs/heads/$name" >/dev/null || echo "create refs/heads/$name $oid"`;
   const restore = `  ${inRepo} for-each-ref ${space}/ --format='%(refname:lstrip=3) %(objectname)' | while read -r name oid; do ${missing}; done | ${inRepo} update-ref --stdin`;
@@ -405,14 +418,14 @@ function archive(branches: Sorted[], repo: string, bundle: string): void {
       );
     }
     if (archived < branches.length) {
-      console.log(
+      io.print(
         `The archive holds snapshots of all ${branches.length} bundled branches, including kept branches. The restore command recreates any of those heads that are missing when you run it.`,
       );
     }
-    console.log(
+    io.print(
       `Archived ${archived} ${archived === 1 ? "branch" : "branches"} under ${space}/. To restore them:`,
     );
-    console.log(restore);
+    io.print(restore);
     return;
   }
   if (result.signal === null && result.status !== 0 && !result.stdout.includes("prepare: ok")) {
@@ -453,29 +466,30 @@ function bundleThenArchive(file: string, candidates: Sorted[], repo: string, app
 
 function report(sorted: Sorted[], threads: Threads): void {
   const trunk = git(["rev-parse", "--short", TRUNK]).trim();
-  console.log(`${sorted.length} t3/* branches, against origin/main at ${trunk}:`);
+  io.print(`${sorted.length} t3/* branches, against origin/main at ${trunk}:`);
   for (const name of CLASSES) {
     const count = sorted.filter((branch) => branch.class === name).length;
-    console.log(`  ${name.padEnd(16)} ${String(count).padStart(4)}`);
+    io.print(`  ${name.padEnd(16)} ${String(count).padStart(4)}`);
   }
   for (const name of NAMED) {
     for (const branch of sorted.filter((found) => found.class === name)) {
-      console.log(`${name}: ${branch.name}`);
+      io.print(`${name}: ${branch.name}`);
     }
   }
   if (sorted.some((branch) => branch.class === "reflog-only")) {
-    console.log(
+    io.print(
       "A reflog-only branch is merged, but only its reflog keeps one of its commits, or its reflog couldn't be read, and archiving drops the reflog: see git reflog <branch>.",
     );
   }
   if (!threads.read) {
-    console.log(
+    io.print(
       `T3's threads couldn't be read (${threads.reason}), so every branch not checked out counts as active.`,
     );
   }
 }
 
-function prune(argv: string[]): number {
+export function prune(argv: string[], runIo: PruneIo): number {
+  io = runIo;
   let options: { apply?: boolean; bundle?: string; unpushed?: string };
   try {
     ({ values: options } = parseArgs({
@@ -487,17 +501,17 @@ function prune(argv: string[]): number {
       },
     }));
   } catch (error) {
-    console.error(`${(error as Error).message}\n${USAGE}`);
+    io.printError(`${(error as Error).message}\n${USAGE}`);
     return 2;
   }
   if (options.apply && !options.bundle) {
-    console.error(
+    io.printError(
       `--apply archives only what a verified bundle holds: add --bundle <file>.\n${USAGE}`,
     );
     return 2;
   }
-  const bundle = options.bundle && resolve(options.bundle);
-  const unpushedFile = options.unpushed && resolve(options.unpushed);
+  const bundle = options.bundle && resolve(io.cwd, options.bundle);
+  const unpushedFile = options.unpushed && resolve(io.cwd, options.unpushed);
   try {
     const trees = checkouts();
     for (const [flag, file] of [
@@ -506,7 +520,7 @@ function prune(argv: string[]): number {
     ] as const) {
       const tree = file && trees.find((folder) => isInside(file, folder));
       if (tree) {
-        console.error(
+        io.printError(
           `${flag} ${file} is inside the checkout ${tree}: give a file outside the repository and its worktrees, as a branch's commits can name private work.\n${USAGE}`,
         );
         return 2;
@@ -522,20 +536,27 @@ function prune(argv: string[]): number {
     }
     const candidates = toArchive(sorted);
     if (candidates.length === 0) {
-      console.log("Nothing to archive.");
+      io.print("Nothing to archive.");
       return 0;
     }
     if (bundle) bundleThenArchive(bundle, candidates, repo, options.apply === true);
     if (!options.apply) {
-      console.log(
+      io.print(
         `Dry run: nothing changed. --apply --bundle <file> archives the ${candidates.length} branches.`,
       );
     }
     return 0;
   } catch (error) {
-    console.error((error as Error).message);
+    io.printError((error as Error).message);
     return 1;
   }
 }
 
-process.exitCode = prune(process.argv.slice(2));
+if (import.meta.main) {
+  process.exitCode = prune(process.argv.slice(2), {
+    cwd: process.cwd(),
+    env: process.env,
+    print: (line) => console.log(line),
+    printError: (line) => console.error(line),
+  });
+}
