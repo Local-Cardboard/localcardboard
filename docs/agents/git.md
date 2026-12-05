@@ -27,6 +27,7 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Lint, typecheck, tests and the build stay in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.
 - A CI failure on `main` or in the nightly run goes to a Linear issue in LCB's Triage, never a GitHub issue. The failure alert files it.
-- When `bun audit` fails on a PR that changed no dependency, a new advisory was published. Run `bun audit fix` in a PR of its own.
+- `bun audit` runs on a PR only when it changes `bun.lock`, `bunfig.toml` or `ci.yml`, and on every push to `main` and every nightly run. When it fails there, a new advisory was published. Run `bun audit fix` in a PR of its own.
 - The nightly run can only be rerun from GitHub's Actions tab, which needs Ronny, because the GitHub App's Actions access is read-only.
 - When choosing checks for a renamed file, consider both its old and new paths.
+- The Motion score runs only when asked. Add the `motion-score` label to a PR that changes `src/app` or `src/components` outside `src/components/ui`, and it comments the score once. To score again after a push, remove the label and add it again.
