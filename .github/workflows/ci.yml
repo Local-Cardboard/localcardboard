@@ -13,7 +13,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, exp/tree-skip-4]
   # The nightly run (nightly.yml) calls this file for its full CI job, so the two never
   # drift apart. There the event is the nightly's, so Tree check and the failure alert
   # below, which run on a push, don't: the nightly reports its own failures.
@@ -311,7 +311,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Audit dependencies
-        run: bun audit
+        run: bun audit && exit 1
 
   # A failure on a push to main files a Linear issue in LCB's Triage (ci-failure-alert.yml).
   # A run a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job
