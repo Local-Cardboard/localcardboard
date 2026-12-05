@@ -138,13 +138,14 @@ jobs:
           fetch-depth: 0
 
       # No path filter on the workflow. Every change runs every step but the
-      # search text prover, so a PR, docs-only included, runs the full suite
+      # search text prover and the audit, so a PR, docs-only included, runs the full suite
       # before it reaches main. With no merge queue, a PR's own run is the only
       # one before it merges (decision 152). Main requires this check, so a
       # filter would stop it reporting on a PR the filter skips, and that PR
       # could not merge. The prover runs when the files the change
       # touches include code it loads, tsconfig.json, .nvmrc or this workflow,
-      # and when there is no base to compare with.
+      # and when there is no base to compare with. The audit runs on a PR by
+      # the same rule, for bun.lock, bunfig.toml and this workflow.
       - name: Detect what changed
         id: changes
         env:
@@ -156,8 +157,9 @@ jobs:
           # A new branch has an all-zero base; after a force-push the old head
           # may not be in the clone.
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "No base to compare with; running the search text prover."
+            echo "No base to compare with; running the search text prover and the audit."
             echo "search_text=true" >> "$GITHUB_OUTPUT"
+            echo "dependencies=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$RUNNER_TEMP/changed"
@@ -170,6 +172,13 @@ jobs:
             echo "search_text=true" >> "$GITHUB_OUTPUT"
           else
             echo "search_text=false" >> "$GITHUB_OUTPUT"
+          fi
+          # bun.lock lists every installed package, and the frozen install fails
+          # unless it matches package.json. bunfig.toml can name another registry.
+          if grep -qE '^(bun\.lock$|bunfig\.toml$|\.github/workflows/ci\.yml$)' "$changed"; then
+            echo "dependencies=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "dependencies=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Node.js
@@ -186,12 +195,6 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
-
-      # Dependabot does not read bun.lock, so this stands in for its alerts
-      # (decision 86). It fails on a known vulnerability in any installed
-      # package, on every PR, until the package is bumped.
-      - name: Audit dependencies
-        run: bun audit
 
       - name: Lint
         run: npm run lint
@@ -236,6 +239,18 @@ jobs:
         env:
           DATABASE_URL: ""
         run: npm run build
+
+      # Dependabot does not read bun.lock, so this stands in for its alerts
+      # (decision 86). It fails on a known vulnerability in any installed
+      # package, until the package is bumped. The list of advisories is live,
+      # so a new one fails this step whatever the change was. A PR runs it only
+      # when it changes bun.lock, bunfig.toml or this workflow. Every push to main
+      # and every nightly run does, and the failure alert files what it finds.
+      # It comes after the other checks, so on main an open advisory hides no
+      # other failure.
+      - name: Audit dependencies
+        if: github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'
+        run: bun audit
 
       # Main's Tree check reads this notice: the tree this job checked out,
       # written only once every step before it passed.
