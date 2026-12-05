@@ -3,7 +3,8 @@ name: CI
 # The bar (decision 152): every CI answer for a push to a ready PR comes in
 # under 4 minutes at p90, from GitHub creating this run to the end of the last
 # job the push started (checks chosen by the changed files included), hard stop
-# at 5, and Blacksmith's bill stays at or under $15 a month. CI is main's only required check (ruleset protect-main), so keep
+# at 5. Its $15 a month limit is on hold while the 4-CPU runner is measured
+# (docs/agents/git.md). CI is main's only required check (ruleset protect-main), so keep
 # this job's name and add no path filter. A new check warns first and blocks
 # once proven. Every job has timeout-minutes, 5 or less for a new one that answers a push. Lint, typecheck, tests and build share one job: each
 # job is billed rounded up to a whole minute, so a second would add about a
@@ -106,11 +107,11 @@ jobs:
   ci:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    # Blacksmith's smallest runner: it bills in 2-CPU minutes, so a bigger
-    # runner spends the month's $15 faster (decision 152).
-    # Test files run two at a time here, one per CPU. One trial on the 4-CPU
-    # runner (Nov 18, 2026) took 111 s against 119 s, for twice the minutes.
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # The 4-CPU runner, which Ronny chose on Dec 5, 2026. Test files run four
+    # at a time here, one per CPU. Over six rounds on Dec 4, 2026 a push was
+    # answered in 144 s here (126 to 202) against 228 s on 2 CPUs, for 6 pool
+    # minutes a run against 4. The 8-CPU runner took 106 s for 8.
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
