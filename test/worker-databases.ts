@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import type { TestProject } from "vitest/node";
 import { takeHeavyRunLock } from "../src/tools/machine-lock.js";
@@ -14,8 +16,10 @@ import {
 
 // On Postgres, each vitest worker runs its test files on a database of its own, named for
 // the base database and the worker's VITEST_POOL_ID (ci becomes ci_w1), so files run in
-// parallel without emptying each other's tables. The base database only holds the
-// connection that makes and drops them. A "local" run makes its base too, and drops it.
+// parallel without emptying each other's tables. The global setup migrates one template,
+// worker 0's name (ci_w0), and each worker's database is a copy of it, so the migrations run
+// once a run, not once a worker. The base database only holds the connection that makes and
+// drops them. A "local" run makes its base too, and drops it.
 // A run on this machine's Postgres waits for any other to finish (local-postgres-lock.ts).
 
 declare module "vitest" {
@@ -65,15 +69,40 @@ async function onBase(base: string, work: (sql: postgres.Sql) => Promise<unknown
   }
 }
 
-// Makes the database at url from template1, as createdb does, unless it is there.
-export async function createDatabase(base: string, url: string): Promise<void> {
+// Makes the database at url as a copy of template, unless it is there. createdb copies
+// template1.
+export async function createDatabase(
+  base: string,
+  url: string,
+  template = "template1",
+): Promise<void> {
   const name = databaseName(new URL(url));
   await onBase(base, async (sql) => {
     const [found] = await sql`SELECT 1 FROM pg_database WHERE datname = ${name}`;
     if (found) return;
-    const database = sql.identifier(name);
-    await sql`CREATE DATABASE ${database}`;
+    await sql`CREATE DATABASE ${sql.identifier(name)} TEMPLATE ${sql.identifier(template)}`;
   });
+}
+
+// Worker 0's database, as Vitest numbers workers from 1. Dropping a base's worker databases
+// drops it too.
+function templateUrl(base: string): string {
+  return workerDatabaseUrl(base, "0");
+}
+
+export function templateDatabaseName(base: string): string {
+  return databaseName(new URL(templateUrl(base)));
+}
+
+async function migrateTemplate(base: string): Promise<void> {
+  const url = templateUrl(base);
+  await createDatabase(base, url);
+  const client = postgres(url, { max: 1, onnotice: () => {} });
+  try {
+    await migrate(drizzle({ client }), { migrationsFolder: "./drizzle" });
+  } finally {
+    await client.end();
+  }
 }
 
 // Drops this base's worker databases, an earlier run's that was killed midway too.
@@ -191,15 +220,7 @@ export default async function setup(project: TestProject) {
     }
   }
   const lock = local ? await acquireLocalPostgresLock() : undefined;
-  try {
-    if (testDatabase.kind === "local") await createLocalBase(base);
-    await dropWorkerDatabases(base);
-    if (lock?.held) await dropStaleTestDatabases(base, project.config.root);
-  } catch (error) {
-    await lock?.release();
-    throw error;
-  }
-  return async () => {
+  const teardown = async () => {
     try {
       await dropWorkerDatabases(base);
       if (testDatabase.kind === "local") await dropLocalBase(base);
@@ -207,4 +228,16 @@ export default async function setup(project: TestProject) {
       await lock?.release();
     }
   };
+  try {
+    if (testDatabase.kind === "local") await createLocalBase(base);
+    await dropWorkerDatabases(base);
+    if (lock?.held) await dropStaleTestDatabases(base, project.config.root);
+    await migrateTemplate(base);
+  } catch (error) {
+    // A migration that fails here would leave the template and a local base behind. Throws
+    // the first error, as a setup that failed earlier may have made no base to drop.
+    await teardown().catch(() => {});
+    throw error;
+  }
+  return teardown;
 }
