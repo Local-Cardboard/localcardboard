@@ -20,7 +20,8 @@ export const RERUN_DAYS = 30;
 const BAR_SECONDS = 240;
 const STOP_SECONDS = 300;
 export const FREE_POOL_MINUTES = 10_000;
-export const DOLLARS_PER_POOL_MINUTE = 0.002;
+// A pool minute is a 2-CPU minute, which Blacksmith bills as 2 billing minutes at $0.002 each.
+export const DOLLARS_PER_POOL_MINUTE = 0.004;
 const CHECK_TOLERANCE = 0.01;
 const SAME_PUSH_SECONDS = 60;
 const CALLS_AT_ONCE = 16;

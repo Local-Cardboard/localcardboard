@@ -11,8 +11,8 @@ const REFUSE_SCRYFALL_LOOKUPS = new URL("./test/refuse-scryfall-lookups.ts", imp
 const testDatabase = chooseTestDatabase(process.env, basename(checkout), existsSync(LOCAL_SOCKET));
 
 export default defineConfig(async () => {
-  // On real Postgres, one worker per CPU: CI's 2 CPUs get 2, where Vitest's default would
-  // give 1. At most 6, and on this machine's Postgres no more than the connections other
+  // On real Postgres, one worker per CPU: CI's 4 CPUs get 4, where Vitest's default would
+  // give fewer. At most 6, and on this machine's Postgres no more than the connections other
   // sessions leave free allow (test/local-postgres-workers.ts). The global setup refuses a
   // --maxWorkers above that count there.
   const { limit, capacity } = await workerBudgetFor(testDatabase, process.env);
