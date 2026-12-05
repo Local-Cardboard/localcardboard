@@ -108,9 +108,11 @@ jobs:
     name: CI
     if: github.event_name == 'push' || !github.event.pull_request.draft
     # The 4-CPU runner, which Ronny chose on Dec 5, 2026. Test files run four
-    # at a time here, one per CPU. Over six rounds on Dec 4, 2026 a push was
-    # answered in 144 s here (126 to 202) against 228 s on 2 CPUs, for 6 pool
-    # minutes a run against 4. The 8-CPU runner took 106 s for 8.
+    # at a time here, one per CPU. Six trial rounds on Dec 4, 2026, on a copy
+    # of the suite with five more checks, gave a median answer of 144 s here
+    # (126 to 202), 228 s on 2 CPUs and 106 s on 8. A job bills each minute it
+    # starts, times its CPUs over 2, in pool minutes: at those medians 6 here,
+    # 4 on 2 CPUs and 8 on 8.
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     env:
