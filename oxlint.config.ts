@@ -521,6 +521,7 @@ export default defineConfig({
       files: ["src/**"],
       rules: {
         "local/db-boundaries": ["error", ...dbBoundaries],
+        "local/no-bare-pipe": "error",
         "local/restricted-syntax": ["error", nestedSql, joinedInPlace, computedImport],
         "local/scryfall-image-links": "error",
         "local/public-env": "error",

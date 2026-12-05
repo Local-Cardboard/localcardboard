@@ -965,6 +965,41 @@ const apiResponseCacheControl = {
   },
 };
 
+// A stream joined with .pipe() leaves the source stream's errors unheard, so an unreadable
+// download stopped the process instead of failing the run (#787). Zod's schema .pipe() is
+// left alone when its chain starts at z.
+const PIPE_MESSAGE =
+  "Join streams with pipeline (node:stream/promises): .pipe() leaves a source stream's error unheard, so a bad download crashes the run instead of failing it.";
+
+function chainRoot(node) {
+  for (;;) {
+    if (node.type === "MemberExpression") node = node.object;
+    else if (node.type === "CallExpression") node = node.callee;
+    else if (WRAPPERS.has(node.type)) node = node.expression;
+    else return node;
+  }
+}
+
+const noBarePipe = {
+  meta: {
+    type: "problem",
+    docs: { description: "A stream joined with .pipe() instead of pipeline" },
+    schema: [],
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type !== "MemberExpression") return;
+        if (staticName(callee, callee.property) !== "pipe") return;
+        const root = chainRoot(callee.object);
+        if (root.type === "Identifier" && root.name === "z") return;
+        context.report({ node, message: PIPE_MESSAGE });
+      },
+    };
+  },
+};
+
 const local = {
   meta: { name: "local" },
   rules: {
@@ -972,6 +1007,7 @@ const local = {
     "ban-ts-comment": banTsComment,
     "db-boundaries": dbBoundaries,
     "exit-code-only": exitCodeOnly,
+    "no-bare-pipe": noBarePipe,
     "public-env": publicEnv,
     "react-class-display-name": reactClassDisplayName,
     "react-no-deprecated": reactNoDeprecated,
