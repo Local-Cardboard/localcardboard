@@ -185,7 +185,8 @@ function checkedOut(): Set<string> {
 }
 
 function readThreads(now: number): Threads {
-  const path = join(io.env.T3CODE_HOME ?? join(homedir(), ".t3"), "userdata", "statev2.sqlite");
+  const home = io.env.T3CODE_HOME ?? join(io.env.HOME ?? homedir(), ".t3");
+  const path = join(home, "userdata", "statev2.sqlite");
   let rows: Record<string, unknown>[];
   try {
     const db = new DatabaseSync(path, { readOnly: true });

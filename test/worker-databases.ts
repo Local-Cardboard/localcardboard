@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
@@ -94,12 +95,13 @@ export function templateDatabaseName(base: string): string {
   return databaseName(new URL(templateUrl(base)));
 }
 
-async function migrateTemplate(base: string): Promise<void> {
+// root is the checkout: the global setup runs in the directory Vitest was started from.
+async function migrateTemplate(base: string, root: string): Promise<void> {
   const url = templateUrl(base);
   await createDatabase(base, url);
   const client = postgres(url, { max: 1, onnotice: () => {} });
   try {
-    await migrate(drizzle({ client }), { migrationsFolder: "./drizzle" });
+    await migrate(drizzle({ client }), { migrationsFolder: join(root, "drizzle") });
   } finally {
     await client.end();
   }
@@ -232,7 +234,7 @@ export default async function setup(project: TestProject) {
     if (testDatabase.kind === "local") await createLocalBase(base);
     await dropWorkerDatabases(base);
     if (lock?.held) await dropStaleTestDatabases(base, project.config.root);
-    await migrateTemplate(base);
+    await migrateTemplate(base, project.config.root);
   } catch (error) {
     // A migration that fails here would leave the template and a local base behind. Throws
     // the first error, as a setup that failed earlier may have made no base to drop.
