@@ -34,6 +34,9 @@ function* stringPaths(value: Json, path: Path = []): Generator<Path> {
   }
 }
 
+const textAt = (value: Json, path: Path) =>
+  path.reduce<Json>((inner, key) => (inner as Record<string | number, Json>)[key]!, value);
+
 function withBad(value: Json, path: Path, bad: string): Json {
   const copy = structuredClone(value);
   let parent = copy as Record<string | number, Json>;
@@ -45,18 +48,10 @@ function withBad(value: Json, path: Path, bad: string): Json {
   return copy;
 }
 
-// Where `value` holds a key or string Postgres can't store. A string that is a JSON object
-// or array (a jsonb parameter, or a staged printing) is read as JSON.
+// Where `value` holds a key or string Postgres can't store. A reader decodes what it sends
+// as JSON first, as Postgres reads its escapes; other text is only text.
 function unstorableAt(value: unknown, path = "(value)"): string | undefined {
-  if (typeof value === "string") {
-    if (UNSTORABLE.test(value)) return path;
-    if (!/^[[{]/.test(value)) return undefined;
-    try {
-      return unstorableAt(JSON.parse(value), `${path}(json)`);
-    } catch {
-      return undefined;
-    }
-  }
+  if (typeof value === "string") return UNSTORABLE.test(value) ? path : undefined;
   if (typeof value !== "object" || value === null) return undefined;
   for (const [key, inner] of Object.entries(value)) {
     if (UNSTORABLE.test(key)) return `${path}.${JSON.stringify(key)}`;
@@ -145,19 +140,30 @@ const READERS: { name: string; input: Json; read: (input: Json) => Promise<unkno
       ],
       leftOut: [{ kind: "unparsed-line", label: "line 3", detail: "1x ???" }],
     },
-    // A deck isn't saved: its entries go to Postgres as the card lookup's jsonb.
+    // A deck isn't saved: its entries go to Postgres as the card lookup's parameters. Each
+    // one the query casts to jsonb is JSON.
     read: async (input) => {
       const deck = deckListShape.safeParse(input);
       if (!deck.success) return REFUSED;
-      return dialect.sqlToQuery(writtenCards(deck.data.entries)).params;
+      const { sql, params } = dialect.sqlToQuery(writtenCards(deck.data.entries));
+      const json = new Set([...sql.matchAll(/\$(\d+)::(?:text::)?jsonb/g)].map(([, n]) => n));
+      expect(json.size, "the card lookup sends a jsonb parameter").toBeGreaterThan(0);
+      return params.map((param, i) =>
+        json.has(String(i + 1)) ? JSON.parse(String(param)) : param,
+      );
     },
   },
   {
     name: "card file",
     input: firstLine("scryfall/default-cards.jsonl"),
+    // A printing is staged as jsonb.
     read: async (input) => {
       const result = processPrintingLine(JSON.stringify(input), 1);
-      return result.kind === "odd" ? REFUSED : result;
+      if (result.kind !== "printing") return result.kind === "odd" ? REFUSED : result;
+      return {
+        ...result,
+        printing: { ...result.printing, json: JSON.parse(result.printing.json) },
+      };
     },
   },
   {
@@ -194,7 +200,9 @@ describe("text Postgres can't store", () => {
     for (const path of stringPaths(input)) {
       for (const [label, bad] of Object.entries(BAD)) {
         tried += 1;
-        const out = await read(withBad(input, path, bad));
+        const changed = withBad(input, path, bad);
+        expect(textAt(changed, path), `${name}: ${path.join(".")} holds ${label}`).toContain(bad);
+        const out = await read(changed);
         const at = out === REFUSED ? undefined : unstorableAt(out);
         if (at) reached.push(`${name}: ${label} in ${path.join(".")} reached the write at ${at}`);
       }
@@ -205,5 +213,13 @@ describe("text Postgres can't store", () => {
       reached.slice(0, 6),
       `${name}: ${reached.length} of ${tried} bad inputs reached the write`,
     ).toEqual([]);
+  });
+
+  it("takes plain text that looks like JSON as text", async () => {
+    const shopFile = READERS.find(({ name }) => name === "shop file")!;
+    const [shop] = shopFile.input as Record<string, Json>[];
+    const out = await shopFile.read([{ ...shop, name: String.raw`{"literal":"\u0000"}` }]);
+    expect(out).not.toBe(REFUSED);
+    expect(unstorableAt(out)).toBeUndefined();
   });
 });
