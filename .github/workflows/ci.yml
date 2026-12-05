@@ -106,11 +106,11 @@ jobs:
               --jq '[.[] | select(.title == "Tested tree") | .message]') \
               || receipt miss "lookup failed, $pr"
             count=$(jq -rs 'add | length' <<< "$pages")
-            record=$(jq -rs 'add | .[0] // ""' <<< "$pages")
-            # A record is the tree, a space and the main: two IDs and nothing else.
-            if [ "$count" = 1 ] && [[ "$record" =~ ^([0-9a-f]{40})\ ([0-9a-f]{40})$ ]] \
-              && [ "${BASH_REMATCH[1]}" = "$TREE" ]; then
-              [ "${BASH_REMATCH[2]}" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
+            # A record is the tree, a space and the main: two IDs and nothing else. jq
+            # checks it whole, as the shell drops a newline at the end of what it reads.
+            record=$(jq -rs 'add | .[0] // "" | select(test("\\A[0-9a-f]{40} [0-9a-f]{40}\\z"))' <<< "$pages")
+            if [ "$count" = 1 ] && [ "${record%% *}" = "$TREE" ]; then
+              [ "${record##* }" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
               other_main=1
             fi
             notices=$((notices + count))
@@ -277,13 +277,16 @@ jobs:
 
       # Main's Tree check reads this notice: the tree this job checked out and
       # the main it compared the change with, written only once every step before
-      # it passed. On a PR, HEAD is the PR merged into main, and its first parent
-      # is that main.
+      # it passed. On a PR, the event's commit is the PR merged into main, and its
+      # first parent is that main. It reads the event's commit, not HEAD: a step
+      # before this one could move HEAD, and none can change the event.
       - name: Record the tested tree
         id: tested-tree
+        env:
+          SHA: ${{ github.sha }}
         run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          base=$(git rev-parse 'HEAD^1')
+          tree=$(git -c core.useReplaceRefs=false rev-parse "$SHA^{tree}")
+          base=$(git -c core.useReplaceRefs=false rev-parse "$SHA^1")
           echo "::notice title=Tested tree::$tree $base"
 
   # A hit skips the ci job and its audit with it. The list of advisories changes

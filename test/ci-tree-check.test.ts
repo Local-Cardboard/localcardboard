@@ -10,6 +10,7 @@ type Step = {
   name?: string;
   if?: string;
   "continue-on-error"?: boolean;
+  env?: Record<string, string>;
   run?: string;
   uses?: string;
 };
@@ -199,6 +200,14 @@ it.each([
     says: "miss: tested tree differs, PR #7 head head",
   },
   {
+    when: "the record ends in a newline",
+    answers: {
+      ...green,
+      [annotations(1)]: [{ ...testedTree(""), message: `${TREE} ${BEFORE}\n` }],
+    },
+    says: "miss: tested tree differs, PR #7 head head",
+  },
+  {
     when: "a push run on the head recorded the same tree and main",
     answers: { ...green, [workflowRun(1)]: { ...fromCi, event: "push" } },
     says: "miss: no tested tree recorded, PR #7 head head",
@@ -299,16 +308,21 @@ it("gives a hit on the tree the ci job checked out, recorded only once every ste
   if (!record?.run) throw new Error("Read the ci job's tested-tree step from ci.yml");
   expect(ciSteps.at(-1)).toBe(record);
   expect(record.if).toBeUndefined();
-  const recorded = execFileSync("bash", ["-e", "-c", record.run], { encoding: "utf8" });
-  const [, title, message] = /^::notice title=([^:]+)::(.+)\n$/.exec(recorded) ?? [];
+  // The record names the event's commit, which no step can change. A step before it can move
+  // HEAD, so here the event's commit is one HEAD isn't on.
+  expect(record.env).toEqual({ SHA: "${{ github.sha }}" });
   const git = (rev: string) => execFileSync("git", ["rev-parse", rev], { encoding: "utf8" }).trim();
-  const tree = git("HEAD^{tree}");
-  const base = git("HEAD^1");
+  const event = git("HEAD^1");
+  const env = { ...process.env, SHA: event };
+  const recorded = execFileSync("bash", ["-e", "-c", record.run], { encoding: "utf8", env });
+  const [, title, message] = /^::notice title=([^:]+)::(.+)\n$/.exec(recorded) ?? [];
+  const tree = git(`${event}^{tree}`);
+  const base = git(`${event}^1`);
   expect(message).toBe(`${tree} ${base}`);
   // A checkout git can't read fails the step, so the job writes no record.
   expect(() =>
     execFileSync("bash", ["-e", "-c", record.run!], {
-      env: { ...process.env, GIT_DIR: "/dev/null" },
+      env: { ...env, GIT_DIR: "/dev/null" },
       stdio: "ignore",
     }),
   ).toThrow();
@@ -341,4 +355,9 @@ it("skips the ci job, and audits, only after a Tree check that passed with a hit
     if: `!cancelled() && !(${hit}) && (github.event_name == 'push' || !github.event.pull_request.draft)`,
   });
   expect(jobs.audit).toMatchObject({ needs: "tree-check", if: hit });
+  // Exactly one of the two runs on a push, and the alert files a failure of either.
+  expect(jobs.alert).toMatchObject({
+    needs: ["ci", "audit"],
+    if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
+  });
 });
