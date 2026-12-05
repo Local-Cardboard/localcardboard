@@ -27,13 +27,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A shadow for now: on a push to main it records whether a CI job on the
-  # merged PR's head passed on the exact tree that landed, and changes nothing.
-  # It trusts only the Tested tree notice the ci job writes last, which names
-  # the tree that job checked out, so a retargeted base, a rerun or the merge
-  # method can't make a hit. A later change skips the ci job on a hit. A miss
-  # never fails main; count receipts with the command in docs/agents/git.md. When the
-  # nightly calls this file, this job is skipped, and the ci job must still run.
+  # On a push to main it looks for a CI job on the merged PR's head that passed
+  # on the exact tree that landed. On a hit the ci job below is skipped: the
+  # same checks already passed on the same files. It trusts only the Tested
+  # tree notice the ci job writes last, which names the tree that job checked
+  # out, so a retargeted base, a rerun or the merge method can't make a hit.
+  # A miss never fails main: the ci job runs. On a PR and when the nightly
+  # calls this file, this job is skipped, and the ci job still runs.
   tree-check:
     name: Tree check
     if: github.event_name == 'push'
@@ -106,7 +106,11 @@ jobs:
 
   ci:
     name: CI
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    needs: tree-check
+    # Runs unless Tree check gave a hit: when it was skipped, gave a miss, failed
+    # or ran out of time. !cancelled() is what lets it run after a Tree check
+    # that was skipped or failed.
+    if: "!cancelled() && needs.tree-check.outputs.receipt != 'hit' && (github.event_name == 'push' || !github.event.pull_request.draft)"
     # The 4-CPU runner, which Ronny chose on Dec 5, 2026. Test files run four
     # at a time here, one per CPU. Six trial rounds on Dec 4, 2026, on a copy
     # of the suite with five more checks, gave a median answer of 144 s here
@@ -263,19 +267,44 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "::notice title=Tested tree::$tree"
 
+  # A hit skips the ci job and its audit with it. The list of advisories changes
+  # with no push, so main's lockfile is still audited on every hit. bun audit
+  # reads bun.lock alone, so nothing is installed. GitHub's runner: Blacksmith
+  # bills every job at least a minute.
+  audit:
+    name: Audit
+    needs: tree-check
+    if: needs.tree-check.outputs.receipt == 'hit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Audit dependencies
+        run: bun audit
+
   # A failure on a push to main files a Linear issue in LCB's Triage (ci-failure-alert.yml).
   # A run a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job
-  # that hit its timeout ends cancelled while the run doesn't, so it files.
+  # that hit its timeout ends cancelled while the run doesn't, so it files. Only one of
+  # the two jobs runs on a push, so only one can fail.
   alert:
     name: Failure alert
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (needs.ci.result == 'failure' || needs.ci.result == 'cancelled')
+    needs: [ci, audit]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     permissions:
       actions: read
       checks: read
       contents: read
     uses: ./.github/workflows/ci-failure-alert.yml
     with:
-      job: CI
+      job: ${{ (needs.audit.result == 'failure' || needs.audit.result == 'cancelled') && 'Audit' || 'CI' }}
     secrets:
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
