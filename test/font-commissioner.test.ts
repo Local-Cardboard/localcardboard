@@ -709,18 +709,35 @@ function shippedFiles(): string[] {
   return [...seen];
 }
 
-// A font-<name> class, or var(--font-<name>) in CSS.
-function usesFont(path: string, name: string): boolean {
-  const text = readFileSync(path, "utf8");
-  const token = new RegExp(`(?<![\\w-])font-${name}(?![\\w-])`);
-  if (!path.endsWith(".css")) return token.test(text);
-  // A custom property's own definition, as @theme's --font-heading: var(--font-heading),
-  // names the font without using it.
-  const body = text
-    .split("\n")
-    .filter((line) => !/^\s*--[\w-]+\s*:/.test(line))
-    .join("\n");
-  return token.test(body) || body.includes(`var(--font-${name})`);
+// A custom property set in CSS, and its value.
+const DEFINITION = /(--[\w-]+)\s*:([^;}]*)/g;
+
+// The custom properties that hold a font: its own, and each one CSS sets from one that
+// does, as --title-font: var(--font-heading).
+function fontProperties(css: string[], name: string): Set<string> {
+  const held = new Set([`--font-${name}`]);
+  const definitions = css.flatMap((text) => [...text.matchAll(DEFINITION)]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [, property, value] of definitions) {
+      if (held.has(property!) || ![...held].some((one) => value!.includes(`var(${one})`))) continue;
+      held.add(property!);
+      grew = true;
+    }
+  }
+  return held;
+}
+
+// A font-<name> class for a --font-<name> property, or var() of one. In CSS, setting a
+// property, as @theme's --font-heading: var(--font-heading), doesn't use it.
+function usesFont(text: string, isCss: boolean, held: Set<string>): boolean {
+  const body = isCss ? text.replaceAll(DEFINITION, "") : text;
+  return [...held].some(
+    (property) =>
+      body.includes(`var(${property})`) ||
+      (property.startsWith("--font-") &&
+        new RegExp(`(?<![\\w-])${property.slice(2)}(?![\\w-])`).test(body)),
+  );
 }
 
 describe("the site's fonts", () => {
@@ -743,18 +760,42 @@ describe("the site's fonts", () => {
   // Next preloads each font the root layout loads on every page, so one no page uses costs
   // every visit (#840: the home title stayed in Commissioner while Texturina loaded).
   it("uses each font the root layout loads on a shipped page", () => {
-    const fonts = [
-      ...readFileSync(LAYOUT_PATH, "utf8").matchAll(/variable:\s*["']--font-([\w-]+)["']/g),
-    ].map(([, name]) => name!);
+    const layout = readFileSync(LAYOUT_PATH, "utf8");
+    const fonts = [...layout.matchAll(/variable:\s*["']--font-([\w-]+)["']/g)].map(
+      ([, name]) => name!,
+    );
     expect(fonts).not.toEqual([]);
-    const shipped = shippedFiles();
-    expect(shipped).toContain("src/app/page.tsx");
+    // A loader with no variable would drop out of this check unseen.
+    expect(fonts, "each font loader in the layout sets a variable").toHaveLength(
+      layout.match(/\b(?:localFont|Texturina)\(/g)?.length ?? 0,
+    );
+    const shipped = shippedFiles().map((path) => ({
+      text: readFileSync(path, "utf8"),
+      isCss: path.endsWith(".css"),
+    }));
+    const css = shipped.filter((file) => file.isCss).map((file) => file.text);
     expect(
       fonts
-        .filter((name) => !shipped.some((path) => usesFont(path, name)))
+        .filter((name) => {
+          const held = fontProperties(css, name);
+          return !shipped.some((file) => usesFont(file.text, file.isCss, held));
+        })
         .map((name) => `--font-${name}`),
       `${LAYOUT_PATH} loads these, but no shipped page uses them`,
     ).toEqual([]);
+  });
+
+  it("counts a font used through a custom property that holds it", () => {
+    const css = [
+      "@theme inline { --font-heading: var(--font-heading); --font-title: var(--font-heading); }",
+      ":root { --card-font: var(--font-title); }",
+    ];
+    const held = fontProperties(css, "heading");
+    expect([...held].toSorted()).toEqual(["--card-font", "--font-heading", "--font-title"]);
+    expect(usesFont(css.join("\n"), true, held)).toBe(false);
+    expect(usesFont("h2 { font-family: var(--card-font); }", true, held)).toBe(true);
+    expect(usesFont('<h1 className="font-title">', false, held)).toBe(true);
+    expect(usesFont('<h1 className="font-heading-sm">', false, held)).toBe(false);
   });
 
   it("never switches optical sizing off", () => {
