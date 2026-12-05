@@ -2,14 +2,8 @@ name: Nightly
 
 # Everything, once a day on main (decision 152): no path filter and no tree check. CI's full
 # job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, the
-# search text prover's deep scope, and the tests on PGlite. It also checks that the budget
-# guard still runs. Each job that fails or runs past its timeout files its own Linear issue in
+# search text prover's deep scope, and the tests on PGlite. Each job that fails or runs past its timeout files its own Linear issue in
 # LCB's Triage.
-#
-# It leaves two things for checks on PRs. A dump of the freshly loaded database, in the
-# cache as every-word-db-<run id>-<attempt> at path ~/every-word-db, newest by that
-# prefix. And a receipt for main's prover inputs, in GitHub's own cache as
-# deep-receipt-<inputs hash> at path deep-receipt, saved when the deep scope holds.
 #
 # Deep and PGlite run on flex, which Blacksmith starts within 24 hours and its price page
 # puts at 60% of the price, so a break they find can show up a day late. timeout-minutes
@@ -17,8 +11,7 @@ name: Nightly
 # waits on it.
 #
 # Only its schedule starts it, and GitHub runs a scheduled workflow on the default branch, so
-# every run is on main and leaves its dump and receipt where every PR can read them. No
-# workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
+# every run is on main. No workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
 # one back, as GitHub compares strings ignoring case and a branch named Main passes.
 on:
   schedule:
@@ -45,7 +38,7 @@ jobs:
     permissions:
       actions: read
       checks: read
-      contents: write
+      contents: read
       pull-requests: read
     uses: ./.github/workflows/ci.yml
 
@@ -90,8 +83,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # JIT adds about 2 s to every search, which would outlast the timeout (every-word.yml).
-      # The container's own psql and pg_dump match its Postgres.
+      # JIT adds about 2 s to every search, which would outlast the timeout.
+      # The container's own psql matches its Postgres.
       - name: Turn off JIT
         run: docker exec "${{ job.services.postgres.id }}" psql -U ci -d ci -c "ALTER DATABASE ci SET jit = off"
 
@@ -103,38 +96,6 @@ jobs:
       - name: Import Scryfall's card file
         run: npm run import:scryfall
 
-      # Saved before the check, so a land list name today's card file breaks still leaves
-      # PRs today's cards to check their fix against.
-      - name: Dump the database
-        run: |
-          mkdir -p ~/every-word-db
-          docker exec "${{ job.services.postgres.id }}" pg_dump -U ci -d ci -Fc -Z 3 > ~/every-word-db/ci.dump
-          ls -l ~/every-word-db
-
-      - name: Save the dump
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/every-word-db
-          key: every-word-db-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # The save only warns when its upload fails, so look the key up. The lookup also takes
-      # a longer key that starts with it, with cache-hit false, so the step after it fails
-      # unless it found that key itself.
-      - name: Check the dump is saved
-        id: dump-saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/every-word-db
-          key: every-word-db-${{ github.run_id }}-${{ github.run_attempt }}
-          lookup-only: true
-          fail-on-cache-miss: true
-
-      - name: Fail unless it found that key itself
-        if: steps.dump-saved.outcome == 'success' && steps.dump-saved.outputs.cache-hit != 'true'
-        run: |
-          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
-          exit 1
-
       - name: Run every word
         run: npm run search -- --every-word
 
@@ -144,8 +105,6 @@ jobs:
     # 184 s on this runner for 118,752,606 texts in the planted run (Nov 30, 2026), and the
     # scope grew by two thirds in the three days before.
     timeout-minutes: 5
-    outputs:
-      inputs: ${{ steps.inputs.outputs.inputs }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,56 +124,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Hash the prover's inputs
-        id: inputs
-        run: |
-          inputs=$(npm run --silent prove:search-text -- --inputs-hash)
-          [[ "$inputs" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Not an inputs hash: $inputs"; exit 1; }
-          echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
-
       - name: Prove search text, deep scope
         run: npm run prove:search-text -- --deep
-
-  # Blacksmith's runners keep their cache apart from GitHub's, so a check on GitHub's own
-  # runner couldn't read a receipt the deep job saved. This job saves it there instead.
-  receipt:
-    name: Deep receipt
-    needs: deep
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - name: Write the receipt
-        env:
-          INPUTS: ${{ needs.deep.outputs.inputs }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          mkdir deep-receipt
-          printf 'inputs %s\ncommit %s\nrun %s\n' "$INPUTS" "$GITHUB_SHA" "$RUN" | tee deep-receipt/receipt.txt
-
-      # A receipt for these inputs already saved stays as it was.
-      - name: Save the receipt
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: deep-receipt
-          key: deep-receipt-${{ needs.deep.outputs.inputs }}
-
-      # The save only warns when its upload fails, so look the key up. A receipt saved before
-      # is found too. The lookup also takes a longer key that starts with it, with cache-hit
-      # false, so the step after it fails unless it found that key itself.
-      - name: Check the receipt is saved
-        id: receipt-saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: deep-receipt
-          key: deep-receipt-${{ needs.deep.outputs.inputs }}
-          lookup-only: true
-          fail-on-cache-miss: true
-
-      - name: Fail unless it found that key itself
-        if: steps.receipt-saved.outcome == 'success' && steps.receipt-saved.outputs.cache-hit != 'true'
-        run: |
-          echo "::error::Only a longer key starting with this one is in the cache: the save failed."
-          exit 1
 
   pglite:
     name: PGlite
@@ -247,72 +158,17 @@ jobs:
       - name: Test on PGlite
         run: npm test
 
-  # GitHub can stop the budget guard's schedule with no guard job that fails, as when the
-  # account behind it leaves the org, and then nothing files it. The guard saves a snapshot to
-  # main's cache every 6 hours, so this fails when the newest is over 12 hours old.
-  guard:
-    name: Budget guard snapshot
-    needs: [ci, every-word, deep, receipt, pglite]
-    if: "!cancelled()"
-    outputs:
-      snapshot-age: ${{ steps.age.outputs.age }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    # Reading main's cache list takes actions: read.
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Check the newest snapshot's age
-        id: age
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: npx tsx src/tools/budget-guard.ts age
-
-  wake-guard:
-    name: Wake the budget guard
-    needs: guard
-    if: "!cancelled()"
-    permissions:
-      actions: read
-      checks: read
-      contents: write
-    uses: ./.github/workflows/wake-budget-guard.yml
-    with:
-      snapshot-age: ${{ fromJSON(needs.guard.outputs.snapshot-age || '-1') }}
-    secrets:
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-
   # One call per job: the alert names the job it's given, and files nothing for one that
   # passed. A run cancelled as a whole files nothing; a job that hit its timeout files.
   alert:
     name: Failure alert
-    needs: [ci, every-word, deep, receipt, pglite, guard]
+    needs: [ci, every-word, deep, pglite]
     if: "!cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
     strategy:
       fail-fast: false
       matrix:
         # Each job's name in GitHub's list of the run's jobs.
-        job: [CI / CI, Every word, Deep scope, Deep receipt, PGlite, Budget guard snapshot]
+        job: [CI / CI, Every word, Deep scope, PGlite]
     permissions:
       actions: read
       checks: read

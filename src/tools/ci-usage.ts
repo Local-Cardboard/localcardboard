@@ -399,39 +399,6 @@ export function report(input: {
 
 const call = promisify(execFile);
 
-// The headers of GitHub's answer by lowercase name, from `gh api --include`: the status line,
-// the headers, then a blank line and the body.
-function headers(answer: string): Map<string, string> {
-  const [top = ""] = answer.split(/\r?\n\r?\n/);
-  return new Map(
-    top
-      .split(/\r?\n/)
-      .slice(1)
-      .map((line) => {
-        const at = line.indexOf(":");
-        return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()];
-      }),
-  );
-}
-
-export type Calls = { remaining: number; reset: number };
-
-export function callsIn(answer: string): Calls | null {
-  const found = headers(answer);
-  const remaining = Number(found.get("x-ratelimit-remaining"));
-  const reset = Number(found.get("x-ratelimit-reset"));
-  return Number.isFinite(remaining) && Number.isFinite(reset) ? { remaining, reset } : null;
-}
-
-let calls: Calls | null = null;
-export const callsLeft = (): Calls | null => calls;
-function noteCalls(answer: string): void {
-  const found = callsIn(answer);
-  if (found && (!calls || found.reset > calls.reset || found.remaining < calls.remaining)) {
-    calls = found;
-  }
-}
-
 export const CALL_SECONDS = 10;
 
 export type Ask = (
@@ -467,7 +434,6 @@ export const gh: Ask = async (path, method, fields = {}, signal) => {
   } finally {
     clearTimeout(timer);
   }
-  noteCalls(answer);
   const body = answer
     .split(/\r?\n\r?\n/)
     .slice(1)
