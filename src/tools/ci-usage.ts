@@ -22,6 +22,7 @@ const STOP_SECONDS = 300;
 export const FREE_POOL_MINUTES = 10_000;
 export const DOLLARS_PER_POOL_MINUTE = 0.002;
 const CHECK_TOLERANCE = 0.01;
+const SAME_PUSH_SECONDS = 60;
 const CALLS_AT_ONCE = 16;
 const USAGE = "Usage: npm run ci:usage [-- [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--check]]";
 
@@ -150,12 +151,15 @@ export function toRecords(listed: RunWithJobs[], pulls: Pull[]): { runs: Run[]; 
   }
   // GitHub creates every workflow's run for one push within seconds, so a run answers the
   // CI run for its PR's commit that GitHub created nearest to it, when that run is a push.
+  // 400 Motion score runs to Dec 5, 2026 came at most 14 s from theirs. A run made later
+  // was asked for some other way, such as by a label, and answers no push.
   const pushOf = (run: RunWithJobs): number | null => {
     const pair = pairOf(run);
     const found = pair ? ciRuns.get(pair) : undefined;
     if (!found) return null;
     const apart = (ci: RunWithJobs) => Math.abs(created(ci) - created(run));
     const nearest = run.path === CI ? run : found.reduce((a, b) => (apart(b) < apart(a) ? b : a));
+    if (apart(nearest) > SAME_PUSH_SECONDS * 1000) return null;
     return pushes.has(nearest.id) ? nearest.id : null;
   };
   const seen = new Set<number>();
