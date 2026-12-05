@@ -2,8 +2,8 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
   // reads from them alone and finds code only a test calls (LOC-71): the Claude hooks
-  // .claude/settings.json runs and the one lcb-verify.sh runs, the CI failure alert and the
-  // budget guard their workflows run, shadcn's components (a
+  // .claude/settings.json runs and the one lcb-verify.sh runs, the CI failure alert its
+  // workflow runs, shadcn's components (a
   // page picks from src/components/ui, so a component nobody uses yet still counts,
   // decision 89), and every command package.json runs, its git hooks' included, as
   // production mode reads only its start script. The prover's .mjs builds its .ts with
@@ -22,7 +22,7 @@
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{agent-guard-install,branch-prune,budget-guard,ci-usage,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/{agent-guard-install,branch-prune,ci-usage,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/agent-inventory/{cli,verify}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",

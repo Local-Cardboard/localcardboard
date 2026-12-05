@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type Bill,
   CALL_SECONDS,
-  callsIn,
   gh,
   inTurns,
   type Pull,
@@ -746,8 +745,7 @@ describe("npm run ci:usage", () => {
     }
   });
 
-  // The budget guard keeps what answered of a list. ci:usage reports a window read in full, or
-  // says it couldn't read it.
+  // ci:usage reports a window read in full, or says it couldn't read it.
   it("says it couldn't read CI's runs when one day's runs or a page of a run's jobs fails", () => {
     const wide = fakeRun({
       event: "push",
@@ -807,26 +805,6 @@ describe("npm run ci:usage", () => {
 
     expect(status).toBe(1);
     expect(printed).toEqual(["Couldn't read CI's runs: gh: not found"]);
-  });
-});
-
-// `gh api --include` prints the status line and headers before the body.
-describe("GitHub's count of calls left", () => {
-  const answer = (status: string, headers: string[]) =>
-    [
-      `HTTP/2.0 ${status}`,
-      "Content-Type: application/json",
-      ...headers,
-      "",
-      '{"message":"m"}',
-    ].join("\r\n");
-
-  // The budget guard stops its read while calls are still left, by this count.
-  it("reads the calls left this hour from any answer", () => {
-    const headers = ["X-Ratelimit-Remaining: 212", "X-Ratelimit-Reset: 1796112000"];
-    expect(callsIn(answer("200 OK", headers))).toEqual({ remaining: 212, reset: 1796112000 });
-    expect(callsIn(answer("200 OK", ["X-Ratelimit-Remaining: 212"]))).toBeNull();
-    expect(callsIn("")).toBeNull();
   });
 });
 
