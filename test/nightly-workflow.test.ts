@@ -7,7 +7,9 @@ const WORKFLOWS = ".github/workflows";
 
 type Permissions = Record<string, string>;
 type Job = {
+  name?: string;
   needs?: string[];
+  with?: Record<string, string>;
   permissions?: Permissions;
   strategy?: { matrix: { job: string[] } };
 };
@@ -28,12 +30,18 @@ it("starts the nightly only from its schedule", () => {
 });
 
 // The alert files nothing for a job it doesn't wait on, and needs a name for each job it does.
-it("calls the failure alert for every nightly job, and for CI on main", () => {
+// On main Tree check picks one of two jobs to run, the full CI or the audit alone.
+it("calls the failure alert for every nightly job, and for CI or the audit on main", () => {
   const { jobs } = workflow("nightly.yml");
   const others = Object.keys(jobs).filter((id) => id !== "alert");
   expect(jobs.alert!.needs).toEqual(others);
   expect(jobs.alert!.strategy!.matrix.job).toHaveLength(others.length);
-  expect(workflow("ci.yml").jobs.alert).toMatchObject({ needs: "ci", with: { job: "CI" } });
+  const ci = workflow("ci.yml").jobs;
+  expect(ci.alert!.needs).toEqual(["ci", "audit"]);
+  expect([ci.ci!.name, ci.audit!.name]).toEqual(["CI", "Audit"]);
+  expect(ci.alert!.with!.job).toBe(
+    "${{ (needs.audit.result == 'failure' || needs.audit.result == 'cancelled') && 'Audit' || 'CI' }}",
+  );
 });
 
 // GitHub refuses a run whose called workflow has a job asking for more than the caller
