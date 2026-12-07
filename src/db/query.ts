@@ -18,7 +18,7 @@ export type TimedRead = <T>(
   options?: { maxMs: number; setting: { name: string; value: string } },
 ) => Promise<T>;
 
-class DeadlineExceeded extends Error {}
+export class DeadlineExceeded extends Error {}
 
 // Whether a read stopped at its deadline, or Postgres stopped its statement past the
 // timeout with "query_canceled" (57014).

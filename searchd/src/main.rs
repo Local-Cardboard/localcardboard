@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use lcb_search::format::Snapshot;
-use lcb_search::{builder, check, serve, stock_update};
+use lcb_search::{builder, check, protocol, serve, stock_update};
 use serde_json::json;
 
 #[derive(Parser)]
@@ -41,6 +41,9 @@ enum Command {
         /// Closed terms evaluated in one pass over the printings.
         #[arg(long, default_value_t = 24)]
         batch: usize,
+        /// The daemon's socket, to tell it to map the new snapshot.
+        #[arg(long)]
+        socket: Option<PathBuf>,
     },
     /// Rewrite a snapshot's shops and stock from Postgres, keeping its card part.
     UpdateStock {
@@ -85,6 +88,7 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
             out,
             jobs,
             batch,
+            socket,
         } => {
             let report = builder::build(&builder::Options {
                 db,
@@ -93,12 +97,29 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
                 jobs,
                 batch,
             })?;
+            // The snapshot is in place by now; say so, so a failed reload isn't read as a
+            // failed build.
+            let reloaded = match socket {
+                Some(socket) => Some(
+                    std::fs::canonicalize(&out)
+                        .map_err(lcb_search::Error::from)
+                        .and_then(|path| protocol::reload(&socket, &path))
+                        .map_err(|e| {
+                            lcb_search::Error(format!(
+                                "built generation {}, but {e}",
+                                report.generation
+                            ))
+                        })?,
+                ),
+                None => None,
+            };
             json!({
                 "out": out,
                 "bytes": report.bytes,
                 "generation": report.generation,
                 "counts": report.counts,
                 "phasesSeconds": report.phases.iter().map(|(k, v)| (k.to_string(), json!((v * 1000.0).round() / 1000.0))).collect::<serde_json::Map<_, _>>(),
+                "reloaded": reloaded,
             })
         }
         Command::UpdateStock {

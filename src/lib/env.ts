@@ -27,3 +27,26 @@ export function getDatabasePoolMax(env: Record<string, string | undefined> = pro
   }
   return max;
 }
+
+const SEARCH_FALLBACKS = ["postgres", "off"] as const;
+
+export interface SearchDaemonSettings {
+  socket: string;
+  fallback: (typeof SEARCH_FALLBACKS)[number];
+}
+
+// Where the search daemon answers searches and suggestions (decision 159): a socket
+// file's path, or @name for a Linux abstract socket. Unset or empty, Postgres answers
+// them all. When the daemon can't answer, Postgres does, unless LCB_SEARCH_FALLBACK is
+// off: then the failure is thrown, so a test or benchmark never times Postgres unawares.
+export function getSearchDaemon(
+  env: Record<string, string | undefined> = process.env,
+): SearchDaemonSettings | undefined {
+  const socket = env.LCB_SEARCH_SOCKET;
+  if (!socket) return undefined;
+  const fallback = SEARCH_FALLBACKS.find(
+    (name) => name === (env.LCB_SEARCH_FALLBACK || "postgres"),
+  );
+  if (!fallback) throw new Error("LCB_SEARCH_FALLBACK must be postgres or off");
+  return { socket, fallback };
+}

@@ -12,6 +12,7 @@ import { rows, type Db } from "@/db/query";
 import { readSearch, SPACE, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { asNameWord, resolveSearchWord } from "@/lib/search/words";
+import { throughDaemon } from "./daemon-client";
 
 type Tier = Suggestion["tier"];
 
@@ -39,8 +40,34 @@ const MOST_NAMES = 10;
 const FEWEST_LETTERS = 2;
 const CONFIDENT_LETTERS = 3;
 
+// How long the search daemon (decision 159) may take over a suggestion outside
+// /api/suggest, which gives it 200 ms: as long as a search.
+const DAEMON_TIME_LIMIT_MS = 5_000;
+
+// The card_name rows a typed name ranks, in order: rankingQueries' statement on Postgres,
+// or the daemon's twin of it.
+export type NameRows = (
+  text: string,
+  joinedByOr: boolean,
+  statement: "first" | "every",
+) => Promise<NameRow[]>;
+
 export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
-  const ranking = await rankNames(db, text, "first");
+  const deadline = performance.now() + DAEMON_TIME_LIMIT_MS;
+  return (await suggestFromDaemon(db, text, deadline)) ?? suggestFrom(postgresRows(db), text);
+}
+
+// The daemon's suggestions, or undefined when Postgres answers (daemon-client.ts).
+export function suggestFromDaemon(
+  db: Db,
+  text: string,
+  deadline: number,
+): Promise<SuggestResponse | undefined> {
+  return throughDaemon(db, (daemon) => suggestFrom(daemon.nameRows(deadline), text));
+}
+
+async function suggestFrom(nameRows: NameRows, text: string): Promise<SuggestResponse> {
+  const ranking = await rankNames(nameRows, text, "first");
   if (ranking === null) return { mode: "syntax", query: text };
   return {
     mode: "name",
@@ -51,9 +78,22 @@ export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
 }
 
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
-  const ranking = await rankNames(db, text, "every");
+  const deadline = performance.now() + DAEMON_TIME_LIMIT_MS;
+  const fromDaemon = await throughDaemon(db, (daemon) =>
+    answerReadsFrom(daemon.nameRows(deadline), text),
+  );
+  return fromDaemon ?? answerReadsFrom(postgresRows(db), text);
+}
+
+async function answerReadsFrom(nameRows: NameRows, text: string): Promise<string[]> {
+  const ranking = await rankNames(nameRows, text, "every");
   if (ranking === null) return [];
   return [...ranking.names.map(({ cardKey }) => cardKey), ...ranking.readKeys];
+}
+
+function postgresRows(db: Db): NameRows {
+  return (text, joinedByOr, statement) =>
+    rows<NameRow>(db, rankingQueries(text, joinedByOr)[statement]);
 }
 
 const READS = ["name", "name if one fits", "syntax"] as const;
@@ -215,7 +255,7 @@ interface NameRow {
 }
 
 async function rankNames(
-  db: Db,
+  nameRows: NameRows,
   text: string,
   statement: "first" | "every",
 ): Promise<Ranking | null> {
@@ -224,8 +264,8 @@ async function rankNames(
   const reads = howItReads(reading);
   if (reads === "syntax") return null;
   const joinedByOr = reads === "name if one fits";
-  const queries = rankingQueries(nameText(text, reading.terms), joinedByOr);
-  const ranking = listed(rankingOf(await rows<NameRow>(db, queries[statement])));
+  const found = await nameRows(nameText(text, reading.terms), joinedByOr, statement);
+  const ranking = listed(rankingOf(found));
   if (!joinedByOr) return ranking;
   return ranking.fits === 0 ? null : { ...ranking, joinedByOr };
 }

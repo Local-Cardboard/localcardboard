@@ -8,6 +8,7 @@ const CALLER = "src/lib/moxfield/deck.ts";
 const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 const PROBE_SERVER = "src/tools/agent-inventory/probe-server.ts";
 const AGENT_MCP = "src/tools/agent-inventory/mcp.ts";
+const SEARCH_DAEMON = "src/db/search/daemon-connection.ts";
 
 const files = repoFiles.filter((path) => path !== THIS_FILE);
 const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
@@ -81,7 +82,13 @@ describe("Moxfield's fences", () => {
   it("keep Node's network modules in the transports, Moxfield's and Scryfall's", () => {
     const src = sources.filter((path) => path.startsWith("src/"));
     expect(
-      namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT, PROBE_SERVER, AGENT_MCP]),
+      namedOutside(src, NETWORK, [
+        TRANSPORT,
+        SCRYFALL_TRANSPORT,
+        PROBE_SERVER,
+        AGENT_MCP,
+        SEARCH_DAEMON,
+      ]),
     ).toEqual([]);
     const probe = readRepoFile(PROBE_SERVER);
     expect(probe).toContain('import { createServer } from "node:http";');
@@ -95,6 +102,15 @@ describe("Moxfield's fences", () => {
     expect(
       /(?:from|import|require)\s*\(?\s*["'`](?:node:)?(?:https?|http2|tls|net|undici)/.test(mcp),
     ).toBe(false);
+  });
+
+  it("let the search daemon's connection open a socket on this machine and nothing else", () => {
+    const daemon = readRepoFile(SEARCH_DAEMON);
+    expect(daemon).toContain('import { connect, type Socket } from "node:net";');
+    // connect takes a socket's path alone, never a host or a port.
+    expect(daemon.match(/\bconnect\([^)]*\)/g)).toEqual(["connect(path)"]);
+    expect(uses(SEARCH_DAEMON, daemon, "listen")).toBe(false);
+    expect(uses(SEARCH_DAEMON, daemon, "createConnection")).toBe(false);
   });
 
   it.each([

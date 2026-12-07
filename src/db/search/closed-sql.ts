@@ -238,17 +238,22 @@ const queries = {
   FROM ${cardName} ORDER BY ${cardName.cardKey}::text, ${cardName.face}`,
 };
 
-// Hidden tags count as search counts them today; a change to the hidden-tag file needs a
-// fresh build.
-const context = { hiddenTags: hiddenTagIds(), area: undefined };
-const plan = {
-  version: 1,
-  timeZone: "America/Chicago",
-  hiddenTags: context.hiddenTags,
-  queries: Object.fromEntries(Object.entries(queries).map(([name, query]) => [name, text(query)])),
-  terms: closedTerms().map(({ key, term }) => ({
-    key,
-    sql: text(termCondition(term, "printing", context)),
-  })),
-};
-process.stdout.write(`${JSON.stringify(plan)}\n`);
+// The plan `lcb-search build` reads. Hidden tags count as search counts them today; a
+// change to the hidden-tag file needs a fresh build.
+export function snapshotPlan() {
+  const context = { hiddenTags: hiddenTagIds(), area: undefined };
+  return {
+    version: 1,
+    timeZone: "America/Chicago",
+    hiddenTags: context.hiddenTags,
+    queries: Object.fromEntries(
+      Object.entries(queries).map(([name, query]) => [name, text(query)]),
+    ),
+    terms: closedTerms().map(({ key, term }) => ({
+      key,
+      sql: text(termCondition(term, "printing", context)),
+    })),
+  };
+}
+
+if (import.meta.main) process.stdout.write(`${JSON.stringify(snapshotPlan())}\n`);

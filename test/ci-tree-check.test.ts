@@ -334,19 +334,23 @@ it("gives a hit on the tree the ci job checked out, recorded only once every ste
 // Tree check takes a green ci job as proof that every step passed. A step that only some
 // events run, or that may fail, isn't covered by that, so each is listed with what covers it.
 it("lets only the listed ci steps be skipped or fail in a job that passes", () => {
-  // Both are chosen by the change. A hit needs the same main and the same files, so the same
+  // Each is chosen by the change. A hit needs the same main and the same files, so the same
   // change. The audit also runs on every push, and on a hit the audit job runs it. A changed
   // condition fails here: say what covers the step on a hit before changing this.
   const conditions = ciSteps.filter((step) => step.if !== undefined);
+  const rust = "steps.changes.outputs.rust == 'true'";
   expect(Object.fromEntries(conditions.map((step) => [step.name, step.if]))).toEqual({
     "Prove search text": "steps.changes.outputs.search_text == 'true'",
+    "Restore Cargo cache": rust,
+    "Search daemon (warning)": rust,
     "Audit dependencies":
       "github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'",
   });
-  // The ARIA rules only warn, so a job that passes says nothing of them. Nothing covers them
-  // on a hit either: they block nothing yet.
+  // The ARIA rules and the search daemon's checks only warn, so a job that passes says
+  // nothing of them. Nothing covers them on a hit either: they block nothing yet.
   expect(ciSteps.filter((step) => step["continue-on-error"]).map((step) => step.name)).toEqual([
     "ARIA rules (warning)",
+    "Search daemon (warning)",
   ]);
 });
 

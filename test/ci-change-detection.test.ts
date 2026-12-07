@@ -72,7 +72,27 @@ it.each([
   {
     source: "docs/old.md",
     target: "docs/new.md",
-    expected: { search_text: "false", dependencies: "false" },
+    expected: { search_text: "false", dependencies: "false", rust: "false" },
+  },
+  {
+    source: "docs/main.rs",
+    target: "searchd/src/main.rs",
+    expected: { search_text: "false", dependencies: "false", rust: "true" },
+  },
+  {
+    source: "searchd/Cargo.lock",
+    target: "docs/Cargo.lock",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/daemon-search.ts",
+    target: "src/db/search/daemon-search.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/engine.ts",
+    target: "src/db/search/engine.ts",
+    expected: { search_text: "false", rust: "false" },
   },
   {
     source: "bun.lock",

@@ -11,23 +11,22 @@ import {
   type ShownPrinting,
 } from "@/db/shown-printings";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { displayOptionsOf, withoutDisplayOptions } from "@/lib/search/display-options";
+import { displayOptionsOf } from "@/lib/search/display-options";
 import { postgresPattern } from "@/lib/search/patterns";
 import {
   readSearch,
-  SHORTHANDS,
   type Group,
   type Part,
   type SearchReading,
   type Span,
   type Term,
-  type UnpairedBracket,
-  unpairedBracket,
 } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
 import { blockWords } from "./blocks";
 import { cardShapeWords } from "./card-shapes";
 import { cheapestWords } from "./cheapest";
+import { throughDaemon } from "./daemon-client";
+import { searchWithDaemon } from "./daemon-search";
 import { colourWords } from "./colours";
 import { commanderRoleWords } from "./commander-roles";
 import { contentWarningWords } from "./content-warnings";
@@ -54,6 +53,7 @@ import { printedInWords } from "./printed-in";
 import { printingNicknameWords } from "./printing-nicknames";
 import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
+import { searchedPart, timedOut, warningsFor } from "./refusals";
 import { reprintWords } from "./reprints";
 import { resultOrder, type ResultOrder } from "./order";
 import { picksByMarketPrice, representativeOrder } from "./representative";
@@ -143,7 +143,8 @@ export async function searchWithTimeLimit(
   request: SearchRequest,
   timeLimitMs: number,
 ): Promise<SearchResult> {
-  const read = readsBefore(db, performance.now() + timeLimitMs);
+  const deadline = performance.now() + timeLimitMs;
+  const read = readsBefore(db, deadline);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
@@ -156,6 +157,12 @@ export async function searchWithTimeLimit(
   if (area && !isDistance(area.miles)) {
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
+  // The search daemon answers before Postgres opens a connection, when it can.
+  const asked = { text, area, page, pageSize };
+  const fromDaemon = await throughDaemon(db, (daemon) =>
+    searchWithDaemon(daemon, asked, context.hiddenTags, deadline),
+  );
+  if (fromDaemon) return fromDaemon;
 
   const reading = readSearch(text);
   if (!reading.ok) {
@@ -167,34 +174,10 @@ export async function searchWithTimeLimit(
     await markIgnoredTerms(read, reading, context, displayOptions.replaced);
     await collectKeptWarnings(read, reading, context, kept);
     const warnings = warningsFor(reading, kept);
-    const refuse = (refusal: Refusal, message: string): SearchResult => ({
-      ok: false,
-      refusal,
-      message,
-      warnings,
-    });
-
-    // A display option inside brackets refuses the whole search, as on Scryfall.
-    const [bracketedOption] = displayOptions.bracketed;
-    if (bracketedOption) {
-      const { typed } = bracketedOption;
-      const named = SHORTHANDS.has(typed) ? typed : `${typed.toLowerCase()}:`;
-      return refuse("option-in-brackets", `${named} may not be used inside brackets.`);
-    }
-    // Then brackets that don't pair, as on Scryfall, which names a display option inside a
-    // `(` left open first.
-    const unpaired = unpairedBracket(reading);
-    if (unpaired) return refuse("unpaired-bracket", unpairedMessage(unpaired, reading.unclosed));
+    const filter = searchedPart(reading, displayOptions, warnings);
+    if ("ok" in filter) return filter;
     const order = resultOrder(displayOptions.order, displayOptions.direction);
     const preference = displayOptions.prefer ?? order.pick;
-    const filter = withoutIgnored(withoutDisplayOptions(reading.root));
-    if (!filter && warnings.length > 0) {
-      return refuse(
-        "all-ignored",
-        "Every search word was ignored, so there's nothing to search for.",
-      );
-    }
-    if (!filter) return refuse("empty", "Type something to search for.");
 
     const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
     const printing = condition(filter, "printing", context);
@@ -221,12 +204,7 @@ export async function searchWithTimeLimit(
     return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
   } catch (error) {
     if (!isTimedOut(error)) throw error;
-    return {
-      ok: false,
-      refusal: "timed-out",
-      message: "This search took too long. Narrow your search and try again.",
-      warnings: warningsFor(reading, kept),
-    };
+    return timedOut(warningsFor(reading, kept));
   }
 }
 
@@ -315,36 +293,6 @@ async function collectKeptWarnings(
     const { span } = term;
     found.push({ text: reading.text.slice(span.start, span.end), ...warning, span });
   }
-}
-
-function unpairedMessage(bracket: UnpairedBracket, unclosed: string): string {
-  if (bracket === ")") return "This search has a ) that closes no bracket.";
-  const quote = unclosed.startsWith('"')
-    ? ': a " with no " after it takes in the rest of the search'
-    : "";
-  return `This search has a ( that no ) closes${quote}.`;
-}
-
-function warningsFor(reading: SearchReading, kept: SearchWarning[]): SearchWarning[] {
-  const found: SearchWarning[] = [...kept];
-  for (const { span, treatment } of reading.terms) {
-    if (treatment.kind === "searched") continue;
-    const text = reading.text.slice(span.start, span.end);
-    found.push({ text, ...treatment, span });
-  }
-  for (const { span, text, reason } of reading.skipped) {
-    found.push({ text, kind: "skipped", reason, span });
-  }
-  return found.sort((a, b) => a.span.start - b.span.start);
-}
-
-// The part without its ignored terms; null when nothing is left. An ignored term
-// drops out of an "or" as well as an "and", as on Scryfall.
-function withoutIgnored(part: Part | null): Part | null {
-  if (!part) return null;
-  if (part.type === "term") return part.treatment.kind === "searched" ? part : null;
-  const parts = part.parts.map(withoutIgnored).filter((kept) => kept !== null);
-  return parts.length > 0 ? { ...part, parts } : null;
 }
 
 type Side = keyof CopyCondition;

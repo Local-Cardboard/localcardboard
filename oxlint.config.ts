@@ -54,7 +54,12 @@ type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
-const LOOPBACK_PROBE_FILES = ["src/tools/agent-inventory/probe-server.ts"];
+// Files that open sockets on this machine only: a loopback probe, and the search daemon's
+// Unix socket (decision 159). They may use Node's network modules, never Moxfield.
+const LOCAL_SOCKET_FILES = [
+  "src/tools/agent-inventory/probe-server.ts",
+  "src/db/search/daemon-connection.ts",
+];
 
 const restrictedImports = (...bans: ImportBans[]): ImportBans => ({
   paths: bans.flatMap((ban) => ban.paths),
@@ -537,7 +542,7 @@ export default defineConfig({
         "src/lib/http-client/moxfield.ts",
         "src/lib/http-client/scryfall-transport.ts",
         "src/lib/moxfield/deck.ts",
-        ...LOOPBACK_PROBE_FILES,
+        ...LOCAL_SOCKET_FILES,
       ],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(TRANSPORT_IMPORTS, UI_SDK_IMPORTS)],
@@ -554,7 +559,7 @@ export default defineConfig({
       },
     },
     {
-      files: LOOPBACK_PROBE_FILES,
+      files: LOCAL_SOCKET_FILES,
       rules: {
         "no-restricted-imports": [
           "error",

@@ -195,8 +195,8 @@ impl<'a> Suggest<'a> {
     }
 
     /// suggest.ts ranked(): by_card, by_face, typo_order, typo_lead, then the placed rows.
-    /// Writes the rows as JSON; returns how many.
-    fn placed_rows(&mut self, matched: &[Row], out: &mut Vec<u8>) -> usize {
+    /// Writes the rows as JSON; returns how many, and the cards cardsAnswerReads counts.
+    fn placed_rows(&mut self, matched: &[Row], out: &mut Vec<u8>) -> (usize, ReadKeys) {
         let c = self.c;
         // by_card, in first-seen order
         let mut card_slot: std::collections::HashMap<usize, usize> =
@@ -262,9 +262,24 @@ impl<'a> Suggest<'a> {
                 }
             };
         }
+        // typo_keys, and best_whole_key: the greatest whole, then the least card key
+        let keys = ReadKeys {
+            typos: typos.iter().take(MOST_NAMES).map(|t| t.card).collect(),
+            best_whole: placed
+                .iter()
+                .reduce(|best, p| {
+                    let wins = match p.whole.partial_cmp(&best.whole) {
+                        Some(Ordering::Greater) => true,
+                        Some(Ordering::Equal) => self.card_rank(p) < self.card_rank(best),
+                        _ => false,
+                    };
+                    if wins { p } else { best }
+                })
+                .map(|p| p.card),
+        };
         stable_sort(&mut placed, |a, b| self.listed_order(a, b));
         if placed.is_empty() {
-            return 0;
+            return (0, keys);
         }
         let fits = placed.iter().filter(|p| p.tier < FUZZY).count();
         let best_whole = placed
@@ -316,8 +331,31 @@ impl<'a> Suggest<'a> {
             }
             out.push(b'}');
         }
-        written
+        (written, keys)
     }
+
+    /// Closes the rows and writes the cards cardsAnswerReads counts.
+    fn end_rows(&self, keys: &ReadKeys, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"],\"typoKeys\":[");
+        for (k, &card) in keys.typos.iter().enumerate() {
+            if k > 0 {
+                out.push(b',');
+            }
+            json_out::uuid(out, &self.c.card_key[card]);
+        }
+        out.extend_from_slice(b"],\"bestWholeKey\":");
+        match keys.best_whole {
+            Some(card) => json_out::uuid(out, &self.c.card_key[card]),
+            None => out.extend_from_slice(b"null"),
+        }
+    }
+}
+
+/// suggest.ts's typo_keys (the first typos, in typo order) and best_whole_key.
+#[derive(Default)]
+struct ReadKeys {
+    typos: Vec<usize>,
+    best_whole: Option<usize>,
 }
 
 fn put(out: &mut Vec<u8>, args: std::fmt::Arguments) {
@@ -440,6 +478,8 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
     let read_words = words("readWords")?;
     let marked_words = words("markedWords")?;
     let joined_by_or = flag(req, "joinedByOr");
+    // suggest.ts's "every" statement (cardsAnswerReads) skips the starts shortcut.
+    let every = flag(req, "every");
     let mut g = Suggest {
         c,
         typed: trigram_set(typed_spaced_text),
@@ -451,11 +491,11 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
     let rows_total = c.name_card.len();
     out.extend_from_slice(b"\"ok\":true,\"rows\":[");
     if typed_folded.len() < 2 {
-        out.push(b']');
+        g.end_rows(&ReadKeys::default(), out);
         return Ok(());
     }
     let folded = |r: usize| loaded::text(c, c.name_folded[r] as usize);
-    if marked_words.is_empty() {
+    if marked_words.is_empty() && !every {
         // a run of the rows in folded-name order
         let lo = c
             .name_by_folded
@@ -479,8 +519,9 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
             .collect();
         clock.tick()?;
         let mark = out.len();
-        if g.placed_rows(&starts, out) == MOST_NAMES {
-            out.push(b']');
+        let (written, keys) = g.placed_rows(&starts, out);
+        if written == MOST_NAMES {
+            g.end_rows(&keys, out);
             return Ok(());
         }
         out.truncate(mark);
@@ -582,8 +623,8 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
             }
         }
     }
-    g.placed_rows(&rows, out);
-    out.push(b']');
+    let (_, keys) = g.placed_rows(&rows, out);
+    g.end_rows(&keys, out);
     Ok(())
 }
 
