@@ -12,7 +12,7 @@ export interface SearchShop extends FoundShop {
   lowestShopPrice: string | null;
 }
 
-export const hasFittingCopy: SQL = sql`scryfall_id IN (SELECT fitting.scryfall_id FROM fitting)`;
+export const hasFittingCopy: SQL = sql`matching.scryfall_id IN (SELECT fitting.scryfall_id FROM fitting)`;
 
 export function joinLowestShopPrice(result: SQL): SQL {
   return sql`LEFT JOIN (

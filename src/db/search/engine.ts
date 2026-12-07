@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { marksAsRead } from "@/db/fold";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
+import { joinedMarketPrice, joinPrintingMarketPrices, printingMarketPrice } from "@/db/prices";
 import { causeWithCode, isTimedOut, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import {
@@ -55,7 +56,7 @@ import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
 import { resultOrder, type ResultOrder } from "./order";
-import { representativeOrder } from "./representative";
+import { picksByMarketPrice, representativeOrder } from "./representative";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
@@ -510,7 +511,26 @@ async function findCards(
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   const matching = matchingAndFitting(fitting);
   const representative = representativeOrder(preference);
-  const withStock = sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
+  // The printing's market price (prices.ts), looked up once for a pick or an order by it:
+  // for every matching printing when the pick goes by it, or with unique:prints, where
+  // each is its own result. Else only the order needs it, so it's looked up for each
+  // result kept, one by one. Postgres guesses 200 results for any pick, so a join there
+  // looked each one up anyway, and slower: game:paper order:usd prefer:oldest took 520 ms
+  // that way, 440 ms this way.
+  const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
+  const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
+  const matchingPrices = joinPrintingMarketPrices(
+    sql`matching.scryfall_id`,
+    sql`SELECT scryfall_id FROM matching`,
+  );
+  const withStock = pricesMatching
+    ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${joinedMarketPrice} AS market_price
+        FROM matching ${matchingPrices}`
+    : sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
+  const keptPrice =
+    order.marketPrice && !pricesMatching
+      ? sql`, ${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`
+      : sql``;
   // With unique:prints each printing is its own result, so there's none to pick.
   const results =
     unique === "prints"
@@ -532,7 +552,7 @@ async function findCards(
         results AS (${results}),
         -- With what the order looks up for each result (order.ts).
         kept AS (
-          SELECT ${order.columns} FROM results ${order.join}
+          SELECT ${order.columns}${keptPrice} FROM results ${order.join}
           WHERE ${isKept}
         ),
         shown AS (

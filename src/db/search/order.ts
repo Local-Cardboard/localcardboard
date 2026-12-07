@@ -1,5 +1,4 @@
 import { sql, type SQL } from "drizzle-orm";
-import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
 import type { Direction } from "@/lib/search/display-options";
@@ -14,6 +13,7 @@ interface Order {
   keys: SQL[];
   missing?: Missing;
   lookup?: Lookup;
+  marketPrice?: boolean;
   pick?: string;
   printing?: SQL;
 }
@@ -72,10 +72,6 @@ const NAME_COLUMNS = [
 // Scryfall's name order (decision 55): folded_name ignores spaces, punctuation, accents
 // and capitals.
 const NAME = [sql`folded_name COLLATE "C"`, sql`name COLLATE "C"`];
-
-const MARKET_PRICE: Lookup = {
-  column: sql`${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`,
-};
 
 const LOWEST_SHOP_PRICE: Lookup = {
   column: sql`${lowestShopPrice} AS lowest_shop_price`,
@@ -140,11 +136,12 @@ const ORDERS: Record<string, Order> = {
   },
   color: { keys: [sql`colour_place`], lookup: COLOUR_PLACE },
   // Dearest market price first, a result with none below every one, and each card shown
-  // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145).
+  // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145). The
+  // search looks up market_price once, for the pick too (engine.ts).
   usd: {
     keys: [sql`market_price`],
     missing: "lowest",
-    lookup: MARKET_PRICE,
+    marketPrice: true,
     pick: "usd-low",
   },
   shopprice: { keys: [sql`lowest_shop_price`], lookup: LOWEST_SHOP_PRICE },
@@ -154,6 +151,7 @@ export interface ResultOrder {
   by: SQL;
   columns: SQL;
   join: SQL;
+  marketPrice: boolean;
   pick: string | undefined;
   printingColumns: SQL;
 }
@@ -180,6 +178,7 @@ export function resultOrder(order: string, direction: Direction): ResultOrder {
     by,
     columns: lookup ? sql`results.*, ${lookup.column}` : sql`results.*`,
     join: lookup?.join ?? sql``,
+    marketPrice: spec.marketPrice ?? false,
     pick: spec.pick,
     printingColumns: sql.join(
       [...NAME_COLUMNS, ...(spec.printing ? [spec.printing] : [])],
