@@ -169,8 +169,10 @@ export function resultOrder(order: string, direction: Direction): ResultOrder {
   if (!spec) throw new Error(`order:${order} has no order`);
   const nulls = NULLS[spec.missing ?? "last"][direction];
   const keys = spec.keys.map((key) => sql`${key} ${sql.raw(direction)} ${nulls}`);
+  // order:name's keys are name order already.
+  const byName = order === "name" ? [] : NAME;
   const by = sql.join(
-    [...keys, ...NAME, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
+    [...keys, ...byName, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
     sql`, `,
   );
   const { lookup } = spec;

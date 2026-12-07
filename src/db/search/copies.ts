@@ -41,6 +41,11 @@ export function matchingAndFitting(search: FittingSearch): SQL {
     )`;
   }
   const printingCopies = joinCopies(cardPrinting.scryfallId, area);
+  // The printings that match and those with a fitting copy are found apart: tested
+  // together, (printing) OR a fitting copy, every printing was read and no index helped
+  // (!"Lightning Bolt" usd>100 took 1.3 s). IS TRUE keeps the IN a test of one hashed
+  // list, as stock.ts's shownShops does: as a join, Postgres misjudged the list's size,
+  // past the 5-second limit for usd<5 otag:removal.
   return sql`fitting AS (
       SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
         ${fittingColumns}
@@ -50,8 +55,10 @@ export function matchingAndFitting(search: FittingSearch): SQL {
     ),
     matching AS (
       SELECT ${matchingColumns} FROM ${cardPrinting}
-      WHERE ${isShown}
-        AND ((${printing}) OR ${cardPrinting.scryfallId} IN (SELECT fitting.scryfall_id FROM fitting))
+      WHERE (${cardPrinting.scryfallId} IN (
+        SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
+        UNION ALL SELECT fitting.scryfall_id FROM fitting
+      )) IS TRUE
     )`;
 }
 
