@@ -2,7 +2,8 @@
 //! bytes of JSON. Requests carry an `id` the reply echoes.
 
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,10 +34,18 @@ pub fn read_frame(stream: &mut impl Read) -> Result<Value> {
     Ok(serde_json::from_slice(&body)?)
 }
 
+/// Connects to the daemon's socket: a path, or `@name` for a Linux abstract socket.
+pub fn connect(socket: &Path) -> std::io::Result<UnixStream> {
+    match socket.to_str().and_then(|s| s.strip_prefix('@')) {
+        Some(name) => UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?),
+        None => UnixStream::connect(socket),
+    }
+}
+
 /// Asks the daemon at `socket` to map `snapshot` in place of the one it serves, and
 /// returns its reply once it says ok.
 pub fn reload(socket: &Path, snapshot: &Path) -> Result<Value> {
-    let mut stream = UnixStream::connect(socket).map_err(|e| {
+    let mut stream = connect(socket).map_err(|e| {
         Error(format!(
             "can't reach the daemon at {}: {e}",
             socket.display()

@@ -1,11 +1,13 @@
-//! `lcb-search`: builds and updates the search snapshot (decision 159).
+//! `lcb-search`: builds and updates the search snapshot, and serves searches from it
+//! (decision 159).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use lcb_search::format::Snapshot;
-use lcb_search::{builder, check, stock_update};
+use lcb_search::{builder, check, serve, stock_update};
 use serde_json::json;
 
 #[derive(Parser)]
@@ -55,6 +57,24 @@ enum Command {
         #[arg(long)]
         snapshot: PathBuf,
     },
+    /// Answer searches and suggestions from a snapshot over a Unix socket, until asked
+    /// to stop.
+    Serve {
+        #[arg(long)]
+        snapshot: PathBuf,
+        /// A socket path (made with mode 0600), or @name for a Linux abstract socket.
+        #[arg(long)]
+        socket: String,
+        /// Workers running searches at once; by default the cores, at most 8.
+        #[arg(long)]
+        threads: Option<usize>,
+        /// Requests waiting for a worker before more are answered "busy".
+        #[arg(long = "max-queue", default_value_t = 256)]
+        max_queue: usize,
+        /// Stop after this many seconds with no connection; 0 never stops.
+        #[arg(long = "idle-exit", default_value_t = 0)]
+        idle_exit: u64,
+    },
 }
 
 fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
@@ -89,6 +109,20 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
             let report = stock_update::update(&db, &snapshot, socket.as_deref())?;
             serde_json::to_value(report)?
         }
+        Command::Serve {
+            snapshot,
+            socket,
+            threads,
+            max_queue,
+            idle_exit,
+        } => serve::serve(serve::Options {
+            snapshot,
+            socket,
+            threads: threads.unwrap_or_else(serve::default_threads),
+            max_queue,
+            idle_exit: Duration::from_secs(idle_exit),
+            owner: None,
+        })?,
         Command::Check { snapshot } => {
             let opened = Snapshot::open(&snapshot)?;
             check::check(&opened)?;

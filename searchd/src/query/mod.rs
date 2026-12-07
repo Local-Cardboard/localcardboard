@@ -1,0 +1,315 @@
+//! The search engine over a mapped snapshot. The client reads a search and compiles each
+//! term into one leaf op; this works the tree of leaves out over printing bitsets, in
+//! three-valued logic as SQL does (true, false, null), and picks, orders and pages the
+//! cards as the Postgres engine does.
+
+pub mod eval;
+pub mod matcher;
+pub mod ops;
+pub mod search;
+pub mod similarity;
+pub mod tree;
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::layout::{CardView, StockView};
+use crate::loaded::{self, LoadedSnapshot};
+
+pub const F: u8 = 0;
+pub const T: u8 = 1;
+pub const NUL: u8 = 2;
+
+pub fn and3(a: u8, b: u8) -> u8 {
+    if a == F || b == F {
+        F
+    } else if a == T && b == T {
+        T
+    } else {
+        NUL
+    }
+}
+
+pub fn or3(a: u8, b: u8) -> u8 {
+    if a == T || b == T {
+        T
+    } else if a == F && b == F {
+        F
+    } else {
+        NUL
+    }
+}
+
+pub fn tri(b: bool) -> u8 {
+    if b { T } else { F }
+}
+
+/// Why a request stopped early.
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    Fail(String),
+    TimedOut,
+}
+
+pub type Res<T> = Result<T, Stop>;
+
+pub fn fail<T>(message: impl Into<String>) -> Res<T> {
+    Err(Stop::Fail(message.into()))
+}
+
+/// The request's deadline, looked at every 256 ticks.
+pub struct Clock {
+    deadline: Instant,
+    ticks: u32,
+}
+
+impl Clock {
+    pub fn new(limit: Duration) -> Clock {
+        Clock {
+            deadline: Instant::now() + limit,
+            ticks: 0,
+        }
+    }
+
+    #[inline]
+    pub fn tick(&mut self) -> Res<()> {
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks & 255 == 0 && Instant::now() > self.deadline {
+            return Err(Stop::TimedOut);
+        }
+        Ok(())
+    }
+}
+
+/// A printing (or stock line) set: bit `i % 64` of word `i / 64`.
+pub type Bits = Vec<u64>;
+
+#[inline]
+pub fn get(bits: &[u64], i: usize) -> bool {
+    (bits[i >> 6] >> (i & 63)) & 1 == 1
+}
+
+#[inline]
+pub fn set(bits: &mut [u64], i: usize) {
+    bits[i >> 6] |= 1 << (i & 63);
+}
+
+/// The set bits, in order.
+pub fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    bits.iter().enumerate().flat_map(|(w, &word)| {
+        let mut m = word;
+        std::iter::from_fn(move || {
+            if m == 0 {
+                return None;
+            }
+            let b = m.trailing_zeros() as usize;
+            m &= m - 1;
+            Some(w << 6 | b)
+        })
+    })
+}
+
+/// A three-valued answer per printing: true where `t`, false where `f`, null elsewhere.
+#[derive(Clone)]
+pub struct Tri {
+    pub t: Rc<Bits>,
+    pub f: Rc<Bits>,
+}
+
+impl Tri {
+    pub fn new(t: Bits, f: Bits) -> Tri {
+        Tri {
+            t: Rc::new(t),
+            f: Rc::new(f),
+        }
+    }
+
+    pub fn negated(self) -> Tri {
+        Tri {
+            t: self.f,
+            f: self.t,
+        }
+    }
+}
+
+/// Bitsets over strings (or tuples): which were worked out, and their answers.
+pub struct Memo {
+    done: Bits,
+    val: Bits,
+}
+
+impl Memo {
+    pub fn new(n: usize) -> Memo {
+        Memo {
+            done: vec![0; n.div_ceil(64)],
+            val: vec![0; n.div_ceil(64)],
+        }
+    }
+
+    pub fn get(&self, id: usize) -> Option<bool> {
+        get(&self.done, id).then(|| get(&self.val, id))
+    }
+
+    pub fn put(&mut self, id: usize, v: bool) {
+        set(&mut self.done, id);
+        if v {
+            set(&mut self.val, id);
+        }
+    }
+}
+
+/// One request's state.
+pub struct Q<'a> {
+    pub loaded: &'a LoadedSnapshot,
+    pub c: &'a CardView<'a>,
+    pub s: &'a StockView<'a>,
+    pub n: usize,
+    pub w: usize,
+    pub l: usize,
+    pub wl: usize,
+    pub today: i32,
+    /// By tag index.
+    pub hidden: Vec<bool>,
+    pub clock: Clock,
+    pub scratch: Vec<u8>,
+    /// Within one request only: a leaf already worked out over a domain that covers the
+    /// one now asked about is not worked out again (engine.ts printingTri's memo).
+    pub memo: Vec<Option<(Rc<Bits>, Tri)>>,
+}
+
+impl<'a> Q<'a> {
+    pub fn new(
+        loaded: &'a LoadedSnapshot,
+        c: &'a CardView<'a>,
+        s: &'a StockView<'a>,
+        req: &Value,
+        clock: Clock,
+    ) -> Res<Q<'a>> {
+        let mut hidden = vec![false; c.tag_id.len()];
+        match req.get("hidden").and_then(Value::as_array) {
+            Some(named) => {
+                for id in named.iter().filter_map(Value::as_str) {
+                    if let Some(at) =
+                        loaded::parse_uuid(id).and_then(|u| c.tag_id.binary_search(&u).ok())
+                    {
+                        hidden[at] = true;
+                    }
+                }
+            }
+            None => {
+                for &at in &loaded.hidden {
+                    hidden[at as usize] = true;
+                }
+            }
+        }
+        Ok(Q {
+            loaded,
+            c,
+            s,
+            n: loaded.printings,
+            w: loaded.words,
+            l: loaded.lines,
+            wl: loaded.line_words,
+            today: match req.get("today") {
+                None | Some(Value::Null) => return fail("field today missing or mistyped"),
+                Some(v) => v
+                    .as_f64()
+                    .ok_or(Stop::Fail("field today missing or mistyped".into()))?
+                    as i32,
+            },
+            hidden,
+            clock,
+            scratch: Vec::new(),
+            memo: Vec::new(),
+        })
+    }
+
+    pub fn zeros(&self) -> Bits {
+        vec![0; self.w]
+    }
+
+    pub fn line_zeros(&self) -> Bits {
+        vec![0; self.wl]
+    }
+
+    /// Every printing.
+    pub fn all(&self) -> Bits {
+        let mut all = vec![!0u64; self.w];
+        if !self.n.is_multiple_of(64) {
+            all[self.w - 1] = (1 << (self.n % 64)) - 1;
+        }
+        all
+    }
+
+    pub fn text(&self, id: usize) -> &'a [u8] {
+        loaded::text(self.c, id)
+    }
+
+    pub fn str_id(&self, bytes: &[u8]) -> i64 {
+        loaded::str_id(self.c, bytes)
+    }
+
+    pub fn strings(&self) -> usize {
+        self.c.str_off.len() - 1
+    }
+
+    pub fn tuples(&self) -> usize {
+        self.c.tup_off.len() - 1
+    }
+
+    pub fn tuple(&self, t: usize) -> &'a [i32] {
+        &self.c.tup_items[self.c.tup_off[t] as usize..self.c.tup_off[t + 1] as usize]
+    }
+
+    pub fn ntuple(&self, t: i32) -> &'a [f64] {
+        if t < 0 {
+            return &[];
+        }
+        let t = t as usize;
+        &self.c.ntup_items[self.c.ntup_off[t] as usize..self.c.ntup_off[t + 1] as usize]
+    }
+}
+
+// ---- reading the request
+
+pub fn need<'v>(o: &'v Value, key: &str) -> Res<&'v Value> {
+    match o.get(key) {
+        None | Some(Value::Null) => fail(format!("field {key} missing or mistyped")),
+        Some(v) => Ok(v),
+    }
+}
+
+pub fn need_str<'v>(o: &'v Value, key: &str) -> Res<&'v str> {
+    need(o, key)?
+        .as_str()
+        .ok_or_else(|| Stop::Fail(format!("field {key} missing or mistyped")))
+}
+
+pub fn need_arr<'v>(o: &'v Value, key: &str) -> Res<&'v Vec<Value>> {
+    need(o, key)?
+        .as_array()
+        .ok_or_else(|| Stop::Fail(format!("field {key} missing or mistyped")))
+}
+
+pub fn need_num(o: &Value, key: &str) -> Res<f64> {
+    need(o, key)?
+        .as_f64()
+        .ok_or_else(|| Stop::Fail(format!("field {key} missing or mistyped")))
+}
+
+pub fn flag(o: &Value, key: &str) -> bool {
+    o.get(key) == Some(&Value::Bool(true))
+}
+
+/// A number, or "Infinity", "-Infinity" or "NaN" (JSON has none of them).
+pub fn number(v: Option<&Value>) -> Res<f64> {
+    match v {
+        Some(Value::Number(n)) => Ok(n.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::String(s)) if s == "Infinity" => Ok(f64::INFINITY),
+        Some(Value::String(s)) if s == "-Infinity" => Ok(f64::NEG_INFINITY),
+        Some(Value::String(s)) if s == "NaN" => Ok(f64::NAN),
+        _ => fail("number missing"),
+    }
+}

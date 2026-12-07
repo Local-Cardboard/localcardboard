@@ -10,6 +10,7 @@ name = "lcb-search"
 path = "src/main.rs"
 
 [dependencies]
+aho-corasick = "1.1.5"
 arc-swap = "1.9.5"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
@@ -19,16 +20,13 @@ geographiclib-rs = "0.2.7"
 libc = "0.2.191"
 memchr = "2.8.4"
 memmap2 = "0.9.12"
+mio = { version = "1.2.5", features = ["net", "os-poll"] }
 postgres = "0.19.15"
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.157"
+# float_roundtrip: request numbers (an area's place, a typed price) parse to the exact double JavaScript sent.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [profile.release]
 codegen-units = 1
 lto = "thin"
-
-# arc-swap, regex, fancy-regex, geographiclib-rs, memchr and libc are for the `serve`
-# daemon (stage B); keep them locked now so the lock file doesn't churn when it lands.
-[lints.cargo]
-unused_dependencies = "allow"
