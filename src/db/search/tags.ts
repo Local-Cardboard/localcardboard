@@ -83,7 +83,7 @@ function notHidden(id: SQL | typeof tag.id, hiddenTags: readonly string[]): SQL 
 // letters in any alphabet: "Doppelgänger" and "doppel-ganger" are both "doppelganger",
 // and 絶対領域 stays as it is. pg_c_utf8 gives every database Unicode's letters and case,
 // whatever its locale (PGlite's is C), and NFD splits each accent off its letter.
-function squashed(name: SQL): SQL {
+export function squashed(name: SQL): SQL {
   return sql`regexp_replace(lower(normalize(${name} COLLATE pg_c_utf8, NFD)), '[^[:alnum:]]', '', 'g')`;
 }
 

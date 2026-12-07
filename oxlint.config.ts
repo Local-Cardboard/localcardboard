@@ -129,6 +129,9 @@ const dbBoundaries = [
       "src/db/search/card-printings.ts",
       "src/db/search/joke-printings.ts",
       "src/db/search/sets.ts",
+      // The search daemon's snapshot keeps whether a printing has an oracle ID, as
+      // oracleid: and the result's oracle ID read it.
+      "src/db/search/closed-sql.ts",
     ],
     properties: [{ object: "cardPrinting", property: "oracleId" }],
     sqlPattern: String.raw`\boracle_id\b`,

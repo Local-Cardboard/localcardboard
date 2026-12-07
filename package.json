@@ -26,6 +26,7 @@
     "suggest": "tsx src/db/search/suggest-command.ts",
     "deck": "tsx src/lib/deck/command.ts",
     "dev-stock": "tsx src/db/search/dev-stock.ts",
+    "searchd:closed-sql": "tsx src/db/search/closed-sql.ts",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "scryfall:get": "tsx src/tools/scryfall-get.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",

@@ -1,0 +1,530 @@
+//! The `LCBNAT02` snapshot file, read in place through `mmap`.
+//!
+//! ```text
+//! b"LCBNAT02" | u32 LE directory length | u32 LE CRC32 of the directory |
+//! directory JSON | zero padding to DATA_START | sections, each 64-byte aligned
+//! ```
+//!
+//! The directory names every section with its offset, byte length, element kind, element
+//! count and CRC32. Card sections come first and end at `card_end`; shop and stock sections
+//! and `meta_json` follow, so a stock update copies `DATA_START..card_end` byte for byte
+//! and writes only the tail. Writers build a new file beside the old one and rename it over
+//! it, so a mapped snapshot never changes under its reader.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use bytemuck::Pod;
+use memmap2::Mmap;
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Result, bail};
+
+pub const MAGIC: &[u8; 8] = b"LCBNAT02";
+pub const VERSION: u32 = 2;
+/// Where the first section starts; the header and directory fit before it.
+pub const DATA_START: u64 = 64 * 1024;
+const HEADER_LEN: usize = 16;
+const ALIGN: u64 = 64;
+
+/// An element type a section can hold, named in the directory so a reader can't take a
+/// section for the wrong type.
+pub trait Elem: Pod {
+    const KIND: &'static str;
+}
+
+macro_rules! elem {
+    ($($ty:ty => $kind:literal),* $(,)?) => {
+        $(impl Elem for $ty {
+            const KIND: &'static str = $kind;
+        })*
+    };
+}
+
+elem! {
+    u8 => "u8", i8 => "i8", u16 => "u16", i16 => "i16", u32 => "u32", i32 => "i32",
+    u64 => "u64", i64 => "i64", f32 => "f32", f64 => "f64", [u8; 16] => "uuid",
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Section {
+    pub offset: u64,
+    pub len: u64,
+    pub kind: String,
+    pub count: u64,
+    pub crc32: u32,
+}
+
+/// How many of each thing the snapshot holds.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub printings: u64,
+    /// u64 words in a printing bitset.
+    pub words: u64,
+    pub strings: u64,
+    pub tuples: u64,
+    pub number_tuples: u64,
+    pub cards: u64,
+    pub illustrations: u64,
+    pub names: u64,
+    pub tags: u64,
+    pub closed_terms: u64,
+    pub closed_with_nulls: u64,
+    pub shops: u64,
+    pub lines: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Directory {
+    pub version: u32,
+    /// Grows with every build and stock update.
+    pub generation: u64,
+    pub counts: Counts,
+    /// Where the card part ends and the shop and stock part starts.
+    pub card_end: u64,
+    pub sections: BTreeMap<String, Section>,
+}
+
+fn align(at: u64) -> u64 {
+    at.div_ceil(ALIGN) * ALIGN
+}
+
+/// Writes sections one after another, then the header and directory in front of them.
+pub struct Writer {
+    file: BufWriter<File>,
+    at: u64,
+    card_end: Option<u64>,
+    sections: BTreeMap<String, Section>,
+}
+
+impl Writer {
+    fn create(path: &Path) -> Result<Writer> {
+        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let mut file = BufWriter::with_capacity(1 << 20, file);
+        file.write_all(&[0; DATA_START as usize])?;
+        Ok(Writer {
+            file,
+            at: DATA_START,
+            card_end: None,
+            sections: BTreeMap::new(),
+        })
+    }
+
+    fn pad(&mut self) -> Result<()> {
+        let to = align(self.at);
+        self.file
+            .write_all(&[0; ALIGN as usize][..(to - self.at) as usize])?;
+        self.at = to;
+        Ok(())
+    }
+
+    pub fn put<T: Elem>(&mut self, name: &str, items: &[T]) -> Result<()> {
+        self.put_raw(
+            name,
+            T::KIND,
+            items.len() as u64,
+            bytemuck::cast_slice(items),
+        )
+    }
+
+    pub fn put_raw(&mut self, name: &str, kind: &str, count: u64, bytes: &[u8]) -> Result<()> {
+        if self.sections.contains_key(name) {
+            bail!("section {name} written twice");
+        }
+        self.pad()?;
+        self.file.write_all(bytes)?;
+        let section = Section {
+            offset: self.at,
+            len: bytes.len() as u64,
+            kind: kind.to_owned(),
+            count,
+            crc32: crc32fast::hash(bytes),
+        };
+        self.sections.insert(name.to_owned(), section);
+        self.at += bytes.len() as u64;
+        Ok(())
+    }
+
+    /// Ends the card part: every section after this one is shop or stock data.
+    pub fn end_card_part(&mut self) -> Result<()> {
+        self.pad()?;
+        self.card_end = Some(self.at);
+        Ok(())
+    }
+
+    /// Copies another snapshot's card part, offsets and checksums unchanged, without
+    /// reading it into memory (the kernel copies file to file).
+    pub fn copy_card_part(&mut self, from: &mut File, directory: &Directory) -> Result<()> {
+        if self.at != DATA_START || !self.sections.is_empty() {
+            bail!("the card part must be copied first");
+        }
+        self.file.flush()?;
+        from.seek(SeekFrom::Start(DATA_START))?;
+        let len = directory.card_end - DATA_START;
+        let copied = io::copy(&mut from.take(len), self.file.get_mut())?;
+        if copied != len {
+            bail!("copied {copied} of the card part's {len} bytes");
+        }
+        for (name, section) in &directory.sections {
+            if section.offset < directory.card_end {
+                self.sections.insert(name.clone(), section.clone());
+            }
+        }
+        self.at = directory.card_end;
+        self.card_end = Some(directory.card_end);
+        Ok(())
+    }
+
+    fn finish(self, generation: u64, counts: Counts) -> Result<File> {
+        let Some(card_end) = self.card_end else {
+            bail!("the card part was never ended")
+        };
+        let directory = Directory {
+            version: VERSION,
+            generation,
+            counts,
+            card_end,
+            sections: self.sections,
+        };
+        let json = serde_json::to_vec(&directory)?;
+        if HEADER_LEN + json.len() > DATA_START as usize {
+            bail!(
+                "the directory takes {} bytes, more than the header holds",
+                json.len()
+            );
+        }
+        let file = self.file.into_inner().map_err(|e| Error(e.to_string()))?;
+        let mut header = Vec::with_capacity(HEADER_LEN + json.len());
+        header.extend_from_slice(MAGIC);
+        header.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        header.extend_from_slice(&crc32fast::hash(&json).to_le_bytes());
+        header.extend_from_slice(&json);
+        file.write_all_at(&header, 0)?;
+        Ok(file)
+    }
+}
+
+/// Milliseconds since 1970, which generations count in.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Holds `<path>.lock` until dropped, so a stock update that read the old snapshot can't
+/// rename its copy over a build that landed in between. The lock file stays on disk.
+pub fn lock(path: &Path) -> Result<File> {
+    let file = File::create(format!("{}.lock", path.display()))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Writes a snapshot to `<out>.tmp.<pid>` and renames it over `out` once it is on disk, so
+/// readers see the old file or the new one, never part of one. `fill` writes the sections
+/// and returns the generation and counts.
+pub fn write_atomically(
+    out: &Path,
+    fill: impl FnOnce(&mut Writer) -> Result<(u64, Counts)>,
+) -> Result<u64> {
+    let tmp = PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()));
+    let written = (|| {
+        let mut writer = Writer::create(&tmp)?;
+        let (generation, counts) = fill(&mut writer)?;
+        let file = writer.finish(generation, counts)?;
+        file.sync_all()?;
+        Ok(file.metadata()?.len())
+    })();
+    let bytes = match written {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(error);
+        }
+    };
+    fs::rename(&tmp, out)?;
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    File::open(parent)?.sync_all()?;
+    Ok(bytes)
+}
+
+/// Reads and checks the header and directory from the file's first bytes.
+pub fn parse_directory(head: &[u8]) -> Result<Directory> {
+    if head.len() < HEADER_LEN || &head[..8] != MAGIC {
+        bail!("not an LCBNAT02 snapshot");
+    }
+    let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
+    let crc = u32::from_le_bytes(head[12..16].try_into().unwrap());
+    let Some(json) = head.get(HEADER_LEN..HEADER_LEN + len) else {
+        bail!("the snapshot's directory runs past its header");
+    };
+    if crc32fast::hash(json) != crc {
+        bail!("the snapshot's directory fails its checksum");
+    }
+    let directory: Directory = serde_json::from_slice(json)?;
+    if directory.version != VERSION {
+        bail!("snapshot version {} isn't {VERSION}", directory.version);
+    }
+    Ok(directory)
+}
+
+/// The directory of a snapshot file, read without mapping it.
+pub fn read_directory(file: &File) -> Result<Directory> {
+    let mut head = vec![0; DATA_START as usize];
+    let mut read = 0;
+    while read < head.len() {
+        match file.read_at(&mut head[read..], read as u64)? {
+            0 => break,
+            n => read += n,
+        }
+    }
+    parse_directory(&head[..read])
+}
+
+/// A mapped snapshot.
+pub struct Snapshot {
+    map: Mmap,
+    directory: Directory,
+}
+
+impl Snapshot {
+    pub fn open(path: &Path) -> Result<Snapshot> {
+        let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
+        // SAFETY: nothing writes a snapshot file in place. Builders write a new file and
+        // rename it over the old one, so these bytes never change while mapped.
+        let map = unsafe { Mmap::map(&file)? };
+        let directory = parse_directory(&map[..map.len().min(DATA_START as usize)])?;
+        for (name, section) in &directory.sections {
+            let end = section.offset.checked_add(section.len);
+            if section.offset % ALIGN != 0 || end.is_none_or(|end| end > map.len() as u64) {
+                bail!("section {name} lies outside the snapshot");
+            }
+        }
+        Ok(Snapshot { map, directory })
+    }
+
+    pub fn directory(&self) -> &Directory {
+        &self.directory
+    }
+
+    pub fn len(&self) -> u64 {
+        self.map.len() as u64
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    fn entry(&self, name: &str) -> Result<&Section> {
+        self.directory
+            .sections
+            .get(name)
+            .ok_or_else(|| Error(format!("no section {name}")))
+    }
+
+    /// A section's bytes, whatever its kind.
+    pub fn raw(&self, name: &str) -> Result<&[u8]> {
+        let section = self.entry(name)?;
+        Ok(&self.map[section.offset as usize..(section.offset + section.len) as usize])
+    }
+
+    /// A section as a slice of its elements, read in place.
+    pub fn section<T: Elem>(&self, name: &str) -> Result<&[T]> {
+        let section = self.entry(name)?;
+        if section.kind != T::KIND {
+            bail!("section {name} holds {}, not {}", section.kind, T::KIND);
+        }
+        let items: &[T] = bytemuck::try_cast_slice(self.raw(name)?)
+            .map_err(|e| Error(format!("section {name}: {e}")))?;
+        if items.len() as u64 != section.count {
+            bail!(
+                "section {name} holds {} items, not {}",
+                items.len(),
+                section.count
+            );
+        }
+        Ok(items)
+    }
+
+    /// Checks every section against its checksum.
+    pub fn verify_checksums(&self) -> Result<()> {
+        for (name, section) in &self.directory.sections {
+            if crc32fast::hash(self.raw(name)?) != section.crc32 {
+                bail!("section {name} fails its checksum");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh path under the system temp directory, removed with its siblings on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir =
+                std::env::temp_dir().join(format!("lcb-search-{name}-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn counts(lines: u64) -> Counts {
+        Counts {
+            printings: 3,
+            words: 1,
+            lines,
+            ..Counts::default()
+        }
+    }
+
+    fn write_sample(out: &Path, stock: &[u8]) -> u64 {
+        write_atomically(out, |w| {
+            w.put("p.price", &[100i64, -1, 2500])?;
+            w.put("p.mv1", &[1.5f64, f64::NAN, 0.0])?;
+            w.put("p.sid", &[[1u8; 16], [2; 16], [3; 16]])?;
+            w.end_card_part()?;
+            w.put("stock.finish", stock)?;
+            w.put_raw("meta_json", "json", 2, b"{}")?;
+            Ok((7, counts(stock.len() as u64)))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn reads_back_what_it_wrote() {
+        let scratch = Scratch::new("round-trip");
+        let out = scratch.path("snap.bin");
+        let bytes = write_sample(&out, &[1, 2, 4]);
+        let snapshot = Snapshot::open(&out).unwrap();
+        assert_eq!(snapshot.len(), bytes);
+        assert_eq!(snapshot.directory().generation, 7);
+        assert_eq!(snapshot.directory().counts, counts(3));
+        assert_eq!(snapshot.section::<i64>("p.price").unwrap(), [100, -1, 2500]);
+        assert!(snapshot.section::<f64>("p.mv1").unwrap()[1].is_nan());
+        assert_eq!(snapshot.section::<[u8; 16]>("p.sid").unwrap()[2], [3; 16]);
+        assert_eq!(snapshot.section::<u8>("stock.finish").unwrap(), [1, 2, 4]);
+        assert_eq!(snapshot.raw("meta_json").unwrap(), b"{}");
+        for section in snapshot.directory().sections.values() {
+            assert_eq!(section.offset % ALIGN, 0);
+        }
+        snapshot.verify_checksums().unwrap();
+        assert!(
+            snapshot.section::<i32>("p.price").is_err(),
+            "a section read as the wrong type"
+        );
+        assert!(snapshot.section::<u8>("p.missing").is_err());
+        assert_eq!(
+            fs::read_dir(&scratch.0).unwrap().count(),
+            1,
+            "the temporary file was left behind"
+        );
+    }
+
+    #[test]
+    fn finds_damaged_bytes() {
+        let scratch = Scratch::new("damage");
+        let out = scratch.path("snap.bin");
+        write_sample(&out, &[1, 2, 4]);
+        let offset = Snapshot::open(&out).unwrap().directory().sections["p.price"].offset;
+        let file = OpenOptions::new().write(true).open(&out).unwrap();
+        file.write_all_at(&[0xff], offset).unwrap();
+        let error = Snapshot::open(&out)
+            .unwrap()
+            .verify_checksums()
+            .unwrap_err();
+        assert!(error.0.contains("p.price"), "{error}");
+        // The directory opens with {"version":2, so this changes a byte of it.
+        file.write_all_at(b"V", HEADER_LEN as u64 + 2).unwrap();
+        assert!(
+            Snapshot::open(&out).is_err(),
+            "a damaged directory was read"
+        );
+        file.write_all_at(b"LCBNAT01", 0).unwrap();
+        assert!(Snapshot::open(&out).is_err(), "an old snapshot was read");
+    }
+
+    #[test]
+    fn keeps_the_old_file_when_writing_fails() {
+        let scratch = Scratch::new("failure");
+        let out = scratch.path("snap.bin");
+        write_sample(&out, &[1]);
+        let failed = write_atomically(&out, |w| {
+            w.put("p.price", &[1i64])?;
+            bail!("the database went away")
+        });
+        assert!(failed.is_err());
+        let unended = write_atomically(&out, |w| {
+            w.put("p.price", &[1i64])?;
+            Ok((9, counts(0)))
+        });
+        assert!(
+            unended.is_err(),
+            "a snapshot without a card part's end was written"
+        );
+        assert_eq!(
+            Snapshot::open(&out)
+                .unwrap()
+                .section::<u8>("stock.finish")
+                .unwrap(),
+            [1]
+        );
+        assert_eq!(
+            fs::read_dir(&scratch.0).unwrap().count(),
+            1,
+            "the temporary file was left behind"
+        );
+    }
+
+    #[test]
+    fn copies_the_card_part_and_replaces_the_rest() {
+        let scratch = Scratch::new("copy");
+        let old = scratch.path("snap.bin");
+        write_sample(&old, &[1, 2, 4]);
+        let before = Snapshot::open(&old).unwrap();
+        let directory = before.directory().clone();
+        let mut source = File::open(&old).unwrap();
+        write_atomically(&old, |w| {
+            w.copy_card_part(&mut source, &directory)?;
+            w.put("stock.finish", &[4u8, 4, 2, 1])?;
+            w.put_raw("meta_json", "json", 9, b"{\"a\":1}  ")?;
+            Ok((8, counts(4)))
+        })
+        .unwrap();
+        let after = Snapshot::open(&old).unwrap();
+        after.verify_checksums().unwrap();
+        assert_eq!(after.directory().generation, 8);
+        assert_eq!(after.directory().card_end, directory.card_end);
+        for name in ["p.price", "p.mv1", "p.sid"] {
+            assert_eq!(after.directory().sections[name], directory.sections[name]);
+            assert_eq!(after.raw(name).unwrap(), before.raw(name).unwrap());
+        }
+        assert_eq!(after.section::<u8>("stock.finish").unwrap(), [4, 4, 2, 1]);
+        assert_eq!(after.raw("meta_json").unwrap(), b"{\"a\":1}  ");
+        assert_eq!(
+            before.section::<u8>("stock.finish").unwrap(),
+            [1, 2, 4],
+            "the mapped file changed"
+        );
+    }
+}

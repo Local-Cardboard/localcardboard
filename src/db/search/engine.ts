@@ -438,7 +438,7 @@ function copySide(copyCondition: CopyCondition, side: Side): SQL {
   return test === NEEDS_A_COPY ? sql`NULL::boolean` : test;
 }
 
-function termCondition(term: Term, side: Side, context: SearchContext): SQL {
+export function termCondition(term: Term, side: Side, context: SearchContext): SQL {
   // A term Scryfall reads as a name word is searched as one (asNameWord): pow>"er" and
   // pow>er are power, and t>goblin tgoblin. A number word's value with a plus sign and any
   // comparison but : and = finds nothing, as on Scryfall; the words module ignored it with
@@ -472,7 +472,7 @@ const backRepeatsFront = sql`CASE
   THEN COALESCE(${frontArt} = ${backArt}, false)
   ELSE false END`;
 
-const RESULT_KEYS: Record<string, SQL> = {
+export const RESULT_KEYS: Record<string, SQL> = {
   cards: cardKey,
   prints: sql`${cardPrinting.scryfallId}`,
   // Every face's illustration ID, as Scryfall tells a two-faced printing's artworks apart

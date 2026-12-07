@@ -20,7 +20,7 @@
     "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/migrate.ts!",
-    "src/db/search/{command,suggest-command,dev-stock}.ts!",
+    "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
     "src/tools/{agent-guard-install,branch-prune,ci-usage,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/agent-inventory/{cli,verify}.ts!",

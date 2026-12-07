@@ -55,7 +55,7 @@ const identityPlace = placeOf(sql`${cardPrinting.colorIdentity}`);
 const isLand = sql`(${frontTypeLine} LIKE '%Land%' AND ${frontTypeLine} ~* ${LAND})`;
 const COLOURS = COLOUR_ORDER.length + 1;
 const frontPlace = placeOf(frontColours);
-const colourPlace = sql`CASE WHEN ${isLand} THEN ${2 * COLOURS} + ${identityPlace}
+export const colourPlace = sql`CASE WHEN ${isLand} THEN ${2 * COLOURS} + ${identityPlace}
   WHEN ${frontColours} <> 0 THEN ${frontPlace}
   ELSE ${COLOURS} + ${identityPlace} END`;
 

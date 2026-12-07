@@ -36,7 +36,7 @@ const everyGame = { cardsWhose: cardsWhoseEveryGame, totals: everyGameTotals };
 // illustrations=1, though one printing's back has art of its own. A variation's art
 // counts (!"Reality Ripple" illustrations=2), and a printing with no art adds none
 // (!"Whiteout" illustrations=1; Nov 2, 2026).
-const illustrationCount = sql`count(DISTINCT ${frontArt})`;
+export const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
 // A card's count against the term's value. Against a stat, each printing's own, it goes
 // through printingsWhoseTotal. Scryfall's t:creature date<2026-11-01 prints>tou finds
