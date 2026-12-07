@@ -59,11 +59,6 @@ const colourPlace = sql`CASE WHEN ${isLand} THEN ${2 * COLOURS} + ${identityPlac
   WHEN ${frontColours} <> 0 THEN ${frontPlace}
   ELSE ${COLOURS} + ${identityPlace} END`;
 
-const COLOUR_PLACE: Lookup = {
-  column: sql`${colourPlace} AS colour_place`,
-  join: sql`JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = results.scryfall_id`,
-};
-
 const NAME_COLUMNS = [
   sql`${cardPrinting.foldedName} AS folded_name`,
   sql`${cardPrinting.name} AS name`,
@@ -134,7 +129,9 @@ const ORDERS: Record<string, Order> = {
     keys: [sql`spoiled_at`],
     printing: sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt}) AS spoiled_at`,
   },
-  color: { keys: [sql`colour_place`], lookup: COLOUR_PLACE },
+  // Worked out as each printing is read: looked up for each result after, it read every
+  // result's printing again (t:creature order:color 105,000 blocks, 31,000 this way).
+  color: { keys: [sql`colour_place`], printing: sql`${colourPlace} AS colour_place` },
   // Dearest market price first, a result with none below every one, and each card shown
   // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145). The
   // search looks up market_price once, for the pick too (engine.ts).

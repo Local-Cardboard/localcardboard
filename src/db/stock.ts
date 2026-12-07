@@ -360,14 +360,18 @@ function countingLines(printings: SQL, area: Area | undefined, columns: SQL): SQ
     FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
 }
 
+// The counted shops' IDs as one list, so stock_line's pages are read once for all of
+// them: joined shop by shop, each of Tulsa's 16 shops read most of its pages again
+// (game:paper unique:art read 18,805 blocks of a 2,194-page table). EXISTS skips the
+// stock lines when no shop is counted.
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const counted = countedShops({ area });
+  const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
     FROM ${stockLine}
-    JOIN ${counted} AS counted ON counted.id = ${stockLine.shopId}
-    WHERE ${stockLine.inStock})`;
+    WHERE ${stockLine.inStock} AND ${stockLine.shopId} = ANY (ARRAY(${counted}))
+      AND EXISTS (${counted}))`;
 }
 
 export interface CardStockLine {
