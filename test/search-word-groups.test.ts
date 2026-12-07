@@ -16,6 +16,12 @@ describe("word group files", () => {
     // The search command's --every-word checks every land list name against the full
     // card database (#127).
     ["command.ts <- land-lists.ts", "the land list name check"],
+    // The search daemon's snapshot builder and client read these helpers from their word
+    // groups so snapshot rules can't drift from SQL search (decision 159).
+    ["closed-sql.ts <- print-counts.ts", "illustrationCount for the snapshot"],
+    ["closed-sql.ts <- tags.ts", "squashed tag fold for the snapshot"],
+    ["daemon-search.ts <- names.ts", "did-you-mean suggestion helpers"],
+    ["daemon-search.ts <- text.ts", "textPattern for regex validation"],
   ]);
 
   it("are found", () => {

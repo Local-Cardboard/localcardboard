@@ -21,6 +21,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - `search-autocomplete-endpoint` gives the site those names as JSON at `/api/suggest?q=<text>`, for a search bar to show. No page calls it yet.
 - `search-autocomplete-eval` scores the card-name autocomplete on the golden list of typed names (`test/fixtures/suggest-golden.json`), and checks the list's names against the cards.
 - `search-vs-scryfall` shows what Scryfall's own search answers, and our count beside Scryfall's on the listed test searches.
+- `search-daemon` answers search and autocomplete from a mapped snapshot of Postgres over a Unix socket (`LCB_SEARCH_SOCKET`), with automatic fallback to Postgres.
 
 ## How to get to it (user POV)
 
@@ -32,6 +33,7 @@ A player types a search in Scryfall's syntax. By default, each card gets one lin
 - Open `/api/suggest?q=<text>` on the site for the same names as JSON.
 - Run `npm run eval:suggest` for the autocomplete scores, and `npm run eval:suggest -- --check-names` to check the golden list's names on the card database.
 - Run `npm run scryfall:search -- '<search>'` for Scryfall's answer, and `npm run side-by-side -- --only <labels>` for our counts beside Scryfall's on the test searches in `src/tools/side-by-side.txt`.
+- Build the Rust search daemon (`npm run searchd:build`), write a snapshot (`npm run searchd:snapshot`), start it (`npm run searchd:serve -- --snapshot <file> --socket <sock>`), and pass `LCB_SEARCH_SOCKET=<sock>` to `search`, `suggest`, or the site.
 
 ## Driving it with lcb-verify
 
@@ -66,6 +68,7 @@ Preconditions:
 - **Scryfall's answer.** Run `$V run scryfall-search -- npm run -s scryfall:search -- 't:pest'`. Exit code 0, the search as sent, `(t:pest) game:paper`, then Scryfall's count and its first five names. It is the count `$V search 't:pest include:unstocked'` gives (8 on Nov 27, 2026), unless `docs/research/search-vs-scryfall.md` records a difference.
 - **A page or API answer from Scryfall.** Run `$V run scryfall-get -- npm run -s scryfall:get -- https://api.scryfall.com/catalog/supertypes`. Exit code 0 and Scryfall's JSON, `{"object":"catalog",…}`, its `data` listing `Basic` and `Legendary`. One request, in the machine's turn like every other (decision 139).
 - **Side by side.** Run `$V run side-by-side -- npm run -s side-by-side -- --only q01`. Exit code 0, a `Run on <date>` line, a `q01` line with the search, our count, Scryfall's and the difference, and `1 search: 1 the same, 0 different, 0 refused`. `$V run side-by-side-ours -- npm run -s side-by-side -- --ours --only q01` prints `q01` and the same count of ours, without asking Scryfall.
+- **Search daemon snapshot.** After `npm run searchd:build`, run `$V run searchd-snapshot -- npm run -s searchd:snapshot -- --out /tmp/lcb-verify-snap.bin`. Exit code 0 and JSON with `counts.printings` above 100,000. Run `$V run searchd-stock -- npm run -s searchd:snapshot -- --stock-only --out /tmp/lcb-verify-snap.bin`: exit code 0 and a higher `generation`. Start `searchd/target/release/lcb-search serve --snapshot /tmp/lcb-verify-snap.bin --socket @lcb-verify-searchd --idle-exit 60` in the background, run `$V run search-daemon -- env LCB_SEARCH_SOCKET=@lcb-verify-searchd LCB_SEARCH_FALLBACK=off npm run -s search -- 't:goblin c:r'` and compare its output with `$V search 't:goblin c:r'`; stop the daemon and remove `/tmp/lcb-verify-snap.bin`.
 
 ## Gotchas
 

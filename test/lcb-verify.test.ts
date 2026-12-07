@@ -722,6 +722,10 @@ if (existsSync(features)) {
       "agents:rollback": "puts back this server's agents from an inventory backup, not the app",
       "agents:snapshot": "lists what this server's agents load, not the app",
       "agents:verify": "checks fresh T3 sessions of this server's agents, not the app",
+      "searchd:build": "compiles the Rust search daemon binary, not the app",
+      "searchd:test": "runs the Rust search daemon's unit tests, not the app",
+      "searchd:closed-sql": "prints the SQL plan that searchd:snapshot pipes into lcb-search build",
+      "searchd:serve": "runs the long-lived search daemon binary beside search and suggest",
     };
     const files = readdirSync(features).filter((name) => name.endsWith(".md"));
     const entries = files.filter((name) => name !== "README.md");
