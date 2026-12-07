@@ -14,3 +14,16 @@ export function getDatabaseUrl(env: Record<string, string | undefined> = process
   }
   return result.data;
 }
+
+const DEFAULT_POOL_MAX = 10;
+
+// How many connections the app's main pool may open. Unset, it opens up to 10.
+export function getDatabasePoolMax(env: Record<string, string | undefined> = process.env): number {
+  const value = env.DATABASE_POOL_MAX;
+  if (value === undefined) return DEFAULT_POOL_MAX;
+  const max = Number(value);
+  if (!/^\d+$/.test(value) || max < 1 || max > 50) {
+    throw new Error("DATABASE_POOL_MAX must be a whole number from 1 to 50");
+  }
+  return max;
+}

@@ -67,18 +67,63 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
   };
 }
 
+// A read waiting for one of the pool's connections. The set keeps arrival order.
+type Waiter = { until: number; admit: () => void; expire: () => void };
+type Gate = { free: number; waiting: Set<Waiter> };
+
+const gates = new WeakMap<Db, Gate>();
+
+// A postgres.js pool admits at most its size in reads. The rest wait here, not in the
+// driver, so a read whose deadline passes while it waits never sends BEGIN.
+function gateFor(db: Db): Gate | undefined {
+  const max = (db as { $client?: { options?: { max?: number } } }).$client?.options?.max;
+  if (!max || max < 1) return undefined;
+  let gate = gates.get(db);
+  if (!gate) gates.set(db, (gate = { free: max, waiting: new Set() }));
+  return gate;
+}
+
+function admitNext(gate: Gate): void {
+  for (const waiter of gate.waiting) {
+    if (gate.free < 1) return;
+    gate.waiting.delete(waiter);
+    if (performance.now() >= waiter.until) {
+      waiter.expire();
+    } else {
+      gate.free--;
+      waiter.admit();
+    }
+  }
+}
+
 function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>): Promise<T> {
+  const gate = gateFor(db);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new DeadlineExceeded()),
-      Math.ceil(until - performance.now()),
-    );
-    db.transaction((tx) => {
-      clearTimeout(timer);
-      return run(tx);
-    })
-      .finally(() => clearTimeout(timer))
-      .then(resolve, reject);
+    const waiter: Waiter = {
+      until,
+      expire() {
+        gate?.waiting.delete(waiter);
+        clearTimeout(timer);
+        reject(new DeadlineExceeded());
+      },
+      admit() {
+        db.transaction((tx) => {
+          clearTimeout(timer);
+          return run(tx);
+        })
+          .finally(() => {
+            clearTimeout(timer);
+            if (!gate) return;
+            gate.free++;
+            admitNext(gate);
+          })
+          .then(resolve, reject);
+      },
+    };
+    const timer = setTimeout(waiter.expire, Math.ceil(until - performance.now()));
+    if (!gate) return waiter.admit();
+    gate.waiting.add(waiter);
+    admitNext(gate);
   });
 }
 
