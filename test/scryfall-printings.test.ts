@@ -526,6 +526,9 @@ describe("readPrintings", () => {
       withoutTcgplayerProductId: 2,
       oddRecords: [],
     });
+    // kw: knows a held paper printing's keywords from its line, not its row.
+    expect([...tally.paperKeywords].sort()).toEqual(["Flying", "Storm", "Transform", "Vigilance"]);
+    expect([...tally.digitalKeywords]).toEqual(["Flash"]);
   });
 
   const changed = (id: string, changes: Record<string, unknown>) =>
@@ -562,6 +565,7 @@ describe("readPrintings", () => {
         .filter((printing) => !oddIds.has(printing.id))
         .map((printing) => ({ id: printing.id, data: JSON.parse(printing.json) as unknown })),
       digitalPrintings: tally.digitalPrintings,
+      paperKeywords: [...tally.paperKeywords].sort(),
       digitalKeywords: [...tally.digitalKeywords].sort(),
       setCodes: [...tally.setCodes].sort(),
     };
@@ -608,6 +612,7 @@ describe("readPrintings", () => {
       oddIds: [ids.split, ids.transform, ids.transform].sort(),
       staged: [{ id: ids.bolt, data: kept(ids.bolt) }],
       digitalPrintings: [],
+      paperKeywords: [],
       digitalKeywords: [],
       setCodes: ["m11"],
     },
@@ -637,6 +642,7 @@ describe("readPrintings", () => {
           variation: false,
         },
       ],
+      paperKeywords: [],
       digitalKeywords: [],
       setCodes: ["m11"],
     },
@@ -657,6 +663,7 @@ describe("readPrintings", () => {
       oddIds: [ids.notInPaper, ids.transform].sort(),
       staged: [],
       digitalPrintings: [],
+      paperKeywords: [],
       digitalKeywords: [],
       setCodes: [],
     },
@@ -669,6 +676,7 @@ describe("readPrintings", () => {
     expect(same).toMatchObject({
       counts: { kept: 0, repeated: 1, digitalSkipped: 1 },
       oddIds: [],
+      paperKeywords: [],
       digitalKeywords: ["Flash", "Ward"],
     });
     const other = await settled([keywords(["Flash", "Ward"]), keywords(["Flash"])]);
