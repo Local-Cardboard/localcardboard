@@ -1,50 +1,18 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { search, type SearchRequest } from "@/db/search/engine";
+import { describe, expect, it } from "vitest";
 import { readSearch } from "@/lib/search/reader";
-import {
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-  watchDatabaseWrites,
-  type WatchedDatabase,
-} from "./db";
-import { placeAfter } from "./search-data";
 import { syntheticId } from "./scryfall-fixtures";
+import { database, expectIgnored, names, searchData } from "./search-data";
 import { editedLine, loadPrintings, manaLines, searchLines, statsLines } from "./search-fixtures";
 
 // Mana cost and devotion (#57), as Scryfall matches them (research note §1.2 and §7).
 // Each expected list is worked out by hand from the fixture printings' Scryfall data.
 
-let database: TestDatabase;
-let writes: WatchedDatabase;
-
-const load = async () => {
-  await resetShops(database);
-  await resetScryfall(database);
-  await loadPrintings(database, [...searchLines, ...statsLines, ...manaLines]);
-};
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database);
+searchData({
+  printings: [...searchLines, ...statsLines, ...manaLines],
+  control: "Shock",
+  controlSearch: "!shock",
 });
-
-beforeEach(() => writes.loadUnlessHeld(load));
-
-afterAll(async () => {
-  await database.close();
-});
-
-// These tests load no stock, so they search every card (decision 60).
-async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
-  const result = await search(database.db, { text: `${text} include:unstocked`, ...options });
-  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-  return result;
-}
-
-const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
 const BONECRUSHER = "Bonecrusher Giant // Stomp";
 const EMERITUS = "Emeritus of Conflict // Lightning Bolt";
@@ -89,8 +57,6 @@ describe("m: (mana cost)", () => {
     expect(await names('!"Shivan Dragon" m:{1}{R}')).toEqual(["Shivan Dragon"]);
   });
 
-  // Colorless Ultimatum, a playtest card, costs {2}{C}{C}{C}{2}; Scryfall finds it with
-  // m={4}{C}{C}{C}, not m={2}{C}{C}{C} (Oct 30, 2026).
   it("adds up every number in a cost", async () => {
     const shivan = manaLines.find((line) => line.includes('"name": "Shivan Dragon"'))!;
     const ultimatum = editedLine(shivan, 1, {
@@ -105,9 +71,6 @@ describe("m: (mana cost)", () => {
     expect(await names('!"Colorless Ultimatum" m={2}{C}{C}{C}')).toEqual([]);
   });
 
-  // Scryfall reads generic mana of any size: m:, m:{…} and m= with 400 nines find
-  // nothing, and m< with 400 nines the 1,465 cards m<=99 does (date<2026-11-01; Nov 23,
-  // 2026).
   it("reads generic mana of any size", async () => {
     const nines = "9".repeat(400);
     expect(await names(`m:${nines}`)).toEqual([]);
@@ -181,8 +144,6 @@ describe("m: (mana cost)", () => {
     expect(await names("bolt m!={R}")).toEqual(["Boltwing Marauder", EMERITUS]);
   });
 
-  // Scryfall, Oct 30, 2026: Wasteland is m<{0} and m!={0}, but not m>={0}; Ornithopter
-  // is m={0}, but not m>{0}; Shock is m>{0}.
   it("counts no cost as less than {0}", async () => {
     expect(await names("m={0}")).toEqual(["Ornithopter"]);
     expect(await names("m<{0}")).toEqual(["Adarkar Wastes", "Wasteland", WESTVALE]);
@@ -193,7 +154,6 @@ describe("m: (mana cost)", () => {
     expect(await names("!Shock m>{0}")).toEqual(["Shock"]);
   });
 
-  // Scryfall, Oct 30, 2026, for each of these.
   it("reads each face's cost, and a transform card's back has none of its own", async () => {
     expect(await names('!"Fire // Ice" m:{1}{R}')).toEqual(["Fire // Ice"]);
     expect(await names('!"Fire // Ice" m={1}{R}')).toEqual(["Fire // Ice"]);
@@ -211,26 +171,16 @@ describe("m: (mana cost)", () => {
   });
 
   // Scryfall ignores these too, naming the symbols it doesn't know.
-  it("ignores a value it can't read, with a warning, and searches the rest", async () => {
-    for (const [text, reason] of [
-      ["m:2/G", "m: a split symbol needs braces, as in {2/G}"],
-      ["m:R/P", "m: a split symbol needs braces, as in {2/G}"],
-      ["m:{Q}", 'm: unknown card symbol "{Q}"'],
-      ["m:{2/Q}", 'm: unknown card symbol "{2/Q}"'],
-      ["m:hello", 'm: unknown card symbol "H"'],
-      ["m:HW", 'm: unknown card symbol "H"'],
-      ["m:{2", 'm: unknown card symbol "{2"'],
-      ["mana:/R/", "m: takes no pattern"],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  it.each([
+    ["m:2/G", "m: a split symbol needs braces, as in {2/G}"],
+    ["m:R/P", "m: a split symbol needs braces, as in {2/G}"],
+    ["m:{Q}", 'm: unknown card symbol "{Q}"'],
+    ["m:{2/Q}", 'm: unknown card symbol "{2/Q}"'],
+    ["m:hello", 'm: unknown card symbol "H"'],
+    ["m:HW", 'm: unknown card symbol "H"'],
+    ["m:{2", 'm: unknown card symbol "{2"'],
+    ["mana:/R/", "m: takes no pattern"],
+  ])("ignores %s, a value it can't read, with a warning, and searches the rest", expectIgnored);
 
   it("reads every card symbol for mana in Scryfall's symbology", () => {
     const { data } = JSON.parse(readFileSync("test/fixtures/scryfall/symbology.json", "utf8")) as {
@@ -272,23 +222,17 @@ describe("devotion:", () => {
     expect(await names("bolt devotion!={R}")).toEqual(["Firebolt", "Lightning Bolt"]);
   });
 
-  // Scryfall, Oct 30, 2026: Mindleech Mass ({5}{U}{B}{B}) is devotion={u/b}{u/b}{u/b},
-  // and Crackleburr ({1}{U/R}{U/R}) is devotion:{u/b}{u/b}.
   it("counts every symbol with either colour of a hybrid symbol", async () => {
     expect(await names("devotion:{u/b}{u/b}{u/b}")).toEqual(["Mindleech Mass"]);
     const blueOrBlackTwice = [
-      "Crackleburr",
-      "Glint-Eye Nephilim",
-      "Lim-Dûl the Necromancer",
-      "Mindleech Mass",
-      "Reaper King",
+      ...["Crackleburr", "Glint-Eye Nephilim", "Lim-Dûl the Necromancer", "Mindleech Mass"],
+      ...["Reaper King"],
     ];
     expect(await names("devotion:{u/b}{u/b}")).toEqual(blueOrBlackTwice);
     expect(await names("devotion:{B/U}{B/U}")).toEqual(blueOrBlackTwice);
     expect(await names("devotion={u/b}{u/b}{u/b}")).toEqual(["Mindleech Mass"]);
   });
 
-  // Scryfall, Oct 30, 2026, for each of these.
   it("counts split and Phyrexian symbols, on faces that are permanents only", async () => {
     expect(await names('!"Birthing Pod" devotion:{G}')).toEqual(["Birthing Pod"]);
     expect(await names('!"Reaper King" devotion:{W}')).toEqual(["Reaper King"]);
@@ -306,24 +250,14 @@ describe("devotion:", () => {
   });
 
   // Scryfall ignores these too: "Devotion can only match single color or hybrid mana."
-  it("ignores a value that isn't one colour or hybrid symbol, with a warning", async () => {
-    const notOneColour = "devotion: takes one colour or hybrid symbol, as in {G} or {U/B}";
-    for (const [text, reason] of [
-      ["devotion:{G}{U}", notOneColour],
-      ["devotion:{G}{G/U}", notOneColour],
-      ["devotion:{C}", notOneColour],
-      ["devotion:{2/G}", notOneColour],
-      ["devotion:{G/P}", notOneColour],
-      ["devotion:2G", notOneColour],
-      ["devotion:{Q}", 'devotion: unknown card symbol "{Q}"'],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  const notOneColour = "devotion: takes one colour or hybrid symbol, as in {G} or {U/B}";
+  it.each([
+    ["devotion:{G}{U}", notOneColour],
+    ["devotion:{G}{G/U}", notOneColour],
+    ["devotion:{C}", notOneColour],
+    ["devotion:{2/G}", notOneColour],
+    ["devotion:{G/P}", notOneColour],
+    ["devotion:2G", notOneColour],
+    ["devotion:{Q}", 'devotion: unknown card symbol "{Q}"'],
+  ])("ignores %s, not one colour or hybrid symbol, with a warning", expectIgnored);
 });

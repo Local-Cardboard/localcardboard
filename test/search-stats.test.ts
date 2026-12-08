@@ -1,16 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { search, type SearchRequest } from "@/db/search/engine";
-import {
-  layeredLoad,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-  watchDatabaseWrites,
-  type WatchedDatabase,
-} from "./db";
+import { describe, expect, it } from "vitest";
 import { syntheticId } from "./scryfall-fixtures";
-import { placeAfter } from "./search-data";
+import {
+  cardNames,
+  database,
+  expectFinds,
+  expectIgnored,
+  expectSame,
+  find,
+  names,
+  placeAfter,
+  searchData,
+} from "./search-data";
 import {
   editedLine,
   layoutLines,
@@ -24,34 +24,11 @@ import {
 // §7). Each expected list is worked out by hand from the fixture printings' Scryfall
 // data.
 
-let database: TestDatabase;
-let writes: WatchedDatabase;
-
-const fixtures = layeredLoad(async () => {
-  await resetShops(database);
-  await resetScryfall(database);
-  await loadPrintings(database, [...searchLines, ...statsLines]);
+const fixtures = searchData({
+  printings: [...searchLines, ...statsLines],
+  control: "Shock",
+  controlSearch: "!shock",
 });
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database);
-});
-
-beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
-
-afterAll(async () => {
-  await database.close();
-});
-
-// These tests load no stock, so they search every card (decision 60).
-async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
-  const result = await search(database.db, { text: `${text} include:unstocked`, ...options });
-  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-  return result;
-}
-
-const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
 
@@ -91,26 +68,17 @@ describe("mv (mana value)", () => {
     expect(await names('!"Fire // Ice" mv=4')).toEqual(["Fire // Ice"]);
   });
 
-  it("ignores a value it can't take, with a warning, and searches the rest", async () => {
-    for (const [text, reason] of [
-      ["mv=two", 'mv: "two" isn\'t a number, even or odd'],
-      ["mv=abc", 'mv: "abc" isn\'t a number, even or odd'],
-      ["mv:/1/", "mv: takes no pattern"],
-      ["-mv=1k", 'mv: "1k" isn\'t a number, even or odd'],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  it.each([
+    ["mv=two", 'mv: "two" isn\'t a number, even or odd'],
+    ["mv=abc", 'mv: "abc" isn\'t a number, even or odd'],
+    ["mv:/1/", "mv: takes no pattern"],
+    ["-mv=1k", 'mv: "1k" isn\'t a number, even or odd'],
+  ] as const)(
+    "ignores a value it can't take, with a warning, and searches the rest (%s)",
+    expectIgnored,
+  );
 
   it("reads letters after the number as a name word", async () => {
-    // Scryfall: !"Signal Pest" mv=1e and pow=0e find it, mv=1q and pow=0q don't, and
-    // -mv=2e is ignored with "The value must be a number" (Oct 30, 2026).
     expect(await names("!shock mv=1k")).toEqual(["Shock"]);
     expect(await names("!shock cmc=1q")).toEqual([]);
     expect(await names("!tarmogoyf pow=0g tou=1y")).toEqual(["Tarmogoyf"]);
@@ -159,10 +127,6 @@ describe("pow, tou and pt (power, toughness and their total)", () => {
   });
 });
 
-// Scryfall, Nov 2, 2026: !"Akki Lavarunner" (1/1, flipped 2/2) is found by pow>tou and
-// pow<tou, !"Nightmare Moon" (6/6, back 4/4) by pow>tou; pt=2 finds Akki Lavarunner and
-// pt=3 and pt=4 don't; Ulvenwald Captive's pt=3 finds it and pt=10 doesn't (research
-// note §2, "One stat against another").
 describe("cards with two faces, one stat against another", () => {
   const AKKI = "Akki Lavarunner // Tok-Tok, Volcano Born";
   const NIGHTMARE_MOON = "Nightmare Moon // Princess Luna";
@@ -209,8 +173,6 @@ describe("cards with two faces, one stat against another", () => {
   });
 
   it("ignore a stat compared with itself, with a warning", async () => {
-    // Scryfall: "Invalid expression “pow>pow” was ignored. The sides of your
-    // comparison must be different." (Nov 2, 2026), for pow>power and pt<powtou too.
     for (const [text, word] of [
       ["pow>pow", "pow"],
       ["pow!=power", "pow"],
@@ -218,10 +180,7 @@ describe("cards with two faces, one stat against another", () => {
       ["-toughness=tou", "tou"],
     ] as const) {
       const result = await find(`!"Akki Lavarunner" ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual([AKKI]);
+      expect(cardNames(result), text).toEqual([AKKI]);
       expect(result.warnings, text).toEqual([
         {
           text,
@@ -234,12 +193,6 @@ describe("cards with two faces, one stat against another", () => {
   });
 });
 
-// Scryfall, Nov 23, 2026: t:pest pow>mv finds 1 card and mv>pow 5; t:dragon pow>mv,
-// mv<pow, cmc<pow, manavalue<power and pow>cmc each 28, pow=mv, mv=pow and mv:pow 117,
-// tou>mv and mv<tou 36, pt>mv 394, and t:planeswalker loy>mv 64; !"Delver of Secrets"
-// (mana value 1, 1/1 with a 3/2 back) is found by pow>mv, mv<pow and mv=pow but not
-// mv>pow; mv>mv and mv>cmc are ignored with "The sides of your comparison must be
-// different."
 describe("a stat against mana value", () => {
   it("compares the mana value with every face's stat", async () => {
     const ulvenwaldAndWestvale = [ULVENWALD, WESTVALE];
@@ -275,14 +228,7 @@ describe("a stat against mana value", () => {
 
   it("ignores the mana value compared with itself, with a warning", async () => {
     for (const text of ["mv>mv", "mv=cmc", "-manavalue<cmc"]) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      expect(result.warnings.map((warning) => warning.reason)).toEqual([
-        "mv: the two sides compare the same stat",
-      ]);
+      await expectIgnored(text, "mv: the two sides compare the same stat");
     }
   });
 });
@@ -296,30 +242,13 @@ describe("loy (loyalty)", () => {
 });
 
 describe("def", () => {
-  // Scryfall has no defense word: t:battle def=3 warns "Unknown keyword 'def'" and
-  // finds every battle (Oct 30, 2026). With < or > it is a name word, so t:battle def>5
-  // finds nothing, with no warning (Nov 27, 2026; #650).
   it("is an unknown word, ignored with a warning", async () => {
     const result = await find("!shock def<loy");
     expect(result.cards).toEqual([]);
     expect(result.warnings).toEqual([]);
     expect(await find("!shock defense>=5")).toMatchObject({ cards: [], warnings: [] });
-    for (const text of ["def=3", "defense=5"]) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const word = text.match(/^[a-z]+/)![0];
-      expect(result.warnings, text).toEqual([
-        {
-          text,
-          kind: "unknown",
-          reason: `unknown search word "${word}"`,
-          span: placeAfter("!shock ", text),
-        },
-      ]);
-    }
+    await expectIgnored("def=3", 'unknown search word "def"');
+    await expectIgnored("defense=5", 'unknown search word "defense"');
   });
 });
 
@@ -380,10 +309,6 @@ describe("values that aren't numbers", () => {
   });
 
   it("read a lone star or X as 0, and stars after it as a name word every card matches", async () => {
-    // Scryfall: pow=*, pow:*, pow=x, pow=X, pow=**, pow=x*, pow=x** and pow=***
-    // t:creature date<2026-11-01 each give the 1,029 cards pow=0 does, pow>* the 17,268
-    // pow>0 does, tou=* and pt=* what tou=0 and pt=0 do, loy=x and loy=* t:planeswalker
-    // the 4 loy=0 does, and mv=x and mv=* t:creature the 37 mv=0 does (Nov 23, 2026).
     for (const text of ["pow=*", "pow:*", "pow=x", "pow=X", "pow=**", "pow=x*", "pow=x**"]) {
       expect(await names(text), text).toEqual(await names("pow=0"));
     }
@@ -402,11 +327,6 @@ describe("values that aren't numbers", () => {
   });
 
   it("read a lone Y or Z as 0, as a lone X (LOC-142)", async () => {
-    // Scryfall, each t:creature date<2026-11-01 (Nov 27, 2026): pow=y, pow=z, pow=Y,
-    // pow=Z and power=y give the 1,029 cards pow=0 does, and pow>y, pow<z, pow!=y, pow>=Z
-    // and pow<=y the 17,268, 4, 17,272, 18,283 and 1,033 of pow>0, pow<0, pow!=0, pow>=0
-    // and pow<=0; tou=y and toughness=z tou=0's 423, pt=y and powtou=Z pt=0's 398, mv=z,
-    // manavalue=y and cmc=z mv=0's 37, and t:planeswalker date<2026-11-01 loy=y loy=0's 4.
     for (const text of ["pow=y", "pow=z", "pow=Y", "pow=Z", "pow:y", "power=y"]) {
       expect(await names(text), text).toEqual(await names("pow=0"));
     }
@@ -425,21 +345,11 @@ describe("values that aren't numbers", () => {
       ["manavalue=y", "mv=0"],
       ["cmc=Z", "mv=0"],
     ] as const) {
-      const result = await find(text);
-      expect(result.warnings, text).toEqual([]);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(await names(same));
+      await expectSame(text, same);
     }
   });
 
   it("end a value after its first star or X, and read the rest as more search text", async () => {
-    // Scryfall: t:creature date<2026-11-01 pow=xx gives the 44 cards pow=x x does, pow=*x
-    // the 44 of pow=* x, pow=xxx none, tou=xx 16, mv=xx 2, pt=xx 14, pow>xx 761 and
-    // pow<*x none, each as its split spelling, and t:planeswalker date<2026-11-01 loy=xx
-    // none (Nov 23, 2026); pow>toux and pow>tou x 163, mv>powx and mv>pow x 492 (Nov 24,
-    // 2026; research note §2).
     for (const [text, split] of [
       ["pow=xx", "pow=x x"],
       ["pow=*x", "pow=* x"],
@@ -456,20 +366,13 @@ describe("values that aren't numbers", () => {
       ["cmc=*x", "mv=* x"],
       ["pow>toux", "pow>tou x"],
       ["mv>=powx", "mv>=pow x"],
-      // Scryfall: pow=yy and pow=y y give 195, pow=zz, pow=yz and pow=z z 38, pow=yx 44,
-      // as pow=x x, and pow>yy and pow>y y 2,933 (Nov 27, 2026; LOC-142).
       ["pow=yy", "pow=y y"],
       ["pow=zz", "pow=z z"],
       ["pow=yx", "pow=y x"],
       ["POW=ZY", "pow=Z Y"],
       ["pow>yy", "pow>y y"],
     ] as const) {
-      const result = await find(text);
-      expect(result.warnings, text).toEqual([]);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(await names(split));
+      await expectSame(text, split);
     }
     expect(await names("pow>xx")).toEqual(["Sprouting Thrinax"]);
     expect(await names("tou>=powx")).toEqual(["Sprouting Thrinax"]);
@@ -490,28 +393,13 @@ describe("values that aren't numbers", () => {
 });
 
 describe("stat values", () => {
-  it("ignores a value that isn't a number or a stat, with a warning", async () => {
-    for (const [text, reason] of [
-      ["pow:er", 'pow: "er" isn\'t a number or a stat'],
-      ["tou=abc", 'tou: "abc" isn\'t a number or a stat'],
-      ["loy:/3/", "loy: takes no pattern"],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  it.each([
+    ["pow:er", 'pow: "er" isn\'t a number or a stat'],
+    ["tou=abc", 'tou: "abc" isn\'t a number or a stat'],
+    ["loy:/3/", "loy: takes no pattern"],
+  ] as const)("ignores a value that isn't a number or a stat, with a warning (%s)", expectIgnored);
 });
 
-// Scryfall compares every number word with a stat or the mana value, by any spelling, as
-// one stat against another (Nov 24, 2026): t:creature date<2026-11-01 usd>tou gives
-// 4,354 cards, usd>toughness and USD>TOU the same, cn:tou 195, year>tou 18,287 and
-// artists>pow 1,079; !"Westvale Abbey" (a land, back 9/7) is found by year>pow, not by
-// year>pt.
 describe("every other number word against a stat", () => {
   it("compares with each face's stat", async () => {
     expect(await names('!"Westvale Abbey" year>pow')).toEqual([WESTVALE]);
@@ -538,61 +426,40 @@ describe("every other number word against a stat", () => {
 
   it("ignores a value that is neither a number nor a stat, with a warning", async () => {
     const result = await find("!shock usd=defense");
-    expect(result.cards.map((card) => card.name)).toEqual(["Shock"]);
+    expect(cardNames(result)).toEqual(["Shock"]);
     expect(result.warnings).toEqual([
       expect.objectContaining({ reason: 'usd: "defense" isn\'t a number or a stat' }),
     ]);
   });
 });
 
+// The number words other than the stats and mana value.
+const NUMBER_WORDS = [
+  ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
+  ...["paperprints", "papersets", "illustrations", "artists"],
+];
+
 describe("a lone star or X in the other number words", () => {
-  // Scryfall reads one as 0 and ends the value after it, each t:creature
-  // date<2026-11-01 (Nov 24, 2026; research note §2): usd>x gives the 18,281 cards usd>0
-  // does, year>x and prints>x the 18,288 of year>0 and prints>0, and year>xa, prints>xa
-  // and cn>xa the 14,718 of prints>x a.
   it("reads it as 0 and ends the value after it", async () => {
-    const words = [
-      ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
-      ...["paperprints", "papersets", "illustrations", "artists"],
-    ];
-    for (const word of words) {
+    for (const word of NUMBER_WORDS) {
       for (const [text, same] of [
         [`${word}>x`, `${word}>0`],
         [`${word}>=*`, `${word}>=0`],
         [`${word}>xa`, `${word}>0 a`],
       ] as const) {
-        const result = await find(text);
-        expect(result.warnings, text).toEqual([]);
-        expect(
-          result.cards.map((card) => card.name),
-          text,
-        ).toEqual(await names(same));
+        await expectSame(text, same);
       }
     }
   });
 
-  // Scryfall reads a lone Y or Z as it reads an X, each t:creature date<2026-11-01 (Nov
-  // 27, 2026; LOC-142): usd>y gives usd>0's 18,281 cards, edhrec>y edhrec>0's 18,025,
-  // usdfoil>z usdfoil>0's 15,837, year>y, prints>z, sets>y, paperprints>Y, papersets>z,
-  // artists>y and illustrations>z all 18,288, usd>y1 usd>x 1's 5, and cn=y, cn=z, cn:Y,
-  // number=z and cn=ys Viscera Seer alone, as cn=0 does.
   it("reads a lone Y or Z as 0 too, and ends the value after it (LOC-142)", async () => {
-    const words = [
-      ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
-      ...["paperprints", "papersets", "illustrations", "artists"],
-    ];
-    for (const word of words) {
+    for (const word of NUMBER_WORDS) {
       for (const [text, same] of [
         [`${word}>y`, `${word}>0`],
         [`${word}>=Z`, `${word}>=0`],
         [`${word}>za`, `${word}>0 a`],
       ] as const) {
-        const result = await find(text);
-        expect(result.warnings, text).toEqual([]);
-        expect(
-          result.cards.map((card) => card.name),
-          text,
-        ).toEqual(await names(same));
+        await expectSame(text, same);
       }
     }
     for (const [text, same] of [
@@ -608,14 +475,6 @@ describe("a lone star or X in the other number words", () => {
 });
 
 describe("a run of digits and dots", () => {
-  // Scryfall reads a number word's run of digits and dots as one number, its leading
-  // number, or 0 where the run has none, each t:creature date<2026-11-01 (Nov 24, 2026;
-  // research note §2): pow=., pow:., POWER=., pow=-., pow=.., pow=..5, pow=0..5 and
-  // pow=0.0.5 give the 1,029 cards pow=0 does, and pow!=., pow<., pow<=., pow>. and
-  // pow>=. the 17,272, 4, 1,033, 17,268 and 18,283 of pow!=0, pow<0, pow<=0, pow>0 and
-  // pow>=0; tou=., pt=. and mv=. give tou=0's 423, pt=0's 398 and mv=0's 37, and
-  // t:planeswalker date<2026-11-01 loy>. loy>0's 318; pow=0.5.5 finds Little Girl, as
-  // pow=0.5 does; pow=.x gives pow=x x's 44, and pow>.tou pow>. tou's 28.
   it("reads it as its leading number, or 0 where it has none, in every stat", async () => {
     for (const [text, same] of [
       ["pow=.", "pow=0"],
@@ -639,12 +498,7 @@ describe("a run of digits and dots", () => {
       ["pow=.x", "pow=x x"],
       ["pow>.tou", "pow>. tou"],
     ] as const) {
-      const result = await find(text);
-      expect(result.warnings, text).toEqual([]);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(await names(same));
+      await expectSame(text, same);
     }
     expect(await names('!"Little Girl" pow=0.5.5')).toEqual(["Little Girl"]);
     // Scryfall ignores -pow=. as it does -pow=0 ("Unknown keyword “-pow”"); we read a
@@ -652,28 +506,14 @@ describe("a run of digits and dots", () => {
     expect(await names("-pow=.")).toEqual(await names("-pow=0"));
   });
 
-  // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): usd>. and usd>..5 give
-  // usd>0's 18,281 cards, edhrec>. edhrec>0's 18,025, usdfoil>. usdfoil>0's 15,836, cn=.,
-  // cn=-. and cn=..5 cn=0's 1, and year>., year>-., artists>. and prints>. all 18,288;
-  // usd<=., edhrec<=., year<=-., prints<=., sets<=., paperprints<=., papersets<=. and
-  // illustrations<=. find nothing.
   it("reads it as a number in the other number words", async () => {
-    const words = [
-      ...["cn", "year", "edhrec", "usd", "usdfoil", "shopprice", "prints", "sets"],
-      ...["paperprints", "papersets", "illustrations", "artists"],
-    ];
-    for (const word of words) {
+    for (const word of NUMBER_WORDS) {
       for (const [text, same] of [
         [`${word}>.`, `${word}>0`],
         [`${word}<=-.`, `${word}<=0`],
         [`${word}>..5a`, `${word}>0 a`],
       ] as const) {
-        const result = await find(text);
-        expect(result.warnings, text).toEqual([]);
-        expect(
-          result.cards.map((card) => card.name),
-          text,
-        ).toEqual(await names(same));
+        await expectSame(text, same);
       }
     }
     expect(await names("cn=.")).toEqual(await names("cn=0"));
@@ -681,30 +521,14 @@ describe("a run of digits and dots", () => {
 });
 
 describe("a number out of Scryfall's range", () => {
-  // Scryfall: t:pest pow=99999999999, and pow= or mv= with 400 nines, find the 8 Pests
-  // with "Invalid expression “pow=99999999999” was ignored. Value out of range"; so do
-  // tou<2461449601 and power>-2461449601, and -pow=2461449601, which it ignores as
-  // "Unknown keyword “-pow”" (Nov 23, 2026; research note §2).
-  it("is ignored with a warning, and the rest of the search runs", async () => {
-    for (const [text, reason] of [
-      ["pow=99999999999", 'pow: "99999999999" is out of range'],
-      [`mv=${"9".repeat(400)}`, `mv: "${"9".repeat(400)}" is out of range`],
-      ["tou<2461449601", 'tou: "2461449601" is out of range'],
-      ["power>-2461449601", 'pow: "-2461449601" is out of range'],
-      ["-pow=2461449601", 'pow: "2461449601" is out of range'],
-      // Scryfall reads a run's leading number: t:pest pow=99999999999.5.5 is ignored with
-      // "Value out of range" too (Nov 24, 2026).
-      ["pow=99999999999.5.5", 'pow: "99999999999.5.5" is out of range'],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  it.each([
+    ["pow=99999999999", 'pow: "99999999999" is out of range'],
+    [`mv=${"9".repeat(400)}`, `mv: "${"9".repeat(400)}" is out of range`],
+    ["tou<2461449601", 'tou: "2461449601" is out of range'],
+    ["power>-2461449601", 'pow: "-2461449601" is out of range'],
+    ["-pow=2461449601", 'pow: "2461449601" is out of range'],
+    ["pow=99999999999.5.5", 'pow: "99999999999.5.5" is out of range'],
+  ] as const)("is ignored with a warning, and the rest of the search runs (%s)", expectIgnored);
 
   it("is searched up to 2,461,449,600 either side of 0", async () => {
     // Scryfall: t:pest pow<2461449600 and tou>-2461449600 find all 8 Pests, and
@@ -717,60 +541,33 @@ describe("a number out of Scryfall's range", () => {
 });
 
 describe("a number with a plus sign", () => {
-  // Scryfall: !"Signal Pest" pow=+0, tou=+1, pt=+1 and Jace Beleren's loy=+3 are
-  // ignored ("Unknown keyword “pow”"), !"Sol Ring" mv=+1 too ("The value must be a
-  // number"); pow>=+0, tou>+0, pow!=+5, loy<+5 and cmc<+5 find nothing, with no warning
-  // (Oct 30, 2026; research note §2). A plus sign before a dot or a lone star or X is
-  // read as before a number: t:creature date<2026-11-01 pow=+., pow=+..5, pow=+x, pow=+X
-  // and pow=+* are ignored ("Unknown keyword “pow”"), and mv=+x too ("The value must be
-  // a number"); pow>+., pow>+.5, pow>+x, pow>=+x, pow>+*, mv>+x, usd>+x, year>+x,
-  // edhrec<+x and cn>+x find nothing, with no warning (Nov 24, 2026).
-  it("is ignored with : or =, with a warning", async () => {
-    for (const [text, reason] of [
-      ["mv=+1", 'mv: "+1" has a plus sign'],
-      ["cmc:+1", 'mv: "+1" has a plus sign'],
-      ["pow=+0", 'pow: "+0" has a plus sign'],
-      ["tou:+1", 'tou: "+1" has a plus sign'],
-      ["pt=+1", 'pt: "+1" has a plus sign'],
-      ["loyalty=+3", 'loy: "+3" has a plus sign'],
-      // Scryfall keeps the value whole, letters too: "Invalid expression “pow=+0e”".
-      ["pow=+0e", 'pow: "+0e" has a plus sign'],
-      ["-pow=+0", 'pow: "+0" has a plus sign'],
-      ["pow=+.", 'pow: "+." has a plus sign'],
-      ["pow=+..5", 'pow: "+..5" has a plus sign'],
-      ["pow=+x", 'pow: "+x" has a plus sign'],
-      ["pow=+X", 'pow: "+X" has a plus sign'],
-      ["pow=+*", 'pow: "+*" has a plus sign'],
-      ["mv=+x", 'mv: "+x" has a plus sign'],
-      // Scryfall reads a lone Y or Z as an X here too: t:creature date<2026-11-01 pow=+y
-      // and pow=+z are ignored, "Unknown keyword “pow”", as pow=+x is, and pow>+y and
-      // pow>=+Z find nothing, with no warning (Nov 27, 2026; LOC-142).
-      ["pow=+y", 'pow: "+y" has a plus sign'],
-      ["pow=+Z", 'pow: "+Z" has a plus sign'],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  it.each([
+    ["mv=+1", 'mv: "+1" has a plus sign'],
+    ["cmc:+1", 'mv: "+1" has a plus sign'],
+    ["pow=+0", 'pow: "+0" has a plus sign'],
+    ["tou:+1", 'tou: "+1" has a plus sign'],
+    ["pt=+1", 'pt: "+1" has a plus sign'],
+    ["loyalty=+3", 'loy: "+3" has a plus sign'],
+    // Scryfall keeps the value whole, letters too: "Invalid expression “pow=+0e”".
+    ["pow=+0e", 'pow: "+0e" has a plus sign'],
+    ["-pow=+0", 'pow: "+0" has a plus sign'],
+    ["pow=+.", 'pow: "+." has a plus sign'],
+    ["pow=+..5", 'pow: "+..5" has a plus sign'],
+    ["pow=+x", 'pow: "+x" has a plus sign'],
+    ["pow=+X", 'pow: "+X" has a plus sign'],
+    ["pow=+*", 'pow: "+*" has a plus sign'],
+    ["mv=+x", 'mv: "+x" has a plus sign'],
+    ["pow=+y", 'pow: "+y" has a plus sign'],
+    ["pow=+Z", 'pow: "+Z" has a plus sign'],
+  ] as const)("is ignored with : or =, with a warning (%s)", expectIgnored);
 
   it("finds nothing with any other comparison, with no warning", async () => {
-    // Scryfall: !"Signal Pest" pow>=+0e and pow>=+0q find nothing too.
     for (const text of [
       ...["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0", "pow>=+0q"],
       ...["pow>+.", "pow>+.5", "pow>+x", "pow>=+x", "pow>+*", "mv>+x"],
       ...["usd>+x", "year>+x", "edhrec<+x", "cn>+x", "pow>+y", "pow>=+Z"],
     ]) {
-      const result = await find(`!tarmogoyf ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual([]);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(`!tarmogoyf ${text}`, []);
     }
     expect(await names('!"Nissa, Steward of Elements" loy<+5')).toEqual([]);
     // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
@@ -779,40 +576,16 @@ describe("a number with a plus sign", () => {
 });
 
 describe("a number in quotes", () => {
-  // Scryfall reads no quoted value as a number: t:pest pow="1", tou:"2", pt="3",
-  // pow='1', pow=“1”, POW="1" and pow="tou" give the 8 Pests with "Unknown keyword
-  // “pow”" (naming its own word), and mv="2" with "The value must be a number, or
-  // “even”/“odd”"; pow<"1", tou>"2", pt<"3", mv!="2", cmc<"2" and pow>'1' find nothing,
-  // with no warning, as Jace Beleren's loy>"3" does (Nov 24, 2026; research note §2).
-  it("is ignored with : or =, with a warning", async () => {
-    for (const [text, reason] of [
-      ['pow="1"', 'pow: "1" is in quotes'],
-      ["tou:'1'", 'tou: "1" is in quotes'],
-      ["pt=“3”", 'pt: "3" is in quotes'],
-      ['cmc="1"', 'mv: "1" is in quotes'],
-      ['POW="1"', 'pow: "1" is in quotes'],
-      ['-pow="1"', 'pow: "1" is in quotes'],
-      ['pow="tou"', 'pow: "tou" is in quotes'],
-    ] as const) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
-  });
+  it.each([
+    ['pow="1"', 'pow: "1" is in quotes'],
+    ["tou:'1'", 'tou: "1" is in quotes'],
+    ["pt=“3”", 'pt: "3" is in quotes'],
+    ['cmc="1"', 'mv: "1" is in quotes'],
+    ['POW="1"', 'pow: "1" is in quotes'],
+    ['-pow="1"', 'pow: "1" is in quotes'],
+    ['pow="tou"', 'pow: "tou" is in quotes'],
+  ] as const)("is ignored with : or =, with a warning (%s)", expectIgnored);
 
-  // With any other comparison Scryfall reads the whole term as a name word, which drops
-  // the comparison's < > and !, the quote marks and the spaces, and keeps its =. After
-  // t:creature date<2026-11-01, pow>"." and pow<"." give the 19 cards the name word pow
-  // does, pow>"er", pow>"e r" and power>"." power's 17, pow>"der" powder's 2 and
-  // POW>"*" 19; pow>=".", pow<="." and pow!="." find nothing, as no name holds pow=, and
-  // so do pow>"1", pow>"x" and powtou>"."; -pow>"." gives -pow's 18,270, with no warning.
-  // !"Abrupt Decay" pt>"d" and !"Ulvenwald Captive" pt>"ive" find the card, and
-  // !"Abrupt Decay" -pt>"." nothing (Nov 26, 2026; research note §2, "Numbers in
-  // quotes").
   it("reads the term as a name word with any other comparison", async () => {
     const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
     for (const [text, expected] of [
@@ -830,21 +603,10 @@ describe("a number in quotes", () => {
       ['!tarmogoyf -pt>"."', ["Tarmogoyf"]],
       ['!tarmogoyf pow<"1"', []],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
     }
   });
 
-  // Empty quotes too: after t:creature date<2026-11-01, pow>"", pow<"", pow>'', pow>“”,
-  // POW>"" and (pow>"") give the name word pow's 19 cards, pt>"" pt's 378 and power>""
-  // power's 17; pow>="", pow<="" and pow!="" find nothing, as no name holds pow=, and
-  // nor does pow>"" t:goblin; -pow>"" gives -pow's 18,270, !"Galepowder Mage" pow>""
-  // finds it and !"Galepowder Mage" -pow>"" nothing; and pow:"" and pow="" are ignored
-  // with "Unknown keyword “pow”" (Nov 27, 2026; LOC-70).
   it("reads empty quotes as a name word too, and ignores them with : or =", async () => {
     const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
     for (const [text, expected] of [
@@ -859,9 +621,6 @@ describe("a number in quotes", () => {
       ['!"Abrupt Decay" -pt>""', []],
       ['!tarmogoyf -pt>""', ["Tarmogoyf"]],
       ['!tarmogoyf pow>""', []],
-      // No value at all, and a pattern after it, which is a name word of its own: after
-      // t:creature date<2026-11-01, pow> gives pow's 19 cards, -pow> 18,270 and pow>/er/
-      // 19 (Nov 27, 2026; LOC-167).
       ["pt>", ["Abrupt Decay", ulvenwald]],
       ["pt> /decay/", ["Abrupt Decay"]],
       ["pt>/decay/", ["Abrupt Decay"]],
@@ -869,31 +628,13 @@ describe("a number in quotes", () => {
       ["!tarmogoyf -pt>", ["Tarmogoyf"]],
       ["!tarmogoyf pow>", []],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
     }
     for (const text of ['pt:""', 'pt=""', "pow=''"]) {
-      const result = await find(`!shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
-      const span = placeAfter("!shock ", text);
-      expect(result.warnings, text).toEqual([
-        { text, kind: "skipped", reason: "has no value", span },
-      ]);
+      await expectIgnored(text, "has no value", "skipped");
     }
   });
 
-  // cn matches a quoted value with : or = as a whole collector number, and we load no
-  // euro prices, yet Scryfall reads these as the rest: after t:creature
-  // date<2026-11-01, cn>"." and cn<"." give the name word cn's 7 cards, cn>"ish" Arctic
-  // Nishoba alone, cn>="." none and number>"." none, as the name word number does; and
-  // eur>"." gives the name word eur's 35, Amateur Auteur among them (Nov 26, 2026).
   it("reads cn's and eur's the same way", async () => {
     const tarmogoyf = statsLines.find((line) => line.includes('"name": "Tarmogoyf"'))!;
     await loadPrintings(database, [
@@ -908,43 +649,21 @@ describe("a number in quotes", () => {
       ['cn>="."', []],
       ['eur>"."', ["Amateur Auteur"]],
       ["tix<'.'", []],
-      // And with empty quotes: cn>"" gives cn's 7 and eur>"" eur's 35 (Nov 27, 2026; LOC-70).
       ['cn>""', ["Arctic Nishoba"]],
       ['eur>""', ["Amateur Auteur"]],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
     }
   });
 
   it("reads mv's even and odd in quotes, as Scryfall does", async () => {
-    // Scryfall: t:pest mv:"odd", mv:“odd” and manavalue:"odd" find the 7 Pests mv:odd
-    // does, and mv:"EVEN", mv:'even' and cmc="even" the 1 of mv=even.
     for (const text of ['mv:"odd"', "mv:“ODD”", "cmc='odd'"]) {
-      const result = await find(`!shock ${text}`);
-      expect(result.warnings, text).toEqual([]);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
+      await expectFinds(`!shock ${text}`, ["Shock"]);
     }
     expect(await names('!shock mv="even"')).toEqual([]);
   });
 });
 
-// Scryfall reads a number word's plain value that is no number or stat as it reads a
-// quoted one, as the name word of the whole term: after t:creature date<2026-11-01,
-// pow>er, pow<er, POW>er, pow>-er and pow>e.r give the 17 cards of the name word power,
-// pow>der 2, tou>gh 3 (Raphael, Tough Turtle among them), loy>al 28 and cn>ish Arctic
-// Nishoba; pow>=er, pow<=er, pow!=er, power>er, pow>+er, usd>abc, usd>to, edhrec>abc,
-// mv>even, mv<odd and mv>"even" find nothing, as no name holds pow=er, powerer, pow+er,
-// usdabc, usdto, edhrecabc, mveven or mvodd; -pow>er gives -power's 18,272 and (pow>er
-// or t:goblin) 557, each with no warning; and pow:er and pow=er are ignored, "Unknown
-// keyword “pow”" (Nov 27, 2026; LOC-69).
 describe("a plain value that is no number or stat", () => {
   it("reads the term as a name word with any comparison but : and =", async () => {
     const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
@@ -971,12 +690,7 @@ describe("a plain value that is no number or stat", () => {
       // mv!=even reads as "not even", where Scryfall finds nothing (Ronny, Nov 24, 2026; #625).
       ["!shock mv!=even", ["Shock"]],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
     }
   });
 
@@ -993,12 +707,7 @@ describe("a plain value that is no number or stat", () => {
       ["eur>a", ["Amateur Auteur"]],
       ["tix>a", []],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
     }
   });
 });

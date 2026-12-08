@@ -8,6 +8,7 @@ import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TAG_FILES } from "@/lib/scryfall/tags";
 import { resetTags } from "./db";
 import {
+  cardNames,
   database,
   everyPrinting,
   expectIgnored,
@@ -45,8 +46,6 @@ describe("otag", () => {
   });
 
   it("is function: and oracletag: too, with : or =", async () => {
-    // Scryfall: otag:, function:, oracletag: and otag= each find 12 cards for
-    // pseudo-dethrone (Nov 2, 2026).
     for (const text of ["function:burn", "oracletag:burn", "otag=burn", "OTAG:burn"]) {
       expect(await names(text), text).toEqual([
         "Firebolt",
@@ -63,20 +62,16 @@ describe("otag", () => {
   });
 
   it("ignores a tag name we don't have, with a warning", async () => {
-    // Scryfall: `t:pest or otag:zzz-no-such-tag` finds the 8 Pests, with no warning
-    // (Nov 2, 2026).
     await expectIgnored("otag:zzz-no-such-tag", 'no function tag is named "zzz-no-such-tag"');
     await expectIgnored("otag:mammal", 'no function tag is named "mammal"');
   });
 
   it("ignores a tag name holding a control character, as a name we don't have", async () => {
-    // As Scryfall's otag:ram U+0001 p finds nothing, with no warning (Nov 24, 2026).
     await expectIgnored("otag:bu\x01rn", 'no function tag is named "bu\x01rn"');
     await expectIgnored("art:squ\x01irrel", 'no art tag is named "squ\x01irrel"');
   });
 
   it("finds nothing for a tag with no taggings, with no warning", async () => {
-    // Scryfall: otag:typal-eye finds nothing, with no warning (Nov 2, 2026).
     const result = await find("otag:typal-eye");
     expect(result.cards).toEqual([]);
     expect(result.warnings).toEqual([]);
@@ -90,8 +85,6 @@ describe("otag", () => {
   });
 
   it("takes no other comparison and no pattern", async () => {
-    // Scryfall: otag!=, otag> and otag< find nothing, with no warning; otag:/dethrone/
-    // is ignored, "Unknown regular expression keyword “otag”" (Nov 2, 2026).
     await expectNameSearch("otag!=burn", "otag=burn");
     await expectIgnored("otag:/burn/", "function: takes no pattern");
   });
@@ -101,26 +94,18 @@ describe("otag", () => {
 // lower-casing, dropping accents and removing everything but letters and digits.
 describe("tag names", () => {
   it("finds a tag by its slug, label or alias, without capitals, accents or punctuation", async () => {
-    // Scryfall: otag:"modal-1/3", otag:modal13 and otag:charm find 115 cards each;
-    // otag:"dethrone effect", otag:Pseudo_Dethrone and otag:pseudodethrone 12 each
-    // (Nov 2, 2026).
     for (const text of ["otag:charm", 'otag:"modal-1/3"', "otag:modal13", "otag:CHARM"]) {
       expect(await names(text), text).toEqual(["Fire // Ice"]);
     }
     for (const text of [
-      "otag:ninjutsu-matters",
-      'otag:"ninjútsu matters"',
-      "otag:NinjutsuMatters",
-      "otag:ninjutsu_matters",
-      "otag:忍術",
+      ...["otag:ninjutsu-matters", 'otag:"ninjútsu matters"', "otag:NinjutsuMatters"],
+      ...["otag:ninjutsu_matters", "otag:忍術"],
     ]) {
       expect(await names(text), text).toEqual(["Agents of HYDRA"]);
     }
   });
 
   it("finds a tag by its label or alias, with its child tags", async () => {
-    // Scryfall: otag:SacrificeMatters, otag:"sacrifice matters" and otag:"thank you for
-    // your sacrifice" find 136 cards each (Nov 2, 2026), all through its child tags.
     for (const text of [
       'otag:"sacrifice matters"',
       "otag:SacrificeMatters",
@@ -132,15 +117,12 @@ describe("tag names", () => {
   });
 
   it("matches the whole name, not part of it", async () => {
-    // Scryfall: otag:pseudo-dethron finds nothing (Nov 2, 2026).
     await expectIgnored("otag:charms", 'no function tag is named "charms"');
     await expectIgnored("otag:modal", 'no function tag is named "modal"');
     await expectIgnored('otag:"-"', 'no function tag is named "-"');
   });
 
   it("finds no art tag by its name", async () => {
-    // Scryfall: otag:doppelganger and otag:絶対領域 find nothing, art:doppelganger 104
-    // cards (Nov 2, 2026).
     await expectIgnored("otag:doppelganger", 'no function tag is named "doppelganger"');
     await expectIgnored("otag:doppelgänger", 'no function tag is named "doppelgänger"');
     await expectIgnored("otag:絶対領域", 'no function tag is named "絶対領域"');
@@ -153,8 +135,6 @@ describe("tag names", () => {
 // weight or annotation (decision 57; import-tags.test.ts), so neither changes results.
 describe("otag with child tags", () => {
   it("finds the cards of the tags under it, down to the deepest level", async () => {
-    // Scryfall: otag:tutor-enchantment finds 37 cards, its 16 direct taggings and its
-    // descendants' over 3 levels (Nov 1, 2026).
     expect(await names("otag:removal")).toEqual([
       "Abrupt Decay",
       "Firebolt",
@@ -166,7 +146,6 @@ describe("otag with child tags", () => {
   });
 
   it("finds its children's cards for a tag with no taggings of its own", async () => {
-    // Scryfall: otag:sacrifice-matters finds 136 cards, none tagged directly (Nov 1, 2026).
     expect(await names("otag:sacrifice-matters")).toEqual([
       "Westvale Abbey // Ormendahl, Profane Prince",
     ]);
@@ -204,7 +183,6 @@ describe("art", () => {
   });
 
   it("finds the pictures of the tags under it", async () => {
-    // Scryfall: art:animal finds 10,009 cards, tagging none itself (Nov 1, 2026).
     expect(await names("art:animal")).toEqual([
       "Sprouting Thrinax",
       "Ulvenwald Captive // Ulvenwald Abomination",
@@ -256,59 +234,45 @@ describe("art", () => {
 // found by its slug, label or alias, squashed (research note scryfall-tags.md §8).
 describe("art tag names", () => {
   it("finds a tag by an alias with an apostrophe, however it is spelled", async () => {
-    // Scryfall: art:"kolaghan's clan", art:kolaghans-clan, art:kolaghan-s-clan and
-    // art:kolaghanclan find 46 cards each (Nov 1, 2026).
     for (const text of [
-      `art:"kolaghan's clan"`,
-      "art:kolaghans-clan",
-      "art:kolaghan-s-clan",
-      "art:kolaghanclan",
-      "art:kolaghan-clan",
+      ...[`art:"kolaghan's clan"`, "art:kolaghans-clan", "art:kolaghan-s-clan"],
+      ...["art:kolaghanclan", "art:kolaghan-clan"],
     ]) {
       expect(await names(text), text).toEqual(["Boltwing Marauder"]);
     }
   });
 
   it("finds a tag by its accented label, with or without the accent", async () => {
-    // Scryfall: art:doppelgänger and art:doppelganger find 104 cards each (Nov 1, 2026).
     for (const text of ["art:doppelganger", "art:doppelgänger", "art:Doppel-Ganger"]) {
       expect(await names(text), text).toEqual(["Glint-Eye Nephilim"]);
     }
   });
 
   it("finds a tag by an alias in another alphabet", async () => {
-    // Scryfall: art:絶対領域 finds 227 cards, as art:zettai-ryoiki (Nov 1, 2026).
     expect(await names("art:絶対領域")).toEqual(["Agent Venom"]);
   });
 
   it("finds an alias's tag with its child tags", async () => {
-    // Scryfall: art:chipmunk finds 199 cards, as art:squirrel (Nov 1, 2026).
     expect(await names("art:chipmunk")).toEqual(["Sprouting Thrinax"]);
   });
 
   it("finds both tags whose names squash the same", async () => {
-    // Scryfall: art:sundial and art:sun-dial find 8 cards each (Nov 1, 2026).
     for (const text of ["art:sundial", "art:sun-dial"]) {
       expect(await names(text), text).toEqual(["Aether Vial", "Azorius Signet"]);
     }
   });
 
   it("finds only the art tag of a name both kinds use", async () => {
-    // Scryfall: otag:brainstorm finds 16 cards, art:brainstorm 2 (Nov 1, 2026).
     expect(await names("art:burn")).toEqual(["Boltwing Marauder"]);
     expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
   });
 
   it("ignores a function tag's name, with a warning", async () => {
-    // Scryfall: art:pseudo-dethrone finds nothing (Nov 2, 2026).
     await expectIgnored("art:charm", 'no art tag is named "charm"');
     await expectIgnored('art:"modal-1/3"', 'no art tag is named "modal-1/3"');
   });
 
   it("forgets a tag's old slug once the tag import renames it", async () => {
-    // Scryfall: art:heartwood finds nothing since its tag became heartwood-location on
-    // Oct 28, 2026 (Nov 1, 2026). The art tag file loaded through the tag import, then
-    // a day later with the tag renamed, its ID kept.
     await resetTags(database);
     const heartwood = (slug: string, label: string) =>
       JSON.stringify({
@@ -402,10 +366,7 @@ describe("hidden tags", () => {
     ];
     for (const { text, id, reason } of hidden) {
       const result = await findHiding(`!"Wasteland" ${text}`, [id]);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Wasteland"]);
+      expect(cardNames(result), text).toEqual(["Wasteland"]);
       const span = placeAfter('!"Wasteland" ', text);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
@@ -436,14 +397,11 @@ describe("hidden tags", () => {
     const sundial = tagId("art", "sundial");
     for (const text of ["art:sundial", "art:sun-dial"]) {
       const result = await findHiding(text, [sundial]);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Azorius Signet"]);
+      expect(cardNames(result), text).toEqual(["Azorius Signet"]);
       expect(result.warnings, text).toEqual([]);
     }
     const both = await findHiding('!"Wasteland" art:sundial', [sundial, tagId("art", "sun-dial")]);
-    expect(both.cards.map((card) => card.name)).toEqual(["Wasteland"]);
+    expect(cardNames(both)).toEqual(["Wasteland"]);
     expect(both.warnings).toEqual([
       {
         text: "art:sundial",

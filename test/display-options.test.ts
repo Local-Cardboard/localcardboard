@@ -65,30 +65,21 @@ describe("include:extras", () => {
   });
 
   it("shows extras, by extra too, in any capitals, wherever it sits", () => {
-    // Scryfall: t:pest include:extra and t:pest INCLUDE:EXTRAS give the 11 of t:pest
-    // include:extras (Oct 30, 2026).
     for (const text of [
-      "t:pest include:extras",
-      "t:pest include:extra",
-      "t:pest INCLUDE:EXTRAS",
-      "t:pest include:Extras",
-      "include:extras !Lhurgoyf or !Dragon",
-      "!Lhurgoyf or !Dragon include:extras",
+      ...["t:pest include:extras", "t:pest include:extra", "t:pest INCLUDE:EXTRAS"],
+      ...["t:pest include:Extras", "include:extras !Lhurgoyf or !Dragon"],
+      ...["!Lhurgoyf or !Dragon include:extras"],
     ]) {
       expect(readDisplayOptions(text).extrasShown, text).toBe(true);
     }
   });
 
   it("can't be negated: with a minus sign it still shows extras, as on Scryfall", () => {
-    // Scryfall: t:pest -include:extras gives the 11 of t:pest include:extras, with no
-    // warning (Oct 30, 2026).
     expect(readDisplayOptions("t:pest -include:extras").extrasShown).toBe(true);
   });
 });
 
 describe("include: with another comparison than :", () => {
-  // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026), and
-  // reads no option word typed with another comparison than : as one (Nov 2, 2026).
   const typedOtherwise = ["=", "!=", "<", "<=", ">", ">="].flatMap((comparison) =>
     ["unstocked", "extras"].map((value) => `include${comparison}${value}`),
   );
@@ -123,8 +114,6 @@ describe("include: with another comparison than :", () => {
 
 describe("display options inside brackets", () => {
   it("are reported at any depth, negated or not, whatever the value", () => {
-    // Scryfall answers each of these with no cards and "Display options may not be
-    // specified inside parentheses." (include: Oct 31, the rest Nov 2, 2026).
     const reported: Record<string, string> = {
       "!Lhurgoyf (include:extras)": "include:extras",
       "!Lhurgoyf or (include:extras)": "include:extras",
@@ -171,9 +160,6 @@ describe("display options inside brackets", () => {
   });
 
   it("aren't reported when typed with another comparison than :", () => {
-    // Scryfall reads `prefer=oldest` as no display option: inside brackets as outside it
-    // ignores it, "Unknown keyword “prefer”", and finds nothing for `prefer>oldest` and
-    // `direction!=asc` (Nov 2, 2026).
     for (const text of [
       "(t:goblin order=cmc)",
       "(prefer=oldest)",
@@ -185,8 +171,6 @@ describe("display options inside brackets", () => {
   });
 
   it("leave cheapest: alone, which Scryfall searches inside brackets", () => {
-    // Scryfall finds the 8 Pests for `t:pest (cheapest:usd)` (Nov 2, 2026): a test of
-    // the printing (#144), not a display option.
     expect(bracketed("t:pest (cheapest:usd)")).toEqual([]);
   });
 });
@@ -203,21 +187,15 @@ describe("order:", () => {
   });
 
   it("counts wherever it sits, with a minus sign, capitals or an alias, after an or too", () => {
-    // Each sorts by mana value, as on Scryfall (Nov 2, 2026; #140).
     for (const text of [
-      "t:instant order:cmc",
-      "t:instant -order:cmc",
-      "t:instant order:CMC",
-      "t:instant sort:cmc",
-      "t:instant order:mv",
-      "t:instant order:cmc or t:goblin",
+      ...["t:instant order:cmc", "t:instant -order:cmc", "t:instant order:CMC"],
+      ...["t:instant sort:cmc", "t:instant order:mv", "t:instant order:cmc or t:goblin"],
     ]) {
       expect(readDisplayOptions(text).order, text).toBe("cmc");
     }
   });
 
   it("counts the last one, and a later one replaces the ones before it", () => {
-    // Scryfall counts the last one, with no warning (Nov 2, 2026).
     expect(readDisplayOptions("t:instant order:name order:cmc").order).toBe("cmc");
     expect(replaced("t:instant order:name order:cmc")).toEqual(["order:name"]);
     expect(readDisplayOptions("t:instant order:cmc sort:name").order).toBe("name");
@@ -234,7 +212,6 @@ describe("order:", () => {
 
 describe("direction:", () => {
   it("is each sort's own direction without it, as Scryfall's auto", () => {
-    // Measured on Scryfall for each sort (Nov 2, 2026; #140–#146), shopprice our own.
     const directions: Record<string, string> = {
       name: "asc",
       cmc: "asc",
@@ -292,9 +269,6 @@ describe("prefer:", () => {
   });
 
   it("reads its value without underscores and hyphens, but not its name", () => {
-    // Scryfall: !"Lightning Bolt" prefer:old_est shows prefer:oldest's lea 161, and
-    // prefer:usd_low and prefer:u-s-d-low prefer:usd-low's plst CLB-187, with no
-    // warning; pre_fer:oldest is ignored ("Unknown keyword “pre_fer”"; Nov 23, 2026).
     expect(readDisplayOptions("bolt prefer:old_est").prefer).toBe("oldest");
     expect(readDisplayOptions("bolt prefer:usd_low").prefer).toBe("usd-low");
     expect(readDisplayOptions("bolt prefer:U-S-D-Low").prefer).toBe("usd-low");
@@ -303,19 +277,8 @@ describe("prefer:", () => {
   });
 
   it("reads its value without a dot, a dash or a quote mark, but keeps a space (#608)", () => {
-    // Scryfall: !"Lightning Bolt" prefer:old.est, old–est, old—est, old"est, old'est,
-    // old’est, .oldest and OLD.EST show prefer:oldest's lea 161 with no warning;
-    // prefer:old,est, old!est and old·est are ignored ("Unknown preference mode"), and
-    // prefer:'old est' shows Lightning Bolt fca 40, as prefer:old est does (Nov 24, 2026).
     for (const value of [
-      "old.est",
-      "old–est",
-      "old—est",
-      'old"est',
-      "old'est",
-      "old’est",
-      ".oldest",
-      "OLD.EST",
+      ...["old.est", "old–est", "old—est", 'old"est', "old'est", "old’est", ".oldest", "OLD.EST"],
     ]) {
       expect(readDisplayOptions(`bolt prefer:${value}`).prefer, value).toBe("oldest");
     }
@@ -351,9 +314,6 @@ describe("unique:", () => {
   });
 
   it("art shows extras, even one a later unique: replaces", () => {
-    // Scryfall: t:pest unique:art gives the Pest tokens among its 15 artworks, and t:pest
-    // unique:art unique:prints 23 printings to t:pest unique:prints' 14 (Nov 2, 2026;
-    // decision 55).
     expect(readDisplayOptions("t:pest unique:art").extrasShown).toBe(true);
     expect(readDisplayOptions("t:pest @@").extrasShown).toBe(true);
     expect(readDisplayOptions("t:pest unique:art unique:prints").extrasShown).toBe(true);
@@ -381,16 +341,6 @@ describe("a later display option", () => {
 
 describe("a value in quotes", () => {
   it("is ignored for unique:, order:, direction: and include:, in any quote mark", () => {
-    // Scryfall keeps the quote marks in the value, which no value of these has: t:pest
-    // unique:"prints" gives t:pest's 8 cards, not unique:prints' 14, with "Unknown unique
-    // mode “"prints"” was ignored", and so do unique:'prints', unique:“prints”,
-    // unique:‘prints’, UNIQUE:"prints", unique:"PRINTS", -unique:"prints", an unclosed
-    // unique:"prints and unique:"art"; order:"cmc", order:'cmc', order:“cmc”, sort:"cmc",
-    // direction:"desc", direction:'desc', direction:“desc” and dir:"desc" are ignored
-    // ("Unknown order choice", "Unknown direction choice") and keep name order; and
-    // include:"extras", include:'extras', include:“extras” and -include:"extras" are
-    // ignored and show no extras (Nov 24, 2026). Scryfall has no include:unstocked; ours
-    // follows include:extras.
     const plain = readDisplayOptions("t:pest");
     for (const [option, word] of [
       ['unique:"prints"', "unique"],
@@ -426,15 +376,12 @@ describe("a value in quotes", () => {
   });
 
   it("counts for nothing: the one before it stays", () => {
-    // Scryfall: t:pest unique:prints unique:"prints" gives unique:prints' 14 (Nov 24, 2026).
     expect(readDisplayOptions('t:pest unique:prints unique:"prints"').unique).toBe("prints");
     expect(replaced('t:pest unique:prints unique:"prints"')).toEqual([]);
     expect(readDisplayOptions('t:pest order:cmc order:"usd"').order).toBe("cmc");
   });
 
   it("is read for prefer:, as Scryfall reads it", () => {
-    // Scryfall: !"Lightning Bolt" prefer:"oldest", prefer:'oldest' and prefer:“oldest”
-    // show prefer:oldest's lea 161, with no warning (Nov 24, 2026).
     for (const option of ['prefer:"oldest"', "prefer:'oldest'", "prefer:“oldest”"]) {
       expect(readDisplayOptions(`bolt ${option}`).prefer, option).toBe("oldest");
     }
@@ -443,16 +390,10 @@ describe("a value in quotes", () => {
 
 describe("what's left to search", () => {
   it("is nothing for display options alone", () => {
-    // Scryfall: "All of your terms were ignored." (Nov 2, 2026).
     for (const text of [
-      "order:cmc",
-      "direction:desc include:unstocked",
-      "-order:cmc dir:asc",
-      "prefer:oldest include:unstocked",
-      "unique:prints include:unstocked",
-      "++",
-      "unique:cards",
-      "order:cmc or include:extras",
+      ...["order:cmc", "direction:desc include:unstocked", "-order:cmc dir:asc"],
+      ...["prefer:oldest include:unstocked", "unique:prints include:unstocked", "++"],
+      ...["unique:cards", "order:cmc or include:extras"],
     ]) {
       expect(withoutDisplayOptions(readAnyLength(text).root), text).toBeNull();
     }

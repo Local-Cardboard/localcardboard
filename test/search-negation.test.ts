@@ -240,50 +240,18 @@ describe("a search term and its negation", () => {
 
   // One copy per stocked printing so pair and NOT(pair) partition the stocked rows.
   it("together find every stocked copy once for every copy word's pair condition", async () => {
-    await loadStock(database, [
-      {
-        shop: "test-downtown",
-        scryfallId: printingId("Shock"),
-        finish: "nonfoil",
-        lang: "en",
-        shopPrice: null,
-      },
-      {
-        shop: "test-downtown",
-        scryfallId: printingId("Lightning Bolt", "m11"),
-        finish: "foil",
-        lang: "en",
-        shopPrice: "2.00",
-      },
-      {
-        shop: "test-downtown",
-        scryfallId: idIn(copyLines, "Swords to Plowshares"),
-        finish: "etched",
-        lang: "ja",
-        shopPrice: "10.00",
-      },
-      {
-        shop: "test-downtown",
-        scryfallId: printingId("Boltwing Marauder"),
-        finish: "nonfoil",
-        lang: "en",
-        shopPrice: "3.00",
-      },
-      {
-        shop: "test-midtown",
-        scryfallId: idIn(statsLines, "Tarmogoyf"),
-        finish: "nonfoil",
-        lang: "en",
-        shopPrice: null,
-      },
-      {
-        shop: "test-downtown",
-        scryfallId: TWO_CARD_REVERSIBLE_ID,
-        finish: "nonfoil",
-        lang: "en",
-        shopPrice: null,
-      },
-    ]);
+    const copies = [
+      ["test-downtown", printingId("Shock"), "nonfoil", "en", null],
+      ["test-downtown", printingId("Lightning Bolt", "m11"), "foil", "en", "2.00"],
+      ["test-downtown", idIn(copyLines, "Swords to Plowshares"), "etched", "ja", "10.00"],
+      ["test-downtown", printingId("Boltwing Marauder"), "nonfoil", "en", "3.00"],
+      ["test-midtown", idIn(statsLines, "Tarmogoyf"), "nonfoil", "en", null],
+      ["test-downtown", TWO_CARD_REVERSIBLE_ID, "nonfoil", "en", null],
+    ] as const;
+    const lines = copies.map(([shop, scryfallId, finish, lang, shopPrice]) => {
+      return { shop, scryfallId, finish, lang, shopPrice };
+    });
+    await loadStock(database, lines);
     const stocked = { includeUnstocked: false, expectNoWarnings: true };
     const everyStocked = await everyPrinting("-is:contentwarning", stocked);
     expect(everyStocked).toHaveLength(6);

@@ -109,7 +109,6 @@ describe("include:unstocked", () => {
   });
 
   it("typed with another comparison than : is ignored with a warning, and the switch rewrites it", async () => {
-    // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026).
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     const typed = "shock or firebolt include=unstocked";
     expect(await find(typed)).toMatchObject({
