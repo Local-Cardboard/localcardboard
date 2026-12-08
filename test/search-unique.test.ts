@@ -51,7 +51,6 @@ describe("unique:prints", () => {
   it("shows every matching printing as a result of its own", async () => {
     expect(await shownBolts("")).toEqual(["m11 149"]);
     expect(await shownBolts("unique:prints")).toEqual(["m11 149", "lea 161"]);
-    // ++ is Scryfall's old spelling, and printings another (Nov 2, 2026).
     expect(await shownBolts("++")).toEqual(["m11 149", "lea 161"]);
     expect(await shownBolts("unique:printings")).toEqual(["m11 149", "lea 161"]);
     expect(await shownBolts("unique:PRINTS")).toEqual(["m11 149", "lea 161"]);
@@ -180,8 +179,6 @@ describe("unique:", () => {
   });
 
   it("ignores a value it doesn't know, and takes only a colon", async () => {
-    // Scryfall: "Unknown unique mode “foo” was ignored", "Unknown keyword “unique”" for
-    // unique=prints, and nothing, with no warning, for unique>prints (Nov 2, 2026).
     await expectIgnored("unique:foo", 'unknown value "foo" for unique:');
     await expectIgnored("unique=prints", 'unique: takes only ":"');
     await expectNameSearch("unique>prints", "uniqueprints");
@@ -208,7 +205,6 @@ describe("unique:art", () => {
     await loadPrintings(database, [zza, zzb]);
     expect(await shownBolts("unique:prints")).toEqual(["zzb s2", "zza s1", "m11 149", "lea 161"]);
     expect(await shownBolts("unique:art")).toEqual(["zzb s2", "zza s1", "lea 161"]);
-    // @@ is Scryfall's old spelling, and arts another (Nov 2, 2026).
     for (const text of ["@@", "unique:arts", "unique:ART", "-unique:art"]) {
       expect(await shownBolts(text), text).toEqual(["zzb s2", "zza s1", "lea 161"]);
     }
@@ -255,9 +251,6 @@ describe("unique:art", () => {
     expect(await counts("unique:art include:unstocked")).toEqual({ total: 4, leftOut: 0 });
   });
 
-  // As Scryfall: !"Legion's Landing" gives 2 artworks of 4 printings, its pxtc printing
-  // having a back of its own; !"Huatli, Poet of Unity" 4, its art-series card apart from
-  // lci 189, whose front it shares (Nov 2, 2026).
   it("tells a two-faced printing's artworks apart by every face", async () => {
     const invasion = searchLine("Invasion of Zendikar // Awakened Skyclave");
     type Face = Record<string, unknown>;
@@ -276,8 +269,6 @@ describe("unique:art", () => {
     expect(result.cards.map((card) => card.printing.setCode)).toEqual(["zza", "zzb"]);
   });
 
-  // As Scryfall: Unstable's double-faced Spirit token (tust 3), its one picture on both
-  // faces, is apart from the Spirit token with that picture (tsoi 3; Nov 2, 2026).
   it("tells a two-faced printing with one picture on both faces from a one-faced one", async () => {
     const invasion = searchLine("Invasion of Zendikar // Awakened Skyclave");
     type Face = Record<string, unknown>;
@@ -297,7 +288,6 @@ describe("unique:art", () => {
     ]);
   });
 
-  // As Scryfall: Woodland Liege and the Beasts front card share one artwork (Nov 2, 2026).
   it("is one result for an artwork two cards share", async () => {
     const shock = searchLine("Shock");
     // An older Shock printing with m11's art: m11, the newer, stands for that art.
@@ -312,9 +302,6 @@ describe("unique:art", () => {
     ]);
   });
 
-  // As Scryfall: not:illustration unique:art gives 1 of 764 printings, and
-  // (!Whiteout or !Punchcard) unique:art 4, Whiteout's mb2 77 among Punchcard's (Nov 2,
-  // 2026).
   it("is one result for every printing with no art, whatever its card", async () => {
     const shock = searchLine("Shock");
     await loadPrintings(database, [
@@ -330,9 +317,6 @@ describe("unique:art", () => {
     ]);
   });
 
-  // Scryfall's unique:art shows extras, as include:extras does: t:pest unique:art gives
-  // 15 artworks, the Pest tokens and Bin Chicken among them, and t:pest unique:art
-  // unique:prints 23 printings, where t:pest unique:prints gives 14 (Nov 2, 2026).
   it("shows extras, as include:extras does", async () => {
     const artSeries = bolt(4, "zzd", "2021-01-01", {
       layout: "art_series",

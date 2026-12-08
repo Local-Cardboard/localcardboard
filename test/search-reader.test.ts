@@ -113,19 +113,10 @@ describe("reading search text", () => {
     expect(only("!fire")).toMatchObject({ value: "fire", form: "plain", exact: true });
   });
 
-  // Scryfall (Nov 23, 2026): !"Lightning Bolt", !“Lightning Bolt”, !'Lightning Bolt',
-  // !‘Lightning Bolt’, !“Lightning Bolt", !”Lightning Bolt“ and !‘Lightning Bolt' each
-  // find 2 cards, and !'Lightning Bolt", !"Lightning Bolt' and !“Lightning Bolt’ none.
-  // !'Henzie "Toolbox" Torre' and !“Urza's Saga” each find the card, and !'Urza's Saga'
-  // and !“Henzie "Toolbox" Torre” don't.
   it("reads curly and single quotes as quotes: one of a kind opens, the next of that kind closes", () => {
     for (const text of [
-      "!“Lightning Bolt”",
-      "!'Lightning Bolt'",
-      "!‘Lightning Bolt’",
-      '!“Lightning Bolt"',
-      "!”Lightning Bolt“",
-      "!‘Lightning Bolt'",
+      ...["!“Lightning Bolt”", "!'Lightning Bolt'", "!‘Lightning Bolt’", '!“Lightning Bolt"'],
+      ...["!”Lightning Bolt“", "!‘Lightning Bolt'"],
     ]) {
       expect(only(text), text).toMatchObject({
         value: "Lightning Bolt",
@@ -142,11 +133,6 @@ describe("reading search text", () => {
     expect(read('!“Henzie "Toolbox" Torre”').terms[0]).toMatchObject({ value: "Henzie " });
   });
 
-  // Scryfall (Nov 23, 2026): 'cause or bolt, ‘cause or bolt, “cause or bolt and
-  // "cause or bolt each find the 47 cards cause or bolt finds; o:'em t:sorcery
-  // date<2026-11-01 and t:sorcery date<2026-11-01 o:'em find Light 'Em Up, and o:'em up
-  // finds it too. With a mark of the kind later, the quote opens: 'cause or bolt o:don't,
-  // ‘cause or bolt o:don’t and “cause or bolt o:"don't" find nothing.
   it("reads a quote mark with no mark of its kind after it as part of the word", () => {
     expect(outline(read("'cause or bolt").root)).toBe("or(name:'cause, name:bolt)");
     expect(outline(read("“cause or bolt").root)).toBe("or(name:“cause, name:bolt)");
@@ -173,9 +159,6 @@ describe("reading search text", () => {
     );
   });
 
-  // Scryfall (Nov 23, 2026): o:don't t:instant finds the 88 cards o:"don't" t:instant
-  // does, urza's the 31 "urza's" does, and !„Lightning Bolt“, !«Lightning Bolt» and
-  // !`Lightning Bolt` find nothing.
   it("reads an apostrophe inside a word, and other marks, as part of the word", () => {
     expect(only("o:don't")).toMatchObject({ value: "don't", form: "plain" });
     expect(outline(read("urza's saga").root)).toBe("and(name:urza's, name:saga)");
@@ -255,9 +238,6 @@ describe("reading search text", () => {
   });
 
   it("splits a number word's value where its number ends, reading the rest as more text", () => {
-    // Scryfall (Oct 30, 2026): s:atq cn:84a finds 84a to 84d, all named Urza's Power
-    // Plant; !"Signal Pest" pow=0e finds it and pow=0q doesn't; pow=0-1 finds it, as
-    // pow=0 -1 would; s:atq -(cn:84a) gives 96 printings, leaving out all four.
     expect(outline(read("cn:84a").root)).toBe("and(cn:84, name:a)");
     expect(outline(read("pow=0-1").root)).toBe("and(pow=0, -name:1)");
     expect(outline(read("cmc>=1.5e").root)).toBe("and(mv>=1.5, name:e)");
@@ -275,11 +255,6 @@ describe("reading search text", () => {
   });
 
   it("ends a number word's value after a lone star or X, as after a number", () => {
-    // Scryfall, each t:creature date<2026-11-01 (Nov 23 and 24, 2026; research note §2):
-    // pow=xx and pow=x x give the same 44 cards, pow=*x and pow=* x 44, pow=x1 and
-    // pow=x 1 none, pow=x-1 and pow=x -1 1,029, pow=xt:goblin and pow=x t:goblin 19,
-    // usd>x1 and usd>x 1 5, cn=xs and cn=x s 1; s:plst cn:XLN-178 finds nothing, where
-    // cn:"XLN-178" finds Blossom Dryad.
     expect(outline(read("pow=xx").root)).toBe("and(pow=x, name:x)");
     expect(outline(read("pow=*x").root)).toBe("and(pow=*, name:x)");
     expect(outline(read("pow=**").root)).toBe("and(pow=*, name:*)");
@@ -288,9 +263,6 @@ describe("reading search text", () => {
     expect(outline(read("pow=x-1").root)).toBe("and(pow=x, -name:1)");
     expect(outline(read("pow=xt:goblin").root)).toBe("and(pow=x, t:goblin)");
     expect(outline(read("cn:XLN-178").root)).toBe("and(cn:X, name:LN-178)");
-    // Scryfall: prints>xa and prints>x a give 14,718 cards, and so do year>xa, sets>xa,
-    // paperprints>xa, papersets>xa, illustrations>xa, artists>xa and cn>xa (Nov 24,
-    // 2026). A star ends a value as an X does (pow=*x above).
     const numberWords = [
       ...["mv", "pow", "tou", "pt", "loy", "cn", "year", "edhrec", "usd", "usdfoil"],
       ...["shopprice", "eur", "tix", "prints", "sets", "paperprints", "papersets"],
@@ -306,12 +278,6 @@ describe("reading search text", () => {
   });
 
   it("ends a number word's value after a lone Y or Z, as after a lone X (LOC-142)", () => {
-    // Scryfall, each t:creature date<2026-11-01 (Nov 27, 2026): pow=yy and pow=y y give
-    // the same 195 cards, pow=zz, pow=yz and pow=z z 38, pow=yx pow=x x's 44,
-    // pow=yt:goblin pow=x t:goblin's 19, pow=ya pow=x a's 809, pow>yy and pow>y y 2,933,
-    // usd>y1 usd>x 1's 5 and cn=ys Viscera Seer; t:pest or cn:za gives the 10 cards of
-    // cn:z a and cn:x a, and t:pest or cn:zzz t:pest's 8; s:plst cn:zen-109 and
-    // cn:ZEN-109 find nothing, where cn:"zen-109" finds Ravenous Trap (plst ZEN-109).
     expect(outline(read("pow=yy").root)).toBe("and(pow=y, name:y)");
     expect(outline(read("pow=yz").root)).toBe("and(pow=y, name:z)");
     expect(outline(read("pow=yx").root)).toBe("and(pow=y, name:x)");
@@ -328,18 +294,11 @@ describe("reading search text", () => {
       expect(outline(read(`${word}>ya`).root), word).toBe(`and(${word}>y, name:a)`);
       expect(outline(read(`${word}>=Za`).root), word).toBe(`and(${word}>=Z, name:a)`);
     }
-    // A negated word's value and a quoted one stay whole, as after an X: Scryfall's
-    // t:pest -cn:zzz and t:pest or cn:"zzz" give 11 cards, t:pest's 8 with extras.
     expect(outline(read("-cn:zzz").root)).toBe("-cn:zzz");
     expect(outline(read('cn:"zzz"').root)).toBe("cn:zzz");
   });
 
   it("ends a stat's or the mana value's value after the stat it names, by its longest spelling", () => {
-    // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): pow>toux and pow>tou x
-    // give 163 cards, as do pow>toughnessx and pow>toughness x; pow>touc and pow>tou c
-    // 1,512; pow>powtoux and pow>pt x 1; pow>loyal and pow>loy al none; tou>powerx and
-    // tou>power x 216; pow>cmca and pow>cmc a 1,109; mv>powx and mv>pow x 492; pow>xtou
-    // and pow>x tou 28.
     expect(outline(read("pow>toux").root)).toBe("and(pow>tou, name:x)");
     expect(outline(read("pow>toughnessx").root)).toBe("and(pow>toughness, name:x)");
     expect(outline(read("pow>touc").root)).toBe("and(pow>tou, name:c)");
@@ -353,8 +312,6 @@ describe("reading search text", () => {
   });
 
   it("ends every other number word's value after the stat it names", () => {
-    // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): usd>toux and usd>tou x
-    // give 223 cards, cn:toux and cn:tou x 5, prints>toux and prints>tou x 260.
     expect(outline(read("usd>toux").root)).toBe("and(usd>tou, name:x)");
     expect(outline(read("cn:toux").root)).toBe("and(cn:tou, name:x)");
     expect(outline(read("prints>toux").root)).toBe("and(prints>tou, name:x)");
@@ -364,11 +321,6 @@ describe("reading search text", () => {
   });
 
   it("ends a number word's value where its run of digits and dots ends", () => {
-    // Scryfall, each t:creature date<2026-11-01 (Nov 24, 2026): pow=.x gives the 44 cards
-    // pow=x x does, pow=.a the 809 of pow=x a, pow=..x and pow=-.x 44, pow=.-1 and pow=. -1
-    // 1,029, pow>.tou and pow>. tou 28, and pow=1..x the 98 of pow=1. x; pow=..5,
-    // pow=0..5 and pow=0.0.5 give pow=0's 1,029 and pow=0.5.5 Little Girl, where pow=. .5,
-    // pow=0.0 .5 and pow=0.5 .5 find nothing.
     expect(outline(read("pow=.x").root)).toBe("and(pow=., name:x)");
     expect(outline(read("pow=-.x").root)).toBe("and(pow=-., name:x)");
     expect(outline(read("pow=..x").root)).toBe("and(pow=.., name:x)");
@@ -389,48 +341,23 @@ describe("reading search text", () => {
   });
 
   it("keeps whole a value Scryfall doesn't split", () => {
-    // Scryfall (Oct 30, 2026): !"Shivan Dragon" s:10e, b:10e, g:10e and date=10e find
-    // it, as do !"Dark Confidant" s:2xm, oracleid:4457ed35-… (Lightning Bolt),
-    // date=2007-07-13, m:3ww (Serra Angel) and o:3rd (Rules of Acquisition); s:atq
-    // cn:"84a" finds 84a alone; edhrec<1.5 finds Sol Ring; s:prwk cn:a10 finds A10.
     for (const text of [
-      "s:10e",
-      "e:2xm",
-      "b:10e",
-      "g:10e",
-      "date=10e",
-      "date=2011e",
-      "oracleid:4457ed35-7c10-48c8-9776-456485fdf070",
-      "date=2007-07-13",
-      "m:3ww",
-      "o:3rd",
-      "t:2e",
-      "100a",
-      'cn:"84a"',
-      "edhrec<1.5",
-      "cn:a10",
-      "mv=even",
-      // Scryfall ignores pow=-xx and pow=?x ("Unknown keyword “pow”") and mv=evenx ("The
-      // value must be a number, or “even”/“odd”"), each whole (Nov 23 and 24, 2026).
-      "pow=-xx",
-      "pow=?x",
-      "mv=evenx",
+      ...["s:10e", "e:2xm", "b:10e", "g:10e", "date=10e", "date=2011e"],
+      ...["oracleid:4457ed35-7c10-48c8-9776-456485fdf070", "date=2007-07-13", "m:3ww", "o:3rd"],
+      ...["t:2e", "100a", 'cn:"84a"', "edhrec<1.5", "cn:a10", "mv=even", "pow=-xx", "pow=?x"],
+      ...["mv=evenx"],
     ]) {
       expect(read(text).terms, text).toHaveLength(1);
     }
   });
 
   it("keeps whole a number word's value after its own minus sign", () => {
-    // Scryfall (Oct 30, 2026): s:atq -cn:84a gives 99 printings, leaving out 84a alone,
-    // and t:pest -mv=2e is ignored with "The value must be a number".
     expect(outline(read("-cn:84a").root)).toBe("-cn:84a");
     expect(outline(read("-pow=xx").root)).toBe("-pow=xx");
     expect(outline(read("-mv=2e").root)).toBe("-mv=2e");
   });
 
   it("reads a colour word's value as plain text, a slash too, up to the next space", () => {
-    // Scryfall (Nov 23, 2026): t:dragon c:/b/u gives c:bu's 24 cards and c:/b u/ c:b u's
-    // 45, so a slash starts no pattern there; o:/b r/ is one pattern.
     expect(outline(read("c:/b/u").root)).toBe("c:/b/u");
     expect(outline(read("c:/b r/").root)).toBe("and(c:/b, name:r)");
     for (const text of ["c:/b/", "colour:/b/", "ID:/B/", "ci=/b/", "produces>=/wu/", "-c:/"]) {
@@ -488,31 +415,13 @@ describe("reading search text", () => {
 describe("writing search text", () => {
   it("writes parts as text that reads back to the same parts", () => {
     const texts = [
-      "bolt",
-      '!"Lightning Bolt"',
-      "-bolt",
-      "bolt or shock",
-      "(bolt or shock) -fire",
-      "a or b c",
-      "a (b or c) d",
-      "(a or b) or c",
-      "a (b c)",
-      "-(a b) or c",
-      "-(-(a or b))",
-      "a and b",
-      "  bolt   or   shock  ",
-      'o:"enters tapped" t:/land.*creature/ ft:/a\\/b/',
-      "type:creature usd>=0.5 pow>tou",
-      "not:foil -not:foil has:watermark",
-      "++ @@ -++",
-      '"lightning bolt',
-      "(bolt or shock",
-      "cube:vintage foo:bar",
-      `!'Henzie "Toolbox" Torre'`,
-      "o:“enters tapped” o:'draw a card'",
-      `'a ” b`,
-      "“cause o:'enters tapped'",
-      `'cause o:"draw a card"`,
+      ...["bolt", '!"Lightning Bolt"', "-bolt", "bolt or shock", "(bolt or shock) -fire"],
+      ...["a or b c", "a (b or c) d", "(a or b) or c", "a (b c)", "-(a b) or c", "-(-(a or b))"],
+      ...["a and b", "  bolt   or   shock  ", 'o:"enters tapped" t:/land.*creature/ ft:/a\\/b/'],
+      ...["type:creature usd>=0.5 pow>tou", "not:foil -not:foil has:watermark", "++ @@ -++"],
+      ...['"lightning bolt', "(bolt or shock", "cube:vintage foo:bar"],
+      ...[`!'Henzie "Toolbox" Torre'`, "o:“enters tapped” o:'draw a card'", `'a ” b`],
+      ...["“cause o:'enters tapped'", `'cause o:"draw a card"`],
     ];
     for (const text of texts) {
       const first = read(text).root;
@@ -814,12 +723,7 @@ describe("search words", () => {
 
   it("searches a name for an unsupported comparison and keeps the warnings for shops", () => {
     for (const text of [
-      "s>roe",
-      "a<avon",
-      "is!=contentwarning",
-      'display>""',
-      "cube>foo",
-      "lore>bar",
+      ...["s>roe", "a<avon", "is!=contentwarning", 'display>""', "cube>foo", "lore>bar"],
     ]) {
       expect(only(text).treatment.kind, text).toBe("searched");
       expect(writeSearch(read(text).root), text).toBe(text);
@@ -858,13 +762,6 @@ describe("search words", () => {
     ]);
   });
 
-  // Scryfall reads a type line, text or name word with any comparison but : and = as the
-  // name word of the whole term, as it reads a number word's quoted value: after
-  // t:creature date<2026-11-01, t>goblin, T>goblin, t>'goblin' and t>"gob lin" give the 6
-  // cards of tgoblin, t>"" and t<"" the 12,053 of t, type>"" 9, o>ath 14, fo>g 12, kw>""
-  // 85, ft>"" 881 and name>"" 21, and t>="", t!=goblin and name<bolt nothing, where t:""
-  // and o:"" are ignored, "Unknown keyword “t”" (Nov 27, 2026; LOC-138). A pattern after
-  // such a comparison is a name word of its own (below).
   it("reads a text or name word with a comparison it doesn't take as a name word", () => {
     for (const typed of ["t", "T", "type", "o", "oracle", "fo", "kw", "ft", "flavor", "name"]) {
       for (const comparison of ["!=", "<", "<=", ">", ">="]) {
@@ -883,27 +780,10 @@ describe("search words", () => {
     }
   });
 
-  // Scryfall reads such a word and comparison with no value as their name word, and a
-  // pattern after them as a name word of its own: after t:creature date<2026-11-01, t>
-  // gives the 12,053 cards of t, -t> the 6,281 of -t, name> 21 and pow> 19; t>/goblin/
-  // the 97 of t /goblin/, -t>/goblin/ the 113 of -t /goblin/, (t>/goblin/ or
-  // t:legendary) 3,646, o>/ath/ 301 and pow>/er/ 19; and t>=/goblin/ and kw>/fly/
-  // nothing, as no name holds t= (Nov 27, 2026; LOC-167).
   it("reads such a word and comparison with no value as a name word, and a pattern after them as a name word of its own", () => {
     for (const text of [
-      "t>",
-      "T>",
-      "-t>",
-      "name>",
-      "o<",
-      "kw!=",
-      "t>=",
-      "pow>",
-      "pow>=",
-      "cn>",
-      "s>",
-      "is>",
-      "not>",
+      ...["t>", "T>", "-t>", "name>", "o<", "kw!=", "t>=", "pow>", "pow>=", "cn>", "s>", "is>"],
+      ...["not>"],
     ]) {
       expect(read(text).skipped, text).toEqual([]);
       expect(only(text), text).toMatchObject({
@@ -933,10 +813,6 @@ describe("search words", () => {
     expect(only("t:/goblin/")).toMatchObject({ comparison: ":", value: "goblin", form: "regex" });
   });
 
-  // Scryfall reads no number word's quoted value as a number: with : or = it ignores the
-  // term, and with any other comparison the term finds nothing, with no warning. cn:
-  // matches it as a whole collector number, mv: reads even and odd in it, and date: reads
-  // it as a date (Nov 24, 2026; research note §2).
   it("reads no number word's quoted value as a number", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "year", "edhrec"],
@@ -959,33 +835,18 @@ describe("search words", () => {
       }
     }
     for (const text of [
-      'cn:"84a"',
-      'number="2461449601"',
-      'cn>"104"',
-      'date:"2021"',
-      'mv:"EVEN"',
-      "cmc='odd'",
-      'mv!="even"',
+      ...['cn:"84a"', 'number="2461449601"', 'cn>"104"', 'date:"2021"', 'mv:"EVEN"', "cmc='odd'"],
+      ...['mv!="even"'],
     ]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
     expect(only('mv="ev"').treatment).toEqual({ kind: "unknown", reason: 'mv: "ev" is in quotes' });
-    // With any other comparison the term is a name word, so eur and tix need no prices
-    // for it: t:creature date<2026-11-01 eur>"." gives the name word eur's 35 cards
-    // (Nov 26, 2026), where eur="1" is ignored there too.
     for (const text of ['eur>"1"', "tix<'.'", 'eur!="1"']) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
     expect(only('eur="1"').treatment).toMatchObject({ kind: "no-data" });
   });
 
-  // Scryfall reads a number word's plain value that is no number or stat as it reads a
-  // quoted one: after t:creature date<2026-11-01, pow>er, pow<er, POW>er, pow>-er and
-  // pow>e.r give the 17 cards of the name word power, cn>ish Arctic Nishoba, and pow>=er,
-  // pow!=er, pow>+er, usd>abc, edhrec>abc, mv>even, mv<odd and mv>"even" nothing, as no
-  // name holds pow=er, pow+er, usdabc, edhrecabc, mveven or mvodd, each with no warning;
-  // pow:er and pow=er are ignored, "Unknown keyword “pow”", and pow>pow and mv>mv, "The
-  // sides of your comparison must be different" (Nov 27, 2026; LOC-69).
   it("reads a number word's plain value that is no number or stat as a name word", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
@@ -1016,11 +877,6 @@ describe("search words", () => {
     expect(only('mv!="even"').treatment).toEqual({ kind: "searched" });
   });
 
-  // Empty quotes are a quoted value like any other: after t:creature date<2026-11-01,
-  // pow>"", pow<"", pow>'' and pow>“” give the name word pow's 19 cards and mv>"" mv's 11,
-  // as pow>"." and mv>"." do, and pow:"", pow="", mv:"", cn:"" and cn="" are ignored
-  // with "Unknown keyword" (Nov 27, 2026; LOC-70). date: still skips them, as date>"" is
-  // ignored there too, and so do t: and o:, as t:"" and o:"" are.
   it("reads a number word's empty quotes as its value with any comparison but : and =", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
@@ -1052,8 +908,6 @@ describe("search words", () => {
         [text, "has no value"],
       ]);
     }
-    // An unpaired quote is punctuation in a name word. Scryfall finds the same
-    // cards for pow>" and pow, and ignores pow:" (Nov 27, 2026).
     expect(only('pow>"')).toMatchObject({
       value: '"',
       form: "plain",
@@ -1064,9 +918,6 @@ describe("search words", () => {
     ]);
   });
 
-  // Scryfall ignores each number word's value past 2,461,449,600 either side of 0, with
-  // "Value out of range": each word with =, pow with every comparison (Nov 23, 2026;
-  // research note §2).
   it("ignores a number word's value out of Scryfall's range", () => {
     const typedWords = [
       ...["mv", "cmc", "pow", "POW", "power", "tou", "pt", "loy", "cn", "number", "year"],
@@ -1110,12 +961,6 @@ describe("search words", () => {
   });
 
   it("reads a lone star or X as a number in every number word", () => {
-    // Scryfall reads one as 0, each t:creature date<2026-11-01 (Nov 24, 2026): usd>x,
-    // USD>X and usd>* give the 18,281 cards usd>0 does, edhrec>x the 18,025 of edhrec>0,
-    // usdfoil>x the 15,836 of usdfoil>0, cn=x and cn:x the 1 of cn=0, and year>x,
-    // prints>x, sets>x, paperprints>x, papersets>x, artists>x and illustrations>x all
-    // 18,288. usd>-x finds nothing there, with no warning, as the name word usdx does
-    // (research note §2; LOC-69).
     const typedWords = [
       ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
       ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
@@ -1132,12 +977,6 @@ describe("search words", () => {
   });
 
   it("reads a lone Y or Z as a number in every number word, as a lone X (LOC-142)", () => {
-    // Scryfall reads one as 0, each t:creature date<2026-11-01 (Nov 27, 2026): pow=y,
-    // pow=z, pow=Y, pow=Z and power=y give the 1,029 cards pow=x does, tou=y and
-    // toughness=z tou=0's 423, pt=y and powtou=Z pt=0's 398, mv=z, manavalue=y and cmc=z
-    // mv=0's 37, and cn=y, cn=z, cn:Y, number=z and collector:z Viscera Seer alone, as
-    // cn=0 does; pow=w is ignored, "Unknown keyword “pow”" (research note §2, "Where a
-    // number word's value ends", LOC-142).
     const typedWords = [
       ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
       ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
@@ -1157,13 +996,6 @@ describe("search words", () => {
   });
 
   it("reads a run of digits and dots as a number in every number word", () => {
-    // Scryfall reads the run's leading number, or 0 where it has none, each t:creature
-    // date<2026-11-01 (Nov 24, 2026): usd>. and usd>..5 give the 18,281 cards usd>0
-    // does, edhrec>. the 18,025 of edhrec>0, usdfoil>. the 15,836 of usdfoil>0, cn=.,
-    // cn=-. and cn=..5 the 1 of cn=0, and year>., year>-. and artists>. all 18,288;
-    // prints<=., sets<=., paperprints<=., papersets<=. and illustrations<=. find nothing.
-    // t:pest pow=99999999999.5.5 and pow=2461449600.1.1 are ignored with "Value out of
-    // range", and pow=2461449600.0.1 finds nothing, with no warning.
     const typedWords = [
       ...["mv", "cmc", "pow", "power", "tou", "pt", "loy", "cn", "number", "year"],
       ...["edhrec", "prints", "sets", "paperprints", "papersets", "artists", "illustrations"],
@@ -1193,12 +1025,7 @@ describe("search words", () => {
 
   it("searches names, exact names and is:contentwarning", () => {
     for (const text of [
-      "bolt",
-      '"lightning bolt"',
-      "!fire",
-      "name:bolt",
-      "name=bolt",
-      "is:contentwarning",
+      ...["bolt", '"lightning bolt"', "!fire", "name:bolt", "name=bolt", "is:contentwarning"],
     ]) {
       expect(only(text).treatment, text).toEqual({ kind: "searched" });
     }
@@ -1206,14 +1033,8 @@ describe("search words", () => {
   });
 });
 
-// Scryfall drops each `_` and `-` from some words' names and some words' values, but
-// not two hyphens together, and takes short spellings of some is: values (research note
-// §2, "Underscores, hyphens and short spellings"; measured Nov 23 and 24, 2026, #581).
 describe("underscores, hyphens and short spellings", () => {
   it("reads the name of a word Scryfall reads without them", () => {
-    // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and flavor-:x
-    // give ft:x's 2 cards; t:pest ty-pe:legendary and t-:legendary t:legendary's 3;
-    // t:pest set_type:expansion, set-type:expansion and settype:expansion st:expansion's 7.
     const read: [string, string][] = [
       ["na_me:signal", "name"],
       ["ty_pe:legendary", "t"],
@@ -1266,37 +1087,12 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("ignores the name of any other word with them in it, as an unknown word", () => {
-    // Scryfall: "Unknown keyword “po_w”", and so on; mana_value=3 and cm_c=3 are ignored
-    // with "The value must be a number". With > or < an unknown word is a name word of its
-    // whole text, which finds nothing (#650).
     const unknown = [
-      "i_d:b",
-      "c_:b",
-      "co_lor:b",
-      "colo-r:b",
-      "ma_na:b",
-      "devo_tion:b",
-      "pro_duces:w",
-      "po_w=1",
-      "pow_er=1",
-      "to_u=1",
-      "p_t=2",
-      "lo_y=3",
-      "mana_value=3",
-      "cm_c=3",
-      "collector_number:1",
-      "ra_rity:mythic",
-      "h_as:surgefoil",
-      "n-ot:surgefoil",
-      "i-s:surgefoil",
-      "_is:surgefoil",
-      "is_:surgefoil",
-      "incl_ude:extras",
-      "uni_que:prints",
-      "or_der:cmc",
-      "dir_ection:desc",
-      "pre_fer:oldest",
-      "dis_play:text",
+      ...["i_d:b", "c_:b", "co_lor:b", "colo-r:b", "ma_na:b", "devo_tion:b", "pro_duces:w"],
+      ...["po_w=1", "pow_er=1", "to_u=1", "p_t=2", "lo_y=3", "mana_value=3", "cm_c=3"],
+      ...["collector_number:1", "ra_rity:mythic", "h_as:surgefoil", "n-ot:surgefoil"],
+      ...["i-s:surgefoil", "_is:surgefoil", "is_:surgefoil", "incl_ude:extras", "uni_que:prints"],
+      ...["or_der:cmc", "dir_ection:desc", "pre_fer:oldest", "dis_play:text"],
     ];
     for (const text of unknown) {
       const term = only(text);
@@ -1308,17 +1104,8 @@ describe("underscores, hyphens and short spellings", () => {
       });
     }
     const nameWords = [
-      "c_n>280",
-      "ed_hrec<1000",
-      "y_ear>2020",
-      "da_te>2020",
-      "us_d>1",
-      "usd_foil>1",
-      "pri_nts>20",
-      "se_ts>3",
-      "paper-sets>10",
-      "illus_trations>1",
-      "art_ists>1",
+      ...["c_n>280", "ed_hrec<1000", "y_ear>2020", "da_te>2020", "us_d>1", "usd_foil>1"],
+      ...["pri_nts>20", "se_ts>3", "paper-sets>10", "illus_trations>1", "art_ists>1"],
     ];
     for (const text of nameWords) {
       expect(only(text), text).toMatchObject({
@@ -1331,12 +1118,6 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("reads the value of a word Scryfall reads without them", () => {
-    // Scryfall: t:dragon date<2026-11-01 is:surge_foil, surge-foil, _surgefoil,
-    // surgefoil_, surge__foil, s-u-r-g-e-f-o-i-l, Surge_Foil, has:surge_foil and
-    // is=surge_foil give is:surgefoil's 11 cards; t:dragon layout:trans_form and
-    // layout:-transform give layout:transform's 8, and t:dragon frame:extended-art
-    // frame:extendedart's 75. st:duel-deck and st:du_el_deck give st:dueldeck's 1,248,
-    // and !"Lightning Bolt" prefer:old_est and prefer:u-s-d-low are taken with no warning.
     const read: [string, string, string][] = [
       ["is:surge_foil", "is", "surgefoil"],
       ["is:surge-foil", "is", "surgefoil"],
@@ -1388,30 +1169,11 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("keeps them in the value of any other word, and keeps every other mark", () => {
-    // Scryfall: r:my_thic "Unknown rarity", game:are_na "Unknown game", f:mod_ern and
-    // f:t15 "Unknown game format", stamp:tri_angle "Unknown security stamp", order:c_mc
-    // "Unknown order choice", unique:pr_ints "Unknown unique mode", cheapest:u_sd
-    // "Unknown currency", is:surge_foi "not supported".
     const unknown = [
-      "r:my_thic",
-      "r:myth-ic",
-      "r:m_",
-      "game:are_na",
-      "game:ar-ena",
-      "f:mod_ern",
-      "f:standard-brawl",
-      "f:t15",
-      "banned:com_mander",
-      "restricted:vin-tage",
-      "stamp:tri_angle",
-      "new:ar_t",
-      "order:c_mc",
-      "order:mana_value",
-      "direction:de_sc",
-      "unique:pr_ints",
-      "include:ex_tras",
-      "cheapest:u_sd",
-      "is:surge_foi",
+      ...["r:my_thic", "r:myth-ic", "r:m_", "game:are_na", "game:ar-ena", "f:mod_ern"],
+      ...["f:standard-brawl", "f:t15", "banned:com_mander", "restricted:vin-tage"],
+      ...["stamp:tri_angle", "new:ar_t", "order:c_mc", "order:mana_value", "direction:de_sc"],
+      ...["unique:pr_ints", "include:ex_tras", "cheapest:u_sd", "is:surge_foi"],
     ];
     for (const text of unknown) {
       expect(only(text).treatment.kind, text).toBe("unknown");
@@ -1420,12 +1182,6 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("drops them inside quotes too, but ignores a quoted is:, has: or not: value", () => {
-    // Scryfall: t:dragon layout:"trans_form" gives t:dragon layout:"transform"'s 8 cards,
-    // and t:dragon frame:"show_case" t:dragon frame:"showcase"'s 73; st:"duel-deck" gives
-    // st:"duel_deck"'s 1,248; !"Lightning Bolt" prefer:"old_est" shows
-    // prefer:"oldest"'s lea 161; t:dragon is:"surgefoil", is:'surgefoil', has:"surgefoil",
-    // not:"surgefoil", -is:"surgefoil" and is:"foil" are ignored with "Unknown keyword
-    // “is”" (“has”, “not”, “-is”) (Nov 23, 2026).
     const read: [string, string, string][] = [
       ['layout:"trans_form"', "layout", "transform"],
       ['frame:"show_case"', "frame", "showcase"],
@@ -1438,13 +1194,8 @@ describe("underscores, hyphens and short spellings", () => {
       expect(canonicalValue(word, term.value), text).toBe(value);
     }
     const quoted = [
-      'is:"surgefoil"',
-      "is:'surgefoil'",
-      'has:"surgefoil"',
-      'not:"surgefoil"',
-      '-is:"surgefoil"',
-      'is:"foil"',
-      'is:"surge_foil"',
+      ...['is:"surgefoil"', "is:'surgefoil'", 'has:"surgefoil"', 'not:"surgefoil"'],
+      ...['-is:"surgefoil"', 'is:"foil"', 'is:"surge_foil"'],
     ];
     for (const text of quoted) {
       expect(only(text).treatment, text).toEqual({
@@ -1455,20 +1206,9 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("reads two hyphens together as an em dash, which no word's name holds", () => {
-    // Scryfall reads `--` as an em dash, pairing hyphens from the left: it ignores
-    // is:--surgefoil as “is:—surgefoil” and is:---surgefoil as “is:—-surgefoil”. So
-    // t:pest flavor--text:x, flavor---text:x, t--:legendary, __flavor--text__:x and
-    // --t:legendary find nothing, as a name would, and -flavor--text:x and -t--:legendary
-    // give the 8 Pests; t:pest --blex and ---blex give Blex, as —blex does (Nov 24, 2026).
     const names = [
-      "flavor--text:x",
-      "flavor---text:x",
-      "t--:legendary",
-      "__flavor--text__:x",
-      "--t:legendary",
-      "---t:legendary",
-      "--blex",
-      "---blex",
+      ...["flavor--text:x", "flavor---text:x", "t--:legendary", "__flavor--text__:x"],
+      ...["--t:legendary", "---t:legendary", "--blex", "---blex"],
     ];
     for (const text of names) {
       expect(only(text), text).toMatchObject({ word: "name", value: text, negated: false });
@@ -1476,9 +1216,6 @@ describe("underscores, hyphens and short spellings", () => {
     expect(only("-t--:legendary")).toMatchObject({ word: "name", value: "t--:legendary" });
     expect(only("-t--:legendary").negated).toBe(true);
     expect(only("-—blex")).toMatchObject({ word: "name", value: "—blex", negated: true });
-    // Scryfall: t:dragon frame:extended---art and frame:extended----art give
-    // frame:extendedart's 75 cards, layout:trans---form layout:transform's 8 and
-    // st:duel---deck st:dueldeck's 17, and !"Lightning Bolt" prefer:old---est is taken.
     const read: [string, string, string][] = [
       ["frame:extended--art", "frame", "extendedart"],
       ["frame:extended----art", "frame", "extendedart"],
@@ -1492,9 +1229,6 @@ describe("underscores, hyphens and short spellings", () => {
   });
 
   it("takes Scryfall's other spellings of is: values", () => {
-    // Scryfall: each gives the same count as its word, and nothing with a minus sign
-    // before its word: is:wpn and is:wizardsplaynetwork 99 cards, is:bab and
-    // is:buyabox 96, is:surge and is:surgefoil 1,853, is:canopy and is:canopyland 6.
     const spellings: Record<string, string> = {
       wpn: "wizardsplaynetwork",
       bab: "buyabox",
@@ -1535,21 +1269,12 @@ describe("underscores, hyphens and short spellings", () => {
 });
 
 describe("the marks six words drop from a value, and where an is: value ends (#608)", () => {
-  // Every count below is Scryfall's, measured Nov 24, 2026 through npm run
-  // scryfall:search, with t:dragon (and date<2026-11-01 for is:).
   const asRead = (text: string) => {
     const term = only(text);
     return valueAsRead(term.word, term.value);
   };
 
   it("drops a dot, both dashes, quote marks and a space from layout:, st:, s: and in:", () => {
-    // layout:trans.form, trans–form, trans—form, trans"form, trans'form, trans“form,
-    // layout:"trans form", layout:'trans form', layout:.transform, layout=trans.form,
-    // LAYOUT:TRANS.FORM and layout:"trans. —_-form" give layout:transform's 8 cards, and
-    // -layout:trans.form -layout:transform's 459; st:duel.deck and st:“duel deck” give
-    // st:dueldeck's 17, and st:"from the vault" and st:from.the.vault 13; s:d.tk,
-    // s:"d tk", s:‘d—tk’ and s:"dragons of tarkir" give s:dtk's 26; in:l.ea and
-    // in:“l ea” give in:lea's 2.
     const read: [string, string, string][] = [
       ["layout:trans.form", "layout", "transform"],
       ["layout:trans–form", "layout", "transform"],
@@ -1583,12 +1308,6 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
   });
 
   it("drops every space the reader reads as one from them and frame:, a tab and a no-break space too (LOC-150)", () => {
-    // Scryfall: t:dragon s:"d<space>tk" gives s:dtk's 26 cards with a tab, a line feed, a
-    // vertical tab, a no-break space, U+1680, an em space, a narrow no-break space, an
-    // ideographic space, U+FEFF or U+200B; t:dragon layout:"trans<tab>form" gives
-    // layout:transform's 8, frame:"show<no-break space>case" frame:showcase's 73,
-    // in:"d<no-break space>tk" 26 and st:"duel<no-break space>deck" st:dueldeck's 17
-    // (Nov 27, 2026).
     const spaces = [..."\t\n\v\u00a0\u1680\u2003\u202f\u3000\ufeff\u200b"];
     for (const space of spaces) {
       expect(asRead(`s:"d${space}tk"`), JSON.stringify(space)).toBe("dtk");
@@ -1603,17 +1322,9 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
   });
 
   it("keeps every other mark in their values", () => {
-    // st:duel,deck, st:duel!deck, st:duel+deck, st:duel·deck and st:"duel(deck" are
-    // ignored ("Unknown set type"); layout:trans,form, layout:trans·form, s:d,tk,
-    // s:d:tk and in:l#ea find nothing.
     for (const text of [
-      "st:duel,deck",
-      "st:duel!deck",
-      "st:duel+deck",
-      "st:duel·deck",
-      'st:"duel(deck"',
-      "layout:trans,form",
-      "layout:trans·form",
+      ...["st:duel,deck", "st:duel!deck", "st:duel+deck", "st:duel·deck", 'st:"duel(deck"'],
+      ...["layout:trans,form", "layout:trans·form"],
     ]) {
       expect(only(text).treatment.kind, text).toBe("unknown");
     }
@@ -1623,10 +1334,6 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
   });
 
   it("drops every ASCII mark but # + = ^ and ~ from frame:, and both dashes and curly quotes", () => {
-    // frame:show<mark>case gives frame:showcase's 73 cards for each of these marks, bare
-    // and in double quotes (but “ and ”, which close them), and so do frame:"show case",
-    // frame:"show)case" and frame:'show(case'; frame:show#case, show+case, show=case,
-    // show^case, show~case and show·case are ignored ("Unknown frame").
     for (const mark of [..."!\"$%&'*,-./:;<>?@[\\]_`{|}–—‘’“”"]) {
       const text = `frame:show${mark}case`;
       expect(canonicalValue("frame", only(text).value), text).toBe("showcase");
@@ -1641,11 +1348,6 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
   });
 
   it("ends an is:, has: or not: value at any character but a letter, digit, _ or lone -", () => {
-    // is:b.a.b and is:b--a--b are ignored as is:b ("Checking if cards are “b” is not
-    // supported") and give .a.b's 7 cards; is:surgefoil., is:surgefoil—, is:surgefoil',
-    // has:surgefoil. and is=surgefoil. give is:surgefoil's 11; -is:surgefoil. and
-    // not:surgefoil-- give -is:surgefoil's 467; is:surge---foil finds nothing; and
-    // is:surgefoil.or t:legendary gives 2, reading .or as a name.
     expect(outline(read("is:b.a.b").root)).toBe("and(is:b, name:.a.b)");
     expect(outline(read("is:b--a--b").root)).toBe("and(is:b, name:--a--b)");
     expect(outline(read("is:surgefoil.").root)).toBe("and(is:surgefoil, name:.)");
@@ -1661,11 +1363,6 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
     const [is, rest] = read("is:b.a.b").terms;
     expect(is!.span).toEqual({ start: 0, end: 4 });
     expect(rest!.span).toEqual({ start: 4, end: 8 });
-    // is:zz<mark>dragon gives 151 cards and ignores is:zz for each ASCII mark below but
-    // ! # + = ^ and ~, and for – — ‘ ’ “ and ”; for those six and ·, (is:zz<mark> or
-    // t:legendary) ignores is:zz, as it does with é, ★, × and …. The rest reads as it
-    // would alone. is:zz-dragon and is:zz_dragon are ignored whole (“zz-dragon”,
-    // “zz_dragon”).
     for (const mark of [..."!\"#$%&'*+,./:;<=>?@[\\]^`{|}~–—·‘’“”é★×…"]) {
       const text = `is:zz${mark}dragon`;
       const alone = outline(read(`${mark}dragon`).root);
@@ -1677,9 +1374,6 @@ describe("the marks six words drop from a value, and where an is: value ends (#6
   });
 
   it("keeps an is: value whole when it starts with such a mark, or with another comparison", () => {
-    // is:.surgefoil is ignored whole ("Unknown keyword “is”"), and is:--surgefoil as
-    // “is:—surgefoil”; (is>zz. or t:legendary) and (is!=zz. or t:legendary) give
-    // t:legendary's 137, with no warning.
     for (const text of ["is:.surgefoil", "is:--surgefoil", "is:--surge__foil--"]) {
       expect(only(text).treatment.kind, text).toBe("unknown");
     }
@@ -1692,35 +1386,11 @@ describe("a non-breaking hyphen (#616)", () => {
   const NON_BREAKING_HYPHEN = "\u2011";
 
   it("reads it as a hyphen wherever it stands", () => {
-    // Scryfall, each search with a non-breaking hyphen in place of each hyphen but a
-    // date's: t:goblin -c:r and -(c:r) find 65 cards, t:pest -blex 7, t:pest
-    // flavor-text:x 2 and -flavor-text:x 8, t:dragon is:surge-foil date<2026-11-01 11,
-    // t:creature pow=-1 3, s:plst cn:"XLN-178" Blossom Dryad, t:dragon s:d-tk 26 and
-    // t:goblin c:r-g date<2026-11-01 25, as with hyphens; with date<2026-11-01,
-    // o:non-human 33, o:"-3:" 103 and fo:non-human 67; t:"assembly-worker" 12,
-    // ft:"peat-filled", name:/meta-crisis/ and !"Lim-Dûl's Hex" 1 each, and lim-dul 8.
-    // t:goblin - c:r and goblin - find nothing, with a hyphen or not (Nov 24, 2026).
     const texts = [
-      "t:goblin -c:r",
-      "t:goblin -(c:r)",
-      "t:goblin - c:r",
-      "goblin -",
-      "t:pest -blex",
-      "flavor-text:x",
-      "-flavor-text:x",
-      "is:surge-foil",
-      "pow=-1",
-      'cn:"XLN-178"',
-      "s:d-tk",
-      "c:r-g",
-      "o:non-human",
-      'o:"-3:"',
-      "fo:non-human",
-      't:"assembly-worker"',
-      'ft:"peat-filled"',
-      "name:/meta-crisis/",
-      '!"Lim-Dûl\'s Hex"',
-      "lim-dul",
+      ...["t:goblin -c:r", "t:goblin -(c:r)", "t:goblin - c:r", "goblin -", "t:pest -blex"],
+      ...["flavor-text:x", "-flavor-text:x", "is:surge-foil", "pow=-1", 'cn:"XLN-178"', "s:d-tk"],
+      ...["c:r-g", "o:non-human", 'o:"-3:"', "fo:non-human", 't:"assembly-worker"'],
+      ...['ft:"peat-filled"', "name:/meta-crisis/", '!"Lim-Dûl\'s Hex"', "lim-dul"],
     ];
     for (const text of texts) {
       const typed = text.replaceAll("-", NON_BREAKING_HYPHEN);
@@ -1730,8 +1400,6 @@ describe("a non-breaking hyphen (#616)", () => {
   });
 
   it("never pairs one with a hyphen into an em dash", () => {
-    // Scryfall finds nothing for t:dragon o:"‑‑", o:"-‑", o:‑‑ or o:/‑‑/, where
-    // o:"--" finds 43 cards, and t:pest -‑blex gives the 7 Pests but Blex (Nov 24, 2026).
     const pair = `${NON_BREAKING_HYPHEN}${NON_BREAKING_HYPHEN}`;
     expect(only(`o:"${pair}"`).value).toBe(pair);
     expect(only(`o:"-${NON_BREAKING_HYPHEN}"`).value).toBe(`-${NON_BREAKING_HYPHEN}`);
@@ -1744,8 +1412,6 @@ describe("a non-breaking hyphen (#616)", () => {
   });
 
   it("reads the other dashes as marks of their own", () => {
-    // Scryfall finds nothing for t:goblin ‐c:r (U+2010), ‒c:r (U+2012) or −c:r (U+2212),
-    // nor for t:pest flavor‐text:x, flavor‒text:x or flavor−text:x (Nov 24, 2026).
     for (const dash of ["\u2010", "\u2012", "\u2212"]) {
       expect(only(`${dash}c:r`)).toMatchObject({ word: "name", negated: false });
       expect(only(`flavor${dash}text:x`)).toMatchObject({ word: "name", negated: false });
@@ -1762,14 +1428,8 @@ describe("a non-breaking hyphen (#616)", () => {
 describe("a zero-width space (LOC-31)", () => {
   it("reads it as a space, and U+0085 as part of the word", () => {
     const texts = [
-      "bo lt",
-      "t:goblin c:r",
-      "name:bo lt",
-      "!lightning bolt",
-      "-go blin",
-      "bolt or shock",
-      "bolt unique:prints",
-      " bolt ",
+      ...["bo lt", "t:goblin c:r", "name:bo lt", "!lightning bolt", "-go blin", "bolt or shock"],
+      ...["bolt unique:prints", " bolt "],
     ];
     for (const text of texts) {
       const zeroWidth = text.replaceAll(" ", "\u200b");
@@ -1779,16 +1439,10 @@ describe("a zero-width space (LOC-31)", () => {
   });
 });
 
-// Scryfall reads two typed hyphens together as an em dash first, then each
-// non-breaking hyphen (‑ in these comments) as a hyphen, and pairs no more (Nov 27,
-// 2026; research note §2, "A non-breaking hyphen"; LOC-27).
 describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
   const NB = "\u2011";
 
   it("reads one starting a term as a minus sign", () => {
-    // Scryfall: t:pest ‑‑blex, ‑-blex, ‑‑‑blex, -‑‑blex, ‑‑-blex, ‑‑"blex" and ‑‑!blex
-    // give the 7 Pests of t:pest -blex, where --blex finds Blex alone; t:goblin ‑‑ finds
-    // nothing, as t:goblin - does; t:pest ‑--t:legendary gives all 8, as a name word.
     const read: [string, string][] = [
       [`${NB}${NB}blex`, `${NB}blex`],
       [`${NB}-blex`, "-blex"],
@@ -1813,10 +1467,6 @@ describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
   });
 
   it("reads a hyphen after that minus sign as the start of a word's name", () => {
-    // Scryfall: t:pest ‑‑t:legendary, ‑-t:legendary, -‑t:legendary, ‑‑‑t:legendary,
-    // -‑-t:legendary, ‑‑_t:legendary, ‑‑type:legendary, ‑‑t=legendary, ‑‑t:"legendary"
-    // and -‑t:/legend/ give the 5 Pests of t:pest -t:legendary; ‑‑flavor:x, ‑‑ft:x and
-    // -‑ft:x the 8 of -ft:x, ‑‑o:food the 8 of -o:food and ‑‑name:blex the 7 of -blex.
     const searched: [string, string, string][] = [
       [`${NB}${NB}t:legendary`, "t", "legendary"],
       [`${NB}-t:legendary`, "t", "legendary"],
@@ -1845,9 +1495,6 @@ describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
   });
 
   it("ignores a word that keeps that hyphen in its name, as Scryfall does", () => {
-    // Scryfall ignores t:goblin ‑‑c:r, -‑c:r and ‑-c:r ("Unknown keyword “--c”"),
-    // ‑‑color:r, ‑‑id:r, t:creature ‑‑pow=1, t:dragon ‑‑is:surgefoil and t:pest ‑‑:x,
-    // as it ignores -colo-r:r ("Unknown keyword “-colo-r”").
     for (const text of [
       `${NB}${NB}c:r`,
       `-${NB}c:r`,
@@ -1863,13 +1510,6 @@ describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
   });
 
   it("reads them as hyphens in a word's name and a value, never paired", () => {
-    // Scryfall: t:pest flavor‑‑text:x, flavor-‑text:x and flavor‑-text:x give the 2 cards
-    // of ft:x, where flavor--text:x finds nothing; with t:dragon date<2026-11-01,
-    // is:surge‑‑foil, is:surge-‑foil, is:‑‑surgefoil and is:surgefoil‑‑ the 11 of
-    // is:surgefoil, where is:surge--foil finds nothing and is:--surgefoil is ignored;
-    // t:goblin date<2026-11-01 c:r‑‑g and c:r-‑g the 25 of c:r-g; and t:dragon s:d‑‑tk
-    // the 26 of s:dtk, layout:trans‑‑form the 8 of layout:transform and
-    // frame:show‑‑case the 73 of frame:showcase.
     for (const text of [`flavor${NB}${NB}text:x`, `flavor-${NB}text:x`, `flavor${NB}-text:x`]) {
       expect(only(text), text).toMatchObject({ word: "ft", value: "x", negated: false });
     }
@@ -1915,22 +1555,10 @@ describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
 describe("marks after a word that make it a name word (#650, #651)", () => {
   const NAME_WORD = { word: "name", typed: "", comparison: ":", form: "plain", exact: false };
 
-  // Scryfall: t:dragon date<2026-11-01 drag<on, dragon<, drag>on, dragon>, drag<<on,
-  // drag<>on, DRAG<ON, dra-g<on and drag<"on" give the 151 cards of dragon, drag<"on
-  // ancient" the 5 of dragon ancient, and t:battle def>5 nothing, each with no warning
-  // (Nov 27, 2026).
   it("reads a word it doesn't know, then < or >, as a name word up to the next space or bracket", () => {
     const texts = [
-      "drag<on",
-      "dragon<",
-      "drag>on",
-      "dragon>",
-      "drag<<on",
-      "drag<>on",
-      "DRAG<ON",
-      "dra-g<on",
-      'drag<"on"',
-      "def>5",
+      ...["drag<on", "dragon<", "drag>on", "dragon>", "drag<<on", "drag<>on", "DRAG<ON"],
+      ...["dra-g<on", 'drag<"on"', "def>5"],
     ];
     for (const text of texts) {
       expect(only(text), text).toMatchObject({
@@ -1967,20 +1595,10 @@ describe("marks after a word that make it a name word (#650, #651)", () => {
     expect(only("usd>1")).toMatchObject({ word: "usd", comparison: ">", value: "1" });
   });
 
-  // Scryfall: t:dragon date<2026-11-01 name::, name:::, name::dragon, drag::on, dragon::,
-  // a::b, t::dragon and c::r find nothing with no warning, where :%:, :.: and name=: give
-  // its 428 cards, as one colon does (Nov 27, 2026).
   it("reads two colons after a word as no comparison, so the whole stretch is a name word", () => {
     const texts = [
-      "name::",
-      "NAME::",
-      "name:::",
-      "name::dragon",
-      "drag::on",
-      "dragon::",
-      "a::b",
-      "t::dragon",
-      "c::r",
+      ...["name::", "NAME::", "name:::", "name::dragon", "drag::on", "dragon::", "a::b"],
+      ...["t::dragon", "c::r"],
     ];
     for (const text of texts) {
       expect(only(text), text).toMatchObject({
@@ -2002,13 +1620,6 @@ describe("a bracket after a name word (#656, LOC-32)", () => {
     read(text).skipped.map(({ text: skipped, reason }) => [skipped, reason]);
   const STRAY = [")", "has no opening bracket"];
 
-  // Scryfall, each after t:dragon date<2026-11-01 (Nov 27, 2026; research note §2, "A
-  // bracket after a name word"): dra(gon and dragon( give the 151 cards of dragon, (dra(gon
-  // or t:legendary) the 273 of (dragon or t:legendary), dragon(t:legendary nothing, and
-  // suit(used finds Hazmat Suit (Used). dragon(t:legendary), -dragon(t:legendary),
-  // dra(gon), dra)gon, drag<on(t:legendary), .dragon(t:legendary), pow=4a(t:legendary) and
-  // is:surgefoil.(t:legendary) are refused, "Your search contains unclosed parentheses.",
-  // the ) after the name word closing nothing.
   it("reads a name word on through an opening bracket, to the next space or closing bracket", () => {
     for (const text of ["dra(gon", "dragon(", "dragon(t:legendary", "suit(used", "dragon((("]) {
       expect(only(text), text).toMatchObject({ ...NAME_WORD, value: text });
@@ -2040,11 +1651,6 @@ describe("a bracket after a name word (#656, LOC-32)", () => {
     expect(outline(read("(dragon)t:legendary").root)).toBe("and(name:dragon, t:legendary)");
   });
 
-  // Scryfall, each after t:dragon date<2026-11-01 (Nov 27, 2026): t:( gives the 289 cards
-  // of t, !( the 428 of every name and !(dragon the 151 of dragon, and t:(t:legendary),
-  // foo:(t:legendary), !(t:legendary) and t=(t:legendary) are refused, "Your search contains
-  // unclosed parentheses."; t=( finds nothing, which ours ignores with a warning, as it
-  // ignores t= (docs/agents/search-words.md, step 2).
   it("reads a word and its comparison, or a !, with a bracket right after, as a name word that runs on", () => {
     for (const text of ["t:(", "t:(dragon", "foo:(", "!(", "!(dragon", "-t:(dragon"]) {
       expect(read(text).terms, text).toMatchObject([
@@ -2066,12 +1672,6 @@ describe("a bracket after a name word (#656, LOC-32)", () => {
     expect(read("t=(t:legendary)").root).toBeNull();
   });
 
-  // Scryfall, each after t:dragon date<2026-11-01 (Nov 27, 2026): t:dragon(t:legendary)
-  // gives the 137 cards of t:dragon t:legendary, as do and(t:legendary) and
-  // foo:bar(t:legendary), is:surgefoil(t:legendary) 7, pow=4(t:legendary) 32,
-  // "dragon"(t:legendary) and 'dragon'(t:legendary) 15, ++(t:legendary) 601 printings, and
-  // t:dragon date<2026-11-01 or(t:legendary) every card of either; !shock(t:instant) finds
-  // Shock, and !shock( is refused, the ( closing nothing.
   it("still ends a search word's value, an exact name and a quoted phrase at an opening bracket", () => {
     const readings: [string, string][] = [
       ["t:dragon(t:legendary)", "and(t:dragon, t:legendary)"],
