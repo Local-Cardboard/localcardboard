@@ -1,14 +1,7 @@
 "use client";
 
 import * as React from "react";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ClockIcon,
-  SearchIcon,
-  SlidersHorizontalIcon,
-  XIcon,
-} from "lucide-react";
+import { ClockIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ButtonBase } from "@/components/ui/button";
 import {
@@ -25,10 +18,10 @@ import {
   DialogPortal,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import type { Hours, ShopEntry, Weekday, WeeklyEventEntry } from "@/lib/shop-file";
+import { KeyHints, SlidingTabs } from "./parts";
 import type { CardPrintingOption, CardPrintingsResponse, PaletteDistance } from "./printings-types";
 import {
   FoilShimmer,
@@ -41,6 +34,44 @@ import {
 
 type Scope = "cards" | "sets" | "shops";
 export type Anchor = { top: number; left: number; width: number; height: number };
+
+async function json<T>(request: Promise<Response>): Promise<T> {
+  const response = await request;
+  if (!response.ok) throw new Error(`${response.url} failed (${response.status})`);
+  return response.json() as Promise<T>;
+}
+
+// One request per id at a time. A failed request leaves the cache, so the next call asks again.
+function cached<T>(cache: Map<string, Promise<T>>, id: string, load: () => Promise<T>): Promise<T> {
+  let found = cache.get(id);
+  if (!found) {
+    found = load().catch((err: unknown) => {
+      cache.delete(id);
+      throw err;
+    });
+    cache.set(id, found);
+  }
+  return found;
+}
+
+// The last id that loaded, with its value. An answer for an id that is no longer asked is dropped.
+function useLoaded<T>(id: string | null, load: (id: string) => Promise<T>) {
+  const [got, setGot] = React.useState<{ id: string; value: T }>();
+  React.useEffect(() => {
+    if (id === null) return;
+    let live = true;
+    load(id).then(
+      (value) => {
+        if (live) setGot({ id, value });
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, load]);
+  return got;
+}
 
 type Answer = { mode: "name" | "syntax"; names: Suggestion[]; confident: boolean; text: string };
 
@@ -60,60 +91,39 @@ function loadPrintings(
   const id = printingsKey(s, distance);
   const known = printingsValueCache.get(id);
   if (known && Date.now() - known.at > PRINTINGS_LIFETIME_MS) printingsCache.delete(id);
-  let found = printingsCache.get(id);
-  if (!found) {
+  return cached(printingsCache, id, async () => {
     const q = new URLSearchParams({ key: s.cardKey, face: s.face, distance });
-    found = fetch(`/prototypes/search-palette/printings?${q}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Card printings failed (${r.status})`);
-        return r.json() as Promise<CardPrintingsResponse | null>;
-      })
-      .then((data) => {
-        printingsValueCache.set(id, { data, at: Date.now() });
-        const top = pickDefaultPrinting(data);
-        if (top?.image) new Image().src = top.image;
-        if (data) {
-          for (const p of data.printings.slice(0, 6)) {
-            if (p.thumb) new Image().src = p.thumb;
-          }
-        }
-        return data;
-      })
-      .catch((err) => {
-        printingsCache.delete(id);
-        throw err;
-      });
-    printingsCache.set(id, found);
-  }
-  return found;
+    const data = await json<CardPrintingsResponse | null>(
+      fetch(`/prototypes/search-palette/printings?${q}`),
+    );
+    printingsValueCache.set(id, { data, at: Date.now() });
+    const top = pickDefaultPrinting(data);
+    if (top?.image) new Image().src = top.image;
+    for (const p of data?.printings.slice(0, 6) ?? []) {
+      if (p.thumb) new Image().src = p.thumb;
+    }
+    return data;
+  });
 }
 
-async function ask(text: string): Promise<SuggestResponse> {
-  const response = await fetch(`/api/suggest?q=${encodeURIComponent(text)}`);
-  if (!response.ok) throw new Error(`Suggest failed (${response.status})`);
-  return response.json() as Promise<SuggestResponse>;
+function ask(text: string): Promise<SuggestResponse> {
+  return json<SuggestResponse>(fetch(`/api/suggest?q=${encodeURIComponent(text)}`));
+}
+
+async function loadAnswer(text: string): Promise<Answer> {
+  const body = await ask(text);
+  if (body.query !== text) throw new Error("Suggest answered another text");
+  if (body.mode === "syntax") return { mode: "syntax", names: [], confident: false, text };
+  return { mode: "name", names: body.names, confident: body.confident, text };
 }
 
 function useSuggest(text: string, distance: PaletteDistance): Answer {
-  const [answer, setAnswer] = React.useState<Answer>(EMPTY_ANSWER);
-  const trimmed = text.trim();
+  const got = useLoaded(text.trim() ? text : null, loadAnswer);
+  const answer = text.trim() && got ? got.value : EMPTY_ANSWER;
   React.useEffect(() => {
-    if (!trimmed) return;
-    let live = true;
-    void ask(text)
-      .then((body) => {
-        if (!live || body.query !== text) return;
-        const names = body.mode === "name" ? body.names : [];
-        const confident = body.mode === "name" ? body.confident : false;
-        names.slice(0, 4).forEach((s) => void loadPrintings(s, distance).catch(() => {}));
-        setAnswer({ mode: body.mode, names, confident, text });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [text, trimmed, distance]);
-  return trimmed ? answer : EMPTY_ANSWER;
+    for (const s of answer.names.slice(0, 4)) void loadPrintings(s, distance).catch(() => {});
+  }, [answer, distance]);
+  return answer;
 }
 
 type CardPrintingsState = {
@@ -152,13 +162,10 @@ function useCardPrintings(
     setAttempt((n) => n + 1);
   }, []);
 
-  if (!s) return { data: undefined, loading: false, failed: false, retry };
-  const known = printingsValueCache.get(id);
+  const known = s && printingsValueCache.get(id);
   if (known) return { data: known.data, loading: false, failed: false, retry };
-  if (settled?.id === id && settled.failed) {
-    return { data: undefined, loading: false, failed: true, retry };
-  }
-  return { data: undefined, loading: true, failed: false, retry };
+  const failed = Boolean(s) && settled?.id === id && settled.failed;
+  return { data: undefined, loading: Boolean(s) && !failed, failed, retry };
 }
 
 type SetItem = {
@@ -170,6 +177,7 @@ type SetItem = {
   symbol?: string;
 };
 type ShopItem = { key: string; name: string; street: string; place: string; phone?: string };
+type Found = SetItem | ShopItem;
 
 type SetDetail = {
   code: string;
@@ -177,7 +185,6 @@ type SetDetail = {
   cards: number;
   top: { name: string; image: string } | null;
 } | null;
-type Day = Weekday;
 type ShopDetail = Pick<
   ShopEntry,
   "postalCode" | "website" | "timeZone" | "hours" | "weeklyEvents" | "scheduleCheckedOn"
@@ -185,106 +192,38 @@ type ShopDetail = Pick<
 
 const detailCache = new Map<string, Promise<unknown>>();
 
-function loadDetail(kind: "set" | "shop", key: string): Promise<unknown> {
-  const id = `${kind}:${key}`;
-  let found = detailCache.get(id);
-  if (!found) {
-    found = fetch(`/prototypes/search-palette/detail?${kind}=${encodeURIComponent(key)}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Detail preview failed (${r.status})`);
-        return r.json() as Promise<unknown>;
-      })
-      .then((d) => {
-        const image = (d as SetDetail)?.top?.image;
-        if (image) new Image().src = image;
-        return d;
-      })
-      .catch((err) => {
-        detailCache.delete(id);
-        throw err;
-      });
-    detailCache.set(id, found);
-  }
-  return found;
+function detailQuery(kind: "set" | "shop", key: string): string {
+  return `${kind}=${encodeURIComponent(key)}`;
+}
+
+function loadDetail(query: string): Promise<unknown> {
+  return cached(detailCache, query, async () => {
+    const d = await json<unknown>(fetch(`/prototypes/search-palette/detail?${query}`));
+    const image = (d as SetDetail)?.top?.image;
+    if (image) new Image().src = image;
+    return d;
+  });
 }
 
 function useDetail<T>(kind: "set" | "shop", key: string): T | undefined {
-  const id = `${kind}:${key}`;
-  const [got, setGot] = React.useState<{ id: string; value: T }>();
-  React.useEffect(() => {
-    let live = true;
-    void loadDetail(kind, key)
-      .then((value) => live && setGot({ id, value: value as T }))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [kind, key, id]);
-  return got && got.id === id ? got.value : undefined;
+  const id = detailQuery(kind, key);
+  const got = useLoaded(id, loadDetail);
+  return got?.id === id ? (got.value as T) : undefined;
 }
 
-type FoundState = { scope: Scope; text: string; items: (SetItem | ShopItem)[] };
-const EMPTY_FOUND: FoundState = { scope: "cards", text: "", items: [] };
-
-function useFind(scope: Scope, text: string): FoundState {
-  const [found, setFound] = React.useState<FoundState>(EMPTY_FOUND);
-  const trimmed = text.trim();
-  React.useEffect(() => {
-    if (scope === "cards" || !trimmed) return;
-    let live = true;
-    void fetch(`/prototypes/search-palette/find?scope=${scope}&q=${encodeURIComponent(text)}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Find failed (${r.status})`);
-        return r.json() as Promise<(SetItem | ShopItem)[]>;
-      })
-      .then((items) => {
-        items
-          .slice(0, 4)
-          .forEach(
-            (i) => void loadDetail(scope === "sets" ? "set" : "shop", i.key).catch(() => {}),
-          );
-        if (live) setFound({ scope, text, items });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [scope, text, trimmed]);
-  return scope === "cards" || !trimmed || found.scope !== scope ? EMPTY_FOUND : found;
+async function loadFound(query: string): Promise<Found[]> {
+  const items = await json<Found[]>(fetch(`/prototypes/search-palette/find?${query}`));
+  const kind = query.startsWith("scope=sets&") ? "set" : "shop";
+  for (const i of items.slice(0, 4)) void loadDetail(detailQuery(kind, i.key)).catch(() => {});
+  return items;
 }
 
-const recommendedCache = new Map<Scope, Promise<unknown[]>>();
+const recommendedCache = new Map<string, Promise<unknown[]>>();
 
-function loadRecommended(scope: Scope): Promise<unknown[]> {
-  let found = recommendedCache.get(scope);
-  if (!found) {
-    found = fetch(`/prototypes/search-palette/find?scope=${scope}&recommended=1`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Recommendations failed (${r.status})`);
-        return r.json() as Promise<unknown[]>;
-      })
-      .catch((err) => {
-        recommendedCache.delete(scope);
-        throw err;
-      });
-    recommendedCache.set(scope, found);
-  }
-  return found;
-}
-
-function useRecommended(scope: Scope): unknown[] {
-  const [got, setGot] = React.useState<{ scope: Scope; items: unknown[] }>();
-  React.useEffect(() => {
-    if (scope === "cards") return;
-    let live = true;
-    void loadRecommended(scope)
-      .then((items) => live && setGot({ scope, items }))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [scope]);
-  return got && got.scope === scope ? got.items : [];
+function loadRecommended(scope: string): Promise<unknown[]> {
+  return cached(recommendedCache, scope, () =>
+    json<unknown[]>(fetch(`/prototypes/search-palette/find?scope=${scope}&recommended=1`)),
+  );
 }
 
 export type Recent =
@@ -437,35 +376,11 @@ export function barTextOf(r: Recent): string {
   return r.text;
 }
 
-function Hints() {
-  return (
-    <div data-takeover="hints">
-      <span className="flex items-center gap-2">
-        <KbdGroup>
-          <Kbd size="palette" aria-label="Up arrow">
-            <ArrowUpIcon />
-          </Kbd>
-          <Kbd size="palette" aria-label="Down arrow">
-            <ArrowDownIcon />
-          </Kbd>
-        </KbdGroup>
-        <span>Move</span>
-      </span>
-      <span className="flex items-center gap-2">
-        <Kbd size="palette">Enter</Kbd>
-        <span>Open</span>
-      </span>
-      <span className="flex items-center gap-2">
-        <Kbd size="palette">Esc</Kbd>
-        <span>Close</span>
-      </span>
-    </div>
-  );
-}
-
 const plainText = "min-w-0 truncate text-palette-row";
 const note = "px-2 py-2 text-palette-body text-muted-foreground";
-const trailing = "ml-auto shrink-0 text-palette-body";
+const trailingText = "ml-auto shrink-0 text-palette-body";
+const paneText = "text-palette-body text-muted-foreground";
+const paneCaption = "text-palette-caption text-muted-foreground";
 
 const SCOPES: { id: Scope; label: string }[] = [
   { id: "cards", label: "Cards" },
@@ -473,136 +388,58 @@ const SCOPES: { id: Scope; label: string }[] = [
   { id: "shops", label: "Shops" },
 ];
 
-const TAB_WIDTH_PX = 66;
-const TAB_TRACK_PAD_PX = 2;
-
-export function SlidingTabs<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-  mode = "compact",
-}: {
-  label: string;
-  options: readonly { id: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-  mode?: "compact" | "palette";
-}) {
-  const [animate, setAnimate] = React.useState(false);
-  const tabRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
-  const activeIndex = Math.max(
-    0,
-    options.findIndex((o) => o.id === value),
-  );
-  const pick = (id: T) => {
-    if (id !== value) setAnimate(true);
-    onChange(id);
-  };
-  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (options.length === 0) return;
-    let nextIndex: number | undefined;
-    if (e.key === "ArrowRight") nextIndex = (index + 1) % options.length;
-    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + options.length) % options.length;
-    else if (e.key === "Home") nextIndex = 0;
-    else if (e.key === "End") nextIndex = options.length - 1;
-    if (nextIndex === undefined) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const nextOption = options[nextIndex];
-    if (!nextOption) return;
-    pick(nextOption.id);
-    tabRefs.current[nextIndex]?.focus();
-  };
-  const trackStyle =
-    mode === "palette"
-      ? ({ "--tab-count": options.length, "--tab-index": activeIndex } as React.CSSProperties)
-      : undefined;
-  const pillStyle: React.CSSProperties | undefined =
-    mode === "compact"
-      ? { transform: `translateX(${TAB_TRACK_PAD_PX + activeIndex * TAB_WIDTH_PX}px)` }
-      : undefined;
-  return (
-    <div
-      role="tablist"
-      aria-label={label}
-      data-t-tabs=""
-      data-tabs-mode={mode === "palette" ? "palette" : undefined}
-      style={trackStyle}
-    >
-      <span
-        data-t-tabs-pill=""
-        data-animate={animate ? "true" : undefined}
-        style={pillStyle}
-        aria-hidden="true"
-      />
-      {options.map((o, index) => (
-        <ButtonBase
-          key={o.id}
-          ref={(el) => {
-            tabRefs.current[index] = el;
-          }}
-          type="button"
-          role="tab"
-          tabIndex={value === o.id ? 0 : -1}
-          aria-selected={value === o.id}
-          data-t-tab=""
-          onMouseDown={(e) => e.preventDefault()}
-          onKeyDown={(e) => onTabKeyDown(e, index)}
-          onClick={() => pick(o.id)}
-        >
-          {o.label}
-        </ButtonBase>
-      ))}
-    </div>
-  );
-}
-
-function Pills({ scope, onScope }: { scope: Scope; onScope: (s: Scope) => void }) {
-  return (
-    <div data-takeover="group-1">
-      <SlidingTabs
-        label="Search for"
-        options={SCOPES}
-        value={scope}
-        onChange={onScope}
-        mode="palette"
-      />
-    </div>
-  );
-}
-
-const paneText = "text-palette-body text-muted-foreground";
-const paneCaption = "text-palette-caption text-muted-foreground";
-
 const HINT: Record<Scope, string> = {
   cards: "Point at a name to see its card.",
   sets: "Point at a set to see it.",
   shops: "Point at a shop to see it.",
 };
 
-function monthOf(iso: string | null): string {
-  if (!iso) return "";
-  return new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", {
-    month: "short",
-    year: "numeric",
-  });
+function dateOf(iso: string | null, options: Intl.DateTimeFormatOptions): string {
+  return iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", options) : "";
 }
 
-function formatDay(iso: string | null): string {
-  if (!iso) return "";
-  return new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+type Shown = Exclude<Recent, { kind: "syntax" }>;
+
+type Listed = { item: Shown; lead?: React.ReactNode; trailing?: React.ReactNode };
+
+function SetSymbol({ src }: { src: string | undefined }) {
+  return (
+    <span className="flex size-4 shrink-0 items-center justify-center">
+      {src && (
+        <>
+          {/* oxlint-disable-next-line next-plugin/no-img-element */}
+          <img src={src} alt="" className="max-h-4 max-w-4 object-contain" />
+        </>
+      )}
+    </span>
+  );
 }
 
-type Showing =
-  | { kind: "card"; card: Suggestion }
-  | { kind: "set"; set: SetItem }
-  | { kind: "shop"; shop: ShopItem }
-  | undefined;
+function ItemRow({
+  item,
+  value,
+  lead,
+  trailing,
+  onSelect,
+}: {
+  item: Recent;
+  value: string;
+  lead?: React.ReactNode;
+  trailing?: React.ReactNode;
+  onSelect: () => void;
+}) {
+  return (
+    <CommandRow value={value} onSelect={onSelect} data-takeover="row">
+      {lead}
+      {item.kind === "card" ? (
+        <span data-takeover="card-name">{item.text}</span>
+      ) : (
+        <span className={plainText}>{item.text}</span>
+      )}
+      {trailing}
+    </CommandRow>
+  );
+}
 
 function CardPane({
   card,
@@ -649,7 +486,8 @@ function SetPane({ set }: { set: SetItem }) {
         </div>
         <p data-takeover="set-title">{set.name}</p>
         <p className={cn(paneText, "tabular-nums")}>
-          {set.code.toUpperCase()} · {formatDay(set.released)}
+          {set.code.toUpperCase()} ·{" "}
+          {dateOf(set.released, { month: "short", day: "numeric", year: "numeric" })}
         </p>
         <p className={cn(paneText, "tabular-nums")}>
           {d ? `${d.cards.toLocaleString("en-US")} cards` : " "}
@@ -675,8 +513,8 @@ function SetPane({ set }: { set: SetItem }) {
   );
 }
 
-const DAYS: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const DAY_NAME: Record<Day, string> = {
+const DAYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const DAY_NAME: Record<Weekday, string> = {
   mon: "Mon",
   tue: "Tue",
   wed: "Wed",
@@ -869,7 +707,7 @@ function Pane({
   scope,
   printing,
 }: {
-  showing: Showing;
+  showing: Shown | undefined;
   scope: Scope;
   printing: CardPrintingOption | undefined;
 }) {
@@ -882,13 +720,6 @@ function Pane({
     </aside>
   );
 }
-
-const NOUN: Record<Scope, string> = { cards: "cards", sets: "sets", shops: "shops" };
-const EMPTY: Record<Scope, string> = {
-  cards: "Cards you search for show up here.",
-  sets: "Sets you search for show up here.",
-  shops: "Shops you search for show up here.",
-};
 
 type Viewport = { width: number; height: number };
 const DEFAULT_VIEWPORT: Viewport = { width: 1280, height: 800 };
@@ -985,7 +816,7 @@ function readCssNum(name: string, fallback: number): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   if (!raw) return fallback;
   if (raw.endsWith("ms")) return parseFloat(raw);
-  if (raw.endsWith("s") && !raw.endsWith("ms")) return parseFloat(raw) * 1000;
+  if (raw.endsWith("s")) return parseFloat(raw) * 1000;
   const n = parseFloat(raw);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -1129,91 +960,79 @@ function TakeoverStage({
       goo: g,
     } = geometryRef.current;
     const totalH = barH + b0;
-    const run: Animation[] = [];
     const WALL_H = 36;
     const m = readTakeoverMotion();
     const corner = readCssLength("--radius-5xl", 20).toFixed(2);
+    const frames = {
+      clip: [] as Keyframe[],
+      shadowX: [] as Keyframe[],
+      shadowY: [] as Keyframe[],
+      header: [] as Keyframe[],
+      rect: [] as Keyframe[],
+      wall: [] as Keyframe[],
+      adv: [] as Keyframe[],
+      gooVis: [] as Keyframe[],
+    };
+    const addFrame = (
+      offset: number,
+      f: {
+        l: number;
+        r: number;
+        b: number;
+        headerX: number;
+        rectX: number;
+        advX: number;
+        shadowOp: number;
+        gooOp?: number;
+      },
+    ) => {
+      const padL = Math.max(0, OVERSHOOT_PAD + f.l);
+      const padR = Math.max(0, OVERSHOOT_PAD + f.r);
+      frames.clip.push({
+        offset,
+        clipPath: `inset(0px ${padR.toFixed(2)}px ${f.b.toFixed(2)}px ${padL.toFixed(2)}px round ${corner}px)`,
+      });
+      frames.header.push({ offset, transform: `translateX(${f.headerX.toFixed(2)}px)` });
+      const visibleW = Math.max(1, targetW - f.l - f.r);
+      const visibleH = Math.max(1, totalH - f.b);
+      frames.shadowX.push({
+        offset,
+        transform: `translateX(${f.l.toFixed(2)}px) scaleX(${(visibleW / targetW).toFixed(4)})`,
+        opacity: f.shadowOp,
+      });
+      frames.shadowY.push({ offset, transform: `scaleY(${(visibleH / totalH).toFixed(4)})` });
+      if (!g) return;
+      frames.rect.push({ offset, transform: `translateX(${f.rectX.toFixed(2)}px)` });
+      const wallSy = Math.max(0, Math.min(1, (visibleH - g.pillR * 2) / WALL_H));
+      frames.wall.push({
+        offset,
+        transform: `translate(${f.rectX.toFixed(2)}px, ${g.pillR}px) scaleY(${wallSy.toFixed(4)})`,
+      });
+      frames.adv.push({ offset, transform: `translateX(${f.advX.toFixed(2)}px)` });
+      if (f.gooOp !== undefined) frames.gooVis.push({ offset, opacity: f.gooOp });
+    };
 
+    let duration: number;
     if (open) {
       cancelAll();
-      const openTotal = m.dropDelayMs + m.openMs;
+      duration = m.dropDelayMs + m.openMs;
       const gooFadeEnd = m.settleMs - m.staggerMs / 2;
-
-      const clipFrames: Keyframe[] = [];
-      const shadowXFrames: Keyframe[] = [];
-      const shadowYFrames: Keyframe[] = [];
-      const headerFrames: Keyframe[] = [];
-      const rectFrames: Keyframe[] = [];
-      const wallFrames: Keyframe[] = [];
-      const advFrames: Keyframe[] = [];
-      const gooVisFrames: Keyframe[] = [];
-
-      for (const t of frameTimes(openTotal)) {
-        const offset = t / openTotal;
+      for (const t of frameTimes(duration)) {
         const wp = m.spring(t / m.openMs);
-        const hp = m.ease((t - m.dropDelayMs) / m.openMs);
         const l = l0 * (1 - wp);
         const r = r0 * (1 - wp);
-        const padL = Math.max(0, OVERSHOOT_PAD + l);
-        const padR = Math.max(0, OVERSHOOT_PAD + r);
-        const b = Math.max(0, b0 * (1 - hp));
-        clipFrames.push({
-          offset,
-          clipPath: `inset(0px ${padR.toFixed(2)}px ${b.toFixed(2)}px ${padL.toFixed(2)}px round ${corner}px)`,
+        const baseAdvX = g ? -g.advTravelX * (1 - m.spring(t / m.settleMs)) : 0;
+        addFrame(t / duration, {
+          l,
+          r,
+          b: Math.max(0, b0 * (1 - m.ease((t - m.dropDelayMs) / m.openMs))),
+          headerX: l,
+          rectX: -r,
+          advX: r < 0 ? Math.max(baseAdvX, -r) : baseAdvX,
+          shadowOp: Math.min(1, t / m.settleMs),
+          gooOp: Math.min(1, Math.max(0, (gooFadeEnd - t) / m.staggerMs)),
         });
-        headerFrames.push({ offset, transform: `translateX(${l.toFixed(2)}px)` });
-
-        const visibleW = Math.max(1, targetW - l - r);
-        const visibleH = Math.max(1, totalH - b);
-        const shadowOp = Math.min(1, t / m.settleMs);
-        shadowXFrames.push({
-          offset,
-          transform: `translateX(${l.toFixed(2)}px) scaleX(${(visibleW / targetW).toFixed(4)})`,
-          opacity: shadowOp,
-        });
-        shadowYFrames.push({
-          offset,
-          transform: `scaleY(${(visibleH / totalH).toFixed(4)})`,
-        });
-
-        if (g) {
-          rectFrames.push({ offset, transform: `translateX(${(-r).toFixed(2)}px)` });
-          const wallSy = Math.max(0, Math.min(1, (visibleH - g.pillR * 2) / WALL_H));
-          wallFrames.push({
-            offset,
-            transform: `translate(${(-r).toFixed(2)}px, ${g.pillR}px) scaleY(${wallSy.toFixed(4)})`,
-          });
-          const ap = m.spring(t / m.settleMs);
-          const baseAdvX = -g.advTravelX * (1 - ap);
-          const advX = r < 0 ? Math.max(baseAdvX, -r) : baseAdvX;
-          advFrames.push({ offset, transform: `translateX(${advX.toFixed(2)}px)` });
-          const gooOpacity = Math.min(1, Math.max(0, (gooFadeEnd - t) / m.staggerMs));
-          gooVisFrames.push({ offset, opacity: gooOpacity });
-        }
       }
-
-      const timing: KeyframeAnimationOptions = { duration: openTotal, fill: "forwards" };
-      const clipAnim = clipEl.animate(clipFrames, timing);
-      run.push(clipAnim);
-      if (shadowXEl) run.push(shadowXEl.animate(shadowXFrames, timing));
-      if (shadowYEl) run.push(shadowYEl.animate(shadowYFrames, timing));
-      if (headerEl) run.push(headerEl.animate(headerFrames, timing));
-      if (g && gooSvgEl && gooRectEl && gooWallEl && gooCircleEl && advBtnEl) {
-        gooSvgEl.style.opacity = "1";
-        run.push(gooRectEl.animate(rectFrames, timing));
-        run.push(gooWallEl.animate(wallFrames, timing));
-        run.push(gooCircleEl.animate(advFrames, timing));
-        run.push(advBtnEl.animate(advFrames, timing));
-        run.push(gooSvgEl.animate(gooVisFrames, timing));
-      }
-
-      animsRef.current = run;
-      clipAnim.onfinish = () => {
-        if (animsRef.current === run) {
-          if (gooSvgEl) gooSvgEl.style.opacity = "0";
-          cancelAll();
-        }
-      };
     } else {
       const parsed = parseClipInset(getComputedStyle(clipEl).clipPath);
       const liveL = parsed ? parsed.l - OVERSHOOT_PAD : 0;
@@ -1224,68 +1043,44 @@ function TakeoverStage({
       const liveRectX = readTranslateX(gooRectEl);
       const liveShadowOp = shadowXEl ? Number(getComputedStyle(shadowXEl).opacity) || 0 : 1;
       cancelAll();
-
-      const clipFrames: Keyframe[] = [];
-      const shadowXFrames: Keyframe[] = [];
-      const shadowYFrames: Keyframe[] = [];
-      const headerFrames: Keyframe[] = [];
-      const rectFrames: Keyframe[] = [];
-      const wallFrames: Keyframe[] = [];
-      const advFrames: Keyframe[] = [];
-
-      for (const t of frameTimes(m.closeMs)) {
-        const offset = t / m.closeMs;
+      duration = m.closeMs;
+      for (const t of frameTimes(duration)) {
+        const offset = t / duration;
         const p = m.ease(offset);
-        const l = liveL + (l0 - liveL) * p;
-        const r = liveR + (r0 - liveR) * p;
-        const padL = Math.max(0, OVERSHOOT_PAD + l);
-        const padR = Math.max(0, OVERSHOOT_PAD + r);
-        const b = Math.max(0, liveB + (b0 - liveB) * p);
-        clipFrames.push({
-          offset,
-          clipPath: `inset(0px ${padR.toFixed(2)}px ${b.toFixed(2)}px ${padL.toFixed(2)}px round ${corner}px)`,
+        addFrame(offset, {
+          l: liveL + (l0 - liveL) * p,
+          r: liveR + (r0 - liveR) * p,
+          b: Math.max(0, liveB + (b0 - liveB) * p),
+          headerX: liveHeaderX + (l0 - liveHeaderX) * p,
+          rectX: liveRectX + (-r0 - liveRectX) * p,
+          advX: g ? liveAdvX + (-g.advTravelX - liveAdvX) * p : 0,
+          shadowOp: Math.max(0, liveShadowOp * (1 - offset)),
         });
-        const hx = liveHeaderX + (l0 - liveHeaderX) * p;
-        headerFrames.push({ offset, transform: `translateX(${hx.toFixed(2)}px)` });
+      }
+    }
 
-        const visibleW = Math.max(1, targetW - l - r);
-        const visibleH = Math.max(1, totalH - b);
-        shadowXFrames.push({
-          offset,
-          transform: `translateX(${l.toFixed(2)}px) scaleX(${(visibleW / targetW).toFixed(4)})`,
-          opacity: Math.max(0, liveShadowOp * (1 - offset)),
-        });
-        shadowYFrames.push({
-          offset,
-          transform: `scaleY(${(visibleH / totalH).toFixed(4)})`,
-        });
-
-        if (g) {
-          const rx = liveRectX + (-r0 - liveRectX) * p;
-          rectFrames.push({ offset, transform: `translateX(${rx.toFixed(2)}px)` });
-          const wallSy = Math.max(0, Math.min(1, (visibleH - g.pillR * 2) / WALL_H));
-          wallFrames.push({
-            offset,
-            transform: `translate(${rx.toFixed(2)}px, ${g.pillR}px) scaleY(${wallSy.toFixed(4)})`,
-          });
-          const ax = liveAdvX + (-g.advTravelX - liveAdvX) * p;
-          advFrames.push({ offset, transform: `translateX(${ax.toFixed(2)}px)` });
+    const timing: KeyframeAnimationOptions = { duration, fill: "forwards" };
+    const clipAnim = clipEl.animate(frames.clip, timing);
+    const run = [clipAnim];
+    if (shadowXEl) run.push(shadowXEl.animate(frames.shadowX, timing));
+    if (shadowYEl) run.push(shadowYEl.animate(frames.shadowY, timing));
+    if (headerEl) run.push(headerEl.animate(frames.header, timing));
+    if (g && gooSvgEl && gooRectEl && gooWallEl && gooCircleEl && advBtnEl) {
+      gooSvgEl.style.opacity = "1";
+      run.push(gooRectEl.animate(frames.rect, timing));
+      run.push(gooWallEl.animate(frames.wall, timing));
+      run.push(gooCircleEl.animate(frames.adv, timing));
+      run.push(advBtnEl.animate(frames.adv, timing));
+      if (open) run.push(gooSvgEl.animate(frames.gooVis, timing));
+    }
+    animsRef.current = run;
+    if (open) {
+      clipAnim.onfinish = () => {
+        if (animsRef.current === run) {
+          if (gooSvgEl) gooSvgEl.style.opacity = "0";
+          cancelAll();
         }
-      }
-
-      const timing: KeyframeAnimationOptions = { duration: m.closeMs, fill: "forwards" };
-      run.push(clipEl.animate(clipFrames, timing));
-      if (shadowXEl) run.push(shadowXEl.animate(shadowXFrames, timing));
-      if (shadowYEl) run.push(shadowYEl.animate(shadowYFrames, timing));
-      if (headerEl) run.push(headerEl.animate(headerFrames, timing));
-      if (g && gooSvgEl && gooRectEl && gooWallEl && gooCircleEl && advBtnEl) {
-        gooSvgEl.style.opacity = "1";
-        run.push(gooRectEl.animate(rectFrames, timing));
-        run.push(gooWallEl.animate(wallFrames, timing));
-        run.push(gooCircleEl.animate(advFrames, timing));
-        run.push(advBtnEl.animate(advFrames, timing));
-      }
-      animsRef.current = run;
+      };
     }
   }, [open, cancelAll, headerRef]);
 
@@ -1590,9 +1385,13 @@ function PaletteInner({
   }, [open, drillCard, selectInitial, cancelClearDom]);
 
   const answer = useSuggest(scope === "cards" ? typed : "", distance);
-  const found = useFind(scope, typed);
-  const recommended = useRecommended(scope);
   const query = typed.trim().toLowerCase();
+  const findId =
+    scope !== "cards" && query ? `scope=${scope}&q=${encodeURIComponent(typed)}` : null;
+  const foundGot = useLoaded(findId, loadFound);
+  const found = findId && foundGot?.id.startsWith(`scope=${scope}&`) ? foundGot.value : [];
+  const recommendedGot = useLoaded(scope === "cards" ? null : scope, loadRecommended);
+  const recommended = recommendedGot?.id === scope ? recommendedGot.value : [];
   const ours = recent.filter((r) => SCOPE_OF[r.kind] === scope);
   const recentShown = query
     ? ours
@@ -1604,6 +1403,7 @@ function PaletteInner({
   const inRecent = new Set(
     recentShown.flatMap((r) => [keyOf(r), `syntax:${barTextOf(r).toLowerCase()}`]),
   );
+  const unseen = ({ item }: Listed) => !inRecent.has(keyOf(item));
 
   const choose = (r: Recent) => {
     setTyped(barTextOf(r));
@@ -1617,40 +1417,73 @@ function PaletteInner({
     onDrillCardChange(card);
   };
 
-  const sets = (found.items as SetItem[]).filter((s) => !inRecent.has(`set:${s.key}`));
-  const shops = (found.items as ShopItem[]).filter((s) => !inRecent.has(`shop:${s.key}`));
-  const names = answer.names.filter((s) => !inRecent.has(`card:${s.cardKey}`));
+  const select = (r: Recent) => (r.kind === "card" ? openPrintings(r.card) : choose(r));
+
+  const results: Listed[] = (
+    scope === "cards"
+      ? answer.names.map((card): Listed => ({ item: { kind: "card", text: card.name, card } }))
+      : scope === "sets"
+        ? (found as SetItem[]).map((set): Listed => ({
+            item: { kind: "set", text: set.name, set },
+            lead: <SetSymbol src={set.symbol} />,
+            trailing: (
+              <span className={cn(trailingText, "text-muted-foreground uppercase tabular-nums")}>
+                {set.code}
+              </span>
+            ),
+          }))
+        : (found as ShopItem[]).map((shop): Listed => ({
+            item: { kind: "shop", text: shop.name, shop },
+            trailing: (
+              <span className={cn(trailingText, "text-muted-foreground")}>{shop.place}</span>
+            ),
+          }))
+  ).filter(unseen);
+  const recommendations: Listed[] = query
+    ? []
+    : scope === "sets"
+      ? (recommended as SetItem[])
+          .map((set): Listed => ({
+            item: { kind: "set", text: set.name, set },
+            lead: <SetSymbol src={set.symbol} />,
+            trailing: (
+              <span className={cn(trailingText, "text-muted-foreground tabular-nums")}>
+                {dateOf(set.released, { month: "short", year: "numeric" })}
+              </span>
+            ),
+          }))
+          .filter(unseen)
+      : scope === "shops"
+        ? byOpenNow(recommended as RecommendedShop[])
+            .map(({ shop, state }): Listed => ({
+              item: { kind: "shop", text: shop.name, shop },
+              trailing: state && (
+                <span
+                  className={cn(
+                    trailingText,
+                    "tabular-nums",
+                    state.open ? "text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {state.short}
+                </span>
+              ),
+            }))
+            .filter(unseen)
+            .slice(0, 5)
+        : [];
+  const rows = query ? results : recommendations;
   const syntaxRow =
     scope === "cards" &&
     answer.mode === "syntax" &&
     answer.text === typed &&
     !inRecent.has(`syntax:${query}`);
-  const recSets =
-    scope === "sets" && !query
-      ? (recommended as SetItem[]).filter((s) => !inRecent.has(`set:${s.key}`))
-      : [];
-  const recShops =
-    scope === "shops" && !query
-      ? byOpenNow(recommended as RecommendedShop[])
-          .filter((r) => !inRecent.has(`shop:${r.shop.key}`))
-          .slice(0, 5)
-      : [];
-  const setRows = query ? sets : recSets;
-  const shopRows: ShopItem[] = query ? shops : recShops.map((r) => r.shop);
   const rowValues = [
     ...recentShown.map((_, i) => `recent:${i}`),
-    ...(scope === "cards"
-      ? !query
-        ? []
-        : syntaxRow
-          ? ["syntax"]
-          : answer.mode === "syntax"
-            ? []
-            : names.map((s) => `card:${s.cardKey}`)
-      : scope === "sets"
-        ? setRows.map((s) => `set:${s.key}`)
-        : shopRows.map((s) => `shop:${s.key}`)),
+    ...(syntaxRow ? ["syntax"] : []),
+    ...rows.map(({ item }) => keyOf(item)),
   ];
+  const foundSettled = foundGot?.id === findId;
   let defaultSelected = "";
   if (!query) {
     defaultSelected = rowValues[0] ?? "";
@@ -1670,34 +1503,25 @@ function PaletteInner({
         defaultSelected = recentIdx >= 0 ? `recent:${recentIdx}` : `card:${topKey}`;
       }
     }
-  } else if (found.text === typed) {
+  } else if (foundSettled) {
     defaultSelected = rowValues[0] ?? "";
   }
   const current = selected && rowValues.includes(selected) ? selected : defaultSelected;
-  let showing: Showing;
   const pickedRecent = current.startsWith("recent:")
     ? recentShown[Number(current.slice(7))]
     : undefined;
-  if (pickedRecent?.kind === "card") showing = { kind: "card", card: pickedRecent.card };
-  else if (pickedRecent?.kind === "set") showing = { kind: "set", set: pickedRecent.set };
-  else if (pickedRecent?.kind === "shop") showing = { kind: "shop", shop: pickedRecent.shop };
-  else if (pickedRecent) showing = undefined;
-  else if (scope === "cards") {
-    const s = names.find((n) => `card:${n.cardKey}` === current);
-    if (s) showing = { kind: "card", card: s };
-  } else if (scope === "sets") {
-    const s = setRows.find((x) => `set:${x.key}` === current);
-    if (s) showing = { kind: "set", set: s };
-  } else {
-    const s = shopRows.find((x) => `shop:${x.key}` === current);
-    if (s) showing = { kind: "shop", shop: s };
-  }
+  const showing: Shown | undefined = pickedRecent
+    ? pickedRecent.kind === "syntax"
+      ? undefined
+      : pickedRecent
+    : rows.find(({ item }) => keyOf(item) === current)?.item;
 
   const previewCard = drillCard ?? (showing?.kind === "card" ? showing.card : undefined);
   const printingsState = useCardPrintings(previewCard, distance);
   const previewPrinting = pickDefaultPrinting(printingsState.data);
 
   if (drillCard) {
+    const chooseCard = () => choose({ kind: "card", text: drillCard.name, card: drillCard });
     return (
       <PrintingsDrillIn
         key={`${drillCard.cardKey}|${drillCard.face}|${distance}`}
@@ -1710,86 +1534,47 @@ function PaletteInner({
         headerRef={headerRef}
         hasAdvanced={Boolean(goo)}
         onBack={() => onDrillCardChange(null)}
-        onConfirmPrinting={(_printing: CardPrintingOption) =>
-          choose({ kind: "card", text: drillCard.name, card: drillCard })
-        }
-        onViewAllPrintings={() => choose({ kind: "card", text: drillCard.name, card: drillCard })}
+        onConfirmPrinting={chooseCard}
+        onViewAllPrintings={chooseCard}
       />
     );
   }
 
-  let results: React.ReactNode = null;
-  if (query) {
-    if (scope === "cards") {
-      if (syntaxRow) {
-        results = (
-          <CommandRow
-            value="syntax"
-            onSelect={() => choose({ kind: "syntax", text: typed })}
-            data-takeover="row"
-          >
-            <span className={plainText}>
-              <span className="text-muted-foreground">Search for </span>
-              {typed}
-            </span>
-          </CommandRow>
-        );
-      } else if (answer.mode === "syntax") {
-        results = null;
-      } else if (answer.text === typed && answer.names.length === 0) {
-        results = <p className={note}>No cards found.</p>;
-      } else if (names.length > 0) {
-        results = names.map((s) => (
-          <CommandRow
-            key={s.cardKey}
-            value={`card:${s.cardKey}`}
-            onSelect={() => openPrintings(s)}
-            data-takeover="row"
-          >
-            <span data-takeover="card-name">{s.name}</span>
-          </CommandRow>
-        ));
-      }
-    } else if (found.text === typed && found.items.length === 0) {
-      results = <p className={note}>No {NOUN[scope]} found.</p>;
-    } else if (scope === "sets" && sets.length > 0) {
-      results = sets.map((s) => (
-        <CommandRow
-          key={s.key}
-          value={`set:${s.key}`}
-          onSelect={() => choose({ kind: "set", text: s.name, set: s })}
-          data-takeover="row"
-        >
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            {s.symbol && (
-              <>
-                {/* oxlint-disable-next-line next-plugin/no-img-element */}
-                <img src={s.symbol} alt="" className="max-h-4 max-w-4 object-contain" />
-              </>
-            )}
-          </span>
-          <span className={plainText}>{s.name}</span>
-          <span className={cn(trailing, "text-muted-foreground uppercase tabular-nums")}>
-            {s.code}
-          </span>
-        </CommandRow>
-      ));
-    } else if (scope === "shops" && shops.length > 0) {
-      results = shops.map((s) => (
-        <CommandRow
-          key={s.key}
-          value={`shop:${s.key}`}
-          onSelect={() => choose({ kind: "shop", text: s.name, shop: s })}
-          data-takeover="row"
-        >
-          <span className={plainText}>{s.name}</span>
-          <span className={cn(trailing, "text-muted-foreground")}>{s.place}</span>
-        </CommandRow>
-      ));
-    }
+  const noneFound =
+    scope === "cards"
+      ? answer.mode === "name" && answer.text === typed && answer.names.length === 0
+      : foundSettled && found.length === 0;
+  const listedRow = ({ item, lead, trailing }: Listed) => (
+    <ItemRow
+      key={keyOf(item)}
+      item={item}
+      value={keyOf(item)}
+      lead={lead}
+      trailing={trailing}
+      onSelect={() => select(item)}
+    />
+  );
+  let searchResults: React.ReactNode = null;
+  if (syntaxRow) {
+    searchResults = (
+      <CommandRow
+        value="syntax"
+        onSelect={() => choose({ kind: "syntax", text: typed })}
+        data-takeover="row"
+      >
+        <span className={plainText}>
+          <span className="text-muted-foreground">Search for </span>
+          {typed}
+        </span>
+      </CommandRow>
+    );
+  } else if (noneFound) {
+    searchResults = <p className={note}>No {scope} found.</p>;
+  } else if (results.length > 0) {
+    searchResults = results.map(listedRow);
   }
 
-  const placeholderText = `Search for ${scope === "cards" ? "a card" : scope === "sets" ? "a set" : "a shop"}`;
+  const placeholderText = `Search for a ${scope.slice(0, -1)}`;
   const handleClear = () => {
     if (!typed) return;
     const prev = typed;
@@ -1900,97 +1685,63 @@ function PaletteInner({
         <div data-takeover="body">
           <div data-takeover="split">
             <div data-takeover="main-col">
-              <Pills scope={scope} onScope={handleScopeChange} />
+              <div data-takeover="group-1">
+                <SlidingTabs
+                  label="Search for"
+                  options={SCOPES}
+                  value={scope}
+                  onChange={handleScopeChange}
+                  mode="palette"
+                />
+              </div>
               <CommandItems data-takeover="group-2">
                 {recentShown.length > 0 && (
                   <CommandSection heading="Recently viewed" data-takeover="section">
                     {recentShown.map((r, i) => (
-                      <CommandRow
+                      <ItemRow
                         key={keyOf(r)}
+                        item={r}
                         value={`recent:${i}`}
-                        onSelect={() => (r.kind === "card" ? openPrintings(r.card) : choose(r))}
-                        data-takeover="row"
-                      >
-                        <span data-takeover="recent-icon" aria-hidden="true">
-                          <ClockIcon className="size-3.5" />
-                        </span>
-                        {r.kind === "card" ? (
-                          <span data-takeover="card-name">{r.text}</span>
-                        ) : (
-                          <span className={plainText}>{r.text}</span>
-                        )}
-                      </CommandRow>
-                    ))}
-                  </CommandSection>
-                )}
-                {recSets.length > 0 && (
-                  <CommandSection heading="Recommended" data-takeover="section">
-                    {recSets.map((s) => (
-                      <CommandRow
-                        key={s.key}
-                        value={`set:${s.key}`}
-                        onSelect={() => choose({ kind: "set", text: s.name, set: s })}
-                        data-takeover="row"
-                      >
-                        <span className="flex size-4 shrink-0 items-center justify-center">
-                          {s.symbol && (
-                            <>
-                              {/* oxlint-disable-next-line next-plugin/no-img-element */}
-                              <img
-                                src={s.symbol}
-                                alt=""
-                                className="max-h-4 max-w-4 object-contain"
-                              />
-                            </>
-                          )}
-                        </span>
-                        <span className={plainText}>{s.name}</span>
-                        <span className={cn(trailing, "text-muted-foreground tabular-nums")}>
-                          {monthOf(s.released)}
-                        </span>
-                      </CommandRow>
-                    ))}
-                  </CommandSection>
-                )}
-                {recShops.length > 0 && (
-                  <CommandSection heading="Recommended" data-takeover="section">
-                    {recShops.map(({ shop, state }) => (
-                      <CommandRow
-                        key={shop.key}
-                        value={`shop:${shop.key}`}
-                        onSelect={() => choose({ kind: "shop", text: shop.name, shop })}
-                        data-takeover="row"
-                      >
-                        <span className={plainText}>{shop.name}</span>
-                        {state && (
-                          <span
-                            className={cn(
-                              trailing,
-                              "tabular-nums",
-                              state.open ? "text-foreground" : "text-muted-foreground",
-                            )}
-                          >
-                            {state.short}
+                        lead={
+                          <span data-takeover="recent-icon" aria-hidden="true">
+                            <ClockIcon className="size-3.5" />
                           </span>
-                        )}
-                      </CommandRow>
+                        }
+                        onSelect={() => select(r)}
+                      />
                     ))}
+                  </CommandSection>
+                )}
+                {recommendations.length > 0 && (
+                  <CommandSection heading="Recommended" data-takeover="section">
+                    {recommendations.map(listedRow)}
                   </CommandSection>
                 )}
                 {query
-                  ? results && (
+                  ? searchResults && (
                       <CommandSection heading="Search results" data-takeover="section">
-                        {results}
+                        {searchResults}
                       </CommandSection>
                     )
                   : recentShown.length === 0 &&
-                    recSets.length === 0 &&
-                    recShops.length === 0 && <p className={note}>{EMPTY[scope]}</p>}
+                    recommendations.length === 0 && (
+                      <p className={note}>
+                        {scope.charAt(0).toUpperCase() + scope.slice(1)} you search for show up
+                        here.
+                      </p>
+                    )}
               </CommandItems>
             </div>
             <Pane showing={showing} scope={scope} printing={previewPrinting} />
           </div>
-          <Hints />
+          <KeyHints
+            arrows={["up", "down"]}
+            arrowsDo="Move"
+            keys={[
+              ["Enter", "Open"],
+              ["Esc", "Close"],
+            ]}
+          />
         </div>
       </CommandRoot>
       <div

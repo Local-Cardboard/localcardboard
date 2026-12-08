@@ -1,18 +1,10 @@
 "use client";
 
 import * as React from "react";
-import {
-  ArrowDownIcon,
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
-  ArrowUpRightIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, SearchIcon, XIcon } from "lucide-react";
 import { ButtonBase } from "@/components/ui/button";
 import { CommandField, CommandRoot } from "@/components/ui/command";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { KeyHints, SlidingTabs } from "./parts";
 import type {
   CardPrintingOption,
   CardPrintingsResponse,
@@ -21,14 +13,8 @@ import type {
 } from "./printings-types";
 
 type StockGroup = "in-stock" | "no-stock";
-const STOCK_GROUPS: readonly StockGroup[] = ["in-stock", "no-stock"];
 
 const CONDITION_LABEL: Record<string, string> = {
-  NM: "NM",
-  LP: "LP",
-  MP: "MP",
-  HP: "HP",
-  DMG: "DMG",
   near_mint: "NM",
   lightly_played: "LP",
   moderately_played: "MP",
@@ -101,7 +87,7 @@ export function ShimmerWarpFilter() {
 }
 
 function formatCondition(raw: string): string {
-  return CONDITION_LABEL[raw] ?? CONDITION_LABEL[raw.toLowerCase()] ?? raw.toUpperCase();
+  return CONDITION_LABEL[raw.toLowerCase()] ?? raw.toUpperCase();
 }
 
 function printingMetaLine(printing: CardPrintingOption): string {
@@ -152,61 +138,66 @@ function matchesFilter(printing: CardPrintingOption, query: string): boolean {
   return hay.includes(query);
 }
 
+type Arrow = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
+
+// The nearest tile in the arrow's direction. Tiles in line with the current one come first.
 function findSpatialNeighbor(
   current: HTMLElement,
   candidates: HTMLElement[],
-  direction: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown",
+  direction: Arrow,
 ): HTMLElement | null {
-  const cur = current.getBoundingClientRect();
-  const curCx = cur.left + cur.width / 2;
-  const curCy = cur.top + cur.height / 2;
   const tolerance = 2;
+  const horizontal = direction === "ArrowLeft" || direction === "ArrowRight";
+  const forward = direction === "ArrowRight" || direction === "ArrowDown";
+  const along = (r: DOMRect) =>
+    horizontal
+      ? {
+          start: r.left,
+          end: r.right,
+          crossStart: r.top,
+          crossEnd: r.bottom,
+          crossMid: r.top + r.height / 2,
+        }
+      : {
+          start: r.top,
+          end: r.bottom,
+          crossStart: r.left,
+          crossEnd: r.right,
+          crossMid: r.left + r.width / 2,
+        };
+  const cur = along(current.getBoundingClientRect());
 
   const aligned: { el: HTMLElement; gap: number; offset: number }[] = [];
   const fallback: { el: HTMLElement; score: number }[] = [];
-
   for (const el of candidates) {
     if (el === current || !isRendered(el)) continue;
-    const rect = el.getBoundingClientRect();
-    let gap: number;
-    let overlaps: boolean;
-    let offset: number;
-
-    if (direction === "ArrowRight") {
-      if (rect.left < cur.right - tolerance) continue;
-      gap = Math.max(0, rect.left - cur.right);
-      overlaps = rect.bottom > cur.top + tolerance && rect.top < cur.bottom - tolerance;
-      offset = Math.abs(rect.top + rect.height / 2 - curCy);
-    } else if (direction === "ArrowLeft") {
-      if (rect.right > cur.left + tolerance) continue;
-      gap = Math.max(0, cur.left - rect.right);
-      overlaps = rect.bottom > cur.top + tolerance && rect.top < cur.bottom - tolerance;
-      offset = Math.abs(rect.top + rect.height / 2 - curCy);
-    } else if (direction === "ArrowDown") {
-      if (rect.top < cur.bottom - tolerance) continue;
-      gap = Math.max(0, rect.top - cur.bottom);
-      overlaps = rect.right > cur.left + tolerance && rect.left < cur.right - tolerance;
-      offset = Math.abs(rect.left + rect.width / 2 - curCx);
-    } else {
-      if (rect.bottom > cur.top + tolerance) continue;
-      gap = Math.max(0, cur.top - rect.bottom);
-      overlaps = rect.right > cur.left + tolerance && rect.left < cur.right - tolerance;
-      offset = Math.abs(rect.left + rect.width / 2 - curCx);
-    }
-
-    if (overlaps) aligned.push({ el, gap, offset });
-    else fallback.push({ el, score: gap + 2.5 * offset });
+    const rect = along(el.getBoundingClientRect());
+    if (forward ? rect.start < cur.end - tolerance : rect.end > cur.start + tolerance) continue;
+    const gap = Math.max(0, forward ? rect.start - cur.end : cur.start - rect.end);
+    const offset = Math.abs(rect.crossMid - cur.crossMid);
+    if (rect.crossEnd > cur.crossStart + tolerance && rect.crossStart < cur.crossEnd - tolerance) {
+      aligned.push({ el, gap, offset });
+    } else fallback.push({ el, score: gap + 2.5 * offset });
   }
 
   if (aligned.length > 0) {
-    aligned.sort((a, b) => a.gap - b.gap || a.offset - b.offset);
-    return aligned[0]?.el ?? null;
+    return aligned.sort((a, b) => a.gap - b.gap || a.offset - b.offset)[0]?.el ?? null;
   }
-  if (fallback.length > 0) {
-    fallback.sort((a, b) => a.score - b.score);
-    return fallback[0]?.el ?? null;
-  }
-  return null;
+  return fallback.sort((a, b) => a.score - b.score)[0]?.el ?? null;
+}
+
+function StockTab({ stocked, label, count }: { stocked: boolean; label: string; count: number }) {
+  return (
+    <>
+      <span
+        data-takeover="stock-dot"
+        data-stocked={stocked ? "true" : "false"}
+        aria-hidden="true"
+      />
+      <span>{label}</span>
+      <span data-takeover="tab-count">{count}</span>
+    </>
+  );
 }
 
 export function PrintingHeader({ printing }: { printing: CardPrintingOption | undefined }) {
@@ -281,7 +272,6 @@ export function PrintingsDrillIn({
   const filterInputRef = React.useRef<HTMLInputElement>(null);
   const gridRef = React.useRef<HTMLDivElement>(null);
   const tileRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
-  const tabRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
 
   const query = filter.trim().toLowerCase();
   const allPrintings = React.useMemo(() => data?.printings ?? [], [data]);
@@ -431,28 +421,6 @@ export function PrintingsDrillIn({
     }
   };
 
-  const handleTabsKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const index = STOCK_GROUPS.indexOf(group);
-    let nextIndex: number | undefined;
-    if (e.key === "ArrowRight") nextIndex = (index + 1) % STOCK_GROUPS.length;
-    else if (e.key === "ArrowLeft")
-      nextIndex = (index - 1 + STOCK_GROUPS.length) % STOCK_GROUPS.length;
-    else if (e.key === "Home") nextIndex = 0;
-    else if (e.key === "End") nextIndex = STOCK_GROUPS.length - 1;
-    const next = nextIndex === undefined ? undefined : STOCK_GROUPS[nextIndex];
-    if (nextIndex === undefined || !next) return;
-    e.preventDefault();
-    e.stopPropagation();
-    switchGroup(next);
-    tabRefs.current[nextIndex]?.focus();
-  };
-
-  const activeTabIndex = group === "in-stock" ? 0 : 1;
-  const pillStyle = {
-    "--tab-count": 2,
-    "--tab-index": activeTabIndex,
-  } as React.CSSProperties;
-
   const shops = activePrinting?.shops ?? [];
   const stockCountLabel =
     shops.length === 0
@@ -523,54 +491,24 @@ export function PrintingsDrillIn({
           <div data-takeover="split">
             <div data-takeover="main-col">
               <div data-takeover="tabs-row">
-                <div
-                  role="tablist"
-                  aria-label="Stock filter"
-                  data-t-tabs=""
-                  data-tabs-mode="palette"
-                  style={pillStyle}
-                  onKeyDown={handleTabsKeyDown}
-                >
-                  <span
-                    data-t-tabs-pill=""
-                    data-animate={tabAnimated ? "true" : undefined}
-                    aria-hidden="true"
-                  />
-                  <ButtonBase
-                    ref={(el) => {
-                      tabRefs.current[0] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    tabIndex={group === "in-stock" ? 0 : -1}
-                    aria-selected={group === "in-stock"}
-                    data-t-tab=""
-                    data-tab-kind="stock"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => switchGroup("in-stock")}
-                  >
-                    <span data-takeover="stock-dot" data-stocked="true" aria-hidden="true" />
-                    <span>In stock</span>
-                    <span data-takeover="tab-count">{inStock.length}</span>
-                  </ButtonBase>
-                  <ButtonBase
-                    ref={(el) => {
-                      tabRefs.current[1] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    tabIndex={group === "no-stock" ? 0 : -1}
-                    aria-selected={group === "no-stock"}
-                    data-t-tab=""
-                    data-tab-kind="stock"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => switchGroup("no-stock")}
-                  >
-                    <span data-takeover="stock-dot" data-stocked="false" aria-hidden="true" />
-                    <span>No stock</span>
-                    <span data-takeover="tab-count">{noStock.length}</span>
-                  </ButtonBase>
-                </div>
+                <SlidingTabs
+                  label="Stock filter"
+                  mode="palette"
+                  kind="stock"
+                  animate={tabAnimated}
+                  value={group}
+                  onChange={switchGroup}
+                  options={[
+                    {
+                      id: "in-stock",
+                      label: <StockTab stocked label="In stock" count={inStock.length} />,
+                    },
+                    {
+                      id: "no-stock",
+                      label: <StockTab stocked={false} label="No stock" count={noStock.length} />,
+                    },
+                  ]}
+                />
               </div>
 
               <div
@@ -767,37 +705,15 @@ export function PrintingsDrillIn({
             </aside>
           </div>
 
-          <div data-takeover="hints">
-            <span className="flex items-center gap-2">
-              <KbdGroup>
-                <Kbd size="palette" aria-label="Left arrow">
-                  <ArrowLeftIcon />
-                </Kbd>
-                <Kbd size="palette" aria-label="Up arrow">
-                  <ArrowUpIcon />
-                </Kbd>
-                <Kbd size="palette" aria-label="Down arrow">
-                  <ArrowDownIcon />
-                </Kbd>
-                <Kbd size="palette" aria-label="Right arrow">
-                  <ArrowRightIcon />
-                </Kbd>
-              </KbdGroup>
-              <span>Browse art</span>
-            </span>
-            <span className="flex items-center gap-2">
-              <Kbd size="palette">Tab</Kbd>
-              <span>Switch group</span>
-            </span>
-            <span className="flex items-center gap-2">
-              <Kbd size="palette">Enter</Kbd>
-              <span>Open</span>
-            </span>
-            <span className="flex items-center gap-2">
-              <Kbd size="palette">Esc</Kbd>
-              <span>Back</span>
-            </span>
-          </div>
+          <KeyHints
+            arrows={["left", "up", "down", "right"]}
+            arrowsDo="Browse art"
+            keys={[
+              ["Tab", "Switch group"],
+              ["Enter", "Open"],
+              ["Esc", "Back"],
+            ]}
+          />
         </div>
       </CommandRoot>
     </div>

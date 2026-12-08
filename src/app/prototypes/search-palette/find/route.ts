@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { ShopEntry } from "@/lib/shop-file";
 
@@ -28,34 +28,32 @@ export async function GET(request: Request): Promise<Response> {
       .map(shopItem);
     return Response.json(found, { headers });
   }
-  const like = `%${q}%`;
-  const rows = await getDb().execute(sql`
-    SELECT code, name, released_at::text AS released, (data->>'card_count')::int AS cards, icon_svg_uri AS symbol
-    FROM card_set
-    WHERE missing_since IS NULL AND (name ILIKE ${like} OR code ILIKE ${q})
-    ORDER BY (code ILIKE ${q}) DESC, (name ILIKE ${`${q}%`}) DESC, released_at DESC NULLS LAST
-    LIMIT 10`);
-  const found = (
-    rows as unknown as {
-      code: string;
-      name: string;
-      released: string | null;
-      cards: number | null;
-      symbol: string;
-    }[]
-  ).map((r) => ({
-    key: r.code,
-    name: r.name,
-    code: r.code,
-    released: r.released,
-    cards: r.cards,
-    symbol: r.symbol,
-  }));
+  const found = await findSets(
+    sql`(name ILIKE ${`%${q}%`} OR code ILIKE ${q})`,
+    sql`(code ILIKE ${q}) DESC, (name ILIKE ${`${q}%`}) DESC, released_at DESC NULLS LAST`,
+    10,
+  );
   return Response.json(found, { headers });
 }
 
 async function readShops(): Promise<ShopEntry[]> {
   return JSON.parse(await readFile(join(process.cwd(), "data/shops.json"), "utf8")) as ShopEntry[];
+}
+
+async function findSets(filter: SQL, order: SQL, limit: number) {
+  const rows = (await getDb().execute(sql`
+    SELECT code, name, released_at::text AS released, (data->>'card_count')::int AS cards, icon_svg_uri AS symbol
+    FROM card_set
+    WHERE missing_since IS NULL AND ${filter}
+    ORDER BY ${order}
+    LIMIT ${limit}`)) as unknown as {
+    code: string;
+    name: string;
+    released: string | null;
+    cards: number | null;
+    symbol: string;
+  }[];
+  return rows.map((r) => ({ key: r.code, ...r }));
 }
 
 async function recommended(scope: string | null) {
@@ -64,28 +62,11 @@ async function recommended(scope: string | null) {
       .filter((s) => s.listed !== false)
       .map((s) => ({ ...shopItem(s), hours: s.hours, timeZone: s.timeZone }));
   }
-  const rows = await getDb().execute(sql`
-    SELECT code, name, released_at::text AS released, (data->>'card_count')::int AS cards, icon_svg_uri AS symbol
-    FROM card_set
-    WHERE missing_since IS NULL AND released_at <= current_date
+  return findSets(
+    sql`released_at <= current_date
       AND set_type IN ('expansion', 'core', 'masters', 'draft_innovation')
-      AND NOT COALESCE((data->>'digital')::boolean, false)
-    ORDER BY released_at DESC
-    LIMIT 5`);
-  return (
-    rows as unknown as {
-      code: string;
-      name: string;
-      released: string | null;
-      cards: number | null;
-      symbol: string;
-    }[]
-  ).map((r) => ({
-    key: r.code,
-    name: r.name,
-    code: r.code,
-    released: r.released,
-    cards: r.cards,
-    symbol: r.symbol,
-  }));
+      AND NOT COALESCE((data->>'digital')::boolean, false)`,
+    sql`released_at DESC`,
+    5,
+  );
 }

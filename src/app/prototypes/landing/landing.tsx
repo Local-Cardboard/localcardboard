@@ -24,6 +24,11 @@ type ShopExample = {
   website: string;
 };
 
+function anchorOf(el: Element | null): Anchor | undefined {
+  const r = el?.getBoundingClientRect();
+  return r && { top: r.top, left: r.left, width: r.width, height: r.height };
+}
+
 const HomeScreenBody = React.memo(function HomeScreenBody({
   cards,
   shops,
@@ -129,12 +134,8 @@ export function HomeScreenPrototype({
   const advancedRef = React.useRef<HTMLButtonElement>(null);
 
   const openWith = React.useCallback((text: string, select: boolean) => {
-    const r = anchorRef.current?.getBoundingClientRect();
-    const adv = advancedRef.current?.getBoundingClientRect();
-    setAnchor(r && { top: r.top, left: r.left, width: r.width, height: r.height });
-    setAdvancedAnchor(
-      adv && { top: adv.top, left: adv.left, width: adv.width, height: adv.height },
-    );
+    setAnchor(anchorOf(anchorRef.current));
+    setAdvancedAnchor(anchorOf(advancedRef.current));
     setInitial({ text, select });
     setOpenKey((k) => k + 1);
     setTakingOver(true);

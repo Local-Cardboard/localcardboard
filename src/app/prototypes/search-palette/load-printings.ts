@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { Area } from "@/db/geography";
 import { cardPrinting, cardSet } from "@/db/schema";
@@ -9,7 +9,6 @@ import type {
   CardPrintingsResponse,
   PaletteDistance,
   PrintingShopSummary,
-  PrintingStockLine,
 } from "./printings-types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,8 +30,6 @@ function formatCents(cents: number): string {
 
 type RawPrintingRow = {
   scryfall_id: string;
-  name: string;
-  type_line: string;
   set_code: string;
   set_name: string;
   symbol: string | null;
@@ -56,7 +53,6 @@ function summarizeShops(lines: CardStockLine[]): PrintingShopSummary[] {
       lowestCents: number | null;
       finishes: Set<string>;
       conditions: Set<string>;
-      lines: PrintingStockLine[];
     }
   >();
 
@@ -71,7 +67,6 @@ function summarizeShops(lines: CardStockLine[]): PrintingShopSummary[] {
         lowestCents: null,
         finishes: new Set(),
         conditions: new Set(),
-        lines: [],
       };
       byShop.set(line.shop.slug, entry);
     } else if (entry.copies !== null && line.quantity !== null) {
@@ -79,28 +74,12 @@ function summarizeShops(lines: CardStockLine[]): PrintingShopSummary[] {
     } else if (line.quantity === null) {
       entry.copies = null;
     }
-
     entry.finishes.add(line.finish);
     entry.conditions.add(line.condition);
-
-    let lineCents: number | null = null;
-    if (line.shopPrice !== null) {
-      const parsed = Math.round(Number(line.shopPrice) * 100);
-      if (Number.isFinite(parsed)) {
-        lineCents = parsed;
-        if (entry.lowestCents === null || parsed < entry.lowestCents) {
-          entry.lowestCents = parsed;
-        }
-      }
+    const cents = line.shopPrice === null ? NaN : Math.round(Number(line.shopPrice) * 100);
+    if (Number.isFinite(cents) && (entry.lowestCents === null || cents < entry.lowestCents)) {
+      entry.lowestCents = cents;
     }
-
-    entry.lines.push({
-      finish: line.finish,
-      condition: line.condition,
-      quantity: line.quantity,
-      shopPrice: lineCents !== null ? formatCents(lineCents) : null,
-      shopPriceCents: lineCents,
-    });
   }
 
   return [...byShop.values()]
@@ -117,11 +96,21 @@ function summarizeShops(lines: CardStockLine[]): PrintingShopSummary[] {
         entry.distanceMiles !== null ? Math.round(entry.distanceMiles * 10) / 10 : null,
       copies: entry.copies,
       lowestPrice: entry.lowestCents !== null ? formatCents(entry.lowestCents) : null,
-      lowestPriceCents: entry.lowestCents,
       finishes: [...entry.finishes],
       conditions: [...entry.conditions],
-      lines: entry.lines,
     }));
+}
+
+// The named face's image of a size, else the card's own, else its first face's.
+function faceImage(face: string, size: SQL): SQL {
+  return sql`COALESCE(
+            (SELECT f->'image_uris'->>${size}
+             FROM jsonb_array_elements(${cardPrinting.data}->'card_faces') f
+             WHERE f->>'name' = ${face} AND f ? 'image_uris'
+             LIMIT 1),
+            ${cardPrinting.data}->'image_uris'->>${size},
+            ${cardPrinting.data}->'card_faces'->0->'image_uris'->>${size}
+          )`;
 }
 
 export async function loadPalettePrintings(
@@ -139,8 +128,6 @@ export async function loadPalettePrintings(
       sql`
         SELECT
           ${cardPrinting.scryfallId}::text AS scryfall_id,
-          ${cardPrinting.name} AS name,
-          ${cardPrinting.typeLine} AS type_line,
           ${cardPrinting.setCode} AS set_code,
           COALESCE(${cardSet.name}, ${cardPrinting.data}->>'set_name', ${cardPrinting.setCode}) AS set_name,
           ${cardSet.iconSvgUri} AS symbol,
@@ -156,22 +143,8 @@ export async function loadPalettePrintings(
               THEN ARRAY(SELECT jsonb_array_elements_text(${cardPrinting.data}->'finishes'))
             ELSE ARRAY[]::text[]
           END AS finishes,
-          COALESCE(
-            (SELECT f->'image_uris'->>'grid'
-             FROM jsonb_array_elements(${cardPrinting.data}->'card_faces') f
-             WHERE f->>'name' = ${face} AND f ? 'image_uris'
-             LIMIT 1),
-            ${cardPrinting.data}->'image_uris'->>'grid',
-            ${cardPrinting.data}->'card_faces'->0->'image_uris'->>'grid'
-          ) AS image,
-          COALESCE(
-            (SELECT f->'image_uris'->>'thumb'
-             FROM jsonb_array_elements(${cardPrinting.data}->'card_faces') f
-             WHERE f->>'name' = ${face} AND f ? 'image_uris'
-             LIMIT 1),
-            ${cardPrinting.data}->'image_uris'->>'thumb',
-            ${cardPrinting.data}->'card_faces'->0->'image_uris'->>'thumb'
-          ) AS thumb,
+          ${faceImage(face, sql`'grid'`)} AS image,
+          ${faceImage(face, sql`'thumb'`)} AS thumb,
           row_number() OVER (
             ORDER BY
               (${cardPrinting.lang} = 'en') DESC,
@@ -205,24 +178,13 @@ export async function loadPalettePrintings(
     else linesByPrinting.set(line.scryfallId, [line]);
   }
 
-  const allShops = summarizeShops(shopStock);
-  const firstRow = rows[0]!;
-  let representative = firstRow;
+  let representative = rows[0]!;
   for (const row of rows) {
     if (row.rep_rank < representative.rep_rank) representative = row;
   }
 
   const printings: CardPrintingOption[] = rows.map((row) => {
     const shops = summarizeShops(linesByPrinting.get(row.scryfall_id) ?? []);
-    let lowestCents: number | null = null;
-    for (const shop of shops) {
-      if (
-        shop.lowestPriceCents !== null &&
-        (lowestCents === null || shop.lowestPriceCents < lowestCents)
-      ) {
-        lowestCents = shop.lowestPriceCents;
-      }
-    }
     return {
       scryfallId: row.scryfall_id,
       setCode: row.set_code,
@@ -235,8 +197,6 @@ export async function loadPalettePrintings(
       image: row.image,
       thumb: row.thumb ?? row.image,
       shopCount: shops.length,
-      lowestPrice: lowestCents !== null ? formatCents(lowestCents) : null,
-      lowestPriceCents: lowestCents,
       shops,
     };
   });
@@ -247,13 +207,5 @@ export async function loadPalettePrintings(
     return a.collectorNumber.localeCompare(b.collectorNumber, undefined, { numeric: true });
   });
 
-  return {
-    cardKey: key,
-    name: firstRow.name,
-    typeLine: firstRow.type_line,
-    totalShopCount: allShops.length,
-    totalPrintingCount: printings.length,
-    representativeId: representative.scryfall_id,
-    printings,
-  };
+  return { representativeId: representative.scryfall_id, printings };
 }
