@@ -22,6 +22,14 @@ async function needsPrintingVacuum(client: Client, retry = false): Promise<boole
 async function restorePrintingVisibility(client: Client, retry: boolean) {
   if (!(await needsPrintingVacuum(client, retry))) return;
 
+  // VACUUM marks a page all-visible only once the commit of each row on it is on disk.
+  // Postgres tracks that for each group of 32 transaction IDs, so another session's commit
+  // in the group that is not on disk yet, as with synchronous_commit = off, holds back the
+  // rewritten rows (LCB-303). This message waits until all WAL written so far is on disk.
+  await client.query(
+    "SELECT pg_logical_emit_message(transactional => false, prefix => 'db:migrate', message => '', flush => true)",
+  );
+
   // PostgreSQL warns and returns success when the role cannot vacuum the table.
   await client.query("SET client_min_messages = WARNING");
   let warning: string | undefined;
@@ -31,7 +39,9 @@ async function restorePrintingVisibility(client: Client, retry: boolean) {
   await client.query("VACUUM (TRUNCATE FALSE) public.card_printing");
   if (warning) throw new Error(warning);
   if (await needsPrintingVacuum(client)) {
-    throw new Error("card_printing still has no all-visible pages after VACUUM.");
+    throw new Error(
+      "card_printing still has no all-visible pages after VACUUM. A transaction that started before the migration may still be open.",
+    );
   }
 }
 
