@@ -4,13 +4,13 @@ import { needsLocalPostgresLock } from "./local-postgres-lock.js";
 import type { TestDatabaseChoice } from "./test-database.js";
 import { maintenanceUrl } from "./worker-databases.js";
 
-// How many workers a run starts: one per CPU, at most 6. On a local Postgres, also no
+// How many workers a run starts: one per CPU, at most 8. On a local Postgres, also no
 // more than the connections other sessions leave free allow (LOC-104). It gives
 // non-superusers max_connections less the reserved slots, shared with dev servers,
 // verify runs and psql, and the lock keeps out only other test runs. A worker peaks at
 // 2 connections, as some tests open a second session, and a run leaves 5 free for
 // sessions opened while it goes. The count is taken once, as the run starts.
-const MAX_WORKERS = 6;
+const MAX_WORKERS = 8;
 const CONNECTIONS_PER_WORKER = 2;
 const LEFT_FREE = 5;
 

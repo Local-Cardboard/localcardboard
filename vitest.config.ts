@@ -11,7 +11,7 @@ const testDatabase = chooseTestDatabase(process.env, basename(checkout), existsS
 
 export default defineConfig(async () => {
   // On real Postgres, one worker per CPU: CI's 4 CPUs get 4, where Vitest's default would
-  // give fewer. At most 6, and on this machine's Postgres no more than the connections other
+  // give fewer. At most 8, and on this machine's Postgres no more than the connections other
   // sessions leave free allow (test/local-postgres-workers.ts). The global setup refuses a
   // --maxWorkers above that count there.
   const { limit, capacity } = await workerBudgetFor(testDatabase, process.env);

@@ -15,12 +15,12 @@ afterEach(async () => {
 describe("workersFor", () => {
   // A Postgres with max_connections 60 and 3 reserved gives non-superusers 57 connections.
   it.for([
-    ["nothing else open", 57, 6, 6],
-    ["others holding 44", 13, 6, 4],
-    ["others holding 46", 11, 6, 3],
-    ["too few for 2 workers", 8, 6, 1],
-    ["none free", 0, 6, 1],
-    ["more held than the server gives", -2, 6, 1],
+    ["nothing else open", 57, 8, 8],
+    ["others holding 44", 13, 8, 4],
+    ["others holding 46", 11, 8, 3],
+    ["too few for 2 workers", 8, 8, 1],
+    ["none free", 0, 8, 1],
+    ["more held than the server gives", -2, 8, 1],
     ["2 CPUs", 57, 2, 2],
   ] as const)("%s: %i free, at most %i: %i workers", ([, free, cap, workers]) => {
     expect(workersFor(free, cap)).toBe(workers);
