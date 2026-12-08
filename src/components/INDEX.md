@@ -2,7 +2,7 @@
 
 Every component in the design system, by what it is for. Read this list before you decide that a component doesn't exist, and change a component's row in the same change as the component. Each file in `src/components/ui/` has one row, ending with its import path.
 
-Every component here is a shadcn primitive, copied into `src/components/ui/` with `npx shadcn add <name>`. There are no composites yet. The rules for choosing and using them are in the `design-system` skill (`.claude/skills/design-system/SKILL.md`).
+Every component here is a shadcn primitive, copied into `src/components/ui/` with `npx shadcn add <name>`. There are no composites yet. The rules for choosing and using them are in `DESIGN.md`.
 
 Some files also export parts with no look of their own, such as `ButtonBase` in `src/components/ui/button.tsx`. Only the prototypes in `src/app/prototypes/` use them, styled from `src/app/prototypes/prototype.css`.
 

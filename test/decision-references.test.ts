@@ -103,9 +103,7 @@ describe("the ADRs", () => {
   }
 
   const files = [
-    ...["src", "test", "docs", "drizzle", ".claude/skills", ".claude/hooks", ".github"].flatMap(
-      filesUnder,
-    ),
+    ...["src", "test", "docs", "drizzle", ".github"].flatMap(filesUnder),
     ...readdirSync(".").filter((name) => /\.(md|ts|mjs)$/.test(name)),
   ].filter(
     (path) =>
@@ -138,7 +136,7 @@ describe("the ADRs", () => {
       }
     }
 
-    expect(citations).toContain("test/guard-change.test.ts: decision 147");
+    expect(citations).toContain("test/workflow-timeouts.test.ts: decision 152");
     expect(missing).toEqual([]);
   });
 });

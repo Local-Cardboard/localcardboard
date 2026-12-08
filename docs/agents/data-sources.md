@@ -24,5 +24,3 @@ Every server request to Scryfall or MTGJSON goes through `createHttpClient` in `
 ## Moxfield
 
 Moxfield allows at most one call a second and bans our IP for more. The user-agent it issued is a server secret. In app code, every Moxfield request goes through `getMoxfieldDeck` in `src/lib/moxfield/deck.ts`.
-
-For a manual request on Ronny's server, first read `~/moxfield-research/README.md`. Use only the tool there and follow its rate, sender and User-Agent rules.

@@ -1,4 +1,3 @@
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { readRepoFile, repoFiles, scan } from "./repo-files";
 
@@ -6,8 +5,6 @@ const THIS_FILE = "test/moxfield-fences.test.ts";
 const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
 const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
-const PROBE_SERVER = "src/tools/agent-inventory/probe-server.ts";
-const AGENT_MCP = "src/tools/agent-inventory/mcp.ts";
 const SEARCH_DAEMON = "src/db/search/daemon-connection.ts";
 
 const files = repoFiles.filter((path) => path !== THIS_FILE);
@@ -25,28 +22,6 @@ function usedOutside(name: string, allowed: string[]): string[] {
 }
 
 const NETWORK = /(["'`])(?:node:)?(?:https?|http2|tls|net|undici(?:\/[^"'`]*)?)\1/;
-
-/** The host each use of `listen` passes; a use that isn't a call with a literal host gives undefined. */
-function listenHosts(path: string, source: string): (string | undefined)[] {
-  const hosts: (string | undefined)[] = [];
-  const visit = (node: ts.Node): void => {
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "listen") {
-      const { parent } = node;
-      const named =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isElementAccessExpression(parent) && parent.argumentExpression === node);
-      const call = named ? parent.parent : undefined;
-      const host =
-        call && ts.isCallExpression(call) && call.expression === parent
-          ? call.arguments[1]
-          : undefined;
-      hosts.push(host && ts.isStringLiteralLike(host) ? host.text : undefined);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true));
-  return hosts;
-}
 
 describe("Moxfield's fences", () => {
   it("read every file under src and test, src/tools, the tests' helpers and fixtures included", () => {
@@ -81,27 +56,7 @@ describe("Moxfield's fences", () => {
 
   it("keep Node's network modules in the transports, Moxfield's and Scryfall's", () => {
     const src = sources.filter((path) => path.startsWith("src/"));
-    expect(
-      namedOutside(src, NETWORK, [
-        TRANSPORT,
-        SCRYFALL_TRANSPORT,
-        PROBE_SERVER,
-        AGENT_MCP,
-        SEARCH_DAEMON,
-      ]),
-    ).toEqual([]);
-    const probe = readRepoFile(PROBE_SERVER);
-    expect(probe).toContain('import { createServer } from "node:http";');
-    expect(probe).toContain('import type { AddressInfo } from "node:net";');
-    expect(listenHosts(PROBE_SERVER, probe)).toEqual(["127.0.0.1"]);
-    expect(uses(PROBE_SERVER, probe, "get")).toBe(false);
-    expect(uses(PROBE_SERVER, probe, "fetch")).toBe(false);
-    expect(uses(PROBE_SERVER, probe, "connect")).toBe(false);
-    expect(uses(PROBE_SERVER, probe, "createConnection")).toBe(false);
-    const mcp = readRepoFile(AGENT_MCP);
-    expect(
-      /(?:from|import|require)\s*\(?\s*["'`](?:node:)?(?:https?|http2|tls|net|undici)/.test(mcp),
-    ).toBe(false);
+    expect(namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT, SEARCH_DAEMON])).toEqual([]);
   });
 
   it("let the search daemon's connection open a socket on this machine and nothing else", () => {
@@ -110,17 +65,6 @@ describe("Moxfield's fences", () => {
     expect(daemon.match(/\bconnect\([^)]*\)/g)).toEqual(["connect({ path })"]);
     expect(uses(SEARCH_DAEMON, daemon, "listen")).toBe(false);
     expect(uses(SEARCH_DAEMON, daemon, "createConnection")).toBe(false);
-  });
-
-  it.each([
-    'server.listen(0, "0.0.0.0", done);',
-    "server.listen(0, done);",
-    'server.listen({ port: 0, host: "0.0.0.0" });',
-    'const host = "127.0.0.1";\nserver.listen(0, host);',
-    'server["listen"](0, "::");',
-    'server.listen(0, "127.0.0.1");\nReflect.apply(server.listen, server, [0]);',
-  ])("refuse a probe server that may listen beyond loopback: %s", (code) => {
-    expect(listenHosts(PROBE_SERVER, code)).not.toEqual(["127.0.0.1"]);
   });
 
   it("find a network module by a path inside it", () => {

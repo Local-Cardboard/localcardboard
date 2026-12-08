@@ -54,10 +54,7 @@ type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
-const LOCAL_SOCKET_FILES = [
-  "src/tools/agent-inventory/probe-server.ts",
-  "src/db/search/daemon-connection.ts",
-];
+const LOCAL_SOCKET_FILES = ["src/db/search/daemon-connection.ts"];
 
 const restrictedImports = (...bans: ImportBans[]): ImportBans => ({
   paths: bans.flatMap((ban) => ban.paths),

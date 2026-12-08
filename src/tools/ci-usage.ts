@@ -1,6 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { parse } from "yaml";
@@ -629,7 +628,7 @@ const BlacksmithStorage = z.object({
 function blacksmith(args: string[], from: number, to: number): unknown {
   const time = (at: number) => new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
   const out = execFileSync(
-    join(homedir(), ".local/bin/blacksmith"),
+    "blacksmith",
     [...args, "--start-time", time(from), "--end-time", time(to), "--format", "json"],
     {
       encoding: "utf8",
