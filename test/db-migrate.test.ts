@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
+import { rows } from "@/db/query";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, searchLine } from "./search-fixtures";
 
@@ -92,12 +93,33 @@ it.skipIf(!hasRealPostgres)(
       const writer = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       let migration: Promise<unknown> | undefined;
       try {
-        await endClogGroup(database);
-        await writer`BEGIN`;
-        await writer`SET LOCAL synchronous_commit = off`;
-        const [writing] = await writer<{ pid: number; xid: string }[]>`
-          SELECT pg_backend_pid() AS pid, pg_current_xact_id()::xid::text AS xid`;
-        await database.rows(rewritePrintings);
+        let writing: { pid: number; xid: string } | undefined;
+        let rewriteXid: string | undefined;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          await endClogGroup(database);
+          await writer`BEGIN`;
+          await writer`SET LOCAL synchronous_commit = off`;
+          const [candidate] = await writer<{ pid: number; xid: string }[]>`
+            SELECT pg_backend_pid() AS pid, pg_current_xact_id()::xid::text AS xid`;
+          const [committed] = await database.db.transaction(async (tx) => {
+            await tx.execute(rewritePrintings);
+            return rows<{ xid: string }>(tx, sql`SELECT pg_current_xact_id()::xid::text AS xid`);
+          });
+          if (
+            BigInt(committed!.xid) / CLOG_GROUP_SIZE ===
+            BigInt(candidate!.xid) / CLOG_GROUP_SIZE
+          ) {
+            writing = candidate;
+            rewriteXid = committed!.xid;
+            break;
+          }
+          await writer`ROLLBACK`;
+          await database.rows(
+            sql`ALTER TABLE card_printing DROP COLUMN IF EXISTS test_folded_name`,
+          );
+        }
+        expect(writing).toBeDefined();
+        expect(rewriteXid).toBeDefined();
         // db:migrate waits for this lock before it vacuums. Nothing reads the rewritten row
         // until then: a read would note on the row that its transaction committed, and VACUUM
         // would not look at the group.
@@ -119,6 +141,7 @@ it.skipIf(!hasRealPostgres)(
         const [rewritten] = await database.rows<{ xid: string }>(
           sql`SELECT xmin::text AS xid FROM card_printing`,
         );
+        expect(rewritten!.xid).toBe(rewriteXid);
         expect(BigInt(rewritten!.xid) / CLOG_GROUP_SIZE).toBe(
           BigInt(writing!.xid) / CLOG_GROUP_SIZE,
         );
