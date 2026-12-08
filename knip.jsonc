@@ -51,6 +51,8 @@
     "openssl",
     // heavy-run reads the machine lock with the system's flock.
     "flock",
+    // ci:usage reads the bill from Blacksmith's own CLI, installed apart from the repo.
+    "blacksmith",
   ],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).

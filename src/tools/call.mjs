@@ -5,8 +5,8 @@
  * Redirections keep shell order, target descriptor and operand (a word or a heredoc
  * body). A word is its `parts`: text (`{ text, quoted }`), a variable
  * (`{ name, quoted }`), a substitution (`{ commands, quoted }`) or a value no reader can
- * know (`{ unknown: true, quoted }`). Shell words that only open a command (`do`,
- * `then`, `!`, `{`) are left out.
+ * know (`{ unknown: true, quoted }`). Keywords and grouping words that lead a command,
+ * such as `if`, `do`, `!`, `{` and `done` (KEYWORDS and GROUPING), are left out.
  */
 function parseShell(line) {
   const out = [];
@@ -278,23 +278,23 @@ export function shellLine([shell, ...args]) {
  * @internal The repository documentation check reads a heredoc a shell runs.
  */
 export function readsStdin([shell, ...args]) {
-  return isShell(shell) && shellInput(args).stdin;
+  return Boolean(isShell(shell) && shellInput(args).stdin);
 }
 
 function shellInput(args) {
   let readsLine = false;
-  let readsStdin = false;
+  let forcesStdin = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--" || arg === "-") {
-      return readsLine ? { line: args[i + 1] } : { stdin: readsStdin || i + 1 === args.length };
+      return readsLine ? { line: args[i + 1] } : { stdin: forcesStdin || i + 1 === args.length };
     }
     if (arg === "--rcfile" || arg === "--init-file") i++;
     else if (arg.startsWith("--")) continue;
-    else if (!/^[-+]\w+$/.test(arg)) return readsLine ? { line: arg } : { stdin: readsStdin };
+    else if (!/^[-+]\w+$/.test(arg)) return readsLine ? { line: arg } : { stdin: forcesStdin };
     else {
       readsLine ||= arg.startsWith("-") && arg.includes("c");
-      readsStdin ||= arg.startsWith("-") && arg.includes("s");
+      forcesStdin ||= arg.startsWith("-") && arg.includes("s");
       if (/[oO]/.test(arg)) i++;
     }
   }

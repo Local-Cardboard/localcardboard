@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -622,8 +622,7 @@ case "$3" in
 esac
 `,
   );
-  mkdirSync(join(dir, ".local/bin"), { recursive: true });
-  const blacksmith = join(dir, ".local/bin/blacksmith");
+  const blacksmith = join(dir, "blacksmith");
   writeFileSync(
     blacksmith,
     `#!/bin/sh
