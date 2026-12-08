@@ -156,20 +156,26 @@ while IFS=$'\t' read -r part file snippet; do
 done <"$facts"
 [ "$drift" = 1 ] || echo "Code facts: all match the code."
 
-sync=$(sed -n 's/^- Sync commit: `\([0-9a-f]\{40\}\)`.*/\1/p' "$here/SKILL.md")
 mapfile -t covered < <(grep -v '^#' "$facts" | cut -f2 | sort -u)
-if [ -z "$sync" ] || ! git -C "$repo" cat-file -e "$sync^{commit}" 2>/dev/null; then
-  echo "Sync commit: not found in this clone, so changes since it are unknown."
+sync=$(git -C "$here" log -1 --format=%H -G '^- Synced:' -- SKILL.md)
+if [ "$(git -C "$repo" rev-parse --is-shallow-repository)" = true ] &&
+  { [ -z "$sync" ] || ! git -C "$repo" rev-parse -q --verify "$sync^" >/dev/null; }; then
+  echo "Sync commit: unknown, because this clone is shallow. Run git fetch --unshallow to see changes since it."
+elif [ -z "$sync" ]; then
+  echo "Sync commit: none, because no commit changed the \"- Synced:\" line in SKILL.md."
 else
   since=$(git -C "$repo" log --oneline "$sync..HEAD" -- "${covered[@]}")
-  uncommitted=$(git -C "$repo" status --porcelain -- "${covered[@]}")
-  if [ -z "$since$uncommitted" ]; then
-    echo "Sync commit: no change to the covered files since ${sync:0:12}."
+  if [ -z "$since" ]; then
+    echo "Sync commit: ${sync:0:12}. No commit since changed a covered file."
   else
-    echo "Covered files changed since the sync commit ${sync:0:12}:"
-    [ -z "$since" ] || printf '  %s\n' "$since"
-    [ -z "$uncommitted" ] || printf '  uncommitted: %s\n' "$uncommitted"
+    echo "Sync commit: ${sync:0:12}. Commits since that changed covered files:"
+    sed 's/^/  /' <<<"$since"
   fi
+fi
+uncommitted=$(git -C "$repo" status --porcelain -- "${covered[@]}")
+if [ -n "$uncommitted" ]; then
+  echo "Uncommitted changes to covered files:"
+  sed 's/^/  /' <<<"$uncommitted"
 fi
 
 for config in "${CONFIGS[@]}"; do

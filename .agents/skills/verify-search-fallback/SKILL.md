@@ -51,7 +51,7 @@ The whole run takes under a minute on 16 threads (measured Dec 8, 2026).
 `check.sh` prints three things:
 
 1. Whether each line in `code-facts.tsv` is still in its file.
-2. Which commits since the sync commit touched those files.
+2. Which commits since the sync commit changed those files, and which of them have uncommitted changes. The sync commit is the last commit that changed the `- Synced:` line under [Coverage record](#coverage-record).
 3. The TLC result for each config: `PASS`, or `FAIL` with the shortest path to the broken property, one action per line. It stops at the first `FAIL`. The full output is in `~/.cache/lcb-verify-search-fallback/last-tlc-<config>.out`.
 
 | Exit | Meaning |
@@ -92,7 +92,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 3. Replace the snippet in `code-facts.tsv` with the new line of code.
 4. Change a property only when the promise changed on purpose. Write down the old and new wording and the evidence: a decision record, a test, or the commit message.
 5. Run `check.sh`. Then run `check.sh --mutants`. It first checks that each config `mutants.tsv` names passes with no mutant, so a model that already fails can't count as a catch. Then it applies each break in `mutants.tsv` to a scratch copy of the model and checks it under the config in the row's last column. Every mutant must be caught. If you changed a line a mutant edits, update the mutant so it still breaks the model the way its name says.
-6. Move the sync commit only when both pass and you have confirmed that the model describes the code at the new commit.
+6. When both pass and you have confirmed that the model describes the new code, update the `- Synced:` line under [Coverage record](#coverage-record). Do this even when the model needed no change. Commit it with the code change or after it.
 
 ## How the model maps to the code
 
@@ -170,8 +170,8 @@ Two of the new mutants are caught only because of what `Mint.cfg` adds. "build c
 ## Coverage record
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Sync commit: `7a45259ef1cb103a582c91d213e266c41f22f6c0` (Dec 8, 2026). The model describes the code at this commit.
+- Synced: Dec 8, 2026 (LCB-305). The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
 - Proven able to fail: `check.sh --mutants` catches all nine mutants, each in a few seconds. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 
-Move the sync commit forward only after `check.sh` and `check.sh --mutants` pass and you have confirmed that the model describes the code at the new commit. `/maintain-formal-verification-skill` brings the model back in line after changes that skipped this skill.
+Change the `- Synced:` line only after `check.sh` and `check.sh --mutants` pass and you have confirmed that the model describes the code. `/maintain-formal-verification-skill` brings the model back in line after changes that skipped this skill.
