@@ -24,7 +24,6 @@ async function printingStats(database: TestDatabase) {
   return printing;
 }
 
-// Loads one printing with autovacuum off, runs work, then puts the table back.
 async function withPrinting(work: (database: TestDatabase) => Promise<void>) {
   const database = await openTestDatabase();
   try {
@@ -43,13 +42,14 @@ async function withPrinting(work: (database: TestDatabase) => Promise<void>) {
   }
 }
 
-// Takes transaction IDs, one a query, up to the last of a clog group.
+const CLOG_GROUP_SIZE = 32n;
+
 async function endClogGroup(database: TestDatabase) {
   for (;;) {
     const [taken] = await database.rows<{ xid: string }>(
       sql`SELECT pg_current_xact_id()::text AS xid`,
     );
-    if (BigInt(taken!.xid) % 32n === 31n) return;
+    if (BigInt(taken!.xid) % CLOG_GROUP_SIZE === CLOG_GROUP_SIZE - 1n) return;
   }
 }
 
@@ -84,17 +84,14 @@ it.skipIf(!hasRealPostgres)(
     }),
 );
 
-// Postgres keeps one commit position for each group of 32 transaction IDs. VACUUM can't mark
-// the rewritten rows all-visible while a commit in their group is not on disk yet, as another
-// session's with synchronous_commit = off can be (LCB-303).
 it.skipIf(!hasRealPostgres)(
   "db:migrate restores visibility beside an asynchronous commit in the rewrite's clog group",
   { timeout: 25_000 },
   () =>
     withPrinting(async (database) => {
       const writer = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      let migration: Promise<unknown> | undefined;
       try {
-        // The writer takes the first transaction ID of a clog group, and the rewrite the next.
         await endClogGroup(database);
         await writer`BEGIN`;
         await writer`SET LOCAL synchronous_commit = off`;
@@ -106,7 +103,7 @@ it.skipIf(!hasRealPostgres)(
         // would not look at the group.
         await writer`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
 
-        const migration = promisify(execFile)("npm", ["run", "db:migrate"], { timeout: 20_000 });
+        migration = promisify(execFile)("npm", ["run", "db:migrate"], { timeout: 20_000 });
         await vi.waitFor(
           async () =>
             expect(
@@ -122,10 +119,13 @@ it.skipIf(!hasRealPostgres)(
         const [rewritten] = await database.rows<{ xid: string }>(
           sql`SELECT xmin::text AS xid FROM card_printing`,
         );
-        expect(BigInt(rewritten!.xid) / 32n).toBe(BigInt(writing!.xid) / 32n);
+        expect(BigInt(rewritten!.xid) / CLOG_GROUP_SIZE).toBe(
+          BigInt(writing!.xid) / CLOG_GROUP_SIZE,
+        );
         expect((await printingStats(database))?.relallvisible).toBeGreaterThan(0);
       } finally {
         await writer.end();
+        await migration?.catch(() => {});
       }
     }),
 );
