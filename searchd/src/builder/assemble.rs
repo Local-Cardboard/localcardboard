@@ -3,12 +3,13 @@ use std::collections::HashSet;
 
 use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
-use super::tables::{Names, Tags};
+use super::tables::Tags;
 use crate::format::Counts;
 use crate::intern::remap;
 use crate::layout::{
     CardSections, STR_HOLDS_KS, STR_HOLDS_MINUS, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
 };
+use crate::loaded::pool_find;
 use crate::{Result, bail, trigram};
 
 pub struct Assembled {
@@ -33,7 +34,6 @@ pub fn assemble(
     sets: &Sets,
     gathered: &mut Gathered,
     tags: Tags,
-    names: Names,
 ) -> Result<Assembled> {
     let Printings {
         sections: mut c,
@@ -76,18 +76,6 @@ pub fn assemble(
     let text = |id: i32| -> &[u8] {
         &str_bytes[str_off[id as usize] as usize..str_off[id as usize + 1] as usize]
     };
-    let find = |s: &str| -> i32 {
-        let (mut lo, mut hi) = (0, string_count);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            match text(mid as i32).cmp(s.as_bytes()) {
-                Ordering::Less => lo = mid + 1,
-                Ordering::Greater => hi = mid,
-                Ordering::Equal => return mid as i32,
-            }
-        }
-        -1
-    };
     c.str_flags = (0..string_count)
         .map(|id| {
             let s = std::str::from_utf8(text(id as i32)).unwrap_or_default();
@@ -117,7 +105,7 @@ pub fn assemble(
     c.p_setnum_rank = setnum_rank;
     c.p_artist_rank = artist_rank;
 
-    let english = find("en");
+    let english = pool_find(&str_off, &str_bytes, b"en").unwrap_or(-1);
     let set_flag = |flags: &[bool], i: usize| c.p_own_set[i] >= 0 && flags[c.p_own_set[i] as usize];
     let newest_kind = |a: usize, b: usize| {
         c.p_released[b]
@@ -242,19 +230,9 @@ pub fn assemble(
         .collect();
     tag_names.sort_unstable();
     tag_names.dedup();
-    c.tag_name_off = vec![0];
-    for &(key, t) in &tag_names {
-        if c.tag_name_keys.last() != Some(&key) {
-            if !c.tag_name_keys.is_empty() {
-                c.tag_name_off.push(c.tag_name_items.len() as u32);
-            }
-            c.tag_name_keys.push(key);
-        }
-        c.tag_name_items.push(t);
-    }
-    if !tag_names.is_empty() {
-        c.tag_name_off.push(c.tag_name_items.len() as u32);
-    }
+    let by_name = trigram::group(&tag_names);
+    (c.tag_name_keys, c.tag_name_off, c.tag_name_items) =
+        (by_name.keys, by_name.off, by_name.items);
     let tag_count = tags.ids.len();
     (c.tag_id, c.tag_child_off, c.tag_child_items) = (tags.ids, tags.child_off, tags.child_items);
     (c.tag_card_off, c.tag_card_items) = (tags.card_off, tags.card_items);
@@ -282,18 +260,17 @@ pub fn assemble(
     }
     let closed_terms = c.closed_null_index.len();
 
-    let mut names = names;
     for column in [
-        &mut names.name,
-        &mut names.face,
-        &mut names.folded,
-        &mut names.spaced,
-        &mut names.name_matched,
+        &mut c.name_name,
+        &mut c.name_face,
+        &mut c.name_folded,
+        &mut c.name_spaced,
+        &mut c.name_name_matched,
     ] {
         remap(column, &new_id);
     }
     c.name_blob_off = vec![0];
-    for &folded in &names.folded {
+    for &folded in &c.name_folded {
         let folded = text(folded);
         if !folded
             .iter()
@@ -308,8 +285,8 @@ pub fn assemble(
         c.name_blob.push(b'\n');
         c.name_blob_off.push(c.name_blob.len() as u32);
     }
-    let mut by_folded: Vec<u32> = (0..names.folded.len() as u32).collect();
-    by_folded.sort_unstable_by_key(|&r| (names.folded[r as usize], r));
+    let mut by_folded: Vec<u32> = (0..c.name_folded.len() as u32).collect();
+    by_folded.sort_unstable_by_key(|&r| (c.name_folded[r as usize], r));
     c.name_by_folded = by_folded;
 
     let mut folded_ids: Vec<u32> = c
@@ -321,7 +298,7 @@ pub fn assemble(
     folded_ids.sort_unstable();
     folded_ids.dedup();
     let folded_index = trigram::index(folded_ids.iter().map(|&id| text(id as i32)))?;
-    let spaced_index = trigram::index(names.spaced.iter().map(|&id| text(id)))?;
+    let spaced_index = trigram::index(c.name_spaced.iter().map(|&id| text(id)))?;
     c.idx_folded_name_ids = folded_ids;
     (
         c.idx_folded_names_keys,
@@ -359,7 +336,7 @@ pub fn assemble(
         number_tuples: (ntup_off.len() - 1) as u64,
         cards: card_count as u64,
         illustrations: pictures as u64,
-        names: names.card.len() as u64,
+        names: c.name_card.len() as u64,
         tags: tag_count as u64,
         closed_terms: closed_terms as u64,
         closed_with_nulls: closed_with_nulls as u64,
@@ -370,18 +347,6 @@ pub fn assemble(
     (c.tup_off, c.tup_items) = (tup_off, tup_items);
     c.ntup_off = ntup_off;
     c.ntup_items = number_bits.into_iter().map(f64::from_bits).collect();
-    c.name_card = names.card;
-    c.name_name = names.name;
-    c.name_face = names.face;
-    c.name_folded = names.folded;
-    c.name_spaced = names.spaced;
-    c.name_name_matched = names.name_matched;
-    c.name_prior = names.prior;
-    c.name_face_place = names.face_place;
-    c.name_name_rank = names.name_rank;
-    c.name_name_length = names.name_length;
-    c.name_face_length = names.face_length;
-    c.name_front = names.front;
     Ok(Assembled {
         sections: c,
         counts,

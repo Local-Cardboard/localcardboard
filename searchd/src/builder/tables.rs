@@ -69,8 +69,7 @@ pub fn tag_tables(
         &plan.queries.taggings,
         ROW_BATCH,
         |row| {
-            let [tag, oracle, illustration] =
-                *at.get_or_insert(db::columns(row, ["tag", "oracle", "illustration"])?);
+            db::named_columns! { at in row => tag oracle illustration }
             let Some(t) = find(&db::get(row, tag)?) else {
                 return Ok(());
             };
@@ -100,28 +99,13 @@ pub fn tag_tables(
     })
 }
 
-#[derive(Default)]
-pub struct Names {
-    pub card: Vec<u32>,
-    pub name: Vec<i32>,
-    pub face: Vec<i32>,
-    pub folded: Vec<i32>,
-    pub spaced: Vec<i32>,
-    pub name_matched: Vec<i32>,
-    pub prior: Vec<i32>,
-    pub face_place: Vec<i32>,
-    pub name_rank: Vec<u32>,
-    pub name_length: Vec<i32>,
-    pub face_length: Vec<i32>,
-    pub front: Vec<u8>,
-}
-
+/// Reads each card name into the `name.*` sections.
 pub fn card_names(
     transaction: &mut Transaction<'_>,
     plan: &Plan,
     printings: &mut Printings,
-) -> Result<Names> {
-    let mut names = Names::default();
+) -> Result<()> {
+    let c = &mut printings.sections;
     let mut at = None;
     db::stream(
         transaction,
@@ -129,59 +113,33 @@ pub fn card_names(
         &plan.queries.card_names,
         ROW_BATCH,
         |row| {
-            let [
-                card,
-                name,
-                face,
-                folded,
-                spaced,
-                prior,
-                matched,
-                place,
-                rank,
-                name_len,
-                face_len,
-                front,
-            ] = *at.get_or_insert(db::columns(
-                row,
-                [
-                    "card",
-                    "name",
-                    "face",
-                    "folded",
-                    "spaced",
-                    "prior",
-                    "name_matched",
-                    "face_place",
-                    "name_rank",
-                    "name_length",
-                    "face_length",
-                    "front",
-                ],
-            )?);
+            db::named_columns! { at in row =>
+                card name face folded spaced prior name_matched face_place name_rank name_length
+                face_length front
+            }
             let key: Uuid = db::get(row, card)?;
             let Some(&card) = printings.card_index.get(&key) else {
                 bail!("card_name's card {key} has no printing");
             };
             let strings = &mut printings.strings;
-            names.card.push(card);
-            names.name.push(strings.intern(db::get(row, name)?));
-            names.face.push(strings.intern(db::get(row, face)?));
-            names.folded.push(strings.intern(db::get(row, folded)?));
-            names.spaced.push(strings.intern(db::get(row, spaced)?));
-            names.name_matched.push(strings.opt(db::get(row, matched)?));
-            names
-                .prior
+            c.name_card.push(card);
+            c.name_name.push(strings.intern(db::get(row, name)?));
+            c.name_face.push(strings.intern(db::get(row, face)?));
+            c.name_folded.push(strings.intern(db::get(row, folded)?));
+            c.name_spaced.push(strings.intern(db::get(row, spaced)?));
+            c.name_name_matched
+                .push(strings.opt(db::get(row, name_matched)?));
+            c.name_prior
                 .push(db::get::<Option<i32>>(row, prior)?.unwrap_or(-1));
-            names
-                .face_place
-                .push(db::get::<Option<i32>>(row, place)?.unwrap_or(-1));
-            names.name_rank.push(db::get::<i64>(row, rank)? as u32);
-            names.name_length.push(db::get(row, name_len)?);
-            names.face_length.push(db::get(row, face_len)?);
-            names.front.push(u8::from(db::get::<bool>(row, front)?));
+            c.name_face_place
+                .push(db::get::<Option<i32>>(row, face_place)?.unwrap_or(-1));
+            c.name_name_rank
+                .push(db::get::<i64>(row, name_rank)? as u32);
+            c.name_name_length.push(db::get(row, name_length)?);
+            c.name_face_length.push(db::get(row, face_length)?);
+            c.name_front.push(u8::from(db::get::<bool>(row, front)?));
             Ok(())
         },
     )?;
-    Ok(names)
+    Ok(())
 }

@@ -16,6 +16,8 @@ pub mod serve;
 pub mod stock;
 pub mod stock_update;
 pub mod suggest;
+#[cfg(test)]
+mod testing;
 pub mod trigram;
 
 use std::fmt;

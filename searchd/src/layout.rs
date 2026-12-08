@@ -19,8 +19,6 @@ macro_rules! sections {
         }
 
         impl $owned {
-            pub const NAMES: &'static [&'static str] = &[$($name),*];
-
             pub fn write(&self, writer: &mut Writer) -> Result<()> {
                 $(writer.put($name, &self.$field)?;)*
                 Ok(())

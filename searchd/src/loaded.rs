@@ -16,7 +16,6 @@ pub struct LoadedSnapshot {
     pub words: usize,
     pub lines: usize,
     pub line_words: usize,
-    pub english: Option<i32>,
     pub normal: Option<i32>,
     pub sld: Option<i32>,
     pub hidden: Vec<u32>,
@@ -65,7 +64,6 @@ impl LoadedSnapshot {
             words: counts.words as usize,
             lines,
             line_words: lines.div_ceil(64),
-            english: str_id(&card, b"en"),
             normal: str_id(&card, b"normal"),
             sld: str_id(&card, b"sld"),
             hidden,
@@ -100,10 +98,15 @@ pub fn text<'a>(card: &CardView<'a>, id: usize) -> &'a [u8] {
 }
 
 pub fn str_id(card: &CardView<'_>, bytes: &[u8]) -> Option<i32> {
-    let (mut lo, mut hi) = (0usize, card.str_off.len().saturating_sub(1));
+    pool_find(card.str_off, card.str_bytes, bytes)
+}
+
+/// Finds `want` in a sorted string pool, where string k is `bytes[off[k]..off[k + 1]]`.
+pub fn pool_find(off: &[u32], bytes: &[u8], want: &[u8]) -> Option<i32> {
+    let (mut lo, mut hi) = (0usize, off.len().saturating_sub(1));
     while lo < hi {
         let mid = (lo + hi) / 2;
-        match text(card, mid).cmp(bytes) {
+        match bytes[off[mid] as usize..off[mid + 1] as usize].cmp(want) {
             std::cmp::Ordering::Equal => return i32::try_from(mid).ok(),
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,

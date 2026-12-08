@@ -4,7 +4,7 @@ use memchr::memmem;
 
 use super::decimal::ExactNumber;
 use super::matcher::{Matcher, matches, matches_raw};
-use super::ops::{Against, By, Cmp, LangFilter, NumCol, Op, Side, colour_bit};
+use super::ops::{Against, By, Cmp, LangFilter, MANA_CAP, NumCol, Op, Side, colour_bit};
 use super::{
     Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, Tri, and3, fail, get, ones, or3, set, tri,
 };
@@ -215,8 +215,6 @@ fn count_of(p: &[u8], sym: &[u8]) -> usize {
     count
 }
 
-const MANA_CAP: u128 = 1 << 120;
-
 fn generic_at(p: &[u8], i: usize) -> Option<(usize, u128)> {
     let mut k = i + 1;
     let mut v: u128 = 0;
@@ -380,11 +378,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
         }
         Op::NameExact { matched, folded } => each(w, end, dom, |i| {
             let t = c.p_exact_names[i];
-            let is_name = if t < 0 {
-                NUL
-            } else {
-                tri(q.tuple(t as usize).iter().any(|&id| Some(id) == *matched))
-            };
+            let is_name = of_id(t, |t| q.tuple(t).iter().any(|&id| Some(id) == *matched));
             let in_flavor = and3(
                 and3(
                     c.p_flavor_present[i],
@@ -581,28 +575,11 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             r?
         }
         Op::TupleHas { col, id } => each(w, end, dom, |i| {
-            Ok(if col[i] < 0 {
-                NUL
-            } else {
-                tri(id.is_some_and(|id| q.tuple(col[i] as usize).contains(&id)))
-            })
+            Ok(of_id(col[i], |t| {
+                id.is_some_and(|id| q.tuple(t).contains(&id))
+            }))
         })?,
-        Op::ColourId(table) => each(w, end, dom, |i| {
-            let v = c.p_color_identity[i];
-            Ok(if v < 0 {
-                NUL
-            } else {
-                tri(table[(v & 255) as usize])
-            })
-        })?,
-        Op::Produced(table) => each(w, end, dom, |i| {
-            let v = c.p_produced_mana[i];
-            Ok(if v < 0 {
-                NUL
-            } else {
-                tri(table[(v & 255) as usize])
-            })
-        })?,
+        Op::ColourByte(col, table) => each(w, end, dom, |i| Ok(of_id(col[i], |v| table[v & 255])))?,
         Op::ColourFaces(table) => each(w, end, dom, |i| {
             Ok(tri(q
                 .ntuple(c.p_face_colors[i])
@@ -776,10 +753,6 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                     c.card_key[c.p_card[i] as usize] == u
                 })))
         })?,
-        Op::Lang(LangFilter::Any) => {
-            let all = q.all();
-            Tri::new(all, q.zeros())
-        }
         Op::Lang(want) => each(w, end, dom, |i| {
             Ok(of_id(c.p_lang[i], |l| *want == LangFilter::Known(l as i32)))
         })?,

@@ -243,17 +243,6 @@ fn area_of(q: &Q, req: &Value) -> Res<Area> {
                 area.miles[k] = geo::miles_of(metres);
             }
         }
-    } else if let Some(listed) = req.get("shops").and_then(Value::as_array) {
-        for e in listed {
-            let (Some(k), Some(d)) = (e.get(0).and_then(Value::as_f64), e.get(1)) else {
-                return fail("bad area shop");
-            };
-            if !(0.0..shops as f64).contains(&k) || e.as_array().map(Vec::len) != Some(2) {
-                return fail("bad area shop");
-            }
-            area.inside[k as usize] = true;
-            area.miles[k as usize] = d.as_f64().unwrap_or(f64::NAN);
-        }
     } else {
         for k in 0..shops {
             area.inside[k] = s.shop_listed[k] != 0;
@@ -673,7 +662,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             out.push(b',');
         }
         put!(out, "[{k},");
-        json_out::float8(out, area.miles[k]);
+        json_out::float(out, area.miles[k]);
         out.push(b']');
     }
     out.push(b']');
@@ -727,18 +716,7 @@ fn did_you_mean(
         out.extend_from_slice(b",\"dym\":null");
         return Ok(());
     }
-    let tris = match dym.get("folded").and_then(Value::as_str) {
-        Some(folded) => trigram_set(folded),
-        None => {
-            let mut tris = need_arr(dym, "foldedTris")?
-                .iter()
-                .map(|t| number(Some(t)).map(|t| t as i32))
-                .collect::<Res<Vec<i32>>>()?;
-            tris.sort_unstable();
-            tris.dedup();
-            tris
-        }
-    };
+    let tris = trigram_set(need_str(dym, "folded")?);
     let names = c.idx_folded_name_ids.len();
     let rows = rows_with(
         c.idx_folded_names_keys,

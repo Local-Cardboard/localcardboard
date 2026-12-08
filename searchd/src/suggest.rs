@@ -43,7 +43,7 @@ impl Row {
 
 struct Suggest<'a> {
     c: &'a CardView<'a>,
-    typed: Vec<i32>,
+    typed: Vec<u32>,
     typed_length: usize,
     sim: Sim,
 }
@@ -281,7 +281,7 @@ impl<'a> Suggest<'a> {
             json_out::str(out, self.text(c.name_face[row.r]));
             put(out, format_args!(",\"tier\":{},\"score\":", row.tier));
             match row.score {
-                Some(score) => json_out::float4(out, score),
+                Some(score) => json_out::float(out, score),
                 None => out.extend_from_slice(b"null"),
             }
             match self.prior(row.r) {
@@ -289,21 +289,21 @@ impl<'a> Suggest<'a> {
                 None => out.extend_from_slice(b",\"prior\":null"),
             }
             put(out, format_args!(",\"shared\":{},\"whole\":", row.shared));
-            json_out::float4(out, row.whole);
+            json_out::float(out, row.whole);
             out.extend_from_slice(b",\"spaced\":");
             json_out::str(out, self.spaced(row.r));
             put(out, format_args!(",\"fits\":{fits},\"bestWhole\":"));
-            json_out::float4(out, best_whole);
+            json_out::float(out, best_whole);
             out.extend_from_slice(b",\"similarFirstKey\":");
             match similar_first {
                 Some(f) => json_out::uuid(out, &c.card_key[f]),
                 None => out.extend_from_slice(b"null"),
             }
             out.extend_from_slice(b",\"similarNextScore\":");
-            json_out::float4(out, similar_next_score);
+            json_out::float(out, similar_next_score);
             out.extend_from_slice(b",\"similarNextWhole\":");
             match similar_next_whole {
-                Some(w) => json_out::float4(out, w),
+                Some(w) => json_out::float(out, w),
                 None => out.push(b'0'),
             }
             out.push(b'}');

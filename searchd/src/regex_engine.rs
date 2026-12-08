@@ -729,26 +729,7 @@ fn push_char(out: &mut String, c: char) {
 }
 
 fn regex_syntax_meta(c: char) -> bool {
-    matches!(
-        c,
-        '\\' | '.'
-            | '+'
-            | '*'
-            | '?'
-            | '('
-            | ')'
-            | '|'
-            | '['
-            | ']'
-            | '{'
-            | '}'
-            | '^'
-            | '$'
-            | '#'
-            | '&'
-            | '-'
-            | '~'
-    )
+    r"\.+*?()|[]{}^$#&-~".contains(c)
 }
 
 impl Translated {

@@ -397,27 +397,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let dir =
-                std::env::temp_dir().join(format!("lcb-search-{name}-{}", std::process::id()));
-            fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
-        }
-
-        fn path(&self, name: &str) -> PathBuf {
-            self.0.join(name)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testing::TempDir;
 
     fn counts(lines: u64) -> Counts {
         Counts {
@@ -443,8 +423,8 @@ mod tests {
 
     #[test]
     fn reads_back_what_it_wrote() {
-        let scratch = Scratch::new("round-trip");
-        let out = scratch.path("snap.bin");
+        let scratch = TempDir::new();
+        let out = scratch.join("snap.bin");
         let bytes = write_sample(&out, &[1, 2, 4]);
         let snapshot = Snapshot::open(&out).unwrap();
         assert_eq!(snapshot.len(), bytes);
@@ -465,7 +445,7 @@ mod tests {
         );
         assert!(snapshot.section::<u8>("p.missing").is_err());
         assert_eq!(
-            fs::read_dir(&scratch.0).unwrap().count(),
+            fs::read_dir(scratch.path()).unwrap().count(),
             1,
             "the temporary file was left behind"
         );
@@ -473,8 +453,8 @@ mod tests {
 
     #[test]
     fn finds_damaged_bytes() {
-        let scratch = Scratch::new("damage");
-        let out = scratch.path("snap.bin");
+        let scratch = TempDir::new();
+        let out = scratch.join("snap.bin");
         write_sample(&out, &[1, 2, 4]);
         let offset = Snapshot::open(&out).unwrap().directory().sections["p.price"].offset;
         let file = OpenOptions::new().write(true).open(&out).unwrap();
@@ -567,8 +547,8 @@ mod tests {
 
     #[test]
     fn keeps_the_old_file_when_writing_fails() {
-        let scratch = Scratch::new("failure");
-        let out = scratch.path("snap.bin");
+        let scratch = TempDir::new();
+        let out = scratch.join("snap.bin");
         write_sample(&out, &[1]);
         let failed = write_atomically(&out, |w| {
             w.put("p.price", &[1i64])?;
@@ -604,7 +584,7 @@ mod tests {
             [1]
         );
         assert_eq!(
-            fs::read_dir(&scratch.0).unwrap().count(),
+            fs::read_dir(scratch.path()).unwrap().count(),
             1,
             "the temporary file was left behind"
         );
@@ -612,8 +592,8 @@ mod tests {
 
     #[test]
     fn copies_the_card_part_and_replaces_the_rest() {
-        let scratch = Scratch::new("copy");
-        let old = scratch.path("snap.bin");
+        let scratch = TempDir::new();
+        let old = scratch.join("snap.bin");
         write_sample(&old, &[1, 2, 4]);
         let before = Snapshot::open(&old).unwrap();
         let directory = before.directory().clone();

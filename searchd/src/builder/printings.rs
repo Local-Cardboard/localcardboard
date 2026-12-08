@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use postgres::Transaction;
+use postgres::types::FromSqlOwned;
+use postgres::{Row, Transaction};
 use serde_json::{Value, json};
 
 use super::{PRINTING_BATCH, set_bit, tri};
@@ -31,72 +32,27 @@ impl Sets {
         let Some(first) = rows.first() else {
             bail!("card_set is empty")
         };
-        let names = [
-            "id",
-            "code",
-            "name",
-            "squashed",
-            "set_type",
-            "released_day",
-            "block_code",
-            "parent",
-            "current",
-            "held_alone",
-            "promo",
-            "promo_like",
-        ];
-        let [
-            id,
-            code,
-            name,
-            squashed,
-            kind,
-            released,
-            block,
-            parent,
-            current,
-            held,
-            promo,
-            like,
-        ] = db::columns(first, names)?;
-        let column = |at: usize| rows.iter().map(move |r| (r, at));
+        fn col<T: FromSqlOwned>(rows: &[Row], at: usize) -> Result<Vec<T>> {
+            rows.iter().map(|r| db::get(r, at)).collect()
+        }
+        let mut at = None;
+        db::named_columns! { at in first =>
+            id code name squashed set_type released_day block_code parent current held_alone
+            promo promo_like
+        }
         Ok(Sets {
-            id: column(id)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            code: column(code)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            name: column(name)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            squashed: column(squashed)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            kind: column(kind)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            released: column(released)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            block_code: column(block)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            parent: column(parent)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            current: column(current)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            held_alone: column(held)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            promo: column(promo)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
-            promo_like: column(like)
-                .map(|(r, at)| db::get(r, at))
-                .collect::<Result<_>>()?,
+            id: col(&rows, id)?,
+            code: col(&rows, code)?,
+            name: col(&rows, name)?,
+            squashed: col(&rows, squashed)?,
+            kind: col(&rows, set_type)?,
+            released: col(&rows, released_day)?,
+            block_code: col(&rows, block_code)?,
+            parent: col(&rows, parent)?,
+            current: col(&rows, current)?,
+            held_alone: col(&rows, held_alone)?,
+            promo: col(&rows, promo)?,
+            promo_like: col(&rows, promo_like)?,
         })
     }
 
@@ -195,134 +151,16 @@ pub fn read_printings(
         &plan.queries.printings,
         PRINTING_BATCH,
         |row| {
-            let [
-                sid,
-                oracle_null,
-                card,
-                shown,
-                name,
-                set_code,
-                set_id,
-                collector_number,
-                released,
-                spoiled,
-                year,
-                lang,
-                promo,
-                rarity,
-                edhrec,
-                penny,
-                rarity_place,
-                is_default,
-                ub,
-                price,
-                price_nonfoil,
-                price_foil,
-                price_etched,
-                mv1,
-                power,
-                toughness,
-                colour_place,
-                art_key,
-                extra,
-                type_line,
-                f_oracle,
-                f_full,
-                f_tilde,
-                f_tilde_full,
-                f_flavor,
-                front_flavor,
-                layout,
-                folded_keywords,
-                folded_artist,
-                artist_count,
-                watermarks,
-                border,
-                face_colors,
-                color_identity,
-                produced_mana,
-                f_mv,
-                f_pow,
-                f_tou,
-                f_loy,
-                f_cost,
-                f_perm_cost,
-                games,
-                illus,
-                exact_names,
-                flavor_present,
-                flavor_folded,
-                name_matched,
-                flavor_whole_matched,
-                name_phrase,
-                flavor_front_phrase,
-                folded_name,
-            ] = *at.get_or_insert(db::columns(
-                row,
-                [
-                    "sid",
-                    "oracle_null",
-                    "card",
-                    "shown",
-                    "name",
-                    "set_code",
-                    "set_id",
-                    "collector_number",
-                    "released_day",
-                    "spoiled_day",
-                    "year",
-                    "lang",
-                    "promo",
-                    "rarity",
-                    "edhrec",
-                    "penny",
-                    "rarity_place",
-                    "is_default",
-                    "ub",
-                    "price",
-                    "price_nonfoil",
-                    "price_foil",
-                    "price_etched",
-                    "mv1",
-                    "power",
-                    "toughness",
-                    "colour_place",
-                    "art_key",
-                    "extra",
-                    "type_line",
-                    "f_oracle",
-                    "f_full",
-                    "f_tilde",
-                    "f_tilde_full",
-                    "f_flavor",
-                    "front_flavor",
-                    "layout",
-                    "folded_keywords",
-                    "folded_artist",
-                    "artist_count",
-                    "watermarks",
-                    "border",
-                    "face_colors",
-                    "color_identity",
-                    "produced_mana",
-                    "f_mv",
-                    "f_pow",
-                    "f_tou",
-                    "f_loy",
-                    "f_cost",
-                    "f_perm_cost",
-                    "games",
-                    "illus",
-                    "exact_names",
-                    "flavor_present",
-                    "flavor_folded",
-                    "name_matched",
-                    "flavor_whole_matched",
-                    "name_phrase",
-                    "flavor_front_phrase",
-                    "folded_name",
-                ],
-            )?);
+            db::named_columns! { at in row =>
+                sid oracle_null card shown name set_code set_id collector_number released_day
+                spoiled_day year lang promo rarity edhrec penny rarity_place is_default ub price
+                price_nonfoil price_foil price_etched mv1 power toughness colour_place art_key
+                extra type_line f_oracle f_full f_tilde f_tilde_full f_flavor front_flavor layout
+                folded_keywords folded_artist artist_count watermarks border face_colors
+                color_identity produced_mana f_mv f_pow f_tou f_loy f_cost f_perm_cost games illus
+                exact_names flavor_present flavor_folded name_matched flavor_whole_matched
+                name_phrase flavor_front_phrase folded_name
+            }
             let i = c.p_sid.len();
             let id: Uuid = db::get(row, sid)?;
             if sids.get(i) != Some(&id.0) {
@@ -377,8 +215,8 @@ pub fn read_printings(
             } else {
                 db::number(Some(&digits))?
             });
-            c.p_released.push(db::get(row, released)?);
-            c.p_spoiled.push(db::get(row, spoiled)?);
+            c.p_released.push(db::get(row, released_day)?);
+            c.p_spoiled.push(db::get(row, spoiled_day)?);
             c.p_year.push(db::get(row, year)?);
             c.p_lang.push(strings.opt(text(lang)?));
             c.p_promo.push(tri(db::get(row, promo)?));

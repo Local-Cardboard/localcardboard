@@ -1,22 +1,29 @@
 use crate::{Result, bail};
 
-pub fn trigrams(text: &[u8], out: &mut Vec<u32>) {
+/// pg_trgm's trigrams of each space-separated word, padded with two spaces before and
+/// one after. Units are bytes or UTF-16 code units.
+pub fn trigrams(units: impl Iterator<Item = u32>, out: &mut Vec<u32>) {
+    const SPACE: u32 = b' ' as u32;
     out.clear();
-    let (mut a, mut b) = (b' ', b' ');
+    let (mut a, mut b) = (SPACE, SPACE);
     let mut in_word = false;
-    for &c in text.iter().chain(std::iter::once(&b' ')) {
-        if c == b' ' {
+    for c in units.chain(std::iter::once(SPACE)) {
+        if c == SPACE {
             if in_word {
-                out.push(u32::from(a) << 16 | u32::from(b) << 8 | u32::from(b' '));
+                out.push(a << 16 | b << 8 | SPACE);
                 in_word = false;
-                (a, b) = (b' ', b' ');
+                (a, b) = (SPACE, SPACE);
             }
             continue;
         }
         in_word = true;
-        out.push(u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c));
+        out.push(a << 16 | b << 8 | c);
         (a, b) = (b, c);
     }
+}
+
+pub fn byte_units(text: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    text.iter().map(|&b| u32::from(b))
 }
 
 #[derive(Default)]
@@ -39,29 +46,34 @@ pub fn index<'a>(texts: impl IntoIterator<Item = &'a [u8]>) -> Result<Index> {
                 String::from_utf8_lossy(text)
             );
         }
-        trigrams(text, &mut found);
+        trigrams(byte_units(text), &mut found);
         found.sort_unstable();
         found.dedup();
         pairs.extend(found.iter().map(|&t| (t, row as u32)));
     }
     pairs.sort_unstable();
+    Ok(group(&pairs))
+}
+
+/// Groups sorted (key, item) pairs: each key once, with its items at `off[k]..off[k + 1]`.
+pub fn group(pairs: &[(u32, u32)]) -> Index {
     let mut index = Index {
         off: vec![0],
         ..Index::default()
     };
-    for (k, &(t, row)) in pairs.iter().enumerate() {
-        if index.keys.last() != Some(&t) {
+    for (k, &(key, item)) in pairs.iter().enumerate() {
+        if index.keys.last() != Some(&key) {
             if !index.keys.is_empty() {
                 index.off.push(k as u32);
             }
-            index.keys.push(t);
+            index.keys.push(key);
         }
-        index.items.push(row);
+        index.items.push(item);
     }
     if !pairs.is_empty() {
         index.off.push(pairs.len() as u32);
     }
-    Ok(index)
+    index
 }
 
 #[cfg(test)]
@@ -75,7 +87,7 @@ mod tests {
     #[test]
     fn pads_each_word_as_pg_trgm_does() {
         let mut out = Vec::new();
-        trigrams(b"ab cd", &mut out);
+        trigrams(byte_units(b"ab cd"), &mut out);
         assert_eq!(
             out,
             [
@@ -87,7 +99,7 @@ mod tests {
                 t(b"cd ")
             ]
         );
-        trigrams(b"", &mut out);
+        trigrams(byte_units(b""), &mut out);
         assert!(out.is_empty());
     }
 
