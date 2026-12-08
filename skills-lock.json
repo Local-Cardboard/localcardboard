@@ -40,14 +40,6 @@
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
-    "ask-sonner": {
-      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
-      "computedHash": "9e82788679f5f71c9e0686b66200565c3f4e47037a06b9d1e94567ed42361bbc",
-      "installMode": "copy",
-      "skillPath": "skills/ask-sonner/SKILL.md",
-      "source": "emilkowalski/skills",
-      "sourceType": "github"
-    },
     "break-ui": {
       "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
       "computedHash": "f089f3663e197fb4e106249df70e815a96e3236520a2e1c0919d1694816baca8",
