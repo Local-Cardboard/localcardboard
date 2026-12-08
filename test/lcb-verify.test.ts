@@ -87,7 +87,7 @@ describe("isTestArgv", () => {
       ["npm", "run", "search", "--", "npm test"],
       ["npm", "run", "-s", "import:shops"],
       ["npm", "run", "-s", "dev-stock"],
-      ["npm", "run", "side-by-side", "--", "--ours"],
+      ["npm", "run", "suggest", "--", "bolt"],
       ["npm", "run", "db:migrate"],
       ["npm", "t-shirt"],
       ["npm", "run", "t"],

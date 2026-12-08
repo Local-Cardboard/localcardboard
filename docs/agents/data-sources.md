@@ -14,7 +14,7 @@ Load TCGplayer's market price from MTGJSON only. Load no other price provider, b
 
 ## Scryfall and MTGJSON
 
-- For a manual Scryfall request, use `npm run scryfall:get` or `npm run scryfall:search`, never curl.
+- Send a manual Scryfall request through the client in `src/lib/http-client/`, never curl.
 - Scryfall locks a client out for 30 seconds after an HTTP 429 and forbids retrying through the lockout. Never retry a 429 sooner or more often than the client does.
 - Switch off a bad Scryfall tag in `data/hidden-tags.json` through a PR.
 
