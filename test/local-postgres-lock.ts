@@ -7,6 +7,7 @@ import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database
 // non-superusers (max_connections, less the reserved slots). A run waits in flock, with
 // no connection open, and the kernel frees the lock when the run ends, killed included
 // (src/tools/machine-lock.ts). Without flock (macOS has none) a run goes ahead unlocked.
+// Under /tmp, not tmpdir(): a session with a TMPDIR of its own would wait in a queue apart.
 const DEFAULT_LOCK_PATH = "/tmp/localcardboard-local-postgres-tests.lock";
 
 // Strips trailing slashes and resolves symlinks (e.g. /var/run/postgresql -> /run/postgresql).

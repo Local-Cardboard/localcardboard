@@ -1024,14 +1024,11 @@ async function checkInWorker(work: WorkQueue): Promise<Summary> {
   return summary;
 }
 
-type Progress = (done: number, total: number) => void;
-
 async function checkScope(
   most: number,
   one: string | undefined,
   workers: number,
   part: ScopePart | undefined,
-  progress: Progress | undefined,
 ) {
   if (one !== undefined) {
     return checkText(one);
@@ -1042,7 +1039,6 @@ async function checkScope(
     let checked = 0;
     for (let next = 0; next < units.count; next += 1) {
       checked += visitUnit(units.first + next * units.step, most, checkText);
-      progress?.(next + 1, units.count);
     }
     return checked;
   }
@@ -1051,14 +1047,7 @@ async function checkScope(
   const cursor = new Int32Array(nextUnit);
   Atomics.store(cursor, 0, 0);
   const work: WorkQueue = { most, nextUnit, ...units };
-  const taken = () => Math.min(Atomics.load(cursor, 0), units.count);
-  const noting = progress && setInterval(() => progress(taken(), units.count), 15_000);
-  let summaries: Summary[];
-  try {
-    summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
-  } finally {
-    clearInterval(noting);
-  }
+  const summaries = await Promise.all(Array.from({ length: threads }, () => checkInWorker(work)));
   let checked = 0;
   for (const summary of summaries) {
     checked += summary.checked;
@@ -1123,7 +1112,7 @@ function writeRecord(file: string, { usual, deep, parts }: CoverageRecord): void
 // flock(1) on the record's folder, which the kernel frees when its holder ends, killed
 // included. Not on the record, which each write replaces with a new file, nor on a lock file
 // of its own, which would stay behind in the checkout. Without flock (macOS) it writes
-// unlocked, as a deep run does.
+// unlocked.
 async function withRecordLock(file: string, body: () => void): Promise<void> {
   const { acquireMachineLock } = await import("./machine-lock");
   const lock = await acquireMachineLock({
@@ -1292,15 +1281,8 @@ async function main(data: MainData): Promise<void> {
     if (!checkRecord(recordFile, scope, data)) process.exitCode = 1;
     return;
   }
-  let progress: Progress | undefined;
-  if (scope === "deep" && one === undefined) {
-    const { holdHeavyRunLock, progressNote } = await import("./machine-lock");
-    const note = await holdHeavyRunLock("prove:search-text --deep");
-    const startedAt = Date.now();
-    progress = (done, total) => note(progressNote(done, total, "units of work", startedAt));
-  }
   const started = performance.now();
-  const checked = await checkScope(most, one, workers, part, progress);
+  const checked = await checkScope(most, one, workers, part);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   const ofPart = part ? `, part ${part.index} of ${part.of}` : "";

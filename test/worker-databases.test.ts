@@ -6,7 +6,6 @@ import { Client } from "pg";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig, type TestProject } from "vitest/node";
-import { acquireMachineLock, isFlockAvailable } from "../src/tools/machine-lock";
 import { hasRealPostgres } from "./db";
 import * as localPostgresLock from "./local-postgres-lock";
 import type { TestDatabaseChoice } from "./test-database";
@@ -153,41 +152,6 @@ describe("dropStaleTestDatabases", () => {
     expect(said).toHaveBeenCalledWith(
       `git worktree list failed in ${root}, so this run drops no removed checkout's test databases\n`,
     );
-  });
-});
-
-describe.skipIf(!isFlockAvailable())("the global setup on PGlite", { timeout: 30_000 }, () => {
-  it("waits for a heavy run that holds the heavy-run lock, then holds it until its teardown", async () => {
-    // A lock file of the test's own, never the one real runs share.
-    const lockFile = join(folder(), "heavy-run.lock");
-    vi.stubEnv("HEAVY_RUN_LOCK_FILE", lockFile);
-    cleanups.push(() => vi.unstubAllEnvs());
-    const said = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    cleanups.push(() => said.mockRestore());
-    const deepProof = await acquireMachineLock({ lockPath: lockFile, onWait: () => {} });
-    cleanups.push(() => deepProof.release());
-    const project = {
-      getProvidedContext: () => ({ testDatabase: { kind: "pglite" } }),
-    } as unknown as TestProject;
-
-    let teardown: (() => Promise<void>) | undefined;
-    const settingUp = setup(project).then((done) => (teardown = done));
-    await expect
-      .poll(() => said.mock.calls.join(""), { timeout: 10_000 })
-      .toMatch(/^a test run on PGlite waits for another heavy run on this machine to finish/);
-    expect(teardown).toBeUndefined();
-
-    await deepProof.release();
-    await settingUp;
-    let nextWaited = false;
-    const next = acquireMachineLock({
-      lockPath: lockFile,
-      notifyAfterMs: 100,
-      onWait: () => (nextWaited = true),
-    });
-    await expect.poll(() => nextWaited, { timeout: 10_000 }).toBe(true);
-    await teardown!();
-    await (await next).release();
   });
 });
 
