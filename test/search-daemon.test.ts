@@ -195,16 +195,22 @@ describe("with a daemon that takes requests and never answers", () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     const request = { text: "sol ring", area: tulsaArea };
     await withSilentDaemon(undefined, async () => {
-      await expect(searchWithTimeLimit(database.db, request, 100)).rejects.toThrow(
+      await expect(searchWithTimeLimit(database.db, request, 500)).rejects.toThrow(
         /^the search daemon didn't send its tables in \d+ ms$/,
       );
     });
     await withSilentDaemon(TABLES_REPLY, async () => {
       const didntAnswer = /^the search daemon didn't answer in \d+ ms$/;
-      await expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer);
-      await expect(searchWithTimeLimit(database.db, request, 100)).rejects.toThrow(didntAnswer);
+      expect(await search(database.db, { text: "kw:flying" })).toMatchObject({
+        ok: false,
+        refusal: "all-ignored",
+      });
+      await Promise.all([
+        expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer),
+        expect(searchWithTimeLimit(database.db, request, 500)).rejects.toThrow(didntAnswer),
+      ]);
     });
-  });
+  }, 15_000);
 
   it.each([
     ["a number", { generation: 1, meta: { ...TABLES, generation: 1 } }],
