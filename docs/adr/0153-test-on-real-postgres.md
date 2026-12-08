@@ -4,4 +4,4 @@ PGlite cannot expose every PostgreSQL driver or extension failure, including a J
 
 ## Considered Options
 
-Local tests originally defaulted to PGlite. On the development server that skipped tests needing real Postgres, used more memory and ran more slowly than using the installed database.
+Local tests originally defaulted to PGlite. On a development machine that skipped tests needing real Postgres, used more memory and ran more slowly than using the installed database.

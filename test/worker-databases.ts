@@ -4,7 +4,6 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import type { TestProject } from "vitest/node";
-import { takeHeavyRunLock } from "../src/tools/machine-lock.js";
 import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock.js";
 import type { LocalWorkerCapacity } from "./local-postgres-workers.js";
 import {
@@ -201,13 +200,7 @@ export async function dropStaleTestDatabases(base: string, root: string): Promis
 // Vitest's globalSetup: runs once before the workers start, and its return after they end.
 export default async function setup(project: TestProject) {
   const { testDatabase, allowedLocalWorkers, localWorkerCapacity } = project.getProvidedContext();
-  if (testDatabase.kind === "pglite") {
-    // A full run on PGlite takes about 10.5 GB of memory, so it is a heavy run, and
-    // waits for a deep search text proof or a benchmark as they wait for it (LOC-180).
-    // A run of a few files waits too: the global setup can't tell which files will run.
-    const lock = await takeHeavyRunLock("a test run on PGlite");
-    return () => lock.release();
-  }
+  if (testDatabase.kind === "pglite") return;
   const base = testDatabase.url;
   const local = needsLocalPostgresLock(testDatabase, process.env);
   // Before the lock, so a refused run doesn't wait for another to finish.

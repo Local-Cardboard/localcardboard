@@ -243,7 +243,7 @@ jobs:
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run when the code the proof loads
       # changes, when tsconfig.json, .nvmrc or this workflow changes, and when
-      # there is no base to compare with (prove-search-text skill).
+      # there is no base to compare with.
       - name: Prove search text
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text
@@ -254,8 +254,7 @@ jobs:
       - name: Test
         env:
           # test/version-bump.test.ts compares a PR with main as it is now, the base
-          # Detect what changed uses, and reads its body for decision 36's exemption;
-          # test/guard-change.test.ts reads both for decision 147's Guard change line.
+          # Detect what changed uses, and reads its body for decision 36's exemption.
           # The body is the one the event carried, so an edited body counts from the
           # next push.
           VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}

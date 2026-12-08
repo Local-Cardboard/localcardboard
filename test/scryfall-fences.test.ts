@@ -115,7 +115,7 @@ describe("Scryfall's fences", () => {
   it("read the code under src, the scripts and the configs", () => {
     expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/scryfall-search.ts"]));
     expect(allCode).toEqual(
-      expect.arrayContaining([CLIENT, "oxlint.config.ts", ".claude/hooks/agent-guard.mjs"]),
+      expect.arrayContaining([CLIENT, "oxlint.config.ts", ".github/ci-failure-alert.ts"]),
     );
     expect(files).toEqual(
       expect.arrayContaining([

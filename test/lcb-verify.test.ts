@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isTestArgv, isTestCommand } from "../.claude/hooks/card-database-tests.mjs";
+import { isTestArgv, isTestCommand } from "../src/tools/card-database-tests.mjs";
 
 describe("isTestCommand", () => {
   it("knows a test command behind settings and wrappers, and nothing else", () => {
@@ -45,7 +45,7 @@ describe("isTestArgv", () => {
       ["npm", "tst"],
       ["npm", "run", "-s", "test"],
       ["npm", "run-script", "test"],
-      ["npm", "test", "--", "test/skills.test.ts"],
+      ["npm", "test", "--", "test/glossary.test.ts"],
       ["/usr/bin/npm", "test"],
       ["npm", "--prefix", "/tmp", "test"],
       ["/usr/bin/npm", "--prefix", "/tmp/Local Cardboard", "test"],
@@ -212,7 +212,7 @@ describe("lcb-verify.sh", () => {
     it("refuses a test command, runs nothing and keeps no evidence", () => {
       for (const command of [
         ["npm", "test"],
-        ["npx", "vitest", "run", "test/skills.test.ts"],
+        ["npx", "vitest", "run", "test/glossary.test.ts"],
         ["bash", "-c", "npm test"],
       ]) {
         expect(run(["bad", "--", ...command])).toEqual({ code: 1, stdout: "", stderr: refusal });
@@ -650,119 +650,3 @@ exit 0
     expect(readFileSync(join(folder, "server", runDatabase), "utf8")).toBe("development");
   });
 });
-
-const FEATURE_SECTIONS = [
-  "Sub-features",
-  "How to get to it (user POV)",
-  "Driving it with lcb-verify",
-  "Gotchas",
-];
-
-function contractProblems(entry: string): string[] {
-  const text = entry.replace(/^```[\s\S]*?^```/gm, "");
-  const headings = [...text.matchAll(/^(#{1,2}) (.+)$/gm)];
-  const titles = headings.filter(([, marks]) => marks === "#");
-  const sections = headings.filter(([, marks]) => marks === "##").map(([, , title]) => title);
-  const driving = text.split(/^## /m).find((section) => section.startsWith(FEATURE_SECTIONS[2]!));
-  const firstLine = driving
-    ?.split("\n")
-    .slice(1)
-    .find((line) => line.trim() !== "");
-  return [
-    ...(text.startsWith("# ") && titles.length === 1 ? [] : ["one H1 title, first"]),
-    ...(sections.join("\n") === FEATURE_SECTIONS.join("\n") ? [] : [`H2s ${sections.join(", ")}`]),
-    ...(firstLine?.startsWith("Preconditions:") ? [] : ["driving opens with Preconditions:"]),
-  ];
-}
-
-function linkedPaths(text: string): string[] {
-  return [...text.matchAll(/\]\(([^)\s]+)\)/g)]
-    .map(([, target]) => target!.split("#")[0]!)
-    .filter((target) => target !== "" && !/^[a-z][a-z+.-]*:/i.test(target));
-}
-
-it("finds what breaks the feature entry contract", () => {
-  const entry = (sections: string[], driving = "Preconditions: launched.") =>
-    ["# Search", "", "What a player sees.", ...sections.map((title) => `\n## ${title}\n`)]
-      .join("\n")
-      .replace(`## ${FEATURE_SECTIONS[2]}\n`, `## ${FEATURE_SECTIONS[2]}\n\n${driving}\n`);
-  expect(contractProblems(entry(FEATURE_SECTIONS))).toEqual([]);
-  expect(contractProblems(entry(FEATURE_SECTIONS.toReversed()))).toHaveLength(1);
-  expect(contractProblems(entry(FEATURE_SECTIONS.slice(0, 3)))).toHaveLength(1);
-  expect(contractProblems(entry(FEATURE_SECTIONS, "Run $V launch."))).toEqual([
-    "driving opens with Preconditions:",
-  ]);
-  expect(contractProblems(`Intro\n${entry(FEATURE_SECTIONS)}`)).toEqual(["one H1 title, first"]);
-  expect(linkedPaths("[a](./a.md) [b](../SKILL.md#top) [c](https://x.dev) [d](#gotchas)")).toEqual([
-    "./a.md",
-    "../SKILL.md",
-  ]);
-});
-
-const features = resolve(".claude/skills/verify-localcardboard/features");
-if (existsSync(features)) {
-  describe("the feature map", () => {
-    const NO_STEP: Record<string, string> = {
-      dev: "launch --web runs its command, next dev",
-      "db:migrate": "launch runs it on the run's database",
-      lint: "checks the code, not the app",
-      format: "rewrites the code's layout, which lint checks",
-      typecheck: "checks the code, not the app",
-      test: "the tests, which reset tables, so run refuses them",
-      prepare: "installs the git hooks",
-      "prove:search-text": "the prove-search-text skill drives it",
-      "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
-      "guard:install": "installs the shell guard for the agents on the host, not the app",
-      "guard:status": "reads the installed shell guard's state on the host, not the app",
-      "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",
-      "branches:prune": "sorts and archives git branches, not the app",
-      "host:check": "checks this server's agent setup, not the app",
-      "agents:plan": "compares this server's agents with the agent inventory, not the app",
-      "agents:apply": "changes this server's agents to match the agent inventory, not the app",
-      "agents:rollback": "puts back this server's agents from an inventory backup, not the app",
-      "agents:snapshot": "lists what this server's agents load, not the app",
-      "agents:verify": "checks fresh T3 sessions of this server's agents, not the app",
-    };
-    const files = readdirSync(features).filter((name) => name.endsWith(".md"));
-    const entries = files.filter((name) => name !== "README.md");
-    const read = (name: string) => readFileSync(join(features, name), "utf8");
-    const steps = files
-      .map((name) => read(name).split(/^## /m))
-      .flatMap((sections) => sections.filter((section) => section.startsWith("Driving it")))
-      .join("\n");
-    const driven = new Set(
-      [...steps.matchAll(/\$V run \S+ -- [^`\n]*?npm run (?:-s )?([\w:-]+)|\$V (search) /g)].map(
-        ([, script, search]) => script ?? search,
-      ),
-    );
-    const scripts = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).scripts);
-
-    it("drives every script but those it says why it doesn't", () => {
-      expect(scripts.filter((script) => !(script in NO_STEP) && !driven.has(script))).toEqual([]);
-    });
-
-    it("says why only for scripts that are there and have no step", () => {
-      const stale = Object.keys(NO_STEP).filter(
-        (script) => !scripts.includes(script) || driven.has(script),
-      );
-      expect(stale).toEqual([]);
-    });
-
-    it.each(entries)("%s keeps the feature entry contract", (name) => {
-      expect(contractProblems(read(name))).toEqual([]);
-    });
-
-    it("links every feature file from its README, with no broken link", () => {
-      const linked = linkedPaths(read("README.md")).map((path) => resolve(features, path));
-      expect(linked.filter((path) => !existsSync(path))).toEqual([]);
-      expect(entries.filter((name) => !linked.includes(join(features, name)))).toEqual([]);
-    });
-
-    it("leaves no broken link in the skill's own page", () => {
-      const skill = resolve(features, "..");
-      const linked = linkedPaths(readFileSync(join(skill, "SKILL.md"), "utf8"));
-      expect(linked).toContain("features/search.md");
-      expect(linked.filter((path) => !existsSync(resolve(skill, path)))).toEqual([]);
-    });
-  });
-}

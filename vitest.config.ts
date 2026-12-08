@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { workerBudgetFor } from "./test/local-postgres-workers.js";
@@ -12,7 +11,7 @@ const testDatabase = chooseTestDatabase(process.env, basename(checkout), existsS
 
 export default defineConfig(async () => {
   // On real Postgres, one worker per CPU: CI's 4 CPUs get 4, where Vitest's default would
-  // give fewer. At most 6, and on this machine's Postgres no more than the connections other
+  // give fewer. At most 8, and on this machine's Postgres no more than the connections other
   // sessions leave free allow (test/local-postgres-workers.ts). The global setup refuses a
   // --maxWorkers above that count there.
   const { limit, capacity } = await workerBudgetFor(testDatabase, process.env);
@@ -47,9 +46,6 @@ export default defineConfig(async () => {
         NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${REFUSE_SCRYFALL_LOOKUPS}`]
           .filter(Boolean)
           .join(" "),
-        // A deep proof a test starts takes this lock file, never the machine's heavy-run
-        // lock that real runs share (src/tools/machine-lock.ts, decision 140).
-        HEAVY_RUN_LOCK_FILE: join(tmpdir(), "localcardboard-tests-heavy-run.lock"),
       },
       // Each worker a process of its own, started with REFUSE_SCRYFALL: a thread of
       // Vitest's own process would leave a command started from scratch nothing to find.
