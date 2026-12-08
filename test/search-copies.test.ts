@@ -9,6 +9,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import { cardNames } from "./search-data";
 import {
   copyLines,
   downtownTulsa,
@@ -43,10 +44,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => writes.loadUnlessHeld(load));
-
-afterAll(async () => {
-  await database.close();
-});
+afterAll(() => database.close());
 
 async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   const result = await search(database.db, { text, ...options });
@@ -54,16 +52,19 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   return result;
 }
 
-const names = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
-  (await find(text, options)).cards.map((card) => card.name);
+const names = async (text: string) => cardNames(await find(text));
 
 // Each card's name, whether it's in stock, and its shops' slugs.
-const shown = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
-  (await find(text, options)).cards.map((card) => [
+const shown = async (text: string) =>
+  (await find(text)).cards.map((card) => [
     card.name,
     card.inStock,
     card.shops.map((shop) => shop.slug),
   ]);
+
+// The card, in stock at that shop alone; or Shock, with no fitting copy.
+const at = (shop: string, name = "Shock") => [[name, true, [shop]]];
+const SHOCK_UNSTOCKED = [["Shock", false, []]];
 
 // Ten miles around downtown Tulsa: the downtown and midtown test shops, not Oklahoma City's.
 const tulsa = { place: downtownTulsa, miles: 10 };
@@ -79,8 +80,8 @@ describe("the finish words", () => {
       { shop: "test-downtown", scryfallId: shock, finish: "nonfoil" },
       { shop: "test-midtown", scryfallId: shock, finish: "foil" },
     ]);
-    expect(await shown("shock is:foil")).toEqual([["Shock", true, ["test-midtown"]]]);
-    expect(await shown("shock is:nonfoil")).toEqual([["Shock", true, ["test-downtown"]]]);
+    expect(await shown("shock is:foil")).toEqual(at("test-midtown"));
+    expect(await shown("shock is:nonfoil")).toEqual(at("test-downtown"));
   });
 
   it("count a copy only at a counted shop, on an in-stock line", async () => {
@@ -90,11 +91,8 @@ describe("the finish words", () => {
       { shop: "test-unlisted", scryfallId: shock, finish: "foil" },
       { shop: "test-oklahoma-city", scryfallId: shock, finish: "foil" },
     ]);
-    expect(await shown("shock is:foil")).toEqual([["Shock", true, ["test-oklahoma-city"]]]);
-    expect(await find("shock is:foil", { area: tulsa })).toMatchObject({
-      total: 0,
-      leftOut: 1,
-    });
+    expect(await shown("shock is:foil")).toEqual(at("test-oklahoma-city"));
+    expect(await find("shock is:foil", { area: tulsa })).toMatchObject({ total: 0, leftOut: 1 });
   });
 
   it("is:etched, or is:etch, finds the etched copy of a printing in all three finishes", async () => {
@@ -103,24 +101,23 @@ describe("the finish words", () => {
       { shop: "test-downtown", scryfallId: swords, finish: "foil" },
       { shop: "test-midtown", scryfallId: swords, finish: "etched" },
     ]);
-    // Scryfall: is:etchedfoil gives is:etched's 1,074 cards, and nothing with -is:etched
-    // (Nov 23, 2026).
+    // As on Scryfall.
     for (const text of ["swords is:etched", "swords is:etch", "swords is:etchedfoil"]) {
-      expect(await shown(text)).toEqual([["Swords to Plowshares", true, ["test-midtown"]]]);
+      expect(await shown(text)).toEqual(at("test-midtown", "Swords to Plowshares"));
     }
   });
 
   it("has: and not: follow is:", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, finish: "nonfoil" }]);
     expect(await find("shock has:foil")).toMatchObject({ total: 0, leftOut: 1 });
-    expect(await shown("shock not:foil")).toEqual([["Shock", true, ["test-downtown"]]]);
+    expect(await shown("shock not:foil")).toEqual(at("test-downtown"));
   });
 });
 
 describe("negation and or", () => {
   it("work pair by pair: -is:foil finds a nonfoil copy of a printing that comes in foil", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, finish: "nonfoil" }]);
-    expect(await shown("shock -is:foil")).toEqual([["Shock", true, ["test-downtown"]]]);
+    expect(await shown("shock -is:foil")).toEqual(at("test-downtown"));
   });
 
   it("is:foil or a printing word finds both kinds", async () => {
@@ -144,26 +141,19 @@ describe("negation and or", () => {
     ]);
     // No copy is both; the printing comes in both, so it shows with include:unstocked.
     expect(await find("shock is:foil is:nonfoil")).toMatchObject({ total: 0, leftOut: 1 });
-    expect(await shown("shock is:foil is:nonfoil include:unstocked")).toEqual([
-      ["Shock", false, []],
-    ]);
+    expect(await shown("shock is:foil is:nonfoil include:unstocked")).toEqual(SHOCK_UNSTOCKED);
   });
 });
 
 describe("a card with no fitting copy", () => {
   it("is tested on the printing: a finish word asks whether it comes in that finish", async () => {
     expect(await find("is:foil (wasteland or shock)")).toMatchObject({ total: 0, leftOut: 1 });
-    expect(await shown("is:foil (wasteland or shock) include:unstocked")).toEqual([
-      ["Shock", false, []],
-    ]);
+    expect(await shown("is:foil (wasteland or shock) include:unstocked")).toEqual(SHOCK_UNSTOCKED);
     expect(await names("-is:foil (wasteland or shock) include:unstocked")).toEqual(["Wasteland"]);
-    expect(await names("is:nonfoil (mox or swords) include:unstocked")).toEqual([
-      "Swords to Plowshares",
-    ]);
-    expect(await names("is:etched (mox or swords or shock) include:unstocked")).toEqual([
-      "Mox Opal",
-      "Swords to Plowshares",
-    ]);
+    const nonfoil = await names("is:nonfoil (mox or swords) include:unstocked");
+    expect(nonfoil).toEqual(["Swords to Plowshares"]);
+    const etched = await names("is:etched (mox or swords or shock) include:unstocked");
+    expect(etched).toEqual(["Mox Opal", "Swords to Plowshares"]);
   });
 
   it("includes a card whose copies all fail, though the printing matches", async () => {
@@ -171,7 +161,7 @@ describe("a card with no fitting copy", () => {
     // Mox Opal's only printing is etched, so -is:etched can't match it either way.
     expect(await find("mox -is:etched include:unstocked")).toMatchObject({ total: 0 });
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, finish: "nonfoil" }]);
-    expect(await shown("shock is:foil include:unstocked")).toEqual([["Shock", false, []]]);
+    expect(await shown("shock is:foil include:unstocked")).toEqual(SHOCK_UNSTOCKED);
   });
 });
 

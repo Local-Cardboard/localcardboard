@@ -120,47 +120,28 @@ describe("a warning's place in the search text", () => {
     );
   });
 
-  it("is its ignored term's", async () => {
-    expect(await warnings("t:goblin kw:fly")).toEqual([
-      {
-        text: "kw:fly",
-        kind: "unknown",
-        reason: 'unknown keyword "fly"',
-        span: { start: 9, end: 15 },
-      },
-    ]);
-  });
-
-  it("is its skipped stretch's", async () => {
-    expect(await warnings("t:goblin or")).toEqual([
-      {
-        text: "or",
-        kind: "skipped",
-        reason: "has nothing on one side",
-        span: { start: 9, end: 11 },
-      },
-    ]);
-  });
-
-  it("is a kept term's, for shop:", async () => {
-    expect(await warnings("shop:nowhere t:goblin")).toEqual([
-      {
-        text: "shop:nowhere",
-        kind: "no-such-shop",
-        reason: 'no shop matches "nowhere"',
-        span: { start: 0, end: 12 },
-      },
-    ]);
-  });
-
-  it("is a replaced display option's", async () => {
-    expect(await warnings("order:cmc order:usd")).toEqual([
-      {
-        text: "order:cmc",
-        kind: "replaced",
-        reason: "a later order: replaces it",
-        span: { start: 0, end: 9 },
-      },
+  it.each([
+    ["its ignored term's", "t:goblin kw:fly", "kw:fly", "unknown", 'unknown keyword "fly"', 9],
+    ["its skipped stretch's", "t:goblin or", "or", "skipped", "has nothing on one side", 9],
+    [
+      "a kept term's, for shop:",
+      "shop:nowhere t:goblin",
+      "shop:nowhere",
+      "no-such-shop",
+      'no shop matches "nowhere"',
+      0,
+    ],
+    [
+      "a replaced display option's",
+      "order:cmc order:usd",
+      "order:cmc",
+      "replaced",
+      "a later order: replaces it",
+      0,
+    ],
+  ] as const)("is %s", async (_, search, text, kind, reason, start) => {
+    expect(await warnings(search)).toEqual([
+      { text, kind, reason, span: { start, end: start + text.length } },
     ]);
   });
 

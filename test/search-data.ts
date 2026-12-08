@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { search, type SearchCard, type SearchWarning } from "@/db/search/engine";
+import {
+  search,
+  type SearchCard,
+  type SearchRequest,
+  type SearchWarning,
+} from "@/db/search/engine";
 import {
   layeredLoad,
   openTestDatabase,
@@ -71,9 +76,9 @@ export function searchData(fixtures: {
 }
 
 // These tests load no stock, so they search every card (decision 60).
-export async function find(text: string) {
+export async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   const searched = `${text} include:unstocked`;
-  const result = await search(database.db, { text: searched });
+  const result = await search(database.db, { text: searched, ...options });
   expectPlaced(searched, result.warnings);
   if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
   return result;
@@ -89,6 +94,11 @@ export function expectPlaced(text: string, warnings: SearchWarning[]): void {
 export const cardNames = (result: { cards: SearchCard[] }) => result.cards.map((card) => card.name);
 
 export const names = async (text: string) => cardNames(await find(text));
+
+// Each search finds these cards, by name.
+export async function expectNames(texts: readonly string[], expected: readonly string[]) {
+  for (const text of texts) expect(await names(text), text).toEqual(expected);
+}
 
 // The search finds these cards, by name, with no warning.
 export async function expectFinds(text: string, expected: readonly string[]) {

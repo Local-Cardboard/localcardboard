@@ -9,7 +9,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
-import { placeAfter } from "./search-data";
+import { cardNames, placeAfter } from "./search-data";
 import {
   criteriaLines,
   idIn,
@@ -48,10 +48,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => writes.loadUnlessHeld(load));
-
-afterAll(async () => {
-  await database.close();
-});
+afterAll(() => database.close());
 
 async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   const result = await search(database.db, { text, ...options });
@@ -59,7 +56,7 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   return result;
 }
 
-const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+const names = async (text: string) => cardNames(await find(text));
 
 // Each card's name, whether it's in stock, and its shops' slugs.
 const shown = async (text: string) =>
@@ -68,6 +65,9 @@ const shown = async (text: string) =>
     card.inStock,
     card.shops.map((shop) => shop.slug),
   ]);
+
+// Shock, in stock at that shop alone.
+const shockAt = (shop: string) => [["Shock", true, [shop]]];
 
 // Shock (m21 159), an English printing in nonfoil and foil.
 const shock = printingId("Shock");
@@ -80,9 +80,9 @@ describe("lang:", () => {
       { shop: "test-midtown", scryfallId: shock, lang: "ja" },
     ]);
     for (const text of ["shock lang:ja", "shock lang:jp", "shock lang:japanese"]) {
-      expect(await shown(text), text).toEqual([["Shock", true, ["test-midtown"]]]);
+      expect(await shown(text), text).toEqual(shockAt("test-midtown"));
     }
-    expect(await shown("shock language:en")).toEqual([["Shock", true, ["test-downtown"]]]);
+    expect(await shown("shock language:en")).toEqual(shockAt("test-downtown"));
   });
 
   it("reads Scryfall's other spellings, ignoring capitals, spaces, underscores and hyphens", async () => {
@@ -91,16 +91,16 @@ describe("lang:", () => {
       { shop: "test-midtown", scryfallId: shock, lang: "ja" },
     ]);
     for (const text of ['shock lang:"Simplified Chinese"', "shock lang:zh_cn", "shock LANG:CS"]) {
-      expect(await shown(text), text).toEqual([["Shock", true, ["test-downtown"]]]);
+      expect(await shown(text), text).toEqual(shockAt("test-downtown"));
     }
     for (const text of ["shock lang:jpn", "shock lang:ja-jp", "shock lang=ja"]) {
-      expect(await shown(text), text).toEqual([["Shock", true, ["test-midtown"]]]);
+      expect(await shown(text), text).toEqual(shockAt("test-midtown"));
     }
   });
 
   it("counts copies in any language without it", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, lang: "ja" }]);
-    expect(await shown("shock")).toEqual([["Shock", true, ["test-downtown"]]]);
+    expect(await shown("shock")).toEqual(shockAt("test-downtown"));
   });
 
   it("never splits one search across two copies", async () => {
@@ -109,7 +109,7 @@ describe("lang:", () => {
       { shop: "test-downtown", scryfallId: shock, finish: "nonfoil", lang: "ja" },
       { shop: "test-midtown", scryfallId: shock, finish: "foil", lang: "ja" },
     ]);
-    expect(await shown("shock is:foil lang:ja")).toEqual([["Shock", true, ["test-midtown"]]]);
+    expect(await shown("shock is:foil lang:ja")).toEqual(shockAt("test-midtown"));
   });
 });
 
@@ -119,8 +119,9 @@ describe("negation and or", () => {
       { shop: "test-downtown", scryfallId: shock, lang: "es" },
       { shop: "test-midtown", scryfallId: shock, lang: "en" },
     ]);
-    expect(await shown("shock -lang:en")).toEqual([["Shock", true, ["test-downtown"]]]);
-    expect(await shown("shock (lang:ja or lang:es)")).toEqual([["Shock", true, ["test-downtown"]]]);
+    for (const text of ["shock -lang:en", "shock (lang:ja or lang:es)"]) {
+      expect(await shown(text), text).toEqual(shockAt("test-downtown"));
+    }
     // Nor does the printing, which is English.
     expect(await find("shock (lang:ja or lang:fr)")).toMatchObject({ total: 0, leftOut: 0 });
   });
@@ -128,23 +129,18 @@ describe("negation and or", () => {
 
 describe("a card with no fitting copy", () => {
   it("is tested on its printing's own language", async () => {
-    expect(await names("(shock or crystalline) lang:ja include:unstocked")).toEqual([
-      "Crystalline Giant",
-    ]);
-    expect(await names("(shock or crystalline) lang:en include:unstocked")).toEqual(["Shock"]);
-    expect(await names("(shock or crystalline) -lang:en include:unstocked")).toEqual([
-      "Crystalline Giant",
-    ]);
-    expect(await find("(shock or crystalline) lang:fr include:unstocked")).toMatchObject({
-      total: 0,
-    });
+    const both = "(shock or crystalline)";
+    for (const lang of ["lang:ja", "-lang:en"]) {
+      expect(await names(`${both} ${lang} include:unstocked`), lang).toEqual(["Crystalline Giant"]);
+    }
+    expect(await names(`${both} lang:en include:unstocked`)).toEqual(["Shock"]);
+    expect(await find(`${both} lang:fr include:unstocked`)).toMatchObject({ total: 0 });
   });
 
   it("includes a card whose copies are all in another language", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: crystalline, lang: "en" }]);
-    expect(await shown("crystalline lang:ja include:unstocked")).toEqual([
-      ["Crystalline Giant", false, []],
-    ]);
+    const shownJa = await shown("crystalline lang:ja include:unstocked");
+    expect(shownJa).toEqual([["Crystalline Giant", false, []]]);
   });
 });
 
@@ -152,7 +148,7 @@ describe("Scryfall's other values", () => {
   it("lang:any, or lang:all, matches every copy and printing; -lang:any none", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, lang: "ja" }]);
     for (const text of ["shock lang:any", "shock lang:all"]) {
-      expect(await shown(text), text).toEqual([["Shock", true, ["test-downtown"]]]);
+      expect(await shown(text), text).toEqual(shockAt("test-downtown"));
     }
     expect(await names("crystalline lang:any include:unstocked")).toEqual(["Crystalline Giant"]);
     expect(await find("shock -lang:any include:unstocked")).toMatchObject({ total: 0 });
@@ -166,10 +162,7 @@ describe("Scryfall's other values", () => {
       ["lang:/ja/", "lang: takes no pattern"],
     ] as const) {
       const result = await find(`shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
+      expect(cardNames(result), text).toEqual(["Shock"]);
       const span = placeAfter("shock ", text);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }
@@ -186,10 +179,7 @@ describe("Scryfall's other values", () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, lang: "ja" }]);
     for (const text of ["in:ja", "new:language"]) {
       const result = await find(`shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
+      expect(cardNames(result), text).toEqual(["Shock"]);
       expect(result.warnings, text).toMatchObject([{ text, kind: "no-data" }]);
     }
   });

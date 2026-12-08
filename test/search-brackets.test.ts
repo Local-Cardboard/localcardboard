@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { setDisplayOption } from "@/lib/search/display-options";
-import { database, expectPlaced, names, searchData } from "./search-data";
+import { database, expectNames, expectPlaced, names, searchData } from "./search-data";
 import { searchLines } from "./search-fixtures";
 
 // Brackets that don't pair (LOC-122; research note §2, "Brackets that
@@ -33,26 +33,16 @@ const LEFT_OPEN = {
 };
 
 describe("brackets that don't pair", () => {
-  // Scryfall, each after game:paper t:dragon date<2026-11-01 unless it says otherwise
-  // (Nov 27, 2026): t:legendary), t:legendary)), ), dra)gon, -dragon(t:legendary),
-  // dragon( t:legendary), is:surgefoil.(t:legendary) and order:name) are refused, and so
-  // are game:paper dragon(t:legendary), t:pest –(blex) and t:goblin ‑‑(c:r), and foo:bar)
-  // alone, before its "All of your terms were ignored.".
+  // Scryfall, each after game:paper t:dragon date<2026-11-01 unless it says otherwise:
+  // t:legendary), t:legendary)), ), dra)gon, -dragon(t:legendary), dragon( t:legendary),
+  // is:surgefoil.(t:legendary) and order:name) are refused, and so are game:paper
+  // dragon(t:legendary), t:pest –(blex) and t:goblin ‑‑(c:r), and foo:bar) alone, before its
+  // "All of your terms were ignored.".
   it("refuse a search with a ) that closes nothing, as Scryfall does, and mark the )", async () => {
     const texts = [
-      "t:instant)",
-      "t:instant))",
-      ")",
-      ")t:instant(",
-      "bo)lt",
-      "bolt(t:instant)",
-      "-bolt(t:instant)",
-      "bolt( t:instant)",
-      "!(t:instant)",
-      "t:instant –(shock)",
-      "t:instant ‑‑(shock)",
-      "t:instant order:name)",
-      "foo:bar)",
+      ...["t:instant)", "t:instant))", ")", ")t:instant(", "bo)lt", "bolt(t:instant)"],
+      ...["-bolt(t:instant)", "bolt( t:instant)", "!(t:instant)", "t:instant –(shock)"],
+      ...["t:instant ‑‑(shock)", "t:instant order:name)", "foo:bar)"],
     ];
     for (const text of texts) {
       const result = await run(text);
@@ -63,27 +53,22 @@ describe("brackets that don't pair", () => {
     }
   });
 
-  // Scryfall, each after game:paper t:dragon date<2026-11-01 (Nov 27, 2026): (t:legendary,
-  // ((t:legendary), -(t:legendary, t:dragon(, ( and (o:flying are refused, and so are
-  // game:paper !shock( and ( alone.
+  // Scryfall, each after game:paper t:dragon date<2026-11-01: (t:legendary, ((t:legendary),
+  // -(t:legendary, t:dragon(, ( and (o:flying are refused, and so are game:paper !shock( and (
+  // alone.
   it("refuse a search with a ( left open, as Scryfall does", async () => {
     for (const text of [
-      "(t:instant",
-      "((t:instant)",
-      "-(t:instant",
-      "t:instant (shock or bolt",
-      "t:instant(",
-      "!shock(",
-      "(",
+      ...["(t:instant", "((t:instant)", "-(t:instant", "t:instant (shock or bolt"],
+      ...["t:instant(", "!shock(", "("],
     ]) {
       expect(await run(text), text).toMatchObject(LEFT_OPEN);
     }
   });
 
-  // Scryfall refuses game:paper t:dragon date<2026-11-01 (o:"flying, and answers
-  // (o:"flying) and ("flying), reading a " with no " after it as part of its word, so
-  // the ) closes the bracket there. Here such a " runs to the end of the text (not
-  // followed, #165), the ) with it, so the bracket is left open (Nov 27, 2026).
+  // Scryfall refuses game:paper t:dragon date<2026-11-01 (o:"flying, and answers (o:"flying)
+  // and ("flying), reading a " with no " after it as part of its word, so the ) closes the
+  // bracket there. Here such a " runs to the end of the text (not followed, #165), the ) with
+  // it, so the bracket is left open.
   it('refuse a ( left open where a " with no " after it takes in the rest, and say so', async () => {
     for (const text of ['(o:"damage', '(o:"damage)', '("shock)']) {
       expect(await run(text), text).toMatchObject({
@@ -94,9 +79,9 @@ describe("brackets that don't pair", () => {
     }
   });
 
-  // Scryfall, each after game:paper t:dragon date<2026-11-01 (Nov 27, 2026):
-  // (order:name is refused with "Display options may not be specified inside
-  // parentheses.", and order:name) with "Your search contains unclosed parentheses.".
+  // Scryfall, each after game:paper t:dragon date<2026-11-01: (order:name is refused with
+  // "Display options may not be specified inside parentheses.", and order:name) with "Your
+  // search contains unclosed parentheses.".
   it("leave a display option inside a ( left open to its own refusal, as Scryfall does", async () => {
     expect(await search(database.db, { text: "t:instant (order:name" })).toMatchObject({
       ok: false,
@@ -123,9 +108,9 @@ describe("brackets that don't pair", () => {
 });
 
 describe("brackets that pair", () => {
-  // Scryfall, each after game:paper t:dragon date<2026-11-01 (Nov 27, 2026): (t:legendary)
-  // gives t:legendary's 137, dra(gon dragon's 151, o:"(", o:/\)/ and (o:'flying) nothing,
-  // with no refusal, and () "All of your terms were ignored.".
+  // Scryfall, each after game:paper t:dragon date<2026-11-01: (t:legendary) gives t:legendary's
+  // 137, dra(gon dragon's 151, o:"(", o:/\)/ and (o:'flying) nothing, with no refusal, and ()
+  // "All of your terms were ignored.".
   it("still search, as do a ( a name word runs on through and a bracket in quotes or a pattern", async () => {
     expect(await names("(t:instant)")).toEqual(await names("t:instant"));
     expect(await names("bo(lt")).toEqual(await names("bolt"));
@@ -136,13 +121,12 @@ describe("brackets that pair", () => {
     expect(await run("()")).toMatchObject({ ok: false, refusal: "all-ignored" });
   });
 
-  // Scryfall refuses game:paper t:pest —(blex) and --(blex), and o:"flying), the " being
-  // part of its word there and the ) closing nothing. Here the em dash ends the name word
-  // before the bracket (Ronny, Nov 24, 2026; #610, not followed), and the " runs to the
-  // end of the text, the ) with it (#165, not followed), so each pairs (Nov 27, 2026).
+  // Scryfall refuses game:paper t:pest —(blex) and --(blex), and o:"flying), the " being part
+  // of its word there and the ) closing nothing. Here the em dash ends the name word before the
+  // bracket (Ronny, Nov 24, 2026; #610, not followed), and the " runs to the end of the text,
+  // the ) with it (#165, not followed), so each pairs.
   it("still search where a reading not followed pairs them", async () => {
-    expect(await names("t:instant —(shock)")).toEqual(["Shock"]);
-    expect(await names("t:instant --(shock)")).toEqual(["Shock"]);
+    await expectNames(["t:instant —(shock)", "t:instant --(shock)"], ["Shock"]);
     expect((await run('o:"damage)')).ok).toBe(true);
   });
 });

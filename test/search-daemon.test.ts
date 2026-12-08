@@ -61,6 +61,8 @@ const sol = idIn(suggestCardLines, "Sol Ring");
 const counterspell = idIn(suggestCardLines, "Counterspell");
 const SOL_RING_STOCK = { scryfallId: sol, quantity: 2, shopPrice: "2.50" };
 
+const SOL_RING_HERE = { text: "sol ring", area: tulsaArea };
+const COUNTERSPELLS_HERE = { text: "counterspell", area: tulsaArea };
 const GENERATION = /^[0-9a-f]{64}$/;
 
 let database: TestDatabase;
@@ -109,7 +111,7 @@ async function suggestAnswer(response: Response) {
 describe("with no LCB_SEARCH_SOCKET", () => {
   it("searches and suggests on Postgres", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    const found = await search(database.db, { text: "sol ring", area: tulsaArea });
+    const found = await search(database.db, SOL_RING_HERE);
     expect(found).toMatchObject({ ok: true, total: 1 });
     expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
     const suggested = await suggest(database.db, "sol rin");
@@ -162,20 +164,13 @@ describe("with a socket no daemon listens on", () => {
 });
 
 describe("with a daemon that takes requests and never answers", () => {
-  it("falls back to Postgres before the daemon sends its tables", async () => {
-    await withSilentDaemon(undefined, async () => {
-      const request = { text: "sol ring", area: tulsaArea };
-      const found = await searchWithTimeLimit(database.db, request, 800);
-      expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
-      expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
-    });
-  });
-
-  it("falls back to Postgres after the daemon sends its tables", async () => {
-    await withSilentDaemon(TABLES_REPLY, async () => {
-      const request = { text: "sol ring", area: tulsaArea };
-      const found = await searchWithTimeLimit(database.db, request, 800);
-      expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
+  it.each([
+    ["before", undefined],
+    ["after", TABLES_REPLY],
+  ])("falls back to Postgres %s the daemon sends its tables", async (_, tables) => {
+    await withSilentDaemon(tables, async () => {
+      const found = await searchWithTimeLimit(database.db, SOL_RING_HERE, 800);
+      expect(found).toEqual(await fromPostgres(() => search(database.db, SOL_RING_HERE)));
       expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
     });
   });
@@ -193,9 +188,8 @@ describe("with a daemon that takes requests and never answers", () => {
 
   it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
-    const request = { text: "sol ring", area: tulsaArea };
     await withSilentDaemon(undefined, async () => {
-      await expect(searchWithTimeLimit(database.db, request, 500)).rejects.toThrow(
+      await expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(
         /^the search daemon didn't send its tables in \d+ ms$/,
       );
     });
@@ -207,7 +201,7 @@ describe("with a daemon that takes requests and never answers", () => {
       });
       await Promise.all([
         expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer),
-        expect(searchWithTimeLimit(database.db, request, 500)).rejects.toThrow(didntAnswer),
+        expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(didntAnswer),
       ]);
     });
   }, 15_000);
@@ -221,13 +215,12 @@ describe("with a daemon that takes requests and never answers", () => {
       { ...TABLES_REPLY, meta: { ...TABLES, generation: "cd".repeat(32) } },
     ],
   ])("refuses tables whose generation is %s", async (_, reply) => {
-    const request = { text: "sol ring", area: tulsaArea };
     await withSilentDaemon(reply, async () => {
-      expect(await search(database.db, request)).toEqual(
-        await fromPostgres(() => search(database.db, request)),
+      expect(await search(database.db, SOL_RING_HERE)).toEqual(
+        await fromPostgres(() => search(database.db, SOL_RING_HERE)),
       );
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
-      await expect(search(database.db, request)).rejects.toThrow(
+      await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(
         /^the search daemon sent tables with a bad generation$/,
       );
     });
@@ -274,77 +267,34 @@ describe("with a socket named by digits alone", () => {
 });
 
 const SEARCHES: SearchRequest[] = [
-  { text: "sol ring" },
-  { text: "sol ring", area: tulsaArea },
-  { text: "t:dragon" },
+  ...[
+    ...["sol ring", "t:dragon", "o:draw c:u order:name", "c:rg -t:land order:cmc direction:desc"],
+    ...["id<=wu t:legendary", "s:dmr or b:ala or in:lea", "r:mythic pow>=5 tou<6"],
+    ...["t:goblin or (t:elf -c:g)", "name:/^ancient/ unique:prints", "o:/[0-9]+ damage/"],
+    ...["o:/(/ t:instant", "kw:flying t:angel", "kw:notakeyword"],
+    ...["date>=2020-01-01 t:artifact year<2024", "a:avon", "lightning (bolt"],
+    ...["very cryptic command", "very cryptic command unique:prints prefer:oldest", "shop:nowhere"],
+    ...["lightnig bolt", "atraxa grand unifer", "function:removal", "produces:g t:land"],
+    ...["m:{R}{R} or m:{U}{U}", "f:modern t:instant -is:foil", "t:token or border:silver"],
+    ...["st:commander game:paper", "usd<1", "devotion:u", "devotion=uu", "devotion<r"],
+    ...["devotion:{u/b}", "-devotion:r", "edhrec<100", "edhrec>=1000", "-edhrec<1", "edhrec>pow"],
+    ...["mv=1.00000000000000001", "mv>1.00000000000000001", "mv<1.00000000000000001"],
+    ...["mv!=1.00000000000000001", "mv=0.99999999999999999", "mv=1.00000000000000000"],
+  ].map((text) => ({ text })),
+  ...[
+    ...["sol ring", "is:foil", "shop:downtown", "shop:okc", "shopprice<3 lang:en"],
+    ...["shopprice=2.50000000000000001", "shopprice<2.50000000000000001", "shopprice=2.50"],
+  ].map((text) => ({ text, area: tulsaArea })),
   { text: "t:creature mv>=6", page: 2, pageSize: 5 },
-  { text: "o:draw c:u order:name" },
-  { text: "c:rg -t:land order:cmc direction:desc" },
-  { text: "id<=wu t:legendary" },
-  { text: "s:dmr or b:ala or in:lea" },
-  { text: "r:mythic pow>=5 tou<6" },
-  { text: "t:goblin or (t:elf -c:g)" },
-  { text: "name:/^ancient/ unique:prints" },
-  { text: "o:/[0-9]+ damage/" },
-  { text: "o:/(/ t:instant" },
-  { text: "kw:flying t:angel" },
-  { text: "kw:notakeyword" },
-  { text: "date>=2020-01-01 t:artifact year<2024" },
-  { text: "a:avon" },
-  { text: "lightning (bolt" },
-  { text: "very cryptic command" },
-  { text: "very cryptic command unique:prints prefer:oldest" },
-  { text: "is:foil", area: tulsaArea },
-  { text: "shop:downtown", area: tulsaArea },
-  { text: "shop:okc", area: tulsaArea },
-  { text: "shop:nowhere" },
-  { text: "shopprice<3 lang:en", area: tulsaArea },
-  { text: "lightnig bolt" },
-  { text: "atraxa grand unifer" },
-  { text: "function:removal" },
-  { text: "produces:g t:land" },
-  { text: "m:{R}{R} or m:{U}{U}" },
-  { text: "f:modern t:instant -is:foil" },
-  { text: "t:token or border:silver" },
-  { text: "st:commander game:paper" },
-  { text: "usd<1" },
   { text: "mv<=9 order:name direction:desc", page: 1, pageSize: 2 },
   { text: "mv<=9 order:name direction:desc", page: 2, pageSize: 2 },
   { text: "mv<=9 order:name direction:asc", page: 2, pageSize: 2 },
-  { text: "devotion:u" },
-  { text: "devotion=uu" },
-  { text: "devotion<r" },
-  { text: "devotion:{u/b}" },
-  { text: "-devotion:r" },
-  { text: "edhrec<100" },
-  { text: "edhrec>=1000" },
-  { text: "-edhrec<1" },
-  { text: "edhrec>pow" },
-  { text: "mv=1.00000000000000001" },
-  { text: "mv>1.00000000000000001" },
-  { text: "mv<1.00000000000000001" },
-  { text: "mv!=1.00000000000000001" },
-  { text: "mv=0.99999999999999999" },
-  { text: "mv=1.00000000000000000" },
-  { text: "shopprice=2.50000000000000001", area: tulsaArea },
-  { text: "shopprice<2.50000000000000001", area: tulsaArea },
-  { text: "shopprice=2.50", area: tulsaArea },
 ];
 
 const SUGGESTIONS = [
-  "sol rin",
-  "lightnig bolt",
-  "aether",
-  "ancient dragon",
-  "akroma's",
-  "sol ring or arcane signet",
-  "goblin or elf",
-  "t:goblin",
-  "ab",
-  "x",
-  "",
-  "very cryptic",
-  "atraxa grand unifer",
+  ...["sol rin", "lightnig bolt", "aether", "ancient dragon", "akroma's"],
+  ...["sol ring or arcane signet", "goblin or elf", "t:goblin", "ab", "x", "", "very cryptic"],
+  ...["atraxa grand unifer"],
 ];
 
 describe.skipIf(!hasRealPostgres || binary === undefined)(
@@ -359,21 +309,10 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       folder = mkdtempSync(join(tmpdir(), "lcb-search-daemon-"));
       snapshot = join(folder, "search.lcb-snap.bin");
       expect(runSnapshot(["--binary", binary!, "--out", snapshot])).toBe(0);
-      daemon = spawn(
-        binary!,
-        [
-          "serve",
-          "--snapshot",
-          snapshot,
-          "--socket",
-          socket,
-          "--threads",
-          "2",
-          "--idle-exit",
-          "60",
-        ],
-        { stdio: ["ignore", "ignore", "inherit"] },
-      );
+      const serve = ["serve", "--snapshot", snapshot, "--socket", socket];
+      daemon = spawn(binary!, [...serve, "--threads", "2", "--idle-exit", "60"], {
+        stdio: ["ignore", "ignore", "inherit"],
+      });
       await answering(socket);
     });
 
@@ -387,6 +326,13 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       vi.stubEnv("LCB_SEARCH_SOCKET", socket);
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     });
+
+    async function expectCounterspellsInBothShops() {
+      const after = await search(noPostgres, COUNTERSPELLS_HERE);
+      expect(after).toEqual(await fromPostgres(() => search(database.db, COUNTERSPELLS_HERE)));
+      const shops = after.ok && after.cards[0]?.shops.map((shop) => shop.slug);
+      expect(shops).toEqual(["test-downtown", "test-midtown"]);
+    }
 
     it.each(SEARCHES)("searches $text as Postgres does", async (request) => {
       const searched = await fromPostgres(() => search(database.db, request));
@@ -420,23 +366,16 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
 
     it("sees new stock once update-stock tells it", async () => {
       const update = ["--binary", binary!, "--out", snapshot, "--socket", socket, "--stock-only"];
-      const counterspells = { text: "counterspell", area: tulsaArea };
-      const sols = { text: "sol ring", area: tulsaArea };
-      const before = await search(noPostgres, counterspells);
+      const before = await search(noPostgres, COUNTERSPELLS_HERE);
       await loadStock(database, [
         { shop: "test-downtown", scryfallId: counterspell, shopPrice: "0.75" },
       ]);
       try {
-        expect(await search(noPostgres, counterspells)).toEqual(before);
+        expect(await search(noPostgres, COUNTERSPELLS_HERE)).toEqual(before);
         expect(runSnapshot(update)).toBe(0);
-        const after = await search(noPostgres, counterspells);
-        expect(after).toEqual(await fromPostgres(() => search(database.db, counterspells)));
-        expect(after.ok && after.cards[0]?.shops.map((shop) => shop.slug)).toEqual([
-          "test-downtown",
-          "test-midtown",
-        ]);
-        const solRing = await search(noPostgres, sols);
-        expect(solRing).toEqual(await fromPostgres(() => search(database.db, sols)));
+        await expectCounterspellsInBothShops();
+        const solRing = await search(noPostgres, SOL_RING_HERE);
+        expect(solRing).toEqual(await fromPostgres(() => search(database.db, SOL_RING_HERE)));
         expect(solRing).toMatchObject({ ok: true, total: 0 });
       } finally {
         await loadStock(database, [{ shop: "test-downtown", ...SOL_RING_STOCK }]);
@@ -460,7 +399,6 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
 
     it("reads new tables when the daemon moves to a snapshot at another path", async () => {
       const other = join(folder, "other.lcb-snap.bin");
-      const counterspells = { text: "counterspell", area: tulsaArea };
       const daemonTables = new SearchDaemon(socket);
       const seen: string[] = [];
       const tags = (tables: Tables, send: Send) => {
@@ -477,12 +415,7 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
         const served = await ask(socket, { op: "ping" });
         expect(served.generation).not.toBe(seen[0]);
         expect(seen).toEqual([seen[0], seen[0], served.generation]);
-        const after = await search(noPostgres, counterspells);
-        expect(after).toEqual(await fromPostgres(() => search(database.db, counterspells)));
-        expect(after.ok && after.cards[0]?.shops.map((shop) => shop.slug)).toEqual([
-          "test-downtown",
-          "test-midtown",
-        ]);
+        await expectCounterspellsInBothShops();
       } finally {
         daemonTables.close();
         await loadStock(database, [{ shop: "test-downtown", ...SOL_RING_STOCK }]);
@@ -492,8 +425,7 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
 
     it("refuses --stock-only on a missing or damaged file until a full build", async () => {
       const update = ["--binary", binary!, "--out", snapshot, "--socket", socket, "--stock-only"];
-      const sols = { text: "sol ring", area: tulsaArea };
-      const expected = await fromPostgres(() => search(database.db, sols));
+      const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
       const { generation: before } = await ask(socket, { op: "ping" });
       let restored = false;
       try {
@@ -504,13 +436,13 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
         rmSync(snapshot);
         expect(runSnapshot(update)).not.toBe(0);
         expect((await ask(socket, { op: "ping" })).generation).toBe(before);
-        expect(await search(noPostgres, sols)).toEqual(expected);
+        expect(await search(noPostgres, SOL_RING_HERE)).toEqual(expected);
         expect(runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket])).toBe(0);
         restored = true;
         const { generation: rebuilt } = await ask(socket, { op: "ping" });
         expect(rebuilt).toMatch(GENERATION);
         expect(rebuilt).not.toBe(before);
-        expect(await search(noPostgres, sols)).toEqual(expected);
+        expect(await search(noPostgres, SOL_RING_HERE)).toEqual(expected);
       } finally {
         if (!restored) runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket]);
       }

@@ -10,7 +10,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
-import { placeAfter } from "./search-data";
+import { cardNames, placeAfter } from "./search-data";
 import {
   loadPrintings,
   loadStock,
@@ -39,12 +39,8 @@ beforeAll(async () => {
   database = await openTestDatabase();
   writes = await watchDatabaseWrites(database);
 });
-
 beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
-
-afterAll(async () => {
-  await database.close();
-});
+afterAll(() => database.close());
 
 async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   const result = await search(database.db, { text, ...options });
@@ -52,8 +48,7 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   return result;
 }
 
-const names = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
-  (await find(text, options)).cards.map((card) => card.name);
+const names = async (text: string) => cardNames(await find(text));
 
 // Each card's name, whether it's in stock, and its shops' slugs.
 const shown = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
@@ -96,9 +91,8 @@ describe("shop:", () => {
       ["Shock", true, ["test-midtown", "test-oklahoma-city"]],
       ["Wasteland", true, ["test-midtown"]],
     ]);
-    expect(await shown("shock (shop:test-downtown or shop:okc)")).toEqual([
-      ["Shock", true, ["test-downtown", "test-oklahoma-city"]],
-    ]);
+    const either = await shown("shock (shop:test-downtown or shop:okc)");
+    expect(either).toEqual([["Shock", true, ["test-downtown", "test-oklahoma-city"]]]);
   });
 
   it("is never met by a card with no fitting copy, with a minus sign or without", async () => {
@@ -107,9 +101,8 @@ describe("shop:", () => {
     // Nor left out for want of a shop.
     expect(await find('"lightning bolt" -shop:test')).toMatchObject({ total: 0, leftOut: 0 });
     // Wasteland's only copy is at midtown, so it has no fitting copy either.
-    expect(await shown("-shop:test-midtown include:unstocked")).toEqual([
-      ["Shock", true, ["test-downtown", "test-oklahoma-city"]],
-    ]);
+    const notMidtown = await shown("-shop:test-midtown include:unstocked");
+    expect(notMidtown).toEqual([["Shock", true, ["test-downtown", "test-oklahoma-city"]]]);
     // Another part of an or still finds it.
     expect(await shown("(-shop:test or t:instant) bolt include:unstocked")).toEqual([
       ["Emeritus of Conflict // Lightning Bolt", false, []],
@@ -122,9 +115,8 @@ describe("shop:", () => {
     // Midtown's nonfoil and downtown's foil don't make a foil at midtown. Nor is Shock
     // left out for want of a shop: without a copy, shop: can't be met.
     expect(await find("shock shop:test-midtown is:foil")).toMatchObject({ total: 0, leftOut: 0 });
-    expect(await shown("shock shop:test-downtown is:foil")).toEqual([
-      ["Shock", true, ["test-downtown"]],
-    ]);
+    const foil = await shown("shock shop:test-downtown is:foil");
+    expect(foil).toEqual([["Shock", true, ["test-downtown"]]]);
   });
 
   it("takes only : and =, and no pattern", async () => {
@@ -133,10 +125,7 @@ describe("shop:", () => {
       ["shop:/okc/", "shop: takes no pattern"],
     ] as const) {
       const result = await find(`shock ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Shock"]);
+      expect(cardNames(result), text).toEqual(["Shock"]);
       const span = placeAfter("shock ", text);
       expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
     }

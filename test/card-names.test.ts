@@ -12,17 +12,9 @@ import { fakeScryfall, syntheticId } from "./scryfall-fixtures";
 // the shown printings, extras left out.
 let database: TestDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
-  await resetScryfall(database);
-});
-
-afterAll(async () => {
-  await database.close();
-});
+beforeAll(async () => (database = await openTestDatabase()));
+beforeEach(() => resetScryfall(database));
+afterAll(() => database.close());
 
 const lineNamed = (name: string) => {
   const found = suggestCardLines.filter((line) => JSON.parse(line).name === name);
@@ -47,26 +39,19 @@ const threeFaced = editedLine(lineNamed("Lightning Bolt"), 3, {
 });
 
 const printings = [
-  "Sol Ring",
-  "Sol Ring // Sol Ring",
-  "Lightning Bolt",
-  "Emeritus of Conflict // Lightning Bolt",
-  "Fire // Ice",
-  "Delver of Secrets // Insectile Aberration",
-  "Dockside Extortionist",
+  ...[
+    "Sol Ring",
+    "Sol Ring // Sol Ring",
+    "Lightning Bolt",
+    "Emeritus of Conflict // Lightning Bolt",
+  ],
+  ...["Fire // Ice", "Delver of Secrets // Insectile Aberration", "Dockside Extortionist"],
   // A token, an emblem, a plane, Jumpstart's front card, and a card with a content warning.
-  "Treasure",
-  "Ajani Steadfast Emblem",
-  "Agyrem",
-  "Lightning",
-  "Crusade",
+  ...["Treasure", "Ajani Steadfast Emblem", "Agyrem", "Lightning", "Crusade"],
 ].map(lineNamed);
 
 function importRun(fake: ReturnType<typeof fakeScryfall>, allowMissing = false) {
-  const client = createHttpClient({
-    fetch: fake.fetch,
-    sleep: async () => {},
-  });
+  const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
   return importScryfall({ db: database.db, client, allowMissing });
 }
 

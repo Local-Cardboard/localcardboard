@@ -3,10 +3,8 @@ import {
   everyPrinting,
   expectIgnored,
   expectNameSearch,
-  find,
   names,
   others,
-  placeAfter,
   searchData,
 } from "./search-data";
 import {
@@ -39,81 +37,51 @@ const EVERY_PRINTING = historyLines.map(shown).sort();
 const historyPrintings = async (text: string) =>
   (await everyPrinting(text)).filter((printing) => EVERY_PRINTING.includes(printing));
 
-describe("new:rarity", () => {
-  it("finds each card's first printing at each rarity", async () => {
-    // Scryfall: !"Shivan Dragon" new:rarity finds lea 174 (rare) and fdn 206, its first
-    // uncommon (Nov 2, 2026).
-    expect(await historyPrintings("new:rarity")).toEqual([
-      `${HAG} leg 49`,
-      `${LANDING} xln 22`,
-      `${SHIVAN} fdn 206`,
-      `${SHIVAN} lea 174`,
-      `${WHITEOUT} ice 275`,
-      `${WHITEOUT} mb2 77`,
-    ]);
-  });
-});
-
-describe("new:art", () => {
-  it("finds each card's first printing with each artwork", async () => {
-    // Scryfall: !"Shivan Dragon" new:art finds lea 174, 7ed 218 (not 218★, out the same
-    // day), drb 13, slc 1993, and both sld 2759 and 7180, the same day with different
-    // art; !Whiteout new:art finds ice 275, not mb2 77, which has no art (Nov 2, 2026).
-    expect(await historyPrintings("new:art")).toEqual([
-      `${HAG} leg 49`,
-      `${LANDING} xln 22`,
-      `${SHIVAN} 7ed 218`,
-      `${SHIVAN} drb 13`,
-      `${SHIVAN} lea 174`,
-      `${SHIVAN} slc 1993`,
-      `${SHIVAN} sld 2759`,
-      `${SHIVAN} sld 7180`,
-      `${WHITEOUT} ice 275`,
-    ]);
-  });
-});
-
-describe("new:frame", () => {
-  it("finds each card's first printing in each frame", async () => {
-    // Scryfall: !"Shivan Dragon" new:frame finds lea 174 (1993), 5ed 267 (1997, not its
-    // variation 267†), 8ed 221★ (2003, not in these fixtures) and m15 281 (2015); an
-    // inverted frame (slc 1993) is a frame effect, not a frame. !Whiteout new:frame finds
-    // every printing (Nov 2, 2026).
-    expect(await historyPrintings("new:frame")).toEqual([
-      `${HAG} leg 49`,
-      `${LANDING} xln 22`,
-      `${SHIVAN} 5ed 267`,
-      `${SHIVAN} 8ed 221`,
-      `${SHIVAN} lea 174`,
-      `${SHIVAN} m15 281`,
-      `${WHITEOUT} ice 275`,
-      `${WHITEOUT} mb2 77`,
-    ]);
-  });
-});
-
-describe("new:flavor", () => {
-  it("finds each card's first printing with each flavour text, whatever its case", async () => {
-    // Scryfall: !"Shivan Dragon" new:flavor finds lea 174, 7ed 218 and sld 2759 among
-    // these, not 5ed 267, whose "most dragons" differs from lea's "most Dragons" only in
-    // case; a printing with no flavour text is never new (!Whiteout new:flavor finds
-    // nothing). !"Legion's Landing" new:flavor finds xln 22, its front face's (Nov 2,
-    // 2026).
-    expect(await historyPrintings("new:flavor")).toEqual([
-      `${LANDING} xln 22`,
-      `${SHIVAN} 7ed 218`,
-      `${SHIVAN} lea 174`,
-      `${SHIVAN} sld 2759`,
-    ]);
+// Each worked out on Scryfall.
+describe("new: with each value", () => {
+  it.each([
+    // lea 174 is Shivan Dragon's first rare, and fdn 206 its first uncommon.
+    [
+      "rarity",
+      [
+        ...[`${HAG} leg 49`, `${LANDING} xln 22`, `${SHIVAN} fdn 206`, `${SHIVAN} lea 174`],
+        ...[`${WHITEOUT} ice 275`, `${WHITEOUT} mb2 77`],
+      ],
+    ],
+    // Not 7ed 218★, out the same day as 218; both sld printings, the same day with
+    // different art; not Whiteout's mb2 77, which has no art.
+    [
+      "art",
+      [
+        ...[`${HAG} leg 49`, `${LANDING} xln 22`, `${SHIVAN} 7ed 218`, `${SHIVAN} drb 13`],
+        ...[`${SHIVAN} lea 174`, `${SHIVAN} slc 1993`, `${SHIVAN} sld 2759`, `${SHIVAN} sld 7180`],
+        ...[`${WHITEOUT} ice 275`],
+      ],
+    ],
+    // Not 5ed's variation 267†; an inverted frame (slc 1993) is a frame effect, not a
+    // frame.
+    [
+      "frame",
+      [
+        ...[`${HAG} leg 49`, `${LANDING} xln 22`, `${SHIVAN} 5ed 267`, `${SHIVAN} 8ed 221`],
+        ...[`${SHIVAN} lea 174`, `${SHIVAN} m15 281`, `${WHITEOUT} ice 275`, `${WHITEOUT} mb2 77`],
+      ],
+    ],
+    // Not 5ed 267, whose "most dragons" differs from lea's "most Dragons" only in case; a
+    // printing with no flavour text is never new; Legion's Landing's is its front face's.
+    [
+      "flavor",
+      [...[`${LANDING} xln 22`, `${SHIVAN} 7ed 218`, `${SHIVAN} lea 174`, `${SHIVAN} sld 2759`]],
+    ],
+  ])("new:%s finds each card's first printing with each", async (value, expected) => {
+    expect(await historyPrintings(`new:${value}`)).toEqual(expected);
   });
 });
 
 describe("new:flavor's text", () => {
+  // As on Scryfall: 4ed 314 breaks its line before the speaker's name where drk 101 has a
+  // space, and Jade Seedstones's flavour text is on its back face.
   it("reads only letters and digits, and only the front face", async () => {
-    // Scryfall: !"Diabolic Machine" new:flavor finds drk 101 alone, though 4ed 314
-    // breaks its line before the speaker's name where drk 101 has a space, and !"Jade
-    // Seedstones" new:flavor finds nothing, its flavour text being on its back face
-    // (Nov 2, 2026).
     expect(await everyPrinting('!"Diabolic Machine" new:flavor')).toEqual([
       "Diabolic Machine drk 101",
     ]);
@@ -125,12 +93,9 @@ describe("new:flavor's text", () => {
 });
 
 describe("new:artist", () => {
+  // Scryfall's guide: "new:art -new:artist" finds new art by the same artist. sld 7180 is
+  // Ian Miller's second artwork, out the same day as sld 2759.
   it("leaves out new art by an artist the card already had", async () => {
-    // Scryfall's guide: "new:art -new:artist" finds new art by the same artist. Its
-    // !"Shivan Dragon" new:artist finds 52 of the 54 printings, all but sld 7180 (Ian
-    // Miller's second artwork, out the same day as sld 2759) and prm 62535 (Donato
-    // Giancola's second, a digital printing); !Whiteout new:artist finds all three,
-    // mb2 77 with no art or artist among them (Nov 2, 2026).
     expect(await historyPrintings("new:artist")).toEqual(
       EVERY_PRINTING.filter((printing) => printing !== `${SHIVAN} sld 7180`),
     );
@@ -140,16 +105,13 @@ describe("new:artist", () => {
 
 describe("the new: words together", () => {
   it("mean not with a minus sign", async () => {
-    // Scryfall: !"Shivan Dragon" -new:art finds the card through its other printings
-    // (Nov 2, 2026).
     const newArt = await historyPrintings("new:art");
     expect(await historyPrintings("-new:art")).toEqual(others(EVERY_PRINTING, ...newArt));
     expect(await historyPrintings("-new:flavor -new:art s:mb2")).toEqual([`${WHITEOUT} mb2 77`]);
   });
 
+  // As on Scryfall.
   it("take the value in any case, and only : and =", async () => {
-    // Scryfall: new=art and new:ART as new:art; new!=art and new>art find nothing, and
-    // new:abc, new:flavour and new:/art/ are ignored with a warning (Nov 2, 2026).
     const newArt = await historyPrintings("new:art");
     expect(await historyPrintings("new=art")).toEqual(newArt);
     expect(await historyPrintings("new:ART")).toEqual(newArt);
@@ -161,24 +123,14 @@ describe("the new: words together", () => {
   });
 
   it("leave new:language ignored, for lack of every language's printings", async () => {
-    const result = await find(`!"${HAG}" new:language`);
-    expect(result.cards.map((card) => card.name)).toEqual([HAG]);
-    expect(result.warnings).toEqual([
-      {
-        text: "new:language",
-        kind: "no-data",
-        reason: "it needs Scryfall's card file in every language, which we don't load",
-        span: placeAfter(`!"${HAG}" `, "new:language"),
-      },
-    ]);
+    const reason = "it needs Scryfall's card file in every language, which we don't load";
+    await expectIgnored("new:language", reason, "no-data");
   });
 });
 
 describe("art-series cards", () => {
+  // As on Scryfall.
   it("are never new", async () => {
-    // Scryfall: layout:art_series new:art, new:frame, new:rarity and new:flavor find
-    // nothing, nor layout:front_card new:art; layout:art_series -new:artist finds
-    // nothing either (Nov 2, 2026).
     const nissa = "Nissa, Worldsoul Speaker // Nissa, Worldsoul Speaker";
     expect(await names(`!"${nissa}" include:extras`)).toEqual([nissa]);
     for (const value of ["art", "frame", "rarity", "flavor"]) {
@@ -188,45 +140,24 @@ describe("art-series cards", () => {
   });
 });
 
+// Each worked out on Scryfall.
 describe("printings out the same day", () => {
-  it("count the older printing first, whatever Scryfall's reprint flag says", async () => {
-    // Scryfall: !"Abhorrent Overlord" new:frame finds pths 75★, a reprint six days
-    // older than ths 75, the new printing (Nov 2, 2026).
-    expect(await everyPrinting('!"Abhorrent Overlord" new:frame')).toEqual([
-      "Abhorrent Overlord pths 75★",
-    ]);
-  });
-
-  it("go by Scryfall's reprint flag, then the collector number, then not a variation", async () => {
-    // Scryfall: !"Spellbook Vendor" new:art finds woe 31, new, not the reprints pwoe 31p
-    // and 31s; !"Trophy Mage" new:art finds aer 48, not paer 48; !"Nissa, Worldsoul
-    // Speaker" new:art finds drc 13, not drc 29; and !"Storm Crow" new:art s:por finds
-    // por 69, not its variation por 69d. Each pair came out the same day with the same
-    // art (Nov 2, 2026).
-    expect(await everyPrinting('!"Spellbook Vendor" new:art')).toEqual(["Spellbook Vendor woe 31"]);
-    expect(await everyPrinting('!"Trophy Mage" new:art')).toEqual(["Trophy Mage aer 48"]);
-    expect(await everyPrinting('!"Nissa, Worldsoul Speaker" new:art')).toEqual([
-      "Nissa, Worldsoul Speaker drc 13",
-    ]);
-    expect(await everyPrinting('!"Storm Crow" new:art')).toEqual(["Storm Crow por 69"]);
-    // !"Shelob, Child of Ungoliant" new:art and new:frame find pltr 230s, out the same
-    // day as ltr 230 and 374, all three new.
-    for (const value of ["art", "frame"]) {
-      expect(await everyPrinting(`!"${SHELOB}" new:${value}`), value).toEqual([
-        `${SHELOB} pltr 230s`,
-      ]);
-    }
-  });
-
-  it("put the new printing first for new:rarity, whatever its date, then not a promo", async () => {
-    // Scryfall: !"Abhorrent Overlord" new:rarity finds ths 75, its new printing, not
-    // pths 75★, a rare six days older; !"Diregraf Ghoul" new:rarity finds isd 97, not
-    // pisd 97, and !"Silver Drake" new:rarity pls 125, not pmei 2000-2, a year older.
-    // Its ties go by promo: !"Shelob, Child of Ungoliant" new:rarity finds ltr 230, not
-    // pltr 230s (Nov 2, 2026).
-    expect(await everyPrinting('!"Abhorrent Overlord" new:rarity')).toEqual([
-      "Abhorrent Overlord ths 75",
-    ]);
-    expect(await everyPrinting(`!"${SHELOB}" new:rarity`)).toEqual([`${SHELOB} ltr 230`]);
+  it.each([
+    // pths 75★ is a reprint six days older than ths 75, the new printing.
+    ['!"Abhorrent Overlord" new:frame', "Abhorrent Overlord pths 75★"],
+    // By Scryfall's reprint flag, then the collector number, then not a variation: each
+    // pair came out the same day with the same art.
+    ['!"Spellbook Vendor" new:art', "Spellbook Vendor woe 31"],
+    ['!"Trophy Mage" new:art', "Trophy Mage aer 48"],
+    ['!"Nissa, Worldsoul Speaker" new:art', "Nissa, Worldsoul Speaker drc 13"],
+    ['!"Storm Crow" new:art', "Storm Crow por 69"],
+    // pltr 230s is out the same day as ltr 230 and 374, all three new.
+    [`!"${SHELOB}" new:art`, `${SHELOB} pltr 230s`],
+    [`!"${SHELOB}" new:frame`, `${SHELOB} pltr 230s`],
+    // new:rarity puts the new printing first, whatever its date, then not a promo.
+    ['!"Abhorrent Overlord" new:rarity', "Abhorrent Overlord ths 75"],
+    [`!"${SHELOB}" new:rarity`, `${SHELOB} ltr 230`],
+  ])("count the right one first: %s finds %s", async (text, printing) => {
+    expect(await everyPrinting(text)).toEqual([printing]);
   });
 });

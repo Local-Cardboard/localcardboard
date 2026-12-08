@@ -9,19 +9,15 @@ import { setKindLines, setKindSetLines } from "./search-fixtures";
 searchData({ sets: setKindSetLines, printings: setKindLines, control: "Lhurgoyf" });
 
 const FUNNY = [
-  "Applejack sld 1537",
-  "Blacker Lotus olep 47",
-  "Blacker Lotus ugl 70",
-  "Boulder Jockey mb2 560",
-  "Dragon h17 4",
-  "The Superlatorium unf 230a",
+  ...["Applejack sld 1537", "Blacker Lotus olep 47", "Blacker Lotus ugl 70"],
+  ...["Boulder Jockey mb2 560", "Dragon h17 4", "The Superlatorium unf 230a"],
 ];
 
 describe("the kinds-of-set words", () => {
   it("match a masterpiece or memorabilia set's printings, by its set type", async () => {
     // Scryfall: is:masterpiece gives st:masterpiece's 1,768 printings and is:memorabilia
-    // st:memorabilia's 6,018; is:masterpiece -st:masterpiece, st:masterpiece
-    // -is:masterpiece and the same for memorabilia find nothing (Oct 30, 2026).
+    // st:memorabilia's 6,018; is:masterpiece -st:masterpiece, st:masterpiece -is:masterpiece
+    // and the same for memorabilia find nothing.
     expect(await everyPrinting("is:masterpiece")).toEqual(["Cataclysmic Gearhulk mps 1"]);
     expect(await everyPrinting("is:memorabilia")).toEqual([
       "Blacker Lotus olep 47",
@@ -30,28 +26,28 @@ describe("the kinds-of-set words", () => {
   });
 
   it("find no Alchemy printing, which is digital, with no warning", async () => {
-    // Scryfall: is:alchemy gives st:alchemy's 1,012 printings, and is:alchemy
-    // -is:digital none (Oct 30, 2026). Our card file has no digital printing.
+    // Scryfall: is:alchemy gives st:alchemy's 1,012 printings, and is:alchemy -is:digital none.
+    // Our card file has no digital printing.
     const { cards, warnings } = await find("is:alchemy");
     expect(cards).toEqual([]);
     expect(warnings).toEqual([]);
   });
 
   it("match the joke cards as is:funny, in a funny set or not", async () => {
-    // Scryfall: is:funny gives 1,972 printings with -is:digital; st:funny -is:funny 434
-    // (legal or banned in Vintage, Attractions without an acorn, sticker sheets and
-    // the Happy Holidays Treasure); is:funny -st:funny 158 (playtest cards, the
-    // silver-bordered Ponies, and other printings of joke cards, such as Blacker
-    // Lotus's olep one); and silver-bordered tokens outside funny sets, such as Storm
-    // Crow, aren't (Oct 30, 2026).
+    // Scryfall: is:funny gives 1,972 printings with -is:digital; st:funny -is:funny 434 (legal
+    // or banned in Vintage, Attractions without an acorn, sticker sheets and the Happy Holidays
+    // Treasure); is:funny -st:funny 158 (playtest cards, the silver-bordered Ponies, and other
+    // printings of joke cards, such as Blacker Lotus's olep one); and silver-bordered tokens
+    // outside funny sets, such as Storm Crow, aren't.
     expect(await everyPrinting("is:funny")).toEqual(FUNNY);
   });
 
   it("leave out each kind's printings when negated, and read has: as is:", async () => {
     const all = await everyPrinting("-is:alchemy");
     expect(all).toHaveLength(setKindLines.length);
-    expect(await everyPrinting("-is:funny")).toEqual(others(all, ...FUNNY));
-    expect(await everyPrinting("not:funny")).toEqual(others(all, ...FUNNY));
+    for (const text of ["-is:funny", "not:funny"]) {
+      expect(await everyPrinting(text), text).toEqual(others(all, ...FUNNY));
+    }
     expect(await everyPrinting("not:masterpiece")).toEqual(
       others(all, "Cataclysmic Gearhulk mps 1"),
     );

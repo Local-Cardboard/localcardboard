@@ -20,13 +20,10 @@ describe("postgresPattern", () => {
   });
 
   it("leaves an escaped backslash, and \\b inside brackets, alone", () => {
-    // A backslash, then the letter b.
-    expect(postgresPattern("\\\\b")).toBe(`${OPTIONS}\\\\b`);
-    // Inside brackets \b is a backspace in both engines.
-    expect(postgresPattern("[\\b]x")).toBe(`${OPTIONS}[\\b]x`);
-    expect(postgresPattern("[]\\b]")).toBe(`${OPTIONS}[]\\b]`);
-    expect(postgresPattern("[^]\\b]")).toBe(`${OPTIONS}[^]\\b]`);
-    expect(postgresPattern("[[:alpha:]\\b]")).toBe(`${OPTIONS}[[:alpha:]\\b]`);
+    // A backslash, then the letter b; then \b inside brackets, a backspace in both engines.
+    for (const pattern of ["\\\\b", "[\\b]x", "[]\\b]", "[^]\\b]", "[[:alpha:]\\b]"]) {
+      expect(postgresPattern(pattern), pattern).toBe(`${OPTIONS}${pattern}`);
+    }
   });
 
   it("keeps \\/, Scryfall's way of writing / inside a pattern", () => {
@@ -37,9 +34,9 @@ describe("postgresPattern", () => {
 
 // Scryfall's shorthands (its regex page, "Scryfall Extensions"). Which symbols count as
 // mana, coloured, hybrid or Phyrexian comes from Scryfall's symbology list
-// (api.scryfall.com/symbology, Oct 30, 2026). The regex page names {P} as Phyrexian,
+// (api.scryfall.com/symbology). The regex page names {P} as Phyrexian,
 // but {P} is now Bloomburrow's paw print, and Scryfall's o:/\smp/ leaves out the cards
-// that say it (Season of Loss among them; 42 cards, Oct 30, 2026).
+// that say it (Season of Loss among them; 42 cards).
 const MANA =
   "(?:\\{(?:[0-9]+|[WUBRGCSXYZLH½∞]|H[WR]|[WUBRG]\\/[WUBRG](?:\\/P)?|[2C]\\/[WUBRG]|[WUBRGC]\\/P)\\})";
 const COLOURED =

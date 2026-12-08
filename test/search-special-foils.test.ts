@@ -28,25 +28,24 @@ const FOUND: Record<string, string[]> = {
 };
 
 describe("Universes Beyond and the special foils", () => {
-  it("match the printings with that promo type", async () => {
+  it("match the printings with that promo type, and read has: as is:", async () => {
     for (const [word, found] of Object.entries(FOUND)) {
       expect(await everyPrinting(`is:${word}`), word).toEqual(found);
+      expect(await everyPrinting(`has:${word}`), word).toEqual(found);
     }
   });
 
   it("read Scryfall's ub and notub as universesbeyond and notuniversesbeyond", async () => {
-    // Scryfall: is:ub gives 12,459 and is:notub 98,120 with game:paper, as the long
-    // words do (Oct 30, 2026).
+    // Scryfall: is:ub gives 12,459 and is:notub 98,120 with game:paper, as the long words do.
     expect(await everyPrinting("is:ub")).toEqual(FOUND.universesbeyond);
     expect(await everyPrinting("is:notub")).toEqual(FOUND.notuniversesbeyond);
   });
 
   it("read Scryfall's other spellings, and a word with underscores or hyphens in it", async () => {
-    // Scryfall: is:surge gives is:surgefoil's 1,853 cards, is:galaxy is:galaxyfoil's 283
-    // and is:fracture is:fracturefoil's 70, each with a minus sign before its word
-    // nothing; with t:dragon date<2026-11-01, is:surge_foil, is:surge-foil and
-    // IS:SURGE-FOIL give is:surgefoil's 11 cards, and not:surge_foil -is:surgefoil's 467
-    // (Nov 23, 2026).
+    // Scryfall: is:surge gives is:surgefoil's 1,853 cards, is:galaxy is:galaxyfoil's 283 and
+    // is:fracture is:fracturefoil's 70, each with a minus sign before its word nothing; with
+    // t:dragon date<2026-11-01, is:surge_foil, is:surge-foil and IS:SURGE-FOIL give
+    // is:surgefoil's 11 cards, and not:surge_foil -is:surgefoil's 467.
     for (const text of ["is:surge", "is:surge_foil", "is:surge-foil", "IS:SURGE-FOIL"]) {
       expect(await everyPrinting(text), text).toEqual(FOUND.surgefoil);
     }
@@ -59,14 +58,10 @@ describe("Universes Beyond and the special foils", () => {
   it("end a word at a mark, reading the rest as more search text (#608)", async () => {
     // Scryfall: t:dragon date<2026-11-01 is:surgefoil., is:surgefoil—, is:surgefoil--,
     // has:surgefoil. and is=surgefoil. give is:surgefoil's 11 cards; -is:surgefoil. and
-    // not:surgefoil-- -is:surgefoil's 467; is:surge.foil finds nothing; is:b.a.b is
-    // ignored as is:b and gives .a.b's 7 (Nov 24, 2026).
+    // not:surgefoil-- -is:surgefoil's 467; is:surge.foil finds nothing; is:b.a.b is ignored as
+    // is:b and gives .a.b's 7.
     for (const text of [
-      "is:surgefoil.",
-      "is:surgefoil—",
-      "is:surgefoil--",
-      "has:surgefoil.",
-      "is=surgefoil.",
+      ...["is:surgefoil.", "is:surgefoil—", "is:surgefoil--", "has:surgefoil.", "is=surgefoil."],
     ]) {
       expect(await everyPrinting(text), text).toEqual(FOUND.surgefoil);
     }
@@ -81,24 +76,19 @@ describe("Universes Beyond and the special foils", () => {
     );
   });
 
-  it("read has: as is:", async () => {
-    for (const [word, found] of Object.entries(FOUND)) {
-      expect(await everyPrinting(`has:${word}`), word).toEqual(found);
-    }
-  });
-
   it("leave out a word's printings when negated", async () => {
-    // Scryfall: not:surgefoil is:surgefoil finds nothing (Oct 30, 2026).
+    // Scryfall: not:surgefoil is:surgefoil finds nothing.
     for (const word of Object.keys(FOUND)) {
-      expect(await everyPrinting(`-is:${word}`), word).toEqual(others(EVERY, ...FOUND[word]!));
-      expect(await everyPrinting(`not:${word}`), word).toEqual(others(EVERY, ...FOUND[word]!));
+      for (const text of [`-is:${word}`, `not:${word}`]) {
+        expect(await everyPrinting(text), text).toEqual(others(EVERY, ...FOUND[word]!));
+      }
     }
     expect(await everyPrinting("not:surgefoil is:surgefoil")).toEqual([]);
   });
 
   it("split every printing between universesbeyond and notuniversesbeyond", async () => {
     // Scryfall: is:notuniversesbeyond is:universesbeyond and -is:universesbeyond
-    // -is:notuniversesbeyond find nothing (Oct 30, 2026).
+    // -is:notuniversesbeyond find nothing.
     expect(await everyPrinting("is:universesbeyond or is:notuniversesbeyond")).toEqual(EVERY);
     expect(await everyPrinting("is:universesbeyond is:notuniversesbeyond")).toEqual([]);
     expect(await everyPrinting("-is:notuniversesbeyond")).toEqual(FOUND.universesbeyond);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { database, expectIgnored, names, searchData } from "./search-data";
+import { database, expectIgnored, expectNames, names, searchData } from "./search-data";
 import {
   ACID_RAIN,
   digitalHistoryLines,
@@ -33,14 +33,11 @@ searchData({
 
 describe("prints and paperprints", () => {
   it("count a card's printings, whatever else the search matches", async () => {
-    // Scryfall: !"Shivan Dragon" prints=53 and paperprints=49, and !"Lightning Bolt"
-    // paperprints=69, each its printings but variations; !"Whiteout" prints=3 and
-    // paperprints=2 (Nov 2, 2026).
-    expect(await names("prints=17")).toEqual([SHIVAN]);
-    expect(await names("prints:17")).toEqual([SHIVAN]);
-    expect(await names("paperprints=13")).toEqual([SHIVAN]);
-    expect(await names("paperprints:13")).toEqual([SHIVAN]);
-    expect(await names("prints>3")).toEqual([SHIVAN]);
+    // As on Scryfall, each its printings but variations.
+    await expectNames(
+      ["prints=17", "prints:17", "paperprints=13", "paperprints:13", "prints>3"],
+      [SHIVAN],
+    );
     expect(await names("prints>=3")).toEqual([SHIVAN, WHITEOUT]);
     expect(await names("paperprints>=3")).toEqual([SHIVAN]);
     expect(await names("prints<2")).toEqual([HAG]);
@@ -48,30 +45,24 @@ describe("prints and paperprints", () => {
     expect(await names("prints!=2")).toEqual([HAG, SHIVAN, WHITEOUT]);
     expect(await names("paperprints>1.5 paperprints<2.5")).toEqual([LANDING, HATEBLADE, WHITEOUT]);
     // One printing of Shivan Dragon is enough to find it.
-    expect(await names("prints=17 s:lea")).toEqual([SHIVAN]);
-    expect(await names("paperprints=13 s:lea")).toEqual([SHIVAN]);
+    await expectNames(["prints=17 s:lea", "paperprints=13 s:lea"], [SHIVAN]);
   });
 
   it("count digital-only printings in prints, and in paperprints those in a paper set", async () => {
-    // Scryfall: !"Acid Rain" prints=2 and paperprints=1, its me4 36 on Magic Online
-    // alone; !"Mardu Hateblade" paperprints=2, its ktk 16y on Arena alone but in Khans
-    // of Tarkir (Nov 2, 2026).
+    // As on Scryfall: Acid Rain's me4 36 is on Magic Online alone, and Mardu Hateblade's
+    // ktk 16y on Arena alone but in Khans of Tarkir.
     expect(await names("prints=2")).toEqual([ACID_RAIN, LANDING, HATEBLADE]);
     expect(await names("paperprints=2")).toEqual([LANDING, HATEBLADE, WHITEOUT]);
     expect(await names("paperprints=1")).toEqual([ACID_RAIN, HAG]);
   });
 
   it("leave out variations and missing printings", async () => {
-    // Scryfall: !"Shivan Dragon" paperprints=49 though it lists 50 paper printings,
-    // 5ed 267† a variation; !"Reality Ripple" paperprints=1, with a variation of its
-    // own; !"Grafted Identity" prints=6 and !Vizzerdrix prints=6, each with digital-only
-    // variations as well (Nov 2, 2026). A printing Scryfall no longer lists isn't
-    // searched (decision 33).
+    // As on Scryfall, digital-only variations too. A printing Scryfall no longer lists
+    // isn't searched (decision 33).
     expect(await names("prints=18")).toEqual([]);
     expect(await names('!"Brine Hag" prints=1')).toEqual([HAG]);
     await markMissing(database, [historyId("sld", "7180")]);
-    expect(await names("prints=16")).toEqual([SHIVAN]);
-    expect(await names("paperprints=12")).toEqual([SHIVAN]);
+    await expectNames(["prints=16", "paperprints=12"], [SHIVAN]);
   });
 
   it("means not with a minus sign", async () => {
@@ -82,11 +73,8 @@ describe("prints and paperprints", () => {
 
 describe("sets and papersets", () => {
   it("count the sets a card was printed in, sets digital ones too", async () => {
-    // Scryfall: !"Shivan Dragon" sets=41 and papersets=38, !"Acid Rain" sets=2,
-    // !"Mardu Hateblade" sets=1, !"Sol Ring" papersets=72 and !"Lightning Bolt"
-    // papersets=42 (Nov 2, 2026).
-    expect(await names("sets=14")).toEqual([SHIVAN]);
-    expect(await names("papersets=11")).toEqual([SHIVAN]);
+    // As on Scryfall.
+    await expectNames(["sets=14", "papersets=11"], [SHIVAN]);
     expect(await names("sets<11")).toEqual([ACID_RAIN, HAG, LANDING, HATEBLADE, WHITEOUT]);
     expect(await names("sets=1")).toEqual([HAG, HATEBLADE]);
     expect(await names("papersets=1")).toEqual([ACID_RAIN, HAG, HATEBLADE]);
@@ -97,23 +85,19 @@ describe("sets and papersets", () => {
 
 describe("illustrations", () => {
   it("counts a card's artworks, variations' included", async () => {
-    // Scryfall: !"Sol Ring" illustrations=75 and !"Reality Ripple" illustrations=2,
-    // its variation's art its own (Nov 2, 2026).
-    expect(await names("illustrations=6")).toEqual([SHIVAN]);
-    expect(await names("illustrations>1")).toEqual([SHIVAN]);
+    // As on Scryfall.
+    await expectNames(["illustrations=6", "illustrations>1", "-illustrations=1"], [SHIVAN]);
     expect(await names("illustrations=1")).toEqual([ACID_RAIN, HAG, LANDING, HATEBLADE, WHITEOUT]);
-    expect(await names("-illustrations=1")).toEqual([SHIVAN]);
   });
 
   it("counts a two-faced printing's art by its front face", async () => {
-    // Scryfall: !"Legion's Landing" illustrations=1, though pxtc 22's back face has
-    // art of its own; !"Treasure Map" illustrations=2 (Nov 2, 2026).
+    // As on Scryfall, though pxtc 22's back face has art of its own.
     expect(await names(`!"Legion's Landing" illustrations=1`)).toEqual([LANDING]);
     expect(await names(`!"Legion's Landing" illustrations=2`)).toEqual([]);
   });
 
   it("leaves out a printing with no art", async () => {
-    // Scryfall: !"Whiteout" illustrations=1, mb2 77 having no art (Nov 2, 2026).
+    // As on Scryfall: mb2 77 has no art.
     expect(await names("!Whiteout illustrations=1")).toEqual([WHITEOUT]);
     expect(await names("!Whiteout illustrations=2")).toEqual([]);
   });
@@ -124,10 +108,7 @@ describe("illustrations", () => {
   });
 });
 
-// Scryfall compares a card's count with a stat or the mana value (Nov 24, 2026):
-// t:creature date<2026-11-01 prints>tou gives 6,012 cards, prints<tou 8,803, sets>tou
-// 4,581, illustrations>tou 1,482 and prints>mv 4,414; !"Delver of Secrets" (1/1, back
-// 3/2) is found by prints>pow, not by prints<pow.
+// Scryfall compares a card's count with a stat or the mana value, each face's.
 describe("against a stat", () => {
   // Shivan Dragon (5/5, mana value 6) has 17 printings, 13 in paper, in 14 sets, 11 in
   // paper, with 6 artworks; Mardu Hateblade (1/1, 1) 2 printings, 2 in paper, in 1 set,
@@ -155,9 +136,7 @@ describe("every print-count word", () => {
   const WORDS = ["prints", "sets", "paperprints", "papersets", "illustrations"];
 
   it("splits a value where its number ends", async () => {
-    // Scryfall: !"Signal Pest" pow=0e finds it, and pow=0q doesn't; prints, sets,
-    // paperprints, papersets and illustrations split the same way (Oct 30, 2026).
-    // The cards counted once whose name holds an "e": not Acid Rain.
+    // As on Scryfall. The cards counted once whose name holds an "e": not Acid Rain.
     const once: Record<string, string[]> = {
       prints: [HAG],
       sets: [HAG, HATEBLADE],
@@ -172,9 +151,7 @@ describe("every print-count word", () => {
   });
 
   it("ignores a value that isn't a number, a plus sign, and a pattern", async () => {
-    // Scryfall: t:pest prints:abc is ignored ("Unknown keyword “prints”"), as are
-    // !"Sol Ring" prints=+1 and t:pest prints:/1/; prints>=+1 finds nothing (Oct 30 and
-    // Nov 2, 2026).
+    // As on Scryfall: "Unknown keyword “prints”".
     for (const word of WORDS) {
       await expectIgnored(`${word}:abc`, `${word}: "abc" isn't a number or a stat`);
       await expectIgnored(`${word}=+1`, `${word}: "+1" has a plus sign`);

@@ -12,8 +12,8 @@ searchData({ printings: searchLines, control: "Lightning Bolt" });
 
 describe("display options alone", () => {
   it("leave nothing to search, and the search is refused, as include: alone is", async () => {
-    // Scryfall: "All of your terms were ignored." (Nov 2, 2026). What's left to search is
-    // the display options module's rule, tested in display-options.test.ts.
+    // Scryfall: "All of your terms were ignored.". What's left to search is the display options
+    // module's rule, tested in display-options.test.ts.
     for (const text of ["-order:cmc dir:asc", "prefer:oldest include:unstocked", "++"]) {
       const result = await search(database.db, { text });
       expect(result, text).toMatchObject({ ok: false, refusal: "empty" });
@@ -23,8 +23,8 @@ describe("display options alone", () => {
 
 describe("include with an unsupported comparison", () => {
   it("keeps the warning for equals and for the local in-stock switch", async () => {
-    // Scryfall ignores include=extras, "Unknown keyword “include”" (Oct 30, 2026). These
-    // fixtures have no stock, so with include:unstocked off the Wizards are left out.
+    // Scryfall ignores include=extras, "Unknown keyword “include”". These fixtures have no
+    // stock, so with include:unstocked off the Wizards are left out.
     const without = await search(database.db, { text: "t:wizard" });
     expect(without).toMatchObject({ ok: true, total: 0 });
     for (const comparison of ["=", "!=", "<", "<=", ">", ">="]) {
@@ -62,8 +62,7 @@ describe("include with an unsupported comparison", () => {
 describe("display options inside brackets", () => {
   it("refuse the whole search, naming the word as typed, as on Scryfall", async () => {
     // Scryfall answers each with no cards and "Display options may not be specified
-    // inside parentheses." (include: Oct 31, the rest Nov 2, 2026; Ronny, Oct 31: copy
-    // Scryfall).
+    // inside parentheses." (Ronny: copy Scryfall).
     const refused = {
       "(t:goblin include:unstocked)": "include:",
       '!"Lightning Bolt" (SORT:name)': "sort:",
@@ -82,10 +81,8 @@ describe("display options inside brackets", () => {
     // The display options module's writing rules are tested in display-options.test.ts.
     // These fixtures have no Goblins, so the Wizards show the search finds cards.
     const typed = "(t:goblin order:cmc)";
-    expect(await search(database.db, { text: typed })).toMatchObject({
-      ok: false,
-      refusal: "option-in-brackets",
-    });
+    const refused = { ok: false, refusal: "option-in-brackets" };
+    expect(await search(database.db, { text: typed })).toMatchObject(refused);
     const sorted = setDisplayOption(typed, "order", "usd");
     expect(sorted).toBe("(t:goblin) order:usd");
     expect(await search(database.db, { text: sorted })).toMatchObject({ ok: true });
@@ -108,10 +105,8 @@ describe("display options inside brackets", () => {
         ok: true,
         warnings: [{ text: option, kind: "no-data" }],
       });
-      expect(await names(`(!"Abrupt Decay" or !"Azorius Signet") ${option}`), option).toEqual([
-        "Abrupt Decay",
-        "Azorius Signet",
-      ]);
+      const both = ["Abrupt Decay", "Azorius Signet"];
+      expect(await names(`(!"Abrupt Decay" or !"Azorius Signet") ${option}`), option).toEqual(both);
     }
   });
 });

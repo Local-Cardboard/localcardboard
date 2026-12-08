@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   database,
   everyCard,
-  find,
-  placeAfter,
+  expectIgnored,
   namesWithExtras as names,
   searchData,
 } from "./search-data";
@@ -11,8 +10,7 @@ import { criteriaLines, loadPrintings, relatedLines } from "./search-fixtures";
 
 // The has: words for ID numbers and pictures (#96, part of #43), as Scryfall matches
 // them (research note §2, "ID numbers and pictures"). Each expected list is worked out
-// by hand from the fixture printings' Scryfall data (criteriaLines; the fields each
-// printing has are listed in test/schema.test.ts).
+// by hand from the fixture printings' Scryfall data (criteriaLines).
 
 searchData({ printings: criteriaLines, control: "Gaea's Cradle" });
 // Each search here shows the extras too (#98): the expected lists count tokens and the like.
@@ -51,9 +49,6 @@ const FOUND: [string, string[]][] = [
 
 describe("the has: words for ID numbers and pictures", () => {
   it("match a printing that has the field, on the card or on a face", async () => {
-    // Scryfall, with game:paper, --unique prints --extras: is:indicator 934 printings,
-    // is:watermark 7,324, is:multiverseid 66,092, is:arenaid 16,763, is:mtgoid 57,592,
-    // is:tcgplayer 103,343, is:cardmarket 101,264 (Oct 30, 2026).
     const all = await everyCard(16, names);
     for (const [word, cards] of FOUND) {
       expect(await names(`is:${word}`), word).toEqual(all.filter((card) => cards.includes(card)));
@@ -61,8 +56,6 @@ describe("the has: words for ID numbers and pictures", () => {
   });
 
   it("match an illustration, which every fixture card but The Convincing General has", async () => {
-    // Scryfall: is:illustration game:paper gives 109,815 printings, not:illustration
-    // game:paper 764 (Oct 30, 2026).
     const all = await everyCard(16, names);
     expect(await names("is:illustration")).toEqual(
       all.filter((card) => card !== CONVINCING_GENERAL),
@@ -70,15 +63,13 @@ describe("the has: words for ID numbers and pictures", () => {
   });
 
   it("take Scryfall's other names for them", async () => {
-    // Scryfall: is:ci and has:indicator give is:indicator's 362 cards, is:multiverse
-    // is:multiverseid's 29,644 (Oct 30, 2026).
+    // As on Scryfall.
     expect(await names("is:ci")).toEqual(await names("is:indicator"));
     expect(await names("is:multiverse")).toEqual(await names("is:multiverseid"));
   });
 
   it("leave out each field's printings when negated, and read has: as is:", async () => {
-    // Scryfall: is:watermark and has:watermark both give 4,701 cards, is:cardmarket
-    // and has:cardmarket 34,732 (Oct 30, 2026).
+    // As on Scryfall.
     const all = await everyCard(16, names);
     const illustrated = all.filter((card) => card !== CONVINCING_GENERAL);
     for (const [word, cards] of [...FOUND, ["illustration", illustrated] as [string, string[]]]) {
@@ -95,26 +86,12 @@ describe("the has: words for ID numbers and pictures", () => {
 });
 
 describe("has:resource", () => {
-  it("is ignored with a warning that we can't answer it (Ronny, Oct 31)", async () => {
-    // Scryfall's search knows about twice the resource IDs its card data publishes:
-    // is:resource game:paper 15,283 printings, ours 8,283 (Oct 30, 2026; research note
-    // §2, "ID numbers and pictures"). So we can't match it.
-    for (const text of ["is:resource", "has:resource", "not:resource", "-has:resource"]) {
-      const result = await find(`!"Gaea's Cradle" ${text}`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual([CRADLE]);
-      expect(result.warnings, text).toEqual([
-        {
-          text,
-          kind: "no-data",
-          reason: expect.stringMatching(/^we can't answer it/),
-          span: placeAfter('!"Gaea\'s Cradle" ', text),
-        },
-      ]);
-    }
-  });
+  // Scryfall's search knows about twice the resource IDs its card data publishes (research
+  // note §2, "ID numbers and pictures"). So we can't match it.
+  it.each(["is:resource", "has:resource", "not:resource", "-has:resource"])(
+    "%s is ignored with a warning that we can't answer it (Ronny, Oct 31)",
+    (text) => expectIgnored(text, expect.stringMatching(/^we can't answer it/), "no-data"),
+  );
 });
 
 // The has: words for text and parts (#97, part of #43), as Scryfall matches them
@@ -146,9 +123,6 @@ const TEXT_FOUND: [string, string[]][] = [
 
 describe("the has: words for text and parts", () => {
   it("match a printing that has the field, on the card or on a face", async () => {
-    // Scryfall, with game:paper, --unique prints --extras: is:flavor 55,331 printings,
-    // is:flavorname 709, is:back 3,330, is:lights 135, is:stamp 40,855; English
-    // printings only, is:localizedname 122 and is:printedtext 461 (Oct 30, 2026).
     const all = await everyCard(16, names);
     for (const [word, cards] of TEXT_FOUND) {
       expect(await names(`is:${word}`), word).toEqual(all.filter((card) => cards.includes(card)));
@@ -156,23 +130,19 @@ describe("the has: words for text and parts", () => {
   });
 
   it("match an artist, which every fixture card but The Convincing General has", async () => {
-    // Scryfall: is:artist game:paper gives 109,814 printings, not:artist game:paper 765
-    // (Oct 30, 2026).
     const all = await everyCard(16, names);
     expect(await names("is:artist")).toEqual(all.filter((card) => card !== CONVINCING_GENERAL));
   });
 
   it("find every printing of a card with related cards, for has:related", async () => {
-    // Scryfall: is:related finds Dragon Fodder's ps11 98, whose card data lists no
-    // related cards, and not:related doesn't (Oct 30, 2026).
+    // As on Scryfall: ps11 98's card data lists no related cards.
     await loadPrintings(database, relatedLines);
     expect(await names('!"Dragon Fodder" cn:98 is:related')).toEqual(["Dragon Fodder"]);
     expect(await names('!"Dragon Fodder" cn:98 not:related')).toEqual([]);
   });
 
   it("leave out each field's printings when negated, and read has: as is:", async () => {
-    // Scryfall: not:back game:paper gives 107,249 printings, two-faced ones among them;
-    // has:back and is:back 3,330 (Oct 30, 2026).
+    // As on Scryfall: not:back finds two-faced printings.
     const all = await everyCard(16, names);
     const withArtist = all.filter((card) => card !== CONVINCING_GENERAL);
     for (const [word, cards] of [...TEXT_FOUND, ["artist", withArtist] as [string, string[]]]) {
