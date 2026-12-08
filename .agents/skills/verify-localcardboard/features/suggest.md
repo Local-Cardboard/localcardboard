@@ -1,0 +1,45 @@
+# Name suggestions
+
+While a player types a card's name, Local Cardboard suggests up to 10 card names, best first, and says whether the first is surely the card meant. Text written in search syntax gets no names. The search palette shows these names, and the site serves them as JSON at `/api/suggest`.
+
+## Sub-features
+
+- `suggest-prefix` suggests names that start with the typed letters.
+- `suggest-typo` suggests the intended name for a misspelled one, and marks it confident.
+- `suggest-face` finds a card by the name of its back face.
+- `suggest-or-name` treats a name that contains "or" as a name.
+- `suggest-syntax` gives no names for search syntax.
+- `suggest-endpoint` serves the same names as JSON at `/api/suggest?q=<text>`, cached for an hour.
+- `suggest-eval` scores the suggestions on the golden list of typed names.
+
+## How to get to it (user POV)
+
+- Run `npm run suggest -- '<text>'` in the checkout.
+- Open `/api/suggest?q=<text>` on the dev site.
+- Type in the search palette's field on `/prototypes/landing` ([Search palette](./palette.md)).
+- Run `npm run eval:suggest` for the scores.
+
+## Driving it with lcb-verify
+
+Preconditions:
+
+- `$V doctor` exits 0. The endpoint steps also need the dev site: read `<port>` from doctor's `dev site` line.
+- Cite each evidence file's `search daemon:` line for the path that answered. The answers are the same on both paths.
+
+- **Prefix.** Run `$V run suggest-prefix -- npm run -s suggest -- lightn`. Expect exit 0, `"lightn": 10 names, none confident`, and `Lightning Bolt (prefix)` among the first five lines.
+- **Typo.** Run `$V run suggest-typo -- npm run -s suggest -- 'lightnig bolt'`. Expect `"lightnig bolt": 10 names, the first confident`, and line 1 `   1. Lightning Bolt (fuzzy)`.
+- **Back face.** Run `$V run suggest-face -- npm run -s suggest -- insectile`. Expect line 1 `   1. Delver of Secrets // Insectile Aberration (prefix, by Insectile Aberration)`.
+- **A name with "or".** Run `$V run suggest-or-name -- npm run -s suggest -- 'fact or f'`. Expect `"fact or f": 1 name, the first confident` and `   1. Fact or Fiction (prefix)`.
+- **Search syntax.** Run `$V run suggest-syntax -- npm run -s suggest -- t:goblin`, then `$V run suggest-or-syntax -- npm run -s suggest -- 'bolt or shock'`. Expect `"t:goblin" is search syntax: no names` and `"bolt or shock" is search syntax: no names`.
+- **Endpoint names.** Run `$V run endpoint-typo -- curl -s -i 'http://127.0.0.1:<port>/api/suggest?q=lightnig%20bolt'`. Expect `HTTP/1.1 200 OK`, `cache-control: public, max-age=3600`, `content-type: application/json`, and a body that starts `{"mode":"name","query":"lightnig bolt","names":[{"name":"Lightning Bolt","face":"Lightning Bolt",` and ends `"confident":true}`.
+- **Endpoint syntax and empty text.** Run `$V run endpoint-syntax -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=t:goblin'`. Expect `{"mode":"syntax","query":"t:goblin"}`. Run `$V run endpoint-empty -- curl -s 'http://127.0.0.1:<port>/api/suggest?q='`. Expect `{"mode":"name","query":"","names":[],"confident":false}`.
+- **Scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Expect exit 0, a line with the entry and held-out counts, a `tuning` row, a `held out` row and a row for each group. Each score is at least its floor in `test/suggest-eval.test.ts`. On Dec 7, 2026 the tuning row read top-1 98.4%, recall@5 100.0%, MRR 0.992 and 95 confident.
+- **Golden names.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names`. Expect exit 0 and a count of names checked with 0 problems.
+
+## Gotchas
+
+- `eval:suggest` scores the database it is pointed at. Its scores mean something only on the full card data, such as the run's copy.
+- `eval:suggest -- --write-cards` rewrites the test cards in `test/fixtures/`. Run it only to refresh them after changing the golden list or the ranking.
+- A browser can answer a repeated `/api/suggest` query from its cache for an hour. `curl` never does.
+- The endpoint gives up after 200 ms and then answers no names with `cache-control: no-store`. Run a query that came back that way again before you report it.
+- Time the endpoint only on a production build, with `npm run bench:suggest`. The dev site compiles routes on first use.
