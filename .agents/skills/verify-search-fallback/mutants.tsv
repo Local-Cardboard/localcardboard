@@ -1,0 +1,7 @@
+# Each line: a name, the invariant TLC must then report broken, text in SearchSnapshots.tla, and what replaces it.
+# check.sh --mutants applies each one to a scratch copy. A mutant TLC doesn't catch means the model lost the power to fail.
+no gen check in work()	OneSnapshotPerAnswer	DaemonChecksGen == TRUE	DaemonChecksGen == FALSE
+search call sent without gen	OneSnapshotPerAnswer	CarriesGen(k) == TRUE	CarriesGen(k) == (k = 1)
+update-stock keeps the generation	GenerationNamesOneSnapshot	StockGeneration(now, previous) == Max(now, previous + 1)	StockGeneration(now, previous) == previous
+build stamps the clock alone	GenerationNamesOneSnapshot	BuildGeneration(now, previous) == Max(now, previous + 1)	BuildGeneration(now, previous) == now
+reloads run at once	NoOlderThanServed	ReloadsOneAtATime == TRUE	ReloadsOneAtATime == FALSE
