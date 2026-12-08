@@ -34,7 +34,7 @@ The check does not cover which cards a search matches. `test/search-daemon.test.
 bash .agents/skills/verify-search-fallback/check.sh
 ```
 
-The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~/.cache/lcb-verify-search-fallback`. It needs network access and no root. `check.sh` pins both checksums. To use your own Java 11 or later, set `JAVA` to its binary. A run takes about 30 seconds on 16 threads and checks 7.45 million distinct states (measured Dec 7, 2026).
+The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~/.cache/lcb-verify-search-fallback`. It needs network access and no root. `check.sh` pins both checksums. To use your own Java 11 or later, set `JAVA` to its binary. A run takes 30 to 50 seconds on 16 threads and checks 7.45 million distinct states (measured Dec 7, 2026).
 
 `check.sh` prints three things:
 
@@ -69,7 +69,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 ## Update the model when you change covered code
 
 1. For each fact `check.sh` lists, open the model part named in the first column of `code-facts.tsv`. For each covered change it didn't list, find the part in the table below.
-2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load.
+2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load. When you add or rename an action, label it in the view that `check.sh --chart` writes. `/statechart` refuses a bug path with an unlabeled step.
 3. Replace the snippet in `code-facts.tsv` with the new line of code.
 4. Change a property only when the promise changed on purpose. Write down the old and new wording and the evidence: a decision record, a test, or the commit message.
 5. Run `check.sh`. Then run `check.sh --mutants`, which applies each break in `mutants.tsv` to a scratch copy of the model. Every mutant must be caught. If you changed a line a mutant edits, update the mutant so it still breaks the model the way its name says.
@@ -139,6 +139,6 @@ All three properties hold within the bounds. Two results surprised:
 
 - Covered code: the files and lines in `code-facts.tsv`.
 - Sync commit: `4046a86ee3efa3fbd4e3196bd11e26972b2a3533` (Dec 7, 2026). The model describes the code at this commit.
-- Proven able to fail: `check.sh --mutants` catches all five mutants. A scratch change to `stock_update.rs` that kept the old generation was caught and then dropped.
+- Proven able to fail: `check.sh --mutants` catches all five mutants. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 
 Move the sync commit forward only after `check.sh` and `check.sh --mutants` pass and you have confirmed that the model describes the code at the new commit. `/maintain-formal-verification-skill` brings the model back in line after changes that skipped this skill.

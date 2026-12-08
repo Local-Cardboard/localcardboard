@@ -119,12 +119,19 @@ export const state = (v) => {
 };
 
 const labels = {
+  ClockTicks: "the clock moves on",
+  ClockStepsBack: "the clock steps back",
+  TakesLock: "a writer takes the snapshot lock",
   WritesSnapshot: "a writer renames a new snapshot over the file",
+  ReleasesLock: "the writer releases the lock",
+  AsksReload: "the writer asks the daemon to reload",
+  ReloadOpens: "the daemon opens the file at the path",
   ReloadStores: "the daemon swaps to the file it opened",
   DaemonStops: "the daemon stops",
   DaemonStarts: "the daemon starts on the file",
   SearchStarts: "a player searches",
   ReadsTables: "the client asks for the tables",
+  TablesArrive: "the tables arrive",
   GetsTables: "the client compiles the search",
   SendsCall: "the client sends a call",
   GetsOkReply: "the daemon answers the call",
@@ -133,9 +140,10 @@ const labels = {
   FallsBack: "the daemon is busy or slow",
   TimesOut: "the search runs out of time",
   SocketCloses: "the socket closes",
+  Finished: "nothing is left to do",
 };
 
-export const step = (action) => labels[action] ?? null;
+export const step = (action) => labels[action];
 EOF
   echo "Wrote SearchSnapshots.tla, SearchSnapshots.cfg, Chart.cfg and view.mjs to $out"
   echo "Java: $java"
