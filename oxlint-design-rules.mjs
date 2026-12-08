@@ -413,8 +413,8 @@ const paletteTypeRoles = {
   },
 };
 
-// Keyboard focus in the search palette is an outline, which Windows high contrast mode keeps.
-// A ring is a box shadow, which that mode removes.
+// Keyboard focus is an outline, which Windows high contrast mode keeps. A ring is a box
+// shadow, which that mode removes.
 const FOCUS_VARIANT = /(?:^|-)focus(?:-visible|-within)?$/;
 
 const paletteFocusOutline = {
@@ -426,7 +426,7 @@ const paletteFocusOutline = {
         if (!variantsOf(token).some((variant) => FOCUS_VARIANT.test(variant))) continue;
         context.report({
           node,
-          message: `${token} draws keyboard focus as a box shadow, which forced colours remove. Use focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring in the search palette.`,
+          message: `${token} draws keyboard focus as a box shadow, which forced colours remove. Use focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring.`,
         });
       }
     });

@@ -23,6 +23,9 @@ const SHOWN = expect.stringContaining(
   "Check whether a printing is shown through isShown (src/db/shown-printings.ts)",
 );
 const SHOPS = expect.stringContaining("Filter listed shops through countedShops (src/db/shops.ts)");
+const SYMBOL_LINKS = expect.stringContaining(
+  "Show set and card symbols from our own copy, never Scryfall's icon_svg_uri or svg_uri links",
+);
 const CARD_KEY = expect.stringContaining(
   "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards (src/db/shown-printings.ts)",
 );
@@ -84,6 +87,13 @@ const shopBypass = [
 ];
 const APP_MODULE = "src/app/shops/read-shops.ts";
 const APP_PROTOTYPE = "src/app/prototypes/landing/read-shops.ts";
+const symbolLinkBypass = [
+  'import { cardSet } from "@/db/schema";\nexport const symbol = () => cardSet.iconSvgUri;',
+  'import { cardSymbol } from "@/db/schema";\nexport const symbol = () => cardSymbol.svgUri;',
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`SELECT icon_svg_uri FROM card_set`;",
+  "export const q = (sql: (s: TemplateStringsArray) => unknown) => sql`SELECT svg_uri FROM card_symbol`;",
+];
+const SYMBOL_FILES = [APP_MODULE, "src/components/set-symbol.tsx"];
 const cardKeyBypass = [
   'import { cardPrinting } from "@/db/schema";\nexport const key = () => cardPrinting.oracleId;',
   'import { cardPrinting as cp } from "@/db/schema";\nexport const key = () => cp.oracleId;',
@@ -150,6 +160,10 @@ const allowedCases = [
     path: APP_PROTOTYPE,
     code,
   })),
+  ...symbolLinkBypass.flatMap((code) => [
+    { path: APP_PROTOTYPE, code },
+    { path: "src/imports/symbols.ts", code },
+  ]),
   ...cardKeyOwners.flatMap((path) =>
     [cardKeyBypass[0]!, cardKeyBypass[4]!].map((code) => ({ path, code })),
   ),
@@ -172,6 +186,7 @@ const boundaryCases = [
   ...shopBypass.map((code) => ({ path: "src/db/search/shops.ts", code })),
   ...[...shownBypass, ...shopBypass].map((code) => ({ path: APP_MODULE, code })),
   ...cardKeyBypass.map((code) => ({ path: "src/db/search/colors.ts", code })),
+  ...symbolLinkBypass.flatMap((code) => SYMBOL_FILES.map((path) => ({ path, code }))),
   ...allowedCases,
   { path: "src/db/prices.ts", code: overlapStaging },
   { path: "src/app/cards/page.tsx", code: overlapPage },
@@ -225,6 +240,13 @@ describe("single-owner database boundaries", () => {
   it.each(shopBypass)("refuses raw shop.listed checks in src/app: %s", (code) => {
     expect(errors(APP_MODULE, code)).toEqual([SHOPS]);
   });
+
+  it.each(symbolLinkBypass)(
+    "refuses Scryfall's symbol links in src/app and src/components: %s",
+    (code) => {
+      for (const path of SYMBOL_FILES) expect(errors(path, code)).toEqual([SYMBOL_LINKS]);
+    },
+  );
 
   it.each(cardKeyBypass)(
     "refuses the oracle ID in src/db/search outside its readers, and names cardKey: %s",
@@ -854,6 +876,7 @@ const CARD_SHAPE = "design-gaps(card-shape)";
 const shapeFiles = ["src/app/probe.tsx", COMPOSITE, "src/lib/scryfall/card-shape.tsx"];
 
 const ringFocus = [
+  '<div tabIndex={0} className="focus-visible:ring-2" />',
   '<div tabIndex={0} className="focus-visible:ring-3" />',
   '<div tabIndex={0} className="focus:ring" />',
   '<div className="focus-within:ring-2" />',
@@ -865,6 +888,7 @@ const outlineFocus = [
   '<div className="ring-1 ring-border" />',
 ].map(onPage);
 const FOCUS = "design-gaps(palette-focus-outline)";
+const FOCUS_FILES = [PALETTE, PROTOTYPE, "src/app/page.tsx", "src/components/card.tsx"];
 
 const animating = (body: string) =>
   `export function run(el: HTMLElement, m: { openMs: number }) {\n  ${body}\n}\n`;
@@ -976,12 +1000,10 @@ const docRuleCases = [
   ...[...typedCardShapes, ...themeCardShapes].flatMap((code) =>
     shapeFiles.map((path) => ({ path, code })),
   ),
-  ...[
-    ...ringFocus,
-    ...outlineFocus,
-    ...typedTimings.map(([code]) => code),
-    ...tokenTimings,
-  ].flatMap((code) => [
+  ...[...ringFocus, ...outlineFocus].flatMap((code) =>
+    [...FOCUS_FILES, PRIMITIVE].map((path) => ({ path, code })),
+  ),
+  ...[...typedTimings.map(([code]) => code), ...tokenTimings].flatMap((code) => [
     { path: PALETTE, code },
     { path: PROTOTYPE, code },
   ]),
@@ -1078,17 +1100,25 @@ describe("the card's shape", () => {
   });
 });
 
-describe("search palette focus and motion", () => {
-  it.each(ringFocus)("refuses a focus ring in the search palette: %s", (code) => {
-    expect(designFindings(PALETTE, code)).toEqual([
-      { rule: FOCUS, text: expect.stringContaining("focus-visible:outline-2") },
-    ]);
+describe("keyboard focus", () => {
+  it.each(ringFocus)("refuses a focus ring on a page or composite component: %s", (code) => {
+    for (const path of FOCUS_FILES) {
+      expect(designFindings(path, code)).toEqual([
+        { rule: FOCUS, text: expect.stringContaining("focus-visible:outline-2") },
+      ]);
+    }
   });
 
   it.each(outlineFocus)("allows the focus outline, and a ring that isn't focus: %s", (code) => {
-    expect(designRules(PALETTE, code)).toEqual([]);
+    for (const path of FOCUS_FILES) expect(designRules(path, code)).toEqual([]);
   });
 
+  it.each(ringFocus)("leaves a primitive's focus ring alone: %s", (code) => {
+    expect(designRules(PRIMITIVE, code)).not.toContain(FOCUS);
+  });
+});
+
+describe("search palette motion", () => {
   it.each(typedTimings)("refuses a typed-in timing in animate(): %s", (code, timing) => {
     expect(designFindings(PALETTE, code)).toEqual([
       { rule: MOTION, text: expect.stringContaining(`animate() types in its ${timing}`) },
@@ -1099,8 +1129,7 @@ describe("search palette focus and motion", () => {
     expect(designRules(PALETTE, code)).toEqual([]);
   });
 
-  it("leaves both to the other prototypes", () => {
-    expect(designRules(PROTOTYPE, ringFocus[0]!)).toEqual([]);
+  it("leaves it to the other prototypes", () => {
     expect(designRules(PROTOTYPE, typedTimings[1]![0])).toEqual([]);
   });
 });

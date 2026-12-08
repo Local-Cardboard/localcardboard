@@ -1,7 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const files = execFileSync(
   "git",
@@ -48,6 +58,53 @@ describe("the agents' instructions", () => {
   // Claude reads CLAUDE.md, Codex and Antigravity AGENTS.md: one import keeps them one text.
   it("give Claude AGENTS.md through a CLAUDE.md that only imports it", () => {
     expect(readFileSync("CLAUDE.md", "utf8")).toBe("@AGENTS.md\n");
+  });
+});
+
+// Lint skips .agents/skills, so a skill of our own keeps its JavaScript and TypeScript in
+// src/tools. A skill skills-lock.json lists is someone else's, copied in as it is.
+const CODE = /\.[cm]?[jt]sx?$/;
+
+function repoSkillCode(folder: string, locked: string[]): string[] {
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !locked.includes(entry.name))
+    .flatMap(({ name }) =>
+      readdirSync(join(folder, name), { recursive: true }).map((file) => join(name, String(file))),
+    )
+    .filter((file) => CODE.test(file))
+    .sort();
+}
+
+describe("the skills", () => {
+  it("reach Claude through .claude/skills, a link to .agents/skills", () => {
+    expect(readlinkSync(".claude/skills")).toBe("../.agents/skills");
+  });
+
+  it("of our own hold no JavaScript or TypeScript", () => {
+    const { skills } = JSON.parse(readFileSync("skills-lock.json", "utf8")) as {
+      skills: Record<string, unknown>;
+    };
+    expect(
+      repoSkillCode(".agents/skills", Object.keys(skills)),
+      "Lint skips .agents/skills, so keep repo skill JS/TS in src/tools",
+    ).toEqual([]);
+  });
+
+  it("find code in a skill of our own, and leave a locked skill and a shell script alone", () => {
+    const folder = mkdtempSync(join(tmpdir(), "skills-"));
+    onTestFinished(() => rmSync(folder, { recursive: true }));
+    for (const file of [
+      "ours/SKILL.md",
+      "ours/check.sh",
+      "ours/probe.ts",
+      "ours/scripts/run.mjs",
+      "theirs/SKILL.md",
+      "theirs/scripts/shifts.cjs",
+    ]) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), "");
+    }
+    expect(repoSkillCode(folder, ["theirs"])).toEqual(["ours/probe.ts", "ours/scripts/run.mjs"]);
   });
 });
 
@@ -105,6 +162,9 @@ describe("the agents' settings", () => {
       "git commit -m msg -n",
       "git commit -a -n -m msg",
       "git branch -D feat",
+      "npx modern-web-guidance search dialog",
+      "npx -y modern-web-guidance search dialog",
+      "bunx modern-web-guidance search dialog",
     ]) {
       expect(denied(command), `expected deny for: ${command}`).toBe(true);
     }
@@ -112,6 +172,7 @@ describe("the agents' settings", () => {
       "git push origin my-feature",
       "git commit -m 'fix -name'",
       "git branch -d feat",
+      "npm run -s web:guidance -- search dialog",
     ]) {
       expect(denied(command), `unexpected deny for: ${command}`).toBe(false);
     }

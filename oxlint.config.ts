@@ -122,6 +122,17 @@ const dbBoundaries = [
     message: "Filter listed shops through countedShops (src/db/shops.ts).",
   },
   {
+    under: ["src/app/", "src/components/"],
+    allowed: ["src/app/prototypes/"],
+    properties: [
+      { object: "cardSet", property: "iconSvgUri" },
+      { object: "cardSymbol", property: "svgUri" },
+    ],
+    sqlPattern: String.raw`\b(?:icon_svg_uri|svg_uri)\b`,
+    message:
+      "Show set and card symbols from our own copy, never Scryfall's icon_svg_uri or svg_uri links (Scryfall redraws them).",
+  },
+  {
     under: ["src/db/search/"],
     allowed: [
       "src/db/search/tags.ts",
@@ -469,7 +480,11 @@ export default defineConfig({
     {
       files: ["src/{app,components}/**"],
       excludeFiles: ["src/components/ui/**"],
-      rules: { "design-gaps/tooltip-text-only": "error", "design-gaps/list-parts": "error" },
+      rules: {
+        "design-gaps/tooltip-text-only": "error",
+        "design-gaps/list-parts": "error",
+        "design-gaps/palette-focus-outline": "error",
+      },
     },
     {
       files: ["src/app/**"],
@@ -499,7 +514,6 @@ export default defineConfig({
       files: ["src/app/prototypes/search-palette/**"],
       rules: {
         "design-gaps/palette-type-roles": "error",
-        "design-gaps/palette-focus-outline": "error",
         "design-gaps/palette-motion-tokens": "error",
       },
     },
