@@ -30,8 +30,14 @@
     "test/scryfall-tripwire.ts",
     "test/scryfall-waiting-command.ts",
   ],
-  // Knip's own project, and in production mode none of the tests' helpers.
-  "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
+  // Knip's own project, never the agent skills, and in production mode none of the tests'
+  // helpers.
+  "project": [
+    "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!",
+    "!test/**!",
+    "!.agents/skills/**",
+    "!.agents/skills/**!",
+  ],
   // The entries' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
