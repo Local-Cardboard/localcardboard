@@ -75,6 +75,11 @@ describe("the agents' settings", () => {
     expect(settings.permissions.deny).toEqual(
       expect.arrayContaining([
         "Bash(gh auth *)",
+        "Bash(git push --force*)",
+        "Bash(git push * --force*)",
+        "Bash(git push *--no-verify*)",
+        "Bash(git commit *--no-verify*)",
+        "Bash(git branch -D *)",
         "Read(./.env)",
         "Read(./.env.local)",
         "Read(./secrets/**)",
