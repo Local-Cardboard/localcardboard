@@ -484,6 +484,10 @@ export default defineConfig({
         "design-gaps/tooltip-text-only": "error",
         "design-gaps/list-parts": "error",
         "design-gaps/palette-focus-outline": "error",
+        "design-gaps/input-text-only": "error",
+        "design-gaps/unaltered-card-image": "error",
+        "design-gaps/reduced-motion-animation": "error",
+        "design-gaps/no-card-on-muted": "error",
       },
     },
     {

@@ -1169,6 +1169,284 @@ describe("a widget built by hand", () => {
   });
 });
 
+const GAP_FILES = ["src/app/probe.tsx", COMPOSITE, PROTOTYPE];
+
+const withTextField = (field: string) =>
+  [
+    'import { Input } from "@/components/ui/input";',
+    'import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";',
+    `export const Probe = (props: { kind: "text" | "search" }) => <>{props.kind}${field}</>;`,
+    "export const parts = [Input, InputGroup, InputGroupAddon, InputGroupInput];",
+    "",
+  ].join("\n");
+const inGroup = (field: string) =>
+  `<InputGroup>${field}<InputGroupAddon>mi</InputGroupAddon></InputGroup>`;
+const otherControls: [string, string, string][] = [
+  ["Input", "checkbox", withTextField('<Input type="checkbox" aria-label="Foil only" />')],
+  ["Input", "radio", withTextField('<Input type={"radio"} aria-label="Near Mint" />')],
+  ["Input", "submit", withTextField('<Input type="submit" value="Search" />')],
+  [
+    "Input",
+    "hidden",
+    withTextField('<Input type="hidden" name="shop" value="board-wipe-owasso" />'),
+  ],
+  [
+    "InputGroupInput",
+    "range",
+    withTextField(inGroup('<InputGroupInput type="range" aria-label="Distance" />')),
+  ],
+  [
+    "InputGroupInput",
+    "color",
+    withTextField(inGroup('<InputGroupInput type="color" aria-label="Colour" />')),
+  ],
+];
+const textFields = [
+  '<Input aria-label="Card name" />',
+  '<Input type="search" aria-label="Card name" />',
+  '<Input type="number" aria-label="Copies" />',
+  '<Input type={props.kind} aria-label="Card name" />',
+  inGroup('<InputGroupInput type="email" aria-label="Email" />'),
+].map(withTextField);
+const TEXT_ONLY = "design-gaps(input-text-only)";
+
+const withPicture = (picture: string, before = "") =>
+  [
+    'import { cn } from "@/lib/cn";',
+    before,
+    `export const Probe = (props: { card: { imageUris: { display: string } }; image: string; wide: boolean }) => <>${picture}</>;`,
+    "",
+  ].join("\n");
+const alteredPictures: [string, string][] = [
+  [
+    "rounded-lg",
+    withPicture(
+      '<img src={props.image} alt="" className="aspect-card rounded-lg object-contain" />',
+    ),
+  ],
+  [
+    "object-cover",
+    withPicture(
+      '<img src={props.card.imageUris.display} alt="" className="size-full object-cover" />',
+    ),
+  ],
+  [
+    "blur-sm",
+    withPicture(
+      '<img src="https://cards.scryfall.io/display/front/a/b.webp" alt="" className="blur-sm" />',
+    ),
+  ],
+  [
+    "rounded-xl",
+    withPicture(
+      '<div data-takeover="card-picture"><span><img src={props.image} alt="" className={cn("size-full object-contain", props.wide && "rounded-xl")} /></span></div>',
+    ),
+  ],
+  [
+    "object-cover",
+    withPicture(
+      '<img src={props.image} alt="" className={props.wide ? "aspect-card object-contain" : "aspect-card object-cover"} />',
+    ),
+  ],
+  [
+    "hover:rounded-t-lg",
+    withPicture('<img src={props.image} alt="" className="aspect-card hover:rounded-t-lg" />'),
+  ],
+  [
+    "blur",
+    withPicture(
+      '<img src={props.image} alt="" className={BLURRED} />',
+      'const BLURRED = "aspect-card blur";',
+    ),
+  ],
+];
+const unalteredPictures = [
+  '<img src={props.image} alt="" className="aspect-card rounded-none object-contain" />',
+  '<div data-takeover="card-picture"><img src={props.image} alt="" className="absolute inset-0 size-full object-contain" /></div>',
+  '<img src={props.card.imageUris.display} alt="" className="size-full object-contain blur-none" />',
+  '<img src={props.image} alt="" className="size-8 rounded-full object-cover" />',
+].map((picture) => withPicture(picture));
+const CARD_PICTURE = "design-gaps(unaltered-card-image)";
+
+const moving = (classes: string, before = "") =>
+  `import { cn } from "@/lib/cn";\n${before}\nexport const Probe = ({ wide }: { wide: boolean }) => <span className={${classes}} />;\n`;
+const unguardedMotion: [string, string][] = [
+  ["animate-pulse", moving('"h-4 w-24 animate-pulse"')],
+  ["animate-spin", moving('"size-4 animate-spin"')],
+  ["animate-bounce", moving('"animate-bounce"')],
+  ["animate-ping", moving('"size-2 animate-ping"')],
+  ["animate-spin", moving('cn("size-4", wide && "animate-spin")')],
+  ["animate-pulse", moving('cn("animate-pulse", wide && "motion-reduce:animate-none")')],
+  ["animate-pulse", moving('"animate-pulse md:motion-reduce:animate-none"')],
+  ["md:animate-spin", moving('"md:animate-spin motion-reduce:animate-none"')],
+  ["hover:animate-bounce", moving('"hover:animate-bounce motion-reduce:animate-none"')],
+  ["animate-pulse", moving("PULSE", 'const PULSE = "h-4 w-24 animate-pulse";')],
+  ["animate-spin", moving('"size-4"', 'export const spinning = cn("size-4", "animate-spin");')],
+];
+const guardedMotion = [
+  '"h-4 w-24 motion-safe:animate-pulse"',
+  '"md:motion-safe:animate-spin"',
+  '"animate-spin motion-reduce:animate-none"',
+  '"md:animate-spin md:motion-reduce:animate-none"',
+  'cn(wide && "animate-spin", "motion-reduce:animate-none")',
+  'cn(wide && "animate-spin", wide && "motion-reduce:animate-none")',
+  '"animate-in fade-in"',
+].map((classes) => moving(classes));
+const REDUCED_MOTION = "design-gaps(reduced-motion-animation)";
+
+const onSurface = (tree: string) =>
+  `import { cn } from "@/lib/cn";\nexport const Probe = ({ wide }: { wide: boolean }) => ${tree};\n`;
+const CARD_ON_MUTED = "raised cards sit on bg-surface-sunken, never bg-muted";
+const MUTED_IN_CARD = "bg-muted inside a raised bg-card turns lighter";
+const mutedUnderCards: [string, string][] = [
+  [
+    CARD_ON_MUTED,
+    onSurface(
+      '<div className="bg-muted p-4"><article className="rounded-xl bg-card p-4 shadow-card" /></div>',
+    ),
+  ],
+  [
+    CARD_ON_MUTED,
+    onSurface(
+      '<section className="bg-muted"><div className="p-4"><article className="bg-card shadow-card" /></div></section>',
+    ),
+  ],
+  [
+    CARD_ON_MUTED,
+    onSurface(
+      '<div className={cn("bg-muted", wide && "p-4")}><article className={cn("bg-card", "shadow-card")} /></div>',
+    ),
+  ],
+  [
+    CARD_ON_MUTED,
+    onSurface(
+      '<div className="bg-muted"><article className="bg-card shadow-card"><div className="bg-card" /></article></div>',
+    ),
+  ],
+  [
+    MUTED_IN_CARD,
+    onSurface(
+      '<article className="bg-card shadow-card"><div className="bg-muted p-2" /></article>',
+    ),
+  ],
+  [
+    MUTED_IN_CARD,
+    onSurface(
+      '<article className="bg-card shadow-card"><p>Sol Ring</p><div className={cn("bg-muted", wide && "p-2")} /></article>',
+    ),
+  ],
+];
+const sunkenUnderCards = [
+  '<div className="bg-surface-sunken p-4"><article className="bg-card shadow-card" /></div>',
+  '<div className={wide ? "bg-muted" : "bg-surface-sunken"}><article className="bg-card shadow-card" /></div>',
+  '<div className="hover:bg-muted"><article className="bg-card shadow-card" /></div>',
+  '<article className="bg-card shadow-card"><div className={cn(wide && "bg-muted")} /></article>',
+  '<><div className="bg-muted p-4" /><article className="bg-card shadow-card" /></>',
+  '<article className="bg-card shadow-card"><div className="bg-card shadow-card" /></article>',
+].map(onSurface);
+const SURFACES = "design-gaps(no-card-on-muted)";
+
+const gapCases = [
+  ...otherControls.map(([, , code]) => code),
+  ...textFields,
+  ...alteredPictures.map(([, code]) => code),
+  ...unalteredPictures,
+  ...unguardedMotion.map(([, code]) => code),
+  ...guardedMotion,
+  ...mutedUnderCards.map(([, code]) => code),
+  ...sunkenUnderCards,
+].flatMap((code) => [...GAP_FILES, PRIMITIVE].map((path) => ({ path, code })));
+
+describe("a text field's type", () => {
+  it.each(otherControls)("refuses <%s type=%s>: %s", (field, type, code) => {
+    for (const path of GAP_FILES) {
+      expect(designFindings(path, code)).toEqual([
+        {
+          rule: TEXT_ONLY,
+          text: expect.stringMatching(
+            new RegExp(`^<${field} type="${type}">.+src/components/INDEX\\.md.+npx shadcn add`),
+          ),
+        },
+      ]);
+    }
+  });
+
+  it.each(textFields)("allows a text type, and one the file can't show: %s", (code) => {
+    for (const path of GAP_FILES) expect(designRules(path, code)).toEqual([]);
+  });
+
+  it("leaves the primitives' own files alone", () => {
+    expect(reported(PRIMITIVE, otherControls[0]![2], TEXT_ONLY)).toEqual([]);
+  });
+});
+
+describe("a card picture", () => {
+  it.each(alteredPictures)("refuses %s on it: %s", (token, code) => {
+    for (const path of GAP_FILES) {
+      expect(designFindings(path, code)).toEqual([
+        {
+          rule: CARD_PICTURE,
+          text: expect.stringMatching(
+            new RegExp(`^${token} on a card picture: .+DESIGN\\.md, docs/agents/data-sources\\.md`),
+          ),
+        },
+      ]);
+    }
+  });
+
+  it.each(unalteredPictures)("allows it whole, and another picture rounded: %s", (code) => {
+    for (const path of GAP_FILES) expect(designRules(path, code)).toEqual([]);
+  });
+
+  it("leaves the primitives' own files alone", () => {
+    expect(reported(PRIMITIVE, alteredPictures[0]![1], CARD_PICTURE)).toEqual([]);
+  });
+});
+
+describe("a pulse, spin or bounce under reduced motion", () => {
+  it.each(unguardedMotion)("refuses %s without a stop: %s", (token, code) => {
+    for (const path of GAP_FILES) {
+      expect(designFindings(path, code)).toEqual([
+        {
+          rule: REDUCED_MOTION,
+          text: expect.stringContaining(
+            `${token} keeps moving when the player asks for reduced motion`,
+          ),
+        },
+      ]);
+    }
+  });
+
+  it.each(guardedMotion)("allows motion-safe, or a stop with its variants: %s", (code) => {
+    for (const path of GAP_FILES) expect(designRules(path, code)).toEqual([]);
+  });
+
+  it("leaves the primitives' own files alone", () => {
+    expect(reported(PRIMITIVE, unguardedMotion[0]![1], REDUCED_MOTION)).toEqual([]);
+  });
+});
+
+describe("bg-card and bg-muted, one inside the other", () => {
+  it.each(mutedUnderCards)("refuses it, saying %s: %s", (message, code) => {
+    for (const path of GAP_FILES) {
+      expect(designFindings(path, code)).toEqual([
+        { rule: SURFACES, text: expect.stringContaining(message) },
+      ]);
+    }
+  });
+
+  it.each(sunkenUnderCards)(
+    "allows a card on bg-surface-sunken, or bg-muted at times: %s",
+    (code) => {
+      for (const path of GAP_FILES) expect(designRules(path, code)).toEqual([]);
+    },
+  );
+
+  it("leaves the primitives' own files alone", () => {
+    expect(reported(PRIMITIVE, mutedUnderCards[0]![1], SURFACES)).toEqual([]);
+  });
+});
+
 const PAGE = "src/app/page.tsx";
 const TEST = "test/stock.test.ts";
 
@@ -2106,6 +2384,7 @@ const cases = [
   ...classComponents,
   ...deprecatedCalls,
   ...failureModeCases,
+  ...gapCases,
   ...[...overscrollUnderOtherConditions, ...overscrollUnderTheScrollsConditions].map((code) => ({
     path: "src/components/probe.tsx",
     code,

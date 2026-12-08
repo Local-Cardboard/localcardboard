@@ -402,11 +402,14 @@ const COMPONENTS: Record<
     },
   },
   skeleton: {
-    draws: "an empty placeholder at the size the page gives it",
+    draws:
+      "an empty placeholder at the size the page gives it, pulsing only when motion is allowed",
     scene: <Skeleton className="h-4 w-24" />,
     check: (page) => {
       expect(page).toEqual([expect.objectContaining({ text: "" })]);
-      expect(only(page, {}).class?.split(" ")).toEqual(expect.arrayContaining(["h-4", "w-24"]));
+      const classes = only(page, {}).class?.split(" ");
+      expect(classes).toEqual(expect.arrayContaining(["h-4", "w-24", "motion-safe:animate-pulse"]));
+      expect(classes).not.toContain("animate-pulse");
     },
   },
   textarea: {
@@ -503,4 +506,16 @@ it("keeps the closed command dialog out of the page", () => {
     </CommandDialog>,
   );
   expect(page).toEqual([]);
+});
+
+it("gives Input and InputGroupInput text types alone", () => {
+  // npm run typecheck fails if either one takes a control's type.
+  const fields = [
+    <Input key="name" type="search" aria-label="Card name" />,
+    // @ts-expect-error A checkbox is a control of its own, not a text field.
+    <Input key="foil" type="checkbox" aria-label="Foil only" />,
+    // @ts-expect-error A slider is a control of its own, not a text field.
+    <InputGroupInput key="distance" type="range" aria-label="Distance" />,
+  ];
+  expect(fields).toHaveLength(3);
 });

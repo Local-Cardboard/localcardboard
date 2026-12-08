@@ -2,7 +2,28 @@ import * as React from "react";
 import { Input as InputPrimitive } from "@base-ui/react/input";
 import { cn } from "@/lib/cn";
 
-function Input({ className, type, ...props }: React.ComponentProps<"input">) {
+// The input types a player types text into. A checkbox, radio, button, slider, colour
+// picker or hidden field is not a text field.
+type TextType =
+  | "date"
+  | "datetime-local"
+  | "email"
+  | "file"
+  | "month"
+  | "number"
+  | "password"
+  | "search"
+  | "tel"
+  | "text"
+  | "time"
+  | "url"
+  | "week";
+
+function Input({
+  className,
+  type,
+  ...props
+}: Omit<React.ComponentProps<"input">, "type"> & { type?: TextType }) {
   return (
     <InputPrimitive
       type={type}
