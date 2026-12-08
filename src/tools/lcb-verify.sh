@@ -96,8 +96,11 @@ stop_group() {
 }
 
 app_env() {
-  APP_ENV=(DATABASE_URL="$URL")
-  if uses_daemon; then APP_ENV+=(LCB_SEARCH_SOCKET="$SOCKET"); fi
+  if uses_daemon; then
+    APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="$SOCKET")
+  else
+    APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="")
+  fi
 }
 
 daemon_ask() {
@@ -423,7 +426,7 @@ run() {
   if ! uses_daemon; then
     answered_by="none in this run, so Postgres answers every search"
   elif [ -n "$before" ] && answered=$(served_since "$before"); then
-    answered_by="answered $answered requests during this command"
+    answered_by="sent $answered replies during this command (counts busy and error replies too)"
   else
     answered_by="not answering on $SOCKET, so Postgres answered any search (or it failed, with LCB_SEARCH_FALLBACK=off)"
   fi
@@ -533,7 +536,7 @@ env)
   if uses_daemon; then
     say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET=$SOCKET"
   else
-    say "export PGHOST=$PGHOST DATABASE_URL=$URL"
+    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET="
   fi
   ;;
 *)

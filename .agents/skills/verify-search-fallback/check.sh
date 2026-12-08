@@ -86,7 +86,8 @@ install_tools
 if [ "${1:-}" = "--chart" ]; then
   out="${2:?check.sh --chart needs a new folder outside the repo}"
   mkdir "$out"
-  cp "$here/SearchSnapshots.tla" "$here/SearchSnapshots.cfg" "$here/Chart.cfg" "$here/view.mjs" "$out/"
+  cp "$here/SearchSnapshots.tla" "$here/SearchSnapshots.cfg" "$here/Chart.cfg" "$out/"
+  cp "$repo/src/tools/search-snapshots-view.mjs" "$out/view.mjs"
   echo "Wrote SearchSnapshots.tla, SearchSnapshots.cfg, Chart.cfg and view.mjs to $out"
   echo "Java: $java"
   echo "tla2tools.jar: $jar"
@@ -113,7 +114,7 @@ if [ "${1:-}" = "--mutants" ]; then
     if grep -q "^Error: Invariant $expected is violated" "$dir/tlc.out"; then
       echo "  caught  $name: $expected broke"
     else
-      echo "  MISSED  $name: expected $expected to break, got: $(grep -E '^Error: |No error has been found' "$dir/tlc.out" | head -1)"
+      echo "  MISSED  $name: expected $expected to break, got: $(grep -E '^Error: |No error has been found' "$dir/tlc.out" | head -1 || true)"
       missed=1
     fi
   done <"$here/mutants.tsv"
@@ -155,8 +156,8 @@ tlc "$(scratch_copy)" "$log"
 seconds=$((SECONDS - started))
 
 if grep -q "Model checking completed. No error has been found." "$log"; then
-  counts=$(grep -E "distinct states found" "$log" | tail -1)
-  depth=$(grep -E "depth of the complete state graph" "$log" | sed 's/.* is \([0-9]*\).*/\1/')
+  counts=$(grep -E "distinct states found" "$log" | tail -1 || true)
+  depth=$(grep -E "depth of the complete state graph" "$log" | sed 's/.* is \([0-9]*\).*/\1/' || true)
   echo "PASS in ${seconds}s: every invariant holds. $counts Depth $depth."
   if [ "$drift" = 1 ]; then
     echo "But the code facts above no longer match the code, so this pass may describe old code."
@@ -165,7 +166,7 @@ if grep -q "Model checking completed. No error has been found." "$log"; then
   exit 0
 fi
 
-broken=$(grep -E "^Error: (Invariant .* is violated|Deadlock reached)" "$log" | head -1)
+broken=$(grep -E "^Error: (Invariant .* is violated|Deadlock reached)" "$log" | head -1 || true)
 if [ -n "$broken" ]; then
   echo "FAIL in ${seconds}s: ${broken#Error: }"
   echo "Shortest path to it, one step per line:"

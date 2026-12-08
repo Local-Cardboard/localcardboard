@@ -76,7 +76,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 ## Update the model when you change covered code
 
 1. For each fact `check.sh` lists, open the model part named in the first column of `code-facts.tsv`. For each covered change it didn't list, find the part in the table below.
-2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load. When you add or rename an action, label it in `view.mjs` in this folder. `/statechart` refuses a bug path with an unlabeled step.
+2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load. When you add or rename an action, label it in `src/tools/search-snapshots-view.mjs`. `/statechart` refuses a bug path with an unlabeled step.
 3. Replace the snippet in `code-facts.tsv` with the new line of code.
 4. Change a property only when the promise changed on purpose. Write down the old and new wording and the evidence: a decision record, a test, or the commit message.
 5. Run `check.sh`. Then run `check.sh --mutants`, which applies each break in `mutants.tsv` to a scratch copy of the model. Every mutant must be caught. If you changed a line a mutant edits, update the mutant so it still breaks the model the way its name says.

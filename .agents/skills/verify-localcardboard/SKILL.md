@@ -83,7 +83,7 @@ Read [`features/README.md`](features/README.md), then follow the recipe in the f
 
 Search and name suggestions go to the daemon when `LCB_SEARCH_SOCKET` is set. When the daemon can't answer, Postgres answers instead (decision 159).
 
-- Every evidence file from `run`, `search`, `sql` and `browser` has a `search daemon:` line. `none in this run` means Postgres answers everything. `answered N requests during this command` with N above 0 means the daemon answered, and 0 means it answered nothing. `not answering on <socket>` means Postgres answered.
+- Every evidence file from `run`, `search`, `sql` and `browser` has a `search daemon:` line. `none in this run` means Postgres answers everything. `sent N replies during this command (counts busy and error replies too)` records how many replies the daemon sent (including `busy` or error replies that fell back to Postgres, and excluding `reload` replies). Pair it with `LCB_SEARCH_FALLBACK=off` or check stderr and `web.log` for fallback warnings to prove the daemon supplied the result. `not answering on <socket>` means Postgres answered.
 - A fallback writes `can't reach the search daemon at <socket> (<code>); Postgres answers instead (said once a minute)` to stderr. For a command, it is in the evidence file. For the dev site, it is in `web.log` in the run folder, at most once a minute.
 - `LCB_SEARCH_FALLBACK=off` in front of a command turns a daemon failure into an error. A command that succeeds with it was answered by the daemon. The setting does not reach the dev site.
 - A page's requests can land in the next command's count. For a browser journey, read `$V daemon` before and after. The second served count, minus the first, minus 1 for the first read itself, is what the daemon answered.

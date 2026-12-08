@@ -23,7 +23,7 @@ A player brings a deck list, pasted as text or read from a saved Moxfield deck, 
 Preconditions:
 
 - `$V doctor` exits 0, with stock lines above 0 and 16 shops.
-- The deck check reads Postgres only. Its evidence files show `answered 0 requests` on a run with the daemon.
+- The deck check reads Postgres only. Its evidence files show `sent 0 replies` on a run with the daemon.
 
 - **Pasted list.** Run `$V run deck-paste -- sh -c 'printf "4 Lightning Bolt\n1 Sol Ring\n2 Counterspell (DMR) 45\n1 Not A Real Card Name\n\nSideboard\n1 Pyroblast\n" | npm run -s deck -- --paste -'`. Expect exit 0, `Counted: 9 copies in 5 entries`, `  4 Lightning Bolt: by name`, `  2 Counterspell (DMR 45): by set and number, as dmr 45 <Scryfall ID>`, `  1 Not A Real Card Name: not found`, `sideboard: 1 copy in 1 entry`, a `Found: <n> of 9 copies` line, and `Shops, most copies covered first:` with one line per shop, such as `  trade-routes-tulsa: <n> of 9 copies, $<total>`.
 - **Short copies.** In the same output, a shop that lacks a card has a `    short:` line under it, such as `    short: 1 Pyroblast`.

@@ -153,7 +153,13 @@ describe("lcb-verify.sh", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
-  const lcbVerify = (args: string[], { database = true } = {}) => {
+  const lcbVerify = (
+    args: string[],
+    {
+      database = true,
+      extraEnv = {},
+    }: { database?: boolean; extraEnv?: Record<string, string> } = {},
+  ) => {
     const ran = spawnSync("bash", [script, ...args], {
       encoding: "utf8",
       env: {
@@ -162,13 +168,16 @@ describe("lcb-verify.sh", () => {
         FAKE_DATABASE: database ? "1" : "",
         LCB_VERIFY_HOME: runs,
         PGHOST: join(folder, "no-server"),
+        ...extraEnv,
       },
       timeout: 30_000,
     });
     return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
   };
-  const run = (args: string[], options?: { database?: boolean }) =>
-    lcbVerify(["run", ...args], options);
+  const run = (
+    args: string[],
+    options?: { database?: boolean; extraEnv?: Record<string, string> },
+  ) => lcbVerify(["run", ...args], options);
   const kept = () =>
     readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((path) =>
       path.startsWith("runs"),
@@ -270,12 +279,17 @@ describe("lcb-verify.sh", () => {
     });
   });
 
-  it("env names the run's database for a shell", () => {
+  it("env names the run's database for a shell, and clears LCB_SEARCH_SOCKET on a Postgres-only run", () => {
     expect(lcbVerify(["env"])).toEqual({
       code: 0,
-      stdout: `export PGHOST=${join(folder, "no-server")} DATABASE_URL=postgresql:///${runDatabase}\n`,
+      stdout: `export PGHOST=${join(folder, "no-server")} DATABASE_URL=postgresql:///${runDatabase} LCB_SEARCH_SOCKET=\n`,
       stderr: "",
     });
+    expect(
+      run(["no-socket", "--", "sh", "-c", 'printf "%s" "$LCB_SEARCH_SOCKET"'], {
+        extraEnv: { LCB_SEARCH_SOCKET: "/tmp/other-daemon.sock" },
+      }),
+    ).toMatchObject({ code: 0, stdout: "" });
   });
 
   it("doctor says when the run's database is missing", () => {
@@ -365,11 +379,11 @@ describe("lcb-verify.sh", () => {
       });
       expect(run(["two", "--", ...ask(2)]).code).toBe(0);
       expect(evidence("02-two.txt")).toContain(
-        "\nsearch daemon: answered 2 requests during this command\n",
+        "\nsearch daemon: sent 2 replies during this command (counts busy and error replies too)\n",
       );
       expect(run(["none", "--", "true"]).code).toBe(0);
       expect(evidence("03-none.txt")).toContain(
-        "\nsearch daemon: answered 0 requests during this command\n",
+        "\nsearch daemon: sent 0 replies during this command (counts busy and error replies too)\n",
       );
     });
 

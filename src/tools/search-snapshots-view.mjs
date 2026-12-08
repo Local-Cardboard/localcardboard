@@ -23,7 +23,10 @@ export const title = "A search while the snapshot is rewritten";
 
 export const state = (v) => {
   const searches = Object.keys(v.pc).sort();
-  const regions = searches.map((s) => [searches.length > 1 ? `Search ${s}` : "Search", search(v, s)]);
+  const regions = searches.map((s) => [
+    searches.length > 1 ? `Search ${s}` : "Search",
+    search(v, s),
+  ]);
   return { ...Object.fromEntries(regions), Snapshot: snapshot(v) };
 };
 
