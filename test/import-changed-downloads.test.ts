@@ -8,12 +8,13 @@
 // - It stops asking: no run makes CAP requests.
 // Five fixes on Nov 29 (#795, #801, #803, #805, #806) each met one of these changes.
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
 import { checkTags, importTagFile } from "@/lib/scryfall/tag-import";
-import { openTestDatabase, resetScryfall, resetTags, type TestDatabase } from "./db";
+import { resetScryfall, resetTags } from "./db";
+import { dayAfter, withTestDatabase } from "./import-helpers";
 import { cardIdentifierLines, fakeMtgjson, IDENTIFIER_ROWS } from "./mtgjson-fixtures";
 import { fakeScryfall, fixtureLines, fixtureSetList } from "./scryfall-fixtures";
 import { changedTagLine, fakeScryfallTags, tagIds, tagLine } from "./tag-fixtures";
@@ -24,13 +25,7 @@ type Client = ReturnType<typeof createHttpClient>;
 type Source = "tags" | "scryfall" | "prices";
 type Outcome = { status: string; error?: string; counts?: Record<string, unknown> };
 
-let database: TestDatabase;
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-afterAll(async () => {
-  await database.close();
-});
+const database = withTestDatabase();
 
 const count = async (query: ReturnType<typeof sql>) =>
   (await database.rows<{ n: number }>(query))[0]!.n;
@@ -138,9 +133,7 @@ const firstPrinting = JSON.parse(fixtureLines[0]!) as Record<string, unknown> & 
 const scryfallWith = (lines: string[]) => fakeScryfall({ lines }).fetch;
 const trk = fixtureSetList.data.find((set) => set.code === "trk") as Record<string, unknown>;
 // A day after the fixture's card file, so the second run reads a newer file.
-const nextDay = new Date(Date.parse(fakeScryfall().state.updatedAt) + 86_400_000)
-  .toISOString()
-  .replace("Z", "+00:00");
+const nextDay = dayAfter(fakeScryfall().state.updatedAt);
 
 const CASES: Case[] = [
   {

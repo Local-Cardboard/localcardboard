@@ -1,0 +1,18 @@
+import { afterAll, beforeAll, beforeEach } from "vitest";
+import { openTestDatabase, type TestDatabase } from "./db";
+
+// A test database the calling file or block opens once, resets before each test and
+// closes at its end.
+export function withTestDatabase(reset?: (database: TestDatabase) => Promise<void>) {
+  let opened: TestDatabase | undefined;
+  beforeAll(async () => {
+    opened = await openTestDatabase();
+  });
+  if (reset) beforeEach(() => reset(opened!));
+  afterAll(() => opened?.close());
+  return new Proxy({} as TestDatabase, { get: (_, key) => Reflect.get(opened!, key) });
+}
+
+// The same moment a day later, as Scryfall's bulk-data list writes it.
+export const dayAfter = (updatedAt: string) =>
+  new Date(Date.parse(updatedAt) + 24 * 60 * 60 * 1000).toISOString().replace("Z", "+00:00");

@@ -2,30 +2,26 @@ import { asc, eq, sql } from "drizzle-orm";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { importRun, shop, shopWeeklyEvent } from "@/db/schema";
 import { listCountedShops, loadShops, shopSchedule } from "@/db/shops";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { describeShopLosses, importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
 import { runCommand, steadyOutput } from "./command";
-import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { hasRealPostgres, resetShops } from "./db";
 import { readShopFile, testShop } from "./fixtures";
+import { withTestDatabase } from "./import-helpers";
 
-let database: TestDatabase;
+const database = withTestDatabase(async (opened) => {
+  await resetShops(opened);
+  await opened.rows(sql`DELETE FROM import_run WHERE source = ${SHOP_FILE_SOURCE}`);
+});
+
 let folder: string;
-
 beforeAll(async () => {
-  database = await openTestDatabase();
   folder = await mkdtemp(join(tmpdir(), "shop-import-"));
 });
-
-beforeEach(async () => {
-  await resetShops(database);
-  await database.rows(sql`DELETE FROM import_run WHERE source = ${SHOP_FILE_SOURCE}`);
-});
-
 afterAll(async () => {
-  await database.close();
   await rm(folder, { recursive: true, force: true });
 });
 
@@ -56,13 +52,9 @@ const withoutSchedule: ShopEntry = { ...withEvents, hours: undefined, weeklyEven
 
 const noLosses = { hours: [], weeklyEvents: [], listing: [] };
 
-async function shops() {
-  return database.db.select().from(shop).orderBy(asc(shop.slug));
-}
-
-async function events() {
-  return database.db.select().from(shopWeeklyEvent).orderBy(asc(shopWeeklyEvent.id));
-}
+const shops = () => database.db.select().from(shop).orderBy(asc(shop.slug));
+const events = () => database.db.select().from(shopWeeklyEvent).orderBy(asc(shopWeeklyEvent.id));
+const stored = async () => ({ shops: await shops(), events: await events() });
 
 describe("loadShops", () => {
   it("adds every shop with its details, hours and events", async () => {
@@ -128,11 +120,11 @@ describe("loadShops", () => {
 
   it("changes nothing when the same file is loaded twice", async () => {
     await loadShops(database.db, [testShop("plain"), withEvents]);
-    const before = { shops: await shops(), events: await events() };
+    const before = await stored();
 
     const summary = await loadShops(database.db, [testShop("plain"), withEvents]);
     expect(summary).toMatchObject({ added: [], updated: [], unchanged: 2, eventsWritten: 0 });
-    expect({ shops: await shops(), events: await events() }).toEqual(before);
+    expect(await stored()).toEqual(before);
   });
 
   it("updates changed details and replaces changed events", async () => {
@@ -248,42 +240,46 @@ describe("loadShops on shops that lose hours, weekly events or their listing", (
     expect((await shops()).map((row) => row.hours)).toEqual([null, null]);
   });
 
-  it("reports no loss for a new shop without hours, weekly events or a listing", async () => {
-    const summary = await loadShops(database.db, [testShop("plain", { listed: false })]);
-    expect(summary).toMatchObject({ added: ["plain"], lost: noLosses });
-  });
-
-  it("reports no loss for a shop that already had no hours, weekly events or listing", async () => {
-    await loadShops(database.db, [testShop("plain", { listed: false })]);
-    const summary = await loadShops(database.db, [
-      testShop("plain", { listed: false, phone: "(918) 555-0199" }),
-    ]);
-    expect(summary).toMatchObject({ updated: ["plain"], lost: noLosses });
-  });
-
-  it("reports no loss when a shop's hours change or its weekly events shrink but some remain", async () => {
-    await loadShops(database.db, [withEvents]);
-    const summary = await loadShops(database.db, [
-      {
-        ...withEvents,
-        hours: { ...withEvents.hours!, mon: [["12:00", "20:00"]] },
-        weeklyEvents: withEvents.weeklyEvents!.slice(0, 1),
-      },
-    ]);
-    expect(summary).toMatchObject({ updated: ["game-night"], eventsWritten: 1, lost: noLosses });
-  });
-
-  it("reports no loss for a shop listed again", async () => {
-    await loadShops(database.db, [testShop("plain", { listed: false })]);
-    const summary = await loadShops(database.db, [testShop("plain")]);
-    expect(summary).toMatchObject({ updated: ["plain"], lost: noLosses });
-  });
-
-  it("reports no loss for a shop left out of the file", async () => {
-    await loadShops(database.db, [testShop("plain"), withEvents]);
-    const summary = await loadShops(database.db, [testShop("plain")]);
-    expect(summary).toMatchObject({ notInFile: ["game-night"], lost: noLosses });
-  });
+  const unlisted = testShop("plain", { listed: false });
+  it.each([
+    [
+      "for a new shop without hours, weekly events or a listing",
+      [],
+      [unlisted],
+      { added: ["plain"] },
+    ],
+    [
+      "for a shop that already had no hours, weekly events or listing",
+      [unlisted],
+      [testShop("plain", { listed: false, phone: "(918) 555-0199" })],
+      { updated: ["plain"] },
+    ],
+    [
+      "when a shop's hours change or its weekly events shrink but some remain",
+      [withEvents],
+      [
+        {
+          ...withEvents,
+          hours: { ...withEvents.hours!, mon: [["12:00", "20:00"]] },
+          weeklyEvents: withEvents.weeklyEvents!.slice(0, 1),
+        },
+      ],
+      { updated: ["game-night"], eventsWritten: 1 },
+    ],
+    ["for a shop listed again", [unlisted], [testShop("plain")], { updated: ["plain"] }],
+    [
+      "for a shop left out of the file",
+      [testShop("plain"), withEvents],
+      [testShop("plain")],
+      { notInFile: ["game-night"] },
+    ],
+  ] as [string, ShopEntry[], ShopEntry[], object][])(
+    "reports no loss %s",
+    async (_, first, next, summary) => {
+      await loadShops(database.db, first);
+      expect(await loadShops(database.db, next)).toMatchObject({ ...summary, lost: noLosses });
+    },
+  );
 });
 
 describe("importShopFile", () => {
@@ -363,7 +359,7 @@ describe("importShopFile", () => {
 
   it("logs a failed row and changes nothing when the file fails its check", async () => {
     await importShopFile(database.db, await shopFile("shops.json", [testShop("plain")]));
-    const before = { shops: await shops(), events: await events() };
+    const before = await stored();
 
     // The first shop's change is valid, but the second shop fails the check.
     const bad = await shopFile("bad.json", [
@@ -374,7 +370,7 @@ describe("importShopFile", () => {
 
     const error = expect.stringMatching(/^the shop file is invalid:\nshop 2 \(bad\): state/);
     expect(outcome).toEqual({ status: "failed", fileUri: bad, error, counts: { peakMemoryMb } });
-    expect({ shops: await shops(), events: await events() }).toEqual(before);
+    expect(await stored()).toEqual(before);
     expect(await runs()).toMatchObject([
       { status: "succeeded" },
       { status: "failed", fileUri: bad, counts: { peakMemoryMb }, error },
@@ -410,7 +406,7 @@ describe("importShopFile", () => {
     "logs a failed row naming %s and leaves the stored shops",
     async (field, event, date?: string) => {
       await importShopFile(database.db, await shopFile("shops.json", [withEvents]));
-      const before = { shops: await shops(), events: await events() };
+      const before = await stored();
       const scheduleCheckedOn = date ?? withEvents.scheduleCheckedOn;
       const [thursday, friday] = withEvents.weeklyEvents!;
       const bad = await shopFile("bad.json", [
@@ -422,7 +418,7 @@ describe("importShopFile", () => {
         status: "failed",
         error: expect.stringContaining(error),
       });
-      expect({ shops: await shops(), events: await events() }).toEqual(before);
+      expect(await stored()).toEqual(before);
       expect(await runs()).toMatchObject([{ status: "succeeded" }, { status: "failed" }]);
     },
   );

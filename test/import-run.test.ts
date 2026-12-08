@@ -1,28 +1,22 @@
 import { asc, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/client";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
 import { BrakeError } from "@/lib/safety-brake";
-import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { hasRealPostgres } from "./db";
+import { withTestDatabase } from "./import-helpers";
 
 const SOURCE = "stand-in";
+const URI = "https://example.com/stand-in-20261028.txt";
 
-let database: TestDatabase;
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-  await database.rows(sql`CREATE TABLE stand_in_saved (line text NOT NULL)`);
+const database = withTestDatabase(async (opened) => {
+  await opened.rows(sql`TRUNCATE stand_in_saved`);
+  await opened.rows(sql`DELETE FROM import_run WHERE source = ${SOURCE}`);
 });
-beforeEach(async () => {
-  await database.rows(sql`TRUNCATE stand_in_saved`);
-  await database.rows(sql`DELETE FROM import_run WHERE source = ${SOURCE}`);
-});
-afterAll(async () => {
-  await database.rows(sql`DROP TABLE stand_in_saved`);
-  await database.close();
-});
+beforeAll(() => database.rows(sql`CREATE TABLE stand_in_saved (line text NOT NULL)`));
+afterAll(() => database.rows(sql`DROP TABLE stand_in_saved`));
 
 const STAGING = {
   lines: { name: "stand_in_staging", columns: { line: "text" } },
@@ -76,7 +70,7 @@ function standIn(file: StandInFile) {
 
 const oct28 = new Date("2026-10-28T21:00:39Z");
 const file = (overrides: Partial<StandInFile> = {}): StandInFile => ({
-  uri: "https://example.com/stand-in-20261028.txt",
+  uri: URI,
   updatedAt: oct28,
   lines: ["a", "b", "c"],
   ...overrides,
@@ -101,14 +95,14 @@ describe("runImport", () => {
     const counts = { lines: 3, saved: 3, peakMemoryMb: peakMemory };
     expect(outcome).toEqual({
       status: "succeeded",
-      fileUri: "https://example.com/stand-in-20261028.txt",
+      fileUri: URI,
       counts,
     });
     expect(await saved()).toEqual(["a", "b", "c"]);
     expect(await runs()).toMatchObject([
       {
         status: "succeeded",
-        fileUri: "https://example.com/stand-in-20261028.txt",
+        fileUri: URI,
         fileUpdatedAt: oct28,
         counts,
         error: null,
@@ -139,7 +133,7 @@ describe("runImport", () => {
     const same = standIn(file({ lines: ["d"] }));
     expect(await runImport(database.db, same.source)).toEqual({
       status: "unchanged",
-      fileUri: "https://example.com/stand-in-20261028.txt",
+      fileUri: URI,
       counts: { peakMemoryMb: peakMemory },
     });
     const oct27 = new Date("2026-10-27T21:00:41Z");
@@ -153,7 +147,7 @@ describe("runImport", () => {
       { status: "succeeded" },
       {
         status: "unchanged",
-        fileUri: "https://example.com/stand-in-20261028.txt",
+        fileUri: URI,
         fileUpdatedAt: oct28,
         counts: { peakMemoryMb: peakMemory },
         error: null,
@@ -254,7 +248,7 @@ describe("runImport", () => {
     const unchanged = refreshing();
     expect(await runImport(database.db, unchanged.source)).toEqual({
       status: "unchanged",
-      fileUri: "https://example.com/stand-in-20261028.txt",
+      fileUri: URI,
       counts: { refreshed: 1, peakMemoryMb: peakMemory },
     });
     expect(unchanged.calls.read).toBe(0);
@@ -302,7 +296,7 @@ describe("runImport", () => {
       const counts = { lines: 3, peakMemoryMb: peakMemory };
       expect(outcome).toEqual({
         status: "failed",
-        fileUri: "https://example.com/stand-in-20261028.txt",
+        fileUri: URI,
         error: "the merge broke",
         counts,
       });
@@ -310,7 +304,7 @@ describe("runImport", () => {
       expect(await runs()).toMatchObject([
         {
           status: "failed",
-          fileUri: "https://example.com/stand-in-20261028.txt",
+          fileUri: URI,
           fileUpdatedAt: oct28,
           counts,
           error: "the merge broke",
@@ -391,20 +385,20 @@ describe("runImport", () => {
       const halfFound: typeof source = {
         ...source,
         find: async (note) => {
-          note?.({ uri: "https://example.com/stand-in-20261028.txt", updatedAt: oct28 });
+          note?.({ uri: URI, updatedAt: oct28 });
           throw new Error("the set list is gone");
         },
       };
       expect(await runImport(database.db, halfFound)).toEqual({
         status: "failed",
-        fileUri: "https://example.com/stand-in-20261028.txt",
+        fileUri: URI,
         error: "the set list is gone",
         counts: { peakMemoryMb: peakMemory },
       });
       expect(await runs()).toMatchObject([
         {
           status: "failed",
-          fileUri: "https://example.com/stand-in-20261028.txt",
+          fileUri: URI,
           fileUpdatedAt: oct28,
           error: "the set list is gone",
         },
