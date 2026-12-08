@@ -71,6 +71,7 @@ async function onBase(base: string, work: (sql: postgres.Sql) => Promise<unknown
 
 // Makes the database at url as a copy of template, unless it is there. createdb copies
 // template1.
+// With synchronous_commit off, VACUUM can't mark newly inserted pages all-visible (LCB-301).
 export async function createDatabase(
   base: string,
   url: string,
@@ -81,6 +82,7 @@ export async function createDatabase(
     const [found] = await sql`SELECT 1 FROM pg_database WHERE datname = ${name}`;
     if (found) return;
     await sql`CREATE DATABASE ${sql.identifier(name)} TEMPLATE ${sql.identifier(template)}`;
+    await sql`ALTER DATABASE ${sql.identifier(name)} SET synchronous_commit = on`;
   });
 }
 
