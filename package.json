@@ -47,7 +47,6 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.5.12",
     "@electric-sql/pglite-postgis": "0.2.12",
-    "@next/eslint-plugin-next": "16.4.3",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "@types/pg-copy-streams": "1.2.5",

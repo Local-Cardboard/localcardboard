@@ -15,9 +15,8 @@ const DECK_ID = moxfieldDeckId("testDeck00000000000001")!;
 const DECK = readFileSync("test/fixtures/moxfield-deck.json");
 const MiB = 1024 * 1024;
 
-// The hello Cloudflare let through from node:https, measured with Node 24.22.1
-// (docs/research/moxfield-api.md, "What Cloudflare blocks"): no ALPN (16), and no
-// pre_shared_key (41) on a second connection.
+// The hello Cloudflare let through from node:https, measured with Node 24.22.1:
+// no ALPN (16), and no pre_shared_key (41) on a second connection.
 const TESTED_HELLO = { ciphers: 52, extensions: [65281, 0, 11, 10, 35, 22, 23, 13, 43, 45, 51] };
 
 let standIn: MoxfieldStandIn;

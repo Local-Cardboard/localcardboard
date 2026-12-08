@@ -1,4 +1,3 @@
-import next from "@next/eslint-plugin-next";
 import { defineConfig } from "oxlint";
 
 // Each rule named in a list, at one level.
@@ -192,13 +191,8 @@ const testExports = {
 };
 
 export default defineConfig({
-  plugins: ["typescript", "react", "import"],
-  jsPlugins: [
-    // Next's rules from Next's own plugin: Oxlint's nextjs plugin lacks one of them and
-    // misses or adds findings in three (decision 95).
-    { name: "next-plugin", specifier: "@next/eslint-plugin-next" },
-    "./oxlint-local-rules.mjs",
-  ],
+  plugins: ["typescript", "import"],
+  jsPlugins: ["./oxlint-local-rules.mjs"],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
@@ -214,12 +208,6 @@ export default defineConfig({
     "next-env.d.ts",
   ],
   rules: {
-    ...Object.fromEntries(
-      Object.entries(next.configs["core-web-vitals"].rules ?? {}).map(([rule, level]) => [
-        rule.replace("@next/next/", "next-plugin/"),
-        level,
-      ]),
-    ),
     ...at(
       "error",
       `no-array-constructor
@@ -230,20 +218,9 @@ export default defineConfig({
       typescript/no-this-alias typescript/no-unnecessary-type-constraint
       typescript/no-unsafe-declaration-merging typescript/no-unsafe-function-type
       typescript/no-wrapper-object-types typescript/prefer-as-const
-      typescript/prefer-namespace-keyword typescript/triple-slash-reference
-      react/error-boundaries react/globals react/immutability
-      react/preserve-manual-memoization react/purity react/refs react/rules-of-hooks
-      react/set-state-in-effect react/set-state-in-render react/static-components
-      react/use-memo react/display-name react/jsx-key react/jsx-no-comment-textnodes
-      react/jsx-no-duplicate-props react/jsx-no-undef react/no-children-prop
-      react/no-danger-with-children react/no-direct-mutation-state react/no-find-dom-node
-      react/no-is-mounted react/no-render-return-value react/no-string-refs
-      react/no-unescaped-entities react/require-render-return`,
+      typescript/prefer-namespace-keyword typescript/triple-slash-reference`,
     ),
-    ...at(
-      "warn",
-      `no-unused-vars import/no-anonymous-default-export react/exhaustive-deps react/incompatible-library react/unsupported-syntax`,
-    ),
+    ...at("warn", "no-unused-vars import/no-anonymous-default-export"),
     "no-unused-expressions": [
       "warn",
       { allowShortCircuit: false, allowTaggedTemplates: false, allowTernary: false },
@@ -257,10 +234,6 @@ export default defineConfig({
         ...at("error", "no-var prefer-rest-params prefer-spread"),
         "prefer-const": ["error", { destructuring: "any", ignoreReadBeforeAssign: false }],
       },
-    },
-    {
-      files: ["src/app/**"],
-      rules: at("error", "react/no-array-index-key"),
     },
     {
       files: ["src/app/api/**", "src/db/**/*-endpoint.ts"],

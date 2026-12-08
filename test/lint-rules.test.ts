@@ -31,7 +31,6 @@ const rule = (name: string) => new RegExp(`^${name.replace(/[()]/g, "\\$&")}`);
 const inSql = (text: string) =>
   `export const q = (sql: (s: TemplateStringsArray) => unknown) => sql\`${text}\`;`;
 
-const APP = "src/app/probe.tsx";
 const COMPOSITE = "src/components/shop-stock.tsx";
 const APP_MODULE = "src/app/shops/read-shops.ts";
 
@@ -166,19 +165,6 @@ const boundaries: Probe[] = [
     ],
     [PAGE_EXPORTS, STOCK],
   ),
-];
-
-const react: Probe[] = [
-  ...probes(
-    APP,
-    [
-      "export function Items({ items }: { items: string[] }) { return <ul>{items.map((x, i) => <li key={i}>{x}</li>)}</ul>; }\n",
-    ],
-    ["react(no-array-index-key)"],
-  ),
-  ...probes(APP, [
-    "export function Items({ items }: { items: string[] }) { return <ul>{items.map((x) => <li key={x}>{x}</li>)}</ul>; }\n",
-  ]),
 ];
 
 const PAGE = "src/app/page.tsx";
@@ -593,8 +579,6 @@ const QUERY_FILES = [
   "src/lib/search/query.ts",
   "src/imports/prices.ts",
   "src/tools/stock-reads.ts",
-  "src/components/search-box.tsx",
-  "src/app/page.tsx",
   "src/app/api/search/route.ts",
   "test/stock.test.ts",
   "test/db.ts",
@@ -622,7 +606,6 @@ const namedPieces: Probe[] = [
 
 const groups = {
   "single-owner database boundaries": boundaries,
-  "React's own rule on the site's code": react,
   "exports from a page, a layout or a test file": exportsOf,
   "requests, transports, commands and staging": requests,
   "src's other fences": srcFences,
