@@ -1,8 +1,10 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -107,6 +109,37 @@ const suggestRequest = (text: string) =>
 async function suggestAnswer(response: Response) {
   return { caching: response.headers.get("Cache-Control"), body: await response.json() };
 }
+
+describe("runSnapshot", () => {
+  it("passes the plan in a cleaned-up temp file so an early refusal never hits EPIPE", () => {
+    vi.stubEnv("DATABASE_URL", "postgresql:///lcb_unused");
+    const dir = mkdtempSync(join(tmpdir(), "lcb-snapshot-epipe-"));
+    try {
+      const probe = join(dir, "probe.sh");
+      const seen = join(dir, "seen.txt");
+      const copied = join(dir, "copied.json");
+      writeFileSync(
+        probe,
+        `#!/bin/sh\nprintf '%s\\n' "$2" "$3" > "${seen}"\ncp "$3" "${copied}"\nexit 7\n`,
+      );
+      chmodSync(probe, 0o755);
+      const out = join(dir, "unused.bin");
+      for (const [extra, flag] of [
+        [[], "--closed-sql"],
+        [["--stock-only"], "--stock-sql"],
+      ] as const) {
+        expect(runSnapshot(["--binary", probe, "--out", out, ...extra])).toBe(7);
+        const [seenFlag, planPath] = readFileSync(seen, "utf8").trim().split("\n");
+        expect(seenFlag).toBe(flag);
+        expect(planPath).not.toBe("-");
+        expect(existsSync(planPath!)).toBe(false);
+        expect(JSON.parse(readFileSync(copied, "utf8"))).toMatchObject({ version: 1 });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("with no LCB_SEARCH_SOCKET", () => {
   it("searches and suggests on Postgres", async () => {
