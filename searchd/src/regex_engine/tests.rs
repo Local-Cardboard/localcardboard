@@ -252,3 +252,19 @@ fn stops_catastrophic_patterns_quickly() {
     assert_eq!(outcome, Err(TooSlow));
     assert!(started.elapsed().as_millis() < 200);
 }
+
+#[test]
+fn refuses_patterns_too_long_or_too_deep_to_read() {
+    let complex = Err("regular expression is too complex");
+    assert_eq!(translate(&"(".repeat(5_000), false), complex);
+    assert_eq!(translate(&"a".repeat(4_097), false), complex);
+    let nested = |depth: usize| format!("{}a{}", "(".repeat(depth), ")".repeat(depth));
+    assert_eq!(translate(&nested(65), false), complex);
+    assert_eq!(translate(&format!("(?=({}))", nested(63)), false), complex);
+    assert!(runs(&nested(64), "a"));
+    assert!(runs(&"a".repeat(4_096), &"a".repeat(4_096)));
+    assert_eq!(
+        problem(&"(".repeat(5_000)).as_deref(),
+        Some("regular expression is too complex")
+    );
+}

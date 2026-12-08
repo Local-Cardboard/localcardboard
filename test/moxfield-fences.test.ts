@@ -107,8 +107,8 @@ describe("Moxfield's fences", () => {
   it("let the search daemon's connection open a socket on this machine and nothing else", () => {
     const daemon = readRepoFile(SEARCH_DAEMON);
     expect(daemon).toContain('import { connect, type Socket } from "node:net";');
-    // connect takes a socket's path alone, never a host or a port.
-    expect(daemon.match(/\bconnect\([^)]*\)/g)).toEqual(["connect(path)"]);
+    // connect takes a socket's path alone, as a path option, never a host or a port.
+    expect(daemon.match(/\bconnect\([^)]*\)/g)).toEqual(["connect({ path })"]);
     expect(uses(SEARCH_DAEMON, daemon, "listen")).toBe(false);
     expect(uses(SEARCH_DAEMON, daemon, "createConnection")).toBe(false);
   });

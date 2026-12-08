@@ -1,6 +1,7 @@
 //! A snapshot the daemon serves: mapped, checked, and with the few lookups every request
 //! needs worked out once.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -46,10 +47,12 @@ pub struct Marks {
 
 impl LoadedSnapshot {
     /// Maps and checks a snapshot. The check reads every byte, so it runs on a mapping of
-    /// its own: the one kept holds only the pages searches touch.
+    /// its own: the one kept holds only the pages searches touch. Both map the one open
+    /// file, so a snapshot renamed over the path between them can't go unchecked.
     pub fn open(path: &Path) -> Result<LoadedSnapshot> {
-        check::check(&Snapshot::open(path)?)?;
-        let snapshot = Snapshot::open(path)?;
+        let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
+        check::check(&Snapshot::from_file(&file)?)?;
+        let snapshot = Snapshot::from_file(&file)?;
         let directory = snapshot.directory();
         let counts = &directory.counts;
         let card = CardView::load(&snapshot)?;

@@ -1,9 +1,10 @@
 //! A fixed pool of workers with a bounded queue. A new job goes to the worker that went
 //! idle last, so a light load keeps reusing one worker (and its warm caches) while the
 //! others sleep; with every worker busy, jobs wait in the queue up to its bound, and past
-//! it the caller is told at once.
+//! it the caller is told at once. A job that panics ends, not its worker.
 
 use std::collections::VecDeque;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -105,7 +106,7 @@ fn run<J>(inner: &Inner<J>, me: usize, work: &dyn Fn(usize, J)) {
         let job = state.handed[me].take().or_else(|| state.queue.pop_front());
         if let Some(job) = job {
             drop(state);
-            work(me, job);
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| work(me, job)));
             state = inner.state.lock().unwrap();
             continue;
         }
@@ -150,6 +151,37 @@ mod tests {
         assert!(matches!(pool.submit(3), Err(Busy(3))));
         release.send(()).unwrap();
         assert_eq!(started.recv_timeout(Duration::from_secs(5)), Ok(2));
+        release.send(()).unwrap();
+        pool.stop();
+    }
+
+    #[test]
+    fn keeps_every_worker_through_a_panicking_job() {
+        let (started_tx, started) = mpsc::channel::<usize>();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let pool = Pool::new(2, 8, move |me, panics: bool| {
+            assert!(!panics, "a job that panics");
+            started_tx.send(me).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+        })
+        .unwrap();
+        // both workers start idle: each takes one of the panicking jobs
+        thread::sleep(Duration::from_millis(20));
+        assert!(pool.submit(true).is_ok());
+        assert!(pool.submit(true).is_ok());
+        thread::sleep(Duration::from_millis(50));
+        // and both are still there: two jobs run at once
+        assert!(pool.submit(false).is_ok());
+        assert!(pool.submit(false).is_ok());
+        let wait = Duration::from_secs(5);
+        let mut running = [
+            started.recv_timeout(wait).unwrap(),
+            started.recv_timeout(wait).unwrap(),
+        ];
+        running.sort_unstable();
+        assert_eq!(running, [0, 1]);
+        release.send(()).unwrap();
         release.send(()).unwrap();
         pool.stop();
     }

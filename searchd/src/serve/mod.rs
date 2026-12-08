@@ -6,7 +6,11 @@
 //!
 //! The snapshot sits behind an `ArcSwap`: each request takes the current one, a reload
 //! maps and checks the new file and swaps it in, and the old mapping goes away when the
-//! last request using it ends. Only the daemon's own user may reload or stop it.
+//! last request using it ends.
+//!
+//! Every connection's user comes from the kernel (SO_PEERCRED): by default only the
+//! daemon's own user is served at all, and with `allow_any_user` others may search but
+//! still never reload or stop it.
 
 mod clients;
 mod handle;
@@ -14,7 +18,7 @@ mod peer;
 mod pool;
 
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,6 +30,7 @@ use std::{fs, process};
 use arc_swap::ArcSwap;
 use serde_json::{Value, json};
 
+use crate::format;
 use crate::loaded::LoadedSnapshot;
 use crate::{Error, Result, bail};
 
@@ -37,8 +42,11 @@ pub struct Options {
     pub max_queue: usize,
     /// Stop after this long with no connection; zero never stops.
     pub idle_exit: Duration,
-    /// The user allowed to reload and stop the daemon: its own, but for tests.
+    /// The daemon's user, the one it serves and the only one who may reload and stop it:
+    /// its own, but for tests.
     pub owner: Option<u32>,
+    /// Serve any user who can reach the socket, not just the owner.
+    pub allow_any_user: bool,
 }
 
 /// The default worker count: the cores there are, at most 8.
@@ -55,6 +63,7 @@ pub struct State {
     threads: usize,
     max_queue: usize,
     owner: u32,
+    allow_any_user: bool,
 }
 
 #[derive(Clone)]
@@ -81,9 +90,10 @@ impl Address {
         }
     }
 
-    /// Binds the socket. A path socket is made under a temporary name, given mode 0600,
-    /// and renamed into place, so no other user can ever connect; a stale socket file
-    /// (nothing answers on it) is removed first, a live one refused.
+    /// Binds the socket. A path socket is made in a directory of its own with mode 0700,
+    /// given mode 0600 there, and renamed into place, so no other user can ever connect.
+    /// A stale socket file (nothing answers on it) is removed first, a live one refused;
+    /// `<socket>.lock` keeps two daemons starting at once from both doing so.
     fn bind(&self) -> Result<(UnixListener, Option<(u64, u64)>)> {
         match self {
             Address::Abstract(name) => {
@@ -97,6 +107,7 @@ impl Address {
                 Ok((listener, None))
             }
             Address::Path(path) => {
+                let _one_at_a_time = format::lock(path)?;
                 if let Ok(meta) = fs::symlink_metadata(path) {
                     if !meta.file_type().is_socket() {
                         bail!("{} exists and isn't a socket", path.display());
@@ -106,12 +117,19 @@ impl Address {
                     }
                     fs::remove_file(path)?;
                 }
-                let tmp = PathBuf::from(format!("{}.{}.tmp", path.display(), process::id()));
-                let _ = fs::remove_file(&tmp);
-                let listener = UnixListener::bind(&tmp)
-                    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))?;
-                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-                fs::rename(&tmp, path)?;
+                let dir = PathBuf::from(format!("{}.{}.d", path.display(), process::id()));
+                let _ = fs::remove_dir_all(&dir);
+                fs::DirBuilder::new().mode(0o700).create(&dir)?;
+                let tmp = dir.join("s");
+                let bound = UnixListener::bind(&tmp)
+                    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))
+                    .and_then(|listener| {
+                        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+                        fs::rename(&tmp, path)?;
+                        Ok(listener)
+                    });
+                let _ = fs::remove_dir_all(&dir);
+                let listener = bound?;
                 let meta = fs::metadata(path)?;
                 Ok((listener, Some((meta.dev(), meta.ino()))))
             }
@@ -121,6 +139,7 @@ impl Address {
     /// Removes the socket file if it is still the one this daemon made.
     fn remove(&self, made: Option<(u64, u64)>) {
         if let (Address::Path(path), Some(made)) = (self, made)
+            && let Ok(_one_at_a_time) = format::lock(path)
             && fs::metadata(path).is_ok_and(|m| (m.dev(), m.ino()) == made)
         {
             let _ = fs::remove_file(path);
@@ -144,6 +163,7 @@ pub fn serve(options: Options) -> Result<Value> {
             Some(uid) => uid,
             None => peer::own_uid()?,
         },
+        allow_any_user: options.allow_any_user,
     });
     let served = clients::serve(&state, listener, options.idle_exit);
     address.remove(made);

@@ -77,6 +77,10 @@ enum Command {
         /// Stop after this many seconds with no connection; 0 never stops.
         #[arg(long = "idle-exit", default_value_t = 0)]
         idle_exit: u64,
+        /// Serve every user who can reach the socket, not only this one. Only this one may
+        /// still reload or stop the daemon.
+        #[arg(long = "allow-any-user")]
+        allow_any_user: bool,
     },
 }
 
@@ -136,6 +140,7 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
             threads,
             max_queue,
             idle_exit,
+            allow_any_user,
         } => serve::serve(serve::Options {
             snapshot,
             socket,
@@ -143,6 +148,7 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
             max_queue,
             idle_exit: Duration::from_secs(idle_exit),
             owner: None,
+            allow_any_user,
         })?,
         Command::Check { snapshot } => {
             let opened = Snapshot::open(&snapshot)?;

@@ -1,5 +1,6 @@
 //! Checks a snapshot before anything trusts it: every checksum, every section's length
-//! against the counts, every offset table, and the orders lookups rely on.
+//! against the counts, every offset table, every index into another section, and the
+//! orders lookups rely on. A search then never reads past a section's end.
 
 use serde_json::Value;
 
@@ -16,6 +17,15 @@ fn offsets(name: &str, off: &[u32], items: usize) -> Result<()> {
             "{name} offsets end at {}, not at its {items} items",
             off.last().unwrap()
         );
+    }
+    Ok(())
+}
+
+/// Every item indexes a table of `bound` rows; with `nullable`, -1 means none.
+fn below<T: Copy + Into<i64>>(name: &str, items: &[T], bound: u64, nullable: bool) -> Result<()> {
+    let fits = |v: i64| v < bound as i64 && (v >= 0 || nullable && v == -1);
+    if let Some(bad) = items.iter().map(|&v| v.into()).find(|&v| !fits(v)) {
+        bail!("{name} holds {bad}, which indexes none of its {bound} rows");
     }
     Ok(())
 }
@@ -120,10 +130,38 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     ] {
         offsets(name, off, items)?;
     }
-    if card.str_off.len() != counts.strings as usize + 1
-        || card.illus_print_off.len() != counts.illustrations as usize + 1
-    {
-        bail!("the string or illustration tables don't match the counts");
+    let langs = stock.stock_langs_off.len().saturating_sub(1);
+    for (name, off, rows) in [
+        ("str.off", card.str_off, counts.strings as usize),
+        ("tup.off", card.tup_off, counts.tuples as usize),
+        ("ntup.off", card.ntup_off, counts.number_tuples as usize),
+        (
+            "illus.print_off",
+            card.illus_print_off,
+            counts.illustrations as usize,
+        ),
+        ("cn.off", card.cn_off, card.cn_ids.len()),
+        ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
+        ("tag.child_off", card.tag_child_off, counts.tags as usize),
+        ("tag.card_off", card.tag_card_off, counts.tags as usize),
+        ("tag.illus_off", card.tag_illus_off, counts.tags as usize),
+        ("name.blob_off", card.name_blob_off, counts.names as usize),
+        (
+            "idx.folded_names.off",
+            card.idx_folded_names_off,
+            card.idx_folded_names_keys.len(),
+        ),
+        (
+            "idx.spaced_names.off",
+            card.idx_spaced_names_off,
+            card.idx_spaced_names_keys.len(),
+        ),
+        ("shop.slug.off", stock.shop_slug_off, counts.shops as usize),
+        ("shop.name.off", stock.shop_name_off, counts.shops as usize),
+    ] {
+        if off.len() != rows + 1 {
+            bail!("{name} holds {} offsets for {rows} rows", off.len());
+        }
     }
     let strings: Vec<&[u8]> = card
         .str_off
@@ -165,19 +203,74 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         card.name_spaced,
         card.name_name_matched,
     ];
-    if string_columns
-        .iter()
-        .flat_map(|c| c.iter())
-        .any(|&id| id < -1 || id >= counts.strings as i32)
-    {
-        bail!("a string id is out of range");
+    for column in string_columns {
+        below("a string column", column, counts.strings, true)?;
     }
-    if stock.stock_printing.windows(2).any(|w| w[0] > w[1])
-        || stock.stock_printing.iter().any(|&i| i as usize >= n)
-    {
+    for column in [
+        card.p_f_oracle,
+        card.p_f_full,
+        card.p_f_tilde,
+        card.p_f_tilde_full,
+        card.p_f_flavor,
+        card.p_watermarks,
+        card.p_f_cost,
+        card.p_games,
+        card.p_exact_names,
+    ] {
+        below("a tuple column", column, counts.tuples, true)?;
+    }
+    for column in [
+        card.p_face_colors,
+        card.p_f_mv,
+        card.p_f_pow,
+        card.p_f_tou,
+        card.p_f_loy,
+    ] {
+        below("a number tuple column", column, counts.number_tuples, true)?;
+    }
+    let (printings, cards) = (counts.printings, counts.cards);
+    let (illustrations, tags, names) = (counts.illustrations, counts.tags, counts.names);
+    for (name, items, bound) in [
+        ("cn.ids", card.cn_ids, counts.strings),
+        ("tag.name_keys", card.tag_name_keys, counts.strings),
+        (
+            "idx.folded_name_ids",
+            card.idx_folded_name_ids,
+            counts.strings,
+        ),
+        ("p.card", card.p_card, cards),
+        ("p.illus_items", card.p_illus_items, illustrations),
+        ("illus.print_items", card.illus_print_items, printings),
+        ("tag.name_items", card.tag_name_items, tags),
+        ("tag.child_items", card.tag_child_items, tags),
+        ("tag.card_items", card.tag_card_items, cards),
+        ("tag.illus_items", card.tag_illus_items, illustrations),
+        ("name.card", card.name_card, cards),
+        ("name.by_folded", card.name_by_folded, names),
+        (
+            "idx.folded_names.items",
+            card.idx_folded_names_items,
+            card.idx_folded_name_ids.len() as u64,
+        ),
+        ("idx.spaced_names.items", card.idx_spaced_names_items, names),
+        ("stock.printing", stock.stock_printing, printings),
+        ("stock.shop", stock.stock_shop, counts.shops),
+        ("stock.lang", stock.stock_lang, langs as u64),
+    ] {
+        below(name, items, bound, false)?;
+    }
+    below(
+        "closed.null_index",
+        card.closed_null_index,
+        counts.closed_with_nulls,
+        true,
+    )?;
+    if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");
     }
     let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
+    let sets = meta["sets"]["code"].as_array().map_or(0, Vec::len);
+    below("p.own_set", card.p_own_set, sets as u64, true)?;
     let keys = meta["closedKeys"].as_array().map_or(0, Vec::len);
     let shops = meta["shops"]["slug"].as_array().map_or(0, Vec::len);
     if keys as u64 != counts.closed_terms || shops as u64 != counts.shops {
@@ -187,4 +280,107 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         bail!("meta_json's generation isn't the directory's");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::format::{self, Counts};
+    use crate::layout::{CardSections, StockSections};
+
+    /// Writes a snapshot with no printings, one closed term and one tag, after `damage`
+    /// has its way with the card part; returns what checking it says.
+    fn checked(name: &str, damage: impl FnOnce(&mut CardSections)) -> Result<()> {
+        let path = std::env::temp_dir().join(format!(
+            "lcb-search-check-{name}-{}.bin",
+            std::process::id()
+        ));
+        write(&path, damage);
+        let checked = check(&Snapshot::open(&path).unwrap());
+        let _ = std::fs::remove_file(&path);
+        checked
+    }
+
+    fn write(path: &Path, damage: impl FnOnce(&mut CardSections)) {
+        let (none, one) = (vec![0u32], vec![0u32, 0]);
+        let mut card = CardSections {
+            str_off: none.clone(),
+            tup_off: none.clone(),
+            ntup_off: none.clone(),
+            p_illus_off: none.clone(),
+            illus_print_off: none.clone(),
+            cn_off: none.clone(),
+            tag_id: vec![[0; 16]],
+            tag_name_off: none.clone(),
+            tag_child_off: one.clone(),
+            tag_card_off: one.clone(),
+            tag_illus_off: one,
+            closed_null_index: vec![-1],
+            name_blob_off: none.clone(),
+            idx_folded_names_off: none.clone(),
+            idx_spaced_names_off: none.clone(),
+            ..CardSections::default()
+        };
+        damage(&mut card);
+        let stock = StockSections {
+            shop_slug_off: none.clone(),
+            shop_name_off: none.clone(),
+            stock_langs_off: none.clone(),
+            stock_line_start: none,
+            ..StockSections::default()
+        };
+        let counts = Counts {
+            closed_terms: 1,
+            tags: 1,
+            ..Counts::default()
+        };
+        format::write_atomically(path, |writer| {
+            card.write(writer)?;
+            writer.end_card_part()?;
+            stock.write(writer)?;
+            let meta = serde_json::to_vec(&json!({
+                "generation": 1,
+                "closedKeys": ["k"],
+                "shops": { "slug": [] },
+            }))?;
+            writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+            Ok((1, counts))
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn passes_a_whole_snapshot() {
+        if let Err(e) = checked("whole", |_| {}) {
+            panic!("{e}");
+        }
+    }
+
+    #[test]
+    fn refuses_an_index_into_nothing() {
+        for (name, null_index) in [("past", 0), ("negative", -2)] {
+            let refused = checked(name, |card| card.closed_null_index = vec![null_index]);
+            assert_eq!(
+                refused.unwrap_err().0,
+                format!("closed.null_index holds {null_index}, which indexes none of its 0 rows")
+            );
+        }
+        let short = checked("short", |card| card.tag_child_off = vec![0]);
+        assert_eq!(
+            short.unwrap_err().0,
+            "tag.child_off holds 1 offsets for 1 rows"
+        );
+        let dangling = checked("dangling", |card| {
+            card.tag_child_off = vec![0, 1];
+            card.tag_child_items = vec![1];
+        });
+        assert_eq!(
+            dangling.unwrap_err().0,
+            "tag.child_items holds 1, which indexes none of its 1 rows"
+        );
+    }
 }

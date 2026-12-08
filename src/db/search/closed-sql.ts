@@ -239,12 +239,14 @@ const queries = {
 };
 
 // The plan `lcb-search build` reads. Hidden tags count as search counts them today; a
-// change to the hidden-tag file needs a fresh build.
+// change to the hidden-tag file needs a fresh build. lcb-search build reads Postgres's
+// own TimeZone, which sets the day a search counts as today; this one is its fallback,
+// should Postgres name none Intl knows.
 export function snapshotPlan() {
   const context = { hiddenTags: hiddenTagIds(), area: undefined };
   return {
     version: 1,
-    timeZone: "America/Chicago",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Chicago",
     hiddenTags: context.hiddenTags,
     queries: Object.fromEntries(
       Object.entries(queries).map(([name, query]) => [name, text(query)]),

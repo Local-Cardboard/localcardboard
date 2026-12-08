@@ -6,6 +6,9 @@ import { connect, type Socket } from "node:net";
 // connects on the first request, and again on the next one after the daemon goes away.
 // While no request waits, the socket keeps no command from exiting.
 
+// The longest reply read, as the daemon's own limit (searchd/src/protocol.rs).
+const MAX_FRAME = 16 << 20;
+
 export type Reply = Record<string, unknown> & {
   id: number;
   ok: boolean;
@@ -69,7 +72,8 @@ export class DaemonConnection {
   private open(): Promise<Socket> {
     const path = this.address.startsWith("@") ? `\0${this.address.slice(1)}` : this.address;
     return new Promise((resolve, reject) => {
-      const socket = connect(path);
+      // A path option, so a socket named "12345" is never read as a TCP port.
+      const socket = connect({ path });
       socket.once("error", (error: NodeJS.ErrnoException) => {
         this.opening = undefined;
         reject(new Error(`can't reach the search daemon at ${this.address} (${error.code})`));
@@ -96,14 +100,20 @@ export class DaemonConnection {
     while (this.bytes >= 4) {
       if (this.parts[0]!.length < 4) this.parts = [Buffer.concat(this.parts)];
       const length = this.parts[0]!.readUInt32LE(0);
+      if (length > MAX_FRAME) {
+        return this.end(socket, new Error(`the search daemon sent a ${length}-byte reply`));
+      }
       if (this.bytes < 4 + length) return;
       const buffer = this.parts.length === 1 ? this.parts[0]! : Buffer.concat(this.parts);
-      let reply: Reply;
+      let reply: unknown;
       try {
-        reply = JSON.parse(buffer.toString("utf8", 4, 4 + length)) as Reply;
+        reply = JSON.parse(buffer.toString("utf8", 4, 4 + length));
       } catch (error) {
         const cause = new Error("the search daemon sent a reply that isn't JSON", { cause: error });
         return this.end(socket, cause);
+      }
+      if (!isReply(reply)) {
+        return this.end(socket, new Error("the search daemon sent a malformed reply"));
       }
       const rest = buffer.subarray(4 + length);
       this.parts = rest.length > 0 ? [rest] : [];
@@ -132,4 +142,13 @@ export class DaemonConnection {
     for (const id of [...this.waiting.keys()]) this.settle(id)?.reject(error);
     this.onClose();
   }
+}
+
+function isReply(value: unknown): value is Reply {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as { id?: unknown }).id === "number"
+  );
 }

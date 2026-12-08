@@ -296,9 +296,16 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn open(path: &Path) -> Result<Snapshot> {
         let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
-        // SAFETY: nothing writes a snapshot file in place. Builders write a new file and
-        // rename it over the old one, so these bytes never change while mapped.
-        let map = unsafe { Mmap::map(&file)? };
+        Snapshot::from_file(&file)
+    }
+
+    /// Maps an open snapshot file. Mapping one descriptor twice maps the one file twice,
+    /// whatever is renamed over its path meanwhile.
+    pub fn from_file(file: &File) -> Result<Snapshot> {
+        // SAFETY: the map is of the descriptor's file, and nothing writes a snapshot file
+        // in place: builders write a new file and rename it over the old one, so these
+        // bytes never change while mapped.
+        let map = unsafe { Mmap::map(file)? };
         let directory = parse_directory(&map[..map.len().min(DATA_START as usize)])?;
         for (name, section) in &directory.sections {
             let end = section.offset.checked_add(section.len);

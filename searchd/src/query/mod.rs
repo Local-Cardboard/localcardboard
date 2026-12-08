@@ -73,6 +73,10 @@ impl Clock {
         }
     }
 
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
     #[inline]
     pub fn tick(&mut self) -> Res<()> {
         self.ticks = self.ticks.wrapping_add(1);

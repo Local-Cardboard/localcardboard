@@ -86,8 +86,15 @@ pub fn build(options: &Options) -> Result<Report> {
     if options.jobs == 0 || options.batch == 0 {
         bail!("jobs and batch must be at least 1");
     }
+    // Held from before the read: a stock update that lands meanwhile read a newer moment
+    // than this build will, so it must not land between them.
+    let _lock = format::lock(&options.out)?;
     let mut client = db::connect(&options.db)?;
     let mut transaction = db::read_only(&mut client)?;
+    // The day a search counts as today is Postgres's (CURRENT_DATE in its TimeZone).
+    let time_zone: String = transaction
+        .query_one("SELECT current_setting('TimeZone')", &[])?
+        .get(0);
     let exported: Option<String> = if options.jobs > 1 {
         Some(
             transaction
@@ -186,7 +193,11 @@ pub fn build(options: &Options) -> Result<Report> {
     let mut meta = json!({
         "builtAtMs": built,
         "stockAtMs": built,
-        "timeZone": plan.time_zone,
+        "timeZone": if time_zone.is_empty() || time_zone == "localtime" {
+            &plan.time_zone
+        } else {
+            &time_zone
+        },
         "hiddenTags": plan.hidden_tags,
         "sets": sets.json(),
         "keywords": gathered.keywords,
@@ -202,7 +213,6 @@ pub fn build(options: &Options) -> Result<Report> {
     lap(&mut phases, "assemble");
 
     // Generations only grow, even past a clock that stepped back.
-    let _lock = format::lock(&options.out)?;
     let previous = File::open(&options.out)
         .ok()
         .and_then(|file| format::read_directory(&file).ok());

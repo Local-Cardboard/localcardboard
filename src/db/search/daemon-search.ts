@@ -11,7 +11,7 @@ import type { Area } from "@/db/geography";
 import { isTimedOut } from "@/db/query";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
 import { readDate } from "@/lib/search/dates";
-import { displayOptionsOf } from "@/lib/search/display-options";
+import { displayOptionsOf, type DisplayOptions } from "@/lib/search/display-options";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
 import { readManaCost } from "@/lib/search/mana";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -87,15 +87,40 @@ const LEFT_OUT_SET_TYPES = new Set(["promo", "masterpiece", "from_the_vault", "m
 
 type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & { area?: Area };
 
-export function searchWithDaemon(
+// A search the time limit stopped, even while it read the daemon's tables, is refused as
+// timed out, as Postgres's are.
+export async function searchWithDaemon(
   daemon: SearchDaemon,
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
 ): Promise<SearchResult> {
-  return daemon.withTables(deadline, (tables, send) =>
-    new Query(tables, send, hiddenTags, request.area).run(request),
-  );
+  try {
+    return await daemon.withTables(deadline, (tables, send) =>
+      new Query(tables, send, hiddenTags, request.area).run(request),
+    );
+  } catch (error) {
+    if (!isTimedOut(error)) throw error;
+    // Out of time before the tables were read, so before any term was looked up.
+    const read = readText(request.text);
+    return "reading" in read ? timedOut(warningsFor(read.reading, [])) : read;
+  }
+}
+
+type Read = { reading: SearchReading; displayOptions: DisplayOptions };
+
+// The search as read, with each term a later display option replaces marked so before
+// anything is looked up, as engine.ts marks them; or the refusal of a text it can't read.
+function readText(text: string): Read | SearchResult {
+  const reading = readSearch(text);
+  if (!reading.ok) {
+    return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
+  }
+  const displayOptions = displayOptionsOf(reading);
+  for (const term of displayOptions.replaced) {
+    term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };
+  }
+  return { reading, displayOptions };
 }
 
 // A leaf answers one term: p for each printing, and q for each stock line of a copy word.
@@ -130,14 +155,9 @@ class Query {
   }
 
   async run({ text, page, pageSize }: Page): Promise<SearchResult> {
-    const reading = readSearch(text);
-    if (!reading.ok) {
-      return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
-    }
-    const displayOptions = displayOptionsOf(reading);
-    for (const term of displayOptions.replaced) {
-      term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };
-    }
+    const read = readText(text);
+    if (!("reading" in read)) return read;
+    const { reading, displayOptions } = read;
     let kept: SearchWarning[] = [];
     try {
       await this.markIgnoredTerms(reading);

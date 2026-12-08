@@ -36,6 +36,10 @@ const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
 /// PostgreSQL's most repetitions in a bound (DUPMAX).
 const MOST_REPEATS: u32 = 255;
+/// The longest pattern read, in bytes, and the deepest its groups may nest: the reading
+/// recurses once a group, so a deeper one could overflow the stack.
+const MAX_PATTERN_BYTES: usize = 4096;
+const MAX_DEPTH: usize = 64;
 
 /// A pattern rewritten for Rust.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,11 +71,15 @@ const RANGE: Problem = "invalid character range";
 const BACKREF: Problem = "invalid backreference number";
 const CLASS: Problem = "invalid character class";
 const COLLATING: Problem = "invalid collating element";
+const COMPLEX: Problem = "regular expression is too complex";
 
 /// Rewrites a PostgreSQL pattern; `icase` for `~*`. A leading `(?…)` sets options as in
 /// PostgreSQL: `i` ignores case, `c` heeds it, `n` (or `m`, `p`, `w`) makes `.`, `[^…]`,
 /// `^` and `$` stop at line ends, `s` undoes that, and `q` reads the rest as text.
 pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
+    if pattern.len() > MAX_PATTERN_BYTES {
+        return Err(COMPLEX);
+    }
     let chars: Vec<char> = pattern.chars().collect();
     let mut parser = Parser {
         chars: &chars,
@@ -417,6 +425,9 @@ impl Parser<'_> {
     }
 
     fn group(&mut self) -> Result<Atom, Problem> {
+        if self.depth >= MAX_DEPTH {
+            return Err(COMPLEX);
+        }
         self.end_literal();
         let mut atom = Atom::Quantifiable;
         let mut capture = false;

@@ -1,6 +1,8 @@
 //! The server end to end, in process, over a snapshot with no cards: the meta RPC,
-//! reload, shutdown, who may do them, a full queue, and socket files.
+//! reload, shutdown, who may do them, a full queue, time limits, slow and stalled
+//! clients, and socket files.
 
+use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -41,6 +43,11 @@ impl Drop for Dir {
 
 /// Writes a snapshot with no cards, shops or stock.
 fn empty_snapshot(path: &Path, generation: u64) {
+    padded_snapshot(path, generation, 0);
+}
+
+/// An empty snapshot whose meta_json is about `pad` bytes longer.
+fn padded_snapshot(path: &Path, generation: u64, pad: usize) {
     format::write_atomically(path, |writer| {
         let one = vec![0u32];
         let card = CardSections {
@@ -74,6 +81,7 @@ fn empty_snapshot(path: &Path, generation: u64) {
             "hiddenTags": [],
             "closedKeys": [],
             "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [] },
+            "pad": "x".repeat(pad),
         }))?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
         Ok((generation, Counts::default()))
@@ -86,22 +94,26 @@ struct Server {
     handle: thread::JoinHandle<Result<Value>>,
 }
 
-fn start(
-    snapshot: &Path,
-    socket: String,
-    threads: usize,
-    max_queue: usize,
-    owner: Option<u32>,
-    idle: u64,
-) -> Server {
-    let options = Options {
+/// A daemon on `socket` with one worker, a queue of 4, no idle limit, serving its own
+/// user only.
+fn options(snapshot: &Path, socket: String) -> Options {
+    Options {
         snapshot: snapshot.to_path_buf(),
-        socket: socket.clone(),
-        threads,
-        max_queue,
-        idle_exit: Duration::from_millis(idle),
-        owner,
-    };
+        socket,
+        threads: 1,
+        max_queue: 4,
+        idle_exit: Duration::ZERO,
+        owner: None,
+        allow_any_user: false,
+    }
+}
+
+fn abstract_socket() -> String {
+    format!("@{}", unique("sock"))
+}
+
+fn start(options: Options) -> Server {
+    let socket = options.socket.clone();
     let handle = thread::spawn(move || serve(options));
     let started = Instant::now();
     while Address::parse(&socket).connect().is_err() {
@@ -139,7 +151,10 @@ fn answers_meta_ping_stats_and_searches() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
     empty_snapshot(&snapshot, 7);
-    let server = start(&snapshot, format!("@{}", unique("sock")), 2, 4, None, 0);
+    let server = start(Options {
+        threads: 2,
+        ..options(&snapshot, abstract_socket())
+    });
     let mut stream = connect(&server);
     let meta = call(&mut stream, json!({ "id": 1, "op": "meta" }));
     assert_eq!(meta["ok"], true, "{meta}");
@@ -185,7 +200,7 @@ fn reloads_and_stops_for_its_owner() {
     let (first, second) = (dir.0.join("a.bin"), dir.0.join("b.bin"));
     empty_snapshot(&first, 1);
     empty_snapshot(&second, 2);
-    let server = start(&first, format!("@{}", unique("sock")), 1, 4, None, 0);
+    let server = start(options(&first, abstract_socket()));
     let mut stream = connect(&server);
     let reply = call(
         &mut stream,
@@ -217,20 +232,39 @@ fn reloads_and_stops_for_its_owner() {
     stop(server);
 }
 
+/// The connection is closed with nothing read from it or sent on it.
+fn assert_closed(stream: &mut UnixStream) {
+    let _ = write_frame(stream, &json!({ "id": 1, "op": "ping" }));
+    let reply = read_frame(stream);
+    assert!(reply.is_err(), "{reply:?}");
+}
+
 #[test]
-fn refuses_reload_and_shutdown_to_other_users() {
+fn closes_connections_from_other_users() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
     empty_snapshot(&snapshot, 3);
-    let stranger = Some(peer::own_uid().unwrap().wrapping_add(1));
-    let server = start(
-        &snapshot,
-        format!("@{}", unique("sock")),
-        1,
-        4,
-        stranger,
-        300,
-    );
+    let server = start(Options {
+        owner: Some(peer::own_uid().unwrap().wrapping_add(1)),
+        idle_exit: Duration::from_millis(1000),
+        ..options(&snapshot, abstract_socket())
+    });
+    assert_closed(&mut connect(&server));
+    // it stops by itself, as no connection was ever served
+    assert!(server.handle.join().unwrap().is_ok());
+}
+
+#[test]
+fn lets_other_users_search_but_not_reload_or_stop_when_allowed() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 3);
+    let server = start(Options {
+        owner: Some(peer::own_uid().unwrap().wrapping_add(1)),
+        allow_any_user: true,
+        idle_exit: Duration::from_millis(300),
+        ..options(&snapshot, abstract_socket())
+    });
     let mut stream = connect(&server);
     for op in ["reload", "shutdown"] {
         let reply = call(&mut stream, json!({ "id": 1, "op": op }));
@@ -243,9 +277,63 @@ fn refuses_reload_and_shutdown_to_other_users() {
         call(&mut stream, json!({ "id": 2, "op": "ping" }))["ok"],
         true
     );
+    let tags = call(&mut stream, json!({ "id": 3, "op": "tags", "keys": ["x"] }));
+    assert_eq!(tags["counts"], json!([[0, 0]]), "{tags}");
     // it stops by itself once idle with no connection
     drop(stream);
     assert!(server.handle.join().unwrap().is_ok());
+}
+
+#[test]
+fn answers_a_request_that_panics_and_goes_on() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 9);
+    let server = start(options(&snapshot, abstract_socket()));
+    let mut stream = connect(&server);
+    let reply = call(&mut stream, json!({ "id": 1, "op": "panic" }));
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"], "internal error");
+    // the one worker still runs requests
+    let slept = call(&mut stream, json!({ "id": 2, "op": "sleep", "ms": 1 }));
+    assert_eq!(slept["ok"], true, "{slept}");
+    // and the client is owed nothing more: it is let go once it closes its end
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(read_frame(&mut stream).is_err());
+    stop(server);
+}
+
+#[test]
+fn keeps_a_request_to_its_time_limit() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 10);
+    let server = start(options(&snapshot, abstract_socket()));
+    let mut stream = connect(&server);
+    let tags = |limit: Value| json!({ "id": 1, "op": "tags", "keys": [], "timeLimitMs": limit });
+    let negative = call(&mut stream, tags(json!(-1)));
+    assert_eq!(negative["ok"], false, "{negative}");
+    assert_eq!(negative["timedOut"], false);
+    assert_eq!(
+        negative["error"],
+        "timeLimitMs must be a non-negative finite number"
+    );
+    let huge = call(&mut stream, tags(json!(1e308)));
+    assert_eq!(huge["ok"], true, "{huge}");
+    let none = call(&mut stream, tags(json!(0)));
+    assert_eq!(none["ok"], false, "{none}");
+    assert_eq!(none["timedOut"], true);
+    // a request that waited in the queue past its limit times out without running
+    write_frame(&mut stream, &json!({ "id": 2, "op": "sleep", "ms": 300 })).unwrap();
+    write_frame(&mut stream, &tags(json!(100))).unwrap();
+    let mut replies = [
+        read_frame(&mut stream).unwrap(),
+        read_frame(&mut stream).unwrap(),
+    ];
+    replies.sort_by_key(|reply| reply["id"].as_i64());
+    assert_eq!(replies[0]["timedOut"], true, "{}", replies[0]);
+    assert_eq!(replies[1]["ok"], true, "{}", replies[1]);
+    stop(server);
 }
 
 #[test]
@@ -253,7 +341,10 @@ fn says_busy_when_the_queue_is_full() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
     empty_snapshot(&snapshot, 4);
-    let server = start(&snapshot, format!("@{}", unique("sock")), 1, 1, None, 0);
+    let server = start(Options {
+        max_queue: 1,
+        ..options(&snapshot, abstract_socket())
+    });
     let mut stream = connect(&server);
     for id in 1..=3 {
         write_frame(&mut stream, &json!({ "id": id, "op": "sleep", "ms": 300 })).unwrap();
@@ -276,7 +367,7 @@ fn answers_a_client_that_stopped_sending() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
     empty_snapshot(&snapshot, 6);
-    let server = start(&snapshot, format!("@{}", unique("sock")), 1, 4, None, 0);
+    let server = start(options(&snapshot, abstract_socket()));
     let mut stream = connect(&server);
     write_frame(&mut stream, &json!({ "id": 1, "op": "sleep", "ms": 100 })).unwrap();
     write_frame(&mut stream, &json!({ "id": 2, "op": "ping" })).unwrap();
@@ -294,7 +385,7 @@ fn keeps_up_with_a_client_that_reads_late() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
     empty_snapshot(&snapshot, 8);
-    let server = start(&snapshot, format!("@{}", unique("sock")), 1, 4, None, 0);
+    let server = start(options(&snapshot, abstract_socket()));
     let mut stream = connect(&server);
     // enough pings that their replies pass the backlog: the daemon stops reading this
     // client until it reads, then goes on
@@ -316,6 +407,96 @@ fn keeps_up_with_a_client_that_reads_late() {
 }
 
 #[test]
+fn answers_frames_it_held_back_once_the_client_reads() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    // each meta reply is 64 KiB: 40 of them pass the backlog
+    padded_snapshot(&snapshot, 11, 64 << 10);
+    let server = start(options(&snapshot, abstract_socket()));
+    let mut stream = connect(&server);
+    // all 40 requests come in one write, so the daemon has them all in hand when it stops
+    // answering this client; nothing more comes on the socket to wake it after
+    let mut requests = Vec::new();
+    for id in 0..40 {
+        write_frame(&mut requests, &json!({ "id": id, "op": "meta" })).unwrap();
+    }
+    stream.write_all(&requests).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    for id in 0..40 {
+        let reply = read_frame(&mut stream).unwrap();
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["meta"]["generation"], 11);
+    }
+    stop(server);
+}
+
+#[test]
+fn closes_a_connection_that_stops_mid_frame() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 12);
+    let server = start(options(&snapshot, abstract_socket()));
+    let (mut stalled, mut idle) = (connect(&server), connect(&server));
+    assert_eq!(
+        call(&mut stalled, json!({ "id": 1, "op": "ping" }))["ok"],
+        true
+    );
+    assert_eq!(
+        call(&mut idle, json!({ "id": 1, "op": "ping" }))["ok"],
+        true
+    );
+    // half a length, then nothing past the timeout
+    stalled.write_all(&[9, 0]).unwrap();
+    thread::sleep(clients::PARTIAL_FRAME_TIMEOUT * 3);
+    let mut byte = [0];
+    assert_eq!(stalled.read(&mut byte).unwrap(), 0, "the daemon hung up");
+    // a connection with nothing half sent stays
+    assert_eq!(
+        call(&mut idle, json!({ "id": 2, "op": "ping" }))["ok"],
+        true
+    );
+    stop(server);
+}
+
+#[test]
+fn closes_connections_past_the_most_it_serves() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 13);
+    let server = start(options(&snapshot, abstract_socket()));
+    let mut served: Vec<UnixStream> = (0..clients::MAX_CLIENTS)
+        .map(|_| {
+            let mut stream = connect(&server);
+            assert_eq!(
+                call(&mut stream, json!({ "id": 1, "op": "ping" }))["ok"],
+                true
+            );
+            stream
+        })
+        .collect();
+    assert_closed(&mut connect(&server));
+    // one leaves, and room comes back for another
+    drop(served.pop());
+    let started = Instant::now();
+    let mut stream = loop {
+        let mut stream = connect(&server);
+        if write_frame(&mut stream, &json!({ "id": 1, "op": "ping" })).is_ok()
+            && read_frame(&mut stream).is_ok()
+        {
+            break stream;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "no room came back"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    let reply = call(&mut stream, json!({ "id": 99, "op": "shutdown" }));
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(server.handle.join().unwrap().is_ok());
+}
+
+#[test]
 fn makes_a_private_socket_file_and_clears_a_stale_one() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
@@ -323,14 +504,7 @@ fn makes_a_private_socket_file_and_clears_a_stale_one() {
     let socket = dir.0.join("lcb.sock");
     drop(UnixListener::bind(&socket).unwrap());
     assert!(fs::metadata(&socket).unwrap().file_type().is_socket());
-    let server = start(
-        &snapshot,
-        socket.to_str().unwrap().to_string(),
-        1,
-        4,
-        None,
-        0,
-    );
+    let server = start(options(&snapshot, socket.to_str().unwrap().to_string()));
     let mode = fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     // a second daemon on the same socket is refused while the first answers
@@ -338,4 +512,25 @@ fn makes_a_private_socket_file_and_clears_a_stale_one() {
     assert!(taken.is_err());
     stop(server);
     assert!(!socket.exists());
+}
+
+#[test]
+fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
+    let dir = Dir::new();
+    let socket = dir.0.join("lcb.sock");
+    let address = Address::parse(socket.to_str().unwrap());
+    let bound: Vec<_> = thread::scope(|scope| {
+        let starting: Vec<_> = (0..8).map(|_| scope.spawn(|| address.bind())).collect();
+        starting.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(bound.iter().filter(|b| b.is_ok()).count(), 1);
+    let mode = fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    // nothing is left beside it but its lock
+    let mut left: Vec<String> = fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["lcb.sock", "lcb.sock.lock"]);
 }

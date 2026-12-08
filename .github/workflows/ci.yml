@@ -169,7 +169,7 @@ jobs:
       # touches include code it loads, tsconfig.json, .nvmrc or this workflow,
       # and when there is no base to compare with. The audit runs on a PR by
       # the same rule, for bun.lock, bunfig.toml and this workflow, and the search
-      # daemon's checks for searchd/, its client and this workflow.
+      # daemon's checks for searchd/, the search and suggest code and this workflow.
       - name: Detect what changed
         id: changes
         env:
@@ -205,9 +205,9 @@ jobs:
           else
             echo "dependencies=false" >> "$GITHUB_OUTPUT"
           fi
-          # The search daemon (decision 159), and the TypeScript that talks to it, which
-          # test/search-daemon.test.ts checks against a daemon built here.
-          if grep -qE '^(searchd/|src/db/search/(daemon-[a-z]+|closed-sql)\.ts$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
+          # The search daemon (decision 159), and the search and suggest code it must
+          # answer as, which test/search-daemon.test.ts checks against a daemon built here.
+          if grep -qE '^(searchd/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names)\.ts$|src/lib/env\.ts$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"

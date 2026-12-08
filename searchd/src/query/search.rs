@@ -534,7 +534,8 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
         let int = |v: i32| (f64::from(v), v < 0);
         let (k1, k2) = match order {
-            Order::Name => (0.0, 0.0),
+            // name order is the tail's first key; only its direction is needed here
+            Order::Name => (keyed(f64::from(c.p_name_rank[i]), false, desc, false), 0.0),
             Order::Cmc => (keyed(c.p_mv1[i], c.p_mv1[i].is_nan(), desc, false), 0.0),
             Order::Released => (
                 keyed(f64::from(c.p_released[i]), false, desc, false),
@@ -772,6 +773,7 @@ fn did_you_mean(
     let mut passes = Memo::new(q.strings());
     let mut sim = Sim::default();
     for row in rows {
+        q.clock.tick()?;
         let id = c.idx_folded_name_ids[row as usize] as usize;
         if f64::from(sim.word_similarity(&tris, q.text(id))) >= 0.3 {
             passes.put(id, true);

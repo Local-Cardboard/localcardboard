@@ -123,12 +123,7 @@ export class SearchDaemon {
         cardTypes: new Set(meta.cardTypes),
         printingSetCodes: new Set(meta.printingSetCodes),
         extraSetCodes: new Set(meta.extraSetCodes),
-        dateFormat: new Intl.DateTimeFormat("en-CA", {
-          timeZone: meta.timeZone,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }),
+        dateFormat: dateFormatIn(meta.timeZone),
       };
     } catch (error) {
       this.tables = undefined;
@@ -143,10 +138,23 @@ export class SearchDaemon {
     if (timeLimitMs <= 0) throw new DeadlineExceeded();
     const request = { ...body, timeLimitMs, ...(generation !== undefined && { gen: generation }) };
     const reply = await this.connection.call(request, timeLimitMs + ANSWER_GRACE_MS);
+    // Connecting and waiting count too, as for Postgres (query.ts).
+    if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (reply.ok) return reply;
     if (reply.error === "stale generation") throw new StaleGeneration();
     if (reply.timedOut) throw new DeadlineExceeded();
     throw new Error(`the search daemon refused ${String(body.op)}: ${reply.error}`);
+  }
+}
+
+// Days as YYYY-MM-DD in the snapshot's time zone, Postgres's own (lcb-search build reads
+// it), or this machine's should Intl not know it.
+function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
+  const day = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...day, timeZone });
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", day);
   }
 }
 

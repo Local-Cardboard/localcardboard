@@ -89,9 +89,30 @@ it.each([
     target: "src/db/search/daemon-search.ts",
     expected: { search_text: "false", rust: "true" },
   },
+  // The daemon answers as search and suggest do, so a change to them runs its check.
   {
     source: "docs/engine.ts",
     target: "src/db/search/engine.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "src/lib/search/reader.ts",
+    target: "docs/reader.ts",
+    expected: { search_text: "true", rust: "true" },
+  },
+  ...["fold", "shown-printings", "prices", "shops", "card-names"].map((name) => ({
+    source: `docs/${name}.ts`,
+    target: `src/db/${name}.ts`,
+    expected: { search_text: "false", rust: "true" },
+  })),
+  {
+    source: "docs/env.ts",
+    target: "src/lib/env.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/schedule.ts",
+    target: "src/lib/schedule.ts",
     expected: { search_text: "false", rust: "false" },
   },
   {

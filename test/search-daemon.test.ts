@@ -7,7 +7,7 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { DaemonConnection } from "@/db/search/daemon-connection";
-import { search, type SearchRequest } from "@/db/search/engine";
+import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
 import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
@@ -151,6 +151,16 @@ describe("with a socket no daemon listens on", () => {
   });
 });
 
+describe("with a socket named by digits alone", () => {
+  it("looks for a socket file of that name, never a TCP port", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "12345");
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    await expect(search(database.db, { text: "sol ring" })).rejects.toThrow(
+      /^can't reach the search daemon at 12345 \(ENOENT\)/,
+    );
+  });
+});
+
 const SEARCHES: SearchRequest[] = [
   { text: "sol ring" },
   { text: "sol ring", area: tulsaArea },
@@ -186,6 +196,10 @@ const SEARCHES: SearchRequest[] = [
   { text: "t:token or border:silver" },
   { text: "st:commander game:paper" },
   { text: "usd<1" },
+  // Pages of the three cards the test database's searches find, Z to A, and A to Z.
+  { text: "mv<=9 order:name direction:desc", page: 1, pageSize: 2 },
+  { text: "mv<=9 order:name direction:desc", page: 2, pageSize: 2 },
+  { text: "mv<=9 order:name direction:asc", page: 2, pageSize: 2 },
 ];
 
 const SUGGESTIONS = [
@@ -262,6 +276,20 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
         body: suggested,
       });
     });
+
+    it.each(["sol ring", "sol ring order:cmc order:name"])(
+      "refuses %j out of time as Postgres does, before and after reading the tables",
+      async (text) => {
+        const request = { text };
+        const refused = await fromPostgres(() => searchWithTimeLimit(database.db, request, 0));
+        expect(refused).toMatchObject({ ok: false, refusal: "timed-out" });
+        // a new connection, which has the daemon's tables still to read
+        closeSearchDaemons();
+        expect(await searchWithTimeLimit(noPostgres, request, 0)).toEqual(refused);
+        expect(await search(noPostgres, request)).toMatchObject({ ok: true });
+        expect(await searchWithTimeLimit(noPostgres, request, 0)).toEqual(refused);
+      },
+    );
 
     it("sees new stock once update-stock tells it", async () => {
       const update = ["--binary", binary!, "--out", snapshot, "--socket", socket, "--stock-only"];

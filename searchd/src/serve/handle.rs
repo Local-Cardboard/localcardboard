@@ -17,6 +17,8 @@ use crate::suggest;
 
 /// The time limit a request gets when it names none.
 const TIME_LIMIT: Duration = Duration::from_secs(5);
+/// The longest time limit a request may name.
+const MAX_TIME_LIMIT_MS: f64 = 60_000.0;
 
 /// A reply's start: the length to fill in, then `{"id":…,`.
 pub fn begin(id: Option<&Value>) -> Vec<u8> {
@@ -82,13 +84,34 @@ fn check_generation(loaded: &LoadedSnapshot, req: &Value) -> Res<()> {
     Ok(())
 }
 
-/// The ops the worker pool runs: search, suggest, tags, regex_check and distances.
-pub fn work(state: &State, req: &Value) -> Vec<u8> {
+/// A request's time limit, `timeLimitMs` (at most MAX_TIME_LIMIT_MS) else TIME_LIMIT,
+/// less what has passed since it was queued.
+fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
+    let limit = match req.get("timeLimitMs") {
+        None => TIME_LIMIT,
+        Some(ms) => {
+            let Some(ms) = ms.as_f64().filter(|ms| ms.is_finite() && *ms >= 0.0) else {
+                return fail("timeLimitMs must be a non-negative finite number");
+            };
+            Duration::try_from_secs_f64(ms.min(MAX_TIME_LIMIT_MS) / 1000.0)
+                .map_err(|e| Stop::Fail(format!("timeLimitMs: {e}")))?
+        }
+    };
+    let left = limit.saturating_sub(queued.elapsed());
+    if left.is_zero() {
+        return Err(Stop::TimedOut);
+    }
+    Ok(left)
+}
+
+/// The ops the worker pool runs: search, suggest, tags, regex_check and distances, for a
+/// request queued at `queued`.
+pub fn work(state: &State, req: &Value, queued: Instant) -> Vec<u8> {
     let began = Instant::now();
     let mut out = begin(req.get("id"));
     let mark = out.len();
     let loaded = state.current.load_full();
-    if let Err(stop) = run(&loaded, req, &mut out) {
+    if let Err(stop) = run(&loaded, req, queued, &mut out) {
         out.truncate(mark);
         match stop {
             Stop::TimedOut => error(&mut out, true, "timed out"),
@@ -98,15 +121,12 @@ pub fn work(state: &State, req: &Value) -> Vec<u8> {
     finish(out, began)
 }
 
-fn run(loaded: &LoadedSnapshot, req: &Value, out: &mut Vec<u8>) -> Res<()> {
+fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>) -> Res<()> {
     let Some(op) = req.get("op").and_then(Value::as_str) else {
         return fail("op missing");
     };
     check_generation(loaded, req)?;
-    let limit = match req.get("timeLimitMs").and_then(Value::as_f64) {
-        Some(ms) if ms >= 0.0 => Duration::from_secs_f64(ms / 1000.0),
-        _ => TIME_LIMIT,
-    };
+    let limit = time_left(req, queued)?;
     match op {
         "search" => {
             let card = loaded.cards().map_err(stop_of)?;
@@ -162,6 +182,8 @@ fn run(loaded: &LoadedSnapshot, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             out.extend_from_slice(b"\"ok\":true");
             Ok(())
         }
+        #[cfg(test)]
+        "panic" => panic!("a request that panics"),
         _ => fail("unknown op"),
     }
 }
@@ -213,4 +235,46 @@ fn tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value, out: &mut Vec<u8>) -
     }
     out.push(b']');
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn left(ms: Value) -> Res<Duration> {
+        time_left(&json!({ "timeLimitMs": ms }), Instant::now())
+    }
+
+    #[test]
+    fn reads_a_time_limit_without_panicking() {
+        // JSON has no NaN or infinity: serde_json makes them null
+        for bad in [
+            json!(-1),
+            json!(-0.5),
+            json!("5"),
+            json!(f64::NAN),
+            json!(f64::INFINITY),
+        ] {
+            let refused = Stop::Fail("timeLimitMs must be a non-negative finite number".into());
+            assert_eq!(left(bad.clone()), Err(refused), "{bad}");
+        }
+        assert_eq!(left(json!(0)), Err(Stop::TimedOut));
+        let capped = left(json!(1e308)).unwrap();
+        assert!(capped <= Duration::from_secs(60) && capped > Duration::from_secs(59));
+        let asked = left(json!(250.5)).unwrap();
+        assert!(asked <= Duration::from_micros(250_500) && asked > Duration::from_millis(200));
+        let unnamed = time_left(&json!({}), Instant::now()).unwrap();
+        assert!(unnamed <= TIME_LIMIT && unnamed > TIME_LIMIT - Duration::from_secs(1));
+    }
+
+    #[test]
+    fn counts_the_wait_in_the_queue() {
+        let queued = Instant::now() - Duration::from_millis(400);
+        let left = time_left(&json!({ "timeLimitMs": 1000 }), queued).unwrap();
+        assert!(left <= Duration::from_millis(600), "{left:?}");
+        let over = time_left(&json!({ "timeLimitMs": 300 }), queued);
+        assert_eq!(over, Err(Stop::TimedOut));
+    }
 }

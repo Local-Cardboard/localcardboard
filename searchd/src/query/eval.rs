@@ -1,19 +1,34 @@
 //! Working one leaf op out over a domain of printings (or, for the pair side of a copy
 //! word, of stock lines).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use memchr::memmem;
 
 use super::matcher::{Matcher, matches, matches_raw};
 use super::ops::{Against, By, Cmp, NumCol, Op, Side, TEXT_COLUMNS};
-use super::{Bits, Clock, F, Memo, NUL, Q, Res, T, Tri, and3, fail, get, ones, or3, set, tri};
+use super::{
+    Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, Tri, and3, fail, get, ones, or3, set, tri,
+};
 use crate::loaded::Marks;
 
-/// Works `f` out for each printing of `dom`; its answers gather a word at a time.
-fn each(words: usize, dom: &[u64], mut f: impl FnMut(usize) -> Res<u8>) -> Res<Tri> {
+/// How many words of a domain (64 printings each) `each` works through between looks at
+/// the deadline.
+const WORDS_A_LOOK: usize = 64;
+
+/// Works `f` out for each printing of `dom`; its answers gather a word at a time. Past
+/// `deadline` it stops.
+fn each(
+    words: usize,
+    deadline: Instant,
+    dom: &[u64],
+    mut f: impl FnMut(usize) -> Res<u8>,
+) -> Res<Tri> {
     let (mut t, mut fb) = (vec![0u64; words], vec![0u64; words]);
     for (w, &word) in dom.iter().enumerate() {
+        if w % WORDS_A_LOOK == WORDS_A_LOOK - 1 && Instant::now() > deadline {
+            return Err(Stop::TimedOut);
+        }
         let (mut m, mut ta, mut fa) = (word, 0u64, 0u64);
         while m != 0 {
             let low = m.isolate_lowest_one();
@@ -322,6 +337,7 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
 pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
     let c = q.c;
     let w = q.w;
+    let end = q.clock.deadline();
     Ok(match op {
         Op::Const(v) => {
             let all = q.all();
@@ -347,7 +363,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 .collect();
             Tri::new(t, f)
         }
-        Op::NameExact { matched, folded } => each(w, dom, |i| {
+        Op::NameExact { matched, folded } => each(w, end, dom, |i| {
             let t = c.p_exact_names[i];
             let is_name = if t < 0 {
                 NUL
@@ -379,7 +395,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             mark_into(&mut nt, c.p_flavor_front_phrase, dom);
             let vf = holding(q, &nf, folded)?;
             let vt = holding(q, &nt, typed)?;
-            each(w, dom, |i| {
+            each(w, end, dom, |i| {
                 let in_name = and3(
                     of_id(c.p_folded_name[i], |id| get(&vf, id)),
                     of_id(c.p_name_phrase[i], |id| get(&vt, id)),
@@ -422,7 +438,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             } else {
                 Vec::new()
             };
-            each(w, dom, |i| {
+            each(w, end, dom, |i| {
                 let in_name = of_id(c.p_folded_name[i], |id| get(&vf, id));
                 let (mut name_matches, mut test) = (in_name, T);
                 if *more {
@@ -453,7 +469,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             } else {
                 matching(q, &marked(col, dom, q.strings()), m)?
             };
-            each(w, dom, |i| Ok(of_id(col[i], |id| get(&val, id))))?
+            each(w, end, dom, |i| Ok(of_id(col[i], |id| get(&val, id))))?
         }
         Op::Faces { col, at, m } => {
             let loaded = q.loaded;
@@ -472,7 +488,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 let val = matching(q, &tuple_strings(q, &need_t), m)?;
                 tuples_holding(q, &need_t, &val)
             };
-            each(w, dom, |i| {
+            each(w, end, dom, |i| {
                 Ok(tri(col[i] >= 0 && get(&val_t, col[i] as usize)))
             })?
         }
@@ -513,7 +529,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 }
             }
             let v_front = matching(q, &n_front, m)?;
-            each(w, dom, |i| {
+            each(w, end, dom, |i| {
                 let first = first_flavor(i);
                 Ok(if first < 0 || !get(&v_first, first as usize) {
                     F
@@ -532,7 +548,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             let also_a = memmem::Finder::new(b"~ is also a");
             let mut clock = std::mem::replace(&mut q.clock, Clock::new(Duration::ZERO));
             let qr = &*q;
-            let r = each(w, dom, |i| {
+            let r = each(w, end, dom, |i| {
                 let a = of_id(c.p_type_line[i], |id| get(&lines, id));
                 let tt = c.p_f_tilde[i];
                 let b = if tt < 0 {
@@ -558,7 +574,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             q.clock = clock;
             r?
         }
-        Op::TupleHas { col, id } => each(w, dom, |i| {
+        Op::TupleHas { col, id } => each(w, end, dom, |i| {
             Ok(if col[i] < 0 {
                 NUL
             } else {
@@ -568,7 +584,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                         .any(|&x| i64::from(x) == *id))
             })
         })?,
-        Op::ColourId(table) => each(w, dom, |i| {
+        Op::ColourId(table) => each(w, end, dom, |i| {
             let v = c.p_color_identity[i];
             Ok(if v < 0 {
                 NUL
@@ -576,7 +592,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 tri(table[(v & 255) as usize])
             })
         })?,
-        Op::Produced(table) => each(w, dom, |i| {
+        Op::Produced(table) => each(w, end, dom, |i| {
             let v = c.p_produced_mana[i];
             Ok(if v < 0 {
                 NUL
@@ -584,7 +600,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 tri(table[(v & 255) as usize])
             })
         })?,
-        Op::ColourFaces(table) => each(w, dom, |i| {
+        Op::ColourFaces(table) => each(w, end, dom, |i| {
             Ok(tri(q
                 .ntuple(c.p_face_colors[i])
                 .iter()
@@ -598,7 +614,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             let mut memo = Memo::new(q.tuples());
             let mut scratch = std::mem::take(&mut q.scratch);
             let qr = &*q;
-            let r = each(w, dom, |i| {
+            let r = each(w, end, dom, |i| {
                 let t = c.p_f_cost[i];
                 if t < 0 {
                     return Ok(F);
@@ -626,7 +642,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             q.scratch = scratch;
             r?
         }
-        Op::Side { side, by } => each(w, dom, |i| {
+        Op::Side { side, by } => each(w, end, dom, |i| {
             let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
                 !v.is_nan()
                     && match by.against {
@@ -636,21 +652,21 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             });
             Ok(tri(hit))
         })?,
-        Op::MvParity { rem, neg } => each(w, dom, |i| {
+        Op::MvParity { rem, neg } => each(w, end, dom, |i| {
             let hit = q.ntuple(c.p_f_mv[i]).iter().any(|&mv| {
                 let r = mv - 2.0 * (mv / 2.0).trunc();
                 !mv.is_nan() && if *neg { r != *rem } else { r == *rem }
             });
             Ok(tri(hit))
         })?,
-        Op::Num { col, by } => each(w, dom, |i| Ok(compare(q, by, i, num_col(q, *col, i))))?,
+        Op::Num { col, by } => each(w, end, dom, |i| Ok(compare(q, by, i, num_col(q, *col, i))))?,
         Op::Date { cmp, first, last } => {
             let bound = if matches!(cmp, Cmp::Lt | Cmp::Ge) {
                 *first
             } else {
                 *last
             };
-            each(w, dom, |i| {
+            each(w, end, dom, |i| {
                 let d = c.p_released[i];
                 let inside = d >= *first && d <= *last;
                 Ok(tri(match cmp {
@@ -660,7 +676,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 }))
             })?
         }
-        Op::SetIn(codes) => each(w, dom, |i| Ok(tri(codes.contains(&c.p_set_code[i]))))?,
+        Op::SetIn(codes) => each(w, end, dom, |i| Ok(tri(codes.contains(&c.p_set_code[i]))))?,
         Op::CardsWhose(sub) => {
             let shown = c.bits_shown.to_vec();
             let r = eval_op(q, sub, &shown)?;
@@ -670,9 +686,9 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                     passes[c.p_card[i] as usize] = true;
                 }
             }
-            each(w, dom, |i| Ok(tri(passes[c.p_card[i] as usize])))?
+            each(w, end, dom, |i| Ok(tri(passes[c.p_card[i] as usize])))?
         }
-        Op::OwnSetIn(sets) => each(w, dom, |i| {
+        Op::OwnSetIn(sets) => each(w, end, dom, |i| {
             let set = c.p_own_set[i];
             Ok(tri(set >= 0 && sets.get(set as usize) == Some(&true)))
         })?,
@@ -680,7 +696,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             rarity,
             sld,
             left_out,
-        } => each(w, dom, |i| {
+        } => each(w, end, dom, |i| {
             let r = c.p_rarity[i];
             if *rarity < 0 || i64::from(r) != *rarity {
                 return Ok(if r < 0 { NUL } else { F });
@@ -706,7 +722,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                         }
                     }
                 }
-                each(w, dom, |i| Ok(tri(get(&hit, i))))?
+                each(w, end, dom, |i| Ok(tri(get(&hit, i))))?
             } else {
                 let mut cards = vec![false; c.card_key.len()];
                 for (t, _) in named.iter().enumerate().filter(|(_, n)| **n) {
@@ -716,12 +732,12 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                         cards[card as usize] = true;
                     }
                 }
-                each(w, dom, |i| {
+                each(w, end, dom, |i| {
                     Ok(tri(c.p_oracle_null[i] == 0 && cards[c.p_card[i] as usize]))
                 })?
             }
         }
-        Op::Price { col, by } => each(w, dom, |i| {
+        Op::Price { col, by } => each(w, end, dom, |i| {
             let cents = col[i];
             Ok(if cents < 0 {
                 F
@@ -729,7 +745,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 compare(q, by, i, Some(cents as f64 / 100.0))
             })
         })?,
-        Op::OracleId(want) => each(w, dom, |i| {
+        Op::OracleId(want) => each(w, end, dom, |i| {
             Ok(tri(c.p_oracle_null[i] == 0
                 && want.is_some_and(|u| {
                     c.card_key[c.p_card[i] as usize] == u
@@ -739,7 +755,9 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             let all = q.all();
             Tri::new(all, q.zeros())
         }
-        Op::Lang(Some(code)) => each(w, dom, |i| Ok(of_id(c.p_lang[i], |l| l as i64 == *code)))?,
+        Op::Lang(Some(code)) => each(w, end, dom, |i| {
+            Ok(of_id(c.p_lang[i], |l| l as i64 == *code))
+        })?,
         Op::PFinish(_) | Op::PLang(_) | Op::PUsd(_) | Op::PShopPrice(_) | Op::PShop(_) => {
             return fail("a pair op on the printing side");
         }
@@ -756,7 +774,7 @@ pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
             compare(q, by, i, Some(cents as f64 / 100.0))
         }
     };
-    each(q.wl, ldom, |l| {
+    each(q.wl, q.clock.deadline(), ldom, |l| {
         Ok(match op {
             Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
             Op::PLang(None) => T,
@@ -776,4 +794,28 @@ pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
             _ => return fail("a printing op on the pair side"),
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stops_a_scan_past_its_deadline() {
+        let dom = vec![u64::MAX; 4 * WORDS_A_LOOK];
+        let past = Instant::now() - Duration::from_millis(1);
+        let mut seen = 0;
+        let stopped = each(dom.len(), past, &dom, |_| {
+            seen += 1;
+            Ok(T)
+        });
+        assert_eq!(stopped.err(), Some(Stop::TimedOut));
+        assert_eq!(seen, 64 * (WORDS_A_LOOK - 1));
+        let later = Instant::now() + Duration::from_secs(60);
+        let done = each(dom.len(), later, &dom, |i| {
+            Ok(if i % 2 == 0 { T } else { F })
+        })
+        .unwrap();
+        assert_eq!(ones(&done.t).count(), 32 * dom.len());
+    }
 }

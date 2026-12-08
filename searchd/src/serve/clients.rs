@@ -3,10 +3,15 @@
 //! it. One thread for every client, not one each, keeps the daemon's memory flat however
 //! many connect: each thread that allocates gets a malloc arena of its own, and an arena
 //! keeps what it once held.
+//!
+//! A connection from another user is closed at once unless the daemon serves any user.
+//! Past MAX_CLIENTS connections a new one is closed at once too, and one that leaves half
+//! a frame unsent for PARTIAL_FRAME_TIMEOUT is closed.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixListener as StdListener;
+use std::panic::{self, AssertUnwindSafe};
 use std::process;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -28,11 +33,20 @@ const LISTENER: Token = Token(0);
 const WAKER: Token = Token(1);
 /// A client with this many reply bytes it hasn't read isn't read from until it catches up.
 const BACKLOG: usize = 1 << 20;
+/// The most connections served at once.
+pub(super) const MAX_CLIENTS: usize = if cfg!(test) { 4 } else { 1024 };
+/// How long a client may leave a frame half sent.
+pub(super) const PARTIAL_FRAME_TIMEOUT: Duration =
+    Duration::from_millis(if cfg!(test) { 200 } else { 30_000 });
+/// How often connections are looked over for half-sent frames.
+const SWEEP_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 
-/// A request for the workers, and the connection its reply goes to.
+/// A request for the workers, the connection its reply goes to, and when it was queued:
+/// its time limit counts from then.
 struct Job {
     to: Token,
     req: Value,
+    queued: Instant,
 }
 
 /// Where workers (and a reload) send their replies: the connection thread, woken for each.
@@ -65,6 +79,8 @@ struct Client {
     ended: bool,
     broken: bool,
     interest: Option<Interest>,
+    /// When the client last sent bytes or took some of its replies.
+    last_active: Instant,
 }
 
 /// What a client's next frame holds.
@@ -113,10 +129,18 @@ impl Client {
 
     /// A client that went away loses its replies, nothing else.
     fn wrote(&mut self, written: io::Result<usize>) -> usize {
-        written.unwrap_or_else(|_| {
-            self.broken = true;
-            0
-        })
+        match written {
+            Ok(n) => {
+                if n > 0 {
+                    self.last_active = Instant::now();
+                }
+                n
+            }
+            Err(_) => {
+                self.broken = true;
+                0
+            }
+        }
     }
 
     /// Reads all that has come, or up to a longest frame's worth.
@@ -128,7 +152,10 @@ impl Client {
                     self.ended = true;
                     return;
                 }
-                Ok(n) => self.inbox.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    self.inbox.extend_from_slice(&chunk[..n]);
+                    self.last_active = Instant::now();
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
                 Err(_) => {
@@ -137,6 +164,19 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// The client sent part of a frame, then nothing for too long while this thread
+    /// waited on the rest.
+    fn stalled(&self) -> bool {
+        !self.inbox.is_empty()
+            && !self.ended
+            && self.unsent() < BACKLOG
+            && self.last_active.elapsed() > PARTIAL_FRAME_TIMEOUT
+            && self
+                .inbox
+                .first_chunk::<4>()
+                .is_none_or(|len| self.inbox.len() < 4 + u32::from_le_bytes(*len) as usize)
     }
 
     /// The next whole frame, taken off the inbox.
@@ -203,7 +243,11 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
     let pool = {
         let (state, replies) = (state.clone(), replies.clone());
         Pool::new(state.threads, state.max_queue, move |_, job: Job| {
-            let reply = handle::work(&state, &job.req);
+            // a bug in one request answers it, and leaves the worker and its client be
+            let reply = panic::catch_unwind(AssertUnwindSafe(|| {
+                handle::work(&state, &job.req, job.queued)
+            }))
+            .unwrap_or_else(|_| error_reply(job.req.get("id"), "internal error", ""));
             state.served.fetch_add(1, Ordering::Relaxed);
             replies.send(job.to, reply);
         })?
@@ -218,13 +262,19 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
         stopping: false,
     };
     let mut events = Events::with_capacity(256);
+    let mut swept = Instant::now();
     while !clients.stopping {
-        let idle = (!idle_exit.is_zero() && clients.clients.is_empty())
-            .then(|| idle_exit.saturating_sub(clients.quiet_since.elapsed()));
-        if idle.is_some_and(|left| left.is_zero()) {
-            break;
-        }
-        match poll.poll(&mut events, idle) {
+        let wait = if clients.clients.is_empty() {
+            let idle = (!idle_exit.is_zero())
+                .then(|| idle_exit.saturating_sub(clients.quiet_since.elapsed()));
+            if idle.is_some_and(|left| left.is_zero()) {
+                break;
+            }
+            idle
+        } else {
+            Some(SWEEP_EVERY)
+        };
+        match poll.poll(&mut events, wait) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             polled => polled?,
         }
@@ -234,6 +284,10 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
                 WAKER => clients.deliver(&replies_rx, poll.registry()),
                 token => clients.on_event(token, event, poll.registry()),
             }
+        }
+        if swept.elapsed() >= SWEEP_EVERY {
+            clients.sweep(poll.registry());
+            swept = Instant::now();
         }
     }
     // Stopping: close every connection, then wait for the jobs running.
@@ -252,6 +306,11 @@ impl Clients {
                 // the next connection
                 Err(_) => return,
             };
+            // dropping the stream closes the connection unread
+            let owner = peer::peer_of(&stream).is_ok_and(|p| p.uid == self.state.owner);
+            if (!owner && !self.state.allow_any_user) || self.clients.len() >= MAX_CLIENTS {
+                continue;
+            }
             let token = Token(self.next);
             self.next += 1;
             if registry
@@ -260,7 +319,6 @@ impl Clients {
             {
                 continue;
             }
-            let owner = peer::peer_of(&stream).is_ok_and(|p| p.uid == self.state.owner);
             let client = Client {
                 stream,
                 owner,
@@ -271,6 +329,7 @@ impl Clients {
                 ended: false,
                 broken: false,
                 interest: Some(Interest::READABLE),
+                last_active: Instant::now(),
             };
             self.clients.insert(token, client);
         }
@@ -283,10 +342,26 @@ impl Clients {
         if event.is_writable() {
             client.flush();
         }
-        if event.is_readable() || event.is_read_closed() {
-            self.read(token);
-        }
+        // also after a flush alone: it may bring the client back under its backlog, and the
+        // frames already in its inbox bring no event of their own
+        self.read(token);
         self.settle(token, registry);
+    }
+
+    /// Closes the connections that left a frame half sent for too long.
+    fn sweep(&mut self, registry: &Registry) {
+        let stalled: Vec<Token> = self
+            .clients
+            .iter()
+            .filter(|(_, client)| client.stalled())
+            .map(|(&token, _)| token)
+            .collect();
+        for token in stalled {
+            if let Some(client) = self.clients.get_mut(&token) {
+                client.broken = true;
+            }
+            self.settle(token, registry);
+        }
     }
 
     /// Reads a client's frames and answers or queues each, while its unread replies stay
@@ -342,7 +417,11 @@ impl Clients {
                     ),
                 }
             }
-            _ => match self.pool.submit(Job { to: token, req }) {
+            _ => match self.pool.submit(Job {
+                to: token,
+                req,
+                queued: Instant::now(),
+            }) {
                 Ok(()) => self.wait_on(token),
                 Err(Busy(job)) => self.answer(
                     token,
