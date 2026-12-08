@@ -60,33 +60,33 @@ NoSnap == [gen |-> 0, cid |-> 0]
 NoReply == [kind |-> "none", gen |-> 0, cid |-> 0]
 NoWriter == <<"none", 0>>
 
-\* A search ends in one of these. "postgres" means throughDaemon returned
-\* undefined, so Postgres answered the whole search.
+\* "postgres" means throughDaemon returned undefined, so Postgres answered
+\* the whole search.
 Ended == {"answered", "postgres", "timedOut"}
 
 VARIABLES
     clock,      \* what format::now_ms() reads now
     disk,       \* the snapshot file at the --out path
     written,    \* every snapshot ever written: history for the invariants
-    nextCid,    \* the cid the next write gets
+    nextCid,
     lock,       \* who holds <path>.lock (format::lock)
-    wpc,        \* where each writer is
+    wpc,
     up,         \* the daemon process runs
     current,    \* the snapshot it serves (State.current)
     asked,      \* writers whose reload request waits for state.reloading
     opened,     \* writer -> snapshot a reload thread opened but hasn't stored
     newest,     \* the highest generation the daemon has served: history
-    stops,      \* how many times the daemon stopped
-    drops,      \* how many times the client's socket closed
+    stops,
+    drops,
     slot,       \* SearchDaemon.tables: 0, or the id of the cached promise
     promise,    \* each tables promise: its state and the snapshot it read
-    metaReads,  \* how many tables promises the client made
-    pc,         \* where each search is
+    metaReads,
+    pc,
     attempt,    \* withTables' attempt
     reading,    \* the promise id the search awaits or got its tables from
     tables,     \* the snapshot whose tables the search compiled against
     step,       \* how many calls of this attempt got an ok reply
-    reply,      \* a reply on its way back to the search
+    reply,
     used,       \* the cids of the ok replies this attempt used
     floor       \* newest when the search began
 
@@ -194,8 +194,6 @@ AsksReload(w) ==
     /\ UNCHANGED <<up, current, opened, newest, stops, drops, clientVars>>
 
 -----------------------------------------------------------------------------
-(* The daemon.                                                              *)
-
 NoReloadOpen == \A w \in Writers : opened[w] = NoSnap
 
 \* A reload thread takes state.reloading and opens the file at the path.
@@ -219,7 +217,7 @@ ReloadStores(w) ==
     /\ UNCHANGED <<up, asked, stops, drops, clientVars>>
 
 \* DaemonConnection.end: every waiting call fails, and onClose clears
-\* SearchDaemon.tables. A promise that already resolved keeps its tables.
+\* SearchDaemon.tables.
 ClientSocketCloses ==
     /\ promise' = [i \in 1..MaxMetaReads |->
                      IF promise[i].st = "pending"
@@ -366,7 +364,7 @@ TimesOut(s) ==
     /\ reply' = [reply EXCEPT ![s] = NoReply]
     /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, step, used, floor>>
 
-\* Nothing left to do. Keeps TLC from calling the end a deadlock.
+\* Keeps TLC from calling the end a deadlock.
 Finished ==
     /\ \A s \in Searches : pc[s] \in Ended
     /\ \A w \in Writers : wpc[w] = "done"
@@ -391,11 +389,8 @@ Spec == Init /\ [][Next]_vars
 SearchSymmetry == Permutations(Searches)
 
 -----------------------------------------------------------------------------
-(* The properties.                                                          *)
-
 \* A search the daemon answered used replies from the one snapshot whose
-\* tables it compiled against. A mix maps shop and rule numbers from one
-\* snapshot onto another's data.
+\* tables it compiled against.
 OneSnapshotPerAnswer ==
     \A s \in Searches : pc[s] = "answered" => used[s] = {tables[s].cid}
 
@@ -404,8 +399,7 @@ OneSnapshotPerAnswer ==
 NoOlderThanServed ==
     \A s \in Searches : pc[s] = "answered" => tables[s].gen >= floor[s]
 
-\* Two snapshots with one generation hold the same data. The gen check
-\* means nothing without it.
+\* Two snapshots with one generation hold the same data.
 GenerationNamesOneSnapshot ==
     \A a, b \in written : a.gen = b.gen => a.cid = b.cid
 

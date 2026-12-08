@@ -280,7 +280,6 @@ export default defineConfig({
   options: { reportUnusedDisableDirectives: "warn" },
   settings: { "design-system": { primitives: ["src/components/ui", "@ui-sdk/react/"] } },
   ignorePatterns: [
-    // Skills come from outside or hold only docs; .claude/skills links to the same folder.
     ".agents/skills/**",
     ".claude/skills/**",
     ".claude/worktrees/**",

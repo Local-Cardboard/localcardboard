@@ -292,12 +292,8 @@ describe("lcb-verify.sh", () => {
   });
 
   describe("with a search daemon", () => {
-    // Answers like lcb-search: a length-prefixed JSON reply to each request, with the
-    // served count read before it counts the request it answers. Run with "ask <n>",
-    // it is a client that sends n requests instead.
-    const fakeDaemon = `
+    const framing = `
       const net = require("node:net");
-      const [path, mode, count] = process.argv.slice(2);
       const frame = (value) => {
         const body = Buffer.from(JSON.stringify(value));
         const head = Buffer.alloc(4);
@@ -314,27 +310,28 @@ describe("lcb-verify.sh", () => {
             got = got.subarray(4 + length);
           }
         });
-      };
-      if (mode === "ask") {
-        let left = Number(count);
-        const socket = net.connect({ path });
-        socket.on("connect", () => {
-          for (let id = 1; id <= left; id++) socket.write(frame({ id, op: "search" }));
-        });
-        onFrames(socket, () => --left === 0 && socket.end());
-      } else {
-        let served = 0;
-        net.createServer((socket) =>
-          onFrames(socket, ({ id }) => socket.write(frame({ id, ok: true, served: served++ }))),
-        ).listen(path);
-      }`;
+      };`;
+    const fakeDaemon = `${framing}
+      let served = 0;
+      net.createServer((socket) =>
+        onFrames(socket, ({ id }) => socket.write(frame({ id, ok: true, served: served++ }))),
+      ).listen(process.argv[2]);`;
+    const fakeClient = `${framing}
+      const [path, count] = process.argv.slice(2);
+      let left = Number(count);
+      const socket = net.connect({ path });
+      socket.on("connect", () => {
+        for (let id = 1; id <= left; id++) socket.write(frame({ id, op: "search" }));
+      });
+      onFrames(socket, () => --left === 0 && socket.end());`;
     const socket = () => join(runFolder(), "search.sock");
     const evidence = (file: string) => readFileSync(join(runFolder(), "evidence", file), "utf8");
 
     beforeEach(() => {
       mkdirSync(runFolder(), { recursive: true });
-      writeFileSync(join(runFolder(), "state"), "DAEMON=on\n");
+      writeFileSync(join(runFolder(), "state"), "SEARCH_VIA=daemon\n");
       writeFileSync(join(folder, "daemon.cjs"), fakeDaemon);
+      writeFileSync(join(folder, "client.cjs"), fakeClient);
     });
 
     it("sends commands to its socket, and says so to a shell", () => {
@@ -350,9 +347,8 @@ describe("lcb-verify.sh", () => {
     it("notes in the evidence how many requests the daemon answered during a command, or that it wasn't answering", () => {
       const ask = (requests: number) => [
         process.execPath,
-        join(folder, "daemon.cjs"),
+        join(folder, "client.cjs"),
         socket(),
-        "ask",
         String(requests),
       ];
       expect(run(["down", "--", "true"]).code).toBe(0);
@@ -393,7 +389,7 @@ describe("lcb-verify.sh", () => {
       const daemon = startSite(root);
       const members = [...group(site), ...group(daemon)];
       expect(members).toHaveLength(4);
-      launched(site, `DAEMON=on\nDAEMON_PID=${daemon}\nBROWSER=on\n`);
+      launched(site, `SEARCH_VIA=daemon\nDAEMON_PID=${daemon}\nBROWSER=on\n`);
       for (const file of [
         "search.sock",
         "search.sock.lock",
@@ -709,7 +705,7 @@ exit 0
   it("doctor fails while the run's search daemon is down, and says Postgres answers instead", () => {
     expect(lcbVerify(["launch"]).code).toBe(0);
     const run = join(folder, "runs", name);
-    writeFileSync(join(run, "state"), "DAEMON=on\n", { flag: "a" });
+    writeFileSync(join(run, "state"), "SEARCH_VIA=daemon\n", { flag: "a" });
     const doctor = lcbVerify(["doctor"]);
     expect(doctor.code).toBe(1);
     expect(doctor.stdout).toContain(

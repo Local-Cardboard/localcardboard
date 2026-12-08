@@ -56,10 +56,10 @@ stamp() {
     "$DB" "$(git -C "$ROOT" rev-parse --short HEAD)" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
 }
 
-# A process this checkout started: it still runs, from this checkout.
-ours() { [ -n "$1" ] && [ -d "/proc/$1" ] && [ "$(readlink "/proc/$1/cwd")" = "$ROOT" ]; }
-web_alive() { ours "$(state WEB_PID)"; }
-daemon_alive() { ours "$(state DAEMON_PID)"; }
+runs_from_checkout() { [ -n "$1" ] && [ -d "/proc/$1" ] && [ "$(readlink "/proc/$1/cwd")" = "$ROOT" ]; }
+web_alive() { runs_from_checkout "$(state WEB_PID)"; }
+daemon_alive() { runs_from_checkout "$(state DAEMON_PID)"; }
+uses_daemon() { [ "$(state SEARCH_VIA)" = daemon ]; }
 
 # Starts a command in a session of its own, whose leader writes its PID before becoming
 # the command, so cleanup can stop that whole process group and nothing else. Every
@@ -95,17 +95,11 @@ stop_group() {
   fi
 }
 
-# The settings every app command and the dev site get: the run's database, and the run's
-# search daemon once one was started, even while it is stopped, which is how Postgres's
-# fallback gets proved.
 app_env() {
   APP_ENV=(DATABASE_URL="$URL")
-  [ -z "$(state DAEMON)" ] || APP_ENV+=(LCB_SEARCH_SOCKET="$SOCKET")
+  if uses_daemon; then APP_ENV+=(LCB_SEARCH_SOCKET="$SOCKET"); fi
 }
 
-# Asks the run's search daemon one control question (ping or stats) and prints the named
-# fields of its reply, separated by spaces. The daemon frames each message with its
-# length as 4 bytes, little-endian.
 daemon_ask() {
   node -e '
     const [path, op, ...fields] = process.argv.slice(1);
@@ -131,6 +125,12 @@ daemon_ask() {
       console.log(fields.map((field) => reply[field]).join(" "));
       socket.end();
     });' "$SOCKET" "$@"
+}
+
+served_since() {
+  local now
+  now=$(daemon_ask stats served 2>/dev/null) || return 1
+  echo $((now - $1 - 1))
 }
 
 # createdb -T refuses while another session is connected to the source, and only
@@ -216,7 +216,6 @@ launch() {
     done
   fi
   set_state HEAD "$(git -C "$ROOT" rev-parse HEAD)"
-  # The daemon first, so the dev site starts with its socket.
   if [ "$daemon" = 1 ]; then start_daemon; fi
   if [ "$web" = 1 ]; then start_web; fi
   doctor
@@ -240,7 +239,7 @@ start_web() {
   app_env
   set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" npx next dev -H 127.0.0.1 -p "$port")"
   set_state WEB_PORT "$port"
-  set_state WEB_SEARCH "$([ -n "$(state DAEMON)" ] && echo daemon || echo postgres)"
+  set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
   curl -sf -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 "http://127.0.0.1:$port/" ||
     die "the dev site didn't answer on port $port: see $RUN_DIR/web.log"
   say "dev site ready at http://127.0.0.1:$port"
@@ -269,7 +268,7 @@ start_daemon() {
     waited=$((waited + 1))
     [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
-  set_state DAEMON on
+  set_state SEARCH_VIA daemon
   say "search daemon ready on $SOCKET (snapshot generation $(daemon_ask ping generation))"
 }
 
@@ -297,7 +296,7 @@ daemon() {
     ;;
   stop)
     stop_daemon
-    if [ -n "$(state DAEMON)" ]; then
+    if uses_daemon; then
       say "this run still sends searches to $SOCKET, so Postgres answers them with a warning ('daemon start' starts it again)"
     fi
     ;;
@@ -313,7 +312,7 @@ daemon() {
 }
 
 daemon_status() {
-  if [ -z "$(state DAEMON)" ]; then
+  if ! uses_daemon; then
     say "search     Postgres only ('launch --daemon' adds the search daemon)"
     return 0
   fi
@@ -387,7 +386,7 @@ doctor() {
     port=$(state WEB_PORT)
     if web_alive && curl -sf -o /dev/null "http://127.0.0.1:$port/"; then
       say "dev site   http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), searching on $(state WEB_SEARCH)"
-      if [ -n "$(state DAEMON)" ] && [ "$(state WEB_SEARCH)" != daemon ]; then
+      if uses_daemon && [ "$(state WEB_SEARCH)" != daemon ]; then
         say "           STARTED BEFORE THE DAEMON: it never asks it; run 'cleanup', then 'launch --daemon --web'"
         bad=1
       fi
@@ -414,18 +413,17 @@ run() {
   node "$ROOT/src/tools/card-database-tests.mjs" "$@" ||
     die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
   need_launch
-  local file code=0 before="" after answered_by
+  local file code=0 before="" answered answered_by
   file="$(next_stem "$label").txt"
-  if [ -n "$(state DAEMON)" ]; then before=$(daemon_ask stats served 2>/dev/null) || before=""; fi
+  if uses_daemon; then before=$(daemon_ask stats served 2>/dev/null) || before=""; fi
   local out err
   out=$(mktemp) err=$(mktemp)
   app_env
   (cd "$ROOT" && exec env "${APP_ENV[@]}" "$@") >"$out" 2>"$err" || code=$?
-  if [ -z "$(state DAEMON)" ]; then
+  if ! uses_daemon; then
     answered_by="none in this run, so Postgres answers every search"
-  elif [ -n "$before" ] && after=$(daemon_ask stats served 2>/dev/null); then
-    # The daemon counts the first stats question once it has answered it.
-    answered_by="answered $((after - before - 1)) requests during this command"
+  elif [ -n "$before" ] && answered=$(served_since "$before"); then
+    answered_by="answered $answered requests during this command"
   else
     answered_by="not answering on $SOCKET, so Postgres answered any search (or it failed, with LCB_SEARCH_FALLBACK=off)"
   fi
@@ -478,8 +476,6 @@ page() {
   [ "$status" = 200 ]
 }
 
-# One agent-browser command in the run's own browser session, kept as evidence like any
-# other command. `open` takes a path on the run's dev site.
 browser() {
   [ $# -gt 0 ] || die "browser takes agent-browser's arguments, such as: browser open /prototypes/landing"
   web_alive || die "the dev site isn't running: 'launch --web'"
@@ -534,7 +530,7 @@ launch | doctor | run | search | sql | page | browser | shot | daemon | cleanup)
   "$command" "$@"
   ;;
 env)
-  if [ -n "$(state DAEMON)" ]; then
+  if uses_daemon; then
     say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET=$SOCKET"
   else
     say "export PGHOST=$PGHOST DATABASE_URL=$URL"

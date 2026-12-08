@@ -30,8 +30,7 @@
     "test/scryfall-tripwire.ts",
     "test/scryfall-waiting-command.ts",
   ],
-  // Knip's own project, never the agent skills, and in production mode none of the tests'
-  // helpers.
+  // Knip's own project, and in production mode none of the tests' helpers.
   "project": [
     "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!",
     "!test/**!",

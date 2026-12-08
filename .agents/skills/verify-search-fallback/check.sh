@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Model-checks how a search reaches the search daemon's snapshots. SKILL.md reads the result.
+# Model-checks how a search reaches the search daemon's snapshots.
 #
 #   check.sh            check the model, and that the code it describes hasn't moved
 #   check.sh --mutants  check that each break in mutants.tsv still makes TLC fail
@@ -16,7 +16,7 @@ repo=$(git -C "$here" rev-parse --show-toplevel)
 cache="${LCB_VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback}"
 log="$cache/last-tlc.out"
 
-# Pinned tools. v1.8.0 of tla2tools.jar is a rolling build, so this stays on v1.7.4.
+# v1.8.0 of tla2tools.jar is a rolling build, so this stays on v1.7.4.
 TLA_VERSION=1.7.4
 TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 JRE_VERSION=21.0.5_11
@@ -27,14 +27,15 @@ case "$(uname -s)-$(uname -m)" in
   *) JRE_ARCH="" ;;
 esac
 
-fetch() { # url sha256 destination
-  curl -fsSL --retry 3 -o "$3.part" "$1"
-  if ! echo "$2  $3.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
-    rm -f "$3.part"
-    echo "check.sh: $1 doesn't match its pinned checksum" >&2
+fetch() {
+  local url=$1 sha=$2 dest=$3
+  curl -fsSL --retry 3 -o "$dest.part" "$url"
+  if ! echo "$sha  $dest.part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+    rm -f "$dest.part"
+    echo "check.sh: $url doesn't match its pinned checksum" >&2
     exit 3
   fi
-  mv "$3.part" "$3"
+  mv "$dest.part" "$dest"
 }
 
 install_tools() {
@@ -65,10 +66,10 @@ install_tools() {
   fi
 }
 
-# Runs TLC on the model in folder $1, writing its output to $2.
 tlc() {
-  (cd "$1" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
-    -metadir "$1/states" -config SearchSnapshots.cfg SearchSnapshots.tla) >"$2" 2>&1 || true
+  local dir=$1 out=$2
+  (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
+    -metadir "$dir/states" -config SearchSnapshots.cfg SearchSnapshots.tla) >"$out" 2>&1 || true
 }
 
 scratch_copy() {
@@ -85,66 +86,7 @@ install_tools
 if [ "${1:-}" = "--chart" ]; then
   out="${2:?check.sh --chart needs a new folder outside the repo}"
   mkdir "$out"
-  cp "$here/SearchSnapshots.tla" "$here/SearchSnapshots.cfg" "$here/Chart.cfg" "$out/"
-  # A view module for /statechart. It lives here, not as a file in the repo, so Knip
-  # doesn't report an unused .mjs.
-  cat >"$out/view.mjs" <<'EOF'
-const search = (v, s) => {
-  const pc = v.pc[s];
-  const tables = v.tables[s];
-  if (pc === "idle") return "Not searching";
-  if (pc === "needTables" || pc === "waitTables") return "Reading the tables";
-  if (pc === "compiled" || pc === "waitReply") {
-    return tables.cid === v.current.cid
-      ? "Searching, tables match the daemon"
-      : "Searching, tables older than the daemon";
-  }
-  if (pc === "answered") return "The daemon answered";
-  if (pc === "postgres") return "Postgres answered";
-  return "Timed out";
-};
-
-const snapshot = (v) => {
-  if (!v.up) return "Daemon stopped";
-  if (v.disk.cid !== v.current.cid) return "New file written, daemon on the old one";
-  return v.current.cid === 1 ? "Daemon on the first snapshot" : "Daemon on a newer snapshot";
-};
-
-export const title = "A search while the snapshot is rewritten";
-
-export const state = (v) => {
-  const searches = Object.keys(v.pc).sort();
-  const regions = searches.map((s) => [searches.length > 1 ? `Search ${s}` : "Search", search(v, s)]);
-  return { ...Object.fromEntries(regions), Snapshot: snapshot(v) };
-};
-
-const labels = {
-  ClockTicks: "the clock moves on",
-  ClockStepsBack: "the clock steps back",
-  TakesLock: "a writer takes the snapshot lock",
-  WritesSnapshot: "a writer renames a new snapshot over the file",
-  ReleasesLock: "the writer releases the lock",
-  AsksReload: "the writer asks the daemon to reload",
-  ReloadOpens: "the daemon opens the file at the path",
-  ReloadStores: "the daemon swaps to the file it opened",
-  DaemonStops: "the daemon stops",
-  DaemonStarts: "the daemon starts on the file",
-  SearchStarts: "a player searches",
-  ReadsTables: "the client asks for the tables",
-  TablesArrive: "the tables arrive",
-  GetsTables: "the client compiles the search",
-  SendsCall: "the client sends a call",
-  GetsOkReply: "the daemon answers the call",
-  GetsStaleReply: "the daemon refuses: stale generation",
-  TablesFail: "the tables read fails",
-  FallsBack: "the daemon is busy or slow",
-  TimesOut: "the search runs out of time",
-  SocketCloses: "the socket closes",
-  Finished: "nothing is left to do",
-};
-
-export const step = (action) => labels[action];
-EOF
+  cp "$here/SearchSnapshots.tla" "$here/SearchSnapshots.cfg" "$here/Chart.cfg" "$here/view.mjs" "$out/"
   echo "Wrote SearchSnapshots.tla, SearchSnapshots.cfg, Chart.cfg and view.mjs to $out"
   echo "Java: $java"
   echo "tla2tools.jar: $jar"
@@ -178,7 +120,6 @@ if [ "${1:-}" = "--mutants" ]; then
   exit "$missed"
 fi
 
-# Code facts: each line of code the model depends on must still be in its file.
 facts="$here/code-facts.tsv"
 squash() { tr -s '[:space:]' ' '; }
 drift=0
@@ -192,7 +133,6 @@ while IFS=$'\t' read -r part file snippet; do
 done <"$facts"
 [ "$drift" = 1 ] || echo "Code facts: all match the code."
 
-# Commits since the sync commit that touched the files the model describes.
 sync=$(sed -n 's/^- Sync commit: `\([0-9a-f]\{40\}\)`.*/\1/p' "$here/SKILL.md")
 mapfile -t covered < <(grep -v '^#' "$facts" | cut -f2 | sort -u)
 if [ -z "$sync" ] || ! git -C "$repo" cat-file -e "$sync^{commit}" 2>/dev/null; then
