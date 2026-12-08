@@ -31,7 +31,6 @@
     "searchd:test": "cargo test --manifest-path searchd/Cargo.toml",
     "searchd:snapshot": "tsx src/tools/searchd-snapshot.ts",
     "searchd:serve": "searchd/target/release/lcb-search serve",
-    "prove:search-text": "node --enable-source-maps src/tools/prove-search-text.mjs",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",
     "web:guidance": "DISABLE_TELEMETRY=1 modern-web-guidance"

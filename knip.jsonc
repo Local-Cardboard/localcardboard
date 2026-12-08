@@ -5,8 +5,7 @@
   // check lcb-verify.sh runs, the CI failure alert its workflow runs, shadcn's components
   // (a page picks from src/components/ui, so a component nobody uses yet still counts,
   // decision 89), and every command package.json runs, its git hooks' included, as
-  // production mode reads only its start script. The prover's .mjs builds its .ts with
-  // esbuild, which Knip can't follow.
+  // production mode reads only its start script.
   // Unmarked, for the tests alone: the fake downloads test/command.ts loads into an
   // import command with node --import, the tripwire test/scryfall-transport.test.ts loads
   // the same way, the process test/scryfall-pace.test.ts starts to take turns beside
@@ -23,7 +22,6 @@
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
     "src/tools/{pre-push,searchd-snapshot,suggest-bench,suggest-eval}.ts!",
-    "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
     "test/probe-scryfall-headers.ts",
@@ -49,19 +47,12 @@
   "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
   // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
-  "ignoreBinaries": [
-    "post-commit",
-    "post-checkout",
-    "post-merge",
-    "post-rewrite",
-    "openssl",
-    // The local Postgres test lock and the prover's record lock take the system's flock
-    // (src/tools/machine-lock.ts).
-    "flock",
-  ],
+  "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
-  "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],
+  // esbuild built the search text prover, which is gone: drop it with bun.lock in a change
+  // of its own.
+  "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs", "esbuild"],
   "ignoreIssues": {
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
     "src/db/migrate.ts": ["binaries"],
@@ -76,5 +67,9 @@
     // Reading a deck from a Moxfield link: nothing but tests calls it yet (LOC-58).
     "src/lib/http-client/moxfield.ts": ["files"],
     "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
+    // Since the search text prover went, only tests write a search back from its parts,
+    // and only the local Postgres test lock (test/local-postgres-lock.ts) takes this lock.
+    "src/lib/search/writer.ts": ["files"],
+    "src/tools/machine-lock.ts": ["files", "exports"],
   },
 }

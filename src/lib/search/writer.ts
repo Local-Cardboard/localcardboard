@@ -1,5 +1,4 @@
 import { isNegatingWord, readSyntax, SHORTHANDS, type Join, type Part, type Term } from "./reader";
-import { startsWithOf } from "./string-methods";
 
 export function writeSearch(root: Part | null): string {
   return root ? writePart(root, undefined) : "";
@@ -17,7 +16,7 @@ function writePart(part: Part, parentJoin: Join | undefined): string {
 
 function writeTerm(term: Term): string {
   const bare = writeBare(term);
-  const sign = startsWithOf(bare, "-") && !startsWithOf(bare, "--") ? "‑" : "-";
+  const sign = bare.startsWith("-") && !bare.startsWith("--") ? "‑" : "-";
   const minus = term.negated !== isNegatingWord(term.typed, term.comparison) ? sign : "";
   const text = minus + bare;
   if (readsBackAs(text, term)) return text;

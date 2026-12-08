@@ -1,12 +1,12 @@
 name: Nightly
 
 # Everything, once a day on main (decision 152): no path filter and no tree check. CI's full
-# job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, the
-# search text prover's deep scope, and the tests on PGlite. Each job that fails or runs past its timeout files its own Linear issue in
+# job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, and the
+# tests on PGlite. Each job that fails or runs past its timeout files its own Linear issue in
 # LCB's Triage.
 #
-# Deep and PGlite run on flex, which Blacksmith starts within 24 hours and its price page
-# puts at 60% of the price, so a break they find can show up a day late. timeout-minutes
+# PGlite runs on flex, which Blacksmith starts within 24 hours and its price page puts at
+# 60% of the price, so a break it finds can show up a day late. timeout-minutes
 # counts from a job's start, so it can be the job's measured time with margin: no push
 # waits on it.
 #
@@ -99,34 +99,6 @@ jobs:
       - name: Run every word
         run: npm run search -- --every-word
 
-  deep:
-    name: Deep scope
-    runs-on: blacksmith-8vcpu-ubuntu-2404;scheduling=flex
-    # 184 s on this runner for 118,752,606 texts in the planted run (Nov 30, 2026), and the
-    # scope grew by two thirds in the three days before.
-    timeout-minutes: 5
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Prove search text, deep scope
-        run: npm run prove:search-text -- --deep
-
   pglite:
     name: PGlite
     runs-on: blacksmith-4vcpu-ubuntu-2404;scheduling=flex
@@ -162,13 +134,13 @@ jobs:
   # passed. A run cancelled as a whole files nothing; a job that hit its timeout files.
   alert:
     name: Failure alert
-    needs: [ci, every-word, deep, pglite]
+    needs: [ci, every-word, pglite]
     if: "!cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
     strategy:
       fail-fast: false
       matrix:
         # Each job's name in GitHub's list of the run's jobs.
-        job: [CI / CI, Every word, Deep scope, PGlite]
+        job: [CI / CI, Every word, PGlite]
     permissions:
       actions: read
       checks: read
