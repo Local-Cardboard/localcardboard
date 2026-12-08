@@ -420,8 +420,6 @@ const paletteTypeRoles = {
   },
 };
 
-// Keyboard focus is an outline, which Windows high contrast mode keeps. A ring is a box
-// shadow, which that mode removes.
 const FOCUS_VARIANT = /(?:^|-)focus(?:-visible|-within)?$/;
 
 const paletteFocusOutline = {
@@ -507,8 +505,7 @@ function attributeOf(opening, name) {
   return opening.attributes.find((one) => one.type === "JSXAttribute" && one.name.name === name);
 }
 
-// An attribute's value when it is written out, as role="menu" or type={"checkbox"}.
-function attributeText(opening, name) {
+function literalAttribute(opening, name) {
   const value = attributeOf(opening, name)?.value;
   return staticText(value?.type === "JSXExpressionContainer" ? value.expression : value);
 }
@@ -639,8 +636,7 @@ function insideClassList(node) {
   return false;
 }
 
-// Each class list whole: a className, and a cn() or the like outside one.
-function eachClassList(check) {
+function eachOutermostClassList(check) {
   return {
     JSXAttribute(node) {
       if (isClassName(node)) check(node.value);
@@ -674,7 +670,7 @@ const forcedColorsShadows = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    return eachClassList((node) => {
+    return eachOutermostClassList((node) => {
       const strings = classTokens(node, context.sourceCode);
       const outlines = fallbacksIn(strings, isForcedOutline);
       for (const string of strings) {
@@ -715,7 +711,7 @@ const noHandRolledWidgets = {
       JSXOpeningElement(node) {
         const name = jsxName(node.name);
         if (!name || !/^[a-z]/.test(name)) return;
-        const role = attributeText(node, "role");
+        const role = literalAttribute(node, "role");
         if (!WIDGET_ROLES.has(role)) return;
         context.report({
           node,
@@ -751,7 +747,7 @@ const cardUsesShadowNotBorder = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    return eachClassList((node) => {
+    return eachOutermostClassList((node) => {
       const strings = unconditionalClassStrings(node).map((string) => ({
         node: string.node,
         bare: string.text
@@ -780,7 +776,7 @@ const overflowNeedsOverscrollContain = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    return eachClassList((node) => {
+    return eachOutermostClassList((node) => {
       const strings = classTokens(node, context.sourceCode);
       const contained = fallbacksIn(strings, (token) => OVERSCROLL_CONTAIN.test(utilityOf(token)));
       for (const string of strings) {
@@ -799,7 +795,6 @@ const overflowNeedsOverscrollContain = {
   },
 };
 
-// HTML's input types that take no typed text. Each is a control with a primitive of its own.
 const NON_TEXT_TYPES = new Set([
   "checkbox",
   "radio",
@@ -820,7 +815,7 @@ const inputTextOnly = {
       JSXOpeningElement(node) {
         const name = jsxName(node.name);
         if (!TEXT_FIELDS.has(name)) return;
-        const type = attributeText(node, "type");
+        const type = literalAttribute(node, "type");
         if (!NON_TEXT_TYPES.has(type)) return;
         context.report({
           node,
@@ -831,8 +826,6 @@ const inputTextOnly = {
   },
 };
 
-// A card printing's picture: an <img> in the card's shape, with a link to Scryfall's
-// pictures, or inside the search palette's card picture box.
 const CARD_PICTURE_SOURCE = /cards\.scryfall\.io|image_uris|imageUris/;
 
 function isCardPicture(img, strings, sourceCode) {
@@ -842,12 +835,11 @@ function isCardPicture(img, strings, sourceCode) {
   const source = attributeOf(img, "src")?.value;
   if (source && CARD_PICTURE_SOURCE.test(sourceCode.getText(source))) return true;
   for (const outer of enclosingElements(img)) {
-    if (attributeText(outer, "data-takeover") === "card-picture") return true;
+    if (literalAttribute(outer, "data-takeover") === "card-picture") return true;
   }
   return false;
 }
 
-// Cropping, rounding or blurring. rounded-none and blur-none leave the picture as it is.
 function altersPicture(utility) {
   return /^(?:object-cover|rounded(?:-.+)?|blur(?:-.+)?)$/.test(utility) && !/-none$/.test(utility);
 }
@@ -892,7 +884,7 @@ const reducedMotionAnimation = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    return eachClassList((node) => {
+    return eachOutermostClassList((node) => {
       const strings = classTokens(node, context.sourceCode);
       const stills = fallbacksIn(strings, isStill);
       for (const string of strings) {
@@ -923,8 +915,7 @@ const SURFACE_MESSAGES = {
 const noCardOnMuted = {
   meta: { type: "problem" },
   create(context) {
-    // bg-card or bg-muted when the element always has it: under no condition or variant.
-    const surfaceOf = (opening) => {
+    const unconditionalSurface = (opening) => {
       const always = classTokens(attributeOf(opening, "className")?.value, context.sourceCode)
         .filter(({ conditions }) => conditions.length === 0)
         .flatMap(({ tokens }) => tokens.filter((token) => variantsOf(token).length === 0))
@@ -933,10 +924,10 @@ const noCardOnMuted = {
     };
     return {
       JSXOpeningElement(node) {
-        const surface = surfaceOf(node);
+        const surface = unconditionalSurface(node);
         if (!surface) return;
         for (const outer of enclosingElements(node)) {
-          const under = surfaceOf(outer);
+          const under = unconditionalSurface(outer);
           if (!under) continue;
           if (under !== surface) context.report({ node, message: SURFACE_MESSAGES[surface] });
           return;

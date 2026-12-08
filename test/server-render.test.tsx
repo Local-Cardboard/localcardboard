@@ -508,14 +508,14 @@ it("keeps the closed command dialog out of the page", () => {
   expect(page).toEqual([]);
 });
 
-it("gives Input and InputGroupInput text types alone", () => {
-  // npm run typecheck fails if either one takes a control's type.
-  const fields = [
-    <Input key="name" type="search" aria-label="Card name" />,
-    // @ts-expect-error A checkbox is a control of its own, not a text field.
+it("gives Input and InputGroupInput field types alone", () => {
+  const search = <Input type="search" aria-label="Card name" />;
+  expect(only(draw(search), { tag: "input" }).type).toBe("search");
+  const rejected = () => [
+    // @ts-expect-error A checkbox is a control of its own, not a field input.
     <Input key="foil" type="checkbox" aria-label="Foil only" />,
-    // @ts-expect-error A slider is a control of its own, not a text field.
+    // @ts-expect-error A slider is a control of its own, not a field input.
     <InputGroupInput key="distance" type="range" aria-label="Distance" />,
   ];
-  expect(fields).toHaveLength(3);
+  expect(typeof rejected).toBe("function");
 });

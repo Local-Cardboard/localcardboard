@@ -61,13 +61,11 @@ describe("the agents' instructions", () => {
   });
 });
 
-// Lint skips .agents/skills, so a skill of our own keeps its JavaScript and TypeScript in
-// src/tools. A skill skills-lock.json lists is someone else's, copied in as it is.
 const CODE = /\.[cm]?[jt]sx?$/;
 
-function repoSkillCode(folder: string, locked: string[]): string[] {
+function repoSkillCode(folder: string, thirdPartySkills: string[]): string[] {
   return readdirSync(folder, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !locked.includes(entry.name))
+    .filter((entry) => entry.isDirectory() && !thirdPartySkills.includes(entry.name))
     .flatMap(({ name }) =>
       readdirSync(join(folder, name), { recursive: true }).map((file) => join(name, String(file))),
     )

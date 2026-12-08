@@ -3,8 +3,7 @@ import { syncBuiltinESMExports } from "node:module";
 
 // No test sends to Scryfall (decision 139) or MTGJSON. Every connection Node's network
 // modules open by a host name looks it up first, fetch's included: node:http, node:https,
-// node:net, node:tls, node:http2 and undici. Here every lookup of a Scryfall or MTGJSON
-// host's name is refused, and said so on stderr, so nothing reaches either whatever sends it.
+// node:net, node:tls, node:http2 and undici.
 //
 // It runs in each worker, through test/refuse-scryfall.ts, and in every Node process a
 // test starts with its environment, before anything else: vitest.config.ts puts it in
@@ -17,9 +16,8 @@ const { isScryfall } = (await import(pace)) as typeof import("@/lib/http-client/
 
 export const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
 export const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
-const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
+export const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
 
-// What a test is told when it sends to `url`, or nothing for a host it may reach.
 export function refusalFor(url: string): string | undefined {
   if (!URL.canParse(url)) return undefined;
   if (isScryfall(url)) return REFUSAL;

@@ -35,6 +35,7 @@ import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryf
 import { runCommand } from "./command";
 import { paceFolder } from "./fake-machine";
 import { refusedPort } from "./moxfield-server";
+import { MTGJSON_REFUSAL } from "./refuse-scryfall-lookups";
 import { selfSigned } from "./self-signed";
 
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
@@ -896,9 +897,6 @@ dns.lookup("api.scryfall.com", (error) => {
         .sort(),
     );
   });
-
-  // No test sends to MTGJSON either: a test answers its files from fixtures.
-  const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
 
   it("fails a fetch to one of MTGJSON's hosts", async () => {
     const tried = connections();
