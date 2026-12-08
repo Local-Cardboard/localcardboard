@@ -1,14 +1,11 @@
-//! Interning without a second copy: each distinct sequence (a string's bytes, a tuple's
-//! ids) lives once in one arena, and an open-addressing table of arena ids finds it again.
+use std::num::NonZeroU32;
 
 use bytemuck::Pod;
 
-/// Distinct sequences of `T`, numbered from 0 in the order first seen.
 pub struct Interner<T> {
     items: Vec<T>,
     off: Vec<u32>,
-    /// Id + 1 of the sequence in each slot; 0 for an empty slot.
-    slots: Vec<u32>,
+    slots: Vec<Option<NonZeroU32>>,
 }
 
 impl<T: Pod> Default for Interner<T> {
@@ -16,13 +13,12 @@ impl<T: Pod> Default for Interner<T> {
         Interner {
             items: Vec::new(),
             off: vec![0],
-            slots: vec![0; 1024],
+            slots: vec![None; 1024],
         }
     }
 }
 
 fn hash(bytes: &[u8]) -> u64 {
-    // FxHash's multiply-rotate over 8-byte words, then a final mix.
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut h = bytes.len() as u64;
     let (words, rest) = bytes.as_chunks::<8>();
@@ -54,18 +50,18 @@ impl<T: Pod> Interner<T> {
         let mut at = hash(bytes) as usize & mask;
         loop {
             match self.slots[at] {
-                0 => break,
-                slot if bytemuck::cast_slice::<T, u8>(self.get(slot - 1)) == bytes => {
-                    return slot - 1;
+                None => break,
+                Some(slot) if bytemuck::cast_slice::<T, u8>(self.get(slot.get() - 1)) == bytes => {
+                    return slot.get() - 1;
                 }
-                _ => at = (at + 1) & mask,
+                Some(_) => at = (at + 1) & mask,
             }
         }
         let id = self.len() as u32;
         self.items.extend_from_slice(key);
         self.off
             .push(u32::try_from(self.items.len()).expect("an interner over 4 GiB"));
-        self.slots[at] = id + 1;
+        self.slots[at] = NonZeroU32::new(id + 1);
         if self.len() * 2 > self.slots.len() {
             self.grow();
         }
@@ -73,25 +69,23 @@ impl<T: Pod> Interner<T> {
     }
 
     fn grow(&mut self) {
-        let mut slots = vec![0; self.slots.len() * 2];
+        let mut slots = vec![None; self.slots.len() * 2];
         let mask = slots.len() - 1;
         for id in 0..self.len() as u32 {
             let mut at = hash(bytemuck::cast_slice(self.get(id))) as usize & mask;
-            while slots[at] != 0 {
+            while slots[at].is_some() {
                 at = (at + 1) & mask;
             }
-            slots[at] = id + 1;
+            slots[at] = NonZeroU32::new(id + 1);
         }
         self.slots = slots;
     }
 
-    /// The arena and offsets, the lookup table dropped.
     pub fn into_parts(self) -> (Vec<T>, Vec<u32>) {
         (self.items, self.off)
     }
 }
 
-/// Strings, interned as UTF-8 bytes.
 #[derive(Default)]
 pub struct Strings(Interner<u8>);
 
@@ -104,7 +98,6 @@ impl Strings {
         text.map_or(-1, |text| self.intern(text))
     }
 
-    /// The strings in byte order, and each old id's new one.
     pub fn sorted(self) -> (Vec<u8>, Vec<u32>, Vec<u32>) {
         let strings = self.0;
         let mut order: Vec<u32> = (0..strings.len() as u32).collect();
@@ -122,7 +115,6 @@ impl Strings {
     }
 }
 
-/// Rewrites string ids to the sorted table's, leaving -1 (null) alone.
 pub fn remap(ids: &mut [i32], new_id: &[u32]) {
     for id in ids.iter_mut().filter(|id| **id >= 0) {
         *id = new_id[*id as usize] as i32;

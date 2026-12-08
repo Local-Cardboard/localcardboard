@@ -1,9 +1,3 @@
-// The SQL the search daemon's snapshot builder runs (decision 159), printed as JSON for
-// `lcb-search build --closed-sql -`. Every closed-vocabulary term (is:, f:, r:, frame:,
-// st:, layout:, cheapest: and the rest) and every derived printing column comes from the
-// code SQL search runs, so the snapshot can't drift from it. Parameters are written into
-// the SQL as untyped literals, the way postgres.js sends them, so Postgres reads each the
-// same way it reads the search's own parameter.
 import { getColumns, sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { cardName } from "@/db/card-names";
@@ -42,7 +36,6 @@ import { rarityPlace } from "./rarities";
 import { heldAlone, setHasPrinting, squashedName } from "./set-lookup";
 import { squashed } from "./tags";
 
-// The words whose every value the snapshot holds as one bitset of printings.
 const CLOSED_WORDS = [
   "is",
   "f",
@@ -61,8 +54,8 @@ const ORDERED_COMPARISONS = [":", "!=", "<", "<=", ">", ">="];
 
 const dialect = new PgDialect();
 
-// A parameter as postgres.js sends it: strings, numbers and arrays untyped, so Postgres
-// gives each the type its place in the query asks for.
+// Sends strings, numbers, and arrays as untyped SQL literals (matching postgres.js) so
+// Postgres infers each parameter's type from its place in the query.
 function literal(value: unknown): string {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "boolean") return value ? "true" : "false";
@@ -98,7 +91,6 @@ function closedKey(word: string, comparison: string, canonical: string): string 
   return `${word}|${comparison === "=" ? ":" : comparison}|${canonical}`;
 }
 
-// Every value of every closed word, with each comparison it reads, once per meaning.
 function closedTerms(): { key: string; term: Term }[] {
   const terms = new Map<string, Term>();
   for (const word of CLOSED_WORDS) {
@@ -124,10 +116,9 @@ const day = (date: SQL) => sql`(${date} - DATE '1970-01-01')`;
 const elements = (json: SQL) =>
   sql`CASE WHEN jsonb_typeof(${json}) = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(${json})) END`;
 
-// card_printing with its stored Scryfall card decompressed once a row: the columns below
-// read `data` some twenty times, and each read decompressed it again (the printings query
-// took 13.9 s that way and 5.9 s this way on 110,861 printings, Dec 7, 2026). Ordered by
-// scryfall_id, which the query keeps, so the snapshot's printing order is the search's.
+// Decompresses card_printing.data once per row instead of ~20 times (reducing the
+// printings scan from 13.9 s to 5.9 s on 110,861 printings, Dec 7, 2026). OFFSET 0 acts
+// as an optimization fence that preserves scryfall_id order.
 const onePrinting = sql.join(
   Object.values(getColumns(cardPrinting)).map((column) =>
     column.name === "data"
@@ -139,8 +130,6 @@ const onePrinting = sql.join(
 const printingRows = sql`(SELECT ${onePrinting} FROM ${cardPrinting}
   ORDER BY ${cardPrinting.scryfallId} OFFSET 0) AS ${cardPrinting}`;
 
-// One row a printing, in scryfall_id order: what search reads of it, as the columns the
-// snapshot stores.
 const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.oracleId} IS NULL AS oracle_null, ${cardKey} AS card, (${isShown}) IS TRUE AS shown,
   ${cardPrinting.name} AS name,
@@ -186,9 +175,6 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.foldedName} AS folded_name
 FROM ${printingRows} ORDER BY ${cardPrinting.scryfallId}`;
 
-// The orders search sorts printings by, as dense ranks from 1: by name, by set and
-// collector number, and by artist (null without one). Apart from the printings above, as
-// a window over their wide rows sorted them three times.
 const printingRanks = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   dense_rank() OVER (ORDER BY ${cardPrinting.foldedName} COLLATE "C", ${cardPrinting.name} COLLATE "C") AS name_rank,
   dense_rank() OVER (ORDER BY ${cardPrinting.setCode} COLLATE "C", ${cardPrinting.collectorDigits},
@@ -227,7 +213,6 @@ const queries = {
   FROM ${tag} ORDER BY ${tag.id}`,
   taggings: sql`SELECT ${tagging.tagId} AS tag, ${tagging.oracleId} AS oracle,
     ${tagging.illustrationId} AS illustration FROM ${tagging}`,
-  // card_name, the suggest view, with what its SQL orders by.
   cardNames: sql`SELECT ${cardName.cardKey} AS card, ${cardName.name} AS name, ${cardName.face} AS face,
     ${cardName.folded} AS folded, ${cardName.spaced} AS spaced, ${cardName.prior} AS prior,
     ${nameAsMatched(sql`${cardName.name}`)} AS name_matched,
@@ -238,15 +223,11 @@ const queries = {
   FROM ${cardName} ORDER BY ${cardName.cardKey}::text, ${cardName.face}`,
 };
 
-// The plan `lcb-search build` reads. Hidden tags count as search counts them today; a
-// change to the hidden-tag file needs a fresh build. lcb-search build reads Postgres's
-// own TimeZone, which sets the day a search counts as today; this one is its fallback,
-// should Postgres name none Intl knows.
 export function snapshotPlan() {
   const context = { hiddenTags: hiddenTagIds(), area: undefined };
   return {
     version: 1,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Chicago",
+    fallbackTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Chicago",
     hiddenTags: context.hiddenTags,
     queries: Object.fromEntries(
       Object.entries(queries).map(([name, query]) => [name, text(query)]),

@@ -1,5 +1,3 @@
-//! The rewriting against PostgreSQL's own answers, the engines, and the step cap.
-
 use std::time::Instant;
 
 use super::*;
@@ -38,7 +36,6 @@ fn keeps_word_constraints_and_back_references() {
     assert!(runs(r"(?in)(\{R\})\1", "{R}{R}"));
     assert!(!runs(r"(?in)(\{R\})\1", "{R}{G}"));
     assert!(runs(r"(?in)[[:<:]]bolt", "a bolt"));
-    // ½ is no word character in PostgreSQL, so a word ends before it.
     assert!(runs(r"(?in)x\y", "x½"));
     assert!(translate(r"(?in)\ytrample\y", false).unwrap().backtracking);
     assert!(!translate(r"(?in)tr[a-z]mple", false).unwrap().backtracking);
@@ -101,13 +98,11 @@ fn gives_word_constraints_a_linear_twin() {
             );
         }
     }
-    // a mark that isn't a letter, a joiner, a connector sign: regex's words differ
     assert!(words_differ("a\u{301}trample".as_bytes()));
     assert!(words_differ("x\u{200d}trample".as_bytes()));
     assert!(words_differ("trample\u{203f}x".as_bytes()));
     assert!(!words_differ("Jötun—trample ½".as_bytes()));
     assert!(!words_differ(b"_trample_"));
-    // a back reference or a lookaround still needs backtracking: no twin
     assert!(
         translate(r"(?in)(a)\1\y", false)
             .unwrap()

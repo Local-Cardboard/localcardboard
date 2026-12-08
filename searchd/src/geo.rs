@@ -1,6 +1,6 @@
-//! Shop distances as PostGIS measures them on `geography`: Karney's geodesic on the WGS84
-//! ellipsoid, with PostGIS's flattening (worked out from its two axes) and its storing of
-//! points in radians, so the miles match the Postgres engine's to the last digit.
+//! Shop distances matching PostGIS `geography` via Karney's geodesic on the WGS84
+//! ellipsoid, with PostGIS's flattening (from its two axes) and points stored in radians
+//! so miles match Postgres to the last digit.
 
 use std::f64::consts::PI;
 use std::sync::LazyLock;
@@ -21,12 +21,10 @@ pub struct Place {
     pub lng: f64,
 }
 
-/// A degree value after PostGIS's trip through radians.
 fn through_radians(x: f64) -> f64 {
     (PI * x / 180.0) * 180.0 / PI
 }
 
-/// The distance from a shop to a place, in metres.
 pub fn metres(place: Place, shop: Place) -> f64 {
     WGS84.inverse(
         through_radians(shop.lat),
@@ -36,7 +34,6 @@ pub fn metres(place: Place, shop: Place) -> f64 {
     )
 }
 
-/// Metres as the miles a search shows: rounded to 1e-8 metres first.
 pub fn miles_of(metres: f64) -> f64 {
     (metres * 1e8).round() / 1e8 / METRES_PER_MILE
 }

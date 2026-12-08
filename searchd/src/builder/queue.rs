@@ -1,6 +1,3 @@
-//! The work every connection shares: closed-term batches and the smaller tables, taken
-//! from one queue and gathered once all connections finish.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as Atomic};
 
 use postgres::{Row, Transaction};
@@ -11,7 +8,6 @@ use crate::plan::Plan;
 use crate::stock::{self, Stock};
 use crate::{Error, Result, bail};
 
-/// Work any connection can do, given the printings' scryfall IDs.
 pub enum Task {
     Closed(usize),
     Ranks,
@@ -23,15 +19,12 @@ pub enum Task {
     Stock,
 }
 
-/// A batch of closed terms: a bitset a term from `first` on, and the null bitsets of the
-/// terms (by plan index) that were ever null.
 pub struct ClosedBatch {
     pub first: usize,
     pub truths: Vec<u64>,
     pub nulls: Vec<(usize, Vec<u64>)>,
 }
 
-/// Each printing's place in name, set-and-number and artist order (-1 without an artist).
 pub struct Ranks {
     pub name: Vec<u32>,
     pub setnum: Vec<u32>,
@@ -170,7 +163,6 @@ impl Work<'_> {
         })
     }
 
-    /// Evaluates a batch of closed terms on every printing in one pass.
     fn closed(&self, transaction: &mut Transaction<'_>, first: usize) -> Result<Done> {
         let terms = &self.plan.terms[first..(first + self.batch).min(self.plan.terms.len())];
         let words = self.words();
@@ -222,7 +214,6 @@ pub fn texts(transaction: &mut Transaction<'_>, sql: &str) -> Result<Vec<String>
         .collect()
 }
 
-/// What the queue's tasks found, gathered from every connection.
 #[derive(Default)]
 pub struct Gathered {
     pub closed: Vec<ClosedBatch>,

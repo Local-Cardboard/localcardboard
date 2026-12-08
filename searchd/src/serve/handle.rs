@@ -1,6 +1,3 @@
-//! One request in, one reply out. Replies are built as bytes behind a 4-byte length:
-//! `{"id": <the request's id>, …, "us": <microseconds the daemon spent>}`.
-
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -15,12 +12,9 @@ use crate::query::{Clock, Q, Res, Stop, fail, need_arr, need_num, search};
 use crate::regex_engine;
 use crate::suggest;
 
-/// The time limit a request gets when it names none.
 const TIME_LIMIT: Duration = Duration::from_secs(5);
-/// The longest time limit a request may name.
 const MAX_TIME_LIMIT_MS: f64 = 60_000.0;
 
-/// A reply's start: the length to fill in, then `{"id":…,`.
 pub fn begin(id: Option<&Value>) -> Vec<u8> {
     let mut out = Vec::with_capacity(4096);
     out.extend_from_slice(&[0; 4]);
@@ -35,15 +29,12 @@ pub fn begin(id: Option<&Value>) -> Vec<u8> {
     out
 }
 
-/// Ends a reply with the time spent and fills in its length.
 pub fn finish(out: Vec<u8>, began: Instant) -> Vec<u8> {
     let (mut out, tail) = finish_around(out, b"", began);
     out.extend_from_slice(&tail);
     out
 }
 
-/// Ends a reply whose last value, `piece`, is sent from where it lies, between `head` and
-/// the tail this returns. The length filled in counts all three.
 pub fn finish_around(mut head: Vec<u8>, piece: &[u8], began: Instant) -> (Vec<u8>, Vec<u8>) {
     let tail = format!(",\"us\":{}}}", began.elapsed().as_micros()).into_bytes();
     let len = (head.len() - 4 + piece.len() + tail.len()) as u32;
@@ -56,7 +47,6 @@ pub fn error(out: &mut Vec<u8>, timed_out: bool, message: &str) {
     json_out::str(out, message.as_bytes());
 }
 
-/// A whole error reply.
 pub fn error_reply(id: Option<&Value>, message: &str, extra: &str) -> Vec<u8> {
     let began = Instant::now();
     let mut out = begin(id);
@@ -70,8 +60,6 @@ fn stop_of(error: crate::Error) -> Stop {
     Stop::Fail(error.0)
 }
 
-/// A client compiles its ops against one snapshot's tables (closed-term numbers, shop
-/// numbers); after a reload it must read the new tables first.
 fn check_generation(loaded: &LoadedSnapshot, req: &Value) -> Res<()> {
     let stale = match req.get("gen") {
         Some(Value::String(g)) => *g != loaded.generation,
@@ -84,8 +72,6 @@ fn check_generation(loaded: &LoadedSnapshot, req: &Value) -> Res<()> {
     Ok(())
 }
 
-/// A request's time limit, `timeLimitMs` (at most MAX_TIME_LIMIT_MS) else TIME_LIMIT,
-/// less what has passed since it was queued.
 fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
     let limit = match req.get("timeLimitMs") {
         None => TIME_LIMIT,
@@ -104,8 +90,6 @@ fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
     Ok(left)
 }
 
-/// The ops the worker pool runs: search, suggest, tags, regex_check and distances, for a
-/// request queued at `queued`.
 pub fn work(state: &State, req: &Value, queued: Instant) -> Vec<u8> {
     let began = Instant::now();
     let mut out = begin(req.get("id"));
@@ -188,8 +172,6 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
     }
 }
 
-/// How many tags each "kind|squashed name" key names, and how many of them aren't hidden:
-/// `[all, visible]`.
 fn tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let mut hidden = vec![false; c.tag_id.len()];
     match req.get("hidden").and_then(Value::as_array) {
@@ -213,16 +195,13 @@ fn tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value, out: &mut Vec<u8>) -
         let Some(key) = key.as_str() else {
             return fail("tag key isn't a string");
         };
-        let id = loaded::str_id(c, key.as_bytes());
-        let named = if id < 0 {
-            &[][..]
-        } else {
-            match c.tag_name_keys.binary_search(&(id as u32)) {
-                Ok(at) => {
-                    &c.tag_name_items[c.tag_name_off[at] as usize..c.tag_name_off[at + 1] as usize]
-                }
-                Err(_) => &[][..],
+        let named = match loaded::str_id(c, key.as_bytes())
+            .and_then(|id| c.tag_name_keys.binary_search(&(id as u32)).ok())
+        {
+            Some(at) => {
+                &c.tag_name_items[c.tag_name_off[at] as usize..c.tag_name_off[at + 1] as usize]
             }
+            None => &[][..],
         };
         let visible = named.iter().filter(|&&t| !hidden[t as usize]).count();
         write!(
@@ -249,7 +228,6 @@ mod tests {
 
     #[test]
     fn reads_a_time_limit_without_panicking() {
-        // JSON has no NaN or infinity: serde_json makes them null
         for bad in [
             json!(-1),
             json!(-0.5),

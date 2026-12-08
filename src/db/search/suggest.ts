@@ -40,12 +40,8 @@ const MOST_NAMES = 10;
 const FEWEST_LETTERS = 2;
 const CONFIDENT_LETTERS = 3;
 
-// How long the search daemon (decision 159) may take over a suggestion outside
-// /api/suggest, which gives it 200 ms: as long as a search.
 const DAEMON_TIME_LIMIT_MS = 5_000;
 
-// The card_name rows a typed name ranks, in order: rankingQueries' statement on Postgres,
-// or the daemon's twin of it.
 export type NameRows = (
   text: string,
   joinedByOr: boolean,
@@ -57,7 +53,6 @@ export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
   return (await suggestFromDaemon(db, text, deadline)) ?? suggestFrom(postgresRows(db), text);
 }
 
-// The daemon's suggestions, or undefined when Postgres answers (daemon-client.ts).
 export function suggestFromDaemon(
   db: Db,
   text: string,

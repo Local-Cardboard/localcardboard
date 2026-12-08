@@ -1,12 +1,3 @@
-//! `lcb-search build`: streams one consistent moment of Postgres into a new snapshot.
-//!
-//! The main connection opens a REPEATABLE READ, READ ONLY transaction and reads the
-//! printings through a cursor, 2,000 rows at a time. With `jobs` above 1, it exports its
-//! snapshot and `jobs - 1` more connections import it (SET TRANSACTION SNAPSHOT), so every
-//! query on every connection reads the same moment; they take the closed-term batches and
-//! the smaller tables from a shared queue. Rows are placed by scryfall_id, so no query's
-//! row order matters but the printings'.
-
 mod assemble;
 mod printings;
 mod queue;
@@ -27,7 +18,7 @@ use self::queue::{Done, Gathered, Queue, Task, Work};
 use self::tables::{card_names, tag_tables};
 use crate::db::{self, Uuid};
 use crate::format::{self, Counts};
-use crate::layout::META_JSON;
+use crate::layout::{META_JSON, TRI_FALSE, TRI_NULL, TRI_TRUE};
 use crate::plan::Plan;
 use crate::{Error, Result, bail};
 
@@ -35,9 +26,7 @@ pub struct Options {
     pub db: String,
     pub plan: PathBuf,
     pub out: PathBuf,
-    /// Connections reading at once, the main one included.
     pub jobs: usize,
-    /// Closed terms a query evaluates together.
     pub batch: usize,
 }
 
@@ -56,7 +45,11 @@ fn set_bit(bits: &mut [u64], i: usize) {
 }
 
 fn tri(value: Option<bool>) -> u8 {
-    value.map_or(2, u8::from)
+    match value {
+        Some(true) => TRI_TRUE,
+        Some(false) => TRI_FALSE,
+        None => TRI_NULL,
+    }
 }
 
 fn read_sids(transaction: &mut Transaction<'_>, sql: &str) -> Result<Vec<[u8; 16]>> {
@@ -86,12 +79,9 @@ pub fn build(options: &Options) -> Result<Report> {
     if options.jobs == 0 || options.batch == 0 {
         bail!("jobs and batch must be at least 1");
     }
-    // Held from before the read: a stock update that lands meanwhile read a newer moment
-    // than this build will, so it must not land between them.
     let _lock = format::lock(&options.out)?;
     let mut client = db::connect(&options.db)?;
     let mut transaction = db::read_only(&mut client)?;
-    // The day a search counts as today is Postgres's (CURRENT_DATE in its TimeZone).
     let time_zone: String = transaction
         .query_one("SELECT current_setting('TimeZone')", &[])?
         .get(0);
@@ -194,7 +184,7 @@ pub fn build(options: &Options) -> Result<Report> {
         "builtAtMs": built,
         "stockAtMs": built,
         "timeZone": if time_zone.is_empty() || time_zone == "localtime" {
-            &plan.time_zone
+            &plan.fallback_time_zone
         } else {
             &time_zone
         },
@@ -212,7 +202,6 @@ pub fn build(options: &Options) -> Result<Report> {
     counts.lines = stock.sections.stock_printing.len() as u64;
     lap(&mut phases, "assemble");
 
-    // Generations only grow, even past a clock that stepped back.
     let previous = File::open(&options.out)
         .ok()
         .and_then(|file| format::read_directory(&file).ok());

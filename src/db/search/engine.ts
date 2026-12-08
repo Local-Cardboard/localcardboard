@@ -157,7 +157,6 @@ export async function searchWithTimeLimit(
   if (area && !isDistance(area.miles)) {
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
-  // The search daemon answers before Postgres opens a connection, when it can.
   const asked = { text, area, page, pageSize };
   const fromDaemon = await throughDaemon(db, (daemon) =>
     searchWithDaemon(daemon, asked, context.hiddenTags, deadline),

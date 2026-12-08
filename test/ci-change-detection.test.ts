@@ -89,7 +89,6 @@ it.each([
     target: "src/db/search/daemon-search.ts",
     expected: { search_text: "false", rust: "true" },
   },
-  // The daemon answers as search and suggest do, so a change to them runs its check.
   {
     source: "docs/engine.ts",
     target: "src/db/search/engine.ts",

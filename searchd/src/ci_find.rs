@@ -1,11 +1,5 @@
-//! Case-insensitive search for an ASCII needle in bytes: the prefilter for text matchers.
-
 use std::fmt::Write;
 
-/// ASCII case-insensitive substring search for an ASCII needle. Each case of its first
-/// few bytes (up to 16 of them) goes to aho-corasick's packed searcher, which uses the
-/// vector instructions the CPU has (picked when it runs), and each place one starts is
-/// checked in full. Where that searcher can't run, `regex` does the search.
 pub struct CiFinder {
     needle: Vec<u8>,
     how: Finding,
@@ -13,29 +7,27 @@ pub struct CiFinder {
 
 enum Finding {
     Empty,
-    /// Finds a case of the needle's first `usize` bytes.
     Packed(aho_corasick::packed::Searcher, usize),
     Regex(regex::bytes::Regex),
 }
 
 impl CiFinder {
-    pub fn new(needle: &[u8]) -> CiFinder {
+    pub fn new(needle: &[u8]) -> Result<CiFinder, regex::Error> {
         let how = if needle.is_empty() {
             Finding::Empty
+        } else if let Some(packed) = CiFinder::packed(needle) {
+            packed
         } else {
-            CiFinder::packed(needle).unwrap_or_else(|| {
-                let mut source = String::from("(?i-u)");
-                for &b in needle {
-                    write!(source, r"\x{b:02x}").unwrap();
-                }
-                // A needle of bytes as escapes always compiles, far under the size limit.
-                Finding::Regex(regex::bytes::Regex::new(&source).unwrap())
-            })
+            let mut source = String::from("(?i-u)");
+            for &b in needle {
+                write!(source, r"\x{b:02x}").unwrap();
+            }
+            Finding::Regex(regex::bytes::Regex::new(&source)?)
         };
-        CiFinder {
+        Ok(CiFinder {
             needle: needle.to_ascii_lowercase(),
             how,
-        }
+        })
     }
 
     fn packed(needle: &[u8]) -> Option<Finding> {
@@ -104,8 +96,7 @@ mod tests {
 
     #[test]
     fn finds_ascii_text_whatever_its_case() {
-        let ci_find = |hay: &[u8], needle: &[u8]| CiFinder::new(needle).find(hay);
-        // the packed searcher on short and long texts, and needles of signs and digits
+        let ci_find = |hay: &[u8], needle: &[u8]| CiFinder::new(needle).unwrap().find(hay);
         assert!(ci_find(b"DrAw", b"draw"));
         assert!(ci_find(b"{T}: Add {G}.", b"{g}"));
         assert!(ci_find(b"costs {2} less", b"{2}"));

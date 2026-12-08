@@ -1,10 +1,5 @@
-//! pg_trgm's trigrams for texts of a-z, 0-9 and spaces, as one integer each: a word is
-//! padded with two spaces before and one after, and each run of three bytes `a b c` is
-//! `a << 16 | b << 8 | c`.
-
 use crate::{Result, bail};
 
-/// The text's trigrams, in order, repeats kept.
 pub fn trigrams(text: &[u8], out: &mut Vec<u32>) {
     out.clear();
     let (mut a, mut b) = (b' ', b' ');
@@ -24,7 +19,6 @@ pub fn trigrams(text: &[u8], out: &mut Vec<u32>) {
     }
 }
 
-/// An inverted index: sorted trigram keys, and for each the rows holding it, ascending.
 #[derive(Default)]
 pub struct Index {
     pub keys: Vec<u32>,

@@ -73,11 +73,6 @@ import { correction, SUGGESTION_SIMILARITY, typedNameWords, type DidYouMean } fr
 import { searchedPart, timedOut, warningsFor } from "./refusals";
 import { textPattern } from "./text";
 
-// A search through the search daemon (decision 159): the search read by the repository's
-// own reader, every term compiled into one op against the snapshot's tables, and the lot
-// sent as one search op. What only the card data can say (which patterns read, which
-// tags exist, how far each shop is) is asked first, a round trip each.
-
 const METRES_PER_MILE = 1609.344;
 
 const FINISH_BIT: Record<string, number> = { nonfoil: 1, foil: 2, etched: 4 };
@@ -87,8 +82,6 @@ const LEFT_OUT_SET_TYPES = new Set(["promo", "masterpiece", "from_the_vault", "m
 
 type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & { area?: Area };
 
-// A search the time limit stopped, even while it read the daemon's tables, is refused as
-// timed out, as Postgres's are.
 export async function searchWithDaemon(
   daemon: SearchDaemon,
   request: Page,
@@ -101,7 +94,6 @@ export async function searchWithDaemon(
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;
-    // Out of time before the tables were read, so before any term was looked up.
     const read = readText(request.text);
     return "reading" in read ? timedOut(warningsFor(read.reading, [])) : read;
   }
@@ -109,8 +101,6 @@ export async function searchWithDaemon(
 
 type Read = { reading: SearchReading; displayOptions: DisplayOptions };
 
-// The search as read, with each term a later display option replaces marked so before
-// anything is looked up, as engine.ts marks them; or the refusal of a text it can't read.
 function readText(text: string): Read | SearchResult {
   const reading = readSearch(text);
   if (!reading.ok) {
@@ -123,14 +113,12 @@ function readText(text: string): Read | SearchResult {
   return { reading, displayOptions };
 }
 
-// A leaf answers one term: p for each printing, and q for each stock line of a copy word.
 interface Leaf {
   p: Op;
   q?: Op;
 }
 type Node = { l: number; n: boolean } | { j: Join; n: boolean; c: Node[] };
 
-// The typed name words did-you-mean looks at, sent with the search as leaves.
 interface TypedNames {
   words: Term[];
   leaves: number[];
@@ -142,7 +130,6 @@ class Query {
   private readonly today: number;
   private readonly leaves: Leaf[] = [];
   private readonly leafOf = new Map<string, number>();
-  // Each shop's distance from the search area's place, in metres, when a shop: term needs it.
   private metres: number[] | undefined;
 
   constructor(
@@ -189,7 +176,6 @@ class Query {
         dym: typedNames ? { words: typedNames.leaves, folded: typedNames.folded } : null,
       });
       const { slug, name } = this.tables.meta.shops;
-      // The shops in the area, with their miles (null with no area).
       const distance = new Float64Array(slug.length).fill(NaN);
       for (const [k, miles] of reply.areaShops as [number, number | null][]) {
         if (miles !== null) distance[k] = miles;
@@ -218,10 +204,8 @@ class Query {
     }
   }
 
-  // The search as a tree of leaves, one leaf a term.
   private node(part: Part): Node {
     if (part.type === "term") return { l: this.leaf(asNameWord(part) ?? part), n: part.negated };
-    // An "and" or "or" works its parts out cheap first; only the order depends on the cost.
     const parts = [...part.parts].sort((a, b) => costOf(a) - costOf(b));
     return { j: part.join, n: part.negated, c: parts.map((p) => this.node(p)) };
   }
@@ -243,7 +227,6 @@ class Query {
     return copyWordOf(asNameWord(part) ?? part) !== undefined;
   }
 
-  // engine.ts termCondition, as an op.
   private printingOp(typed: Term): Op {
     const nameWord = asNameWord(typed);
     if (nameWord) return this.printingOp(nameWord);
@@ -334,7 +317,6 @@ class Query {
     oracleid: (t) => ({ op: "oracleId", want: t.value.toLowerCase() }),
   };
 
-  // names.ts
   private nameCondition(term: Term): Op {
     const read = marksAsRead(term.value);
     if (term.exact) {
@@ -368,7 +350,6 @@ class Query {
     };
   }
 
-  // text.ts: t:
   private typeCondition(term: Term): Op {
     const inside = (): Op => ({ op: "strcol", col: "typeLine", m: textMatcher(term) });
     if (term.form === "regex") return inside();
@@ -393,7 +374,6 @@ class Query {
     };
   }
 
-  // text.ts: o: and fo:
   private rulesTextCondition(term: Term): Op {
     const tilde = term.value.includes("~");
     const col =
@@ -401,13 +381,11 @@ class Query {
     return { op: "faces", col, m: textMatcher(term) };
   }
 
-  // text.ts: ft:
   private flavourTextCondition(term: Term): Op {
     const m = textMatcher(term);
     return term.form === "regex" ? { op: "flavorRegex", m } : { op: "faces", col: "fFlavor", m };
   }
 
-  // colours.ts: each colour value's answer, for all 256 of them.
   private colourCondition(term: Term): Op {
     const value = readValue(readColours(withoutMarks(term.value)), "colour");
     const colourCount = value.kind === "colours" || value.kind === "colourless";
@@ -434,7 +412,6 @@ class Query {
     return { op: "produced", table: truthTable(test) };
   }
 
-  // dates.ts
   private dateCondition(term: Term): Op {
     const period = readDate(term.value);
     if (period === "invalid") return constant(F);
@@ -457,7 +434,6 @@ class Query {
     let found: number | null = null;
     for (let k = 0; k < sets.code.length; k++) {
       if (sets.code[k] !== code || !sets.current[k]) continue;
-      // As Postgres refuses a subquery that finds two rows.
       if (found !== null)
         throw new Error("more than one row returned by a subquery used as an expression");
       found = sets.released[k] === NULL_DAY ? null : sets.released[k]!;
@@ -465,7 +441,6 @@ class Query {
     return found;
   }
 
-  // sets.ts: cn:
   private collectorNumberCondition(term: Term): Op {
     if (term.form === "plain") {
       const number = readNumberValue(term.value);
@@ -476,7 +451,6 @@ class Query {
     return { op: "strcol", col: "collectorNumber", m: { k: "cn", s: typed.toLowerCase() } };
   }
 
-  // sets.ts: s:
   private setCodeCondition(term: Term): Op {
     const typed = readValue(setsNamed(term.value), "s");
     const values = typed.map((v) => foldAeLigature(valueAsRead("s", v)));
@@ -487,7 +461,6 @@ class Query {
     return setIn(codes);
   }
 
-  // printed-in.ts: every printing of a card with a shown printing that passes.
   private printedInCondition(typed: Term): Op {
     const term = { ...typed, value: valueAsRead(typed.word, typed.value) };
     const { code } = this.tables.meta.sets;
@@ -518,13 +491,11 @@ class Query {
     );
   }
 
-  // tags.ts
   private tagCondition(kind: "function" | "art", term: Term): Op {
     if (holdsControlCharacter(term.value)) return constant(F);
     return { op: "tag", kind, key: `${kind}|${squashTag(term.value)}` };
   }
 
-  // Copy words, which a shop's stock line answers (copies.ts).
   private copyPrintingSide(term: Term, copy: string): Op {
     if (copy === "is") {
       const canonical = canonicalValue("is", term.value);
@@ -537,11 +508,9 @@ class Query {
       const code = readValue(readLanguage(term.value), "lang");
       return code === ANY_LANGUAGE ? constant(T) : { op: "lang", code };
     }
-    // shopprice: and shop: need a copy (NEEDS_A_COPY).
     return constant(NUL);
   }
 
-  // A copy word's side over stock lines.
   private copyPairSide(term: Term, copy: string): Op {
     if (copy === "is") return { op: "pFinish", bit: FINISH_BIT[canonicalValue("is", term.value)!] };
     if (copy === "lang") {
@@ -560,12 +529,10 @@ class Query {
     throw new Error(`the search daemon has no stock line side for ${copy}:`);
   }
 
-  // Shops, and the search area.
   private shopInArea(k: number, area: Area): boolean {
     return this.metres![k]! <= area.miles * METRES_PER_MILE;
   }
 
-  // The listed shops a shop: value names: by slug, or by a piece of the name.
   private shopsNamed(value: string, inArea?: boolean): number[] {
     const { slug, name, listed } = this.tables.meta.shops;
     const lower = value.toLowerCase();
@@ -579,8 +546,6 @@ class Query {
     return out;
   }
 
-  // engine.ts markIgnoredTerms: whether each pattern reads, as the daemon's pattern engine
-  // says, and whether each tag exists and isn't hidden, one round trip each.
   private async markIgnoredTerms(reading: SearchReading): Promise<void> {
     const tagKeys: string[] = [];
     const patterns = new Map<Term, string>();
@@ -625,7 +590,6 @@ class Query {
     }
   }
 
-  // The word groups' checks.
   private checks(term: Term, tagCounts: Map<string, [number, number]>) {
     switch (term.word) {
       case "kw": {
@@ -668,7 +632,6 @@ class Query {
     }
   }
 
-  // shops.ts keptWarnings: a shop: term naming no shop, or only shops outside the area.
   private async keptWarnings(reading: SearchReading): Promise<SearchWarning[]> {
     const shopTerms = reading.terms.filter(
       (term) => term.treatment.kind === "searched" && term.word === "shop",
@@ -701,9 +664,6 @@ class Query {
     return { kind: "outside-area", reason };
   }
 
-  // names.ts suggestCorrection: the typed name words go along with the search as leaves,
-  // and the daemon answers with the names of allowed printings like them when nothing
-  // matched and no printing holds every word.
   private typedNames(root: Part): TypedNames | undefined {
     const words = typedNameWords(root);
     if (words.length === 0) return undefined;
@@ -724,13 +684,10 @@ function suggestCorrection(
   return name === undefined ? undefined : correction(root, text, words, name);
 }
 
-// The face most like the typed words (similarity of at least SUGGESTION_SIMILARITY) among
-// the names found, as names.ts's suggestedName orders them.
 function bestFace(typedWords: string, names: string[]): string | undefined {
   const typed = unaccentedLower(nameLettersAsRead(typedWords));
   let best: { face: string; score: number; folded: string } | undefined;
   for (const name of names) {
-    // a one-faced name is its only face
     const faces = name.includes(" // ") ? [...name.split(" // "), name] : [name];
     for (const face of faces) {
       const score = similarity(typed, unaccentedLower(nameLettersAsRead(face)));
@@ -752,9 +709,6 @@ function aNumber(term: Term) {
   return readValue(readNumberValue(term.value), "number");
 }
 
-// lcb-search writes each card as one flat row: card key, 1 when the oracle id is that key
-// (0 for none), name, scryfall id, set, collector number, release day, 1 when in stock, then
-// a shop index and its lowest price for each shop, in shown order.
 type Row = (string | number | null)[];
 
 function cardOf(row: Row, slug: string[], name: string[], distance: Float64Array): SearchCard {

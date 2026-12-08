@@ -1,6 +1,3 @@
-//! Postgres access: connection URLs, read-only snapshot transactions, and cursors that
-//! keep only one batch of rows in memory.
-
 use std::error::Error as StdError;
 
 use postgres::types::{FromSql, Type};
@@ -8,12 +5,8 @@ use postgres::{Client, Config, IsolationLevel, NoTls, Row, Transaction};
 
 use crate::{Error, Result, bail};
 
-/// The default Unix socket directory when a URL names no host and PGHOST is unset.
 const DEFAULT_SOCKET_DIR: &str = "/var/run/postgresql";
 
-/// Reads a `postgres://` or `postgresql://` URL or a `key=value` string. With no host, it
-/// connects through the socket directory in PGHOST, else /var/run/postgresql, so
-/// `postgresql:///db` works as it does in psql. TLS isn't spoken: the database is local.
 pub fn config(url: &str) -> Result<Config> {
     let mut config: Config = url
         .parse()
@@ -31,7 +24,6 @@ pub fn connect(url: &str) -> Result<Client> {
     Ok(config.connect(NoTls)?)
 }
 
-/// A REPEATABLE READ, READ ONLY transaction: every query sees one moment of the database.
 pub fn read_only(client: &mut Client) -> Result<Transaction<'_>> {
     Ok(client
         .build_transaction()
@@ -40,8 +32,6 @@ pub fn read_only(client: &mut Client) -> Result<Transaction<'_>> {
         .start()?)
 }
 
-/// Makes the transaction see the moment another one exported with pg_export_snapshot(),
-/// so readers on several connections read one consistent database.
 pub fn share_snapshot(transaction: &mut Transaction<'_>, id: &str) -> Result<()> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         bail!("{id:?} isn't a snapshot id");
@@ -50,7 +40,6 @@ pub fn share_snapshot(transaction: &mut Transaction<'_>, id: &str) -> Result<()>
     Ok(())
 }
 
-/// Runs `sql` through a cursor, `batch` rows at a time, calling `each` on every row.
 pub fn stream(
     transaction: &mut Transaction<'_>,
     cursor: &str,
@@ -75,7 +64,6 @@ pub fn stream(
     Ok(rows)
 }
 
-/// The place of each named column in a query's rows, found once rather than a row at a time.
 pub fn columns<const N: usize>(row: &Row, names: [&str; N]) -> Result<[usize; N]> {
     let mut at = [0; N];
     for (slot, name) in at.iter_mut().zip(names) {
@@ -87,13 +75,11 @@ pub fn columns<const N: usize>(row: &Row, names: [&str; N]) -> Result<[usize; N]
     Ok(at)
 }
 
-/// Reads a column, naming it in the error.
 pub fn get<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T> {
     row.try_get(at)
         .map_err(|e| Error(format!("column {}: {e}", row.columns()[at].name())))
 }
 
-/// A UUID as its 16 bytes, in the order Postgres sorts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Uuid(pub [u8; 16]);
 
@@ -122,7 +108,6 @@ impl std::fmt::Display for Uuid {
     }
 }
 
-/// Cents from a numeric's text ("12.5", "3.40", "7"); more than two decimals is an error.
 pub fn cents(text: &str) -> Result<i64> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -139,7 +124,6 @@ pub fn cents(text: &str) -> Result<i64> {
         .ok_or_else(|| Error(format!("price {text:?} is too large")))
 }
 
-/// A number from a numeric's text, NaN for null, as JavaScript's Number() reads it.
 pub fn number(text: Option<&str>) -> Result<f64> {
     match text {
         None => Ok(f64::NAN),

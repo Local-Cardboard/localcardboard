@@ -1,7 +1,3 @@
-//! Local Cardboard's search snapshot (decision 159): the `LCBNAT02` file format, the
-//! builder that streams it out of Postgres, the stock updater that rewrites only its
-//! shop and stock tail, and the daemon that answers searches and suggestions from it.
-
 pub mod builder;
 pub mod check;
 pub mod ci_find;
@@ -24,7 +20,6 @@ pub mod trigram;
 
 use std::fmt;
 
-/// Every failure the commands report: a message for the operator, nothing to match on.
 #[derive(Debug)]
 pub struct Error(pub String);
 
@@ -56,7 +51,6 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-/// Fails with a message built like `format!`.
 #[macro_export]
 macro_rules! bail {
     ($($arg:tt)*) => {

@@ -1,10 +1,3 @@
-//! pg_trgm's similarity and word_similarity over the ASCII trigrams of spaced names, in
-//! float4 steps as Postgres works them out, and V8's Math.log for the suggest ranking.
-
-/// pg_trgm's trigrams of a text as integers, repeats kept: a word is padded with two
-/// spaces before and one after, and each run `a b c` is `a << 16 | b << 8 | c`. Units are
-/// bytes for snapshot text and UTF-16 code units for typed text, as the client's
-/// `charCodeAt` reads them.
 pub fn trigrams(units: impl Iterator<Item = u32>, out: &mut Vec<i32>) {
     out.clear();
     let (mut a, mut b) = (32i32, 32i32);
@@ -25,7 +18,6 @@ pub fn trigrams(units: impl Iterator<Item = u32>, out: &mut Vec<i32>) {
     }
 }
 
-/// A typed text's trigrams, sorted and without repeats.
 pub fn trigram_set(text: &str) -> Vec<i32> {
     let mut out = Vec::new();
     trigrams(text.encode_utf16().map(u32::from), &mut out);
@@ -34,7 +26,6 @@ pub fn trigram_set(text: &str) -> Vec<i32> {
     out
 }
 
-/// Scratch for the similarity functions, kept across calls.
 #[derive(Default)]
 pub struct Sim {
     list: Vec<i32>,
@@ -99,7 +90,6 @@ impl Sim {
                 }
                 let mut current = ratio(count, ulen2);
                 let (mut tmp_count, mut tmp_ulen2, prev_lower) = (count, ulen2, lower);
-                // over the window as it stands now; `lower` moves inside, as in trgm_op.c
                 for tmp_lower in prev_lower..=upper {
                     let tmp = ratio(tmp_count, tmp_ulen2);
                     if tmp > current {
@@ -130,7 +120,6 @@ impl Sim {
         best
     }
 
-    /// similarity(a, text) for a's sorted unique trigrams.
     pub fn similarity(&mut self, a: &[i32], text: &[u8]) -> f32 {
         trigrams(text.iter().map(|&b| u32::from(b)), &mut self.list);
         self.list.sort_unstable();
@@ -155,8 +144,6 @@ impl Sim {
     }
 }
 
-/// Rows of a trigram index holding at least `least` of the trigrams, in the order they
-/// reach `least` (trgm.ts rowsWithInts).
 pub fn rows_with(
     keys: &[u32],
     off: &[u32],
@@ -184,102 +171,13 @@ pub fn rows_with(
     out
 }
 
-/// The fewest trigrams a row must share: `ceil(share * n)`, at least 1.
 pub fn least_of(share: f64, n: usize) -> usize {
     ((share * n as f64 - 1e-9).ceil() as usize).max(1)
-}
-
-/// V8's Math.log (fdlibm e_log.c), so typo keys round as the TypeScript ranking's do.
-#[allow(clippy::excessive_precision)]
-pub fn fdlibm_log(x: f64) -> f64 {
-    const LN2_HI: f64 = 6.93147180369123816490e-01;
-    const LN2_LO: f64 = 1.90821492927058770002e-10;
-    const TWO54: f64 = 1.80143985094819840000e+16;
-    const LG1: f64 = 6.666666666666735130e-01;
-    const LG2: f64 = 3.999999999940941908e-01;
-    const LG3: f64 = 2.857142874366239149e-01;
-    const LG4: f64 = 2.222219843214978396e-01;
-    const LG5: f64 = 1.818357216161805012e-01;
-    const LG6: f64 = 1.531383769920937332e-01;
-    const LG7: f64 = 1.479819860511658591e-01;
-    let mut x = x;
-    let mut bits = x.to_bits();
-    let mut hx = (bits >> 32) as i32;
-    let lx = bits as u32;
-    let mut k: i32 = 0;
-    if hx < 0x0010_0000 {
-        if ((hx & 0x7fff_ffff) as u32 | lx) == 0 {
-            return f64::NEG_INFINITY;
-        }
-        if hx < 0 {
-            return f64::NAN;
-        }
-        k -= 54;
-        x *= TWO54;
-        bits = x.to_bits();
-        hx = (bits >> 32) as i32;
-    }
-    if hx >= 0x7ff0_0000 {
-        return x + x;
-    }
-    k += (hx >> 20) - 1023;
-    hx &= 0x000f_ffff;
-    let i = (hx + 0x95f64) & 0x0010_0000;
-    bits = (u64::from((hx | (i ^ 0x3ff0_0000)) as u32) << 32) | (x.to_bits() & 0xffff_ffff);
-    x = f64::from_bits(bits);
-    k += i >> 20;
-    let f = x - 1.0;
-    if (0x000f_ffff & (2 + hx)) < 3 {
-        if f == 0.0 {
-            if k == 0 {
-                return 0.0;
-            }
-            let dk = f64::from(k);
-            return dk * LN2_HI + dk * LN2_LO;
-        }
-        let r = f * f * (0.5 - 0.333_333_333_333_333_33 * f);
-        if k == 0 {
-            return f - r;
-        }
-        let dk = f64::from(k);
-        return dk * LN2_HI - ((r - dk * LN2_LO) - f);
-    }
-    let s = f / (2.0 + f);
-    let dk = f64::from(k);
-    let z = s * s;
-    let mut i = hx - 0x6147a;
-    let w = z * z;
-    let j = 0x6b851 - hx;
-    let t1 = w * (LG2 + w * (LG4 + w * LG6));
-    let t2 = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)));
-    i |= j;
-    let r = t2 + t1;
-    if i > 0 {
-        let hfsq = 0.5 * f * f;
-        if k == 0 {
-            return f - (hfsq - s * (hfsq + r));
-        }
-        return dk * LN2_HI - ((hfsq - (s * (hfsq + r) + dk * LN2_LO)) - f);
-    }
-    if k == 0 {
-        return f - s * (f - r);
-    }
-    dk * LN2_HI - ((s * (f - r) - dk * LN2_LO) - f)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn logs_as_v8_does() {
-        for x in [1.0, 2.0, 40001.0, 1234.5, 1e-300, 0.5, 7.0, 101.0] {
-            let diff = (fdlibm_log(x) - x.ln()).abs();
-            assert!(diff <= f64::EPSILON * x.ln().abs().max(1.0), "{x}");
-        }
-        assert_eq!(fdlibm_log(1.0), 0.0);
-        assert_eq!(fdlibm_log(0.0), f64::NEG_INFINITY);
-    }
 
     #[test]
     fn scores_as_pg_trgm_does() {

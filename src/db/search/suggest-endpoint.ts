@@ -16,7 +16,6 @@ export async function answerSuggest(db: Db, request: Request): Promise<Response>
   const deadline = performance.now() + TIME_LIMIT_MS;
   const read = readsBefore(db, deadline);
   try {
-    // The search daemon first, so Postgres opens no transaction when it answers.
     const names =
       (await suggestFromDaemon(db, text, deadline)) ?? (await read((tx) => suggest(tx, text)));
     return answer(names, KEPT_AN_HOUR);

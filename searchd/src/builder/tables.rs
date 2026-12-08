@@ -1,5 +1,3 @@
-//! Tag tables and card_name, read on the main connection once the printings are in.
-
 use std::collections::HashSet;
 
 use postgres::Transaction;
@@ -11,10 +9,8 @@ use crate::db::{self, Uuid};
 use crate::plan::Plan;
 use crate::{Result, bail};
 
-/// Tag tables, with name keys interned as strings (remapped with the rest later).
 pub struct Tags {
     pub ids: Vec<[u8; 16]>,
-    /// (string id of "kind|name", tag)
     pub names: Vec<(i32, u32)>,
     pub child_off: Vec<u32>,
     pub child_items: Vec<u32>,
@@ -48,7 +44,6 @@ pub fn tag_tables(
         bail!("tags aren't in ID order");
     }
     let find = |id: &Uuid| ids.binary_search(&id.0).ok().map(|t| t as u32);
-    // Children keep their listed order, as the walk down the tags reads them.
     let mut child_off = vec![0u32];
     let mut child_items = Vec::new();
     let mut names = Vec::new();
@@ -84,7 +79,6 @@ pub fn tag_tables(
             {
                 cards.push((t, *card));
             }
-            // An illustration no printing shows can't match one, so it is left out.
             let illustration = db::get::<Option<Uuid>>(row, illustration)?;
             if let Some(number) = illustration.and_then(|i| printings.illustrations.get(&i)) {
                 pictures.push((t, *number));
@@ -106,7 +100,6 @@ pub fn tag_tables(
     })
 }
 
-/// card_name rows, strings interned (remapped with the rest later).
 #[derive(Default)]
 pub struct Names {
     pub card: Vec<u32>,

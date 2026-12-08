@@ -1,6 +1,3 @@
-//! Turns what the build read into the card sections: strings in byte order, sort orders,
-//! inverse indexes, the closed-term bitsets and the trigram indexes.
-
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -9,7 +6,9 @@ use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::{Names, Tags};
 use crate::format::Counts;
 use crate::intern::remap;
-use crate::layout::CardSections;
+use crate::layout::{
+    CardSections, STR_HOLDS_KS, STR_HOLDS_MINUS, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
+};
 use crate::{Result, bail, trigram};
 
 pub struct Assembled {
@@ -19,7 +18,6 @@ pub struct Assembled {
     pub extra_set_codes: Vec<String>,
 }
 
-/// Each item's place when the items are sorted by `cmp`, ties broken by item order.
 pub fn rank_by(n: usize, cmp: impl Fn(usize, usize) -> Ordering) -> Vec<u32> {
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| cmp(a, b).then(a.cmp(&b)));
@@ -30,8 +28,6 @@ pub fn rank_by(n: usize, cmp: impl Fn(usize, usize) -> Ordering) -> Vec<u32> {
     rank
 }
 
-/// Sorts the strings, rewrites every id to the sorted table, and derives the orders and
-/// indexes the daemon reads.
 pub fn assemble(
     printings: Printings,
     sets: &Sets,
@@ -51,7 +47,6 @@ pub fn assemble(
     let n = c.p_sid.len();
     let words = n.div_ceil(64);
 
-    // Strings, sorted by bytes, and every string id rewritten to the sorted table.
     let (str_bytes, str_off, new_id) = strings.sorted();
     for column in [
         &mut c.p_name,
@@ -96,17 +91,20 @@ pub fn assemble(
     c.str_flags = (0..string_count)
         .map(|id| {
             let s = std::str::from_utf8(text(id as i32)).unwrap_or_default();
-            u8::from(!s.is_ascii())
-                | if s.contains(['\u{212a}', '\u{17f}']) {
-                    2
-                } else {
-                    0
-                }
-                | if s.contains('\u{2212}') { 4 } else { 0 }
+            let mut flags = 0;
+            if !s.is_ascii() {
+                flags |= STR_NOT_ASCII;
+            }
+            if s.contains(['\u{212a}', '\u{17f}']) {
+                flags |= STR_HOLDS_KS;
+            }
+            if s.contains('\u{2212}') {
+                flags |= STR_HOLDS_MINUS;
+            }
+            flags
         })
         .collect();
 
-    // Sort orders from the ranks query.
     let Some(Ranks {
         name: name_rank,
         setnum: setnum_rank,
@@ -119,7 +117,6 @@ pub fn assemble(
     c.p_setnum_rank = setnum_rank;
     c.p_artist_rank = artist_rank;
 
-    // Pick orders (representative.ts's steps), each tie broken by scryfall order.
     let english = find("en");
     let set_flag = |flags: &[bool], i: usize| c.p_own_set[i] >= 0 && flags[c.p_own_set[i] as usize];
     let newest_kind = |a: usize, b: usize| {
@@ -128,7 +125,6 @@ pub fn assemble(
             .then(set_flag(&sets.promo, b).cmp(&set_flag(&sets.promo, a)))
             .then(c.p_setnum_rank[a].cmp(&c.p_setnum_rank[b]))
     };
-    // Released after today, the first of the default steps, is the daemon's to put first.
     let rank_tail = rank_by(n, |a, b| {
         (c.p_lang[a] != english)
             .cmp(&(c.p_lang[b] != english))
@@ -146,10 +142,10 @@ pub fn assemble(
             .cmp(&c.p_released[a])
             .then(set_flag(&sets.promo_like, b).cmp(&set_flag(&sets.promo_like, a)))
     });
-    // Promos first: a promo printing, then a non-promo one, then one whose promo is null.
     let promo_place = |i: usize| match c.p_promo[i] {
-        2 => 2,
-        v => 1 - v,
+        TRI_TRUE => 0,
+        TRI_FALSE => 1,
+        _ => 2,
     };
     let rank_promo = rank_by(n, |a, b| {
         promo_place(a).cmp(&promo_place(b)).then(newest_kind(a, b))
@@ -173,7 +169,6 @@ pub fn assemble(
         rank_atypical,
     );
 
-    // Each illustration's printings.
     let pictures = illustrations.len();
     let mut illus_print_off = vec![0u32; pictures + 1];
     for &number in &c.p_illus_items {
@@ -193,7 +188,6 @@ pub fn assemble(
     }
     (c.illus_print_off, c.illus_print_items) = (illus_print_off, illus_print_items);
 
-    // Collector numbers lower-cased, by string id.
     let mut cn_ids: Vec<u32> = c
         .p_collector_number
         .iter()
@@ -210,7 +204,6 @@ pub fn assemble(
     }
     c.cn_ids = cn_ids;
 
-    // Cards: keys, their order, and their print counts.
     let card_count = cards.len();
     let mut by_key: Vec<usize> = (0..card_count).collect();
     by_key.sort_unstable_by_key(|&k| cards[k]);
@@ -242,7 +235,6 @@ pub fn assemble(
         }
     }
 
-    // Tags.
     let mut tag_names: Vec<(u32, u32)> = tags
         .names
         .iter()
@@ -268,7 +260,6 @@ pub fn assemble(
     (c.tag_card_off, c.tag_card_items) = (tags.card_off, tags.card_items);
     (c.tag_illus_off, c.tag_illus_items) = (tags.illus_off, tags.illus_items);
 
-    // Closed terms, in plan order.
     gathered.closed.sort_unstable_by_key(|batch| batch.first);
     let mut closed_with_nulls = 0;
     for ClosedBatch {
@@ -291,7 +282,6 @@ pub fn assemble(
     }
     let closed_terms = c.closed_null_index.len();
 
-    // card_name, and its folded names as one blob.
     let mut names = names;
     for column in [
         &mut names.name,
@@ -322,7 +312,6 @@ pub fn assemble(
     by_folded.sort_unstable_by_key(|&r| (names.folded[r as usize], r));
     c.name_by_folded = by_folded;
 
-    // Trigram indexes over the printings' folded names and card_name's spaced names.
     let mut folded_ids: Vec<u32> = c
         .p_folded_name
         .iter()
@@ -345,7 +334,6 @@ pub fn assemble(
         c.idx_spaced_names_items,
     ) = (spaced_index.keys, spaced_index.off, spaced_index.items);
 
-    // The set codes printings use, in printing order, and those of extra printings.
     let mut printing_set_codes = Vec::new();
     let mut extra_set_codes = Vec::new();
     let (mut seen, mut seen_extra) = (HashSet::new(), HashSet::new());

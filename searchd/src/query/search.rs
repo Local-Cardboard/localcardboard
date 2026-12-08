@@ -1,7 +1,3 @@
-//! The search op: the tree over the printings a search may show, the copies in the area,
-//! one representative printing per result key, the result order, one page of cards with
-//! their shops, and the snapshot half of "did you mean".
-
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
@@ -14,13 +10,12 @@ use super::ops::Op;
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::tree::{Leaf, Node, eval_pair, eval_part, leaf_tri};
 use super::{
-    Bits, Memo, Q, Res, Stop, fail, flag, get, need, need_arr, need_num, need_str, number, ones,
-    set,
+    Bits, F, Memo, NUL, Q, Res, Stop, T, fail, flag, get, need, need_arr, need_num, need_str,
+    number, ones, set,
 };
 use crate::geo;
 use crate::json_out;
 
-/// Writes into the reply, which can't fail.
 macro_rules! put {
     ($out:expr, $($arg:tt)*) => {
         std::io::Write::write_fmt($out, format_args!($($arg)*)).unwrap()
@@ -74,9 +69,8 @@ fn lookup<T: Copy>(v: &str, names: &[(&str, T)], what: &str) -> Res<T> {
         .ok_or_else(|| Stop::Fail(format!("unknown {what} {v}")))
 }
 
-/// An array of zero pages the kernel fills in on first touch, holding `!value` so an
-/// untouched entry reads as none: only the keys a search reaches take memory, and it all
-/// goes back when the search ends.
+/// An array of demand-zero pages storing `!value` so untouched entries read as `None`.
+/// Only touched keys consume physical memory, and all pages return to the kernel on drop.
 struct Slots<T: Pod> {
     map: MmapMut,
     _items: std::marker::PhantomData<T>,
@@ -107,54 +101,60 @@ impl<T: Pod + std::ops::Not<Output = T> + PartialEq> Slots<T> {
 }
 
 thread_local! {
-    /// A worker's entries by result key, kept from one search to the next: all zero
-    /// between searches, so a search needn't zero them first.
-    static KEYED: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    static KEYED: std::cell::RefCell<(Vec<u32>, Vec<usize>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// An entry per result key, from the worker's own: zero for none, else the value + 1.
-struct Keyed(Vec<u32>);
+struct Keyed {
+    slots: Vec<u32>,
+    dirty: Vec<usize>,
+    keep: usize,
+}
 
 impl Keyed {
-    fn take(n: usize) -> Keyed {
-        let mut v = KEYED.with(|k| std::mem::take(&mut *k.borrow_mut()));
-        if v.len() < n {
-            v.resize(n, 0);
+    fn take(n: usize, keep: usize) -> Keyed {
+        let (mut slots, dirty) = KEYED.with(|k| std::mem::take(&mut *k.borrow_mut()));
+        if slots.len() < n {
+            slots.resize(n, 0);
         }
-        Keyed(v)
+        Keyed { slots, dirty, keep }
     }
 
     #[inline]
     fn get(&self, k: usize) -> Option<u32> {
-        self.0[k].checked_sub(1)
+        self.slots[k].checked_sub(1)
     }
 
     #[inline]
     fn put(&mut self, k: usize, v: u32) {
-        self.0[k] = v + 1;
+        if self.slots[k] == 0 {
+            self.dirty.push(k);
+        }
+        self.slots[k] = v + 1;
     }
 
-    #[inline]
-    fn clear(&mut self, k: usize) {
-        self.0[k] = 0;
-    }
-
-    /// Clears the keys still set and gives the entries back to the worker, if there are
-    /// no more than `keep`: a worker keeps entries for the card key space, the commonest,
-    /// not for an art search's larger one. (A search that fails partway drops its entries
-    /// instead, and the next one starts from new zeros.)
-    fn give_back(mut self, set: impl Iterator<Item = usize>, keep: usize) {
-        if self.0.len() > keep {
-            return;
+    fn clear(&mut self) {
+        for &k in &self.dirty {
+            self.slots[k] = 0;
         }
-        for k in set {
-            self.0[k] = 0;
-        }
-        KEYED.with(|k| *k.borrow_mut() = self.0);
+        self.dirty.clear();
     }
 }
 
-/// A result's place in the order: two keys, then a tail that breaks every tie.
+impl Drop for Keyed {
+    fn drop(&mut self) {
+        if self.slots.len() > self.keep {
+            return;
+        }
+        self.clear();
+        let pooled = (
+            std::mem::take(&mut self.slots),
+            std::mem::take(&mut self.dirty),
+        );
+        KEYED.with(|k| *k.borrow_mut() = pooled);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Key {
     k1: f64,
@@ -208,8 +208,6 @@ fn keyed(v: f64, null: bool, desc: bool, nulls_first: bool) -> f64 {
     }
 }
 
-/// The shops the search counts: listed shops in the area, each with its distance in
-/// miles (NaN for none).
 struct Area {
     inside: Vec<bool>,
     miles: Vec<f64>,
@@ -341,7 +339,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let (page, page_size) = (page as usize, page_size as usize);
     let area = area_of(q, req)?;
 
-    // extras.ts: which printings the search may show
     let allowed: Bits = (0..w)
         .map(|x| {
             if flag(req, "extrasAll") {
@@ -355,7 +352,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let printing_side = eval_part(q, &tree, &leaves, &allowed)?;
     let mut matching: Bits = (0..w).map(|x| printing_side.t[x] & allowed[x]).collect();
 
-    // stock lines in the area (copies.ts joinCopies, stock.ts stockSummaryOfShown)
     let mut line_ok = q.line_zeros();
     for k in (0..area.inside.len()).filter(|&k| area.inside[k]) {
         for (x, word) in line_ok.iter_mut().enumerate() {
@@ -365,7 +361,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let mut fitting = q.line_zeros();
     let mut in_stock = q.zeros();
     if flag(req, "copy") {
-        // only in-area lines of allowed printings count, so only they are worked out
         let mut ldom = q.line_zeros();
         for l in ones(&line_ok) {
             if get(&allowed, s.stock_printing[l] as usize) {
@@ -385,7 +380,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             }
         }
     } else {
-        // from the matching printings' lines, or from the area's lines, whichever is fewer
         let count = |bits: &[u64]| bits.iter().map(|x| x.count_ones() as usize).sum::<usize>();
         let area_lines = count(&line_ok);
         if area_lines > 0 && count(&matching) < area_lines {
@@ -411,10 +405,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
     }
 
-    // one representative per result key (representative.ts). A printing whose key others
-    // share (its card's, or its artwork's) competes with them for it; one whose key is its
-    // own (every printing under unique:prints, a one-printing artwork) stands for itself,
-    // so only the shared keys need an entry.
     let art_keys = q.loaded.art_keys;
     let key_of = |i: usize| -> usize {
         match unique {
@@ -444,16 +434,11 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             Prefer::Promo => u64::from(c.rank_promo[i]),
             Prefer::Atypical => u64::from(c.rank_atypical[i]),
             Prefer::Default => tail(u64::from(c.p_is_default[i] == 0)),
-            Prefer::Ub | Prefer::NotUb => {
-                let u = u64::from(c.p_ub[i]);
-                tail(if u == 2 {
-                    2
-                } else if prefer == Prefer::Ub {
-                    1 - u
-                } else {
-                    u
-                })
-            }
+            Prefer::Ub | Prefer::NotUb => tail(match (c.p_ub[i], prefer == Prefer::Ub) {
+                (NUL, _) => 2,
+                (T, true) | (F, false) => 0,
+                _ => 1,
+            }),
             Prefer::UsdLow | Prefer::UsdHigh => {
                 let a = c.p_price[i];
                 tail(if a < 0 {
@@ -467,7 +452,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             Prefer::Best => tail(0),
         }
     };
-    let mut rep_of = Keyed::take(shared);
+    let mut rep_of = Keyed::take(shared, c.card_key.len());
     let mut keys: Vec<u32> = Vec::new();
     let mut own = 0;
     for i in ones(&matching) {
@@ -481,7 +466,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             keys.push(key as u32);
             continue;
         };
-        // in stock first, then the preference's steps
         let (si, sc) = (get(&in_stock, i), get(&in_stock, cur));
         if si != sc {
             if si {
@@ -494,7 +478,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
     }
     q.clock.tick()?;
-    // each result's representative printing: the shared keys' winners, then the rest
     let reps = || {
         keys.iter()
             .map(|&k| rep_of.get(k as usize).unwrap() as usize)
@@ -503,7 +486,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let total = reps().filter(|&i| unstocked || get(&in_stock, i)).count();
     let left_out = keys.len() + own - total;
 
-    // lowest shop price per result key (order:shopprice), from fitting lines
     let low = if order == Order::ShopPrice {
         let mut low = Slots::<u64>::new(key_space)?;
         for l in ones(&fitting) {
@@ -521,11 +503,9 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         None
     };
 
-    // the result order (order.ts resultOrder): the best start + pageSize by a heap
     let start_at = (page - 1).saturating_mul(page_size);
     let need_n = start_at.saturating_add(page_size).min(total);
     let mut heap: BinaryHeap<Key> = BinaryHeap::with_capacity(need_n + 1);
-    // every result, unless the page needs none
     let results = if need_n > 0 { keys.len() + own } else { 0 };
     for i in reps().take(results) {
         let st = get(&in_stock, i);
@@ -534,7 +514,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
         let int = |v: i32| (f64::from(v), v < 0);
         let (k1, k2) = match order {
-            // name order is the tail's first key; only its direction is needed here
             Order::Name => (keyed(f64::from(c.p_name_rank[i]), false, desc, false), 0.0),
             Order::Cmc => (keyed(c.p_mv1[i], c.p_mv1[i].is_nan(), desc, false), 0.0),
             Order::Released => (
@@ -600,11 +579,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let sorted = heap.into_sorted_vec();
     let page_rows = &sorted[start_at.min(sorted.len())..];
 
-    // shops for the page: per shop the lowest priced fitting line, else its first line
-    for &k in &keys {
-        rep_of.clear(k as usize);
-    }
-    // each page row's place by its key, or by its printing for one that stands for itself
+    rep_of.clear();
     let mut own_rows: Vec<(usize, u32)> = Vec::new();
     for (x, key) in page_rows.iter().enumerate() {
         match key_of(key.i) {
@@ -636,17 +611,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             }
         }
     }
-    rep_of.give_back(
-        page_rows
-            .iter()
-            .map(|key| key_of(key.i))
-            .filter(|&k| k < shared),
-        c.card_key.len(),
-    );
 
-    // Each card as one flat row: card key, whether the oracle id is that key (0 for none),
-    // name, scryfall id, set, collector number, release day, in stock, then shop index
-    // and price for each shop.
     put!(
         out,
         "\"ok\":true,\"total\":{total},\"leftOut\":{left_out},\"rows\":["
@@ -677,7 +642,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         put!(out, ",{}", u8::from(get(&in_stock, i)));
         order_k.clear();
         order_k.extend((0..shops).filter(|&k| shop_cents[x * shops + k].is_some()));
-        // by distance (none last), then slug as en-US collation orders it
         order_k.sort_by(|&u, &v| {
             let (du, dv) = (area.miles[u], area.miles[v]);
             if du != dv && !(du.is_nan() && dv.is_nan()) {
@@ -718,8 +682,6 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     Ok(())
 }
 
-/// names.ts suggestedName, its snapshot half: the names of allowed printings whose folded
-/// name is word-similar to the typed words, when no allowed printing holds every word.
 fn did_you_mean(
     q: &mut Q,
     dym: &Value,
@@ -728,8 +690,6 @@ fn did_you_mean(
     out: &mut Vec<u8>,
 ) -> Res<()> {
     let c = q.c;
-    // Is some allowed printing true for every word? Each word is worked out only over
-    // the printings every earlier word was true for.
     let mut every = allowed.clone();
     let mut some_has_all = true;
     for word in need_arr(dym, "words")? {

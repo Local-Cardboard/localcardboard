@@ -1,8 +1,3 @@
-//! The search engine over a mapped snapshot. The client reads a search and compiles each
-//! term into one leaf op; this works the tree of leaves out over printing bitsets, in
-//! three-valued logic as SQL does (true, false, null), and picks, orders and pages the
-//! cards as the Postgres engine does.
-
 pub mod eval;
 pub mod matcher;
 pub mod ops;
@@ -18,9 +13,7 @@ use serde_json::Value;
 use crate::layout::{CardView, StockView};
 use crate::loaded::{self, LoadedSnapshot};
 
-pub const F: u8 = 0;
-pub const T: u8 = 1;
-pub const NUL: u8 = 2;
+pub use crate::layout::{TRI_FALSE as F, TRI_NULL as NUL, TRI_TRUE as T};
 
 pub fn and3(a: u8, b: u8) -> u8 {
     if a == F || b == F {
@@ -46,7 +39,6 @@ pub fn tri(b: bool) -> u8 {
     if b { T } else { F }
 }
 
-/// Why a request stopped early.
 #[derive(Debug, PartialEq)]
 pub enum Stop {
     Fail(String),
@@ -59,7 +51,6 @@ pub fn fail<T>(message: impl Into<String>) -> Res<T> {
     Err(Stop::Fail(message.into()))
 }
 
-/// The request's deadline, looked at every 256 ticks.
 pub struct Clock {
     deadline: Instant,
     ticks: u32,
@@ -87,7 +78,6 @@ impl Clock {
     }
 }
 
-/// A printing (or stock line) set: bit `i % 64` of word `i / 64`.
 pub type Bits = Vec<u64>;
 
 #[inline]
@@ -100,7 +90,6 @@ pub fn set(bits: &mut [u64], i: usize) {
     bits[i >> 6] |= 1 << (i & 63);
 }
 
-/// The set bits, in order.
 pub fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
     bits.iter().enumerate().flat_map(|(w, &word)| {
         let mut m = word;
@@ -115,7 +104,6 @@ pub fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
-/// A three-valued answer per printing: true where `t`, false where `f`, null elsewhere.
 #[derive(Clone)]
 pub struct Tri {
     pub t: Rc<Bits>,
@@ -138,7 +126,6 @@ impl Tri {
     }
 }
 
-/// Bitsets over strings (or tuples): which were worked out, and their answers.
 pub struct Memo {
     done: Bits,
     val: Bits,
@@ -164,7 +151,6 @@ impl Memo {
     }
 }
 
-/// One request's state.
 pub struct Q<'a> {
     pub loaded: &'a LoadedSnapshot,
     pub c: &'a CardView<'a>,
@@ -174,12 +160,9 @@ pub struct Q<'a> {
     pub l: usize,
     pub wl: usize,
     pub today: i32,
-    /// By tag index.
     pub hidden: Vec<bool>,
     pub clock: Clock,
     pub scratch: Vec<u8>,
-    /// Within one request only: a leaf already worked out over a domain that covers the
-    /// one now asked about is not worked out again (engine.ts printingTri's memo).
     pub memo: Vec<Option<(Rc<Bits>, Tri)>>,
 }
 
@@ -238,7 +221,6 @@ impl<'a> Q<'a> {
         vec![0; self.wl]
     }
 
-    /// Every printing.
     pub fn all(&self) -> Bits {
         let mut all = vec![!0u64; self.w];
         if !self.n.is_multiple_of(64) {
@@ -251,7 +233,7 @@ impl<'a> Q<'a> {
         loaded::text(self.c, id)
     }
 
-    pub fn str_id(&self, bytes: &[u8]) -> i64 {
+    pub fn str_id(&self, bytes: &[u8]) -> Option<i32> {
         loaded::str_id(self.c, bytes)
     }
 
@@ -275,8 +257,6 @@ impl<'a> Q<'a> {
         &self.c.ntup_items[self.c.ntup_off[t] as usize..self.c.ntup_off[t + 1] as usize]
     }
 }
-
-// ---- reading the request
 
 pub fn need<'v>(o: &'v Value, key: &str) -> Res<&'v Value> {
     match o.get(key) {
@@ -307,7 +287,6 @@ pub fn flag(o: &Value, key: &str) -> bool {
     o.get(key) == Some(&Value::Bool(true))
 }
 
-/// A number, or "Infinity", "-Infinity" or "NaN" (JSON has none of them).
 pub fn number(v: Option<&Value>) -> Res<f64> {
     match v {
         Some(Value::Number(n)) => Ok(n.as_f64().unwrap_or(f64::NAN)),

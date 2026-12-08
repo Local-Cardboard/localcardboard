@@ -1,23 +1,17 @@
-//! Working one leaf op out over a domain of printings (or, for the pair side of a copy
-//! word, of stock lines).
-
 use std::time::{Duration, Instant};
 
 use memchr::memmem;
 
 use super::matcher::{Matcher, matches, matches_raw};
-use super::ops::{Against, By, Cmp, NumCol, Op, Side, TEXT_COLUMNS};
+use super::ops::{Against, By, Cmp, LangFilter, NumCol, Op, Side};
 use super::{
     Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, Tri, and3, fail, get, ones, or3, set, tri,
 };
+use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
 use crate::loaded::Marks;
 
-/// How many words of a domain (64 printings each) `each` works through between looks at
-/// the deadline.
 const WORDS_A_LOOK: usize = 64;
 
-/// Works `f` out for each printing of `dom`; its answers gather a word at a time. Past
-/// `deadline` it stops.
 fn each(
     words: usize,
     deadline: Instant,
@@ -46,13 +40,10 @@ fn each(
     Ok(Tri::new(t, fb))
 }
 
-/// Null for a null id, else `f` of it.
 fn of_id(id: i32, f: impl FnOnce(usize) -> bool) -> u8 {
     if id < 0 { NUL } else { tri(f(id as usize)) }
 }
 
-/// The strings (or tuples) a domain reaches, marked to be worked out in id order: the
-/// string bytes are then read front to back once, not in printing order.
 fn mark_into(need: &mut [u64], col: &[i32], dom: &[u64]) {
     for i in ones(dom) {
         if col[i] >= 0 {
@@ -61,8 +52,6 @@ fn mark_into(need: &mut [u64], col: &[i32], dom: &[u64]) {
     }
 }
 
-/// Whether a domain holds most printings: then a column's marks for every printing, kept
-/// with the snapshot, beat marking afresh, at the cost of testing a few more strings.
 fn broad(q: &Q, dom: &[u64]) -> bool {
     2 * dom.iter().map(|x| x.count_ones() as usize).sum::<usize>() > q.n
 }
@@ -73,7 +62,6 @@ fn marked(col: &[i32], dom: &[u64], n: usize) -> Bits {
     need
 }
 
-/// The marked strings `m` matches.
 fn matching(q: &mut Q, need: &[u64], m: &Matcher) -> Res<Bits> {
     let mut val = vec![0u64; need.len()];
     for id in ones(need) {
@@ -84,7 +72,6 @@ fn matching(q: &mut Q, need: &[u64], m: &Matcher) -> Res<Bits> {
     Ok(val)
 }
 
-/// The marked strings holding `needle`, case and all (LIKE).
 fn holding(q: &mut Q, need: &[u64], needle: &[u8]) -> Res<Bits> {
     let finder = memmem::Finder::new(needle);
     let mut val = vec![0u64; need.len()];
@@ -97,7 +84,6 @@ fn holding(q: &mut Q, need: &[u64], needle: &[u8]) -> Res<Bits> {
     Ok(val)
 }
 
-/// The marked tuples holding some string of `val`.
 fn tuples_holding(q: &Q, need_t: &[u64], val: &[u64]) -> Bits {
     let mut out = vec![0u64; need_t.len()];
     for t in ones(need_t) {
@@ -111,7 +97,6 @@ fn tuples_holding(q: &Q, need_t: &[u64], val: &[u64]) -> Bits {
     out
 }
 
-/// The strings of the marked tuples.
 fn tuple_strings(q: &Q, need_t: &[u64]) -> Bits {
     let mut need = vec![0u64; q.strings().div_ceil(64)];
     for t in ones(need_t) {
@@ -124,7 +109,6 @@ fn tuple_strings(q: &Q, need_t: &[u64]) -> Bits {
     need
 }
 
-/// A tuple's non-null strings joined with line feeds.
 fn tuple_joined(q: &Q, t: usize, out: &mut Vec<u8>) {
     out.clear();
     for (k, &id) in q.tuple(t).iter().filter(|&&id| id >= 0).enumerate() {
@@ -135,7 +119,6 @@ fn tuple_joined(q: &Q, t: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// A side's values for printing `i` (stats.ts sideValues).
 enum Values<'a> {
     Many(&'a [f64]),
     One(f64),
@@ -167,7 +150,6 @@ fn side_values<'a>(q: &Q<'a>, side: Side, i: usize) -> Values<'a> {
     }
 }
 
-/// `v` against some non-null value of the stat side, both not NaN.
 fn some_vs_stat(q: &Q, cmp: Cmp, stat: Side, i: usize, v: f64) -> bool {
     !v.is_nan()
         && side_values(q, stat, i)
@@ -176,7 +158,6 @@ fn some_vs_stat(q: &Q, cmp: Cmp, stat: Side, i: usize, v: f64) -> bool {
             .any(|&o| !o.is_nan() && cmp.test(v, o))
 }
 
-/// A value against a number or a stat: null when the value is, by a number.
 fn compare(q: &Q, by: &By, i: usize, v: Option<f64>) -> u8 {
     match (by.against, v) {
         (Against::Number(_), None) => NUL,
@@ -201,7 +182,6 @@ fn count_of(p: &[u8], sym: &[u8]) -> usize {
 
 const MANA_CAP: u128 = 1 << 120;
 
-/// The end of a `{digits}` symbol starting at `i`, and its number.
 fn generic_at(p: &[u8], i: usize) -> Option<(usize, u128)> {
     let mut k = i + 1;
     let mut v: u128 = 0;
@@ -212,7 +192,6 @@ fn generic_at(p: &[u8], i: usize) -> Option<(usize, u128)> {
     (p[i] == b'{' && k > i + 1 && k < p.len() && p[k] == b'}').then_some((k, v))
 }
 
-/// mana.ts compareCosts over one face's cost text.
 fn mana_test(
     scratch: &mut Vec<u8>,
     cmp: Cmp,
@@ -236,7 +215,6 @@ fn mana_test(
         no_more &= count <= *want;
     }
     let has_all = !p.is_empty() && g >= generic && all_syms;
-    // hasNoOthers: drop each {digits}, then each wanted symbol in turn; nothing may be left.
     scratch.clear();
     let mut i = 0;
     while i < p.len() {
@@ -266,7 +244,6 @@ fn mana_test(
     let has_no_others = scratch.is_empty() && g <= generic && no_more;
     let same = has_all && has_no_others;
     match cmp {
-        // ":" reads as hasAll, "=" as same; the client sends ":" as ">=".
         Cmp::Eq => same,
         Cmp::Ne => !same,
         Cmp::Ge => has_all,
@@ -296,17 +273,14 @@ fn num_col(q: &Q, col: NumCol, i: usize) -> Option<f64> {
     })
 }
 
-/// The tags a tag word names, with their children, but the hidden ones.
 fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     let c = q.c;
     let tags = c.tag_id.len();
     let mut seen = vec![false; tags];
-    let id = q.str_id(key);
-    let Ok(at) = (if id < 0 {
-        Err(0)
-    } else {
-        c.tag_name_keys.binary_search(&(id as u32))
-    }) else {
+    let Some(at) = q
+        .str_id(key)
+        .and_then(|id| c.tag_name_keys.binary_search(&(id as u32)).ok())
+    else {
         return seen;
     };
     let mut stack = Vec::new();
@@ -368,17 +342,16 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             let is_name = if t < 0 {
                 NUL
             } else {
-                tri(q
-                    .tuple(t as usize)
-                    .iter()
-                    .any(|&id| i64::from(id) == *matched))
+                tri(q.tuple(t as usize).iter().any(|&id| Some(id) == *matched))
             };
             let in_flavor = and3(
                 and3(
                     c.p_flavor_present[i],
-                    of_id(c.p_flavor_folded[i], |id| id as i64 == *folded),
+                    of_id(c.p_flavor_folded[i], |id| *folded == Some(id as i32)),
                 ),
-                of_id(c.p_flavor_whole_matched[i], |id| id as i64 == *matched),
+                of_id(c.p_flavor_whole_matched[i], |id| {
+                    *matched == Some(id as i32)
+                }),
             );
             Ok(or3(is_name, in_flavor))
         })?,
@@ -461,11 +434,9 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
         Op::StrCol { col, at, m } => {
             let loaded = q.loaded;
             let val = if broad(q, dom) {
-                let marks = loaded.marks[*at].get_or_init(|| Marks {
-                    tuples: Vec::new(),
-                    strings: marked(col, &q.all(), q.strings()),
-                });
-                matching(q, &marks.strings, m)?
+                let marks =
+                    loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
+                matching(q, marks, m)?
             } else {
                 matching(q, &marked(col, dom, q.strings()), m)?
             };
@@ -474,7 +445,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
         Op::Faces { col, at, m } => {
             let loaded = q.loaded;
             let val_t = if broad(q, dom) {
-                let marks = loaded.marks[TEXT_COLUMNS.len() + *at].get_or_init(|| {
+                let marks = loaded.face_marks[*at].get_or_init(|| {
                     let tuples = marked(col, &q.all(), q.tuples());
                     Marks {
                         strings: tuple_strings(q, &tuples),
@@ -493,13 +464,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             })?
         }
         Op::FlavorRe(m) => {
-            let normal = if q.loaded.normal >= 0 {
-                q.loaded.normal
-            } else {
-                -7
-            };
-            // The first face's flavor text of every printing, then the front's of those
-            // that aren't normal and whose first matched.
+            let normal = q.loaded.normal;
             let firsts = q.loaded.first_flavors.get_or_init(|| {
                 (0..q.n)
                     .map(|i| match c.p_f_flavor[i] {
@@ -522,7 +487,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 let first = first_flavor(i);
                 if first >= 0
                     && get(&v_first, first as usize)
-                    && i64::from(c.p_layout[i]) != normal
+                    && Some(c.p_layout[i]) != normal
                     && c.p_front_flavor[i] >= 0
                 {
                     set(&mut n_front, c.p_front_flavor[i] as usize);
@@ -533,7 +498,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 let first = first_flavor(i);
                 Ok(if first < 0 || !get(&v_first, first as usize) {
                     F
-                } else if i64::from(c.p_layout[i]) == normal {
+                } else if Some(c.p_layout[i]) == normal {
                     T
                 } else {
                     let front = c.p_front_flavor[i];
@@ -578,10 +543,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             Ok(if col[i] < 0 {
                 NUL
             } else {
-                tri(*id >= 0
-                    && q.tuple(col[i] as usize)
-                        .iter()
-                        .any(|&x| i64::from(x) == *id))
+                tri(id.is_some_and(|id| q.tuple(col[i] as usize).contains(&id)))
             })
         })?,
         Op::ColourId(table) => each(w, end, dom, |i| {
@@ -698,11 +660,11 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             left_out,
         } => each(w, end, dom, |i| {
             let r = c.p_rarity[i];
-            if *rarity < 0 || i64::from(r) != *rarity {
+            if *rarity != Some(r) {
                 return Ok(if r < 0 { NUL } else { F });
             }
             let set = c.p_own_set[i];
-            let out = (*sld >= 0 && i64::from(c.p_set_code[i]) == *sld)
+            let out = *sld == Some(c.p_set_code[i])
                 || (set >= 0 && left_out.get(set as usize) == Some(&true));
             Ok(tri(!out))
         })?,
@@ -751,12 +713,12 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                     c.card_key[c.p_card[i] as usize] == u
                 })))
         })?,
-        Op::Lang(None) => {
+        Op::Lang(LangFilter::Any) => {
             let all = q.all();
             Tri::new(all, q.zeros())
         }
-        Op::Lang(Some(code)) => each(w, end, dom, |i| {
-            Ok(of_id(c.p_lang[i], |l| l as i64 == *code))
+        Op::Lang(want) => each(w, end, dom, |i| {
+            Ok(of_id(c.p_lang[i], |l| *want == LangFilter::Known(l as i32)))
         })?,
         Op::PFinish(_) | Op::PLang(_) | Op::PUsd(_) | Op::PShopPrice(_) | Op::PShop(_) => {
             return fail("a pair op on the printing side");
@@ -764,7 +726,6 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
     })
 }
 
-/// The pair side of a copy word, over the stock lines of `ldom`.
 pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
     let (c, s) = (q.c, q.s);
     let price = |by: &By, i: usize, cents: i64| -> u8 {
@@ -777,16 +738,16 @@ pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
     each(q.wl, q.clock.deadline(), ldom, |l| {
         Ok(match op {
             Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
-            Op::PLang(None) => T,
-            Op::PLang(Some(code)) => tri(i64::from(s.stock_lang[l]) == *code),
+            Op::PLang(LangFilter::Any) => T,
+            Op::PLang(want) => tri(*want == LangFilter::Known(s.stock_lang[l] as i32)),
             Op::PShop(shops) => tri(shops[s.stock_shop[l] as usize]),
             Op::PShopPrice(by) => price(by, s.stock_printing[l] as usize, s.stock_price_cents[l]),
             Op::PUsd(by) => {
                 let i = s.stock_printing[l] as usize;
                 let cents = match s.stock_finish[l] {
-                    1 => c.p_price_nonfoil[i],
-                    2 => c.p_price_foil[i],
-                    4 => c.p_price_etched[i],
+                    FINISH_NONFOIL => c.p_price_nonfoil[i],
+                    FINISH_FOIL => c.p_price_foil[i],
+                    FINISH_ETCHED => c.p_price_etched[i],
                     _ => -1,
                 };
                 price(by, i, cents)

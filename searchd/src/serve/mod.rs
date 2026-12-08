@@ -1,17 +1,3 @@
-//! `lcb-search serve`: answers searches and suggestions from a mapped snapshot over a Unix
-//! socket. One thread waits on every connection at once: it reads their frames, answers
-//! the cheap control ops (ping, stats, meta, shutdown) itself, and hands the rest to a
-//! fixed pool of workers through a bounded queue. A full queue answers "busy" at once.
-//! Workers send their replies back to that thread, which writes them.
-//!
-//! The snapshot sits behind an `ArcSwap`: each request takes the current one, a reload
-//! maps and checks the new file and swaps it in, and the old mapping goes away when the
-//! last request using it ends.
-//!
-//! Every connection's user comes from the kernel (SO_PEERCRED): by default only the
-//! daemon's own user is served at all, and with `allow_any_user` others may search but
-//! still never reload or stop it.
-
 mod clients;
 mod handle;
 mod peer;
@@ -36,25 +22,18 @@ use crate::{Error, Result, bail};
 
 pub struct Options {
     pub snapshot: PathBuf,
-    /// A path, or `@name` for a Linux abstract socket.
     pub socket: String,
     pub threads: usize,
     pub max_queue: usize,
-    /// Stop after this long with no connection; zero never stops.
     pub idle_exit: Duration,
-    /// The daemon's user, the one it serves and the only one who may reload and stop it:
-    /// its own, but for tests.
     pub owner: Option<u32>,
-    /// Serve any user who can reach the socket, not just the owner.
     pub allow_any_user: bool,
 }
 
-/// The default worker count: the cores there are, at most 8.
 pub fn default_threads() -> usize {
     thread::available_parallelism().map_or(4, |n| n.get().min(8))
 }
 
-/// What every thread shares.
 pub struct State {
     pub current: ArcSwap<LoadedSnapshot>,
     reloading: Mutex<()>,
@@ -90,14 +69,6 @@ impl Address {
         }
     }
 
-    /// Binds the socket. A path socket is made in a directory of its own with mode 0700,
-    /// given mode 0600 there, and renamed into place, so no other user can ever connect.
-    /// Binds the socket. A path socket is bound inside a private 0700 directory in the
-    /// same folder, given mode 0600, and renamed into place, so no other user can ever
-    /// connect whatever the process umask is. The directory's name is kept short so valid
-    /// socket paths stay under Linux's 107-byte sun_path limit.
-    /// A stale socket file (nothing answers on it) is removed first, a live one refused;
-    /// `<socket>.lock` keeps two daemons starting at once from both doing so.
     fn bind(&self) -> Result<(UnixListener, Option<(u64, u64)>)> {
         match self {
             Address::Abstract(name) => {
@@ -138,7 +109,6 @@ impl Address {
         }
     }
 
-    /// Removes the socket file if it is still the one this daemon made.
     fn remove(&self, made: Option<(u64, u64)>) {
         if let (Address::Path(path), Some(made)) = (self, made)
             && let Ok(_one_at_a_time) = format::lock(path)
@@ -171,7 +141,6 @@ fn private_temp_dir(path: &Path) -> Result<PathBuf> {
     );
 }
 
-/// Serves until a shutdown request (or the idle limit); returns a summary.
 pub fn serve(options: Options) -> Result<Value> {
     let loaded = LoadedSnapshot::open(&options.snapshot)?;
     let address = Address::parse(&options.socket);
@@ -185,7 +154,7 @@ pub fn serve(options: Options) -> Result<Value> {
         max_queue: options.max_queue,
         owner: match options.owner {
             Some(uid) => uid,
-            None => peer::own_uid()?,
+            None => peer::own_uid(),
         },
         allow_any_user: options.allow_any_user,
     });
@@ -198,8 +167,6 @@ pub fn serve(options: Options) -> Result<Value> {
     }))
 }
 
-/// Maps and checks a snapshot (the request's path, else the current one's again) and
-/// swaps it in; requests already running finish on the old one.
 fn reload(state: &State, req: &Value) -> Vec<u8> {
     let began = Instant::now();
     let id = req.get("id");

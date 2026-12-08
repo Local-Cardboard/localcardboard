@@ -1,7 +1,3 @@
-//! `lcb-search update-stock`: rewrites a snapshot's shops and stock from Postgres. The
-//! card part is copied byte for byte by the kernel, never read into memory, and the new
-//! file replaces the old one atomically.
-
 use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
@@ -49,7 +45,6 @@ pub fn update(url: &str, path: &Path, socket: Option<&Path>) -> Result<Report> {
     let mut counts = directory.counts.clone();
     counts.shops = stock.sections.shop_id.len() as u64;
     counts.lines = stock.sections.stock_printing.len() as u64;
-    // The card part is copied from this file by offset, so it must be the file mapped above.
     let mut source = File::open(path)?;
     if format::read_directory(&source)? != directory {
         bail!("{} changed while the stock was read", path.display());
@@ -62,8 +57,6 @@ pub fn update(url: &str, path: &Path, socket: Option<&Path>) -> Result<Report> {
     })?;
     drop(snapshot);
 
-    // The new snapshot is in place by now; say so, so a failed reload isn't read as a
-    // failed update.
     let reloaded = match socket {
         Some(socket) => Some(
             std::fs::canonicalize(path)

@@ -6,9 +6,6 @@ import type { Tables } from "./daemon-client";
 import { blockRelated, collectorNumberCompared, groupRelated, type SetTable } from "./daemon-ops";
 import { setNicknameOf, squashed as squashedSetValue } from "./set-nicknames";
 
-// The sets a search names, and whether it shows extras, worked out from the search
-// daemon's tables (decision 159) as set-lookup.ts and extras.ts work them out in SQL.
-
 const EXTRA_TYPES = new Set([
   "token",
   "emblem",
@@ -41,8 +38,6 @@ const EXTRA_IS_WORDS = new Set([
 ]);
 const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
-// set-lookup.ts setsOf: the codes of the current sets related to a current set the
-// values name.
 export function setsOf(
   sets: SetTable,
   values: readonly string[],
@@ -61,7 +56,6 @@ export function aSetNamed(sets: SetTable, value: string): boolean {
   return namedSets(sets, [value]).length > 0;
 }
 
-// The current sets the values name by code, name or nickname.
 function namedSets(sets: SetTable, values: readonly string[]): number[] {
   const lookups = values.map((v) => {
     const code = straightQuoteMarks(v);
@@ -83,7 +77,6 @@ function namedSets(sets: SetTable, values: readonly string[]): number[] {
   return out;
 }
 
-// extras.ts: true when a term of the search asks for extras, so the search shows them.
 export function extrasShow(tables: Tables, part: Part, negated = false): boolean {
   const isNegated = negated !== part.negated;
   if (part.type === "term") return termShows(tables, asNameWord(part) ?? part, isNegated);

@@ -1,6 +1,3 @@
-//! `lcb-search`: builds and updates the search snapshot, and serves searches from it
-//! (decision 159).
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -101,8 +98,6 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
                 jobs,
                 batch,
             })?;
-            // The snapshot is in place by now; say so, so a failed reload isn't read as a
-            // failed build.
             let reloaded = match socket {
                 Some(socket) => Some(
                     std::fs::canonicalize(&out)

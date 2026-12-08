@@ -205,8 +205,6 @@ jobs:
           else
             echo "dependencies=false" >> "$GITHUB_OUTPUT"
           fi
-          # The search daemon (decision 159), and the search and suggest code it must
-          # answer as, which test/search-daemon.test.ts checks against a daemon built here.
           if grep -qE '^(searchd/|drizzle/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names|schema|stock|geography|query)\.ts$|src/lib/(env|hidden-tag-file)\.ts$|src/lib/scryfall/languages\.ts$|data/hidden-tags\.json$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
@@ -257,10 +255,6 @@ jobs:
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text
 
-      # The search daemon, searchd/ (decision 159): its format, lints and tests, then
-      # a build that test/search-daemon.test.ts serves a snapshot with in the Test step
-      # (with no build, that test skips). Run when the filter above says so. Cargo's
-      # downloads and searchd/target are kept between runs, keyed on Cargo.lock.
       - name: Restore Cargo cache
         if: steps.changes.outputs.rust == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -272,10 +266,10 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('searchd/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
-      # A new check warns first (decision 152): continue-on-error shows a failure as an
+      # A new check warns first (decision 152). continue-on-error shows a failure as an
       # annotation and leaves the job, and Record the tested tree, green. Added Dec 7,
       # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
-      # it may block: delete continue-on-error.
+      # remove continue-on-error so it blocks merges.
       - name: Search daemon (warning)
         if: steps.changes.outputs.rust == 'true'
         continue-on-error: true

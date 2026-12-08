@@ -6,14 +6,8 @@ import type { Comparison, Part, Term } from "@/lib/search/reader";
 import { readNumberValue, type Side, type StatValue } from "@/lib/search/stats";
 import { asNameWord, canonicalValue } from "@/lib/search/words";
 
-// The pieces of a search the search daemon runs (decision 159), each the JavaScript twin
-// of the SQL the word's module in src/db/search writes. One term becomes one op, its
-// leaf; the search's ands and ors become a tree of leaves.
-
 export type Op = Record<string, unknown>;
 
-// The tables the daemon's meta op sends: what a client needs of the snapshot to turn a
-// search into ops. Sets and shops are columns, one entry a set or shop.
 export interface Meta {
   generation: string;
   timeZone: string;
@@ -36,12 +30,10 @@ export interface Meta {
 
 export type SetTable = Meta["sets"];
 
-// A leaf's answer for every printing: false, true, or null (SQL's three values).
 export const F = 0;
 export const T = 1;
 export const NUL = 2;
 
-// The words the snapshot holds every value of as one set of printings (closed-sql.ts).
 export const CLOSED_WORDS = new Set([
   "is",
   "f",
@@ -57,7 +49,6 @@ export const CLOSED_WORDS = new Set([
   "cheapest",
 ]);
 
-// A release day the snapshot has none for.
 export const NULL_DAY = -2147483648;
 
 const COPY_IS = new Set(["foil", "nonfoil", "etched"]);
@@ -65,7 +56,6 @@ const TEXT_WORDS = new Set(["o", "fo", "ft", "t", "a", "kw", "wm", "name"]);
 
 export const constant = (v: number): Op => ({ op: "const", v });
 
-// JSON has no Infinity or NaN; the daemon reads them back from strings.
 const jsonNumber = (x: number): number | string => (Number.isFinite(x) ? x : String(x));
 
 export function numberOrStat(value: StatValue): Op {
@@ -89,14 +79,12 @@ export function setIn(codes: Iterable<string>): Op {
   return { op: "setIn", codes: [...codes] };
 }
 
-// A test's answer for each of the 256 values of a byte of bits.
 export function truthTable(test: (bits: number) => boolean): string {
   let out = "";
   for (let v = 0; v < 256; v++) out += test(v) ? "1" : "0";
   return out;
 }
 
-// A test of one text as text.ts's textMatches makes it: a pattern, or ILIKE.
 export function textMatcher(term: Term): Op {
   const read = foldAeLigature(marksAsRead(term.value));
   const value = term.form === "regex" ? postgresPattern(read) : read;
@@ -105,11 +93,9 @@ export function textMatcher(term: Term): Op {
   if (term.form === "regex") return reMatcher(value, false, minus);
   const typed = escapesAsRead(value);
   if (typed === null) return { k: "false" };
-  // ILIKE with the typed text taken literally; the daemon folds case as the "iu" RegExp does.
   return { k: "ilike", s: typed.replace(/\s+/g, " "), minus };
 }
 
-// A PostgreSQL pattern (`~`, or `~*` when icase); the daemon finds the text every match holds.
 export function reMatcher(src: string, icase: boolean, minus: boolean): Op {
   return { k: "re", src, icase, minus };
 }
@@ -176,7 +162,6 @@ export function popcount(v: number): number {
   return c;
 }
 
-// set-lookup.ts: the sets b: and g: name with set n.
 export function blockRelated(s: SetTable, m: number, n: number): boolean {
   const mb = s.blockCode[m];
   const nb = s.blockCode[n];
@@ -191,7 +176,6 @@ export function groupRelated(s: SetTable, m: number, n: number): boolean {
   return named.includes(s.code[m]!) || (s.parent[m] !== null && named.includes(s.parent[m]!));
 }
 
-// The copy word a term is, if any: one a shop's stock line answers (copies.ts).
 export function copyWordOf(term: Term): string | undefined {
   if (term.word === "is") {
     const v = canonicalValue("is", term.value);
@@ -211,8 +195,6 @@ export function otherPlaceNamed(term: Term): boolean {
   return rarity !== undefined && rarity === term.value.toLowerCase();
 }
 
-// A rough cost of working a part out: precomputed sets first, scans of numbers next, text
-// last. Only the order of an "and" or "or" depends on it, never its answer.
 export function costOf(part: Part): number {
   if (part.type === "group") return 5 + Math.max(...part.parts.map(costOf));
   const term = asNameWord(part) ?? part;
@@ -223,13 +205,10 @@ export function costOf(part: Part): number {
   return 1;
 }
 
-// One key for terms that read alike, so a search holding a term twice sends one leaf.
 export function termKey(t: Term): string {
   return [t.word, t.comparison, t.form, t.exact ? 1 : 0, t.typed, t.value].join("\u0000");
 }
 
-// fold.ts's SQL folds, in JavaScript: unaccentedLower, foldLettersAndDigits, foldName and
-// nameAsSpaced.
 export function unaccentedLower(text: string): string {
   return text
     .replace(/[Ææ]/g, "ae")
@@ -255,7 +234,6 @@ export function hasTrigram(matched: string): boolean {
   return matched.replace(/[^a-z0-9]/g, "").length >= 3;
 }
 
-// tags.ts's squashed, in JavaScript.
 export function squashTag(value: string): string {
   return value
     .normalize("NFD")
@@ -263,7 +241,6 @@ export function squashTag(value: string): string {
     .replace(/[^\p{Alphabetic}\p{Nd}]/gu, "");
 }
 
-// Days since 1970-01-01 of a YYYY-MM-DD date, proleptic Gregorian.
 export function dayOfIso(iso: string): number {
   const [year = 0, month = 1, day = 1] = iso.split("-").map(Number);
   const y = year - (month <= 2 ? 1 : 0);
@@ -274,9 +251,6 @@ export function dayOfIso(iso: string): number {
   return era * 146097 + doe - 719468;
 }
 
-// pg_trgm's similarity, as PostgreSQL computes it (contrib/pg_trgm/trgm_op.c): a text's
-// words are its runs of letters and digits, each padded with two spaces before and one
-// after and cut into every run of three characters. Scores are float4, as there.
 function trigramSet(text: string): Set<string> {
   const out = new Set<string>();
   for (const [word] of text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {

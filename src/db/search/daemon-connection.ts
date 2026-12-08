@@ -1,12 +1,5 @@
 import { connect, type Socket } from "node:net";
 
-// One connection to the search daemon, `lcb-search serve` (decision 159). Each frame is
-// a u32 little-endian length, then that many bytes of JSON. Every request carries an id
-// its reply echoes, so requests share the connection without waiting on each other. It
-// connects on the first request, and again on the next one after the daemon goes away.
-// While no request waits, the socket keeps no command from exiting.
-
-// The longest reply read, as the daemon's own limit (searchd/src/protocol.rs).
 const MAX_FRAME = 16 << 20;
 
 export type Reply = Record<string, unknown> & {
@@ -30,14 +23,11 @@ export class DaemonConnection {
   private parts: Buffer[] = [];
   private bytes = 0;
 
-  // address: a socket file's path, or @name for a Linux abstract socket. onClose runs
-  // when a connection ends, whatever ended it.
   constructor(
     private readonly address: string,
     private readonly onClose: () => void,
   ) {}
 
-  // Sends a request and waits for its reply, at most waitMs.
   async call(body: Record<string, unknown>, waitMs: number): Promise<Reply> {
     const socket = await (this.opening ??= this.open());
     if (socket !== this.socket) throw new Error("the search daemon closed the connection");
@@ -57,8 +47,6 @@ export class DaemonConnection {
     });
   }
 
-  // Ends the connection, failing the requests still waiting. The next request opens a
-  // new one.
   close(): void {
     const closed = new Error("the search daemon's connection was closed");
     if (this.socket) this.end(this.socket, closed);
@@ -93,7 +81,6 @@ export class DaemonConnection {
     });
   }
 
-  // Reads every whole reply that has arrived.
   private take(socket: Socket, chunk: Buffer): void {
     this.parts.push(chunk);
     this.bytes += chunk.length;
@@ -122,7 +109,6 @@ export class DaemonConnection {
     }
   }
 
-  // Takes a request off the waiting list, if it is still on it.
   private settle(id: number): Waiting | undefined {
     const waiting = this.waiting.get(id);
     if (!waiting) return undefined;

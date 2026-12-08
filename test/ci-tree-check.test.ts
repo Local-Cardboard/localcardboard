@@ -346,8 +346,6 @@ it("lets only the listed ci steps be skipped or fail in a job that passes", () =
     "Audit dependencies":
       "github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'",
   });
-  // The ARIA rules and the search daemon's checks only warn, so a job that passes says
-  // nothing of them. Nothing covers them on a hit either: they block nothing yet.
   expect(ciSteps.filter((step) => step["continue-on-error"]).map((step) => step.name)).toEqual([
     "ARIA rules (warning)",
     "Search daemon (warning)",

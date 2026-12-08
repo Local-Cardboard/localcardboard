@@ -1,16 +1,3 @@
-//! The `LCBNAT02` snapshot file, read in place through `mmap`.
-//!
-//! ```text
-//! b"LCBNAT02" | u32 LE directory length | u32 LE CRC32 of the directory |
-//! directory JSON | zero padding to DATA_START | sections, each 64-byte aligned
-//! ```
-//!
-//! The directory names every section with its offset, byte length, element kind, element
-//! count and CRC32. Card sections come first and end at `card_end`; shop and stock sections
-//! and `meta_json` follow, so a stock update copies `DATA_START..card_end` byte for byte
-//! and writes only the tail. Writers build a new file beside the old one and rename it over
-//! it, so a mapped snapshot never changes under its reader.
-
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -26,13 +13,10 @@ use crate::{Error, Result, bail};
 
 pub const MAGIC: &[u8; 8] = b"LCBNAT02";
 pub const VERSION: u32 = 2;
-/// Where the first section starts; the header and directory fit before it.
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 const ALIGN: u64 = 64;
 
-/// An element type a section can hold, named in the directory so a reader can't take a
-/// section for the wrong type.
 pub trait Elem: Pod {
     const KIND: &'static str;
 }
@@ -59,11 +43,9 @@ pub struct Section {
     pub crc32: u32,
 }
 
-/// How many of each thing the snapshot holds.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Counts {
     pub printings: u64,
-    /// u64 words in a printing bitset.
     pub words: u64,
     pub strings: u64,
     pub tuples: u64,
@@ -81,10 +63,8 @@ pub struct Counts {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Directory {
     pub version: u32,
-    /// Grows with every build and stock update.
     pub generation: u64,
     pub counts: Counts,
-    /// Where the card part ends and the shop and stock part starts.
     pub card_end: u64,
     pub sections: BTreeMap<String, Section>,
 }
@@ -93,7 +73,6 @@ fn align(at: u64) -> u64 {
     at.div_ceil(ALIGN) * ALIGN
 }
 
-/// Writes sections one after another, then the header and directory in front of them.
 pub struct Writer {
     file: BufWriter<File>,
     at: u64,
@@ -149,15 +128,12 @@ impl Writer {
         Ok(())
     }
 
-    /// Ends the card part: every section after this one is shop or stock data.
     pub fn end_card_part(&mut self) -> Result<()> {
         self.pad()?;
         self.card_end = Some(self.at);
         Ok(())
     }
 
-    /// Copies another snapshot's card part, offsets and checksums unchanged, without
-    /// reading it into memory (the kernel copies file to file).
     pub fn copy_card_part(&mut self, from: &mut File, directory: &Directory) -> Result<()> {
         if self.at != DATA_START || !self.sections.is_empty() {
             bail!("the card part must be copied first");
@@ -208,24 +184,18 @@ impl Writer {
     }
 }
 
-/// Milliseconds since 1970, which generations count in.
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Holds `<path>.lock` until dropped, so a stock update that read the old snapshot can't
-/// rename its copy over a build that landed in between. The lock file stays on disk.
 pub fn lock(path: &Path) -> Result<File> {
     let file = File::create(format!("{}.lock", path.display()))?;
     file.lock()?;
     Ok(file)
 }
 
-/// Writes a snapshot to `<out>.tmp.<pid>` and renames it over `out` once it is on disk, so
-/// readers see the old file or the new one, never part of one. `fill` writes the sections
-/// and returns the generation and counts.
 pub fn write_atomically(
     out: &Path,
     fill: impl FnOnce(&mut Writer) -> Result<(u64, Counts)>,
@@ -254,7 +224,6 @@ pub fn write_atomically(
     Ok(bytes)
 }
 
-/// Reads and checks the header and directory from the file's first bytes.
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
     if head.len() < HEADER_LEN || &head[..8] != MAGIC {
         bail!("not an LCBNAT02 snapshot");
@@ -274,7 +243,6 @@ pub fn parse_directory(head: &[u8]) -> Result<Directory> {
     Ok(directory)
 }
 
-/// The directory of a snapshot file, read without mapping it.
 pub fn read_directory(file: &File) -> Result<Directory> {
     let mut head = vec![0; DATA_START as usize];
     let mut read = 0;
@@ -287,7 +255,6 @@ pub fn read_directory(file: &File) -> Result<Directory> {
     parse_directory(&head[..read])
 }
 
-/// A mapped snapshot.
 pub struct Snapshot {
     map: Mmap,
     directory: Directory,
@@ -299,11 +266,9 @@ impl Snapshot {
         Snapshot::from_file(&file)
     }
 
-    /// Maps an open snapshot file. Mapping one descriptor twice maps the one file twice,
-    /// whatever is renamed over its path meanwhile.
     pub fn from_file(file: &File) -> Result<Snapshot> {
         // SAFETY: the map is of the descriptor's file, and nothing writes a snapshot file
-        // in place: builders write a new file and rename it over the old one, so these
+        // in place. Builders write a new file and rename it over the old one, so these
         // bytes never change while mapped.
         let map = unsafe { Mmap::map(file)? };
         let directory = parse_directory(&map[..map.len().min(DATA_START as usize)])?;
@@ -335,13 +300,11 @@ impl Snapshot {
             .ok_or_else(|| Error(format!("no section {name}")))
     }
 
-    /// A section's bytes, whatever its kind.
     pub fn raw(&self, name: &str) -> Result<&[u8]> {
         let section = self.entry(name)?;
         Ok(&self.map[section.offset as usize..(section.offset + section.len) as usize])
     }
 
-    /// A section as a slice of its elements, read in place.
     pub fn section<T: Elem>(&self, name: &str) -> Result<&[T]> {
         let section = self.entry(name)?;
         if section.kind != T::KIND {
@@ -359,7 +322,6 @@ impl Snapshot {
         Ok(items)
     }
 
-    /// Checks every section against its checksum.
     pub fn verify_checksums(&self) -> Result<()> {
         for (name, section) in &self.directory.sections {
             if crc32fast::hash(self.raw(name)?) != section.crc32 {
@@ -374,7 +336,6 @@ impl Snapshot {
 mod tests {
     use super::*;
 
-    /// A fresh path under the system temp directory, removed with its siblings on drop.
     struct Scratch(PathBuf);
 
     impl Scratch {
@@ -461,7 +422,6 @@ mod tests {
             .verify_checksums()
             .unwrap_err();
         assert!(error.0.contains("p.price"), "{error}");
-        // The directory opens with {"version":2, so this changes a byte of it.
         file.write_all_at(b"V", HEADER_LEN as u64 + 2).unwrap();
         assert!(
             Snapshot::open(&out).is_err(),

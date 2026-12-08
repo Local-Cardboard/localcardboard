@@ -1,5 +1,3 @@
-//! Leaf ops: the client compiles each search term into one, as JSON; these read them.
-
 use serde_json::Value;
 
 use super::matcher::Matcher;
@@ -49,7 +47,6 @@ pub enum Side {
     Tou,
     Loy,
     Mv,
-    /// Power plus toughness.
     Pt,
 }
 
@@ -67,7 +64,6 @@ impl Side {
     }
 }
 
-/// A comparison with a number, or with another side of the same card (`pow>tou`).
 #[derive(Clone, Copy)]
 pub struct By {
     pub cmp: Cmp,
@@ -103,16 +99,14 @@ pub enum NumCol {
     Illustrations,
 }
 
-/// A colour (or produced mana) truth table: entry `bits` says whether a value holding
-/// those colour bits passes.
 pub type Table = Box<[bool; 256]>;
 
 pub enum Op<'a> {
     Const(u8),
     Closed(usize),
     NameExact {
-        matched: i64,
-        folded: i64,
+        matched: Option<i32>,
+        folded: Option<i32>,
     },
     NameQuoted {
         folded: Vec<u8>,
@@ -125,7 +119,6 @@ pub enum Op<'a> {
         trigram: bool,
         more: bool,
     },
-    /// `at` is the column's place in TEXT_COLUMNS.
     StrCol {
         col: &'a [i32],
         at: usize,
@@ -143,7 +136,7 @@ pub enum Op<'a> {
     },
     TupleHas {
         col: &'a [i32],
-        id: i64,
+        id: Option<i32>,
     },
     ColourId(Table),
     ColourFaces(Table),
@@ -174,8 +167,8 @@ pub enum Op<'a> {
     CardsWhose(Box<Op<'a>>),
     OwnSetIn(Vec<bool>),
     RarityIn {
-        rarity: i64,
-        sld: i64,
+        rarity: Option<i32>,
+        sld: Option<i32>,
         left_out: Vec<bool>,
     },
     Tag {
@@ -187,18 +180,30 @@ pub enum Op<'a> {
         by: By,
     },
     OracleId(Option<[u8; 16]>),
-    /// None: any language.
-    Lang(Option<i64>),
-    // The pair side of copy words, over stock lines.
+    Lang(LangFilter),
     PFinish(u8),
-    /// An id into stock.langs (-3 for one the stock doesn't have); None: any language.
-    PLang(Option<i64>),
+    PLang(LangFilter),
     PUsd(By),
     PShopPrice(By),
     PShop(Vec<bool>),
 }
 
-/// The highest a mana count goes before it stops counting.
+#[derive(Clone, Copy, PartialEq)]
+pub enum LangFilter {
+    Any,
+    Known(i32),
+    Unknown,
+}
+
+impl LangFilter {
+    fn read(j: &Value, find: impl FnOnce(&[u8]) -> Option<i32>) -> LangFilter {
+        match j.get("code").and_then(Value::as_str) {
+            None => LangFilter::Any,
+            Some(code) => find(code.as_bytes()).map_or(LangFilter::Unknown, LangFilter::Known),
+        }
+    }
+}
+
 const MANA_CAP: u128 = 1 << 120;
 
 pub fn big_of(s: &str) -> u128 {
@@ -236,52 +241,47 @@ fn mask(items: &[Value], size: usize, what: &str) -> Res<Vec<bool>> {
     Ok(out)
 }
 
-/// The columns a text op reads, by name; a column's place here keys its marks in
-/// `LoadedSnapshot::marks`.
-pub const TEXT_COLUMNS: [&str; 13] = [
-    "name",
-    "typeLine",
-    "foldedKeywords",
-    "foldedArtist",
-    "border",
-    "collectorNumber",
-    "fOracle",
-    "fFull",
-    "fTilde",
-    "fTildeFull",
-    "fFlavor",
-    "watermarks",
-    "games",
-];
+pub const STR_COLUMNS: usize = 6;
+pub const FACE_COLUMNS: usize = 7;
+
+fn column<'a, const N: usize>(
+    cols: [(&str, &'a [i32]); N],
+    name: &str,
+    unknown: &str,
+) -> Res<(&'a [i32], usize)> {
+    match cols.iter().position(|&(n, _)| n == name) {
+        Some(at) => Ok((cols[at].1, at)),
+        None => fail(unknown),
+    }
+}
 
 impl<'a> Op<'a> {
     pub fn read(q: &Q<'a>, j: &Value) -> Res<Op<'a>> {
         let c = q.c;
-        let at_of = |name: &str| TEXT_COLUMNS.iter().position(|&n| n == name).unwrap_or(0);
-        let str_col = |name: &str| -> Res<&'a [i32]> {
-            Ok(match name {
-                "name" => c.p_name,
-                "typeLine" => c.p_type_line,
-                "foldedKeywords" => c.p_folded_keywords,
-                "foldedArtist" => c.p_folded_artist,
-                "border" => c.p_border,
-                "collectorNumber" => c.p_collector_number,
-                _ => return fail("unknown string column"),
-            })
+        let str_col = |name: &str| {
+            let cols: [(&str, &'a [i32]); STR_COLUMNS] = [
+                ("name", c.p_name),
+                ("typeLine", c.p_type_line),
+                ("foldedKeywords", c.p_folded_keywords),
+                ("foldedArtist", c.p_folded_artist),
+                ("border", c.p_border),
+                ("collectorNumber", c.p_collector_number),
+            ];
+            column(cols, name, "unknown string column")
         };
-        let tup_col = |name: &str| -> Res<&'a [i32]> {
-            Ok(match name {
-                "fOracle" => c.p_f_oracle,
-                "fFull" => c.p_f_full,
-                "fTilde" => c.p_f_tilde,
-                "fTildeFull" => c.p_f_tilde_full,
-                "fFlavor" => c.p_f_flavor,
-                "watermarks" => c.p_watermarks,
-                "games" => c.p_games,
-                _ => return fail("unknown tuple column"),
-            })
+        let face_col = |name: &str| {
+            let cols: [(&str, &'a [i32]); FACE_COLUMNS] = [
+                ("fOracle", c.p_f_oracle),
+                ("fFull", c.p_f_full),
+                ("fTilde", c.p_f_tilde),
+                ("fTildeFull", c.p_f_tilde_full),
+                ("fFlavor", c.p_f_flavor),
+                ("watermarks", c.p_watermarks),
+                ("games", c.p_games),
+            ];
+            column(cols, name, "unknown tuple column")
         };
-        let sid = |key: &str| -> Res<i64> { Ok(q.str_id(need_str(j, key)?.as_bytes())) };
+        let sid = |key: &str| -> Res<Option<i32>> { Ok(q.str_id(need_str(j, key)?.as_bytes())) };
         let k = need_str(j, "op")?;
         Ok(match k {
             "const" => Op::Const(int(need_num(j, "v")?) as u8),
@@ -294,8 +294,8 @@ impl<'a> Op<'a> {
                 Op::Closed(at as usize)
             }
             "nameExact" => Op::NameExact {
-                matched: Some(sid("matched")?).filter(|&id| id >= 0).unwrap_or(-2),
-                folded: Some(sid("folded")?).filter(|&id| id >= 0).unwrap_or(-2),
+                matched: sid("matched")?,
+                folded: sid("folded")?,
             },
             "nameQuoted" => Op::NameQuoted {
                 folded: need_str(j, "folded")?.as_bytes().to_vec(),
@@ -308,23 +308,29 @@ impl<'a> Op<'a> {
                 trigram: flag(j, "trigram"),
                 more: flag(j, "more"),
             },
-            "strcol" => Op::StrCol {
-                col: str_col(need_str(j, "col")?)?,
-                at: at_of(need_str(j, "col")?),
-                m: Matcher::read(q, need(j, "m")?)?,
-            },
-            "faces" => Op::Faces {
-                col: tup_col(need_str(j, "col")?)?,
-                at: at_of(need_str(j, "col")?),
-                m: Matcher::read(q, need(j, "m")?)?,
-            },
+            "strcol" => {
+                let (col, at) = str_col(need_str(j, "col")?)?;
+                Op::StrCol {
+                    col,
+                    at,
+                    m: Matcher::read(q, need(j, "m")?)?,
+                }
+            }
+            "faces" => {
+                let (col, at) = face_col(need_str(j, "col")?)?;
+                Op::Faces {
+                    col,
+                    at,
+                    m: Matcher::read(q, need(j, "m")?)?,
+                }
+            }
             "flavorRegex" => Op::FlavorRe(Matcher::read(q, need(j, "m")?)?),
             "typeKnown" => Op::TypeKnown {
                 line: Matcher::read(q, need(j, "line")?)?,
                 given: Matcher::read(q, need(j, "given")?)?,
             },
             "tupleHas" => Op::TupleHas {
-                col: tup_col(need_str(j, "col")?)?,
+                col: face_col(need_str(j, "col")?)?.0,
                 id: sid("s")?,
             },
             "colourId" => Op::ColourId(table(j.get("table"))?),
@@ -382,10 +388,7 @@ impl<'a> Op<'a> {
                     let Some(code) = code.as_str() else {
                         return fail("set code isn't a string");
                     };
-                    let id = q.str_id(code.as_bytes());
-                    if id >= 0 {
-                        ids.push(id as i32);
-                    }
+                    ids.extend(q.str_id(code.as_bytes()));
                 }
                 Op::SetIn(ids)
             }
@@ -413,16 +416,8 @@ impl<'a> Op<'a> {
                 let lower = want.bytes().all(|b| !b.is_ascii_uppercase());
                 Op::OracleId(loaded::parse_uuid(want).filter(|_| lower))
             }
-            "lang" => Op::Lang(j.get("code").and_then(Value::as_str).map(|code| {
-                Some(q.str_id(code.as_bytes()))
-                    .filter(|&id| id >= 0)
-                    .unwrap_or(-3)
-            })),
-            "pLang" => Op::PLang(
-                j.get("code")
-                    .and_then(Value::as_str)
-                    .map(|code| stock_lang(q, code.as_bytes())),
-            ),
+            "lang" => Op::Lang(LangFilter::read(j, |code| q.str_id(code))),
+            "pLang" => Op::PLang(LangFilter::read(j, |code| stock_lang(q, code))),
             "pFinish" => Op::PFinish(int(need_num(j, "bit")?) as u8),
             "pUsd" => Op::PUsd(By::read(j)?),
             "pShopPrice" => Op::PShopPrice(By::read(j)?),
@@ -439,8 +434,7 @@ impl<'a> Op<'a> {
     }
 }
 
-/// A language's id in the stock's own language strings; -3 when the stock has none.
-fn stock_lang(q: &Q, code: &[u8]) -> i64 {
+fn stock_lang(q: &Q, code: &[u8]) -> Option<i32> {
     let s = q.s;
     let langs = s.stock_langs_off.len().saturating_sub(1);
     let text = |k: usize| {
@@ -450,10 +444,10 @@ fn stock_lang(q: &Q, code: &[u8]) -> i64 {
     while lo < hi {
         let mid = (lo + hi) / 2;
         match text(mid).cmp(code) {
-            std::cmp::Ordering::Equal => return mid as i64,
+            std::cmp::Ordering::Equal => return i32::try_from(mid).ok(),
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
         }
     }
-    -3
+    None
 }

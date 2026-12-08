@@ -1,11 +1,8 @@
-//! Shops and their in-stock lines, the part of a snapshot a stock update rewrites. The
-//! build and `update-stock` both read them here, so the two can't differ.
-
 use postgres::Transaction;
 use serde_json::{Value, json};
 
 use crate::db::{self, Uuid};
-use crate::layout::StockSections;
+use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, StockSections};
 use crate::{Result, bail};
 
 const SHOPS: &str = "SELECT id, slug, name, ST_Y(location::geometry) AS lat,
@@ -22,7 +19,15 @@ struct Shop {
     listed: bool,
 }
 
-/// What a stock read gives a snapshot: its sections, and the shops for meta_json.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct StockLine {
+    printing: u32,
+    shop: u32,
+    finish: u8,
+    lang: String,
+    price_cents: i64,
+}
+
 pub struct Stock {
     pub sections: StockSections,
     pub shops_json: Value,
@@ -30,15 +35,13 @@ pub struct Stock {
 
 fn finish_bit(finish: &str) -> u8 {
     match finish {
-        "nonfoil" => 1,
-        "foil" => 2,
-        "etched" => 4,
+        "nonfoil" => FINISH_NONFOIL,
+        "foil" => FINISH_FOIL,
+        "etched" => FINISH_ETCHED,
         _ => 0,
     }
 }
 
-/// Reads every shop and in-stock line. `sids` is the snapshot's printings in order; a line
-/// for a printing it lacks is left out, as search can't show it.
 pub fn read(transaction: &mut Transaction<'_>, sids: &[[u8; 16]], words: usize) -> Result<Stock> {
     let mut shops = Vec::new();
     for row in transaction.query(SHOPS, &[])? {
@@ -51,8 +54,7 @@ pub fn read(transaction: &mut Transaction<'_>, sids: &[[u8; 16]], words: usize) 
             listed: db::get(&row, 5)?,
         });
     }
-    // (printing, shop, finish, language, cents), sorted below.
-    let mut lines: Vec<(u32, u32, u8, String, i64)> = Vec::new();
+    let mut lines: Vec<StockLine> = Vec::new();
     let mut at = None;
     db::stream(transaction, "stock_cur", LINES, 4000, |row| {
         let [sid, shop, finish, lang, price] = *at.get_or_insert(db::columns(
@@ -69,13 +71,13 @@ pub fn read(transaction: &mut Transaction<'_>, sids: &[[u8; 16]], words: usize) 
         let price = db::get::<Option<&str>>(row, price)?
             .map(db::cents)
             .transpose()?;
-        lines.push((
-            printing as u32,
-            shop as u32,
-            finish_bit(db::get(row, finish)?),
-            db::get(row, lang)?,
-            price.unwrap_or(-1),
-        ));
+        lines.push(StockLine {
+            printing: printing as u32,
+            shop: shop as u32,
+            finish: finish_bit(db::get(row, finish)?),
+            lang: db::get(row, lang)?,
+            price_cents: price.unwrap_or(-1),
+        });
         Ok(())
     })?;
     lines.sort_unstable();
@@ -95,13 +97,8 @@ fn pool<'a>(texts: impl Iterator<Item = &'a str>) -> (Vec<u32>, Vec<u8>) {
     (off, bytes)
 }
 
-fn sections(
-    shops: &[Shop],
-    lines: &[(u32, u32, u8, String, i64)],
-    printings: usize,
-    words: usize,
-) -> StockSections {
-    let mut langs: Vec<&str> = lines.iter().map(|l| l.3.as_str()).collect();
+fn sections(shops: &[Shop], lines: &[StockLine], printings: usize, words: usize) -> StockSections {
+    let mut langs: Vec<&str> = lines.iter().map(|l| l.lang.as_str()).collect();
     langs.sort_unstable();
     langs.dedup();
     let (shop_slug_off, shop_slug_bytes) = pool(shops.iter().map(|s| s.slug.as_str()));
@@ -118,10 +115,10 @@ fn sections(
     let line_words = lines.len().div_ceil(64);
     let mut stock_shop_bits = vec![0u64; line_words * shops.len()];
     for (l, line) in lines.iter().enumerate() {
-        let printing = line.0 as usize;
+        let printing = line.printing as usize;
         stock_line_start[printing + 1] += 1;
         stock_with_lines[printing / 64] |= 1 << (printing % 64);
-        stock_shop_bits[line.1 as usize * line_words + l / 64] |= 1 << (l % 64);
+        stock_shop_bits[line.shop as usize * line_words + l / 64] |= 1 << (l % 64);
     }
     for i in 0..printings {
         stock_line_start[i + 1] += stock_line_start[i];
@@ -136,14 +133,14 @@ fn sections(
         shop_slug_bytes,
         shop_name_off,
         shop_name_bytes,
-        stock_printing: lines.iter().map(|l| l.0).collect(),
-        stock_shop: lines.iter().map(|l| l.1).collect(),
-        stock_finish: lines.iter().map(|l| l.2).collect(),
+        stock_printing: lines.iter().map(|l| l.printing).collect(),
+        stock_shop: lines.iter().map(|l| l.shop).collect(),
+        stock_finish: lines.iter().map(|l| l.finish).collect(),
         stock_lang: lines
             .iter()
-            .map(|l| langs.binary_search(&l.3.as_str()).unwrap() as u32)
+            .map(|l| langs.binary_search(&l.lang.as_str()).unwrap() as u32)
             .collect(),
-        stock_price_cents: lines.iter().map(|l| l.4).collect(),
+        stock_price_cents: lines.iter().map(|l| l.price_cents).collect(),
         stock_langs_off,
         stock_langs_bytes,
         stock_line_start,

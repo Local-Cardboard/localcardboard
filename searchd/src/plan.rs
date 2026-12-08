@@ -1,6 +1,3 @@
-//! The SQL a build runs, made by `src/db/search/closed-sql.ts` from the code SQL search
-//! runs (`npm run searchd:closed-sql`), so the snapshot can't drift from it.
-
 use std::io::Read;
 use std::path::Path;
 
@@ -12,7 +9,7 @@ use crate::{Result, bail};
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub version: u32,
-    pub time_zone: String,
+    pub fallback_time_zone: String,
     pub hidden_tags: Vec<String>,
     pub queries: Queries,
     pub terms: Vec<Term>,
@@ -34,8 +31,6 @@ pub struct Queries {
     pub card_names: String,
 }
 
-/// A closed-vocabulary term: its key (`word|comparison|value`) and its condition on a
-/// card_printing row.
 #[derive(Deserialize)]
 pub struct Term {
     pub key: String,
@@ -43,7 +38,6 @@ pub struct Term {
 }
 
 impl Plan {
-    /// Reads the plan from a file, or from standard input for `-`.
     pub fn read(path: &Path) -> Result<Plan> {
         let mut text = String::new();
         if path == Path::new("-") {

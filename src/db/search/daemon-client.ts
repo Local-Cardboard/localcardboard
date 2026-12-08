@@ -8,24 +8,14 @@ import { DaemonConnection, type Reply } from "./daemon-connection";
 import { foldName, nameAsSpaced, type Meta } from "./daemon-ops";
 import type { NameRows } from "./suggest";
 
-// The search daemon (decision 159) answers searches and suggestions from its snapshot of
-// Postgres, when LCB_SEARCH_SOCKET names its socket. Postgres answers otherwise, and
-// inside a caller's transaction, whose own writes only Postgres sees.
-
-// How long past its time limit a request may take to come back: the daemon stops a
-// search at the limit, so a later reply means a daemon in trouble.
 const ANSWER_GRACE_MS = 1_000;
 
-// How many times a request is sent again after the daemon moved to a newer snapshot.
 const MOST_ATTEMPTS = 3;
 
-// How long reading the daemon's tables (one shared meta op) may take, independent of any
-// single caller's deadline so a caller with a tight budget can't fail another's read.
 const TABLES_TIME_LIMIT_MS = 5_000;
 
 const WARN_EVERY_MS = 60_000;
 
-// The snapshot's tables a search is turned into ops with (daemon-search.ts).
 export interface Tables {
   meta: Meta;
   closedIndex: Map<string, number>;
@@ -36,10 +26,8 @@ export interface Tables {
   dateFormat: Intl.DateTimeFormat;
 }
 
-// Sends one op against the tables it was compiled with.
 export type Send = (body: Record<string, unknown>) => Promise<Reply>;
 
-// A reply saying the daemon maps a newer snapshot than the tables a request was made with.
 class StaleGeneration extends Error {}
 
 export class SearchDaemon {
@@ -47,12 +35,9 @@ export class SearchDaemon {
   private tables: Promise<Tables> | undefined;
 
   constructor(address: string) {
-    // A daemon started again may map another snapshot: read its tables again.
     this.connection = new DaemonConnection(address, () => (this.tables = undefined));
   }
 
-  // Runs work with the daemon's tables, and again with its new ones when the daemon
-  // moved to a newer snapshot meanwhile, at most MOST_ATTEMPTS times in all.
   async withTables<T>(deadline: number, work: (tables: Tables, send: Send) => Promise<T>) {
     for (let attempt = 1; ; attempt++) {
       if (deadline <= performance.now()) throw new DeadlineExceeded();
@@ -75,7 +60,6 @@ export class SearchDaemon {
     this.connection.close();
   }
 
-  // suggest.ts's rankingQueries: the typed text's half here, card_name's in the daemon.
   nameRows(deadline: number): NameRows {
     return async (text, joinedByOr, statement) => {
       const typed = nameLettersAsRead(text);
@@ -119,8 +103,6 @@ export class SearchDaemon {
 
   private startReadTables(): Promise<Tables> {
     const reading = this.readTables(performance.now() + TABLES_TIME_LIMIT_MS);
-    // Clear only this read on failure, so a newer read after onClose() stays put, and
-    // absorb a rejection nobody is still awaiting after timing out first.
     reading.catch(() => {
       if (this.tables === reading) this.tables = undefined;
     });
@@ -141,14 +123,11 @@ export class SearchDaemon {
     };
   }
 
-  // Sends one op with what is left of the deadline as its time limit. With a generation,
-  // the daemon refuses it once it maps a newer snapshot.
   private async send(body: Record<string, unknown>, deadline: number, generation?: string) {
     const timeLimitMs = deadline - performance.now();
     if (timeLimitMs <= 0) throw new DeadlineExceeded();
     const request = { ...body, timeLimitMs, ...(generation !== undefined && { gen: generation }) };
     const reply = await this.connection.call(request, timeLimitMs + ANSWER_GRACE_MS);
-    // Connecting and waiting count too, as for Postgres (query.ts).
     if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (reply.ok) return reply;
     if (reply.error === "stale generation") throw new StaleGeneration();
@@ -157,8 +136,6 @@ export class SearchDaemon {
   }
 }
 
-// Waits for a shared read up to this caller's deadline without cancelling the read for
-// other callers.
 function awaitBefore<T>(promise: Promise<T>, deadline: number): Promise<T> {
   const remainingMs = deadline - performance.now();
   if (remainingMs <= 0) return Promise.reject(new DeadlineExceeded());
@@ -177,8 +154,6 @@ function awaitBefore<T>(promise: Promise<T>, deadline: number): Promise<T> {
   });
 }
 
-// Days as YYYY-MM-DD in the snapshot's time zone, Postgres's own (lcb-search build reads
-// it), or this machine's should Intl not know it.
 function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
   const day = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
   try {
@@ -188,7 +163,6 @@ function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
   }
 }
 
-// suggest.ts's NameRow as the daemon sends it.
 type DaemonNameRow = {
   cardKey: string;
   name: string;
@@ -209,10 +183,6 @@ type DaemonNameRow = {
 const daemons = new Map<string, SearchDaemon>();
 let warnedAt = -Infinity;
 
-// The daemon's answer, or undefined when Postgres answers instead: with no
-// LCB_SEARCH_SOCKET, inside a caller's transaction, or when the daemon fails (it can't be
-// reached, it went away, it is busy) and LCB_SEARCH_FALLBACK isn't off. A time limit the
-// daemon ran past is an answer, as Postgres would take longer.
 export async function throughDaemon<T extends object>(
   db: Db,
   ask: (daemon: SearchDaemon) => Promise<T>,
@@ -233,9 +203,6 @@ export async function throughDaemon<T extends object>(
   }
 }
 
-// Closes the connections throughDaemon opened. A server keeps its connection while it
-// runs, and an idle one keeps no command from exiting, so only a test that stops its
-// daemon calls this.
 // @internal
 export function closeSearchDaemons(): void {
   for (const daemon of daemons.values()) daemon.close();

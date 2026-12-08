@@ -1,7 +1,3 @@
-//! Checks a snapshot before anything trusts it: every checksum, every section's length
-//! against the counts, every offset table, every index into another section, and the
-//! orders lookups rely on. A search then never reads past a section's end.
-
 use serde_json::Value;
 
 use crate::format::Snapshot;
@@ -21,7 +17,6 @@ fn offsets(name: &str, off: &[u32], items: usize) -> Result<()> {
     Ok(())
 }
 
-/// Every item indexes a table of `bound` rows; with `nullable`, -1 means none.
 fn below<T: Copy + Into<i64>>(name: &str, items: &[T], bound: u64, nullable: bool) -> Result<()> {
     let fits = |v: i64| v < bound as i64 && (v >= 0 || nullable && v == -1);
     if let Some(bad) = items.iter().map(|&v| v.into()).find(|&v| !fits(v)) {
@@ -37,8 +32,6 @@ fn ascending<T: Ord>(name: &str, items: &[T]) -> Result<()> {
     Ok(())
 }
 
-/// Checks that unused padding bits past `items` in each `words`-long bitset row are zero,
-/// so scans never iterate a printing or stock index out of bounds.
 fn zero_tail(name: &str, bits: &[u64], rows: usize, items: usize) -> Result<()> {
     let rem = items % 64;
     if rem == 0 || rows == 0 {
@@ -340,8 +333,6 @@ mod tests {
     use crate::format::{self, Counts};
     use crate::layout::{CardSections, StockSections};
 
-    /// Writes a snapshot with no printings, one closed term and one tag, after `damage`
-    /// has its way with the card part; returns what checking it says.
     fn checked(name: &str, damage: impl FnOnce(&mut CardSections)) -> Result<()> {
         let path = std::env::temp_dir().join(format!(
             "lcb-search-check-{name}-{}.bin",

@@ -29,18 +29,11 @@ import {
   tulsaArea,
 } from "./search-fixtures";
 
-// The search daemon (decision 159): LCB_SEARCH_SOCKET sends searches and suggestions to
-// `lcb-search serve`, and its answers are Postgres's, card for card and warning for warning.
-
-// The newest lcb-search built in this checkout; CI builds the debug one (ci.yml). With
-// none built, the tests that need a daemon skip.
 const binary = ["release", "debug"]
   .map((profile) => `searchd/target/${profile}/lcb-search`)
   .filter((path) => existsSync(path))
   .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 
-// A Postgres no connection can reach: a search that reads Postgres fails with it, so one
-// that answers was answered by the daemon alone and opened no Postgres connection.
 const unreachable = postgres("postgresql:///lcb_unreachable", {
   host: join(tmpdir(), "lcb-search-daemon-no-postgres"),
   max: 1,
@@ -78,7 +71,6 @@ afterAll(async () => {
   await database.close();
 });
 
-// Postgres's answer, with no daemon whatever the test set.
 async function fromPostgres<T>(work: () => Promise<T>): Promise<T> {
   const socket = process.env.LCB_SEARCH_SOCKET;
   vi.stubEnv("LCB_SEARCH_SOCKET", "");
@@ -196,7 +188,6 @@ const SEARCHES: SearchRequest[] = [
   { text: "t:token or border:silver" },
   { text: "st:commander game:paper" },
   { text: "usd<1" },
-  // Pages of the three cards the test database's searches find, Z to A, and A to Z.
   { text: "mv<=9 order:name direction:desc", page: 1, pageSize: 2 },
   { text: "mv<=9 order:name direction:desc", page: 2, pageSize: 2 },
   { text: "mv<=9 order:name direction:asc", page: 2, pageSize: 2 },
@@ -232,7 +223,6 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       expect(runSnapshot(["--binary", binary!, "--out", snapshot])).toBe(0);
       daemon = spawn(
         binary!,
-        // It stops itself a minute after its last connection, should this file not stop it.
         [
           "serve",
           "--snapshot",
@@ -283,7 +273,6 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
         const request = { text };
         const refused = await fromPostgres(() => searchWithTimeLimit(database.db, request, 0));
         expect(refused).toMatchObject({ ok: false, refusal: "timed-out" });
-        // a new connection, which has the daemon's tables still to read
         closeSearchDaemons();
         expect(await searchWithTimeLimit(noPostgres, request, 0)).toEqual(refused);
         expect(await search(noPostgres, request)).toMatchObject({ ok: true });
@@ -296,7 +285,6 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       const counterspells = { text: "counterspell", area: tulsaArea };
       const sols = { text: "sol ring", area: tulsaArea };
       const before = await search(noPostgres, counterspells);
-      // Sol Ring leaves the downtown shop, and a Counterspell comes in.
       await loadStock(database, [
         { shop: "test-downtown", scryfallId: counterspell, shopPrice: "0.75" },
       ]);
@@ -330,7 +318,6 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
   },
 );
 
-// Waits up to 10 s for the daemon to answer a ping.
 async function answering(socket: string): Promise<void> {
   const connection = new DaemonConnection(socket, () => {});
   try {
@@ -348,7 +335,6 @@ async function answering(socket: string): Promise<void> {
   }
 }
 
-// Asks the daemon to stop, and kills it if it hasn't in 5 s.
 async function stop(daemon: ChildProcess, socket: string): Promise<void> {
   if (daemon.exitCode !== null || daemon.signalCode !== null) return;
   const exited = new Promise((resolve) => daemon.once("exit", resolve));

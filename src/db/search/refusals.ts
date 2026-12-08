@@ -9,14 +9,8 @@ import {
 } from "@/lib/search/reader";
 import type { SearchResult, SearchWarning } from "./engine";
 
-// What a search answers before it finds any card, whether Postgres or the search daemon
-// (decision 159) finds them: its warnings, and the refusals.
-
 type Refused = Extract<SearchResult, { ok: false }>;
 
-// The part the search finds cards with: the search without its display options and
-// ignored terms. Or the refusal, when a display option sits inside brackets, a bracket
-// doesn't pair, or nothing is left to search for.
 export function searchedPart(
   reading: SearchReading,
   displayOptions: DisplayOptions,
@@ -28,7 +22,6 @@ export function searchedPart(
     message,
     warnings,
   });
-  // A display option inside brackets refuses the whole search, as on Scryfall.
   const [bracketedOption] = displayOptions.bracketed;
   if (bracketedOption) {
     const { typed } = bracketedOption;
@@ -79,8 +72,6 @@ export function warningsFor(reading: SearchReading, kept: SearchWarning[]): Sear
   return found.sort((a, b) => a.span.start - b.span.start);
 }
 
-// The part without its ignored terms; null when nothing is left. An ignored term
-// drops out of an "or" as well as an "and", as on Scryfall.
 function withoutIgnored(part: Part | null): Part | null {
   if (!part) return null;
   if (part.type === "term") return part.treatment.kind === "searched" ? part : null;

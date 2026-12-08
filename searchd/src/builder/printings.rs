@@ -1,6 +1,3 @@
-//! The printings pass: card_set, then every printing's columns through one cursor, with
-//! strings, tuples, cards and illustrations interned as they come.
-
 use std::collections::HashMap;
 
 use postgres::Transaction;
@@ -13,7 +10,6 @@ use crate::layout::CardSections;
 use crate::plan::Plan;
 use crate::{Result, bail};
 
-/// card_set, as the printings' own sets and meta_json read it.
 pub struct Sets {
     pub id: Vec<Uuid>,
     pub code: Vec<String>,
@@ -116,7 +112,6 @@ impl Sets {
     }
 }
 
-/// What the printings pass makes: the per-printing columns and everything interned so far.
 pub struct Printings {
     pub sections: CardSections,
     pub strings: Strings,
@@ -145,7 +140,6 @@ pub fn number_tuple(numbers: &mut Interner<u64>, items: Option<Vec<Option<&str>>
     let Some(items) = items else { return Ok(-1) };
     let mut bits = Vec::with_capacity(items.len());
     for item in items {
-        // One NaN and one zero, as JavaScript's join(",") keyed the prototype's tuples.
         let value = db::number(item)?;
         let value = if value.is_nan() {
             f64::NAN

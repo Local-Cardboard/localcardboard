@@ -1,10 +1,8 @@
-//! Who is on the other end of a connection, from the kernel (SO_PEERCRED): only the
-//! daemon's own user may reload or stop it. Rust's `UnixStream::peer_cred` isn't stable
-//! yet, so this asks the kernel directly.
+//! Peer credentials via Linux SO_PEERCRED. Rust's `UnixStream::peer_cred` is still
+//! unstable, so this calls `getsockopt` directly.
 
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Peer {
@@ -45,15 +43,15 @@ pub fn peer_of(stream: &impl AsRawFd) -> io::Result<Peer> {
     })
 }
 
-/// The daemon's own user: the far end of a socket pair it makes is itself.
-pub fn own_uid() -> io::Result<u32> {
-    let (one, _other) = UnixStream::pair()?;
-    Ok(peer_of(&one)?.uid)
+pub fn own_uid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::MetadataExt;
+    use std::os::unix::net::UnixStream;
 
     use super::*;
 
@@ -61,9 +59,8 @@ mod tests {
     fn reads_the_peer_of_a_socket() {
         let (a, b) = UnixStream::pair().unwrap();
         let peer = peer_of(&a).unwrap();
-        // /proc/self belongs to the process's own user
         assert_eq!(peer.uid, std::fs::metadata("/proc/self").unwrap().uid());
-        assert_eq!(own_uid().unwrap(), peer.uid);
+        assert_eq!(own_uid(), peer.uid);
         assert_eq!(peer.pid, std::process::id() as i32);
         assert_eq!(peer_of(&b).unwrap(), peer);
     }

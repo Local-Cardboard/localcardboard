@@ -19,11 +19,8 @@
 
 use std::fmt::Write;
 
-/// Backtracking steps one test of one text may take before the search gives up.
 pub const BACKTRACK_LIMIT: usize = 50_000;
-/// The most a compiled pattern may take; a bigger one counts as too slow to run.
 const SIZE_LIMIT: usize = 16 << 20;
-/// The lazy DFA's cache, per pattern and thread.
 const DFA_SIZE_LIMIT: usize = 4 << 20;
 
 const WORD: &str = r"[\p{Alphabetic}\p{Nd}_]";
@@ -36,29 +33,19 @@ const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
 /// PostgreSQL's most repetitions in a bound (DUPMAX).
 const MOST_REPEATS: u32 = 255;
-/// The longest pattern read, in bytes, and the deepest its groups may nest: the reading
-/// recurses once a group, so a deeper one could overflow the stack.
 const MAX_PATTERN_BYTES: usize = 4096;
 const MAX_DEPTH: usize = 64;
 
-/// A pattern rewritten for Rust.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Translated {
-    /// Rust regex syntax, without the case flag.
     pub source: String,
     pub icase: bool,
-    /// Needs `fancy_regex`: a back reference or a lookaround.
     pub backtracking: bool,
-    /// When word constraints are all that needs `fancy_regex`: the pattern with `regex`'s
-    /// word boundaries instead, the same test on a text `words_differ` passes.
     pub linear_words: Option<String>,
-    /// ASCII text every match holds, lower-cased when the pattern ignores case.
     pub literal: Option<String>,
-    /// The pattern is that text alone, so finding it is the answer.
     pub pure: bool,
 }
 
-/// Why PostgreSQL would refuse a pattern, in its words.
 pub type Problem = &'static str;
 
 const PARENS: Problem = "parentheses () not balanced";
@@ -73,9 +60,6 @@ const CLASS: Problem = "invalid character class";
 const COLLATING: Problem = "invalid collating element";
 const COMPLEX: Problem = "regular expression is too complex";
 
-/// Rewrites a PostgreSQL pattern; `icase` for `~*`. A leading `(?…)` sets options as in
-/// PostgreSQL: `i` ignores case, `c` heeds it, `n` (or `m`, `p`, `w`) makes `.`, `[^…]`,
-/// `^` and `$` stop at line ends, `s` undoes that, and `q` reads the rest as text.
 pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
     if pattern.len() > MAX_PATTERN_BYTES {
         return Err(COMPLEX);
@@ -137,21 +121,13 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
     })
 }
 
-/// What an atom was, for the quantifier after it.
 #[derive(PartialEq)]
 enum Atom {
-    /// Something a quantifier may follow.
     Quantifiable,
-    /// A constraint (an anchor or a lookaround): a quantifier after it is an error.
     Constraint,
-    /// A comment: nothing at all.
     Nothing,
 }
 
-/// The longest run of ASCII characters every match holds, among the pattern's top-level
-/// characters: a group, a class, an escape (but an escaped sign), an anchor or a
-/// non-ASCII character ends a run; a character made optional leaves it; an `|` outside a
-/// group gives none.
 #[derive(Default)]
 struct Literal {
     best: String,
@@ -177,7 +153,6 @@ impl Literal {
         self.run.clear();
     }
 
-    /// A quantifier after the last character: `+` keeps one, the others none.
     fn quantified(&mut self, keeps_one: bool) {
         if !keeps_one {
             self.run.pop();
@@ -210,14 +185,10 @@ struct Parser<'p> {
     lines: bool,
     out: String,
     backtracking: bool,
-    /// Needs `fancy_regex` for more than word constraints.
     hard: bool,
-    /// Where each word constraint sits in `out`, and its form with `regex`'s boundaries.
     words: Vec<(std::ops::Range<usize>, &'static str)>,
-    /// Whether each capturing group (by number, from 1) has closed.
     groups_closed: Vec<bool>,
     groups_opened: usize,
-    /// Lookarounds open around this point, where groups don't capture.
     around: usize,
     depth: usize,
     literal: Literal,
@@ -236,7 +207,6 @@ impl Parser<'_> {
         self.depth == 0
     }
 
-    /// A word constraint: its lookarounds, and where they sit for the linear twin.
     fn word(&mut self, regex: &str, linear: &'static str) {
         self.backtracking = true;
         let start = self.out.len();
@@ -303,7 +273,6 @@ impl Parser<'_> {
         }
     }
 
-    /// A `*`, `+`, `?` or bound starts here.
     fn quantifier_here(&self) -> bool {
         match self.peek() {
             Some('*' | '+' | '?') => true,
@@ -312,8 +281,6 @@ impl Parser<'_> {
         }
     }
 
-    /// `{` starts a bound when a digit follows it, or a comma and a digit; otherwise it is
-    /// the character `{`.
     fn bound_here(&self) -> bool {
         match self.peek_at(1) {
             Some(c) if c.is_ascii_digit() => true,
@@ -533,7 +500,6 @@ impl Parser<'_> {
             _ => {
                 let entry = self.char_entry(c)?;
                 if c.is_ascii_alphanumeric() {
-                    // A character written as an escape ends a literal run.
                     self.end_literal();
                     push_char(&mut self.out, entry);
                 } else {
@@ -544,7 +510,6 @@ impl Parser<'_> {
         }
     }
 
-    /// A back reference `\N`: one digit, or more while they name a closed group.
     fn backref(&mut self, first: char) -> Result<Atom, Problem> {
         let mut number = first.to_digit(10).unwrap() as usize;
         while let Some(d) = self.peek().and_then(|c| c.to_digit(10)) {
@@ -565,8 +530,6 @@ impl Parser<'_> {
         Ok(Atom::Quantifiable)
     }
 
-    /// The character an escape writes (`c` follows the backslash): a character entry
-    /// (`\n`, `\x41`, `é`, `\cA`, `\0`, …), or a sign taken as itself.
     fn char_entry(&mut self, c: char) -> Result<char, Problem> {
         let hex = |parser: &mut Parser, most: usize, exact: bool| -> Result<char, Problem> {
             let start = parser.at;
@@ -751,12 +714,9 @@ impl Parser<'_> {
 
 enum Item {
     Char(char),
-    /// A class's body, to go inside `[…]`.
     Class(String),
 }
 
-/// Writes one character as Rust regex syntax: a sign the syntax uses gets a backslash,
-/// a control character a `\x{…}`.
 fn push_char(out: &mut String, c: char) {
     if regex_syntax_meta(c) {
         out.push('\\');
@@ -792,7 +752,6 @@ fn regex_syntax_meta(c: char) -> bool {
 }
 
 impl Translated {
-    /// The linear twin, when the pattern has one: right on a text `words_differ` passes.
     pub fn linear_twin(&self) -> Option<Translated> {
         let source = self.linear_words.clone()?;
         Some(Translated {
@@ -804,31 +763,23 @@ impl Translated {
     }
 }
 
-/// Whether a text holds a character `regex` counts as a word character and PostgreSQL
-/// doesn't (a mark that isn't a letter, a joiner, a connector sign other than `_`), where
-/// their word boundaries can differ. An ASCII text holds none.
 pub fn words_differ(text: &[u8]) -> bool {
     static DIFFER: std::sync::LazyLock<regex::bytes::Regex> =
         std::sync::LazyLock::new(|| regex::bytes::Regex::new(&format!(r"[\w--{WORD}]")).unwrap());
     !text.is_ascii() && DIFFER.is_match(text)
 }
 
-/// A compiled pattern.
 pub enum Engine {
     Linear(regex::bytes::Regex),
     Backtracking(fancy_regex::Regex),
 }
 
-/// Why a pattern can't run.
 #[derive(Debug, PartialEq)]
 pub enum CompileError {
-    /// It reads, but compiles past the size limit: too slow to run.
     TooBig,
-    /// PostgreSQL would refuse it, or the engine does.
     Invalid(String),
 }
 
-/// A test of one text that ran out of backtracking steps.
 #[derive(Debug, PartialEq)]
 pub struct TooSlow;
 
@@ -867,7 +818,6 @@ impl Engine {
         }
     }
 
-    /// Whether the pattern matches somewhere in `text` (UTF-8).
     pub fn is_match(&self, text: &[u8]) -> Result<bool, TooSlow> {
         match self {
             Engine::Linear(re) => Ok(re.is_match(text)),

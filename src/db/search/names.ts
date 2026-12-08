@@ -159,8 +159,6 @@ export async function suggestCorrection(
   return name === undefined ? undefined : correction(search, text, words, name);
 }
 
-// The search with its typed name words replaced by the name found for them, when that
-// reads as a search.
 export function correction(
   search: Part,
   text: string,

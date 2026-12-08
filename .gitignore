@@ -23,6 +23,5 @@ graphify-out/
 # Test runner output (vitest --reporter=json and the like).
 .vitest/
 
-# Rust search daemon build output and local snapshot files.
 searchd/target/
 *.lcb-snap.bin

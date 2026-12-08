@@ -35,10 +35,6 @@ export interface SearchDaemonSettings {
   fallback: (typeof SEARCH_FALLBACKS)[number];
 }
 
-// Where the search daemon answers searches and suggestions (decision 159): a socket
-// file's path, or @name for a Linux abstract socket. Unset or empty, Postgres answers
-// them all. When the daemon can't answer, Postgres does, unless LCB_SEARCH_FALLBACK is
-// off: then the failure is thrown, so a test or benchmark never times Postgres unawares.
 export function getSearchDaemon(
   env: Record<string, string | undefined> = process.env,
 ): SearchDaemonSettings | undefined {

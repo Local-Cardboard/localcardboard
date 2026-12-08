@@ -1,10 +1,5 @@
-//! Writing replies as JSON bytes directly: rows of cards and names are most of a reply,
-//! and building them as `serde_json::Value`s first would cost more than the search.
-
 use std::io::Write;
 
-/// A string's JSON form. The snapshot's strings are UTF-8 (the check makes sure), so only
-/// quotes, backslashes and control characters need escapes.
 pub fn str(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
     let mut from = 0;
@@ -30,7 +25,6 @@ pub fn str(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
 }
 
-/// A string id's text, or null for -1.
 pub fn str_or_null(out: &mut Vec<u8>, s: Option<&[u8]>) {
     match s {
         Some(s) => str(out, s),
@@ -38,7 +32,6 @@ pub fn str_or_null(out: &mut Vec<u8>, s: Option<&[u8]>) {
     }
 }
 
-/// A UUID's text, quoted.
 pub fn uuid(out: &mut Vec<u8>, bytes: &[u8; 16]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push(b'"');
@@ -52,7 +45,6 @@ pub fn uuid(out: &mut Vec<u8>, bytes: &[u8; 16]) {
     out.push(b'"');
 }
 
-/// A float4 as Postgres prints it: the fewest digits that read back as the same float4.
 pub fn float4(out: &mut Vec<u8>, f: f32) {
     if f.is_finite() {
         write!(out, "{f}").unwrap();
@@ -61,7 +53,6 @@ pub fn float4(out: &mut Vec<u8>, f: f32) {
     }
 }
 
-/// A float8: the fewest digits that read back as the same double, as JavaScript prints it.
 pub fn float8(out: &mut Vec<u8>, f: f64) {
     if f.is_finite() {
         write!(out, "{f}").unwrap();
@@ -70,7 +61,6 @@ pub fn float8(out: &mut Vec<u8>, f: f64) {
     }
 }
 
-/// Days since 1970-01-01 as YYYY-MM-DD.
 pub fn iso_day(out: &mut Vec<u8>, day: i32) {
     let z = i64::from(day) + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -84,7 +74,6 @@ pub fn iso_day(out: &mut Vec<u8>, day: i32) {
     write!(out, "\"{y:04}-{m:02}-{d:02}\"").unwrap();
 }
 
-/// Cents as Postgres prints numeric(10,2): "12.34".
 pub fn price(out: &mut Vec<u8>, cents: i64) {
     if cents < 0 {
         out.extend_from_slice(b"null");

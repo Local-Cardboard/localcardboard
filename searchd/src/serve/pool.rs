@@ -1,8 +1,3 @@
-//! A fixed pool of workers with a bounded queue. A new job goes to the worker that went
-//! idle last, so a light load keeps reusing one worker (and its warm caches) while the
-//! others sleep; with every worker busy, jobs wait in the queue up to its bound, and past
-//! it the caller is told at once. A job that panics ends, not its worker.
-
 use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex};
@@ -10,9 +5,7 @@ use std::thread::{self, JoinHandle};
 
 struct State<J> {
     queue: VecDeque<J>,
-    /// Idle workers, the one that went idle last on top.
     idle: Vec<usize>,
-    /// A job handed straight to an idle worker.
     handed: Vec<Option<J>>,
     stopping: bool,
 }
@@ -28,11 +21,9 @@ pub struct Pool<J> {
     workers: Vec<JoinHandle<()>>,
 }
 
-/// The queue is full: the job comes back.
 pub struct Busy<J>(pub J);
 
 impl<J: Send + 'static> Pool<J> {
-    /// Starts `threads` workers, each running `work` on its jobs.
     pub fn new<W>(threads: usize, max_queue: usize, work: W) -> std::io::Result<Pool<J>>
     where
         W: Fn(usize, J) + Send + Sync + 'static,
@@ -61,8 +52,6 @@ impl<J: Send + 'static> Pool<J> {
         Ok(Pool { inner, workers })
     }
 
-    /// Gives a job to the worker that went idle last, else queues it; when the queue is
-    /// full, gives it back.
     pub fn submit(&self, job: J) -> Result<(), Busy<J>> {
         let mut state = self.inner.state.lock().unwrap();
         if state.stopping {
@@ -84,7 +73,6 @@ impl<J: Send + 'static> Pool<J> {
         self.inner.state.lock().unwrap().queue.len()
     }
 
-    /// Stops taking jobs, drops the queued ones, and waits for the running ones.
     pub fn stop(self) {
         {
             let mut state = self.inner.state.lock().unwrap();
@@ -117,7 +105,6 @@ fn run<J>(inner: &Inner<J>, me: usize, work: &dyn Fn(usize, J)) {
         while state.handed[me].is_none() && !state.stopping {
             state = inner.wake[me].wait(state).unwrap();
         }
-        // stopping with no job: off the idle stack, so nothing is handed to this worker
         if let Some(at) = state.idle.iter().position(|&w| w == me) {
             state.idle.remove(at);
         }
@@ -141,8 +128,6 @@ mod tests {
             release_rx.lock().unwrap().recv().unwrap();
         })
         .unwrap();
-        // the worker starts idle: the first job goes to it, the second waits, the third
-        // finds the queue full
         thread::sleep(Duration::from_millis(20));
         assert!(pool.submit(1).is_ok());
         assert_eq!(started.recv_timeout(Duration::from_secs(5)), Ok(1));
@@ -166,12 +151,10 @@ mod tests {
             release_rx.lock().unwrap().recv().unwrap();
         })
         .unwrap();
-        // both workers start idle: each takes one of the panicking jobs
         thread::sleep(Duration::from_millis(20));
         assert!(pool.submit(true).is_ok());
         assert!(pool.submit(true).is_ok());
         thread::sleep(Duration::from_millis(50));
-        // and both are still there: two jobs run at once
         assert!(pool.submit(false).is_ok());
         assert!(pool.submit(false).is_ok());
         let wait = Duration::from_secs(5);
@@ -195,7 +178,6 @@ mod tests {
         for _ in 0..20 {
             pool.submit(()).ok().unwrap();
             used.push(done.recv_timeout(Duration::from_secs(5)).unwrap());
-            // let the worker go idle again before the next job
             thread::sleep(Duration::from_millis(5));
         }
         used.dedup();

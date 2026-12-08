@@ -1,6 +1,3 @@
-//! The suggest op: card_name rows ranked for a typed name as suggest.ts ranks them (its
-//! rankingQueries and ranked()): exact and prefix fits first, then words, then typos.
-
 use std::cmp::Ordering;
 
 use memchr::memmem;
@@ -9,7 +6,7 @@ use serde_json::Value;
 use crate::json_out;
 use crate::layout::CardView;
 use crate::loaded;
-use crate::query::similarity::{Sim, fdlibm_log, least_of, rows_with, trigram_set};
+use crate::query::similarity::{Sim, least_of, rows_with, trigram_set};
 use crate::query::{Clock, Res, flag, need_arr, need_str};
 
 const FUZZY: i32 = 5;
@@ -23,8 +20,7 @@ struct Row {
     card: usize,
     tier: i32,
     score: Option<f32>,
-    /// NaN for null.
-    listed_key: f64,
+    listed_key: Option<f64>,
     whole: f32,
     start_whole: f32,
     shared: bool,
@@ -37,7 +33,7 @@ impl Row {
             card: c.name_card[r] as usize,
             tier,
             score: None,
-            listed_key: f64::NAN,
+            listed_key: None,
             whole: 0.0,
             start_whole: 0.0,
             shared: false,
@@ -52,13 +48,21 @@ struct Suggest<'a> {
     sim: Sim,
 }
 
-/// Nulls last; `None` for null.
 fn nulls_last(a: Option<i32>, b: Option<i32>) -> Ordering {
     match (a, b) {
         (None, None) => Ordering::Equal,
         (None, _) => Ordering::Greater,
         (_, None) => Ordering::Less,
         (Some(a), Some(b)) => a.cmp(&b),
+    }
+}
+
+fn higher_first(a: Option<f64>, b: Option<f64>) -> Ordering {
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, _) => Ordering::Greater,
+        (_, None) => Ordering::Less,
+        (Some(a), Some(b)) => sign(b - a),
     }
 }
 
@@ -107,7 +111,7 @@ impl<'a> Suggest<'a> {
     fn typo_key(&self, score: f32, whole: f32, start: f32, r: usize) -> f64 {
         let prior = self.prior(r).map_or(UNRANKED, f64::from);
         (2.0 * f64::from(score) + f64::from(whole) + f64::from(start)) / 4.0
-            - f64::from(0.02f32) * fdlibm_log(prior + 1.0)
+            - f64::from(0.02f32) * (prior + 1.0).ln()
     }
 
     fn tie_break(&self, a: &Row, b: &Row) -> Ordering {
@@ -122,7 +126,7 @@ impl<'a> Suggest<'a> {
     }
 
     fn by_key(&self, a: &Row, b: &Row) -> Ordering {
-        sign(b.listed_key - a.listed_key).then_with(|| self.tie_break(a, b))
+        higher_first(a.listed_key, b.listed_key).then_with(|| self.tie_break(a, b))
     }
 
     fn card_order(&self, a: &Row, b: &Row) -> Ordering {
@@ -176,29 +180,11 @@ impl<'a> Suggest<'a> {
         if a.tier != b.tier {
             return a.tier.cmp(&b.tier);
         }
-        let (an, bn) = (a.listed_key.is_nan(), b.listed_key.is_nan());
-        if an || bn {
-            if an != bn {
-                return if an {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                };
-            }
-        } else {
-            let by = sign(b.listed_key - a.listed_key);
-            if by != Ordering::Equal {
-                return by;
-            }
-        }
-        self.named_order(a, b)
+        higher_first(a.listed_key, b.listed_key).then_with(|| self.named_order(a, b))
     }
 
-    /// suggest.ts ranked(): by_card, by_face, typo_order, typo_lead, then the placed rows.
-    /// Writes the rows as JSON; returns how many, and the cards cardsAnswerReads counts.
     fn placed_rows(&mut self, matched: &[Row], out: &mut Vec<u8>) -> (usize, ReadKeys) {
         let c = self.c;
-        // by_card, in first-seen order
         let mut card_slot: std::collections::HashMap<usize, usize> =
             std::collections::HashMap::new();
         let mut by_card: Vec<Row> = Vec::new();
@@ -215,7 +201,6 @@ impl<'a> Suggest<'a> {
                 }
             }
         }
-        // by_face: groups in first-seen order of their face
         let mut group_of: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
         let mut groups: Vec<(i32, Vec<Row>)> = Vec::new();
         for row in &by_card {
@@ -229,7 +214,7 @@ impl<'a> Suggest<'a> {
         let mut placed: Vec<Row> = Vec::with_capacity(groups.len());
         for (face, mut members) in groups {
             let whole_count = members.iter().filter(|m| c.name_name[m.r] == face).count();
-            stable_sort(&mut members, |a, b| self.face_order(a, b));
+            members.sort_by(|a, b| self.face_order(a, b));
             let mut best = members[0];
             best.shared = members.len() != 1 && whole_count != 1;
             best.whole = self.whole_of(best.r);
@@ -240,9 +225,8 @@ impl<'a> Suggest<'a> {
             };
             placed.push(best);
         }
-        // typo_order and typo_lead
         let mut typos: Vec<Row> = placed.iter().filter(|p| p.tier == FUZZY).copied().collect();
-        stable_sort(&mut typos, |a, b| self.typo_order(a, b));
+        typos.sort_by(|a, b| self.typo_order(a, b));
         let similar_first = typos.first().map(|t| t.card);
         let similar_next_score = typos.get(1).and_then(|t| t.score).unwrap_or(0.0);
         let similar_next_whole = typos
@@ -252,17 +236,10 @@ impl<'a> Suggest<'a> {
             .map(|t| t.whole)
             .reduce(|best, w| if w > best { w } else { best });
         for row in placed.iter_mut() {
-            row.listed_key = match row.score {
-                None => f64::NAN,
-                Some(score) => {
-                    let prior = self.prior(row.r).map_or(UNRANKED, f64::from);
-                    (2.0 * f64::from(score) + f64::from(row.whole) + f64::from(row.start_whole))
-                        / 4.0
-                        - f64::from(0.02f32) * fdlibm_log(prior + 1.0)
-                }
-            };
+            row.listed_key = row
+                .score
+                .map(|score| self.typo_key(score, row.whole, row.start_whole, row.r));
         }
-        // typo_keys, and best_whole_key: the greatest whole, then the least card key
         let keys = ReadKeys {
             typos: typos.iter().take(MOST_NAMES).map(|t| t.card).collect(),
             best_whole: placed
@@ -277,7 +254,7 @@ impl<'a> Suggest<'a> {
                 })
                 .map(|p| p.card),
         };
-        stable_sort(&mut placed, |a, b| self.listed_order(a, b));
+        placed.sort_by(|a, b| self.listed_order(a, b));
         if placed.is_empty() {
             return (0, keys);
         }
@@ -334,7 +311,6 @@ impl<'a> Suggest<'a> {
         (written, keys)
     }
 
-    /// Closes the rows and writes the cards cardsAnswerReads counts.
     fn end_rows(&self, keys: &ReadKeys, out: &mut Vec<u8>) {
         out.extend_from_slice(b"],\"typoKeys\":[");
         for (k, &card) in keys.typos.iter().enumerate() {
@@ -351,7 +327,6 @@ impl<'a> Suggest<'a> {
     }
 }
 
-/// suggest.ts's typo_keys (the first typos, in typo order) and best_whole_key.
 #[derive(Default)]
 struct ReadKeys {
     typos: Vec<usize>,
@@ -362,41 +337,6 @@ fn put(out: &mut Vec<u8>, args: std::fmt::Arguments) {
     std::io::Write::write_fmt(out, args).unwrap();
 }
 
-/// A stable merge sort, as the reference ranking sorts.
-fn stable_sort(rows: &mut [Row], mut cmp: impl FnMut(&Row, &Row) -> Ordering) {
-    let n = rows.len();
-    if n < 2 {
-        return;
-    }
-    let mut tmp = rows.to_vec();
-    let mut width = 1;
-    while width < n {
-        let mut lo = 0;
-        while lo < n {
-            let mid = (lo + width).min(n);
-            let hi = (lo + 2 * width).min(n);
-            let (mut a, mut b, mut o) = (lo, mid, lo);
-            while a < mid && b < hi {
-                if cmp(&rows[b], &rows[a]) == Ordering::Less {
-                    tmp[o] = rows[b];
-                    b += 1;
-                } else {
-                    tmp[o] = rows[a];
-                    a += 1;
-                }
-                o += 1;
-            }
-            tmp[o..o + mid - a].copy_from_slice(&rows[a..mid]);
-            o += mid - a;
-            tmp[o..o + hi - b].copy_from_slice(&rows[b..hi]);
-            lo += 2 * width;
-        }
-        rows.copy_from_slice(&tmp);
-        width *= 2;
-    }
-}
-
-/// Rows whose folded name holds `needle` (suggest-engine.ts rowsHolding), ascending.
 fn rows_holding(c: &CardView, needle: &[u8]) -> Vec<usize> {
     let (blob, off) = (c.name_blob, c.name_blob_off);
     let rows = off.len() - 1;
@@ -411,7 +351,6 @@ fn rows_holding(c: &CardView, needle: &[u8]) -> Vec<usize> {
         }) else {
             break;
         };
-        // the row whose name holds `at`
         let r = off[1..rows + 1].partition_point(|&end| end as usize <= at);
         if r >= rows {
             break;
@@ -426,15 +365,11 @@ fn rows_holding(c: &CardView, needle: &[u8]) -> Vec<usize> {
     out
 }
 
-/// ` ${spaced}` holds ` ${typed}`.
 fn or_belongs(spaced: &[u8], typed: &[u8]) -> bool {
     spaced.starts_with(typed)
         || (0..spaced.len()).any(|z| spaced[z] == b' ' && spaced[z + 1..].starts_with(typed))
 }
 
-/// The word test `(^| )w1.* w2.* …` over a spaced name: the typed words in order, each
-/// starting a word. Taking each word at its earliest place leaves the most room for the
-/// rest, so the earliest places answer.
 fn words_in_order(spaced: &[u8], words: &[&[u8]]) -> bool {
     let Some((first, rest)) = words.split_first() else {
         return true;
@@ -478,7 +413,6 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
     let read_words = words("readWords")?;
     let marked_words = words("markedWords")?;
     let joined_by_or = flag(req, "joinedByOr");
-    // suggest.ts's "every" statement (cardsAnswerReads) skips the starts shortcut.
     let every = flag(req, "every");
     let mut g = Suggest {
         c,
@@ -496,7 +430,6 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
     }
     let folded = |r: usize| loaded::text(c, c.name_folded[r] as usize);
     if marked_words.is_empty() && !every {
-        // a run of the rows in folded-name order
         let lo = c
             .name_by_folded
             .partition_point(|&r| folded(r as usize) < typed_folded);
@@ -526,7 +459,6 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
         }
         out.truncate(mark);
     }
-    // fits: a UNION, so a row found both ways with the same tier counts once
     let in_folded_rows = rows_holding(c, typed_folded);
     let mut in_folded = vec![false; rows_total];
     for &r in &in_folded_rows {
@@ -604,12 +536,12 @@ pub fn suggest(c: &CardView, clock: &mut Clock, req: &Value, out: &mut Vec<u8>) 
             let mut row = Row::new(c, r, FUZZY);
             row.score = Some(score);
             let (whole, start) = (g.whole_of(r), g.start_of(r));
-            row.listed_key = g.typo_key(score, whole, start, r);
+            row.listed_key = Some(g.typo_key(score, whole, start, r));
             typo_matches.push(row);
         }
         let (mut by_s, mut by_k) = (typo_matches.clone(), typo_matches);
-        stable_sort(&mut by_s, |a, b| g.by_score(a, b));
-        stable_sort(&mut by_k, |a, b| g.by_key(a, b));
+        by_s.sort_by(|a, b| g.by_score(a, b));
+        by_k.sort_by(|a, b| g.by_key(a, b));
         let a = by_s.len().min(TYPO_CANDIDATES);
         let mut taken = vec![false; rows_total];
         for row in &by_s[..a] {
@@ -644,26 +576,5 @@ mod tests {
         assert!(!words_in_order(b"bolt lightning", &w("light bo")));
         assert!(words_in_order(b"a b a c", &w("a c")));
         assert!(words_in_order(b"ab ab c", &w("ab c")));
-    }
-
-    #[test]
-    fn sorts_stably() {
-        let mut rows: Vec<Row> = (0..37)
-            .map(|k| Row {
-                r: k,
-                card: k % 5,
-                tier: (k % 3) as i32,
-                score: None,
-                listed_key: f64::NAN,
-                whole: 0.0,
-                start_whole: 0.0,
-                shared: false,
-            })
-            .collect();
-        stable_sort(&mut rows, |a, b| a.tier.cmp(&b.tier));
-        let order: Vec<(i32, usize)> = rows.iter().map(|r| (r.tier, r.r)).collect();
-        let mut want = order.clone();
-        want.sort();
-        assert_eq!(order, want);
     }
 }
