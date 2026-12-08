@@ -43,13 +43,14 @@ const reader = (annotations: string[], log = LOG) => ({
   log: () => log,
 });
 
+// A verdict that files the failure under `title`.
+const filed = (title: string) => ({ file: true, failure: { title } });
+const TEST_TITLE = "CI failure: CI / CI / Test / test/a.test.ts > reads printings";
+
 describe("naming a failure", () => {
   it("names the workflow, job, failing step and first test Vitest reports failed in that step", () => {
     const verdict = nameFailure(RUN, [job("success", []), TEST_FAILED], reader([]));
-    expect(verdict).toMatchObject({
-      file: true,
-      failure: { title: "CI failure: CI / CI / Test / test/a.test.ts > reads printings" },
-    });
+    expect(verdict).toMatchObject(filed(TEST_TITLE));
   });
 
   it("names the failing step when GitHub won't hand over the job's log", () => {
@@ -59,12 +60,12 @@ describe("naming a failure", () => {
         throw new Error("HTTP 404");
       },
     });
-    expect(verdict).toMatchObject({ file: true, failure: { title: "CI failure: CI / CI / Test" } });
+    expect(verdict).toMatchObject(filed("CI failure: CI / CI / Test"));
   });
 
   it("stops at the step when the log names no failed test", () => {
     const verdict = nameFailure(RUN, [TEST_FAILED], reader([], "2026-11-30T10:01:05.0Z error"));
-    expect(verdict).toMatchObject({ file: true, failure: { title: "CI failure: CI / CI / Test" } });
+    expect(verdict).toMatchObject(filed("CI failure: CI / CI / Test"));
   });
 
   it("files a job that ran past its timeout, which GitHub ends cancelled", () => {
@@ -92,14 +93,8 @@ describe("naming a failure", () => {
     const jobs = [{ ...job("success", []), name: "PGlite" }, TEST_FAILED, deep];
     const names = ["CI", "Deep scope"].map((only) => nameFailure(RUN, jobs, reader([]), only));
     expect(names).toMatchObject([
-      {
-        file: true,
-        failure: { title: "CI failure: CI / CI / Test / test/a.test.ts > reads printings" },
-      },
-      {
-        file: true,
-        failure: { title: "CI failure: CI / Deep scope / Prove search text, deep scope" },
-      },
+      filed(TEST_TITLE),
+      filed("CI failure: CI / Deep scope / Prove search text, deep scope"),
     ]);
   });
 
@@ -124,7 +119,7 @@ describe("naming a failure", () => {
 });
 
 const FAILURE: Failure = {
-  title: "CI failure: CI / CI / Test / test/a.test.ts > reads printings",
+  title: TEST_TITLE,
   timedOut: false,
   workflow: "CI",
   job: "CI",

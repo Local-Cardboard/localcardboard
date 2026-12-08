@@ -231,10 +231,7 @@ it.each([
   },
   {
     when: "the run carries a second Tested tree notice",
-    answers: {
-      ...green,
-      [annotations(1)]: [testedTree(OTHER_TREE), testedTree(TREE)],
-    },
+    answers: { ...green, [annotations(1)]: [testedTree(OTHER_TREE), testedTree(TREE)] },
     says: "miss: tested tree differs, PR #7 head head",
   },
   {

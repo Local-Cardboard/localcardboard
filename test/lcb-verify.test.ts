@@ -114,6 +114,8 @@ const name = basename(root)
   .toLowerCase()
   .replace(/[^a-z0-9]/g, "_");
 const runDatabase = `lcb_verify_${name}`;
+// A run of lcb-verify that printed only `stderr` and exited with 1.
+const failed = (stderr: string) => ({ code: 1, stdout: "", stderr });
 
 describe("lcb-verify.sh", () => {
   const refusal =
@@ -227,17 +229,13 @@ describe("lcb-verify.sh", () => {
         ["npx", "vitest", "run", "test/glossary.test.ts"],
         ["bash", "-c", "npm test"],
       ]) {
-        expect(run(["bad", "--", ...command])).toEqual({ code: 1, stdout: "", stderr: refusal });
+        expect(run(["bad", "--", ...command])).toEqual(failed(refusal));
       }
       expect(kept()).toEqual([]);
     });
 
     it("refuses a test command before looking for the run's database", () => {
-      expect(run(["bad", "--", "npm", "test"], { database: false })).toEqual({
-        code: 1,
-        stdout: "",
-        stderr: refusal,
-      });
+      expect(run(["bad", "--", "npm", "test"], { database: false })).toEqual(failed(refusal));
     });
 
     it("runs any other command and keeps its evidence", () => {
@@ -272,11 +270,9 @@ describe("lcb-verify.sh", () => {
     expect(kept().filter((path) => path.endsWith(".txt"))).toEqual([
       expect.stringMatching(/\/evidence\/01-shop-rows\.txt$/),
     ]);
-    expect(lcbVerify(["sql", "shop-rows"])).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: "lcb-verify: sql takes a label and one statement\n",
-    });
+    expect(lcbVerify(["sql", "shop-rows"])).toEqual(
+      failed("lcb-verify: sql takes a label and one statement\n"),
+    );
   });
 
   it("env names the run's database for a shell, and clears LCB_SEARCH_SOCKET on a Postgres-only run", () => {
@@ -388,11 +384,9 @@ describe("lcb-verify.sh", () => {
     });
 
     it("lets no browser step run without this run's dev site", () => {
-      expect(lcbVerify(["browser", "open", "/"])).toEqual({
-        code: 1,
-        stdout: "",
-        stderr: "lcb-verify: the dev site isn't running: 'launch --web'\n",
-      });
+      expect(lcbVerify(["browser", "open", "/"])).toEqual(
+        failed("lcb-verify: the dev site isn't running: 'launch --web'\n"),
+      );
       expect(existsSync(join(folder, "browser.log"))).toBe(false);
     });
   });
@@ -771,11 +765,11 @@ exit 0
     expect(cutOff.code).not.toBe(0);
     expect(cutOff.stderr).toContain(reason);
     rmSync(join(folder, "slots-taken"), { force: true });
-    expect(lcbVerify(["launch"])).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: `lcb-verify: database ${runDatabase} is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'\n`,
-    });
+    expect(lcbVerify(["launch"])).toEqual(
+      failed(
+        `lcb-verify: database ${runDatabase} is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'\n`,
+      ),
+    );
     expect(lcbVerify(["cleanup"])).toMatchObject({ code: 0 });
     expect(lcbVerify(["launch"])).toMatchObject({
       code: 0,
