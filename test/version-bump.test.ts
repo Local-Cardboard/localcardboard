@@ -1,10 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RepoComparison, thisChange } from "./pr-change";
-import { checkRepoVersionBump, checkVersionBump, EXEMPTION } from "./version-bump";
+import {
+  checkRepoVersionBump,
+  checkVersionBump,
+  EXEMPTION,
+  RUN_ONLY_BY_TOOLS,
+} from "./version-bump";
 
 const unchanged = { baseVersion: "0.5.2", headVersion: "0.5.2", exemptionText: "" };
 
@@ -15,6 +21,7 @@ describe("checkVersionBump", () => {
       "src/lib/scryfall-search.ts",
       "src/lib/http-client.test.ts",
       "src/lib/http-client/moxfield.ts",
+      "src/tools/scryfall-search.ts",
       "src/imports/shops.ts",
       "test/http-client.test.ts",
       "docs/adr/0036-user-agent.md",
@@ -80,6 +87,66 @@ describe("checkVersionBump", () => {
       kind: "exempt",
       phrase: "No version bump: nothing Scryfall\nor MTGJSON can see changed",
     });
+  });
+
+  it("passes a change to files only agent tools run that says tools only", () => {
+    expect(
+      checkVersionBump({
+        ...unchanged,
+        changedFiles: ["src/lib/scryfall/search.ts", "src/tools/scryfall-search.ts"],
+        exemptionText: "Pages through every result.\n\nNo version bump: tools only.",
+      }),
+    ).toEqual({ kind: "exempt", phrase: "No version bump: tools only" });
+  });
+
+  it("offers tools only as a reason for a change to files only agent tools run", () => {
+    expect(
+      checkVersionBump({ ...unchanged, changedFiles: ["src/lib/scryfall/search.ts"] }),
+    ).toEqual({
+      kind: "missing-bump",
+      files: ["src/lib/scryfall/search.ts"],
+      version: "0.5.2",
+      exemptions: [EXEMPTION, "no version bump: tools only"],
+    });
+  });
+
+  it.each([
+    [["src/lib/mtgjson/files.ts"]],
+    [["src/lib/scryfall/search.ts", "src/lib/scryfall/api.ts"]],
+  ])("fails a change to %j, which the site or an import runs, that says tools only", (files) => {
+    expect(
+      checkVersionBump({
+        ...unchanged,
+        changedFiles: files,
+        exemptionText: "no version bump: tools only",
+      }),
+    ).toEqual({ kind: "missing-bump", files, version: "0.5.2", exemptions: [EXEMPTION] });
+  });
+});
+
+describe("RUN_ONLY_BY_TOOLS", () => {
+  it("is every watched file the site and the imports never load", () => {
+    const config = ts.readConfigFile("tsconfig.json", ts.sys.readFile);
+    const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
+    const entryPoints = globSync([
+      "next.config.ts",
+      // Next.js runs src/proxy.ts and src/instrumentation*.ts from beside src/app.
+      "src/*.{ts,tsx}",
+      "src/app/**/*.{ts,tsx}",
+      "src/imports/*.ts",
+    ]);
+    const program = ts.createProgram(entryPoints, options);
+    const loaded = new Set(
+      program
+        .getSourceFiles()
+        .map((file) => relative(process.cwd(), file.fileName).replaceAll("\\", "/")),
+    );
+    const watched = globSync("src/**/*.{ts,tsx}").filter(
+      (file) => checkVersionBump({ ...unchanged, changedFiles: [file] }).kind === "missing-bump",
+    );
+    expect(watched.filter((file) => !loaded.has(file)).sort()).toEqual(
+      [...RUN_ONLY_BY_TOOLS].sort(),
+    );
   });
 });
 

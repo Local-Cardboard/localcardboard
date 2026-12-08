@@ -3,10 +3,16 @@ import { join } from "node:path";
 import { changeOf, type RepoComparison } from "./pr-change";
 
 // Decision 36: our User-Agent sends package.json's version, so a change to how we talk to
-// Scryfall or MTGJSON raises it, unless the change says it doesn't need to.
+// Scryfall or MTGJSON raises it, unless the change says one of its two phrases.
 export const EXEMPTION = "no version bump: nothing Scryfall or MTGJSON can see changed";
+const TOOLS_EXEMPTION = "no version bump: tools only";
 const TALKS_TO_SCRYFALL_OR_MTGJSON =
   /^(src\/lib\/http-client\/index\.ts$|src\/lib\/scryfall\/|src\/lib\/mtgjson\/|src\/imports\/(?:scryfall|prices|tags)\.ts$)/;
+// Only agent tools run these, never the site or an import (decision 58).
+export const RUN_ONLY_BY_TOOLS: readonly string[] = [
+  "src/lib/scryfall/saved-answers.ts",
+  "src/lib/scryfall/search.ts",
+];
 
 type VersionBumpResult =
   | { kind: "not-triggered" }
@@ -30,9 +36,14 @@ export function checkVersionBump({
   if (compareVersions(headVersion, baseVersion) > 0) {
     return { kind: "bumped", from: baseVersion, to: headVersion };
   }
-  const phrase = new RegExp(EXEMPTION.replaceAll(" ", "\\s+"), "i").exec(exemptionText)?.[0];
-  if (phrase) return { kind: "exempt", phrase };
-  return { kind: "missing-bump", files, version: headVersion, exemptions: [EXEMPTION] };
+  const exemptions = files.every((file) => RUN_ONLY_BY_TOOLS.includes(file))
+    ? [EXEMPTION, TOOLS_EXEMPTION]
+    : [EXEMPTION];
+  for (const exemption of exemptions) {
+    const phrase = new RegExp(exemption.replaceAll(" ", "\\s+"), "i").exec(exemptionText)?.[0];
+    if (phrase) return { kind: "exempt", phrase };
+  }
+  return { kind: "missing-bump", files, version: headVersion, exemptions };
 }
 
 function compareVersions(a: string, b: string): number {

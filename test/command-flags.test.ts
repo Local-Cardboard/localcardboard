@@ -60,4 +60,20 @@ describe("a wrong flag or flag value", { timeout: 15_000 }, () => {
       ],
     ]);
   });
+
+  it("npm run side-by-side refuses a wrong flag", async () => {
+    await expectRefusals("src/tools/side-by-side.ts", [
+      [["--help"], "side-by-side: Unknown option '--help'"],
+    ]);
+  });
+
+  // No case gives a query, so a command that went on would ask Scryfall nothing.
+  it("npm run scryfall:search refuses a wrong flag or value, and no query", async () => {
+    await expectRefusals("src/tools/scryfall-search.ts", [
+      [[], "scryfall:search: give at least one query"],
+      [["--help"], `scryfall:search: ${UNKNOWN_HELP_SEARCH}`],
+      [["--unique", "bogus"], "scryfall:search: --unique takes cards, art or prints, not bogus"],
+      [["--names", "abc"], "scryfall:search: --names takes a whole number from 0, or all, not abc"],
+    ]);
+  });
 });

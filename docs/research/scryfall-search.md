@@ -1,6 +1,6 @@
 # Scryfall search syntax: research for search (issue #23)
 
-> **Keep this note current.** When a build measures Scryfall doing something this note doesn't say, or says differently, record it in §2 (dated, with the query) in the same commit as the code that follows it. Measure on Scryfall's site by hand (`docs/agents/search-words.md`).
+> **Keep this note current.** When a build measures Scryfall doing something this note doesn't say, or says differently, record it in §2 (dated, with the query) in the same commit as the code that follows it. Measure with `npm run scryfall:search`.
 
 Checked on 2026-10-29 (about 05:25–06:00 UTC) against the live Scryfall pages (the [syntax guide][syn], [advanced search][adv], [regular expressions][rx], [Tagger tags][tt], the API docs for [cards][cards], [search][search], [tags][tags] and [bulk data][bulk], the [blog][b-api] and the FAQ), 42 requests to the [search API][api-q], and Scryfall's bulk files of 2026-10-28 from the [bulk-data list][bulk-api]: [Default Cards][f-dc] (`default-cards-20261028210600`), [Oracle Cards][f-oc] (`…20261028210203`), [Oracle Tags][f-ot] (`…20261028210039`) and [Art Tags][f-at] (`…20261028210121`). Older versions of Scryfall's pages come from the Wayback Machine. Context7's copy of the API docs (crawled about 2026-10-09) agreed with the live pages; the syntax guide did not come up in it, so it was read live. Figures marked "measured" come from those requests (all listed in §7) or from counting the files that day. Nothing here is a decision.
 

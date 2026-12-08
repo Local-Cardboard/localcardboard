@@ -3,6 +3,7 @@ import { getDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import { commandArgs, readArea } from "@/lib/command-args";
 import { tagId } from "@/lib/hidden-tag-file";
+import { idLine } from "@/lib/scryfall/search";
 import { everyBuiltListedValue } from "@/lib/search/words";
 import {
   isKeptWarning,
@@ -53,13 +54,11 @@ function describe(
     }
     const width = Math.max(0, ...result.cards.map((card) => card.name.length));
     for (const card of result.cards) {
-      const { name, printing } = card;
       if (ids) {
-        lines.push(
-          `  ${printing.scryfallId}  ${printing.setCode} ${printing.collectorNumber}  ${name}`,
-        );
+        lines.push(idLine(card));
         continue;
       }
+      const { name, printing } = card;
       const shown = `${printing.setCode} ${printing.collectorNumber}`;
       lines.push(
         `  ${name.padEnd(width)}  ${shown.padEnd(12)} ${printing.releasedAt}  ${describeShops(card)}`,

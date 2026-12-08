@@ -4,7 +4,14 @@ About 100 test searches, each run on our full card database and through Scryfall
 
 ## How to run it
 
-The old `side-by-side` batch runner was removed. To compare counts on the full card database against Scryfall's site by hand, run `npm run search -- --place 0,0 --miles 1 '<search> include:unstocked'` (adding `include:extras` or `unique:` as needed) and compare against Scryfall with `game:paper` (`docs/agents/search-words.md`). The tables below record the historical Nov 2–3, 2026 side-by-side results.
+On the full card database, on a day its cards, prices and tags were imported (`import_run` shows the files' dates):
+
+```sh
+PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side
+PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side -- --only q01,q02
+```
+
+The searches are in `src/tools/side-by-side.txt`, one a line: a label, any of Scryfall's options as `npm run scryfall:search` takes them (`--extras`, `--unique prints`, `--unique art`), then the search as typed on Scryfall. Except `--unique art`, which doesn't count like for like: on Scryfall's side that option shows no extras, while the word `unique:art` does and our side always does (decision 55), so a line wanting one result per artwork writes `unique:art game:paper` in the search instead, as g14 does (#154's block). Each ticket adds its own block at the end, headed by a comment naming the ticket. `--only` runs just some labels, such as one block. Scryfall's side goes at about one search a second, so 100 take about two minutes. The command's usage comment (`src/tools/side-by-side.ts`) has the details.
 
 ## How to read it
 
