@@ -82,7 +82,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 ## 5. Licensing and data terms
 
-- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line, except the foil shimmer Ronny chose ([decision 156](adr/0156-foil-shimmer-over-scryfall-images.md)). Every request carries an accurate User-Agent, downloads too since Oct 14, 2026, and the whole machine sends at most one request a second ([decision 139](adr/0139-one-scryfall-request-a-second-from-the-machine.md)). Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)). Checked in [`research/scryfall-card-data.md`](research/scryfall-card-data.md).
+- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line, except the foil shimmer Ronny chose ([decision 156](adr/0156-foil-shimmer-over-scryfall-images.md)). Every request carries an accurate User-Agent, downloads too since Oct 14, 2026, and the whole machine sends at most one request a second ([decision 139](adr/0139-one-scryfall-request-a-second-from-the-machine.md)). Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)).
 - **MTGJSON.** Its developer approved our use (Oct 27, 2026) on one condition: the site credits MTGJSON and TCGplayer visibly, with the [brand assets](https://mtgjson.com/brand-assets/) unaltered and no implied endorsement. The developer, not a lawyer, sees no restriction on fees, and asked us to consider their [Patreon](https://patreon.com/mtgjson).
 - **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We send at most 1 call a second, or Moxfield bans our IP. The user-agent it issued stays a server secret. A shop listing fee fits, as long as players never pay (decisions [124](adr/0124-moxfield-node-https-boundary.md)–[127](adr/0127-deck-matching-existing-tables.md)). Other deck sites have no agreement, so players paste a deck list.
 - **Wizards of the Coast.** The Fan Content Policy covers card names and images and constrains any future shop fee. Every page shows the Fan Content notice ([required footer text](../DESIGN.md)).
@@ -97,7 +97,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 ## 7. Decisions
 
-Each [decision record](adr/) explains a choice and why it matters. The [December 2026 audit](research/adr-audit.md#inventory) traces every earlier record to its current one.
+Each [decision record](adr/) explains a choice and why it matters.
 
 ## 8. Cost and scale-up path
 

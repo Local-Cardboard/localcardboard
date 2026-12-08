@@ -1125,25 +1125,6 @@
     overflow: clip;
   }
 
-  [data-takeover="divider"] {
-    height: 1px;
-    margin-inline: -6px;
-    flex-shrink: 0;
-    background-color: var(--border);
-    opacity: 1;
-    transition: opacity var(--duration-quick) var(--search-takeover-fade-ease)
-      var(--search-takeover-drop-delay);
-  }
-
-  [data-takeover="popup"][data-starting-style] [data-takeover="divider"] {
-    opacity: 0;
-  }
-
-  [data-takeover="popup"][data-ending-style] [data-takeover="divider"] {
-    opacity: 0;
-    transition: opacity var(--search-takeover-group-exit-dur) var(--search-takeover-fade-ease) 0ms;
-  }
-
   [data-takeover="split"] {
     display: flex;
     min-height: 0;
@@ -2177,7 +2158,6 @@
     [data-takeover="border"],
     [data-takeover="header"],
     [data-takeover="resting-tint"],
-    [data-takeover="divider"],
     [data-takeover="group-1"],
     [data-takeover="group-2"],
     [data-takeover="pane"],
@@ -2188,7 +2168,6 @@
     [data-takeover="clear-btn"],
     [data-takeover="popup"][data-starting-style] [data-takeover="border"],
     [data-takeover="popup"][data-starting-style] [data-takeover="resting-tint"],
-    [data-takeover="popup"][data-starting-style] [data-takeover="divider"],
     [data-takeover="popup"][data-starting-style] [data-takeover="group-1"],
     [data-takeover="popup"][data-starting-style] [data-takeover="group-2"],
     [data-takeover="popup"][data-starting-style] [data-takeover="pane"],
@@ -2197,7 +2176,6 @@
     [data-takeover="popup"][data-starting-style] [data-takeover="clear-wrap"],
     [data-takeover="popup"][data-ending-style] [data-takeover="border"],
     [data-takeover="popup"][data-ending-style] [data-takeover="resting-tint"],
-    [data-takeover="popup"][data-ending-style] [data-takeover="divider"],
     [data-takeover="popup"][data-ending-style] [data-takeover="group-1"],
     [data-takeover="popup"][data-ending-style] [data-takeover="group-2"],
     [data-takeover="popup"][data-ending-style] [data-takeover="pane"],
@@ -2210,8 +2188,6 @@
 
     [data-takeover="popup"][data-starting-style] [data-takeover="border"],
     [data-takeover="popup"][data-ending-style] [data-takeover="border"],
-    [data-takeover="popup"][data-starting-style] [data-takeover="divider"],
-    [data-takeover="popup"][data-ending-style] [data-takeover="divider"],
     [data-takeover="popup"][data-starting-style] [data-takeover="group-1"],
     [data-takeover="popup"][data-ending-style] [data-takeover="group-1"],
     [data-takeover="popup"][data-starting-style] [data-takeover="group-2"],

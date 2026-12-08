@@ -48,7 +48,7 @@ Every screen obeys these:
 
 - Scryfall's images are never cropped, altered, blurred or watermarked, and keep the artist and copyright visible ([data sources](docs/agents/data-sources.md)). The one exception is the foil shimmer over foil printings in the search palette (decision 156, `## Motion`).
 - The site visibly credits MTGJSON and TCGplayer as a condition of using MTGJSON's prices (decision 5). Use [MTGJSON's brand assets](https://mtgjson.com/brand-assets/) unaltered, without implying endorsement.
-- Every page's footer carries Wizards' Fan Content notice, word for word: "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC." The policy's terms are quoted in the [Scryfall research note](docs/research/scryfall-card-data.md#5-rules-and-etiquette).
+- Every page's footer carries Wizards' Fan Content notice, word for word: "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC."
 
 ## Surfaces and selection
 
