@@ -29,11 +29,15 @@ function cited(text: string, file = "docs/agents/example.md"): string[] {
   return docReferences(file, text).map(({ raw }) => raw);
 }
 
+const missingReferences = (text: string, file = "docs/agents/example.md") =>
+  docReferences(file, text).filter((reference) => isMissing(reference, example));
+
 function missing(text: string, file = "docs/agents/example.md"): string[] {
-  return docReferences(file, text)
-    .filter((reference) => isMissing(reference, example))
-    .map(({ raw }) => raw);
+  return missingReferences(text, file).map(({ raw }) => raw);
 }
+
+const located = (text: string) =>
+  docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]);
 
 function adr(...sections: string[]): string {
   return ["# A decision", ...sections].join("\n\n") + "\n";
@@ -42,11 +46,7 @@ function adr(...sections: string[]): string {
 describe("a doc's names", () => {
   it("finds a path the repository lacks, with its line", () => {
     const text = "# Example\n\nReads `src/lib/http-client.ts`, not `src/lib/does-not-exist.ts`.";
-    expect(
-      docReferences("docs/agents/example.md", text).filter((reference) =>
-        isMissing(reference, example),
-      ),
-    ).toEqual([
+    expect(missingReferences(text)).toEqual([
       {
         kind: "path",
         file: "docs/agents/example.md",
@@ -121,11 +121,7 @@ describe("a doc's names", () => {
 
   it("finds an npm script package.json lacks, with its line", () => {
     const text = "# Example\n\nRun `npm run search`, not `npm run motion:frames`.";
-    expect(
-      docReferences("docs/agents/example.md", text).filter((reference) =>
-        isMissing(reference, example),
-      ),
-    ).toEqual([
+    expect(missingReferences(text)).toEqual([
       {
         kind: "script",
         file: "docs/agents/example.md",
@@ -174,9 +170,8 @@ describe("a doc's names", () => {
   });
 
   it("leaves out a script written as a pattern, and npm run with none", () => {
-    expect(cited("`npm run import:*`, `npm run <name>`, `npm run -s <script> -- <flags>`")).toEqual(
-      [],
-    );
+    const patterns = "`npm run import:*`, `npm run <name>`, `npm run -s <script> -- <flags>`";
+    expect(cited(patterns)).toEqual([]);
     expect(cited("Scripts go through `npm run` and `npx`.")).toEqual([]);
   });
 
@@ -190,14 +185,8 @@ describe("a doc's names", () => {
       "$V run test -- env -u DATABASE_URL npm run -s motion:frames -- --check",
       "```",
     ].join("\n");
-    expect(docReferences(file, text).filter((reference) => isMissing(reference, example))).toEqual([
-      {
-        kind: "script",
-        file,
-        line: 5,
-        raw: "npm run -s motion:frames",
-        name: "motion:frames",
-      },
+    expect(missingReferences(text, file)).toEqual([
+      { kind: "script", file, line: 5, raw: "npm run -s motion:frames", name: "motion:frames" },
     ]);
   });
 
@@ -275,9 +264,7 @@ describe("a doc's names", () => {
       "flock /tmp/example.lock -c 'npm run eighth:removed'",
       "```",
     ].join("\n");
-    expect(
-      docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
-    ).toEqual([
+    expect(located(text)).toEqual([
       [2, "npm run first:removed"],
       [4, "npm run second:removed"],
       [7, "npm run third:removed"],
@@ -320,9 +307,7 @@ describe("a doc's names", () => {
       "> npm run quoted:removed",
       "> ```",
     ].join("\n");
-    expect(
-      docReferences("docs/agents/example.md", text).map(({ line, raw }) => [line, raw]),
-    ).toEqual([[7, "npm run quoted:removed"]]);
+    expect(located(text)).toEqual([[7, "npm run quoted:removed"]]);
   });
 
   it("checks list fences without swallowing the inline references below them", () => {
@@ -509,19 +494,15 @@ describe("the docs' names", () => {
   const where = ({ file, line, raw }: DocReference) => `${file}:${line}: ${raw}`;
 
   it("are all in the repository", () => {
-    expect(references.filter((reference) => isMissing(reference, repository)).map(where)).toEqual(
-      [],
-    );
+    const absent = references.filter((reference) => isMissing(reference, repository));
+    expect(absent.map(where)).toEqual([]);
   });
 
   it("are read from every kept doc group", () => {
-    const read = references.map(({ file, raw }) => `${file}: ${raw}`);
-    expect(references.some((reference) => reference.kind === "path")).toBe(true);
-    expect(references.some((reference) => reference.kind === "script")).toBe(true);
-    expect(read.some((reference) => reference.startsWith("AGENTS.md: "))).toBe(true);
-    expect(read.some((reference) => reference.startsWith("DESIGN.md: "))).toBe(true);
-    expect(read.some((reference) => reference.startsWith("docs/architecture.md: "))).toBe(true);
-    expect(read.some((reference) => reference.startsWith("docs/agents/"))).toBe(true);
-    expect(read.some((reference) => reference.startsWith("docs/adr/"))).toBe(true);
+    const kinds = references.map(({ kind }) => kind);
+    expect(kinds).toEqual(expect.arrayContaining(["path", "script"]));
+    const files = references.map(({ file }) => file);
+    const groups = ["AGENTS.md", "DESIGN.md", "docs/architecture.md", "docs/agents/", "docs/adr/"];
+    expect(groups.filter((group) => !files.some((file) => file.startsWith(group)))).toEqual([]);
   });
 });

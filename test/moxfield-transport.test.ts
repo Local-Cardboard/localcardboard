@@ -41,6 +41,7 @@ function answerWith(status: number, headers: Record<string, string>, body: Buffe
 }
 
 const json = { "content-type": "application/json; charset=utf-8" };
+const trouble = (problem: string) => ({ kind: "trouble", problem });
 
 async function brotliBomb(): Promise<Buffer> {
   const compress = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
@@ -121,7 +122,7 @@ describe("the answer", () => {
     ["a redirect", 301, { location: "/v3/decks/all/another00000000000000" }],
   ])("takes a %s as trouble, without a second request", async (_case, status, headers) => {
     answerWith(status, headers);
-    expect(await send()).toEqual({ kind: "trouble", problem: `HTTP ${status}` });
+    expect(await send()).toEqual(trouble(`HTTP ${status}`));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(standIn.arrivals).toHaveLength(1);
   });
@@ -147,13 +148,13 @@ describe("the answer", () => {
 
   it("takes a 5xx as trouble", async () => {
     answerWith(503, json, "{}");
-    expect(await send()).toEqual({ kind: "trouble", problem: "HTTP 503" });
+    expect(await send()).toEqual(trouble("HTTP 503"));
   });
 
   it("gives up 5 seconds after it starts", { timeout: 10_000 }, async () => {
     standIn.answer(() => {});
     const started = performance.now();
-    expect(await send()).toEqual({ kind: "trouble", problem: "no answer within 5 seconds" });
+    expect(await send()).toEqual(trouble("no answer within 5 seconds"));
     expect(performance.now() - started).toBeGreaterThanOrEqual(5_000);
     expect(performance.now() - started).toBeLessThan(6_000);
   });
@@ -164,7 +165,7 @@ describe("the answer", () => {
       response.write('{"publicId": "testDeck0');
       setTimeout(() => response.socket?.destroy(), 50);
     });
-    expect(await send()).toEqual({ kind: "trouble", problem: "the answer was cut short" });
+    expect(await send()).toEqual(trouble("the answer was cut short"));
   });
 
   it.each([
@@ -196,11 +197,8 @@ describe("the answer", () => {
     ["gzip", "gzip", gzipSync(DECK)],
     ["no", "identity", DECK],
   ])("reads a deck in %s encoding", async (_case, encoding, body) => {
-    answerWith(
-      200,
-      { "content-type": " Application/JSON ;charset=UTF-8", "content-encoding": encoding },
-      body,
-    );
+    const headers = { "content-type": " Application/JSON ;charset=UTF-8" };
+    answerWith(200, { ...headers, "content-encoding": encoding }, body);
     expect(await send()).toEqual({ kind: "deck", body: JSON.parse(DECK.toString("utf8")) });
   });
 
@@ -210,25 +208,19 @@ describe("the answer", () => {
     ["an unknown encoding", { ...json, "content-encoding": "zstd" }],
   ])("takes a body in %s as trouble", async (_case, headers) => {
     answerWith(200, headers, gzipSync(DECK));
-    expect(await send()).toEqual({
-      kind: "trouble",
-      problem: "HTTP 200 in an encoding other than br, gzip or none",
-    });
+    expect(await send()).toEqual(trouble("HTTP 200 in an encoding other than br, gzip or none"));
   });
 
   it("takes a 200 that is not JSON as trouble", async () => {
     answerWith(200, { "content-type": "text/html" }, "<html>Just a moment</html>");
-    expect(await send()).toEqual({ kind: "trouble", problem: "HTTP 200 that is not JSON" });
+    expect(await send()).toEqual(trouble("HTTP 200 that is not JSON"));
   });
 
   it("takes a body that won't read as trouble, without repeating it", async () => {
-    for (const body of [
-      '{"name": "an unlisted deck"',
-      "an unlisted deck",
-      '{"name": "an unlisted deck"} and more',
-    ]) {
+    const unlisted = '{"name": "an unlisted deck"}';
+    for (const body of [unlisted.slice(0, -1), "an unlisted deck", `${unlisted} and more`]) {
       answerWith(200, json, body);
-      expect(await send(), body).toEqual({ kind: "trouble", problem: "the answer is not JSON" });
+      expect(await send(), body).toEqual(trouble("the answer is not JSON"));
     }
     answerWith(200, json, Buffer.from([0x7b, 0xff, 0x7d]));
     expect(await send()).toMatchObject({
@@ -242,11 +234,8 @@ describe("the answer", () => {
     answerWith(404, json, JSON.stringify(notFound));
     expect(await send()).toEqual({ kind: "not-found" });
     answerWith(404, json, JSON.stringify({ status: 404 }));
-    expect(await send()).toEqual({
-      kind: "trouble",
-      problem: "HTTP 404 that is not Moxfield's not-found answer",
-    });
+    expect(await send()).toEqual(trouble("HTTP 404 that is not Moxfield's not-found answer"));
     answerWith(404, { "content-type": "text/html" }, "<html>Not Found</html>");
-    expect(await send()).toEqual({ kind: "trouble", problem: "HTTP 404 that is not JSON" });
+    expect(await send()).toEqual(trouble("HTTP 404 that is not JSON"));
   });
 });

@@ -10,6 +10,13 @@ const PUBLIC_ID = "testDeck00000000000001";
 
 const body = () => structuredClone(fixture);
 
+// The test deck with `change` made to it.
+const edited = (change: (deck: ReturnType<typeof body>) => unknown) => {
+  const deck = body();
+  change(deck);
+  return deck;
+};
+
 function read(rawBody: unknown, expectedPublicId?: string): DeckList {
   const result = readMoxfieldDeck(rawBody, expectedPublicId);
   if (!result.ok) throw new Error(result.message);
@@ -26,6 +33,9 @@ const lines = ({ entries }: DeckList) =>
     ({ section, quantity, name, setCode, collectorNumber, finish, lang }) =>
       `${section} ${quantity} ${name} ${setCode} ${collectorNumber} ${finish} ${lang}`,
   );
+
+const lurrusIn = (deck: unknown) =>
+  read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
 
 const copiesIn = (deck: DeckList, sections: ReadonlySet<string>) =>
   deck.entries
@@ -91,14 +101,12 @@ describe("readMoxfieldDeck on the test deck", () => {
 
 describe("a companion in companions and the sideboard", () => {
   it("leaves a second copy played in the sideboard there", () => {
-    const deck = body();
-    deck.boards.sideboard.cards.Yx1bG.quantity = 2;
-    deck.boards.sideboard.count = 4;
-    const lurrus = read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
-    expect(lurrus.map(({ section, quantity }) => `${section} ${quantity}`)).toEqual([
-      "companion 1",
-      "sideboard 1",
-    ]);
+    const deck = edited(({ boards: { sideboard } }) => {
+      sideboard.cards.Yx1bG.quantity = 2;
+      sideboard.count = 4;
+    });
+    const lurrus = lurrusIn(deck).map(({ section, quantity }) => `${section} ${quantity}`);
+    expect(lurrus).toEqual(["companion 1", "sideboard 1"]);
   });
 
   it("takes the companion's own printing first when the sideboard's entry holds several", () => {
@@ -125,45 +133,37 @@ describe("a companion in companions and the sideboard", () => {
     ];
     Object.assign(mirror, { quantity: 2, printingData });
     deck.boards.sideboard.count = 4;
-    const lurrus = read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
-    expect(lurrus.map(({ section, finish }) => `${section} ${finish}`)).toEqual([
-      "companion nonfoil",
-      "sideboard foil",
-    ]);
+    const lurrus = lurrusIn(deck).map(({ section, finish }) => `${section} ${finish}`);
+    expect(lurrus).toEqual(["companion nonfoil", "sideboard foil"]);
   });
 
   it("finds the companion by its name when the sideboard files it under another key", () => {
     const deck = body();
     const { Yx1bG, ...others } = deck.boards.sideboard.cards;
     const sideboard = { count: 3, cards: { ...others, elsewhere: Yx1bG } };
-    const lurrus = read({ ...deck, boards: { ...deck.boards, sideboard } }).entries.filter(
-      ({ name }) => name === "Lurrus of the Dream-Den",
-    );
+    const lurrus = lurrusIn({ ...deck, boards: { ...deck.boards, sideboard } });
     expect(lurrus.map(({ section }) => section)).toEqual(["companion"]);
   });
 
   it("finds the companion by its name when the sideboard holds another printing of it", () => {
-    const deck = body();
-    const mirror = deck.boards.sideboard.cards.Yx1bG;
-    mirror.card = { ...mirror.card, scryfall_id: "00000000-0000-4000-8000-000000000002" };
-    const lurrus = read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
-    expect(lurrus.map(({ section }) => section)).toEqual(["companion"]);
+    const deck = edited(({ boards }) => {
+      const mirror = boards.sideboard.cards.Yx1bG;
+      mirror.card = { ...mirror.card, scryfall_id: "00000000-0000-4000-8000-000000000002" };
+    });
+    expect(lurrusIn(deck).map(({ section }) => section)).toEqual(["companion"]);
   });
 
   it("checks the sideboard's count with the companion still in it", () => {
-    const deck = body();
-    deck.boards.sideboard.count = 2;
-    expect(why(deck)).toBe("shape");
+    expect(why(edited(({ boards }) => (boards.sideboard.count = 2)))).toBe("shape");
   });
 
   it("checks the sideboard's copies against the bounds before the companion's come off", () => {
-    const badId = body();
-    badId.boards.sideboard.cards.Yx1bG.card.scryfall_id = "Yx1bG";
+    const badId = edited(({ boards }) => (boards.sideboard.cards.Yx1bG.card.scryfall_id = "Yx1bG"));
     expect(why(badId)).toBe("shape");
-
-    const tooMany = body();
-    tooMany.boards.sideboard.cards.Yx1bG.quantity = 1_000;
-    tooMany.boards.sideboard.count = 1_002;
+    const tooMany = edited(({ boards: { sideboard } }) => {
+      sideboard.cards.Yx1bG.quantity = 1_000;
+      sideboard.count = 1_002;
+    });
     expect(why(tooMany)).toBe("shape");
   });
 });
@@ -180,25 +180,20 @@ describe("readMoxfieldDeck refuses", () => {
   });
 
   it("a board whose count isn't its entries' copies", () => {
-    const deck = body();
-    deck.boards.mainboard.count = 11;
-    expect(why(deck)).toBe("shape");
+    expect(why(edited(({ boards }) => (boards.mainboard.count = 11)))).toBe("shape");
   });
 
   it("printings whose copies aren't their entry's", () => {
-    const deck = body();
-    deck.boards.mainboard.cards.EbPg6.printingData[0]!.quantity = 3;
+    const deck = edited(
+      ({ boards }) => (boards.mainboard.cards.EbPg6.printingData[0]!.quantity = 3),
+    );
     expect(why(deck)).toBe("shape");
   });
 
   it("a body that isn't a deck, or a board that isn't a board", () => {
     const deck = body();
-    expect([null, [], "deck", { ...deck, boards: undefined }].map((value) => why(value))).toEqual([
-      "shape",
-      "shape",
-      "shape",
-      "shape",
-    ]);
+    const notDecks = [null, [], "deck", { ...deck, boards: undefined }];
+    expect(notDecks.map((value) => why(value))).toEqual(Array(4).fill("shape"));
     expect(why({ ...deck, boards: { ...deck.boards, mainboard: { count: -1, cards: {} } } })).toBe(
       "shape",
     );
@@ -220,11 +215,8 @@ describe("readMoxfieldDeck refuses", () => {
 });
 
 describe("readMoxfieldDeck on a collector number with an unpaired surrogate", () => {
-  const withNumber = (cn: string) => {
-    const deck = body();
-    deck.boards.mainboard.cards.EbPg6.printingData[0]!.card.cn = cn;
-    return deck;
-  };
+  const withNumber = (cn: string) =>
+    edited(({ boards }) => (boards.mainboard.cards.EbPg6.printingData[0]!.card.cn = cn));
 
   it("refuses the deck, naming the entry, whichever half it holds", () => {
     for (const half of ["\ud800", "\udc00"]) {
@@ -244,20 +236,16 @@ describe("readMoxfieldDeck on a collector number with an unpaired surrogate", ()
 
 describe("readMoxfieldDeck's finishes", () => {
   const finishOf = (change: Record<string, unknown>) => {
-    const deck = body();
-    Object.assign(deck.boards.mainboard.cards.EJ51g, change);
-    const result = readMoxfieldDeck(deck);
+    const result = readMoxfieldDeck(
+      edited(({ boards }) => Object.assign(boards.mainboard.cards.EJ51g, change)),
+    );
     if (!result.ok) return result.why;
     return result.deck.entries.find(({ name }) => name === "Dark Ritual")?.finish;
   };
 
   it("reads nonFoil and nonfoil as nonfoil, and foil and etched as they are", () => {
-    expect(["nonFoil", "nonfoil", "foil", "etched"].map((finish) => finishOf({ finish }))).toEqual([
-      "nonfoil",
-      "nonfoil",
-      "foil",
-      "etched",
-    ]);
+    const finishes = ["nonFoil", "nonfoil", "foil", "etched"].map((finish) => finishOf({ finish }));
+    expect(finishes).toEqual(["nonfoil", "nonfoil", "foil", "etched"]);
   });
 
   it("goes by isFoil when there is no finish", () => {
@@ -283,9 +271,7 @@ describe("readMoxfieldDeck's boards", () => {
 
   it("refuses a deck missing one of the twelve, even an empty one", () => {
     for (const board of ["mainboard", "schemes"]) {
-      const deck = body();
-      Reflect.deleteProperty(deck.boards, board);
-      expect(why(deck)).toBe("shape");
+      expect(why(edited(({ boards }) => Reflect.deleteProperty(boards, board)))).toBe("shape");
     }
     expect(why({ ...body(), boards: {} })).toBe("shape");
   });
@@ -302,13 +288,8 @@ describe("deckListShape", () => {
   });
 
   it("takes 1 to 999 copies of an entry", () => {
-    expect([0, 1, 999, 1_000, 1.5].map((quantity) => fits([{ ...entry, quantity }]))).toEqual([
-      false,
-      true,
-      true,
-      false,
-      false,
-    ]);
+    const taken = [0, 1, 999, 1_000, 1.5].map((quantity) => fits([{ ...entry, quantity }]));
+    expect(taken).toEqual([false, true, true, false, false]);
   });
 
   it("takes a name of 1 to 200 characters, trimmed", () => {
@@ -327,11 +308,8 @@ describe("deckListShape", () => {
     const [high, low, pair] = ["\ud800", "\udc00", "\u{1d7d9}"];
     const lookupFields = ["name", "setCode", "collectorNumber"];
     for (const field of lookupFields) {
-      expect([high, low, pair].map((text) => fits([{ ...entry, [field]: `a${text}` }]))).toEqual([
-        false,
-        false,
-        true,
-      ]);
+      const taken = [high, low, pair].map((text) => fits([{ ...entry, [field]: `a${text}` }]));
+      expect(taken, field).toEqual([false, false, true]);
     }
   });
 
@@ -359,11 +337,8 @@ describe("includedSections", () => {
       "contraptions",
     ];
     expect([...includedSections()]).toEqual(defaults);
-    expect([...includedSections(new Set(["maybe", "tokens"]))]).toEqual([
-      ...defaults,
-      "maybe",
-      "tokens",
-    ]);
+    const asked = [...includedSections(new Set(["maybe", "tokens"]))];
+    expect(asked).toEqual([...defaults, "maybe", "tokens"]);
   });
 });
 
@@ -402,15 +377,10 @@ describe("npm run deck --parse-only", { timeout: 30_000 }, () => {
   });
 
   it("exits with 1 on a board --include doesn't know, or with no --saved", () => {
-    expect(deck("--saved", FIXTURE, "--include", "side")).toEqual({
-      status: 1,
-      out: [""],
-      error: 'deck: --include takes maybe, tokens, planes, schemes, not "side"',
-    });
-    expect(deck()).toEqual({
-      status: 1,
-      out: [""],
-      error: "deck: --saved or --paste names the deck to read",
-    });
+    const refused = (error: string) => ({ status: 1, out: [""], error });
+    expect(deck("--saved", FIXTURE, "--include", "side")).toEqual(
+      refused('deck: --include takes maybe, tokens, planes, schemes, not "side"'),
+    );
+    expect(deck()).toEqual(refused("deck: --saved or --paste names the deck to read"));
   });
 });

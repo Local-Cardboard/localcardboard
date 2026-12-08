@@ -37,6 +37,12 @@ const confident = async (text: string) => {
   return answer.mode === "name" && answer.confident;
 };
 
+const readsAsName = async (text: string, name: string) => {
+  expect(await firstName(text)).toBe(name);
+};
+
+const noNames = (text: string) => ({ mode: "name", query: text, names: [], confident: false });
+
 describe("a name or search syntax", () => {
   it.each([
     "t:goblin",
@@ -86,9 +92,7 @@ describe("a name or search syntax", () => {
     ["jin-gitaxias tyrant", "Jin-Gitaxias, Progress Tyrant"],
   ])(
     "reads %s as a name, a word before a colon that is no search word, an and and a slash in it",
-    async (text, name) => {
-      expect(await firstName(text)).toBe(name);
-    },
+    readsAsName,
   );
 
   // Scryfall's autocomplete answers cn>ish with Arctic Nishoba and pow>er with names
@@ -99,9 +103,7 @@ describe("a name or search syntax", () => {
     ["pow>erbalance", "Powerbalance"],
   ])(
     "reads %s as a name, as search reads a term with a comparison or value its word doesn't take (LOC-169)",
-    async (text, name) => {
-      expect(await firstName(text)).toBe(name);
-    },
+    readsAsName,
   );
 
   it("suggests both Ornithopters for a quoted value after an unsupported comparison", async () => {
@@ -145,9 +147,7 @@ describe("a name or search syntax", () => {
     ["truth or tale", "Truth or Tale"],
   ])(
     "reads %s as a name, though search reads its or as a join, as a card's name matches it (LOC-100)",
-    async (text, name) => {
-      expect(await firstName(text)).toBe(name);
-    },
+    readsAsName,
   );
 
   it("reads a letter as name search reads it: bølt is bolt", async () => {
@@ -199,22 +199,12 @@ describe("a name or search syntax", () => {
   });
 
   it.each(["", "  ", "l", "&", "a//"])("gives no names for %j, under two letters", async (text) => {
-    expect(await suggested(text)).toEqual({
-      mode: "name",
-      query: text,
-      names: [],
-      confident: false,
-    });
+    expect(await suggested(text)).toEqual(noNames(text));
   });
 
   it("gives no names for a text the reader refuses, over 1,000 characters", async () => {
     const text = "bolt ".repeat(201);
-    expect(await suggested(text)).toEqual({
-      mode: "name",
-      query: text,
-      names: [],
-      confident: false,
-    });
+    expect(await suggested(text)).toEqual(noNames(text));
   });
 });
 
@@ -243,17 +233,20 @@ describe("the order of names", () => {
     ]);
   });
 
+  // The first name the text gives, and another it lists after.
+  const firstBefore = async (text: string, first: string, after: string) => {
+    const found = (await names(text)).map(({ name }) => name);
+    expect(found[0]).toBe(first);
+    expect(found).toContain(after);
+  };
+
   it.each([
     ["poner", "Ponder", "Weed-Pruner Poplar"],
     ["counterpell", "Counterspell", "Spell Counter"],
     ["counterpsell", "Counterspell", "Spell Counter"],
   ])(
     "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s before %s (LOC-108)",
-    async (text, first, nearerByAWord) => {
-      const found = (await names(text)).map(({ name }) => name);
-      expect(found[0]).toBe(first);
-      expect(found).toContain(nearerByAWord);
-    },
+    firstBefore,
   );
 
   it.each([
@@ -261,11 +254,7 @@ describe("the order of names", () => {
     ["firy intervention", "Fiery Intervention", "Integrity // Intervention"],
   ])(
     "lets a far more popular typo match before one a little nearer the whole text: %s gives %s before %s (LOC-108)",
-    async (text, first, nearer) => {
-      const found = (await names(text)).map(({ name }) => name);
-      expect(found[0]).toBe(first);
-      expect(found).toContain(nearer);
-    },
+    firstBefore,
   );
 
   it.each([

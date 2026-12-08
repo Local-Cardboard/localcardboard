@@ -48,17 +48,10 @@ describe("open at a moment", () => {
   });
 
   it("reads the shop's local time through a daylight-saving night", () => {
+    const weekdays = { mon: [], tue: [], wed: [], thu: [], fri: [] };
     const weekend: Schedule = {
       timeZone: "America/Chicago",
-      hours: {
-        mon: [],
-        tue: [],
-        wed: [],
-        thu: [],
-        fri: [],
-        sat: [["12:00", "01:00"]],
-        sun: [["11:00", "18:00"]],
-      },
+      hours: { ...weekdays, sat: [["12:00", "01:00"]], sun: [["11:00", "18:00"]] },
     };
     // Clocks fall back from 02:00 CDT to 01:00 CST on Sunday Nov 1, 2026.
     expect(openAt(weekend, new Date("2026-11-01T05:30:00Z"))).toBe("open"); // 00:30 CDT

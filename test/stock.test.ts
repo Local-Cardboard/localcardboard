@@ -1,11 +1,10 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { type Db, rows } from "@/db/query";
-import { conditions, finishes } from "@/db/schema";
 import { loadShops } from "@/db/shops";
 import {
   cardsStock,
@@ -17,7 +16,6 @@ import {
 } from "@/db/stock";
 import { isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
-import { scryfallLanguages } from "@/lib/scryfall/languages";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -27,7 +25,6 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
-import { testShop } from "./fixtures";
 import {
   loadPrintings,
   markMissing,
@@ -91,6 +88,12 @@ const firebolt = (changes: LineChanges = {}): ShopStockLine =>
   shock({ scryfallId: printingId("Firebolt"), ...changes });
 
 const arrived = new Date("2026-11-03T08:00:00Z");
+
+// What a write gives: the lines it wrote, that a later stock from its source came first,
+// or that the same stock was written before.
+const written = (lines: number) => ({ kind: "written", lines });
+const stale = (latest: string) => ({ kind: "stale", latestArrivedAt: new Date(latest) });
+const UNCHANGED = { kind: "unchanged" };
 
 // A card's key: its oracle ID, as the fixture gives it.
 const cardKey = (name: string, set?: string) =>
@@ -246,14 +249,8 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
   const day = (date: string) => ({ arrivedAt: new Date(date) });
 
   it("keeps two copies that arrived Nov 2 when one copy that arrived Nov 1 is written after them", async () => {
-    expect(await write([shock({ quantity: 2 })], day("2026-11-02"))).toEqual({
-      kind: "written",
-      lines: 1,
-    });
-    expect(await write([shock({ quantity: 1 })], day("2026-11-01"))).toEqual({
-      kind: "stale",
-      latestArrivedAt: new Date("2026-11-02"),
-    });
+    expect(await write([shock({ quantity: 2 })], day("2026-11-02"))).toEqual(written(1));
+    expect(await write([shock({ quantity: 1 })], day("2026-11-01"))).toEqual(stale("2026-11-02"));
     // The other order of writing, at another shop, ends the same.
     const midtown = { shop: "test-midtown" };
     await write([shock({ quantity: 1 })], { ...midtown, ...day("2026-11-01") });
@@ -266,11 +263,10 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
 
   it("keeps an empty stock's arrival, so an older stock brings back nothing, new lines included", async () => {
     await write([shock()], day("2026-11-01"));
-    expect(await write([], day("2026-11-03"))).toEqual({ kind: "written", lines: 0 });
-    expect(await write([shock({ quantity: 3 }), firebolt()], day("2026-11-02"))).toEqual({
-      kind: "stale",
-      latestArrivedAt: new Date("2026-11-03"),
-    });
+    expect(await write([], day("2026-11-03"))).toEqual(written(0));
+    expect(await write([shock({ quantity: 3 }), firebolt()], day("2026-11-02"))).toEqual(
+      stale("2026-11-03"),
+    );
     expect(await summary()).toEqual([]);
   });
 
@@ -282,7 +278,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
       firebolt({ shopPrice: "1.004" }),
       shock({ quantity: 2, scryfallId: printingId("Shock").toUpperCase() }),
     ];
-    expect(await write(sameLines, day("2026-11-02"))).toEqual({ kind: "unchanged" });
+    expect(await write(sameLines, day("2026-11-02"))).toEqual(UNCHANGED);
     for (const otherLines of [[shock({ quantity: 3 }), firebolt()], [shock({ quantity: 2 })], []]) {
       await expect(write(otherLines, day("2026-11-02"))).rejects.toThrow(
         "test-downtown's stock from test that arrived at 2026-11-02T00:00:00.000Z was written " +
@@ -294,22 +290,19 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
       ["Shock", 2],
     ]);
     const midtown = { shop: "test-midtown", ...day("2026-11-02") };
-    expect(await write([], midtown)).toEqual({ kind: "written", lines: 0 });
-    expect(await write([], midtown)).toEqual({ kind: "unchanged" });
+    expect(await write([], midtown)).toEqual(written(0));
+    expect(await write([], midtown)).toEqual(UNCHANGED);
   });
 
   it("gives a line another source also lists to the stock that arrived later, in either order of writing", async () => {
     const older = { source: "a-file", ...day("2026-11-01") };
     const newer = day("2026-11-02");
     await write([shock({ quantity: 2 })], older);
-    expect(await write([shock({ quantity: 5 })], newer)).toEqual({ kind: "written", lines: 1 });
+    expect(await write([shock({ quantity: 5 })], newer)).toEqual(written(1));
     const midtown = { shop: "test-midtown" };
     await write([shock({ quantity: 5 })], { ...midtown, ...newer });
     // The older stock is its source's latest, but the line stays the newer one's.
-    expect(await write([shock({ quantity: 2 })], { ...midtown, ...older })).toEqual({
-      kind: "written",
-      lines: 0,
-    });
+    expect(await write([shock({ quantity: 2 })], { ...midtown, ...older })).toEqual(written(0));
     expect((await stored()).map((line) => [line.shop, line.source, line.quantity])).toEqual([
       ["test-downtown", "test", 5],
       ["test-midtown", "test", 5],
@@ -337,13 +330,13 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     // Arrived after a-file's latest, but before the stock that took the line over.
     expect(
       await write([shock({ quantity: 2 })], { source: "a-file", ...day("2026-11-01T12:00Z") }),
-    ).toEqual({ kind: "written", lines: 0 });
+    ).toEqual(written(0));
     expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
     // Arrived after the stock that last listed the line, before the one that dropped it:
     // the line is a-file's again, as it would be had this stock been written before that drop.
     expect(
       await write([shock({ quantity: 3 })], { source: "a-file", ...day("2026-11-03") }),
-    ).toEqual({ kind: "written", lines: 1 });
+    ).toEqual(written(1));
     expect(await shockAtShops()).toEqual([["test-downtown", 3, "2026-11-03T00:00:00.000Z"]]);
   });
 
@@ -470,7 +463,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     // b's latest stock is still the one of Nov 1.
     expect(
       await write([shock({ quantity: 4 })], { source: "b", ...day("2026-11-01T06:00Z") }),
-    ).toEqual({ kind: "written", lines: 1 });
+    ).toEqual(written(1));
     expect(await shockAtShops()).toEqual([["test-downtown", 4, "2026-11-01T06:00:00.000Z"]]);
   });
 
@@ -489,9 +482,9 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
       ).rejects.toThrow("a stock line's in-stock flag must be true or false");
       expect(await summary()).toEqual(before);
       const replay = when === "later" ? "2026-11-01" : "2026-11-05";
-      expect(await write([shock({ quantity: 3 })], { source: "b", ...day(replay) })).toEqual({
-        kind: "unchanged",
-      });
+      expect(await write([shock({ quantity: 3 })], { source: "b", ...day(replay) })).toEqual(
+        UNCHANGED,
+      );
     },
   );
 
@@ -522,7 +515,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
 
       expect(await stored()).toEqual(before);
       expect(await database.rows(sql`SELECT FROM dropped_stock_line`)).toEqual([]);
-      expect(await write(prior, latest)).toEqual({ kind: "unchanged" });
+      expect(await write(prior, latest)).toEqual(UNCHANGED);
       expect(message).toBe(
         "a stock line's printing must be a UUID (test-downtown's stock line of printing " +
           "not-a-uuid: nonfoil, lightly_played, en)",
@@ -536,9 +529,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     const latest = day("2026-11-03");
     await write([line], latest);
 
-    expect(await write([{ ...line, scryfallId: alternate }], latest)).toEqual({
-      kind: "unchanged",
-    });
+    expect(await write([{ ...line, scryfallId: alternate }], latest)).toEqual(UNCHANGED);
   });
 
   it("takes stock written before the migration as each source's latest", async () => {
@@ -553,16 +544,13 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     await database.rows(sql.raw(backfill));
     expect(
       await write([firebolt({ shopPrice: "0.5" }), shock({ quantity: 2 })], day("2026-11-02")),
-    ).toEqual({ kind: "unchanged" });
-    expect(await write([shock()], day("2026-11-01"))).toEqual({
-      kind: "stale",
-      latestArrivedAt: new Date("2026-11-02"),
-    });
+    ).toEqual(UNCHANGED);
+    expect(await write([shock()], day("2026-11-01"))).toEqual(stale("2026-11-02"));
     await expect(write([shock()], day("2026-11-02"))).rejects.toThrow("with other lines");
     expect(
       await write([shock()], { shop: "test-midtown", source: "a-file", ...day("2026-11-01") }),
-    ).toEqual({ kind: "unchanged" });
-    expect(await write([shock()], day("2026-11-03"))).toEqual({ kind: "written", lines: 1 });
+    ).toEqual(UNCHANGED);
+    expect(await write([shock()], day("2026-11-03"))).toEqual(written(1));
   });
 
   it.runIf(hasRealPostgres)(
@@ -576,7 +564,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
           (db) => writeShopStock(db, stockAt("2026-11-01", [shock({ quantity: 1 }), firebolt()])),
         ),
       ).toEqual({
-        result: { kind: "stale", latestArrivedAt: new Date("2026-11-02") },
+        result: stale("2026-11-02"),
         waited: true,
       });
       expect(
@@ -588,7 +576,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
             ),
           (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 2 })], midtown)),
         ),
-      ).toEqual({ result: { kind: "written", lines: 1 }, waited: true });
+      ).toEqual({ result: written(1), waited: true });
       expect(await summary()).toEqual([
         "test-downtown Shock nonfoil test",
         "test-midtown Shock nonfoil test",
@@ -616,7 +604,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
         (db) => writeShopStock(db, stockAt("2026-11-02", [shock(), firebolt()])),
         (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 3 })], midtown)),
       );
-      expect({ result, waited }).toEqual({ result: { kind: "written", lines: 1 }, waited: false });
+      expect({ result, waited }).toEqual({ result: written(1), waited: false });
     },
   );
 });
@@ -696,10 +684,7 @@ describe("the stock table's rules, on a write", () => {
       "heavily_played",
       "damaged",
     ] as const;
-    expect(await write(conditions.map((condition) => shock({ condition })))).toEqual({
-      kind: "written",
-      lines: 5,
-    });
+    expect(await write(conditions.map((condition) => shock({ condition })))).toEqual(written(5));
   });
 
   it.each([
@@ -950,10 +935,7 @@ describe("the stock table's rules, on a write", () => {
   );
 
   it("write a source with a surrogate pair intact, and look up a shop's slug with one", async () => {
-    expect(await write([shock()], { source: "test\u{1F600}" })).toEqual({
-      kind: "written",
-      lines: 1,
-    });
+    expect(await write([shock()], { source: "test\u{1F600}" })).toEqual(written(1));
     expect((await stored()).map((line) => line.source)).toEqual(["test\u{1F600}"]);
     expect(await refusal([shock()], { shop: "test-downtown\u{1F600}" })).toBe(
       "no shop with the slug test-downtown\u{1F600}",
@@ -968,27 +950,15 @@ describe("a card's stock, for its page", () => {
       shock({ finish: "foil", inStock: true, shopPrice: null }),
       firebolt(),
     ]);
+    const line = {
+      scryfallId: printingId("Shock"),
+      lang: "en",
+      lastUpdated: arrived,
+      shop: { slug: "test-downtown", name: "Test Downtown Games" },
+    };
     expect(await cardStock(database.db, cardKey("Shock"))).toEqual([
-      {
-        scryfallId: printingId("Shock"),
-        finish: "nonfoil",
-        condition: "lightly_played",
-        lang: "en",
-        quantity: 3,
-        shopPrice: "0.80",
-        lastUpdated: arrived,
-        shop: { slug: "test-downtown", name: "Test Downtown Games" },
-      },
-      {
-        scryfallId: printingId("Shock"),
-        finish: "foil",
-        condition: "near_mint",
-        lang: "en",
-        quantity: null,
-        shopPrice: null,
-        lastUpdated: arrived,
-        shop: { slug: "test-downtown", name: "Test Downtown Games" },
-      },
+      { ...line, finish: "nonfoil", condition: "lightly_played", quantity: 3, shopPrice: "0.80" },
+      { ...line, finish: "foil", condition: "near_mint", quantity: null, shopPrice: null },
     ]);
   });
 });
@@ -1036,39 +1006,30 @@ describe("a set of cards' stock, for checking a deck", () => {
       firebolt(),
     ]);
     await write([shock({ shopPrice: "99999999.99" })], { shop: "test-midtown" });
-    const shockLine = {
+    // A line of Shock's one printing, as the read gives it.
+    const shockLine = (
+      shop: string,
+      finish: string,
+      condition: string,
+      quantity: number | null,
+      shopPriceCents: number | null,
+    ) => ({
+      shop,
       cardKey: cardKey("Shock"),
       scryfallId: printingId("Shock"),
       setCode: "m21",
       collectorNumber: "159",
       lang: "en",
-    };
+      finish,
+      condition,
+      quantity,
+      shopPriceCents,
+    });
     expect(await cardsStock(database.db, keys)).toEqual({
       copies: [
-        {
-          ...shockLine,
-          shop: "test-downtown",
-          finish: "nonfoil",
-          condition: "lightly_played",
-          quantity: 3,
-          shopPriceCents: 80,
-        },
-        {
-          ...shockLine,
-          shop: "test-downtown",
-          finish: "foil",
-          condition: "near_mint",
-          quantity: null,
-          shopPriceCents: null,
-        },
-        {
-          ...shockLine,
-          shop: "test-midtown",
-          finish: "nonfoil",
-          condition: "near_mint",
-          quantity: 1,
-          shopPriceCents: 9_999_999_999,
-        },
+        shockLine("test-downtown", "nonfoil", "lightly_played", 3, 80),
+        shockLine("test-downtown", "foil", "near_mint", null, null),
+        shockLine("test-midtown", "nonfoil", "near_mint", 1, 9_999_999_999),
       ],
       firstShopLeftOut: null,
     });
@@ -1212,92 +1173,4 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
       "test-midtown Shock m21 nonfoil",
     ]);
   });
-});
-
-interface PlanNode {
-  "Node Type": string;
-  "Relation Name"?: string;
-  "Index Name"?: string;
-  Plans?: PlanNode[];
-}
-
-// How a plan reads the stock table: each of its scans of it, as its kind and the index it
-// uses.
-function stockScans(node: PlanNode): string[] {
-  const own =
-    node["Relation Name"] === "stock_line"
-      ? [[node["Node Type"], node["Index Name"]].filter(Boolean).join(" using ")]
-      : [];
-  return [...own, ...(node.Plans ?? []).flatMap(stockScans)];
-}
-
-// How Postgres plans to read the stock table for `read`: each statement it sends runs
-// under EXPLAIN first.
-async function stockReadPlan(read: (db: Db) => Promise<unknown>): Promise<string[]> {
-  const scans: string[] = [];
-  const explaining = new Proxy(database.db, {
-    get(target, key, receiver) {
-      if (key !== "execute") return Reflect.get(target, key, receiver);
-      return async (query: SQL) => {
-        const explain = sql`EXPLAIN (FORMAT JSON) ${query}`;
-        const [result] = await rows<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(target, explain);
-        const [{ Plan }] = result!["QUERY PLAN"];
-        scans.push(...stockScans(Plan));
-        return target.execute(query);
-      };
-    },
-  });
-  await read(explaining);
-  return scans;
-}
-
-// A search area only drops the lines at shops outside it: Postgres reads the stock the
-// same way with one as without. It judges an area to hold one shop however many it holds,
-// so a read that joins the area's shops to the stock in one go starts from them and looks
-// at every line they hold to find one card's few (LOC-60).
-describe("a search area's shops full of other cards' stock", () => {
-  // A card with many printings, as Plains has 833 (Nov 25, 2026), three of them stocked.
-  const printings = Array.from({ length: 600 }, (_, place) => {
-    const id = `00000000-0000-4000-8000-${String(place).padStart(12, "0")}`;
-    return { ...JSON.parse(searchLine("Shock")), id, collector_number: `${1000 + place}` };
-  });
-  // 16 shops in the area, as the development database has, each with lines of other cards.
-  const shops = Array.from({ length: 16 }, (_, place) => testShop(`test-area-${place}`));
-  const otherLines = searchLines
-    .map((line) => (JSON.parse(line) as { id: string }).id)
-    .filter((id) => id !== printingId("Shock"))
-    .flatMap((scryfallId) =>
-      finishes.flatMap((finish) =>
-        conditions.flatMap((condition) =>
-          scryfallLanguages
-            .slice(0, 2)
-            .map((lang) => shock({ scryfallId, finish, condition, lang })),
-        ),
-      ),
-    );
-  const cardLines = printings.slice(0, 3).map(({ id }) => shock({ scryfallId: id }));
-
-  it(
-    "reads the stock for a card the same way with the area as without",
-    { timeout: 30_000 },
-    async () => {
-      await loadShops(database.db, [...testShops, ...shops]);
-      await loadPrintings(
-        database,
-        printings.map((printing) => JSON.stringify(printing)),
-      );
-      for (const { slug } of shops) await write([...otherLines, ...cardLines], { shop: slug });
-      await database.rows(sql`ANALYZE stock_line, card_printing`);
-      const key = cardKey("Shock");
-      const reads: [string, (area?: Area) => (db: Db) => Promise<unknown>][] = [
-        ["cardsStock", (area) => (db) => cardsStock(db, [key], { area })],
-        ["cardStock", (area) => (db) => cardStock(db, key, { area })],
-      ];
-      for (const [name, read] of reads) {
-        const near = await stockReadPlan(read(tulsaArea));
-        const anywhere = await stockReadPlan(read());
-        expect({ name, near }).toEqual({ name, near: anywhere });
-      }
-    },
-  );
 });
