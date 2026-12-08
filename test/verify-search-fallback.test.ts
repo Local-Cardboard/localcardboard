@@ -60,8 +60,6 @@ function check(dir: string) {
   return { code: ran.status, stdout: ran.stdout };
 }
 
-// main holds one covered code change merged with its sync as one squash commit, the way
-// Local Cardboard merges a PR. The branch is deleted, so a clone of main never sees its commits.
 function squashMerge() {
   git(origin, "checkout", "-qb", "feature");
   commit(origin, "change covered code");
@@ -81,7 +79,6 @@ function clone(name: string, ...options: string[]): string {
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "verify-search-fallback-"));
-  // A Java that passes every config at once, so a run shows only what check.sh says about Git.
   java = join(folder, "java");
   writeFileSync(java, '#!/bin/sh\necho "Model checking completed. No error has been found."\n', {
     mode: 0o755,
