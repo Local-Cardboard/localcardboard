@@ -16,13 +16,13 @@ const search = (v, s) => {
 const snapshot = (v) => {
   if (!v.up) return "Daemon stopped";
   const path = v.current.path;
-  const at = Object.keys(v.disk).length > 1 ? ` at path ${path}` : "";
+  const multi = Object.keys(v.disk).length > 1;
+  const at = multi ? ` at path ${path}` : "";
   if (v.header[path] === "missing") return `Daemon on a file since deleted${at}`;
   if (v.header[path] === "unreadable") return `Daemon on a file that no longer opens${at}`;
   if (v.disk[path].cid !== v.current.cid) return `New file written${at}, daemon on the old one`;
-  return v.current.cid === 1
-    ? `Daemon on the first snapshot${at}`
-    : `Daemon on a newer snapshot${at}`;
+  if (multi) return `Daemon on the current file${at}`;
+  return v.current.cid === 1 ? "Daemon on the first snapshot" : "Daemon on a newer snapshot";
 };
 
 export const title = "A search while the snapshot is rewritten";
