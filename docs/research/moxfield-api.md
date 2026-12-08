@@ -92,7 +92,7 @@ That Cloudflare decides by the hello is inferred from these outcomes. One added 
 
 The block page has status 403, `content-type: text/html; charset=UTF-8`, the title `Attention Required! | Cloudflare` and the text "Sorry, you have been blocked" (confirmed from the four saved pages: R1, R6, R8, R10). Each was 4,547 bytes. The page holds the caller's IP address, so its length can differ from another server. A 403 whose body carries that title or that text is Cloudflare refusing the client, and it says nothing about the deck. What any other 403 means is not known, because no request returned one.
 
-These facts about our code bear on this (read from the source, not run):
+These facts about our code bear on this (read from the source at commit `b68968fc`, not run). The client has since moved from `src/lib/http-client.ts` to `src/lib/http-client/index.ts`.
 
 - `createHttpClient` sends through `fetch` unless the caller passes another function in `options.fetch` (`src/lib/http-client.ts:52`). That option has the type of `fetch` itself, so another transport passed there has to return a `Response` (`src/lib/http-client.ts:26`).
 - It sets `User-Agent` to the app's public `userAgent` constant, not to a value the caller gives (`src/lib/http-client.ts:77`).
@@ -101,7 +101,7 @@ These facts about our code bear on this (read from the source, not run):
 - It sets no timeout on a request. It retries a network error and a 5xx, and it retries a 429 after at least 30 seconds (`src/lib/http-client.ts:23`, `:108`). `maxRetries: 0` turns its own retries off.
 - `spacedHost` and `minIntervalMs` space the starts of one caller's requests. Two calls that run at the same time read the same last-request time, wait the same time and send together (`src/lib/http-client.ts:70` to `:72`). Nov 27, 2026: both options are gone, and so is `answerStatuses`; every request to a Scryfall host takes the machine's turn instead, one a second from all processes together (decision 139).
 - `getJson` returns the parsed body only, with no status and no content type. A status outside 2xx throws unless `answerStatuses` lists it, and then `getJson` parses the body as JSON, which fails on Cloudflare's HTML page (`src/lib/http-client.ts:84`, `:114`).
-- Lint bans the name `fetch` in `src/lib`, `src/db` and `src/imports` outside `src/lib/http-client.ts` (`oxlint.config.ts:242`). No lint rule covers `node:https`. `AGENTS.md` states the wider rule, that server code's HTTP goes through `createHttpClient`.
+- Lint banned the name `fetch` in `src/lib`, `src/db` and `src/imports` outside `src/lib/http-client.ts`, and no lint rule covered `node:https`. Lint now bans `fetch` in all of `src` outside `src/lib/http-client/index.ts` (`oxlint.config.ts:561`), and Node's network modules outside the two transports, `src/lib/http-client/moxfield.ts` and `scryfall-transport.ts` (`oxlint.config.ts:531`).
 - `undici` is not in `package.json`. The copy in `node_modules` comes with `shadcn` (`npm ls undici`).
 
 ## The response
@@ -351,19 +351,19 @@ Ronny's first limits were 30 requests and a stop at the second 403. The main ses
 
 The tools, the HAR, the HAR's response bodies, the replayed bodies, Scryfall's answers, R1's script and the ledger of every request stayed outside the repo, on the machine that sent the requests.
 
-- `har-read.py` lists the HAR's entries with the numbers this page uses.
-- `deck-shape.py` prints the count for each field in [The response fields](#the-response-fields).
-- `note-numbers.py` prints the other numbers on this page. They are the board and id counts, the comparisons between the HAR and the replays, the ledger's rows, Scryfall's two migration rows, R15 and R16, and the mapping against the local card database, which it only reads.
-- `hello-compare.mjs` and `hello-second-connection.mjs` compare the TLS hellos of `node:https` and `fetch` on a local port, and then the hello of a second connection from one process.
-- `fence-test.sh` proves the replay tool's limits against a local server. It sends nothing to Moxfield, and prints PASS or FAIL for each of 51 checks.
-- `mutants.py` checks that the proof can fail. It breaks one limit at a time in a copy of the tool and runs the test on each copy. On 2026-11-24 the test caught all 36 broken copies.
+- `har-read.py` listed the HAR's entries with the numbers this page uses.
+- `deck-shape.py` printed the count for each field in [The response fields](#the-response-fields).
+- `note-numbers.py` printed the other numbers on this page. They are the board and id counts, the comparisons between the HAR and the replays, the ledger's rows, Scryfall's two migration rows, R15 and R16, and the mapping against the local card database, which it only read.
+- `hello-compare.mjs` and `hello-second-connection.mjs` compared the TLS hellos of `node:https` and `fetch` on a local port, and then the hello of a second connection from one process.
+- `fence-test.sh` proved the replay tool's limits against a local server. It sent nothing to Moxfield, and printed PASS or FAIL for each of 51 checks.
+- `mutants.py` checked that the proof could fail. It broke one limit at a time in a copy of the tool and ran the test on each copy. On 2026-11-24 the test caught all 36 broken copies.
 
-`mox-get.mjs` is the only tool that sends to Moxfield, and `send.sh` runs it. These are its limits:
+`mox-get.mjs` was the only tool that sent to Moxfield, and `send.sh` ran it. It kept these limits:
 
-- It reads the issued user-agent from its own file, so a caller cannot hand it another one, and it refuses a request that does not carry it.
-- It sends the deck call only, through `node:https` only, and a caller cannot set `Host`.
-- It keeps requests 3 seconds apart. It stops for good at its request cap, at its 403 cap or at the first 429.
-- It works out the wait and the caps from the ledger, so it sends nothing while a ledger row is one it cannot read.
-- One copy of it sends. A second copy would keep a ledger of its own.
+- It read the issued user-agent from its own file, so a caller could not hand it another one, and it refused a request that did not carry it.
+- It sent the deck call only, through `node:https` only, and a caller could not set `Host`.
+- It kept requests 3 seconds apart. It stopped for good at its request cap, at its 403 cap or at the first 429.
+- It worked out the wait and the caps from the ledger, so it sent nothing while a ledger row was one it could not read.
+- Only one copy of it sent, because a second copy would have kept a ledger of its own.
 
-The two caps are constants at the top of the file. `--report` prints the request log, the smallest gap and how much of each cap is used. The tool was changed between R14 and R15. R15 and R16 are from the tool as it is now.
+The two caps were constants at the top of the file. `--report` printed the request log, the smallest gap and how much of each cap was used. The tool was changed between R14 and R15, and R15 and R16 came from the changed tool.

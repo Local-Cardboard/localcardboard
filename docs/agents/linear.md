@@ -8,7 +8,7 @@ Keep side fixes out of the current thread and file no GitHub issue. File an issu
 
 - A bug, where something works wrong for a player, a shop or an agent.
 - A check that is broken, or one that passes while the thing it checks is broken.
-- A security gap, or a gap in how the server or the agents are set up.
+- A security gap, or a gap in how the development setup or the agents are configured.
 - A product question that needs Ronny's call. It gets the `needs-decision` label.
 
 Related mechanical clean-ups go in one issue. A list of exports Knip reports as unused is one issue, not one per export.
