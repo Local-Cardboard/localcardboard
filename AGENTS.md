@@ -6,7 +6,7 @@ Install with `bun install --frozen-lockfile`. Check with `npm run typecheck`, `n
 
 After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing.
 
-Skills live once, in `.agents/skills`; `.claude/skills` links there. Add one with `npx skills add <repo> -s <skill> -a universal --copy -y`, which records it in `skills-lock.json`. The checks skip that folder, so a repo skill keeps its code in `src/tools`.
+Skills live once, in `.agents/skills`; `.claude/skills` links there. Add one with `npx skills add <repo> -s <skill> -a universal --copy -y`, which records it in `skills-lock.json`. Lint skips that folder, so a repo skill keeps its JavaScript or TypeScript in `src/tools`.
 
 Use the words in the [glossary](GLOSSARY.md). Write docs and comments in plain, short sentences; explain unclear technical points in plain words, and lay out open trade-offs clearly so Ronny can answer with short choices. Keep side findings out of the current change and file them as the [Linear guide](docs/agents/linear.md) says.
 
