@@ -317,6 +317,16 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
         runSnapshot(update);
       }
     });
+
+    it("keeps a zero-timeout caller from failing a concurrent cold-table search", async () => {
+      closeSearchDaemons();
+      const [expired, healthy] = await Promise.all([
+        searchWithTimeLimit(noPostgres, { text: "sol ring order:cmc order:name" }, 0),
+        search(noPostgres, { text: "sol ring" }),
+      ]);
+      expect(expired).toMatchObject({ ok: false, refusal: "timed-out" });
+      expect(healthy).toMatchObject({ ok: true, total: 1 });
+    });
   },
 );
 

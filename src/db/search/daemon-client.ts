@@ -19,6 +19,10 @@ const ANSWER_GRACE_MS = 1_000;
 // How many times a request is sent again after the daemon moved to a newer snapshot.
 const MOST_ATTEMPTS = 3;
 
+// How long reading the daemon's tables (one shared meta op) may take, independent of any
+// single caller's deadline so a caller with a tight budget can't fail another's read.
+const TABLES_TIME_LIMIT_MS = 5_000;
+
 const WARN_EVERY_MS = 60_000;
 
 // The snapshot's tables a search is turned into ops with (daemon-search.ts).
@@ -51,8 +55,9 @@ export class SearchDaemon {
   // moved to a newer snapshot meanwhile, at most MOST_ATTEMPTS times in all.
   async withTables<T>(deadline: number, work: (tables: Tables, send: Send) => Promise<T>) {
     for (let attempt = 1; ; attempt++) {
-      const reading = (this.tables ??= this.readTables(deadline));
-      const tables = await reading;
+      if (deadline <= performance.now()) throw new DeadlineExceeded();
+      const reading = (this.tables ??= this.startReadTables());
+      const tables = await awaitBefore(reading, deadline);
       const generation = tables.meta.generation;
       try {
         return await work(tables, (body) => this.send(body, deadline, generation));
@@ -112,23 +117,28 @@ export class SearchDaemon {
     };
   }
 
+  private startReadTables(): Promise<Tables> {
+    const reading = this.readTables(performance.now() + TABLES_TIME_LIMIT_MS);
+    // Clear only this read on failure, so a newer read after onClose() stays put, and
+    // absorb a rejection nobody is still awaiting after timing out first.
+    reading.catch(() => {
+      if (this.tables === reading) this.tables = undefined;
+    });
+    return reading;
+  }
+
   private async readTables(deadline: number): Promise<Tables> {
-    try {
-      const reply = await this.send({ op: "meta" }, deadline);
-      const meta = { ...(reply.meta as Meta), generation: String(reply.generation) };
-      return {
-        meta,
-        closedIndex: new Map(meta.closedKeys.map((key, k) => [key, k])),
-        keywords: new Set(meta.keywords),
-        cardTypes: new Set(meta.cardTypes),
-        printingSetCodes: new Set(meta.printingSetCodes),
-        extraSetCodes: new Set(meta.extraSetCodes),
-        dateFormat: dateFormatIn(meta.timeZone),
-      };
-    } catch (error) {
-      this.tables = undefined;
-      throw error;
-    }
+    const reply = await this.send({ op: "meta" }, deadline);
+    const meta = { ...(reply.meta as Meta), generation: String(reply.generation) };
+    return {
+      meta,
+      closedIndex: new Map(meta.closedKeys.map((key, k) => [key, k])),
+      keywords: new Set(meta.keywords),
+      cardTypes: new Set(meta.cardTypes),
+      printingSetCodes: new Set(meta.printingSetCodes),
+      extraSetCodes: new Set(meta.extraSetCodes),
+      dateFormat: dateFormatIn(meta.timeZone),
+    };
   }
 
   // Sends one op with what is left of the deadline as its time limit. With a generation,
@@ -145,6 +155,26 @@ export class SearchDaemon {
     if (reply.timedOut) throw new DeadlineExceeded();
     throw new Error(`the search daemon refused ${String(body.op)}: ${reply.error}`);
   }
+}
+
+// Waits for a shared read up to this caller's deadline without cancelling the read for
+// other callers.
+function awaitBefore<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  const remainingMs = deadline - performance.now();
+  if (remainingMs <= 0) return Promise.reject(new DeadlineExceeded());
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new DeadlineExceeded()), remainingMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 // Days as YYYY-MM-DD in the snapshot's time zone, Postgres's own (lcb-search build reads

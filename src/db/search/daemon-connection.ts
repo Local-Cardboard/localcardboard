@@ -149,6 +149,7 @@ function isReply(value: unknown): value is Reply {
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
-    typeof (value as { id?: unknown }).id === "number"
+    typeof (value as { id?: unknown }).id === "number" &&
+    typeof (value as { ok?: unknown }).ok === "boolean"
   );
 }

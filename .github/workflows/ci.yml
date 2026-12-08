@@ -207,7 +207,7 @@ jobs:
           fi
           # The search daemon (decision 159), and the search and suggest code it must
           # answer as, which test/search-daemon.test.ts checks against a daemon built here.
-          if grep -qE '^(searchd/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names)\.ts$|src/lib/env\.ts$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
+          if grep -qE '^(searchd/|drizzle/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names|schema|stock|geography|query)\.ts$|src/lib/(env|hidden-tag-file)\.ts$|src/lib/scryfall/languages\.ts$|data/hidden-tags\.json$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"

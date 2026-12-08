@@ -100,11 +100,41 @@ it.each([
     target: "docs/reader.ts",
     expected: { search_text: "true", rust: "true" },
   },
-  ...["fold", "shown-printings", "prices", "shops", "card-names"].map((name) => ({
+  ...[
+    "fold",
+    "shown-printings",
+    "prices",
+    "shops",
+    "card-names",
+    "schema",
+    "stock",
+    "geography",
+    "query",
+  ].map((name) => ({
     source: `docs/${name}.ts`,
     target: `src/db/${name}.ts`,
     expected: { search_text: "false", rust: "true" },
   })),
+  {
+    source: "docs/migration.sql",
+    target: "drizzle/0071_test/migration.sql",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/hidden-tag-file.ts",
+    target: "src/lib/hidden-tag-file.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/hidden-tags.json",
+    target: "data/hidden-tags.json",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/languages.ts",
+    target: "src/lib/scryfall/languages.ts",
+    expected: { search_text: "true", rust: "true" },
+  },
   {
     source: "docs/env.ts",
     target: "src/lib/env.ts",

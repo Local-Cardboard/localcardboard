@@ -69,10 +69,9 @@ impl LoadedSnapshot {
         let art_keys = card
             .p_art_key
             .iter()
-            .map(|&k| k + 1)
+            .filter_map(|&k| usize::try_from(k).ok()?.checked_add(1))
             .max()
-            .unwrap_or(0)
-            .max(0) as usize;
+            .unwrap_or(0);
         let lines = counts.lines as usize;
         Ok(LoadedSnapshot {
             path: path.to_path_buf(),

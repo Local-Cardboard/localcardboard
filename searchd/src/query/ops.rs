@@ -266,6 +266,11 @@ impl<'a> Op<'a> {
                 "foldedArtist" => c.p_folded_artist,
                 "border" => c.p_border,
                 "collectorNumber" => c.p_collector_number,
+                _ => return fail("unknown string column"),
+            })
+        };
+        let tup_col = |name: &str| -> Res<&'a [i32]> {
+            Ok(match name {
                 "fOracle" => c.p_f_oracle,
                 "fFull" => c.p_f_full,
                 "fTilde" => c.p_f_tilde,
@@ -273,7 +278,7 @@ impl<'a> Op<'a> {
                 "fFlavor" => c.p_f_flavor,
                 "watermarks" => c.p_watermarks,
                 "games" => c.p_games,
-                _ => return fail("unknown column"),
+                _ => return fail("unknown tuple column"),
             })
         };
         let sid = |key: &str| -> Res<i64> { Ok(q.str_id(need_str(j, key)?.as_bytes())) };
@@ -309,7 +314,7 @@ impl<'a> Op<'a> {
                 m: Matcher::read(q, need(j, "m")?)?,
             },
             "faces" => Op::Faces {
-                col: str_col(need_str(j, "col")?)?,
+                col: tup_col(need_str(j, "col")?)?,
                 at: at_of(need_str(j, "col")?),
                 m: Matcher::read(q, need(j, "m")?)?,
             },
@@ -319,7 +324,7 @@ impl<'a> Op<'a> {
                 given: Matcher::read(q, need(j, "given")?)?,
             },
             "tupleHas" => Op::TupleHas {
-                col: str_col(need_str(j, "col")?)?,
+                col: tup_col(need_str(j, "col")?)?,
                 id: sid("s")?,
             },
             "colourId" => Op::ColourId(table(j.get("table"))?),

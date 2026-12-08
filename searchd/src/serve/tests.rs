@@ -534,3 +534,53 @@ fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
     left.sort();
     assert_eq!(left, ["lcb.sock", "lcb.sock.lock"]);
 }
+
+#[test]
+fn binds_a_long_socket_path_near_the_sun_path_limit() {
+    let dir = Dir::new();
+    let pad = 88usize.saturating_sub(dir.0.to_str().unwrap().len() + 1);
+    let nested = dir.0.join("a".repeat(pad.max(1)));
+    fs::create_dir_all(&nested).unwrap();
+    let socket = nested.join("search.sock");
+    let path = socket.to_str().unwrap();
+    assert!(path.len() >= 99 && path.len() <= 105, "len={}", path.len());
+    let address = Address::parse(path);
+    let (_listener, made) = address.bind().unwrap();
+    assert_eq!(
+        fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    address.remove(made);
+    assert!(!socket.exists());
+}
+
+#[test]
+fn refuses_a_column_of_the_wrong_kind() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 14);
+    let server = start(options(&snapshot, abstract_socket()));
+    let mut stream = connect(&server);
+    let reply = call(
+        &mut stream,
+        json!({
+            "id": 1,
+            "op": "search",
+            "today": 20000,
+            "hidden": [],
+            "leaves": [{ "p": { "op": "faces", "col": "name", "m": { "k": "inc", "s": "a" } } }],
+            "tree": { "l": 0, "n": false },
+            "copy": false,
+            "extrasAll": true,
+            "unique": "cards",
+            "order": "name",
+            "desc": false,
+            "unstocked": true,
+            "page": 1,
+            "pageSize": 10,
+        }),
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error"], "unknown tuple column", "{reply}");
+    stop(server);
+}

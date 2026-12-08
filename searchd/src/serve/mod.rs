@@ -92,6 +92,10 @@ impl Address {
 
     /// Binds the socket. A path socket is made in a directory of its own with mode 0700,
     /// given mode 0600 there, and renamed into place, so no other user can ever connect.
+    /// Binds the socket. A path socket is bound inside a private 0700 directory in the
+    /// same folder, given mode 0600, and renamed into place, so no other user can ever
+    /// connect whatever the process umask is. The directory's name is kept short so valid
+    /// socket paths stay under Linux's 107-byte sun_path limit.
     /// A stale socket file (nothing answers on it) is removed first, a live one refused;
     /// `<socket>.lock` keeps two daemons starting at once from both doing so.
     fn bind(&self) -> Result<(UnixListener, Option<(u64, u64)>)> {
@@ -117,9 +121,7 @@ impl Address {
                     }
                     fs::remove_file(path)?;
                 }
-                let dir = PathBuf::from(format!("{}.{}.d", path.display(), process::id()));
-                let _ = fs::remove_dir_all(&dir);
-                fs::DirBuilder::new().mode(0o700).create(&dir)?;
+                let dir = private_temp_dir(path)?;
                 let tmp = dir.join("s");
                 let bound = UnixListener::bind(&tmp)
                     .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))
@@ -145,6 +147,28 @@ impl Address {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+/// Creates a short owner-only directory beside `path` so `dir/s` stays within Linux's
+/// 107-byte sun_path limit for long worktree socket paths.
+fn private_temp_dir(path: &Path) -> Result<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let start = process::id() & 0xfff;
+    for offset in 0..4096u32 {
+        let dir = parent.join(format!(".{:x}", (start + offset) & 0xfff));
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::from(e)),
+        }
+    }
+    bail!(
+        "couldn't create a temporary socket directory in {}",
+        parent.display()
+    );
 }
 
 /// Serves until a shutdown request (or the idle limit); returns a summary.

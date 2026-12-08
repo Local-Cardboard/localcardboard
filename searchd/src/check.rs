@@ -37,6 +37,23 @@ fn ascending<T: Ord>(name: &str, items: &[T]) -> Result<()> {
     Ok(())
 }
 
+/// Checks that unused padding bits past `items` in each `words`-long bitset row are zero,
+/// so scans never iterate a printing or stock index out of bounds.
+fn zero_tail(name: &str, bits: &[u64], rows: usize, items: usize) -> Result<()> {
+    let rem = items % 64;
+    if rem == 0 || rows == 0 {
+        return Ok(());
+    }
+    let words = items.div_ceil(64);
+    let mask = !0u64 << rem;
+    for row in 0..rows {
+        if bits[(row + 1) * words - 1] & mask != 0 {
+            bail!("{name} has stray bits past its {items} items");
+        }
+    }
+    Ok(())
+}
+
 pub fn check(snapshot: &Snapshot) -> Result<()> {
     snapshot.verify_checksums()?;
     let counts = &snapshot.directory().counts;
@@ -197,14 +214,18 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         card.p_flavor_front_phrase,
         card.p_folded_name,
         card.tup_items,
-        card.name_name,
-        card.name_face,
-        card.name_folded,
-        card.name_spaced,
-        card.name_name_matched,
     ];
     for column in string_columns {
         below("a string column", column, counts.strings, true)?;
+    }
+    for (name, column) in [
+        ("name.name", card.name_name),
+        ("name.face", card.name_face),
+        ("name.folded", card.name_folded),
+        ("name.spaced", card.name_spaced),
+        ("name.name_matched", card.name_name_matched),
+    ] {
+        below(name, column, counts.strings, false)?;
     }
     for column in [
         card.p_f_oracle,
@@ -265,6 +286,33 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         counts.closed_with_nulls,
         true,
     )?;
+    below("p.art_key", card.p_art_key, printings, true)?;
+    for (name, bits, rows, items) in [
+        ("bits.shown", card.bits_shown, 1, n),
+        ("bits.extra", card.bits_extra, 1, n),
+        ("bits.also_a", card.bits_also_a, 1, n),
+        ("bits.with_lines", stock.stock_with_lines, 1, n),
+        (
+            "closed.true",
+            card.closed_true,
+            counts.closed_terms as usize,
+            n,
+        ),
+        (
+            "closed.null",
+            card.closed_null,
+            counts.closed_with_nulls as usize,
+            n,
+        ),
+        (
+            "stock.shop_bits",
+            stock.stock_shop_bits,
+            counts.shops as usize,
+            counts.lines as usize,
+        ),
+    ] {
+        zero_tail(name, bits, rows, items)?;
+    }
     if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");
     }
@@ -382,5 +430,26 @@ mod tests {
             dangling.unwrap_err().0,
             "tag.child_items holds 1, which indexes none of its 1 rows"
         );
+    }
+
+    #[test]
+    fn refuses_null_name_columns_bad_art_keys_and_stray_padding_bits() {
+        assert_eq!(
+            below("name.name", &[-1], 1, false).unwrap_err().0,
+            "name.name holds -1, which indexes none of its 1 rows"
+        );
+        assert_eq!(
+            below("p.art_key", &[i32::MAX], 10, true).unwrap_err().0,
+            format!(
+                "p.art_key holds {}, which indexes none of its 10 rows",
+                i32::MAX
+            )
+        );
+        assert!(zero_tail("bits.shown", &[1u64], 1, 1).is_ok());
+        assert_eq!(
+            zero_tail("bits.shown", &[1u64 << 1], 1, 1).unwrap_err().0,
+            "bits.shown has stray bits past its 1 items"
+        );
+        assert!(zero_tail("bits.shown", &[u64::MAX], 1, 64).is_ok());
     }
 }
