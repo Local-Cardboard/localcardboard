@@ -337,7 +337,6 @@ it("lets only the listed ci steps be skipped or fail in a job that passes", () =
   const conditions = ciSteps.filter((step) => step.if !== undefined);
   const rust = "steps.changes.outputs.rust == 'true'";
   expect(Object.fromEntries(conditions.map((step) => [step.name, step.if]))).toEqual({
-    "Prove search text": "steps.changes.outputs.search_text == 'true'",
     "Restore Cargo cache": rust,
     "Search daemon (warning)": rust,
     "Audit dependencies":

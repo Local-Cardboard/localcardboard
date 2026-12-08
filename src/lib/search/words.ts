@@ -1,4 +1,3 @@
-import { codeAt } from "./string-methods";
 import { readColours, readProducedMana, withoutMarks } from "./colours";
 import { readDate } from "./dates";
 import { readLanguage } from "./languages";
@@ -35,24 +34,20 @@ interface WordSpec extends ValueSpec {
   values?: Record<string, ValueSpec>;
   otherValues?: boolean;
   comparisons?: Comparison[];
-  // Whether it takes a pattern between slashes. A word that doesn't, built or not,
-  // ignores one, as Scryfall does: "Unknown regular expression keyword “cn”", and
-  // “is” for is:, not: and has: (Oct 30, 2026).
+  // Whether it takes a pattern between slashes. A word that doesn't ignores one, as
+  // Scryfall does: "Unknown regular expression keyword “cn”".
   patterns?: boolean;
-  // false for a word that ignores a quoted value, as Scryfall's is:, has: and not: do:
-  // is:"foil" is ignored with "Unknown keyword “is”" (Nov 23, 2026). So do unique:,
-  // order:, direction: and include:, which keep the quote marks in the value, and none of
-  // their values holds one: t:pest unique:"prints" gives t:pest's 8 cards, with "Unknown
-  // unique mode “"prints"” was ignored", not unique:prints' 14 (Nov 24, 2026, #597).
+  // false for a word that ignores a quoted value, as Scryfall's is:, has: and not: do
+  // (is:"foil" is ignored). So do unique:, order:, direction: and include:, which keep
+  // the quote marks in the value, and none of their values holds one (#597).
   takesQuotes?: false;
   // Whether its value is plain text even where it starts with a slash, as Scryfall reads
   // the colour words': t:dragon c:/b/u is c:bu, and c:/b r/ is c:/b and r/ (Nov 23, 2026).
   plainValue?: boolean;
   // Whether it compares numbers, or a stat (usd>tou). Scryfall's reader cuts a number
-  // word's plain value off where its number or the stat's name ends (leadingValue,
-  // below). Its number words take no plus sign: with : or = they ignore `pow=+1`
-  // ("Unknown keyword “pow”"), and with any other comparison `pow>=+0` finds nothing,
-  // with no warning (Oct 30, 2026; research note §2).
+  // word's plain value off where its number or the stat's name ends (leadingValue).
+  // Its number words take no plus sign: with : or = they ignore `pow=+1`, and with any
+  // other comparison `pow>=+0` finds nothing (research note §2).
   comparesNumbers?: boolean;
   // Which of a number word's values it reads as text with a comparison, in quotes or
   // with a plus sign too, where Scryfall takes any other such value as no number
@@ -63,9 +58,7 @@ interface WordSpec extends ValueSpec {
   // Whether Scryfall drops each `_` and `-` typed anywhere in the word's name
   // (`flavor_text:` and `flavor-text:` are `ft:`). Any other word keeps them: `po_w=1`
   // is an unknown word (research note §2, "Underscores, hyphens and short spellings").
-  // It reads two hyphens together as an em dash first, which no word's name holds (the
-  // reader's level), and a non-breaking hyphen the reader keeps as a hyphen after
-  // (`flavor‑‑text:` is `ft:`; LOC-27).
+  // A non-breaking hyphen the reader keeps is a hyphen (`flavor‑‑text:` is `ft:`).
   dropsFromName?: true;
   // The marks Scryfall drops wherever they are typed in the word's value, in quotes too
   // (`is:surge_foil` is `is:surgefoil`, `s:d.tk` is `s:dtk`, `frame:"show case"` is
@@ -75,44 +68,21 @@ interface WordSpec extends ValueSpec {
 }
 
 // A `_`, or a `-` with no `-` beside it: Scryfall reads two together as an em dash,
-// which ends an is: value (the reader's cutIsValueEnd) but stays in one that starts
-// with it: it ignores is:--surgefoil (“is:—surgefoil”; Nov 24, 2026). A non-breaking
-// hyphen the reader keeps beside a hyphen is a hyphen that pairs with none:
-// is:surge‑‑foil and is:‑‑surgefoil are is:surgefoil (Nov 27, 2026; LOC-27).
+// which ends an is: value (the reader's isValueEnd) but stays in one that starts with
+// it: it ignores is:--surgefoil. A non-breaking hyphen the reader keeps beside a hyphen
+// pairs with none: is:surge‑‑foil and is:‑‑surgefoil are is:surgefoil (LOC-27).
 const UNDERSCORES_AND_LONE_HYPHENS = /_|\u2011|(?<!-)-(?!-)/g;
 // What layout:, st:, s: and in: drop, and prefer: but the spaces: `_`, `-`, `.`, an en
-// or em dash, the quote marks and the space (t:dragon layout:trans.form,
-// layout:trans–form and layout:"trans form" give layout:transform's 8 cards; Nov 24,
-// 2026), and a non-breaking hyphen the reader keeps beside a hyphen, which is one
-// (layout:trans‑‑form and s:d‑‑tk give layout:transform's 8 and s:dtk's 26; Nov 27,
-// 2026; LOC-27). Every other mark stays: layout:trans,form finds nothing, and
-// st:duel·deck is ignored ("Unknown set type"). The spaces are every one the reader
-// reads as a space (its SPACE): a tab, a no-break space, U+200B and the rest give
-// s:dtk's 26 in s:"d<space>tk", as a space does, but U+0085, which the reader keeps in a
-// word (Not followed, #633), stays (Nov 27, 2026; LOC-150).
+// or em dash, the quote marks, a non-breaking hyphen (LOC-27) and every space the reader
+// reads as one (its SPACE; LOC-150): layout:trans.form, layout:trans–form and
+// layout:"trans form" are layout:transform. Every other mark stays: layout:trans,form
+// finds nothing, and st:duel·deck is ignored.
 const DOTS_DASHES_QUOTE_MARKS_AND_SPACES = /[\s\u200b_\-\u2011.–—'"‘’“”]/g;
 const DOTS_DASHES_AND_QUOTE_MARKS = /[_\-\u2011.–—'"‘’“”]/g;
 // What frame: drops: the spaces (as above), every ASCII mark but # + = ^ and ~, an en
-// or em dash and the curly quote marks (t:dragon frame:show!case, frame:show,case and
-// frame:"show(case" give frame:showcase's 73 cards, and frame:show+case and
-// frame:show·case are ignored, "Unknown frame"; Nov 24, 2026), and a non-breaking
-// hyphen beside a hyphen, which is one (frame:show‑‑case gives the 73; LOC-27).
+// or em dash, the curly quote marks and a non-breaking hyphen: frame:show!case and
+// frame:"show(case" are frame:showcase, and frame:show+case is ignored.
 const FRAME_MARKS = /[\s\u200b!"$%&'()*,\-\u2011./:;<>?@[\\\]_`{|}–—‘’“”]/g;
-
-function withoutUnderscoresAndHyphens(text: string): string {
-  const len = text.length;
-  let result = "";
-  let start = 0;
-  for (let i = 0; i < len; i += 1) {
-    const code = codeAt(text, i);
-    if (code === 95 || code === 45 || code === 8209) {
-      if (i > start) result += text.slice(start, i);
-      start = i + 1;
-    }
-  }
-  if (start === 0) return text;
-  return start < len ? result + text.slice(start) : result;
-}
 
 function valueProblemOf(
   reader: (value: string, comparison: Comparison) => Read<unknown>,
@@ -138,10 +108,8 @@ const statWords = Object.fromEntries(
     ]),
 );
 
-// The type line and text words, with their aliases. Scryfall gives t=pest the same 8
-// cards as t:pest (Oct 30, 2026), and so too o=, fo=, kw= and ft=, and reads any other
-// comparison as part of a name word. It takes flavour:,
-// flavortext: and flavourtext: as ft: (Nov 23, 2026).
+// The type line and text words, with their aliases. Scryfall reads t= as t:, and so too
+// o=, fo=, kw= and ft=, and any other comparison as part of a name word.
 const textWords = Object.fromEntries(
   Object.entries({
     t: ["type"],
@@ -204,9 +172,8 @@ const rarities = listed("common/c uncommon/u rare/r special/s mythic/m bonus/b",
 const numberProblem = valueProblemOf(readNumberValue);
 
 // The formats in Scryfall's card data (its legalities), each with the shortcuts
-// Scryfall's f:, banned: and restricted: still take (measured Oct 30, 2026; research
-// note §2): f:edh is f:commander, f:1 f:vintage. Any other is unknown: "Unknown game
-// format “extended”".
+// Scryfall's f:, banned: and restricted: still take (research note §2): f:edh is
+// f:commander, f:1 f:vintage. Any other is unknown.
 const formats = listed(
   `standard/s/t2/type2/2 future/f/fut historic/h timeless/t/tl/time/timel
    gladiator/gl/glad pioneer/pi/pio/pion/e/ex modern/m legacy/l/t1.5/type1.5/1.5
@@ -221,15 +188,13 @@ const formats = listed(
 // and game:sega, which Scryfall knows, find nothing.
 const games = listed("paper arena mtgo astral sega", { built: true });
 
-// Scryfall's security stamps, as its card data names them (research note §2): it
-// ignores any other, with "Unknown security stamp “star”" (Oct 30, 2026). Only digital
-// printings carry the Arena one, and we keep none (decision 31), so stamp:arena finds
-// nothing.
+// Scryfall's security stamps, as its card data names them (research note §2). Only
+// digital printings carry the Arena one, and we keep none (decision 31), so stamp:arena
+// finds nothing.
 const securityStamps = listed("oval triangle acorn circle heart arena", { built: true });
 
 // Scryfall's frame editions, with the other names its frame: takes for them (research
 // note §2): frame:classic is frame:1997, frame:modern frame:2003, frame:m15 frame:2015.
-// Any other value is unknown: "Unknown frame “2020”" (Oct 30, 2026).
 const frameEditions = listed("1993 1997/classic 2003/modern 2015/m15 future", {
   built: true,
 });
@@ -242,10 +207,8 @@ const frameEras: Record<string, ValueSpec & { editions: string[] }> = {
 };
 
 // The frame effects Scryfall's frame: takes: every one in its card data but fullart,
-// surgefoil and translucent, each of which it ignores with "Unknown frame" and the
-// value, as in "Unknown frame “fullart”"; and frame:legend for legendary,
-// frame:extended for extendedart, frame:nyx and frame:nyxtouched for enchantment (Oct
-// 30, 2026; surgefoil and translucent Nov 27, 2026).
+// surgefoil and translucent, which it ignores; and frame:legend for legendary,
+// frame:extended for extendedart, frame:nyx and frame:nyxtouched for enchantment.
 const frameEffects = listed(
   `legendary/legend inverted extendedart/extended showcase enchantment/nyxtouched/nyx
    etched sunmoondfc devoid tombstone snow lesson colorshifted compasslanddfc companion
@@ -330,9 +293,8 @@ const isValues: Record<string, ValueSpec> = {
   // ignores is:online: "Checking if cards are “online” is not supported" (Oct 30, 2026).
   ...listed("gamechanger reserved booster promo spotlight/story digital", { built: true }),
   ...promoKinds,
-  // Universes Beyond and the special foils (#92, part of #43): research note §2,
-  // "Universes Beyond and special foils". Scryfall takes is:ub and is:notub too (Oct
-  // 30, 2026), as prefer: does.
+  // Universes Beyond and the special foils (#92): research note §2. Scryfall takes is:ub
+  // and is:notub too, as prefer: does.
   ...listed(
     `universesbeyond/ub notuniversesbeyond/notub glossy surgefoil/surge galaxyfoil/galaxy
      fracturefoil/fracture`,
@@ -340,8 +302,7 @@ const isValues: Record<string, ValueSpec> = {
   ),
   ...listed(`full/fullart hires/highres textless oversized variation`, { built: true }),
   // Frame and border (#94): the frame edition, a frame effect, or the border colour
-  // (research note §2, "Frame and border is: words"). Scryfall ignores is:inverted:
-  // "Checking if cards are “inverted” is not supported" (Oct 30, 2026).
+  // (research note §2). Scryfall ignores is:inverted.
   ...listed(
     `new old modern future colorshifted tombstone showcase extended/extendedart
      futureshifted timeshifted borderless`,
@@ -381,8 +342,7 @@ const isValues: Record<string, ValueSpec> = {
 
 export const searchWords: Readonly<Record<string, WordSpec>> = {
   // Plain words, quoted phrases and `!` exact names are name words too. Scryfall takes
-  // name= as name:, and reads name!=, name> and name< as part of a name word (Nov 23 and
-  // 27, 2026).
+  // name= as name:, and reads name!=, name> and name< as part of a name word.
   name: {
     built: true,
     comparisons: EQUALS,
@@ -409,10 +369,9 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     built: true,
     comparesNumbers: true,
     valueProblem: valueProblemOf(readManaValue),
-    // Scryfall reads even and odd in quotes too: t:pest mv:"odd" finds the 7 mv:odd
-    // does, and mv="ev" is ignored (Nov 24, 2026). It reads mv>even and mv>"even" as the
-    // name word mveven, which no name holds (Nov 27, 2026; LOC-69), and mv!=even reads as
-    // "not even" here, where it finds nothing there (Ronny, Nov 24, 2026; #625).
+    // Scryfall reads even and odd in quotes too (mv:"odd" is mv:odd). It reads mv>even
+    // as the name word mveven (LOC-69), and mv!=even reads as "not even" here, where it
+    // finds nothing there (Ronny, Nov 24, 2026; #625).
     readsAsText: (value, comparison) =>
       (comparison === ":" || comparison === "=" || comparison === "!=") &&
       /^(even|odd)$/i.test(value),
@@ -535,10 +494,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     dropsFromName: true,
   },
   // in: (#124): a set code or name, set type, game or rarity, or a language, which we
-  // can't answer. Scryfall finds nothing for in!=lea, and ignores a pattern ("Unknown
-  // regular expression keyword “in”"). It reads in>rare and in<rare as a name holding
-  // "inrare", as the plain word inrare is: 1 card, Shinra Reinforcements (and in>lea
-  // Jurin, Leading the Charge; Nov 2, 2026).
+  // can't answer. Scryfall finds nothing for in!=lea, ignores a pattern, and reads
+  // in>rare as the name word inrare.
   in: {
     values: languages,
     otherValues: true,
@@ -548,8 +505,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
   },
   // Layouts (#559): Scryfall finds nothing for layout!=token, layout>token and
-  // layout:tok, and ignores a pattern ("Unknown regular expression keyword “layout”";
-  // Nov 23, 2026).
+  // layout:tok, and ignores a pattern.
   layout: {
     values: layouts,
     built: true,
@@ -581,9 +537,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: EQUALS,
     dropsFromName: true,
   },
-  // Copy words, our own `shop:` and
-  // `shopprice` among them (decision 68); the finishes are is: words. Languages (#108):
-  // Scryfall ignores a lang: pattern ("Unknown regular expression keyword “lang”"; Nov 1, 2026).
+  // Copy words, our own `shop:` and `shopprice` among them (decision 68); the finishes
+  // are is: words. Scryfall ignores a lang: pattern (#108).
   lang: {
     aliases: ["language"],
     built: true,
@@ -672,9 +627,8 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     },
   },
   // A test of the printing on Scryfall, not a display option: its card's cheapest
-  // printing (#144; research note §2, "prefer:usd-low, usd-high and cheapest:usd").
-  // Scryfall takes cheapest=usd as cheapest:usd and finds nothing for cheapest>usd,
-  // with no warning (Nov 2, 2026).
+  // printing (#144). Scryfall takes cheapest=usd as cheapest:usd and finds nothing for
+  // cheapest>usd.
   cheapest: {
     comparisons: EQUALS,
     dropsFromName: true,
@@ -722,198 +676,38 @@ function treatment(spec: ValueSpec): Treatment {
 }
 
 function readValue(marks: RegExp | undefined, value: string): string {
-  if (!marks) return value;
-  if (
-    marks === UNDERSCORES_AND_LONE_HYPHENS &&
-    !value.includes("_") &&
-    !value.includes("-") &&
-    !value.includes("\u2011")
-  ) {
-    return value;
-  }
-  return value.replace(marks, "");
+  return marks ? value.replace(marks, "") : value;
 }
 
-interface ValueTable {
-  spellings: Map<string, string>;
-  treatments: Map<string, Treatment>;
-  marks: RegExp | undefined;
-  minLen: number;
-  maxLen: number;
-}
+// A word the reader knows, by the name it goes by.
+export type SearchWord = WordSpec & { word: string };
 
-const COMP_ANY = 0;
-const COMP_EQUALS = 1;
-const COMP_COLON = 2;
-const COMP_LIST = 3;
-type ComparisonKind = typeof COMP_ANY | typeof COMP_EQUALS | typeof COMP_COLON | typeof COMP_LIST;
-
-export interface CompiledWord {
-  word: string;
-  defaultTreatment: Treatment;
-  noData: boolean;
-  alwaysSearchedOnEquals: boolean;
-  comparisonKind: ComparisonKind;
-  comparisons: Comparison[] | undefined;
-  badComparison: Treatment | undefined;
-  patterns: boolean;
-  noPattern: Treatment;
-  takesQuotes: boolean;
-  noQuotes: Treatment;
-  plainValue: boolean;
-  comparesNumbers: boolean;
-  readsAsText: ((value: string, comparison: Comparison) => boolean) | undefined;
-  valueProblem: ((value: string, comparison: Comparison) => string | undefined) | undefined;
-  values: ValueTable | undefined;
-  otherValues: boolean;
-  dropsFromName: boolean;
-}
-
-function comparisonKindOf(comparisons: Comparison[] | undefined): ComparisonKind {
-  if (!comparisons) return COMP_ANY;
-  if (comparisons.length === 2 && comparisons[0] === ":" && comparisons[1] === "=") {
-    return COMP_EQUALS;
-  }
-  if (comparisons.length === 1 && comparisons[0] === ":") return COMP_COLON;
-  return COMP_LIST;
-}
-
-function badComparisonOf(
-  word: string,
-  comparisons: Comparison[] | undefined,
-): Treatment | undefined {
-  if (!comparisons) return undefined;
-  const quoted = comparisons.map((c) => `"${c}"`);
-  return { kind: "unknown", reason: `${word}: takes only ${quoted.join(", ")}` };
-}
-
-function buildValueTable(values: Record<string, ValueSpec>, marks: RegExp | undefined): ValueTable {
-  const spellingMap = spellings(values, (spelling) => readValue(marks, spelling));
-  const treatments = new Map<string, Treatment>();
-  let minLen = Infinity;
-  let maxLen = 0;
-  for (const [key, canonical] of spellingMap) {
-    if (key.length < minLen) minLen = key.length;
-    if (key.length > maxLen) maxLen = key.length;
-    treatments.set(key, treatment(values[canonical]!));
-  }
-  return { spellings: spellingMap, treatments, marks, minLen, maxLen };
-}
-
-const compiledWords = new Map<string, CompiledWord>();
-const displayOptionWords = new Set<string>();
-const switchOptionWords = new Set<string>();
-const valueMarks = new Map<string, RegExp>();
-const valueSpellings = new Map<string, ValueTable>();
-let minDisplayOptionLength = Infinity;
-let minSwitchOptionLength = Infinity;
-
-for (const [word, spec] of Object.entries(searchWords)) {
-  if (spec.kind === "display-option") {
-    displayOptionWords.add(word);
-    if (word.length < minDisplayOptionLength) minDisplayOptionLength = word.length;
-  }
-  if (spec.switches === true) {
-    switchOptionWords.add(word);
-    if (word.length < minSwitchOptionLength) minSwitchOptionLength = word.length;
-  }
-  if (spec.dropsFromValue) valueMarks.set(word, spec.dropsFromValue);
-  const values = spec.values ? buildValueTable(spec.values, spec.dropsFromValue) : undefined;
-  if (values) valueSpellings.set(word, values);
-  const defaultTreatment = treatment(spec);
-  const noData = Boolean(spec.noData);
-  const comparisonKind = comparisonKindOf(spec.comparisons);
-  const patterns = spec.patterns === true;
-  const takesQuotes = spec.takesQuotes !== false;
-  const comparesNumbers = spec.comparesNumbers === true;
-  compiledWords.set(word, {
-    word,
-    defaultTreatment,
-    noData,
-    alwaysSearchedOnEquals:
-      !noData &&
-      comparisonKind === COMP_EQUALS &&
-      patterns &&
-      takesQuotes &&
-      !comparesNumbers &&
-      spec.valueProblem === undefined &&
-      values === undefined &&
-      defaultTreatment === SEARCHED,
-    comparisonKind,
-    comparisons: spec.comparisons,
-    badComparison: badComparisonOf(word, spec.comparisons),
-    patterns,
-    noPattern: { kind: "unknown", reason: `${word}: takes no pattern` },
-    takesQuotes,
-    noQuotes: { kind: "unknown", reason: `${word}: takes no quoted value` },
-    plainValue: spec.plainValue === true,
-    comparesNumbers,
-    readsAsText: spec.readsAsText,
-    valueProblem: spec.valueProblem,
-    values,
-    otherValues: spec.otherValues === true,
-    dropsFromName: spec.dropsFromName === true,
-  });
-}
-
-function hasUpperOrNonAscii(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = codeAt(text, i);
-    if ((code >= 65 && code <= 90) || code >= 128) return true;
-  }
-  return false;
-}
-
-function isLowerAsciiAlnum(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = codeAt(text, i);
-    if ((code < 97 || code > 122) && (code < 48 || code > 57)) return false;
-  }
-  return true;
-}
-
-function lookupValue<T>(
-  map: Map<string, T>,
-  marks: RegExp | undefined,
-  minLen: number,
-  maxLen: number,
-  typed: string,
-): T | undefined {
-  const len = typed.length;
-  if (len < minLen) return undefined;
-  if (!marks) {
-    if (len > maxLen) return undefined;
-    const direct = map.get(typed);
-    if (direct !== undefined) return direct;
-    if (!hasUpperOrNonAscii(typed)) return undefined;
-    return map.get(typed.toLowerCase());
-  }
-  if (len <= maxLen) {
-    const direct = map.get(typed);
-    if (direct !== undefined) return direct;
-  }
-  if (isLowerAsciiAlnum(typed)) return undefined;
-  const read = readValue(marks, typed);
-  if (read.length < minLen || read.length > maxLen) return undefined;
-  if (read !== typed) {
-    const cleaned = map.get(read);
-    if (cleaned !== undefined) return cleaned;
-  }
-  if (!hasUpperOrNonAscii(read)) return undefined;
-  return map.get(read.toLowerCase());
+const knownWords = new Map<string, SearchWord>(
+  Object.entries(searchWords).map(([word, spec]) => [word, { ...spec, word }]),
+);
+const wordSpellings = new Map(
+  [...spellings(searchWords, (spelling) => spelling)].map(([spelling, word]) => [
+    spelling,
+    knownWords.get(word)!,
+  ]),
+);
+const valueSpellings = new Map<string, Map<string, string>>();
+for (const { word, values, dropsFromValue } of knownWords.values()) {
+  if (values)
+    valueSpellings.set(
+      word,
+      spellings(values, (value) => readValue(dropsFromValue, value)),
+    );
 }
 
 export function valueAsRead(word: string, value: string): string {
-  return readValue(valueMarks.get(word), value);
+  return readValue(knownWords.get(word)?.dropsFromValue, value);
 }
 
 // The sets an s: value names, as Scryfall reads it: split at its commas, the commas at the
-// end left out, then each set without the spaces around it, a tab or a no-break space
-// too; s: drops its marks from each set only when it looks the set up. t:dragon s:dtk,m19
-// gives s:dtk's 26 cards and s:m19's 13, 39 in all; s:dtk, and s:"dtk ," give 26; a set
-// made only of marks names none (s:. and s:! nothing, s:dtk,.,m19 39). A set left blank
-// ignores the term: s:,dtk, s:dtk,,m19, s:, s:" " and s:"dtk, " give t:dragon's 428,
-// "You must provide at least one set code" (Nov 24, 2026; #635).
+// end left out, then each set without the spaces around it; s: drops its marks from each
+// set only when it looks the set up. s:dtk,m19 is both sets, and s:dtk, and s:"dtk ," are
+// s:dtk. A set left blank ignores the term: s:,dtk, s:dtk,,m19 and s:" " (#635).
 export function setsNamed(value: string): Read<string[]> {
   const typed = value.split(",");
   while (typed.at(-1) === "") typed.pop();
@@ -922,118 +716,55 @@ export function setsNamed(value: string): Read<string[]> {
   return { ok: false, problem: `"${value}" leaves a set blank` };
 }
 
-const compiledSpellings = new Map<string, CompiledWord>();
-let maxWordLength = 0;
-for (const [spelling, canonical] of spellings(searchWords, (spelling) => spelling)) {
-  if (spelling.length > maxWordLength) maxWordLength = spelling.length;
-  compiledSpellings.set(spelling, compiledWords.get(canonical)!);
-}
-
-interface CompiledSpelling {
-  typed: string;
-  spec: CompiledWord;
-}
-
-export const NO_SPELLING = 0;
-export const SPELLING_START = 1;
-const LETTERS = 26;
-const spellingSteps = new Array<number>(2 * LETTERS).fill(NO_SPELLING);
-const lowerSpellings: (CompiledSpelling | undefined)[] = [undefined, undefined];
-for (const [spelling, spec] of compiledSpellings) {
-  if (!/^[a-z]+$/.test(spelling)) continue;
-  let state = SPELLING_START;
-  for (let i = 0; i < spelling.length; i += 1) {
-    const step = state * LETTERS + spelling.charCodeAt(i) - 97;
-    if (spellingSteps[step] === NO_SPELLING) {
-      spellingSteps[step] = lowerSpellings.length;
-      lowerSpellings.push(undefined);
-      spellingSteps.push(...new Array<number>(LETTERS).fill(NO_SPELLING));
-    }
-    state = spellingSteps[step]!;
-  }
-  lowerSpellings[state] = { typed: spelling, spec };
-}
-if (lowerSpellings.length > 0x7fff) throw new Error("Too many spelling states for an Int16Array");
-const SPELLING_STEPS = Int16Array.from(spellingSteps);
-
-export function spellingAfter(state: number, code: number): number {
-  return SPELLING_STEPS[state * LETTERS + code - 97]!;
-}
-
-export function lowerSpellingAt(state: number): CompiledSpelling | undefined {
-  return lowerSpellings[state];
-}
-
-export function resolveSearchWord(typed: string): CompiledWord | undefined {
-  const len = typed.length;
-  if (len === 0) return undefined;
-  if (len <= maxWordLength) {
-    const direct = compiledSpellings.get(typed);
-    if (direct !== undefined) return direct;
-  }
-  let hasUpper = false;
-  let hasMark = false;
-  for (let i = 0; i < len; i += 1) {
-    const code = codeAt(typed, i);
-    if (code === 95 || code === 45 || code === 8209) hasMark = true;
-    else if ((code >= 65 && code <= 90) || code >= 128) hasUpper = true;
-  }
-  if (!hasUpper && !hasMark) return undefined;
-  const lower = hasUpper ? typed.toLowerCase() : typed;
-  if (hasUpper && lower.length <= maxWordLength) {
-    const spec = compiledSpellings.get(lower);
-    if (spec !== undefined) return spec;
-  }
-  if (!hasMark) return undefined;
-  const droppedText = withoutUnderscoresAndHyphens(lower);
-  if (droppedText.length > maxWordLength) return undefined;
-  const dropped = compiledSpellings.get(droppedText);
+export function resolveSearchWord(typed: string): SearchWord | undefined {
+  const lower = typed.toLowerCase();
+  const word = wordSpellings.get(lower);
+  if (word) return word;
+  const dropped = wordSpellings.get(lower.replace(/[-_\u2011]/g, ""));
   return dropped?.dropsFromName ? dropped : undefined;
 }
 
 export function canonicalValue(word: string, typed: string): string | undefined {
   const table = valueSpellings.get(word);
   if (!table) return undefined;
-  return lookupValue(table.spellings, table.marks, table.minLen, table.maxLen, typed);
+  const read = readValue(knownWords.get(word)!.dropsFromValue, typed);
+  return table.get(read) ?? table.get(read.toLowerCase());
 }
 
 export function isDisplayOption(word: string): boolean {
-  return word.length >= minDisplayOptionLength && displayOptionWords.has(word);
+  return knownWords.get(word)?.kind === "display-option";
 }
 
 export function isSwitchOption(word: string): boolean {
-  return word.length >= minSwitchOptionLength && switchOptionWords.has(word);
+  return knownWords.get(word)?.switches === true;
 }
 
-function compiledReadsNoNumber(
-  spec: CompiledWord,
+function takesComparison(spec: WordSpec, comparison: Comparison): boolean {
+  return spec.comparisons === undefined || spec.comparisons.includes(comparison);
+}
+
+function specReadsNoNumber(
+  spec: WordSpec,
   value: string,
   form: Term["form"],
   comparison: Comparison,
 ): boolean {
   if (!spec.comparesNumbers) return false;
-  if (form !== "quoted" && (!value.startsWith("+") || !PLUS_SIGNED.test(value))) return false;
+  if (form !== "quoted" && !PLUS_SIGNED.test(value)) return false;
   return !spec.readsAsText?.(value, comparison);
-}
-
-function acceptsComparison(spec: CompiledWord, comparison: Comparison): boolean {
-  if (spec.comparisonKind === COMP_ANY) return true;
-  if (spec.comparisonKind === COMP_EQUALS) return comparison === ":" || comparison === "=";
-  if (spec.comparisonKind === COMP_COLON) return comparison === ":";
-  return spec.comparisons!.includes(comparison);
 }
 
 // Scryfall searches the whole term as a name when the word doesn't take the comparison
 // (LCB-168), or when a number word has no number or stat (LOC-69, #641).
-export function compiledReadsAsName(
-  spec: CompiledWord | undefined,
+export function readsAsName(
+  spec: SearchWord | undefined,
   value: string,
   form: Term["form"],
   comparison: Comparison,
 ): boolean {
   if (comparison === ":" || comparison === "=" || form === "regex") return false;
   if (!spec) return true;
-  if (!acceptsComparison(spec, comparison)) {
+  if (!takesComparison(spec, comparison)) {
     return (
       spec.word !== "shop" && !(spec.word === "include" && value.toLowerCase() === "unstocked")
     );
@@ -1046,17 +777,14 @@ export function compiledReadsAsName(
 // A number word's value Scryfall takes as no number: one in quotes, as "1", or with a
 // plus sign, as +1.
 export function readsNoNumber(term: Pick<Term, "word" | "value" | "form" | "comparison">): boolean {
-  const spec = compiledWords.get(term.word);
-  return spec !== undefined && compiledReadsNoNumber(spec, term.value, term.form, term.comparison);
+  const spec = knownWords.get(term.word);
+  return spec !== undefined && specReadsNoNumber(spec, term.value, term.form, term.comparison);
 }
 
-// The name word Scryfall reads a term as, where compiledReadsAsName says so: the whole
-// term as typed, of which a name word drops the comparison's < > and !, the quote marks
-// and the spaces, and keeps an =. After t:creature date<2026-11-01, pow>"er" and pow>er
-// find the 17 cards power does, pow>"der" powder's 2, power>"." power's 17, usd>"."
-// usd's 22, cn>"ish" Arctic Nishoba and t>goblin the 6 of tgoblin, and pow>="." and
-// t>="" nothing, as no name holds pow= or t= (Nov 26 and 27, 2026; research note §2,
-// "Numbers in quotes").
+// The name word Scryfall reads a term as, where readsAsName says so: the whole term as
+// typed, of which a name word drops the comparison's < > and !, the quote marks and the
+// spaces, and keeps an =. pow>"er" and pow>er find what power does, t>goblin what tgoblin
+// does, and pow>="." nothing, as no name holds pow= (research note §2, "Numbers in quotes").
 export function asNameWord(term: Term): Term | undefined {
   if (!readsComparisonAsName(term)) return undefined;
   return {
@@ -1071,36 +799,39 @@ export function asNameWord(term: Term): Term | undefined {
 }
 
 export function readsComparisonAsName({ word, value, form, comparison }: SyntaxTerm): boolean {
-  return compiledReadsAsName(compiledWords.get(word), value, form, comparison);
+  return readsAsName(knownWords.get(word), value, form, comparison);
 }
 
 // Where the reader ends a number word's plain value, or undefined where it keeps it
 // whole: after its first number, or after the stat it names when no number comes first,
-// as every number word compares with a stat (`t:creature date<2026-11-01 usd>toux` and
-// `usd>tou x` give 223 cards on Scryfall; #628).
+// as every number word compares with a stat (`usd>toux` is `usd>tou x` on Scryfall; #628).
 export function leadingValue(value: string): string | undefined {
   return leadingNumber(value) ?? leadingSide(value);
 }
 
 export function treatTerm(
   word: string,
-  spec: CompiledWord | undefined,
+  spec: SearchWord | undefined,
   comparison: Comparison,
   value: string,
   form: Term["form"],
 ): Treatment {
-  if (compiledReadsAsName(spec, value, form, comparison)) return SEARCHED;
+  if (readsAsName(spec, value, form, comparison)) return SEARCHED;
   if (!spec) return { kind: "unknown", reason: `unknown search word "${word}"` };
-  if (spec.alwaysSearchedOnEquals && (comparison === ":" || comparison === "=")) return SEARCHED;
-  if (spec.noData) return spec.defaultTreatment;
-  if (!acceptsComparison(spec, comparison)) return spec.badComparison!;
-  if (form !== "plain") {
-    if (form === "regex" && !spec.patterns) return spec.noPattern;
-    if (form === "quoted" && !spec.takesQuotes) return spec.noQuotes;
+  if (spec.noData) return treatment(spec);
+  if (!takesComparison(spec, comparison)) {
+    const quoted = spec.comparisons!.map((c) => `"${c}"`);
+    return { kind: "unknown", reason: `${word}: takes only ${quoted.join(", ")}` };
+  }
+  if (form === "regex" && !spec.patterns) {
+    return { kind: "unknown", reason: `${word}: takes no pattern` };
+  }
+  if (form === "quoted" && spec.takesQuotes === false) {
+    return { kind: "unknown", reason: `${word}: takes no quoted value` };
   }
   if (spec.comparesNumbers) {
-    if (compiledReadsNoNumber(spec, value, form, comparison)) {
-      if (comparison !== ":" && comparison !== "=") return spec.defaultTreatment;
+    if (specReadsNoNumber(spec, value, form, comparison)) {
+      if (comparison !== ":" && comparison !== "=") return SEARCHED;
       const why = form === "quoted" ? "is in quotes" : "has a plus sign";
       return { kind: "unknown", reason: `${word}: "${value}" ${why}` };
     }
@@ -1108,20 +839,12 @@ export function treatTerm(
       return { kind: "unknown", reason: `${word}: "${value}" is out of range` };
     }
   }
-  if (spec.valueProblem !== undefined) {
-    const problem = spec.valueProblem(value, comparison);
-    if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
-  }
-  if (spec.values === undefined) return spec.defaultTreatment;
-  const valueTreatment = lookupValue(
-    spec.values.treatments,
-    spec.values.marks,
-    spec.values.minLen,
-    spec.values.maxLen,
-    value,
-  );
-  if (valueTreatment !== undefined) return valueTreatment;
-  if (spec.otherValues) return spec.defaultTreatment;
+  const problem = spec.valueProblem?.(value, comparison);
+  if (problem) return { kind: "unknown", reason: `${word}: ${problem}` };
+  if (spec.values === undefined) return SEARCHED;
+  const canonical = canonicalValue(spec.word, value);
+  if (canonical !== undefined) return treatment(spec.values[canonical]!);
+  if (spec.otherValues) return SEARCHED;
   return { kind: "unknown", reason: `unknown value "${value}" for ${word}:` };
 }
 
