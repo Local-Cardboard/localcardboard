@@ -1,6 +1,10 @@
-import type { DisplayOptions } from "@/lib/search/display-options";
-import { withoutDisplayOptions } from "@/lib/search/display-options";
 import {
+  displayOptionsOf,
+  withoutDisplayOptions,
+  type DisplayOptions,
+} from "@/lib/search/display-options";
+import {
+  readSearch,
   SHORTHANDS,
   unpairedBracket,
   type Part,
@@ -10,6 +14,22 @@ import {
 import type { SearchResult, SearchWarning } from "./engine";
 
 type Refused = Extract<SearchResult, { ok: false }>;
+
+// The search as read, with any display option a later one replaces marked so, or the
+// reader's refusal. Postgres and the search daemon both start here.
+export function readText(
+  text: string,
+): { reading: SearchReading; displayOptions: DisplayOptions } | Refused {
+  const reading = readSearch(text);
+  if (!reading.ok) {
+    return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
+  }
+  const displayOptions = displayOptionsOf(reading);
+  for (const term of displayOptions.replaced) {
+    term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };
+  }
+  return { reading, displayOptions };
+}
 
 export function searchedPart(
   reading: SearchReading,

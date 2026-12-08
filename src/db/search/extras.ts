@@ -3,23 +3,22 @@ import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
 import type { Part, Term } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, setsNamed } from "@/lib/search/words";
-import { blockCondition, setGroupCondition } from "./blocks";
-import { inList } from "./compare";
-import { funnyPrinting } from "./joke-printings";
-import { layoutIn, token } from "./layout-lookup";
+import {
+  anyPrintingInSetsNamedByCode,
+  blockCondition,
+  collectorNumberCompared,
+  setGroupCondition,
+} from "./sets";
+import { inList, layoutIn, token } from "./sql-helpers";
+import { funnyPrinting } from "./card-printings";
 import { setTypeIs } from "./set-lookup";
-import { anyPrintingInSetsNamedByCode, collectorNumberCompared } from "./sets";
 
 // Extras are left out of results unless the search names them, as on Scryfall (decision
-// 55; research note §2, "Extras", measured Oct 30, 2026), or says include:extras, which
-// the engine reads (#99).
-//
-// Which words show extras changed five times from Oct 30 to Nov 3, 2026. Keeping
-// those rules together made each change one edit here (Nov 3 architecture review).
+// 55; research note §2, "Extras"), or says include:extras, which the engine reads (#99).
+// The rules stay together here so each change is one edit.
 
 // The layouts of emblems, art-series cards, planes and phenomena, schemes and
-// vanguards. Tokens are is:token's (layout-lookup.ts): Mechtitan's reversible Secret
-// Lair printing (sld 1969) is hidden.
+// vanguards. Tokens are is:token's (sql-helpers.ts).
 const extraLayout = layoutIn(["emblem", "art_series", "planar", "scheme", "vanguard"]);
 
 // The Un-sets, whose joke cards Scryfall shows: Unglued, Unhinged, Unstable,
@@ -79,13 +78,9 @@ const EXTRA_TYPES = new Set([
 // The is: words that show extras, negated too (-is:token shows them), but for is:funny,
 // which shows them only unnegated. is:doublesided is is:dfc on Scryfall. is:extra finds
 // them, and -is:fbb shows them though is:fbb finds none (#132). Of the promo types,
-// is:playtest, is:thick, is:surgefoil, is:glossy and is:draculaseries do, and no other
-// does with a minus sign: t:pest or is:thick gives is:thick's 89 cards and t:pest's 11
-// with extras, and t:pest -is:thick 11 (#559); with date<2026-11-01, t:dragon
-// -is:surgefoil gives t:dragon's 467 with extras (428 without), and t:pest -is:glossy
-// and -is:draculaseries t:pest's 11 with extras (#605, #621). Six field words do too,
-// as has: and not: (has:watermark, not:related), though the other field words don't
-// (has:flavor, has:artist; #159, #163).
+// is:playtest, is:thick, is:surgefoil, is:glossy and is:draculaseries do, and only those
+// with a minus sign (#559, #605, #621). Six field words do too, as has: and not:
+// (has:watermark, not:related), though the other field words don't (#159, #163).
 const EXTRA_IS_WORDS = new Set([
   "token",
   "artseries",
@@ -109,14 +104,11 @@ const EXTRA_IS_WORDS = new Set([
 ]);
 
 // The words that show extras whatever their value, negated too: watermarks, artists
-// and layouts (wm:nothing, -a:zzzzq; #159, #162; t:pest layout:normal finds the playtest
-// Bin Chicken, and t:pest -layout:token too, #559). artists>=1 doesn't.
+// and layouts (wm:nothing, -a:zzzzq; #159, #162, #559). artists>=1 doesn't.
 const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
 // The block and set group words show extras when the set they name, by any name, has an
-// extra printing, negated too (b:dmu); s: is setCodesShow. Scryfall's b:sld, b:secretlair
-// and b:"secret lair drop" give 1,827 cards, and g:sld, g:secretlair and g:"secret lair
-// drop" 1,941 (Nov 3, 2026; #167).
+// extra printing, negated too (b:dmu); s: is setCodesShow (#167).
 const SET_WORDS: Record<ExtrasSetTerm["kind"], (term: Term) => SQL> = {
   s: (term) => setCodesShow(term.value),
   b: (term) => hasExtra(blockCondition(term)),
@@ -187,11 +179,7 @@ function hasExtra(matches: SQL): SQL {
 }
 
 // s: shows the extras of each set it names (setsNamed) by its code as typed, never by its
-// name, negated too (s:hho, -s:tdmu). Scryfall's s:sld gives 1,827 cards and
-// s:secretlair and s:"secret lair drop" 1,793 (1,827 with extras; Nov 3, 2026; #167).
-// s:SLD and s:"sld" give s:sld's 1,859 cards, and s:s_ld, which finds sld's printings,
-// 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088; t:pest s:"stx, tstx" gives 2
-// cards, as s:stx,tstx does, and s:" tstx" 1 (Nov 24, 2026; #635).
+// name, negated too (s:hho, -s:tdmu; #167, #635).
 function setCodesShow(value: string): SQL {
   const typed = readValue(setsNamed(value), "s");
   return anyPrintingInSetsNamedByCode(typed, extraPrinting);

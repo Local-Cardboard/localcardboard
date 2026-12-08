@@ -26,8 +26,7 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
 // Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
 // built once: IS TRUE keeps the IN a hashed list (as a join, Postgres walked the tags
 // again for every printing), and IS NOT NULL lets the list read the art taggings'
-// index. Finding the printings by ID instead read card_printing a second time
-// (atag:animal 430 ms, 340 ms this way).
+// index. Finding the printings by ID instead read card_printing a second time.
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
   return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)

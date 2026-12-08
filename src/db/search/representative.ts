@@ -1,9 +1,72 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting, cardSet } from "@/db/schema";
-import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
-import { defaultPrinting } from "./default-printing";
-import { universesBeyond } from "./promo-types";
-import { ownSetIsOne, setHasPrinting } from "./set-lookup";
+import { ownSetIsOne, setHasPrinting, setTypeIs } from "./set-lookup";
+import {
+  COLLECTOR_NUMBER_ORDER,
+  collectorNumberColumns,
+  fractureFoil,
+  fullArt,
+  galaxyFoil,
+  glossy,
+  hasFrameEffect,
+  hasPromoType,
+  inFrames,
+  inList,
+  oversized,
+  surgeFoil,
+  textless,
+  universesBeyond,
+} from "./sql-helpers";
+
+// The criteria Scryfall published ("Introducing is:default"): a traditional frame;
+// nonfoil or a traditional foil; a black, white or silver border, which leaves out
+// borderless printings; no special frame treatment (showcase, colorshifted; the
+// futureshifted frame is the future frame); not extended art, full art or textless.
+const TRADITIONAL_FRAMES = ["1993", "1997", "2003", "2015"];
+// Listed, not "not borderless": gold and yellow borders aren't traditional either.
+const TRADITIONAL_BORDERS = ["black", "white", "silver"];
+const borderList = inList(TRADITIONAL_BORDERS);
+const traditionalBorder = sql`${cardPrinting.borderColor} IN (${borderList})`;
+const frameTreatment = sql`${hasFrameEffect("showcase")} OR ${hasFrameEffect("colorshifted")}
+  OR ${hasFrameEffect("extendedart")}`;
+// Other finishes and card stocks Scryfall doesn't count as a traditional foil: its
+// is:default finds no foil-only printing embossed, ripple foil, rainbow foil, plastic or
+// thick, but finds those also nonfoil, as it does surge foils. A foil-only dazzle foil
+// is default.
+const SPECIAL_FINISH_PROMO_TYPES = ["embossed", "ripplefoil", "rainbowfoil", "plastic", "thick"];
+const specialFinishes = SPECIAL_FINISH_PROMO_TYPES.map((promoType) => hasPromoType(promoType));
+const specialFinish = sql.join(specialFinishes, sql` OR `);
+const specialFoil = sql`${glossy} OR ${surgeFoil} OR ${galaxyFoil} OR ${fractureFoil}
+  OR ${specialFinish}`;
+// Etched counts as a foil here: few etched-only printings meet every other criterion,
+// and Scryfall counts some of them default.
+const FOIL_FINISHES = ["foil", "etched"];
+const foilFinishList = inList(FOIL_FINISHES);
+const traditionalFinish = sql`${cardPrinting.finishes} ? 'nonfoil'
+  OR (${cardPrinting.finishes} ?| array[${foilFinishList}] AND NOT (${specialFoil}))`;
+
+// What Scryfall leaves out besides: its is:default finds no printing with an inverted
+// frame, stamped, date-stamped, playtest, serialized, booster fun, upside down,
+// oversized or in a masterpiece set.
+const SPECIAL_EDITION_PROMO_TYPES = [
+  "stamped",
+  "datestamped",
+  "playtest",
+  "serialized",
+  "boosterfun",
+  "upsidedown",
+];
+const specialEditionPromos = SPECIAL_EDITION_PROMO_TYPES.map((promoType) =>
+  hasPromoType(promoType),
+);
+const specialEditionPromo = sql.join(specialEditionPromos, sql` OR `);
+const specialEdition = sql`${hasFrameEffect("inverted")} OR ${specialEditionPromo}
+  OR ${setTypeIs("masterpiece")} OR ${oversized}`;
+
+const frames = inFrames(TRADITIONAL_FRAMES);
+export const defaultPrinting: SQL = sql`${frames} AND ${traditionalBorder}
+  AND NOT (${frameTreatment}) AND NOT ${fullArt} AND NOT ${textless}
+  AND (${traditionalFinish}) AND NOT (${specialEdition})`;
 
 export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
   ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id, ${collectorNumberColumns},
@@ -39,10 +102,9 @@ const matchingSet = { setId: sql`matching.set_id`, setCode: sql`matching.set_cod
 const promoSet = sql`${cardSet.setType} = 'promo'`;
 const IN_PROMO_SET = ownSetIsOne(matchingSet, promoSet);
 // For oldest and newest a set whose printings are all promos counts as a promo set too,
-// whatever its type: Scryfall shows each of the 40 cards of in:puma in:uma
-// date=2018-12-07 by its puma printing with newest and its uma one with oldest, though
-// puma's type is masterpiece (Nov 27, 2026; LOC-145). Looked up once a search, a
-// printing a set, as the promo sets are.
+// whatever its type, as Scryfall shows puma's printings, though puma's type is
+// masterpiece (LOC-145). Looked up once a search, a printing a set, as the promo sets
+// are.
 const notPromo = sql`NOT ${cardPrinting.promo}`;
 const somePrintingNotPromo = setHasPrinting(cardSet, notPromo);
 const promoLikeSet = sql`(${promoSet} OR NOT ${somePrintingNotPromo})`;

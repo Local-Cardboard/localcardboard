@@ -1,18 +1,12 @@
 import { sql, type SQL } from "drizzle-orm";
 import { cardName } from "@/db/card-names";
-import {
-  foldName,
-  marksAsRead,
-  nameAsMatched,
-  nameAsSpaced,
-  nameLettersAsRead,
-  nameWordAsMatched,
-} from "@/db/fold";
+import { foldName, nameAsMatched, nameAsSpaced, nameLettersAsRead } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { readSearch, SPACE, type Part, type SearchReading, type Term } from "@/lib/search/reader";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { asNameWord, resolveSearchWord } from "@/lib/search/words";
 import { throughDaemon } from "./daemon-client";
+import { markedWords } from "./daemon-ops";
 
 type Tier = Suggestion["tier"];
 
@@ -122,8 +116,8 @@ function partReads(part: Part): Reads {
 
 function isNameWord(typedTerm: Term): boolean {
   if (typedTerm.form !== "plain" || typedTerm.exact || typedTerm.negated) return false;
-  // A term search reads as the name word of its whole text (asNameWord) is one: on
-  // Scryfall's autocomplete cn>ish gives Arctic Nishoba (Nov 27, 2026; LOC-169).
+  // A term search reads as the name word of its whole text (asNameWord) is one, as on
+  // Scryfall's autocomplete (LOC-169).
   const term = asNameWord(typedTerm) ?? typedTerm;
   const beforeColon = /^([^:]+):/.exec(term.value)?.[1];
   if (term.typed === "") return beforeColon === undefined || !resolveSearchWord(beforeColon);
@@ -291,8 +285,7 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
   const typedSpaced = sql`(SELECT spaced FROM typed)`;
   // The typed words, each once, for pg_trgm's similarity and word_similarity: they read a
   // text's set of trigrams, so a word typed again changes no score, only how long each
-  // takes. `of` 50 times read every name holding `of` in 170 ms, `of` once in 34 ms, with
-  // the same scores (LOC-181).
+  // takes (LOC-181).
   const trigramWords = sql`(SELECT trigram_words FROM typed)`;
   const eachWordOnce = sql`(SELECT string_agg(DISTINCT word, ' ')
     FROM regexp_split_to_table(${spaced}, ' ') AS word)`;
@@ -315,13 +308,10 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
     WHEN ${cardName.folded} LIKE ${typedFolded} || '%' THEN ${tierNumber("prefix")}
     WHEN ${cardName.spaced} ~ ${typedWords} THEN ${tierNumber("word")}
     ELSE ${tierNumber("infix")} END`;
-  const markedWords = text
-    .split(/\s+/)
-    .map((word) => nameWordAsMatched(marksAsRead(word)))
-    .filter((word) => /[^a-z0-9]/.test(word));
+  const marked = markedWords(text);
   const nameAsSearched = nameAsMatched(sql`${cardName.name}`);
   const holdsMarks = sql.join(
-    [sql`TRUE`, ...markedWords.map((word) => sql`strpos(${nameAsSearched}, ${word}) > 0`)],
+    [sql`TRUE`, ...marked.map((word) => sql`strpos(${nameAsSearched}, ${word}) > 0`)],
     sql` AND `,
   );
   const similarity = sql`word_similarity(${trigramWords}, ${cardName.spaced})`;
@@ -415,7 +405,7 @@ function rankingQueries(text: string, joinedByOr: boolean): { first: SQL; every:
     ${everyRanked} WHERE ${started} < ${MOST_NAMES}
     ORDER BY place`;
   const every = sql`WITH ${typedStep} ${everyRanked} ORDER BY place`;
-  return { first: markedWords.length === 0 ? first : every, every };
+  return { first: marked.length === 0 ? first : every, every };
 }
 
 function rankingOf(found: NameRow[]): Ranking {

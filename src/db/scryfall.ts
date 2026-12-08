@@ -164,8 +164,8 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
 
 // The staged object, read out of the staging table once a row. card_printing works out
 // 61 columns from `data`, and each would decompress the staged object again, as the
-// staging table keeps a long one compressed and out of line: a first load's insert took
-// 150 s so, and takes 35 s this way (LOC-200). Deleting no keys hands back the same bytes.
+// staging table keeps a long one compressed and out of line, so a first load's insert
+// was four times slower (LOC-200). Deleting no keys hands back the same bytes.
 const STAGED_DATA = "s.data - '{}'::text[]";
 
 async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {

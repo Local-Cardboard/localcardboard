@@ -1,11 +1,11 @@
 import { is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
-import { marksAsRead, nameLettersAsRead, nameWordAsMatched } from "@/db/fold";
+import { nameLettersAsRead } from "@/db/fold";
 import { DeadlineExceeded, isTimedOut, type Db } from "@/db/query";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { DaemonConnection, within, type Reply } from "./daemon-connection";
-import { foldName, nameAsSpaced, type Meta } from "./daemon-ops";
+import { foldName, markedWords, nameAsSpaced, type Meta } from "./daemon-ops";
 import type { NameRows } from "./suggest";
 
 const ANSWER_GRACE_MS = 1_000;
@@ -79,11 +79,14 @@ export class SearchDaemon {
         .split(/\s+/)
         .map((word) => foldName(word))
         .filter((word) => word !== "");
-      const markedWords = text
-        .split(/\s+/)
-        .map((word) => nameWordAsMatched(marksAsRead(word)))
-        .filter((word) => /[^a-z0-9]/.test(word));
-      const op = { op: "suggest", typedFolded, typedSpaced, readWords, markedWords, joinedByOr };
+      const op = {
+        op: "suggest",
+        typedFolded,
+        typedSpaced,
+        readWords,
+        markedWords: markedWords(text),
+        joinedByOr,
+      };
       const body = { ...op, every: statement === "every" };
       const reply = await this.send(body, deadline, reserveFallback);
       const shared = {

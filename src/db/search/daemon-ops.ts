@@ -1,10 +1,20 @@
-import { escapesAsRead, foldAeLigature, marksAsRead, nameLettersAsRead } from "@/db/fold";
+import {
+  escapesAsRead,
+  foldAeLigature,
+  marksAsRead,
+  nameLettersAsRead,
+  nameWordAsMatched,
+  straightQuoteMarks,
+} from "@/db/fold";
 import type { ColourValue } from "@/lib/search/colours";
-import { postgresPattern } from "@/lib/search/patterns";
 import { readValue } from "@/lib/search/read";
 import type { Comparison, Part, Term } from "@/lib/search/reader";
 import { readNumberValue, type Side, type StatValue } from "@/lib/search/stats";
-import { asNameWord, canonicalValue } from "@/lib/search/words";
+import { asNameWord, canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
+import type { Tables } from "./daemon-client";
+import { extrasCheck } from "./extras";
+import { setNicknameOf, squashed as squashedSetValue } from "./set-nicknames";
+import { MULTICOLOUR_AS_COUNT, textValue } from "./sql-helpers";
 
 export type Op = Record<string, unknown>;
 
@@ -49,6 +59,11 @@ export const CLOSED_WORDS = new Set([
   "cheapest",
 ]);
 
+// The key of a closed term's condition in the snapshot (closed-sql.ts).
+export function closedKey(word: string, comparison: string, canonical: string | undefined) {
+  return `${word}|${comparison === "=" ? ":" : comparison}|${canonical}`;
+}
+
 export const NULL_DAY = -2147483648;
 
 export const COPY_IS = new Set(["foil", "nonfoil", "etched"]);
@@ -85,10 +100,7 @@ export function truthTable(test: (bits: number) => boolean): string {
 }
 
 export function textMatcher(term: Term): Op {
-  const read = foldAeLigature(marksAsRead(term.value));
-  const value = term.form === "regex" ? postgresPattern(read) : read;
-  const reachesMinusSigns = term.form === "regex" || /[-−]/.test(value);
-  const minus = term.word === "o" && reachesMinusSigns;
+  const { value, minus } = textValue(term);
   if (term.form === "regex") return reMatcher(value, false, minus);
   const typed = escapesAsRead(value);
   if (typed === null) return { k: "false" };
@@ -107,16 +119,6 @@ export const COMPARE: Record<Comparison, (a: number, b: number) => boolean> = {
   "<=": (a, b) => a <= b,
   ">": (a, b) => a > b,
   ">=": (a, b) => a >= b,
-};
-
-export const MULTICOLOUR_AS_COUNT: Record<Comparison, [Comparison, number]> = {
-  ":": [">=", 2],
-  "=": [">=", 2],
-  ">": [">=", 2],
-  ">=": [">=", 2],
-  "<": ["<", 2],
-  "!=": ["<", 2],
-  "<=": [">=", 0],
 };
 
 export function compareSets(comparison: Comparison, wanted: number): (bits: number) => boolean {
@@ -183,13 +185,6 @@ export function copyWordOf(term: Term): string | undefined {
   return COPY_WORDS.has(term.word) ? term.word : undefined;
 }
 
-export function otherPlaceNamed(term: Term): boolean {
-  if (canonicalValue("game", term.value) !== undefined) return true;
-  if (canonicalValue("st", term.value) !== undefined) return true;
-  const rarity = canonicalValue("r", term.value);
-  return rarity !== undefined && rarity === term.value.toLowerCase();
-}
-
 export function costOf(part: Part): number {
   if (part.type === "group") return 5 + Math.max(...part.parts.map(costOf));
   const term = asNameWord(part) ?? part;
@@ -225,8 +220,13 @@ export function nameAsSpaced(text: string): string {
   return words.replace(/[^a-z0-9]+/g, " ").replace(/^ +| +$/g, "");
 }
 
-export function hasTrigram(matched: string): boolean {
-  return matched.replace(/[^a-z0-9]/g, "").length >= 3;
+// The typed words holding something but letters and digits, which a suggested name must
+// hold as typed (suggest.ts).
+export function markedWords(text: string): string[] {
+  return text
+    .split(/\s+/)
+    .map((word) => nameWordAsMatched(marksAsRead(word)))
+    .filter((word) => /[^a-z0-9]/.test(word));
 }
 
 export function squashTag(value: string): string {
@@ -261,4 +261,91 @@ export function similarity(a: string, b: string): number {
   let shared = 0;
   for (const t of x) if (y.has(t)) shared++;
   return Math.fround(shared / (x.size + y.size - shared));
+}
+
+export function setsOf(
+  sets: SetTable,
+  values: readonly string[],
+  related: (member: number, named: number) => boolean,
+): Set<string> {
+  const out = new Set<string>();
+  for (const n of namedSets(sets, values)) {
+    for (let m = 0; m < sets.code.length; m++) {
+      if (sets.current[m] && related(m, n)) out.add(sets.code[m]!);
+    }
+  }
+  return out;
+}
+
+export function aSetNamed(sets: SetTable, value: string): boolean {
+  return namedSets(sets, [value]).length > 0;
+}
+
+function namedSets(sets: SetTable, values: readonly string[]): number[] {
+  const lookups = values.map((v) => {
+    const code = straightQuoteMarks(v);
+    return {
+      code: code.toLowerCase(),
+      name: squashedSetValue(code),
+      nickname: setNicknameOf(code),
+    };
+  });
+  const codes = new Set(lookups.map((l) => l.code));
+  const names = new Set(lookups.map((l) => l.name));
+  const nicknames = new Set(lookups.flatMap((l) => (l.nickname === undefined ? [] : [l.nickname])));
+  const out: number[] = [];
+  for (let k = 0; k < sets.code.length; k++) {
+    if (!sets.current[k]) continue;
+    const code = sets.code[k]!;
+    if (codes.has(code) || names.has(sets.squashed[k]!) || nicknames.has(code)) out.push(k);
+  }
+  return out;
+}
+
+export function extrasShow(tables: Tables, part: Part): boolean {
+  const check = extrasCheck(part);
+  if (check === true) return true;
+  const sets = tables.meta.sets;
+  return check.some(({ kind, term }) => {
+    if (kind === "s") return setCodesShow(tables, term.value);
+    const related = kind === "b" ? blockRelated : groupRelated;
+    return anyExtraIn(
+      tables,
+      setsOf(sets, [term.value], (m, n) => related(sets, m, n)),
+    );
+  });
+}
+
+function anyExtraIn(tables: Tables, codes: Set<string>): boolean {
+  for (const code of codes) if (tables.extraSetCodes.has(code)) return true;
+  return false;
+}
+
+function setCodesShow(tables: Tables, value: string): boolean {
+  const typed = readValue(setsNamed(value), "s");
+  const sets = tables.meta.sets;
+  const currentCode = (code: string) => sets.code.some((c, k) => c === code && sets.current[k]);
+  const eligible = typed
+    .map((v) => {
+      const printingCode = foldAeLigature(valueAsRead("s", v));
+      const code = straightQuoteMarks(printingCode);
+      return {
+        typedCode: v.toLowerCase(),
+        printingCode: printingCode.toLowerCase(),
+        setCode: code.toLowerCase(),
+        setName: squashedSetValue(code),
+        nickname: setNicknameOf(code),
+      };
+    })
+    .filter((e) => currentCode(e.typedCode) || tables.printingSetCodes.has(e.typedCode));
+  if (eligible.length === 0) return false;
+  const codes = new Set(eligible.map((e) => e.printingCode));
+  for (let k = 0; k < sets.code.length; k++) {
+    if (!sets.current[k]) continue;
+    const code = sets.code[k]!;
+    const named = (e: (typeof eligible)[number]) =>
+      code === e.setCode || sets.squashed[k] === e.setName || code === e.nickname;
+    if (eligible.some(named)) codes.add(code);
+  }
+  return anyExtraIn(tables, codes);
 }

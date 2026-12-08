@@ -190,7 +190,7 @@ export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
 }
 
 // The order Scryfall's `usd` reads a printing's prices in: the nonfoil price, else the
-// foil, else the etched (measured Nov 1, 2026; research note §2, "Prices").
+// foil, else the etched (research note §2, "Prices").
 const PRINTING_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil", "etched"];
 
 export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
@@ -201,8 +201,8 @@ export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
 
 // Whether a market price meets a test, for a search word that asks it of every printing
 // and every copy (`usd`): `test` is the comparison, given the price. Each is one IN over
-// the prices that meet it, which Postgres reads and hashes once; looking the price up for
-// each printing and each copy was 200,000 index lookups, 400 ms of `usd<0.5 t:land`. Never
+// the prices that meet it, which Postgres reads and hashes once, not one index lookup for
+// each printing and each copy. Never
 // null, and false where there is no price, as coalesce(test(the price), false) is. IS
 // TRUE keeps each a test, as stock.ts's shownShops does: as a plain condition Postgres
 // may run it as a join, one index lookup for each copy again.
@@ -226,9 +226,8 @@ export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: S
 
 // Each printing's one market price, as printingMarketPrice reads it, for the printings
 // `among` lists, joined to the printing `scryfallId` as joinedMarketPrice. Postgres reads
-// every price once for a long list and looks each printing up for a short one.
-// printingMarketPrice on each of game:paper's 100,000 printings read 630,000 buffers;
-// this reads 3,400.
+// every price once for a long list and looks each printing up for a short one, far less
+// than printingMarketPrice on each printing reads.
 export function joinPrintingMarketPrices(scryfallId: SQL, among: SQL): SQL {
   const prices = marketPricesByFinish(PRINTING_PRICE_ORDER, among);
   return sql`LEFT JOIN ${prices} AS market ON market.scryfall_id = ${scryfallId}`;

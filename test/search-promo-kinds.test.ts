@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROMO_TYPES } from "@/db/search/promo-kinds";
+import { PROMO_TYPES } from "@/db/search/is-words";
 import { everyPrinting, others, searchData } from "./search-data";
 import { promoKindLines } from "./search-fixtures";
 
