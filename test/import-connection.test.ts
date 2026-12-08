@@ -4,7 +4,8 @@ import { connectForImport } from "@/db/client";
 import { runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import type { ImportDb } from "@/db/staging";
-import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { hasRealPostgres } from "./db";
+import { withTestDatabase } from "./import-helpers";
 
 function signal<T = void>() {
   let resolve!: (value: T) => void;
@@ -59,18 +60,15 @@ function snapshot(
 }
 
 describe.runIf(hasRealPostgres)("an import's physical session", () => {
-  let observer: TestDatabase;
+  const observer = withTestDatabase();
   const saved = () => observer.rows(sql`SELECT file FROM import_connection_snapshot`);
   const logged = (source: string) =>
     observer.rows(
       sql`SELECT file_uri, status FROM import_run WHERE source = ${source} ORDER BY file_uri`,
     );
-  beforeAll(async () => {
-    observer = await openTestDatabase();
-    await observer.rows(
-      sql`CREATE TABLE import_connection_snapshot AS SELECT 'initial'::text AS file`,
-    );
-  });
+  beforeAll(() =>
+    observer.rows(sql`CREATE TABLE import_connection_snapshot AS SELECT 'initial'::text AS file`),
+  );
   afterEach(async () => {
     await expect
       .poll(() =>
@@ -79,10 +77,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
       )
       .toEqual([]);
   });
-  afterAll(async () => {
-    await observer.rows(sql`DROP TABLE import_connection_snapshot`);
-    await observer.close();
-  });
+  afterAll(() => observer.rows(sql`DROP TABLE import_connection_snapshot`));
 
   it("rejects queued work and rolls back a paused save even after a later run commits", async () => {
     await observer.rows(sql`UPDATE import_connection_snapshot SET file = 'initial'`);

@@ -78,53 +78,82 @@ describe("Scryfall client", () => {
     expect(await fetchSymbols(client)).toHaveLength(SYMBOLS);
   });
 
-  it("waits out Scryfall's 30-second lockout before retrying a 429", async () => {
-    const { fetch, calls } = scripted([
-      () => new Response("slow down", { status: 429 }),
-      () => Response.json({ ok: true }),
-    ]);
+  const slowDown =
+    (headers: Record<string, string> = {}) =>
+    () =>
+      new Response("slow down", { status: 429, headers });
+  const ok = () => Response.json({ ok: true });
+  const down = () => new Response("down", { status: 503 });
+
+  // What one request answers, or the message it fails with, after `responses`.
+  async function attempt(responses: (() => Response | Promise<Response>)[], now?: string) {
+    const { fetch, calls } = scripted(responses);
     const { waited, sleep } = sleeps();
     const client = createHttpClient({ fetch, sleep });
-    expect(await client.getJson(url)).toEqual({ ok: true });
-    expect(calls).toHaveLength(2);
-    expect(waited).toEqual([30_000]);
+    const clock = now && vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    try {
+      const answer = await client.getJson(url).then(
+        (value) => ({ value }),
+        (failed: Error) => ({ error: failed.message }),
+      );
+      return { ...answer, sends: calls.length, waited };
+    } finally {
+      if (clock) clock.mockRestore();
+    }
+  }
+
+  it.each([
+    ["waits out Scryfall's 30-second lockout before retrying a 429", [slowDown(), ok], 2, [30_000]],
+    [
+      "waits as long as Retry-After asks when that's longer than the lockout",
+      [slowDown({ "Retry-After": "45" }), ok],
+      2,
+      [45_000],
+    ],
+    [
+      "retries a 503 and a network error with growing waits",
+      [down, () => Promise.reject(new TypeError("fetch failed")), ok],
+      3,
+      [1000, 2000],
+    ],
+  ])("%s", async (_, responses, sends, waited) => {
+    expect(await attempt(responses)).toEqual({ value: { ok: true }, sends, waited });
   });
 
-  it("waits as long as Retry-After asks when that's longer than the lockout", async () => {
-    const { fetch, calls } = scripted([
-      () => new Response("slow down", { status: 429, headers: { "Retry-After": "45" } }),
-      () => Response.json({ ok: true }),
-    ]);
-    const { waited, sleep } = sleeps();
-    const client = createHttpClient({ fetch, sleep });
-    expect(await client.getJson(url)).toEqual({ ok: true });
-    expect(calls).toHaveLength(2);
-    expect(waited).toEqual([45_000]);
-  });
-
-  it("stops at a second 429 instead of retrying through the lockout", async () => {
-    const { fetch, calls } = scripted([
-      () => new Response("slow down", { status: 429 }),
-      () => new Response("slow down", { status: 429 }),
-      () => Response.json({ ok: true }),
-    ]);
-    const { waited, sleep } = sleeps();
-    const client = createHttpClient({ fetch, sleep });
-    await expect(client.getJson(url)).rejects.toThrow(
+  it.each([
+    [
+      "stops at a second 429 instead of retrying through the lockout",
+      [slowDown(), slowDown(), ok],
       `${url}: gave up after 2 tries (HTTP 429 again after waiting out the lockout)`,
-    );
-    expect(calls).toHaveLength(2);
-    expect(waited).toEqual([30_000]);
+      2,
+      [30_000],
+    ],
+    [
+      "stops instead of retrying early when Retry-After asks for more than a minute",
+      [slowDown({ "Retry-After": "120" }), ok],
+      `${url}: gave up after 1 try (HTTP 429, asked to wait 120 seconds, more than the 60 we allow)`,
+      1,
+      [],
+    ],
+    [
+      "gives up after 3 retries",
+      Array.from({ length: 5 }, () => down),
+      `${url}: gave up after 4 tries (HTTP 503)`,
+      4,
+      [1000, 2000, 4000],
+    ],
+    ["doesn't retry a 404", [() => new Response("nope", { status: 404 })], "HTTP 404", 1, []],
+  ])("%s", async (_, responses, error, sends, waited) => {
+    expect(await attempt(responses)).toEqual({
+      error: expect.stringContaining(error),
+      sends,
+      waited,
+    });
   });
 
   it("stops at a 429 on a later request in the same run", async () => {
     const sets = "https://api.scryfall.com/sets";
-    const { fetch, calls } = scripted([
-      () => new Response("slow down", { status: 429 }),
-      () => Response.json({ ok: true }),
-      () => new Response("slow down", { status: 429 }),
-      () => Response.json({ ok: true }),
-    ]);
+    const { fetch, calls } = scripted([slowDown(), ok, slowDown(), ok]);
     const { waited, sleep } = sleeps();
     const client = createHttpClient({ fetch, sleep });
     expect(await client.getJson(url)).toEqual({ ok: true });
@@ -135,40 +164,14 @@ describe("Scryfall client", () => {
     expect(waited).toEqual([30_000]);
   });
 
-  it("stops instead of retrying early when Retry-After asks for more than a minute", async () => {
-    const { fetch, calls } = scripted([
-      () => new Response("slow down", { status: 429, headers: { "Retry-After": "120" } }),
-      () => Response.json({ ok: true }),
-    ]);
-    const { waited, sleep } = sleeps();
-    const client = createHttpClient({ fetch, sleep });
-    await expect(client.getJson(url)).rejects.toThrow(
-      `${url}: gave up after 1 try (HTTP 429, asked to wait 120 seconds, more than the 60 we allow)`,
-    );
-    expect(calls).toHaveLength(1);
-    expect(waited).toEqual([]);
-  });
-
-  async function afterFive503s(retryAfter: string, now = "2026-11-28T12:00:00Z") {
-    const { fetch, calls } = scripted(
+  const afterFive503s = (retryAfter: string, now = "2026-11-28T12:00:00Z") =>
+    attempt(
       Array.from(
         { length: 5 },
         () => () => new Response("down", { status: 503, headers: { "Retry-After": retryAfter } }),
       ),
+      now,
     );
-    const { waited, sleep } = sleeps();
-    const client = createHttpClient({ fetch, sleep });
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
-    try {
-      const error = await client.getJson(url).then(
-        () => undefined,
-        (failed: Error) => failed.message,
-      );
-      return { error, sends: calls.length, waited };
-    } finally {
-      clock.mockRestore();
-    }
-  }
 
   it.each([
     ["61", "61", "61 seconds"],
@@ -297,29 +300,6 @@ describe("Scryfall client", () => {
     });
   });
 
-  it("retries a 503 and a network error with growing waits", async () => {
-    const { fetch } = scripted([
-      () => new Response("down", { status: 503 }),
-      () => Promise.reject(new TypeError("fetch failed")),
-      () => Response.json({ ok: true }),
-    ]);
-    const { waited, sleep } = sleeps();
-    const client = createHttpClient({ fetch, sleep });
-    expect(await client.getJson(url)).toEqual({ ok: true });
-    expect(waited).toEqual([1000, 2000]);
-  });
-
-  it("gives up after 3 retries", async () => {
-    const { fetch, calls } = scripted(
-      Array.from({ length: 5 }, () => () => new Response("down", { status: 503 })),
-    );
-    const { waited, sleep } = sleeps();
-    const client = createHttpClient({ fetch, sleep });
-    await expect(client.getJson(url)).rejects.toThrow(`${url}: gave up after 4 tries (HTTP 503)`);
-    expect(calls).toHaveLength(4);
-    expect(waited).toEqual([1000, 2000, 4000]);
-  });
-
   it("says why a request failed before any answer, after the same retries", async () => {
     const port = await closedPort();
     const address = `http://127.0.0.1:${port}/sets`;
@@ -372,13 +352,6 @@ describe("Scryfall client", () => {
     const { fetch, calls } = scripted([() => Response.json({})]);
     await createHttpClient({ fetch }).getJson("https://notmoxfield.com/x");
     expect(calls).toEqual(["https://notmoxfield.com/x"]);
-  });
-
-  it("doesn't retry a 404", async () => {
-    const { fetch, calls } = scripted([() => new Response("nope", { status: 404 })]);
-    const client = createHttpClient({ fetch });
-    await expect(client.getJson(url)).rejects.toThrow("HTTP 404");
-    expect(calls).toHaveLength(1);
   });
 
   it("retries a download of the wrong size, then gives up", async () => {
@@ -487,6 +460,10 @@ describe("Scryfall requests' turns", () => {
     });
     return { client, sent };
   }
+  const expectSpaced = (sent: number[], count: number) => {
+    expect(sent).toHaveLength(count);
+    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+  };
 
   it("keeps requests sent one after another at least a second apart, the API's and the file host's alike", async () => {
     const machine = fakeMachine();
@@ -494,8 +471,7 @@ describe("Scryfall requests' turns", () => {
     await machine.run(async () => {
       for (const address of [url, sets, file, symbols]) await client.getJson(address);
     });
-    expect(sent).toHaveLength(4);
-    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+    expectSpaced(sent, 4);
   });
 
   it("keeps requests sent at the same moment at least a second apart", async () => {
@@ -505,8 +481,7 @@ describe("Scryfall requests' turns", () => {
     await machine.run(() =>
       Promise.all([url, sets, symbols].map((address) => client.getJson(address))),
     );
-    expect(sent).toHaveLength(3);
-    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+    expectSpaced(sent, 3);
   });
 
   it("keeps two processes' requests at least a second apart", async () => {
@@ -521,9 +496,7 @@ describe("Scryfall requests' turns", () => {
         }),
       ),
     );
-    const sent = [...first.sent, ...second.sent];
-    expect(sent).toHaveLength(6);
-    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
+    expectSpaced([...first.sent, ...second.sent], 6);
   });
 
   it("sends to a host that isn't Scryfall's without waiting for a turn", async () => {
