@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { marksAsRead } from "@/db/fold";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
+import { joinedMarketPrice, joinPrintingMarketPrices, printingMarketPrice } from "@/db/prices";
 import { causeWithCode, isTimedOut, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import {
@@ -55,7 +56,7 @@ import { promoKindWords } from "./promo-kinds";
 import { rarityWords } from "./rarity";
 import { reprintWords } from "./reprints";
 import { resultOrder, type ResultOrder } from "./order";
-import { representativeOrder } from "./representative";
+import { picksByMarketPrice, representativeOrder } from "./representative";
 import { setKindWords } from "./set-kinds";
 import { setWords } from "./sets";
 import { shopWords } from "./shops";
@@ -63,7 +64,14 @@ import { tagWords } from "./tags";
 import { specialFoilWords } from "./special-foils";
 import { statManaRuleWords } from "./stat-mana-rules";
 import { statWords } from "./stats";
-import { hasFittingCopy, readShops, shopsJson, shownShops, type SearchShop } from "./stock";
+import {
+  hasFittingCopy,
+  joinShownShops,
+  readShops,
+  shownShops,
+  shownShopsJson,
+  type SearchShop,
+} from "./stock";
 import { textPattern, textWords } from "./text";
 import { typeRuleWords } from "./type-rules";
 import {
@@ -200,6 +208,7 @@ export async function searchWithTimeLimit(
     };
     const found = await findCards(read, {
       fitting,
+      unique: displayOptions.unique,
       includeUnstocked: displayOptions.unstockedShown,
       preference,
       order,
@@ -488,6 +497,7 @@ function resultKey(unique: string): SQL {
 
 interface FindOptions {
   fitting: FittingSearch;
+  unique: string;
   includeUnstocked: boolean;
   preference: string | undefined;
   order: ResultOrder;
@@ -497,13 +507,39 @@ interface FindOptions {
 
 async function findCards(
   read: TimedRead,
-  { fitting, includeUnstocked, preference, order, page, pageSize }: FindOptions,
+  { fitting, unique, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   const matching = matchingAndFitting(fitting);
   const representative = representativeOrder(preference);
+  // The printing's market price (prices.ts), looked up once for a pick or an order by it:
+  // for every matching printing when the pick goes by it, or with unique:prints, where
+  // each is its own result. Else only the order needs it, so it's looked up for each
+  // result kept, one by one. Postgres guesses 200 results for any pick, so a join there
+  // looked each one up anyway, and slower: game:paper order:usd prefer:oldest took 520 ms
+  // that way, 440 ms this way.
+  const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
+  const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
+  const matchingPrices = joinPrintingMarketPrices(
+    sql`matching.scryfall_id`,
+    sql`SELECT scryfall_id FROM matching`,
+  );
+  const withStock = pricesMatching
+    ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${joinedMarketPrice} AS market_price
+        FROM matching ${matchingPrices}`
+    : sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
+  const keptPrice =
+    order.marketPrice && !pricesMatching
+      ? sql`, ${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`
+      : sql``;
+  // With unique:prints each printing is its own result, so there's none to pick.
+  const results =
+    unique === "prints"
+      ? withStock
+      : sql`SELECT DISTINCT ON (result) * FROM (${withStock}) AS matching
+          ORDER BY result, ${representative}`;
+  const isKept = sql`(results.in_stock OR ${includeUnstocked})`;
   const display = shownPrintingJson(sql`placed.scryfall_id`);
-  const pageShops = shownShops(sql`SELECT shown.result FROM shown`);
-  const shopsColumn = shopsJson(sql`placed.result`, fitting.area);
+  const pageShops = shownShops(sql`SELECT shown.result FROM shown`, fitting.area);
   return read(async (tx) => {
     const found = await rows<PageRow>(
       tx,
@@ -513,15 +549,11 @@ async function findCards(
         -- or with unique:prints the printing itself, or with unique:art an artwork's
         -- printing picked the same way. The pick puts a printing with a fitting copy
         -- first, so the result is in stock when the printing kept has one (stock.ts).
-        results AS (
-          SELECT DISTINCT ON (result) *
-          FROM (SELECT *, ${hasFittingCopy} AS in_stock FROM matching) AS matching
-          ORDER BY result, ${representative}
-        ),
+        results AS (${results}),
         -- With what the order looks up for each result (order.ts).
         kept AS (
-          SELECT ${order.columns} FROM results ${order.join}
-          WHERE results.in_stock OR ${includeUnstocked}
+          SELECT ${order.columns}${keptPrice} FROM results ${order.join}
+          WHERE ${isKept}
         ),
         shown AS (
           SELECT * FROM kept
@@ -538,12 +570,14 @@ async function findCards(
         -- only (shown-printings.ts, src/db/shops.ts).
         SELECT counted.total, counted.left_out,
           ${display} AS display, placed.in_stock,
-          ${shopsColumn} AS shops
+          ${shownShopsJson} AS shops
         FROM (
-          SELECT (SELECT count(*) FROM kept) AS total,
-            (SELECT count(*) FROM results) - (SELECT count(*) FROM kept) AS left_out
+          SELECT count(*) FILTER (WHERE ${isKept}) AS total,
+            count(*) FILTER (WHERE NOT ${isKept}) AS left_out
+          FROM results
         ) AS counted
         LEFT JOIN placed ON true
+        ${joinShownShops(sql`placed.result`)}
         ORDER BY placed.place`,
     );
     const cards = found.flatMap((row): SearchCard[] => {

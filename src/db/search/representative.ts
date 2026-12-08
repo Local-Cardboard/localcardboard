@@ -1,5 +1,4 @@
 import { sql, type SQL } from "drizzle-orm";
-import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { COLLECTOR_NUMBER_ORDER, collectorNumberColumns } from "./collector-numbers";
 import { defaultPrinting } from "./default-printing";
@@ -62,14 +61,17 @@ const NEWEST_KIND = [sql`released_at DESC`, sql`${IN_PROMO_SET} DESC`, ...SET_AN
 // By the printing's one market price, as usd reads it (nonfoil, else foil, else etched),
 // the cheapest or the dearest first, as Scryfall's usd-low and usd-high do; one with no
 // market price after every one with one, and equal ones by the default pick (#144;
-// research note §2, "prefer:usd-low, usd-high and cheapest:usd"). Looked up only for
-// these, not worked out in `matching` for every search; `matching.` keeps the lookup's
-// own scryfall_id from shadowing the printing's.
-const marketPrice = printingMarketPrice(sql`matching.scryfall_id`);
+// research note §2, "prefer:usd-low, usd-high and cheapest:usd"). The search looks the
+// price up as market_price only for these and order:usd, not for every search
+// (engine.ts).
 const BY_PRICE: Record<string, SQL[]> = {
-  "usd-low": [sql`${marketPrice} ASC NULLS LAST`, ...DEFAULT_STEPS],
-  "usd-high": [sql`${marketPrice} DESC NULLS LAST`, ...DEFAULT_STEPS],
+  "usd-low": [sql`market_price ASC NULLS LAST`, ...DEFAULT_STEPS],
+  "usd-high": [sql`market_price DESC NULLS LAST`, ...DEFAULT_STEPS],
 };
+
+export function picksByMarketPrice(preference: string | undefined): boolean {
+  return preference !== undefined && Object.hasOwn(BY_PRICE, preference);
+}
 
 const PREFERENCES: Record<string, SQL[]> = {
   best: DEFAULT_STEPS,

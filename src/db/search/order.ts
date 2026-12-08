@@ -1,5 +1,4 @@
 import { sql, type SQL } from "drizzle-orm";
-import { printingMarketPrice } from "@/db/prices";
 import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
 import type { Direction } from "@/lib/search/display-options";
@@ -14,6 +13,7 @@ interface Order {
   keys: SQL[];
   missing?: Missing;
   lookup?: Lookup;
+  marketPrice?: boolean;
   pick?: string;
   printing?: SQL;
 }
@@ -59,11 +59,6 @@ const colourPlace = sql`CASE WHEN ${isLand} THEN ${2 * COLOURS} + ${identityPlac
   WHEN ${frontColours} <> 0 THEN ${frontPlace}
   ELSE ${COLOURS} + ${identityPlace} END`;
 
-const COLOUR_PLACE: Lookup = {
-  column: sql`${colourPlace} AS colour_place`,
-  join: sql`JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = results.scryfall_id`,
-};
-
 const NAME_COLUMNS = [
   sql`${cardPrinting.foldedName} AS folded_name`,
   sql`${cardPrinting.name} AS name`,
@@ -72,10 +67,6 @@ const NAME_COLUMNS = [
 // Scryfall's name order (decision 55): folded_name ignores spaces, punctuation, accents
 // and capitals.
 const NAME = [sql`folded_name COLLATE "C"`, sql`name COLLATE "C"`];
-
-const MARKET_PRICE: Lookup = {
-  column: sql`${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`,
-};
 
 const LOWEST_SHOP_PRICE: Lookup = {
   column: sql`${lowestShopPrice} AS lowest_shop_price`,
@@ -138,13 +129,16 @@ const ORDERS: Record<string, Order> = {
     keys: [sql`spoiled_at`],
     printing: sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt}) AS spoiled_at`,
   },
-  color: { keys: [sql`colour_place`], lookup: COLOUR_PLACE },
+  // Worked out as each printing is read: looked up for each result after, it read every
+  // result's printing again (t:creature order:color 105,000 blocks, 31,000 this way).
+  color: { keys: [sql`colour_place`], printing: sql`${colourPlace} AS colour_place` },
   // Dearest market price first, a result with none below every one, and each card shown
-  // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145).
+  // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145). The
+  // search looks up market_price once, for the pick too (engine.ts).
   usd: {
     keys: [sql`market_price`],
     missing: "lowest",
-    lookup: MARKET_PRICE,
+    marketPrice: true,
     pick: "usd-low",
   },
   shopprice: { keys: [sql`lowest_shop_price`], lookup: LOWEST_SHOP_PRICE },
@@ -154,6 +148,7 @@ export interface ResultOrder {
   by: SQL;
   columns: SQL;
   join: SQL;
+  marketPrice: boolean;
   pick: string | undefined;
   printingColumns: SQL;
 }
@@ -169,8 +164,10 @@ export function resultOrder(order: string, direction: Direction): ResultOrder {
   if (!spec) throw new Error(`order:${order} has no order`);
   const nulls = NULLS[spec.missing ?? "last"][direction];
   const keys = spec.keys.map((key) => sql`${key} ${sql.raw(direction)} ${nulls}`);
+  // order:name's keys are name order already.
+  const byName = order === "name" ? [] : NAME;
   const by = sql.join(
-    [...keys, ...NAME, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
+    [...keys, ...byName, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
     sql`, `,
   );
   const { lookup } = spec;
@@ -178,6 +175,7 @@ export function resultOrder(order: string, direction: Direction): ResultOrder {
     by,
     columns: lookup ? sql`results.*, ${lookup.column}` : sql`results.*`,
     join: lookup?.join ?? sql``,
+    marketPrice: spec.marketPrice ?? false,
     pick: spec.pick,
     printingColumns: sql.join(
       [...NAME_COLUMNS, ...(spec.printing ? [spec.printing] : [])],

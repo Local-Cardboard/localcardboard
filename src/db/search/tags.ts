@@ -1,5 +1,4 @@
 import { sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { holdsControlCharacter } from "@/db/fold";
 import { cardPrinting, tag, tagging } from "@/db/schema";
 import type { TagKind } from "@/lib/scryfall/shapes";
@@ -24,15 +23,16 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
       AND ${tagging.tagId} IN (${searched}))`;
 }
 
-const tagged = alias(cardPrinting, "tagged");
-
+// Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
+// built once: IS TRUE keeps the IN a hashed list (as a join, Postgres walked the tags
+// again for every printing), and IS NOT NULL lets the list read the art taggings'
+// index. Finding the printings by ID instead read card_printing a second time
+// (atag:animal 430 ms, 340 ms this way).
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
-  return sql`${cardPrinting.scryfallId} IN (
-    SELECT ${tagged.scryfallId} FROM ${cardPrinting} AS tagged,
-      unnest(${tagged.illustrationIds}) AS picture (id)
-    WHERE picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
-      WHERE ${tagging.tagId} IN (${searched})))`;
+  return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
+    WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
+      WHERE ${tagging.tagId} IN (${searched}) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
 }
 
 // The IDs of the tags a term searches: those it names and every tag under them, down

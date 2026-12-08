@@ -22,7 +22,13 @@ export interface DigitalPrinting {
 }
 
 export type PrintingLineResult =
-  | { kind: "printing"; printing: StagedPrinting; hasTcgplayerProductId: boolean; set: string }
+  | {
+      kind: "printing";
+      printing: StagedPrinting;
+      hasTcgplayerProductId: boolean;
+      keywords: string[];
+      set: string;
+    }
   | { kind: "digital"; keywords: string[]; printing: DigitalPrinting }
   | { kind: "odd"; odd: Omit<OddRecord, "file"> };
 
@@ -82,12 +88,13 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
     printing: { id, json },
     // An etched-only printing has just the etched product ID, and that counts.
     hasTcgplayerProductId: printing.tcgplayer_id != null || printing.tcgplayer_etched_id != null,
+    keywords: printing.keywords,
     set: printing.set,
   };
 }
 
 type Counted =
-  | { kind: "printing"; set: string; hasTcgplayerProductId: boolean }
+  | { kind: "printing"; set: string; hasTcgplayerProductId: boolean; keywords: string[] }
   | { kind: "digital"; printing: DigitalPrinting; keywords: string[] };
 
 class CountedValues {
@@ -113,6 +120,7 @@ export class PrintingTally {
   readonly odd = new OddRecordList();
   digitalPrintings: DigitalPrinting[] = [];
   private readonly setCodeCounts = new CountedValues();
+  private readonly paperKeywordCounts = new CountedValues();
   private readonly digitalKeywordCounts = new CountedValues();
   private readonly firstLines = new Map<string, number>();
   private readonly oddLines = new Map<string, number>();
@@ -125,6 +133,10 @@ export class PrintingTally {
 
   get setCodes(): ReadonlySet<string> {
     return this.setCodeCounts.values();
+  }
+
+  get paperKeywords(): ReadonlySet<string> {
+    return this.paperKeywordCounts.values();
   }
 
   get digitalKeywords(): ReadonlySet<string> {
@@ -195,6 +207,7 @@ export class PrintingTally {
     this.kept += by;
     if (!counted.hasTcgplayerProductId) this.withoutTcgplayerProductId += by;
     this.setCodeCounts.add(counted.set, by);
+    for (const keyword of counted.keywords) this.paperKeywordCounts.add(keyword, by);
   }
 
   summary() {
@@ -241,7 +254,8 @@ type PassedLine = Exclude<PrintingLineResult, { kind: "odd" }>;
 
 function countedOf(result: PassedLine): Counted {
   if (result.kind === "digital") return result;
-  return { kind: "printing", set: result.set, hasTcgplayerProductId: result.hasTcgplayerProductId };
+  const { set, hasTcgplayerProductId, keywords } = result;
+  return { kind: "printing", set, hasTcgplayerProductId, keywords };
 }
 
 // What the import would store of a line, as text that is the same when what is stored

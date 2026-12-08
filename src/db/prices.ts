@@ -224,17 +224,30 @@ export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: S
     WHERE ${meets})) IS TRUE`;
 }
 
-export function marketPricesByFinish(finishes: readonly Finish[]): SQL {
+// Each printing's one market price, as printingMarketPrice reads it, for the printings
+// `among` lists, joined to the printing `scryfallId` as joinedMarketPrice. Postgres reads
+// every price once for a long list and looks each printing up for a short one.
+// printingMarketPrice on each of game:paper's 100,000 printings read 630,000 buffers;
+// this reads 3,400.
+export function joinPrintingMarketPrices(scryfallId: SQL, among: SQL): SQL {
+  const prices = marketPricesByFinish(PRINTING_PRICE_ORDER, among);
+  return sql`LEFT JOIN ${prices} AS market ON market.scryfall_id = ${scryfallId}`;
+}
+
+export const joinedMarketPrice: SQL = sql`market.price`;
+
+export function marketPricesByFinish(finishes: readonly Finish[], among?: SQL): SQL {
   const finishList = sql.join(
     finishes.map((finish) => sql`${finish}`),
     sql`, `,
   );
   const inOrder = finishes.map((finish) => sql`min(price) FILTER (WHERE finish = ${finish})`);
   const prices = sql.join(inOrder, sql`, `);
+  const listed = among ? sql` AND scryfall_id IN (${among})` : sql``;
   return sql`(
     SELECT scryfall_id, COALESCE(${prices}) AS price
     FROM card_price
-    WHERE provider = ${PROVIDER} AND finish IN (${finishList})
+    WHERE provider = ${PROVIDER} AND finish IN (${finishList})${listed}
     GROUP BY scryfall_id
   )`;
 }

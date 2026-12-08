@@ -1,4 +1,4 @@
-import { and, inArray, isNull, sql } from "drizzle-orm";
+import { and, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
 import type {
   DigitalPrinting,
@@ -133,6 +133,7 @@ export async function saveSnapshot(
     printings: cardFile ? await merge(PRINTING_TABLE) : null,
     ...(cardFile
       ? await rebuildFromPrintings(tx, {
+          paperKeywords: cardFile.paperKeywords,
           digitalKeywords: cardFile.digitalKeywords,
           digitalPrintings: cardFile.digitalPrintings,
           oddIds,
@@ -218,24 +219,35 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
 
 export async function rebuildFromPrintings(
   db: Db,
-  cardFile: Pick<PrintingTally, "digitalKeywords" | "digitalPrintings"> & { oddIds: string[] },
+  cardFile: Pick<PrintingTally, "digitalKeywords" | "digitalPrintings"> &
+    Partial<Pick<PrintingTally, "paperKeywords">> & { oddIds: string[] },
 ): Promise<{ keywords: number; digitalKept: number }> {
+  const { paperKeywords, digitalKeywords, oddIds } = cardFile;
+  // A held paper printing's keywords are those its line listed, unless the line was odd
+  // and its row kept as stored. Reading only those rows skips decompressing every
+  // printing's data, 3.7 GB a run. With no `paperKeywords`, every held row is read.
+  const rowsToRead = paperKeywords && inArray(cardPrinting.scryfallId, oddIds);
   return {
-    keywords: await rebuildKeywords(db, [...cardFile.digitalKeywords]),
-    digitalKept: await rebuildDigitalPrintings(db, cardFile.digitalPrintings, cardFile.oddIds),
+    keywords: await rebuildKeywords(db, [...(paperKeywords ?? []), ...digitalKeywords], rowsToRead),
+    digitalKept: await rebuildDigitalPrintings(db, cardFile.digitalPrintings, oddIds),
   };
 }
 
-async function rebuildKeywords(db: Db, digitalKeywords: string[]): Promise<number> {
-  const digital = JSON.stringify(digitalKeywords);
+async function rebuildKeywords(
+  db: Db,
+  keywords: string[],
+  rowsToRead: SQL | undefined,
+): Promise<number> {
+  const listed = JSON.stringify([...new Set(keywords)]);
+  const held = and(isNull(cardPrinting.missingSince), rowsToRead);
   await db.delete(cardKeyword);
   return countChanged(
     db,
     sql`INSERT INTO ${cardKeyword} (keyword)
       SELECT jsonb_array_elements_text(${cardPrinting.data}->'keywords') FROM ${cardPrinting}
-      WHERE ${isNull(cardPrinting.missingSince)}
+      WHERE ${held}
       UNION
-      SELECT jsonb_array_elements_text(${digital}::text::jsonb)
+      SELECT jsonb_array_elements_text(${listed}::text::jsonb)
       RETURNING 1`,
   );
 }
