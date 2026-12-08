@@ -181,7 +181,7 @@ describe("a doc's names", () => {
   });
 
   it("finds a missing script in a fenced command, with its file and line", () => {
-    const file = ".claude/skills/example/SKILL.md";
+    const file = "docs/agents/example.md";
     const text = [
       "# Example",
       "",
@@ -488,7 +488,6 @@ describe("the docs' names", () => {
     "src/components/INDEX.md",
     ...filesUnder("docs/agents"),
     ...filesUnder("docs/adr"),
-    ...filesUnder(".claude/skills"),
   ].filter((path) => path.endsWith(".md") && existsSync(path));
   const references = docs.flatMap((path) => docReferences(path, readFileSync(path, "utf8")));
   const declaredByFile = new Map(
@@ -524,6 +523,5 @@ describe("the docs' names", () => {
     expect(read.some((reference) => reference.startsWith("docs/architecture.md: "))).toBe(true);
     expect(read.some((reference) => reference.startsWith("docs/agents/"))).toBe(true);
     expect(read.some((reference) => reference.startsWith("docs/adr/"))).toBe(true);
-    expect(read.some((reference) => reference.startsWith(".claude/skills/"))).toBe(true);
   });
 });

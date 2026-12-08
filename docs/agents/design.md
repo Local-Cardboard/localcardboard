@@ -28,7 +28,6 @@ The first fresh start's file, "Local Cardboard – Fresh start" (`01M7M0ZZZG5YC3
 - **Ronny leads.** He decides what is drawn next, and picks and approves.
 - **A component starts from shadcn's.** Draw the shadcn component in Paper and restyle it there. The code takes it with `npx shadcn add`.
 - **Several builders can share a board, one node each.** When two builders change the same node, the later write wins with no warning (tested Nov 19, 2026). Give each builder its own cards or frames.
-- **A three-vendor review** runs when Ronny says "council" (`.claude/skills/council/SKILL.md`).
 - **Versions side by side** are drawn only when Ronny asks, each on a board of its own.
 
 ## A Paper board states behaviour

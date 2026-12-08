@@ -33,7 +33,6 @@ const ROOTS = [
   "src",
   "test",
   "docs/agents",
-  ".claude/skills",
   "AGENTS.md",
   "DESIGN.md",
   "README.md",

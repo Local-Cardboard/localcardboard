@@ -1,8 +1,8 @@
 # Frontend
 
-Read [the design rules](../../DESIGN.md) before changing anything a player or shop sees. Build UI by the [design-system skill](../../.claude/skills/design-system/SKILL.md). Use the [Paper guide](design.md) for boards and the [council skill](../../.claude/skills/council/SKILL.md) for a scored three-vendor review.
+Read [the design rules](../../DESIGN.md) before changing anything a player or shop sees. Use the [Paper guide](design.md) for boards.
 
-- Before writing HTML, CSS or client-side JavaScript, look the task up with the [Modern Web Guidance skill](../../.claude/skills/modern-web-guidance/SKILL.md). A guide decides only what these sources leave open, in this order:
+- Before writing HTML, CSS or client-side JavaScript, look the task up in Chrome's Modern Web Guidance with `npm run -s web:guidance -- search "<words>"`, then `retrieve <id>`. Never use the package's own `npx` command, which downloads the latest release and sends each query to Google. A guide decides only what these sources leave open, in this order:
   - **Components:** shadcn/ui, then ui-sdk (decision 89).
   - **Looks:** `DESIGN.md`.
   - **Motion:** the transitions.dev skills (`transitions-dev`, `transitions-polish`, `transitions-pro`). Emil Kowalski's `choreograph` and `gestures` cover what those leave out, and lose to them where they disagree.

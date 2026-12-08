@@ -243,7 +243,7 @@ jobs:
       # Every search text in a bound, through the reader, the writer and the
       # display options' set and clear. Run when the code the proof loads
       # changes, when tsconfig.json, .nvmrc or this workflow changes, and when
-      # there is no base to compare with (prove-search-text skill).
+      # there is no base to compare with.
       - name: Prove search text
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text

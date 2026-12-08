@@ -103,7 +103,7 @@ describe("the ADRs", () => {
   }
 
   const files = [
-    ...["src", "test", "docs", "drizzle", ".claude/skills", ".github"].flatMap(filesUnder),
+    ...["src", "test", "docs", "drizzle", ".github"].flatMap(filesUnder),
     ...readdirSync(".").filter((name) => /\.(md|ts|mjs)$/.test(name)),
   ].filter(
     (path) =>

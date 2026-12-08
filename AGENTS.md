@@ -13,7 +13,7 @@ Use the words in the [glossary](GLOSSARY.md). Write docs and comments in plain, 
 - Architecture, hosting or a decision: [architecture](docs/architecture.md).
 - Shop stock, card images, Scryfall, MTGJSON or Moxfield: [data sources](docs/agents/data-sources.md).
 - Imports, migrations or SQL: [database](docs/agents/database.md). Search syntax: [search words](docs/agents/search-words.md).
-- UI: the [design-system skill](.claude/skills/design-system/SKILL.md), [design rules](DESIGN.md), [component index](src/components/INDEX.md) and [frontend](docs/agents/frontend.md). Paper boards: [designing with Ronny](docs/agents/design.md).
+- UI: the [design rules](DESIGN.md), [component index](src/components/INDEX.md) and [frontend](docs/agents/frontend.md). Paper boards: [designing with Ronny](docs/agents/design.md).
 - Tests: [testing](docs/agents/testing.md).
 - Pushing, reviewing or merging: [Git and CI](docs/agents/git.md).
 - Session handoffs: [memory](docs/agents/memory.md).
