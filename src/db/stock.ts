@@ -458,6 +458,7 @@ interface CardsStock {
   firstShopLeftOut: string | null;
 }
 
+// @internal Tests read a list of cards' stock with it; the deck check runs cardsStockJson.
 export async function cardsStock(
   db: Db,
   cardKeys: readonly string[],

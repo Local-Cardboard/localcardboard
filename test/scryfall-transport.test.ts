@@ -735,15 +735,26 @@ describe("a test that forgot its fake network", () => {
     expect(tried).toEqual([]);
   });
 
-  // Runs npm run scryfall:get with `env`, and test/scryfall-tripwire.ts standing in the
-  // command for the spies above.
-  const scryfallGet = (env: NodeJS.ProcessEnv) =>
-    promisify(execFile)(
+  // Runs a command that asks Scryfall for its symbols through the client, with `env`, and
+  // test/scryfall-tripwire.ts standing in the command for the spies above.
+  const sendFromCommand = async (env: NodeJS.ProcessEnv) => {
+    const folder = await mkdtemp(join(tmpdir(), "scryfall-command-"));
+    onTestFinished(() => rm(folder, { recursive: true }));
+    const command = join(folder, "command.mjs");
+    await writeFile(
+      command,
+      `import { createHttpClient } from ${JSON.stringify(resolve("src/lib/http-client/index.ts"))};
+await createHttpClient()
+  .getJson("https://api.scryfall.com/symbology")
+  .catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+`,
+    );
+    return promisify(execFile)(
       resolve("node_modules/.bin/tsx"),
-      [
-        ...["--import", resolve("test/scryfall-tripwire.ts")],
-        ...[resolve("src/tools/scryfall-get.ts"), "https://api.scryfall.com/symbology"],
-      ],
+      ["--import", resolve("test/scryfall-tripwire.ts"), command],
       { env },
     ).then(
       () => ({ status: 0, stderr: "" }),
@@ -752,11 +763,12 @@ describe("a test that forgot its fake network", () => {
         stderr: failure.stderr,
       }),
     );
+  };
 
   it("fails in a command a test runs, too", { timeout: 30_000 }, async () => {
-    expect(await scryfallGet(process.env)).toEqual({
+    expect(await sendFromCommand(process.env)).toEqual({
       status: 1,
-      stderr: `scryfall:get: ${refusal}\n`,
+      stderr: `${refusal}\n`,
     });
   });
 
@@ -766,12 +778,12 @@ describe("a test that forgot its fake network", () => {
     "fails in a command a test runs with an environment of its own",
     { timeout: 30_000 },
     async () => {
-      expect(await scryfallGet({ NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH })).toEqual(
-        {
-          status: 1,
-          stderr: `scryfall:get: ${refusal}\n`,
-        },
-      );
+      expect(
+        await sendFromCommand({ NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH }),
+      ).toEqual({
+        status: 1,
+        stderr: `${refusal}\n`,
+      });
     },
   );
 

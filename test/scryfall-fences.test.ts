@@ -11,7 +11,6 @@ const TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
 const ADDRESSES: Record<string, string> = {
   [PACE]: "the hosts it paces",
   "src/lib/scryfall/api.ts": "the API's address, which its requests to the client are built on",
-  "src/lib/scryfall/search.ts": "the search's address, sent through the client",
   "src/db/search/printing-nicknames.ts": "a printing's link on scryfall.com, compared in SQL",
 };
 
@@ -23,9 +22,7 @@ const TEST_ADDRESSES: Record<string, string> = {
   "test/probe-scryfall-headers.ts": "loads the fake Scryfall before opening the request",
   "test/scryfall-client.test.ts": "the client's requests, answered by fakes and stand-ins",
   "test/scryfall-fixtures.ts": "the fake Scryfall's addresses",
-  "test/scryfall-get.test.ts": "what npm run scryfall:get is given, answered by the fake",
   "test/scryfall-pace.test.ts": "the hosts the pace counts as Scryfall's",
-  "test/scryfall-search.test.ts": "the search's address, answered by fakes",
   "test/scryfall-transport.test.ts": "the transport's requests, to stand-ins or refused",
   "test/scryfall-waiting-command.ts": "the stand-in's certificate and the request it answers",
   "test/tag-fixtures.ts": "the fake Scryfall's tag file addresses",
@@ -114,17 +111,12 @@ function startsThreads(path: string, source: string): boolean {
 
 describe("Scryfall's fences", () => {
   it("read the code under src, the scripts and the configs", () => {
-    expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/scryfall-search.ts"]));
+    expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/pre-push.ts"]));
     expect(allCode).toEqual(
       expect.arrayContaining([CLIENT, "oxlint.config.ts", ".github/ci-failure-alert.ts"]),
     );
     expect(files).toEqual(
-      expect.arrayContaining([
-        "package.json",
-        "src/tools/lcb-verify.sh",
-        "oxlint-local-rules.mjs",
-        "src/tools/build-commissioner-woff2.py",
-      ]),
+      expect.arrayContaining(["package.json", "src/tools/lcb-verify.sh", "oxlint-local-rules.mjs"]),
     );
   });
 

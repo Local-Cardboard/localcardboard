@@ -61,6 +61,7 @@ interface Answers {
 // "A-Sorcerer Class": Arena's rebalanced card, which shops sell as the paper card.
 const REBALANCED = /^A-/i;
 
+// @internal Tests look up written cards with it; the deck check runs writtenCards.
 export async function findWrittenCards(
   db: Db,
   entries: readonly WrittenEntry[],

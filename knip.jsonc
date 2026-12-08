@@ -22,7 +22,7 @@
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{branch-prune,ci-usage,pre-push,scryfall-get,scryfall-search,searchd-snapshot,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
+    "src/tools/{pre-push,searchd-snapshot,suggest-bench,suggest-eval}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
@@ -58,8 +58,6 @@
     // The local Postgres test lock and the prover's record lock take the system's flock
     // (src/tools/machine-lock.ts).
     "flock",
-    // ci:usage reads the bill from Blacksmith's own CLI, installed apart from the repo.
-    "blacksmith",
   ],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
