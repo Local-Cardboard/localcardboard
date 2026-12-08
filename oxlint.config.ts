@@ -45,7 +45,7 @@ const syntax = (...more: Selector[]): ["error", ...Selector[]] => [
 ];
 
 const FETCH_MESSAGE =
-  'Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits. Browser code, in a module that starts with "use client", calls the bare fetch with one of our own routes, such as fetch("/api/suggest").';
+  "Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
 
 const NETWORK_MESSAGE =
   "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in the transports, src/lib/http-client/moxfield.ts and scryfall-transport.ts.";

@@ -8,8 +8,8 @@
 //   node .github/ci-failure-alert.ts file --dry-run prints the GraphQL, sends nothing
 // The name is the issue's title. While an issue with that title is open, the same failure
 // adds nothing: an issue is never a log that comments keep adding to (docs/agents/linear.md).
-// It lives beside its workflow, not in src: it never runs in the app, and src's server code
-// may not call fetch (decision 155), while the app's HTTP client only reads.
+// It lives beside its workflow, not in src: it never runs in the app, and code in src/
+// may not call fetch directly (oxlint.config.ts), while the app's HTTP client only reads.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";

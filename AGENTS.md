@@ -1,6 +1,6 @@
 # Local Cardboard
 
-Local Cardboard helps Magic players find a card in stock at a local game shop and sends them to the shop, starting in Tulsa.
+Local Cardboard helps Magic players find a card in stock at a local game shop and sends them to the shop, starting in Tulsa. This repository holds the backend: PostgreSQL + PostGIS, imports, card search, deck checking, `/api/suggest`, and the Rust search daemon. The player-facing UI lives in a separate repository.
 
 Install dependencies with `bun install --frozen-lockfile`. Install a system package with `sudo agent-pkg-install <name>`, which runs pacman without a password.
 

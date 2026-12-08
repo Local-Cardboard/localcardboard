@@ -54,8 +54,8 @@ Use only these labels. Pick exactly one from each group.
 | Group | Labels |
 | --- | --- |
 | `Type` | `Bug` (something is wrong), `Feature` (something new for players or shops), `Improvement` (anything else, such as tooling, docs, speed or clean-up) |
-| `Area` | `search`, `stock`, `shops`, `design`, `docs`, `tooling`, `imports` |
-| `Visibility` | `player-visible` (a player sees the change, in a screen, its words, search results or the design), `backend` (no player sees it: internal code, data, tests or tooling) |
+| `Area` | `search`, `stock`, `shops`, `docs`, `tooling`, `imports` |
+| `Visibility` | `player-visible` (a player sees the change, in search results, stock, suggestions or deck checks), `backend` (no player sees it: internal code, data, tests or tooling) |
 
 Two flags are added only when they apply:
 
@@ -73,7 +73,7 @@ The team template is `Agent finding`. Write the description in this shape, with 
 
 **Why it matters:** <who notices, and what breaks or slows down>
 
-**Done when:** <a check anyone can run: a test, a command or a page>
+**Done when:** <a check anyone can run: a test, a command or an endpoint>
 
 **Found while:** <LCB-n or PR #n, and the T3 thread>. Filed by: <Claude, Codex or Antigravity>
 

@@ -31,7 +31,6 @@ const rule = (name: string) => new RegExp(`^${name.replace(/[()]/g, "\\$&")}`);
 const inSql = (text: string) =>
   `export const q = (sql: (s: TemplateStringsArray) => unknown) => sql\`${text}\`;`;
 
-const COMPOSITE = "src/components/shop-stock.tsx";
 const APP_MODULE = "src/app/shops/read-shops.ts";
 
 const IMPORT_RUN = "Record import runs through runImport (src/db/import-run.ts)";
@@ -217,13 +216,10 @@ const exportsOf: Probe[] = [
 ];
 
 const HTTP = "Fetch through createHttpClient (src/lib/http-client/index.ts)";
-const BARE_FETCH =
-  'Browser code, in a module that starts with "use client", calls the bare fetch with one of our own routes';
 const NETWORK =
   "Node's network modules stay in the transports, src/lib/http-client/moxfield.ts and scryfall-transport.ts";
 const TRANSPORT = "(src/lib/moxfield/deck.ts): it keeps calls more than a second apart";
 const COMMAND = "Go through runImportCommand (src/imports/command.ts)";
-const USE_CLIENT = '"use client";\n';
 
 const globalFetch = [
   'export const get = () => fetch("https://api.example.invalid/sets");',
@@ -292,25 +288,8 @@ const otherFetch = [
   "export const load = (a: { fetch: () => void }, b: { fetch: () => void }) => (window ? a : b).fetch();",
   'const n = self.window ? navigator : globalThis;\nexport const beacon = () => n.sendBeacon("x");',
 ];
-const ownRoutes = [
-  'export const suggest = () => fetch("/api/suggest?q=bolt");',
-  "export const suggest = (q: string) => fetch(`/api/suggest?q=${q}`);",
-  'export const suggest = (signal: AbortSignal) => fetch("/api/suggest?q=bolt", { signal });',
-];
-const otherAddresses = [
-  'export const get = () => fetch("https://api.example.invalid/sets");',
-  "export const get = (id: string) => fetch(`https://api.example.invalid/cards/${id}`);",
-  // A second slash or a backslash starts another host, and a tab or newline is dropped.
-  'export const get = () => fetch("//api.example.invalid/sets");',
-  'export const get = () => fetch("/\\\\api.example.invalid/sets");',
-  'export const get = () => fetch("/\\t/api.example.invalid/sets");',
-  "export const get = (path: string) => fetch(`/${path}`);",
-  "export const get = (url: string) => fetch(url);",
-  "export const get = fetch;",
-  'export const suggest = () => window.fetch("/api/suggest?q=bolt");',
-];
 const localFetch = 'export const get = () => fetch("http://127.0.0.1:3000/");';
-const clientModules = ["src/components/name-search.tsx", "src/app/decks/deck-form.tsx"];
+const relativeFetch = 'export const suggest = () => fetch("/api/suggest?q=bolt");';
 
 const networkImports = [
   'import { request } from "node:https";\nexport const send = request;',
@@ -386,22 +365,17 @@ const requests: Probe[] = [
     globalFetch.map((code) => `"use server";\n${code}`),
     [HTTP],
   ),
-  ...probes(["src/app/decks/read-deck.ts", COMPOSITE], globalFetch, [HTTP]),
+  ...probes("src/app/decks/read-deck.ts", globalFetch, [HTTP]),
   ...probes(
     ["src/lib/mtgjson/files.ts", "src/imports/prices.ts"],
     [...throughGlobalObject, ...otherRequests],
     [HTTP],
   ),
   ...probes(
-    clientModules,
-    ownRoutes.map((code) => USE_CLIENT + code),
+    "src/app/decks/read-deck.ts",
+    [relativeFetch, `"use client";\n${relativeFetch}`],
+    [HTTP],
   ),
-  ...probes(
-    clientModules,
-    [...otherAddresses, ...throughGlobalObject, ...otherRequests].map((code) => USE_CLIENT + code),
-    [BARE_FETCH],
-  ),
-  ...probes(COMPOSITE, ownRoutes, [HTTP]),
   ...probes("src/tools/dev-server.ts", [localFetch], [HTTP]),
   ...probes("src/lib/scryfall/search.ts", otherFetch),
   ...probes("src/lib/http-client/index.ts", [localFetch]),

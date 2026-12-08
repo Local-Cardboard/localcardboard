@@ -101,30 +101,11 @@ const restrictedSyntax = {
 // unlike ESLint's it follows a chain of any global objects (globalThis.window.fetch),
 // sees through a TypeScript wrapper or a ?. chain, reads destructuring, and follows a
 // const that keeps a global object and a ?:, ?? or || whose every side is the same one.
-// A name may be a global's member, navigator.sendBeacon, found the same ways. In a
-// module that starts with "use client", which runs in the browser, it allows a call to
-// the bare name with one of our own routes, fetch("/api/suggest") (decision 155).
+// A name may be a global's member, navigator.sendBeacon, found the same ways.
 const TYPE_NODES = new Set(
   "TSTypeReference TSInterfaceHeritage TSClassImplements TSTypeQuery TSQualifiedName".split(" "),
 );
 const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"]);
-// A path on this site. A second slash or a backslash would start another host
-// (//api.scryfall.com), and the browser drops a tab or newline before reading it.
-const OWN_ROUTE = /^\/[^/\\]/;
-const DROPPED = /[\t\n\r]/g;
-
-function callsOwnRoute(identifier) {
-  const { parent } = identifier;
-  if (parent.type !== "CallExpression" || parent.callee !== identifier) return false;
-  const [address] = parent.arguments;
-  const text =
-    address?.type === "Literal"
-      ? address.value
-      : address?.type === "TemplateLiteral"
-        ? address.quasis[0].value.cooked
-        : undefined;
-  return typeof text === "string" && OWN_ROUTE.test(text.replace(DROPPED, ""));
-}
 
 const restrictedGlobals = {
   meta: { type: "suggestion", schema: listOf({ name: TEXT, message: TEXT }) },
@@ -199,7 +180,6 @@ const restrictedGlobals = {
 
     return {
       Program(node) {
-        const browser = node.body.some((statement) => statement.directive === "use client");
         const scope = sourceCode.getScope(node);
         const references = [
           ...scope.variables
@@ -209,7 +189,6 @@ const restrictedGlobals = {
         ];
         for (const { identifier } of references) {
           if (TYPE_NODES.has(identifier.parent.type)) continue;
-          if (browser && callsOwnRoute(identifier)) continue;
           const path = take(identifier, identifier.name, "");
           if (path !== undefined) follow(identifier, path);
         }

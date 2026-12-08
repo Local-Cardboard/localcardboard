@@ -4,13 +4,13 @@
 | --- | --- |
 | **Status** | Draft. Milestones 0–3 (scaffold, shops, card data, prices), M8 (search) and M10 (deepening) are merged. Linear team LCB tracks what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 7, 2026 |
+| **Last updated** | Dec 8, 2026 |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
 ## 1. Context and scope
 
-Local Cardboard shows Magic: The Gathering players which local game shops have a card in stock, then sends them to the shop to buy it. The pilot covers Tulsa-area shops, and the design works nationwide without changes.
+Local Cardboard shows Magic: The Gathering players which local game shops have a card in stock, then sends them to the shop to buy it. The pilot covers Tulsa-area shops, and the architecture works nationwide without changes. This repository holds the backend: PostgreSQL + PostGIS, imports, card search, deck checking, the Rust search daemon, and the Next.js API host (`/api/suggest`). The player-facing UI lives in a separate repository.
 
 - **Players** search for a card and see which counted shops stock it, at what price and condition. Searching needs no account.
 - **Shops** supply stock through a route they agree to, and get the foot traffic.
@@ -43,9 +43,10 @@ It depends on Scryfall for card data, search syntax and card images, on MTGJSON 
 ```mermaid
 flowchart LR
     Player([Player]) -->|search, browse| CF[Cloudflare free plan<br/>CDN, SSL, DDoS]
-    CF --> Web[Next.js app<br/>search, card pages]
-    Web -->|search, autocomplete| Searchd[Rust search daemon<br/>mmap snapshot, Unix socket]
-    Web -->|fallback, card pages| DB[(PostgreSQL + PostGIS<br/>cards, tags, shops, stock, prices)]
+    CF --> UI[UI app<br/>separate repository]
+    UI --> API[Backend server<br/>search, deck check, /api/suggest]
+    API -->|search, autocomplete| Searchd[Rust search daemon<br/>mmap snapshot, Unix socket]
+    API -->|fallback, stock, deck check| DB[(PostgreSQL + PostGIS<br/>cards, tags, shops, stock, prices)]
     Import[Nightly import jobs] --> DB
     Import -->|npm run searchd:snapshot| Searchd
     Scryfall[(Scryfall bulk data<br/>cards, tags)] --> Import
@@ -55,16 +56,16 @@ flowchart LR
     Player -->|buys in person| Shop([Local shop])
 
     subgraph Vultr["Vultr server, Dallas (size not chosen)"]
-        Web
+        API
         Searchd
         DB
         Import
     end
 ```
 
-Cloudflare serves a cached page when it can, and otherwise the app renders from our own Postgres. Search and name suggestions can route to a local Rust search daemon instead, which reads a memory-mapped snapshot of Postgres ([decision 159](adr/0159-rust-search-daemon.md)). It runs the 235 benchmark searches in 528 ms end to end (407 ms inside the daemon) where Postgres takes 45.5 s, serves 3,241 raw searches a second across 64 clients, and peaks at 78.9 MiB RSS. `LCB_SEARCH_SOCKET` enables it. When unset, Postgres answers everything. When the daemon cannot answer, Postgres falls back unless `LCB_SEARCH_FALLBACK` is `off`. A full snapshot build takes 8.8 s, a stock-only update takes 0.16 s, and the daemon swaps snapshots without a restart. Nothing waits on Scryfall, MTGJSON or a shop at search time, and search never calls Scryfall ([decision 58](adr/0058-search-never-calls-scryfall.md)). Card images are the one thing a browser loads from Scryfall, per its rules ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The search area sits beside the search text, never inside it, so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)).
+The player-facing UI lives in a separate repository. This repository provides the backend server, database, imports, and search engine. Search and name suggestions can route to a local Rust search daemon instead of Postgres, which reads a memory-mapped snapshot of Postgres ([decision 159](adr/0159-rust-search-daemon.md)). It runs the 235 benchmark searches in 528 ms end to end (407 ms inside the daemon) where Postgres takes 45.5 s, serves 3,241 raw searches a second across 64 clients, and peaks at 78.9 MiB RSS. `LCB_SEARCH_SOCKET` enables it. When unset, Postgres answers everything. When the daemon cannot answer, Postgres falls back unless `LCB_SEARCH_FALLBACK` is `off`. A full snapshot build takes 8.8 s, a stock-only update takes 0.16 s, and the daemon swaps snapshots without a restart. Nothing waits on Scryfall, MTGJSON or a shop at search time, and search never calls Scryfall ([decision 58](adr/0058-search-never-calls-scryfall.md)). Card images are the one thing a browser loads from Scryfall, per its rules ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The search area sits beside the search text, never inside it, so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)).
 
-GitHub Actions builds and deploys, which keeps memory-heavy Next.js builds off the server.
+GitHub Actions builds and deploys, which keeps builds off the server.
 
 ## 4. Stock ingestion (M4)
 
@@ -140,10 +141,10 @@ Ordered by likely impact.
 1. **Stock freshness depends on shops.** A stale "in stock" sends a player to a shop for nothing, so every stock line shows when it was last updated.
 2. **One server.** An import spike or a crash takes the site, database and imports down together. Accepted for the pilot (§8).
 3. **Fee legality rests on our own reading.** A shop fee still needs a check against the Fan Content Policy and TCGplayer's terms.
-4. **Memory may be tight** with Postgres, Next.js and imports on one server ([decision 3](adr/0003-one-vultr-server-in-dallas.md)). Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.
+4. **Memory may be tight** with Postgres, the backend server and imports on one server ([decision 3](adr/0003-one-vultr-server-in-dallas.md)). Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.
 5. **Scryfall's rules can change.** Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". The site sells nothing to players. Imports fail loudly on a format change ([decision 39](adr/0039-shape-checks-and-odd-records.md)).
 6. **Community tags can be wrong or vandalised.** Hide a bad tag by its ID.
-7. **Scryfall's Jan 1, 2027 image change** drops the JPEG sizes and PNG hotlinking. Screens use the WebP `thumb`, `grid` and `display` images.
+7. **Scryfall's Jan 1, 2027 image change** drops the JPEG sizes and PNG hotlinking. Picture links use the WebP `thumb`, `grid` and `display` images.
 8. **MTGJSON's `csv/` folder isn't on its downloads page** ([decision 43](adr/0043-mtgjson-csv-folder-nightly.md)). If it moves, prices go stale until M7's alert reports it.
 9. **Moxfield's API can change or vanish** without notice. A failed check tells the player to paste the deck list.
 10. **Hosting and pricing figures** were checked Oct 27, 2026 and will drift.
