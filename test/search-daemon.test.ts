@@ -1,5 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +15,12 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { snapshotPlan } from "@/db/search/closed-sql";
-import { closeSearchDaemons } from "@/db/search/daemon-client";
+import {
+  closeSearchDaemons,
+  SearchDaemon,
+  type Send,
+  type Tables,
+} from "@/db/search/daemon-client";
 import { DaemonConnection } from "@/db/search/daemon-connection";
 import { daemonWords } from "@/db/search/daemon-search";
 import { search, searchWithTimeLimit, WORD_GROUPS, type SearchRequest } from "@/db/search/engine";
@@ -47,6 +60,8 @@ const noPostgres = drizzle({ client: unreachable });
 const sol = idIn(suggestCardLines, "Sol Ring");
 const counterspell = idIn(suggestCardLines, "Counterspell");
 const SOL_RING_STOCK = { scryfallId: sol, quantity: 2, shopPrice: "2.50" };
+
+const GENERATION = /^[0-9a-f]{64}$/;
 
 let database: TestDatabase;
 
@@ -148,7 +163,7 @@ describe("with a socket no daemon listens on", () => {
 
 describe("with a daemon that takes requests and never answers", () => {
   it("falls back to Postgres before the daemon sends its tables", async () => {
-    await withSilentDaemon(false, async () => {
+    await withSilentDaemon(undefined, async () => {
       const request = { text: "sol ring", area: tulsaArea };
       const found = await searchWithTimeLimit(database.db, request, 800);
       expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
@@ -157,7 +172,7 @@ describe("with a daemon that takes requests and never answers", () => {
   });
 
   it("falls back to Postgres after the daemon sends its tables", async () => {
-    await withSilentDaemon(true, async () => {
+    await withSilentDaemon(TABLES_REPLY, async () => {
       const request = { text: "sol ring", area: tulsaArea };
       const found = await searchWithTimeLimit(database.db, request, 800);
       expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
@@ -166,7 +181,7 @@ describe("with a daemon that takes requests and never answers", () => {
   });
 
   it("falls back to Postgres for a suggestion in its 200 ms", async () => {
-    await withSilentDaemon(true, async () => {
+    await withSilentDaemon(TABLES_REPLY, async () => {
       const answer = await suggestAnswer(await answerSuggest(database.db, suggestRequest("sol")));
       expect(answer).toEqual({
         caching: "public, max-age=3600",
@@ -179,15 +194,36 @@ describe("with a daemon that takes requests and never answers", () => {
   it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     const request = { text: "sol ring", area: tulsaArea };
-    await withSilentDaemon(false, async () => {
+    await withSilentDaemon(undefined, async () => {
       await expect(searchWithTimeLimit(database.db, request, 100)).rejects.toThrow(
         /^the search daemon didn't send its tables in \d+ ms$/,
       );
     });
-    await withSilentDaemon(true, async () => {
+    await withSilentDaemon(TABLES_REPLY, async () => {
       const didntAnswer = /^the search daemon didn't answer in \d+ ms$/;
       await expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer);
       await expect(searchWithTimeLimit(database.db, request, 100)).rejects.toThrow(didntAnswer);
+    });
+  });
+
+  it.each([
+    ["a number", { generation: 1, meta: { ...TABLES, generation: 1 } }],
+    ["capitals", { generation: "AB".repeat(32), meta: { ...TABLES, generation: "AB".repeat(32) } }],
+    ["missing meta", { generation: "ab".repeat(32) }],
+    [
+      "one the meta doesn't share",
+      { ...TABLES_REPLY, meta: { ...TABLES, generation: "cd".repeat(32) } },
+    ],
+  ])("refuses tables whose generation is %s", async (_, reply) => {
+    const request = { text: "sol ring", area: tulsaArea };
+    await withSilentDaemon(reply, async () => {
+      expect(await search(database.db, request)).toEqual(
+        await fromPostgres(() => search(database.db, request)),
+      );
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+      await expect(search(database.db, request)).rejects.toThrow(
+        /^the search daemon sent tables with a bad generation$/,
+      );
     });
   });
 });
@@ -402,6 +438,78 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       }
     });
 
+    it("names every build anew, and a copy by its original's name", () => {
+      const [first, second, copy] = ["snap-a.bin", "snap-b.bin", "snap-a-copy.bin"].map((name) =>
+        join(folder, name),
+      );
+      expect(runSnapshot(["--binary", binary!, "--out", first!])).toBe(0);
+      expect(runSnapshot(["--binary", binary!, "--out", second!])).toBe(0);
+      copyFileSync(first!, copy!);
+      const [a, b, copied] = [first!, second!, copy!].map(checkedGeneration);
+      expect(a).toMatch(GENERATION);
+      expect(b).toMatch(GENERATION);
+      expect(b).not.toBe(a);
+      expect(copied).toBe(a);
+    });
+
+    it("reads new tables when the daemon moves to a snapshot at another path", async () => {
+      const other = join(folder, "other.lcb-snap.bin");
+      const counterspells = { text: "counterspell", area: tulsaArea };
+      const daemonTables = new SearchDaemon(socket);
+      const seen: string[] = [];
+      const tags = (tables: Tables, send: Send) => {
+        seen.push(tables.meta.generation);
+        return send({ op: "tags", keys: [] });
+      };
+      await loadStock(database, [
+        { shop: "test-downtown", scryfallId: counterspell, shopPrice: "0.75" },
+      ]);
+      try {
+        await daemonTables.withTables(performance.now() + 5_000, tags, false);
+        expect(runSnapshot(["--binary", binary!, "--out", other, "--socket", socket])).toBe(0);
+        await daemonTables.withTables(performance.now() + 5_000, tags, false);
+        const served = await ask(socket, { op: "ping" });
+        expect(served.generation).not.toBe(seen[0]);
+        expect(seen).toEqual([seen[0], seen[0], served.generation]);
+        const after = await search(noPostgres, counterspells);
+        expect(after).toEqual(await fromPostgres(() => search(database.db, counterspells)));
+        expect(after.ok && after.cards[0]?.shops.map((shop) => shop.slug)).toEqual([
+          "test-downtown",
+          "test-midtown",
+        ]);
+      } finally {
+        daemonTables.close();
+        await loadStock(database, [{ shop: "test-downtown", ...SOL_RING_STOCK }]);
+        await ask(socket, { op: "reload", path: snapshot });
+      }
+    });
+
+    it("refuses --stock-only on a missing or damaged file until a full build", async () => {
+      const update = ["--binary", binary!, "--out", snapshot, "--socket", socket, "--stock-only"];
+      const sols = { text: "sol ring", area: tulsaArea };
+      const expected = await fromPostgres(() => search(database.db, sols));
+      const { generation: before } = await ask(socket, { op: "ping" });
+      let restored = false;
+      try {
+        const damaged = join(folder, "damaged.bin");
+        writeFileSync(damaged, "not a snapshot");
+        renameSync(damaged, snapshot);
+        expect(runSnapshot(update)).not.toBe(0);
+        rmSync(snapshot);
+        expect(runSnapshot(update)).not.toBe(0);
+        expect((await ask(socket, { op: "ping" })).generation).toBe(before);
+        expect(await search(noPostgres, sols)).toEqual(expected);
+        expect(runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket])).toBe(0);
+        restored = true;
+        const { generation: rebuilt } = await ask(socket, { op: "ping" });
+        expect(rebuilt).toMatch(GENERATION);
+        expect(rebuilt).not.toBe(before);
+        expect(await search(noPostgres, sols)).toEqual(expected);
+      } finally {
+        if (!restored) runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket]);
+      }
+    });
+
     it("keeps a zero-timeout caller from failing a concurrent cold-table search", async () => {
       closeSearchDaemons();
       const [expired, healthy] = await Promise.all([
@@ -425,9 +533,14 @@ const TABLES = {
   extraSetCodes: [],
 };
 
+const TABLES_REPLY = {
+  generation: "ab".repeat(32),
+  meta: { ...TABLES, generation: "ab".repeat(32) },
+};
+
 let silentDaemons = 0;
 
-async function withSilentDaemon(sendsTables: boolean, work: () => Promise<void>) {
+async function withSilentDaemon(tables: object | undefined, work: () => Promise<void>) {
   const socket = `@lcb-search-test-silent-${process.pid}-${(silentDaemons += 1)}`;
   const connections = new Set<Socket>();
   const server = createServer((connection) => {
@@ -439,8 +552,8 @@ async function withSilentDaemon(sendsTables: boolean, work: () => Promise<void>)
         const end = 4 + held.readUInt32LE(0);
         const { id, op } = JSON.parse(held.toString("utf8", 4, end)) as { id: number; op: string };
         held = held.subarray(end);
-        if (sendsTables && op === "meta") {
-          const reply = Buffer.from(JSON.stringify({ id, ok: true, generation: 1, meta: TABLES }));
+        if (tables && op === "meta") {
+          const reply = Buffer.from(JSON.stringify({ id, ok: true, ...tables }));
           const head = Buffer.alloc(4);
           head.writeUInt32LE(reply.length, 0);
           connection.write(Buffer.concat([head, reply]));
@@ -458,6 +571,23 @@ async function withSilentDaemon(sendsTables: boolean, work: () => Promise<void>)
     closeSearchDaemons();
     for (const connection of connections) connection.destroy();
     await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+function checkedGeneration(path: string): unknown {
+  const checked = spawnSync(binary!, ["check", "--snapshot", path], { encoding: "utf8" });
+  expect(checked.status).toBe(0);
+  return (JSON.parse(checked.stdout) as { generation: unknown }).generation;
+}
+
+async function ask(socket: string, request: Record<string, unknown>) {
+  const connection = new DaemonConnection(socket, () => {});
+  try {
+    const reply = await connection.call(request, 30_000);
+    expect(reply.ok).toBe(true);
+    return reply;
+  } finally {
+    connection.close();
   }
 }
 

@@ -16,9 +16,8 @@ use std::{fs, process};
 use arc_swap::ArcSwap;
 use serde_json::{Value, json};
 
-use crate::format;
 use crate::loaded::LoadedSnapshot;
-use crate::{Error, Result, bail};
+use crate::{Error, Result, bail, format, json_out};
 
 pub struct Options {
     pub snapshot: PathBuf,
@@ -177,12 +176,10 @@ fn reload(state: &State, req: &Value) -> Vec<u8> {
     };
     match LoadedSnapshot::open(Path::new(&path)) {
         Ok(fresh) => {
-            let generation = fresh.generation.clone();
-            state.current.store(Arc::new(fresh));
             let mut out = handle::begin(id);
-            out.extend_from_slice(
-                format!("\"ok\":true,\"generation\":\"{generation}\"").as_bytes(),
-            );
+            out.extend_from_slice(b"\"ok\":true,\"generation\":");
+            json_out::str(&mut out, fresh.generation().as_str().as_bytes());
+            state.current.store(Arc::new(fresh));
             handle::finish(out, began)
         }
         Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),

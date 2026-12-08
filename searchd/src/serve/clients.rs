@@ -17,6 +17,7 @@ use serde_json::Value;
 use super::handle::{self, begin, error_reply, finish, finish_around};
 use super::pool::{Busy, Pool};
 use super::{State, peer};
+use crate::json_out;
 use crate::protocol::MAX_FRAME;
 
 const LISTENER: Token = Token(0);
@@ -403,28 +404,38 @@ impl Clients {
         let mut out = begin(req.get("id"));
         let loaded = self.state.current.load_full();
         match op {
-            "ping" => out.extend_from_slice(format!("\"ok\":true,\"generation\":\"{}\"", loaded.generation).as_bytes()),
-            "stats" => out.extend_from_slice(
-                format!(
-                    "\"ok\":true,\"pid\":{},\"threads\":{},\"served\":{},\"uptimeMs\":{},\"snapshotBytes\":{},\
-                     \"generation\":\"{}\",\"queueLen\":{},\"maxQueue\":{}",
+            "ping" => {
+                out.extend_from_slice(b"\"ok\":true,\"generation\":");
+                json_out::str(&mut out, loaded.generation().as_str().as_bytes());
+            }
+            "stats" => {
+                write!(
+                    out,
+                    "\"ok\":true,\"pid\":{},\"threads\":{},\"served\":{},\"uptimeMs\":{},\"snapshotBytes\":{},\"generation\":",
                     process::id(),
                     self.state.threads,
                     self.state.served.load(Ordering::Relaxed),
                     self.state.started.elapsed().as_millis(),
                     loaded.snapshot.len(),
-                    loaded.generation,
-                    self.pool.queued(),
-                    self.state.max_queue,
                 )
-                .as_bytes(),
-            ),
+                .unwrap();
+                json_out::str(&mut out, loaded.generation().as_str().as_bytes());
+                write!(
+                    out,
+                    ",\"queueLen\":{},\"maxQueue\":{}",
+                    self.pool.queued(),
+                    self.state.max_queue
+                )
+                .unwrap();
+            }
             "meta" => {
                 let meta = match loaded.meta_json() {
                     Ok(meta) => meta,
                     Err(e) => return self.answer(token, &error_reply(req.get("id"), &e.0, "")),
                 };
-                out.extend_from_slice(format!("\"ok\":true,\"generation\":\"{}\",\"meta\":", loaded.generation).as_bytes());
+                out.extend_from_slice(b"\"ok\":true,\"generation\":");
+                json_out::str(&mut out, loaded.generation().as_str().as_bytes());
+                out.extend_from_slice(b",\"meta\":");
                 let (head, tail) = finish_around(out, meta.as_bytes(), began);
                 self.state.served.fetch_add(1, Ordering::Relaxed);
                 if let Some(client) = self.clients.get_mut(&token) {

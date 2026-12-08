@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::format::{self, Snapshot};
+use crate::format::{self, Generation, Snapshot};
 use crate::layout::META_JSON;
 use crate::plan::{StockPlan, StockQueries};
 use crate::{Error, Result, bail, db, protocol, stock};
@@ -15,8 +15,8 @@ use crate::{Error, Result, bail, db, protocol, stock};
 pub struct Report {
     pub snapshot: String,
     pub bytes: u64,
-    pub previous_generation: u64,
-    pub generation: u64,
+    pub previous_generation: Generation,
+    pub generation: Generation,
     pub shops: u64,
     pub lines: u64,
     pub seconds: f64,
@@ -57,10 +57,10 @@ pub fn update(
     drop(client);
 
     let now = format::now_ms();
-    let generation = now.max(directory.generation + 1);
+    let generation = Generation::mint()?;
     meta["shops"] = stock.shops_json;
     meta["stockQueries"] = json!(queries);
-    meta["generation"] = json!(generation);
+    meta["generation"] = json!(&generation);
     meta["stockAtMs"] = json!(now);
     let meta = serde_json::to_vec(&meta)?;
     let mut counts = directory.counts.clone();
@@ -74,7 +74,7 @@ pub fn update(
         writer.copy_card_part(&mut source, &directory)?;
         stock.sections.write(writer)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-        Ok((generation, counts.clone()))
+        Ok((generation.clone(), counts.clone()))
     })?;
     drop(snapshot);
 

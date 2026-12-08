@@ -2,20 +2,37 @@
 # check.sh squashes runs of whitespace before it compares, so line breaks and indents can differ.
 SendsCall: one load of State.current per call	searchd/src/serve/handle.rs	let loaded = state.current.load_full(); if let Err(stop) = run(&loaded, req, queued, &mut out) {
 DaemonChecksGen	searchd/src/serve/handle.rs	check_generation(loaded, req)?;
-SendsCall: a call without gen gets an answer	searchd/src/serve/handle.rs	Some(Value::Number(g)) => g.to_string() != loaded.generation, _ => false,
+SendsCall: a call without gen gets an answer	searchd/src/serve/handle.rs	match req.get("gen") { None => Ok(()),
+DaemonChecksGen: only the whole generation, as a string, passes	searchd/src/serve/handle.rs	Some(g) if g.as_str() == Some(loaded.generation().as_str()) => Ok(()), Some(_) => fail("stale generation"),
+GenerationNamesOneSnapshot: the daemon holds the file's own generation	searchd/src/loaded.rs	pub fn generation(&self) -> &Generation { &self.snapshot.directory().generation }
 ReadsTables: gen and tables from one load	searchd/src/serve/clients.rs	let loaded = self.state.current.load_full();
-ReadsTables: gen and tables from one load	searchd/src/serve/clients.rs	format!("\"ok\":true,\"generation\":\"{}\",\"meta\":", loaded.generation)
+ReadsTables: gen and tables from one load	searchd/src/serve/clients.rs	let meta = match loaded.meta_json() {
+ReadsTables: gen and tables from one load	searchd/src/serve/clients.rs	out.extend_from_slice(b"\"ok\":true,\"generation\":"); json_out::str(&mut out, loaded.generation().as_str().as_bytes()); out.extend_from_slice(b",\"meta\":");
 ReloadsOneAtATime	searchd/src/serve/mod.rs	let _one_at_a_time = state.reloading.lock().unwrap();
+ReloadOpens: the path the request names	searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => state.current.load().path.clone(),
+ReloadOpens: the path the request names	searchd/src/serve/mod.rs	match LoadedSnapshot::open(Path::new(&path)) {
+ReloadOpens, ReloadFails: an open checks the file it maps	searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; check::check(&Snapshot::from_file(&file)?)?;
+ReloadFails: the daemon keeps what it serves	searchd/src/serve/mod.rs	Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),
 ReloadStores	searchd/src/serve/mod.rs	state.current.store(Arc::new(fresh));
+DaemonStarts: the --snapshot path	searchd/src/serve/mod.rs	let loaded = LoadedSnapshot::open(&options.snapshot)?;
 TakesLock for build	searchd/src/builder/mod.rs	let _lock = format::lock(&options.out)?;
-BuildGeneration	searchd/src/builder/mod.rs	let generation = built.max(previous.map_or(0, |d| d.generation + 1));
+BuildGeneration	searchd/src/builder/mod.rs	let generation = Generation::mint()?; meta["generation"] = json!(&generation);
+WritesSnapshot: the build's header and meta share the generation	searchd/src/builder/mod.rs	Ok((generation.clone(), counts.clone()))
+AsksReload for build: the path it wrote	searchd/src/main.rs	std::fs::canonicalize(&out)
 AsksReload for build, after the lock is released	searchd/src/main.rs	.and_then(|path| protocol::reload(&socket, &path))
-TakesLock for update-stock	searchd/src/stock_update.rs	let _lock = format::lock(path)?;
-StockGeneration	searchd/src/stock_update.rs	let generation = now.max(directory.generation + 1);
+TakesLock for update-stock, StockReadFails: it opens the old file under the lock	searchd/src/stock_update.rs	let _lock = format::lock(path)?; let snapshot = Snapshot::open(path)?;
+StockReadFails: the file changed under the lock	searchd/src/stock_update.rs	if format::read_directory(&source)? != directory {
+StockGeneration	searchd/src/stock_update.rs	let generation = Generation::mint()?; meta["shops"] = stock.shops_json; meta["stockQueries"] = json!(queries); meta["generation"] = json!(&generation);
+WritesSnapshot: update-stock's header and meta share the generation	searchd/src/stock_update.rs	Ok((generation.clone(), counts.clone()))
 AsksReload for update-stock, with the lock held	searchd/src/stock_update.rs	.and_then(|path| protocol::reload(socket, &path))
+Mint: 32 random bytes	searchd/src/format.rs	Self::mint_with(getrandom::fill)
+Mint: 32 random bytes, MintFails: an error stops the write	searchd/src/format.rs	let mut bytes = [0u8; 32]; fill(&mut bytes).map_err(|e| Error(format!("snapshot generation: {e}")))?;
+GenerationNamesOneSnapshot: only the 64-digit spelling reads back	searchd/src/format.rs	if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+GenerationNamesOneSnapshot: check refuses a meta generation that isn't the header's	searchd/src/check.rs	if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
 WritesSnapshot: one rename	searchd/src/format.rs	fs::rename(&tmp, out)?;
 CarriesGen	src/db/search/daemon-client.ts	return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
 ReadsTables: one cached promise	src/db/search/daemon-client.ts	const reading = (this.tables ??= this.startReadTables());
+GetsTables: tables carry one valid generation	src/db/search/daemon-client.ts	typeof generation !== "string" || !/^[0-9a-f]{64}$/.test(generation) || meta?.generation !== generation
 GetsStaleReply	src/db/search/daemon-client.ts	if (reply.error === "stale generation") throw new StaleGeneration();
 GetsStaleReply: clears the cache	src/db/search/daemon-client.ts	if (!(error instanceof StaleGeneration)) throw error; if (this.tables === reading) this.tables = undefined;
 MostAttempts	src/db/search/daemon-client.ts	const MOST_ATTEMPTS = 3;

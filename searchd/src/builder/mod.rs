@@ -3,7 +3,6 @@ mod printings;
 mod queue;
 mod tables;
 
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as Atomic};
@@ -17,7 +16,7 @@ use self::printings::{Printings, Sets, read_printings};
 use self::queue::{Done, Gathered, Queue, Task, Work};
 use self::tables::{card_names, tag_tables};
 use crate::db::{self, Uuid};
-use crate::format::{self, Counts};
+use crate::format::{self, Counts, Generation};
 use crate::layout::{META_JSON, TRI_FALSE, TRI_NULL, TRI_TRUE};
 use crate::plan::Plan;
 use crate::{Error, Result, bail};
@@ -32,7 +31,7 @@ pub struct Options {
 
 pub struct Report {
     pub bytes: u64,
-    pub generation: u64,
+    pub generation: Generation,
     pub counts: Counts,
     pub phases: Vec<(&'static str, f64)>,
 }
@@ -203,18 +202,15 @@ pub fn build(options: &Options) -> Result<Report> {
     counts.lines = stock.sections.stock_printing.len() as u64;
     lap(&mut phases, "assemble");
 
-    let previous = File::open(&options.out)
-        .ok()
-        .and_then(|file| format::read_directory(&file).ok());
-    let generation = built.max(previous.map_or(0, |d| d.generation + 1));
-    meta["generation"] = json!(generation);
+    let generation = Generation::mint()?;
+    meta["generation"] = json!(&generation);
     let bytes = format::write_atomically(&options.out, |writer| {
         assembled.sections.write(writer)?;
         writer.end_card_part()?;
         stock.sections.write(writer)?;
         let meta = serde_json::to_vec(&meta)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-        Ok((generation, counts.clone()))
+        Ok((generation.clone(), counts.clone()))
     })?;
     lap(&mut phases, "write");
     phases.push(("total", started.elapsed().as_secs_f64()));

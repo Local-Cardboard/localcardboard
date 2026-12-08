@@ -61,15 +61,11 @@ fn stop_of(error: crate::Error) -> Stop {
 }
 
 fn check_generation(loaded: &LoadedSnapshot, req: &Value) -> Res<()> {
-    let stale = match req.get("gen") {
-        Some(Value::String(g)) => *g != loaded.generation,
-        Some(Value::Number(g)) => g.to_string() != loaded.generation,
-        _ => false,
-    };
-    if stale {
-        return fail("stale generation");
+    match req.get("gen") {
+        None => Ok(()),
+        Some(g) if g.as_str() == Some(loaded.generation().as_str()) => Ok(()),
+        Some(_) => fail("stale generation"),
     }
-    Ok(())
 }
 
 fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
