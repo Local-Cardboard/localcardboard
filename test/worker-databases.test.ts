@@ -115,6 +115,28 @@ describe.runIf(hasRealPostgres)("dropDatabase", { timeout: 60_000 }, () => {
   });
 });
 
+describe.runIf(hasRealPostgres)("createDatabase", { timeout: 60_000 }, () => {
+  it("turns on synchronous_commit in a copy of a template", async () => {
+    const base = process.env.DATABASE_URL!;
+    const sql = connect(base);
+    const templateName = `lcb_test_template_${process.pid}`;
+    const templateUrl = new URL(base);
+    templateUrl.pathname = `/${templateName}`;
+    await createDatabase(base, templateUrl.href);
+    cleanups.push(() => dropDatabase(sql, templateName));
+    const copyName = `lcb_test_copy_${process.pid}`;
+    const copyUrl = new URL(base);
+    copyUrl.pathname = `/${copyName}`;
+    await createDatabase(base, copyUrl.href, templateName);
+    cleanups.push(() => dropDatabase(sql, copyName));
+    const copy = connect(copyUrl.href);
+
+    expect(
+      await copy`SELECT setting, source FROM pg_settings WHERE name = 'synchronous_commit'`,
+    ).toEqual([{ setting: "on", source: "database" }]);
+  });
+});
+
 describe("listedCheckouts", () => {
   it("lists every worktree of the repository, and not one that was removed", () => {
     const home = folder();
