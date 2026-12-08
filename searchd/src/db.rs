@@ -75,6 +75,15 @@ pub fn columns<const N: usize>(row: &Row, names: [&str; N]) -> Result<[usize; N]
     Ok(at)
 }
 
+/// Binds each named column's index in `row`, found on the first row and kept in `cache`.
+macro_rules! named_columns {
+    ($cache:ident in $row:expr => $($name:ident)*) => {
+        let [$($name),*] =
+            *$cache.get_or_insert($crate::db::columns($row, [$(stringify!($name)),*])?);
+    };
+}
+pub(crate) use named_columns;
+
 pub fn get<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T> {
     row.try_get(at)
         .map_err(|e| Error(format!("column {}: {e}", row.columns()[at].name())))

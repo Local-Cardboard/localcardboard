@@ -1,41 +1,15 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use serde_json::{Value, json};
 
 use super::*;
 use crate::format::{self, Counts, Generation};
-use crate::layout::{CardSections, META_JSON, StockSections};
+use crate::layout::META_JSON;
 use crate::protocol::{read_frame, write_frame};
 use crate::query::{Clock, Q, Stop, search};
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-fn unique(what: &str) -> String {
-    format!(
-        "lcb-search-test-{}-{what}-{}",
-        process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    )
-}
-
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new() -> Dir {
-        let dir = std::env::temp_dir().join(unique("dir"));
-        fs::create_dir_all(&dir).unwrap();
-        Dir(dir)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::testing::{TempDir, empty_sections, unique};
 
 fn empty_snapshot(path: &Path, n: u64) {
     padded_snapshot(path, Generation::named(n), 0);
@@ -43,32 +17,9 @@ fn empty_snapshot(path: &Path, n: u64) {
 
 fn padded_snapshot(path: &Path, generation: Generation, pad: usize) {
     format::write_atomically(path, |writer| {
-        let one = vec![0u32];
-        let card = CardSections {
-            str_off: one.clone(),
-            tup_off: one.clone(),
-            ntup_off: one.clone(),
-            p_illus_off: one.clone(),
-            illus_print_off: one.clone(),
-            cn_off: one.clone(),
-            tag_name_off: one.clone(),
-            tag_child_off: one.clone(),
-            tag_card_off: one.clone(),
-            tag_illus_off: one.clone(),
-            name_blob_off: one.clone(),
-            idx_folded_names_off: one.clone(),
-            idx_spaced_names_off: one.clone(),
-            ..CardSections::default()
-        };
+        let (card, stock) = empty_sections();
         card.write(writer)?;
         writer.end_card_part()?;
-        let stock = StockSections {
-            shop_slug_off: one.clone(),
-            shop_name_off: one.clone(),
-            stock_langs_off: one.clone(),
-            stock_line_start: one.clone(),
-            ..StockSections::default()
-        };
         stock.write(writer)?;
         let meta = serde_json::to_vec(&json!({
             "generation": generation,
@@ -131,6 +82,15 @@ fn call(stream: &mut UnixStream, req: Value) -> Value {
     read_frame(stream).unwrap()
 }
 
+/// Starts a daemon on an abstract socket, serving an empty snapshot of generation `n`.
+fn serving(n: u64, with: impl FnOnce(Options) -> Options) -> (TempDir, Server) {
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
+    empty_snapshot(&snapshot, n);
+    let server = start(with(options(&snapshot, abstract_socket())));
+    (dir, server)
+}
+
 fn stop(server: Server) {
     let mut stream = connect(&server);
     let reply = call(&mut stream, json!({ "id": 99, "op": "shutdown" }));
@@ -140,13 +100,7 @@ fn stop(server: Server) {
 
 #[test]
 fn answers_meta_ping_stats_and_searches() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 7);
-    let server = start(Options {
-        threads: 2,
-        ..options(&snapshot, abstract_socket())
-    });
+    let (_dir, server) = serving(7, |o| Options { threads: 2, ..o });
     let mut stream = connect(&server);
     let meta = call(&mut stream, json!({ "id": 1, "op": "meta" }));
     assert_eq!(meta["ok"], true, "{meta}");
@@ -196,14 +150,18 @@ fn tags(stream: &mut UnixStream, generation: Option<Value>) -> Value {
     call(stream, req)
 }
 
+fn pings(stream: &mut UnixStream, id: u64) -> bool {
+    call(stream, json!({ "id": id, "op": "ping" }))["ok"] == true
+}
+
 fn ping(stream: &mut UnixStream) -> Value {
     call(stream, json!({ "id": 1, "op": "ping" }))["generation"].clone()
 }
 
 #[test]
 fn reloads_and_stops_for_its_owner() {
-    let dir = Dir::new();
-    let (first, second) = (dir.0.join("a.bin"), dir.0.join("b.bin"));
+    let dir = TempDir::new();
+    let (first, second) = (dir.join("a.bin"), dir.join("b.bin"));
     let (one, two) = (Generation::named(1), Generation::named(2));
     empty_snapshot(&first, 1);
     empty_snapshot(&second, 2);
@@ -222,7 +180,7 @@ fn reloads_and_stops_for_its_owner() {
     );
     let bad = call(
         &mut stream,
-        json!({ "id": 4, "op": "reload", "path": dir.0.join("none.bin").to_str().unwrap() }),
+        json!({ "id": 4, "op": "reload", "path": dir.join("none.bin").to_str().unwrap() }),
     );
     assert_eq!(bad["ok"], false);
     assert_eq!(ping(&mut stream), two.as_str());
@@ -240,8 +198,8 @@ fn reloads_and_stops_for_its_owner() {
 
 #[test]
 fn tells_apart_snapshots_at_two_paths() {
-    let dir = Dir::new();
-    let (first, second) = (dir.0.join("a.bin"), dir.0.join("b.bin"));
+    let dir = TempDir::new();
+    let (first, second) = (dir.join("a.bin"), dir.join("b.bin"));
     let (one, two) = (Generation::mint().unwrap(), Generation::mint().unwrap());
     padded_snapshot(&first, one.clone(), 0);
     padded_snapshot(&second, two.clone(), 0);
@@ -261,13 +219,13 @@ fn tells_apart_snapshots_at_two_paths() {
 
 #[test]
 fn refuses_the_old_generation_after_a_damaged_file_is_rebuilt() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
     let old = Generation::mint().unwrap();
     padded_snapshot(&snapshot, old.clone(), 0);
     let server = start(options(&snapshot, abstract_socket()));
     let mut stream = connect(&server);
-    let damaged = dir.0.join("damaged.bin");
+    let damaged = dir.join("damaged.bin");
     fs::write(&damaged, b"not a snapshot").unwrap();
     fs::rename(&damaged, &snapshot).unwrap();
     assert!(crate::protocol::reload(Path::new(&server.socket), &snapshot).is_err());
@@ -293,13 +251,10 @@ fn assert_closed(stream: &mut UnixStream) {
 
 #[test]
 fn closes_connections_from_other_users() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 3);
-    let server = start(Options {
+    let (_dir, server) = serving(3, |o| Options {
         owner: Some(peer::own_uid().wrapping_add(1)),
         idle_exit: Duration::from_millis(1000),
-        ..options(&snapshot, abstract_socket())
+        ..o
     });
     assert_closed(&mut connect(&server));
     assert!(server.handle.join().unwrap().is_ok());
@@ -307,14 +262,11 @@ fn closes_connections_from_other_users() {
 
 #[test]
 fn lets_other_users_search_but_not_reload_or_stop_when_allowed() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 3);
-    let server = start(Options {
+    let (_dir, server) = serving(3, |o| Options {
         owner: Some(peer::own_uid().wrapping_add(1)),
         allow_any_user: true,
         idle_exit: Duration::from_millis(300),
-        ..options(&snapshot, abstract_socket())
+        ..o
     });
     let mut stream = connect(&server);
     for op in ["reload", "shutdown"] {
@@ -324,10 +276,7 @@ fn lets_other_users_search_but_not_reload_or_stop_when_allowed() {
             json!({ "id": 1, "ok": false, "error": "forbidden", "us": reply["us"] })
         );
     }
-    assert_eq!(
-        call(&mut stream, json!({ "id": 2, "op": "ping" }))["ok"],
-        true
-    );
+    assert!(pings(&mut stream, 2));
     let tags = call(&mut stream, json!({ "id": 3, "op": "tags", "keys": ["x"] }));
     assert_eq!(tags["counts"], json!([[0, 0]]), "{tags}");
     drop(stream);
@@ -336,10 +285,7 @@ fn lets_other_users_search_but_not_reload_or_stop_when_allowed() {
 
 #[test]
 fn answers_a_request_that_panics_and_goes_on() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 9);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(9, |o| o);
     let mut stream = connect(&server);
     let reply = call(&mut stream, json!({ "id": 1, "op": "panic" }));
     assert_eq!(reply["ok"], false, "{reply}");
@@ -353,10 +299,7 @@ fn answers_a_request_that_panics_and_goes_on() {
 
 #[test]
 fn keeps_a_request_to_its_time_limit() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 10);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(10, |o| o);
     let mut stream = connect(&server);
     let tags = |limit: Value| json!({ "id": 1, "op": "tags", "keys": [], "timeLimitMs": limit });
     let negative = call(&mut stream, tags(json!(-1)));
@@ -385,13 +328,7 @@ fn keeps_a_request_to_its_time_limit() {
 
 #[test]
 fn says_busy_when_the_queue_is_full() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 4);
-    let server = start(Options {
-        max_queue: 1,
-        ..options(&snapshot, abstract_socket())
-    });
+    let (_dir, server) = serving(4, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
     for id in 1..=3 {
         write_frame(&mut stream, &json!({ "id": id, "op": "sleep", "ms": 300 })).unwrap();
@@ -410,10 +347,7 @@ fn says_busy_when_the_queue_is_full() {
 
 #[test]
 fn answers_a_client_that_stopped_sending() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 6);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(6, |o| o);
     let mut stream = connect(&server);
     write_frame(&mut stream, &json!({ "id": 1, "op": "sleep", "ms": 100 })).unwrap();
     write_frame(&mut stream, &json!({ "id": 2, "op": "ping" })).unwrap();
@@ -427,10 +361,7 @@ fn answers_a_client_that_stopped_sending() {
 
 #[test]
 fn keeps_up_with_a_client_that_reads_late() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 8);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(8, |o| o);
     let mut stream = connect(&server);
     let n = 30_000;
     let mut writer = stream.try_clone().unwrap();
@@ -451,8 +382,8 @@ fn keeps_up_with_a_client_that_reads_late() {
 
 #[test]
 fn answers_frames_it_held_back_once_the_client_reads() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
     padded_snapshot(&snapshot, Generation::named(11), 64 << 10);
     let server = start(options(&snapshot, abstract_socket()));
     let mut stream = connect(&server);
@@ -472,43 +403,25 @@ fn answers_frames_it_held_back_once_the_client_reads() {
 
 #[test]
 fn closes_a_connection_that_stops_mid_frame() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 12);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(12, |o| o);
     let (mut stalled, mut idle) = (connect(&server), connect(&server));
-    assert_eq!(
-        call(&mut stalled, json!({ "id": 1, "op": "ping" }))["ok"],
-        true
-    );
-    assert_eq!(
-        call(&mut idle, json!({ "id": 1, "op": "ping" }))["ok"],
-        true
-    );
+    assert!(pings(&mut stalled, 1));
+    assert!(pings(&mut idle, 1));
     stalled.write_all(&[9, 0]).unwrap();
     thread::sleep(clients::PARTIAL_FRAME_TIMEOUT * 3);
     let mut byte = [0];
     assert_eq!(stalled.read(&mut byte).unwrap(), 0, "the daemon hung up");
-    assert_eq!(
-        call(&mut idle, json!({ "id": 2, "op": "ping" }))["ok"],
-        true
-    );
+    assert!(pings(&mut idle, 2));
     stop(server);
 }
 
 #[test]
 fn closes_connections_past_the_most_it_serves() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 13);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(13, |o| o);
     let mut served: Vec<UnixStream> = (0..clients::MAX_CLIENTS)
         .map(|_| {
             let mut stream = connect(&server);
-            assert_eq!(
-                call(&mut stream, json!({ "id": 1, "op": "ping" }))["ok"],
-                true
-            );
+            assert!(pings(&mut stream, 1));
             stream
         })
         .collect();
@@ -535,10 +448,10 @@ fn closes_connections_past_the_most_it_serves() {
 
 #[test]
 fn makes_a_private_socket_file_and_clears_a_stale_one() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
     empty_snapshot(&snapshot, 5);
-    let socket = dir.0.join("lcb.sock");
+    let socket = dir.join("lcb.sock");
     drop(UnixListener::bind(&socket).unwrap());
     assert!(fs::metadata(&socket).unwrap().file_type().is_socket());
     let server = start(options(&snapshot, socket.to_str().unwrap().to_string()));
@@ -552,8 +465,8 @@ fn makes_a_private_socket_file_and_clears_a_stale_one() {
 
 #[test]
 fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
-    let dir = Dir::new();
-    let socket = dir.0.join("lcb.sock");
+    let dir = TempDir::new();
+    let socket = dir.join("lcb.sock");
     let address = Address::parse(socket.to_str().unwrap());
     let bound: Vec<_> = thread::scope(|scope| {
         let starting: Vec<_> = (0..8).map(|_| scope.spawn(|| address.bind())).collect();
@@ -562,7 +475,7 @@ fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
     assert_eq!(bound.iter().filter(|b| b.is_ok()).count(), 1);
     let mode = fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
-    let mut left: Vec<String> = fs::read_dir(&dir.0)
+    let mut left: Vec<String> = fs::read_dir(dir.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -572,9 +485,9 @@ fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
 
 #[test]
 fn binds_a_long_socket_path_near_the_sun_path_limit() {
-    let dir = Dir::new();
-    let pad = 88usize.saturating_sub(dir.0.to_str().unwrap().len() + 1);
-    let nested = dir.0.join("a".repeat(pad.max(1)));
+    let dir = TempDir::new();
+    let pad = 88usize.saturating_sub(dir.path().to_str().unwrap().len() + 1);
+    let nested = dir.join("a".repeat(pad.max(1)));
     fs::create_dir_all(&nested).unwrap();
     let socket = nested.join("search.sock");
     let path = socket.to_str().unwrap();
@@ -591,10 +504,7 @@ fn binds_a_long_socket_path_near_the_sun_path_limit() {
 
 #[test]
 fn refuses_a_column_of_the_wrong_kind() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
-    empty_snapshot(&snapshot, 14);
-    let server = start(options(&snapshot, abstract_socket()));
+    let (_dir, server) = serving(14, |o| o);
     let mut stream = connect(&server);
     let reply = call(
         &mut stream,
@@ -622,8 +532,8 @@ fn refuses_a_column_of_the_wrong_kind() {
 
 #[test]
 fn keeps_an_empty_search_when_did_you_mean_runs_out_of_time() {
-    let dir = Dir::new();
-    let snapshot = dir.0.join("s.bin");
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
     empty_snapshot(&snapshot, 15);
     let loaded = LoadedSnapshot::open(&snapshot).unwrap();
     let (card, stock) = (loaded.cards().unwrap(), loaded.stock().unwrap());

@@ -1,24 +1,6 @@
-pub fn trigrams(units: impl Iterator<Item = u32>, out: &mut Vec<i32>) {
-    out.clear();
-    let (mut a, mut b) = (32i32, 32i32);
-    let mut in_word = false;
-    for c in units.chain(std::iter::once(32)) {
-        let c = c as i32;
-        if c == 32 {
-            if in_word {
-                out.push(a << 16 | b << 8 | 32);
-                in_word = false;
-                (a, b) = (32, 32);
-            }
-            continue;
-        }
-        in_word = true;
-        out.push(a << 16 | b << 8 | c);
-        (a, b) = (b, c);
-    }
-}
+use crate::trigram::{byte_units, trigrams};
 
-pub fn trigram_set(text: &str) -> Vec<i32> {
+pub fn trigram_set(text: &str) -> Vec<u32> {
     let mut out = Vec::new();
     trigrams(text.encode_utf16().map(u32::from), &mut out);
     out.sort_unstable();
@@ -28,17 +10,17 @@ pub fn trigram_set(text: &str) -> Vec<i32> {
 
 #[derive(Default)]
 pub struct Sim {
-    list: Vec<i32>,
+    list: Vec<u32>,
     index: Vec<usize>,
-    others: Vec<i32>,
+    others: Vec<u32>,
     last: Vec<isize>,
 }
 
 impl Sim {
     /// word_similarity(a, text) for a's sorted unique trigrams (trgm_op.c's
     /// calc_word_similarity without its flags).
-    pub fn word_similarity(&mut self, a: &[i32], text: &[u8]) -> f32 {
-        trigrams(text.iter().map(|&b| u32::from(b)), &mut self.list);
+    pub fn word_similarity(&mut self, a: &[u32], text: &[u8]) -> f32 {
+        trigrams(byte_units(text), &mut self.list);
         let (ulen1, len2) = (a.len(), self.list.len());
         if ulen1 == 0 || len2 == 0 {
             return 0.0;
@@ -120,8 +102,8 @@ impl Sim {
         best
     }
 
-    pub fn similarity(&mut self, a: &[i32], text: &[u8]) -> f32 {
-        trigrams(text.iter().map(|&b| u32::from(b)), &mut self.list);
+    pub fn similarity(&mut self, a: &[u32], text: &[u8]) -> f32 {
+        trigrams(byte_units(text), &mut self.list);
         self.list.sort_unstable();
         self.list.dedup();
         let (na, nb) = (a.len(), self.list.len());
@@ -148,17 +130,14 @@ pub fn rows_with(
     keys: &[u32],
     off: &[u32],
     items: &[u32],
-    tris: &[i32],
+    tris: &[u32],
     least: usize,
     rows: usize,
 ) -> Vec<u32> {
     let mut hits = vec![0u32; rows];
     let mut out = Vec::new();
     for &t in tris {
-        let Ok(at) = u32::try_from(t)
-            .map_err(|_| ())
-            .and_then(|t| keys.binary_search(&t).map_err(|_| ()))
-        else {
+        let Ok(at) = keys.binary_search(&t) else {
             continue;
         };
         for &row in &items[off[at] as usize..off[at + 1] as usize] {

@@ -44,16 +44,14 @@ impl Matcher {
                 let source = need_str(j, "src")?;
                 let translated = regex_engine::translate(source, flag(j, "icase"))
                     .map_err(|problem| Stop::Fail(format!("invalid pattern: {problem}")))?;
-                let (mut literal, mut pure) = (
-                    translated.literal.clone().map(String::into_bytes),
-                    translated.pure,
-                );
+                let mut literal = translated.literal.clone().map(String::into_bytes);
+                let mut pure = translated.pure;
                 if let Some(lit) = j.get("lit").and_then(Value::as_str)
                     && !lit.is_empty()
                     && lit.is_ascii()
                 {
                     literal = Some(lit.to_ascii_lowercase().into_bytes());
-                    pure = flag(j, "pure") && translated.icase;
+                    pure = false;
                 }
                 let literal_ks = literal.as_ref().is_some_and(|l| {
                     l.iter()

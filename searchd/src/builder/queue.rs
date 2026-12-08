@@ -110,9 +110,7 @@ impl Work<'_> {
                     &queries.printing_ranks,
                     ROW_BATCH,
                     |row| {
-                        let [sid, name_rank, setnum_rank, artist_rank] = *at.get_or_insert(
-                            db::columns(row, ["sid", "name_rank", "setnum_rank", "artist_rank"])?,
-                        );
+                        db::named_columns! { at in row => sid name_rank setnum_rank artist_rank }
                         let i = self.place(row, sid)?;
                         name[i] = db::get::<i64>(row, name_rank)? as u32;
                         setnum[i] = db::get::<i64>(row, setnum_rank)? as u32;

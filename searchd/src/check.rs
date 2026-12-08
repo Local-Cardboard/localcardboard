@@ -332,55 +332,31 @@ mod tests {
 
     use super::*;
     use crate::format::{self, Counts, Generation};
-    use crate::layout::{CardSections, StockSections};
+    use crate::layout::CardSections;
+    use crate::testing::{TempDir, empty_sections};
 
-    fn checked(name: &str, damage: impl FnOnce(&mut CardSections)) -> Result<()> {
-        checked_with_meta(name, json!(Generation::named(1)), damage)
+    fn checked(damage: impl FnOnce(&mut CardSections)) -> Result<()> {
+        checked_with_meta(json!(Generation::named(1)), damage)
     }
 
     fn checked_with_meta(
-        name: &str,
         meta_generation: Value,
         damage: impl FnOnce(&mut CardSections),
     ) -> Result<()> {
-        let path = std::env::temp_dir().join(format!(
-            "lcb-search-check-{name}-{}.bin",
-            std::process::id()
-        ));
+        let dir = TempDir::new();
+        let path = dir.join("s.bin");
         write(&path, meta_generation, damage);
-        let checked = check(&Snapshot::open(&path).unwrap());
-        let _ = std::fs::remove_file(&path);
-        checked
+        check(&Snapshot::open(&path).unwrap())
     }
 
     fn write(path: &Path, meta_generation: Value, damage: impl FnOnce(&mut CardSections)) {
-        let (none, one) = (vec![0u32], vec![0u32, 0]);
-        let mut card = CardSections {
-            str_off: none.clone(),
-            tup_off: none.clone(),
-            ntup_off: none.clone(),
-            p_illus_off: none.clone(),
-            illus_print_off: none.clone(),
-            cn_off: none.clone(),
-            tag_id: vec![[0; 16]],
-            tag_name_off: none.clone(),
-            tag_child_off: one.clone(),
-            tag_card_off: one.clone(),
-            tag_illus_off: one,
-            closed_null_index: vec![-1],
-            name_blob_off: none.clone(),
-            idx_folded_names_off: none.clone(),
-            idx_spaced_names_off: none.clone(),
-            ..CardSections::default()
-        };
+        let (mut card, stock) = empty_sections();
+        card.tag_id = vec![[0; 16]];
+        card.tag_child_off = vec![0, 0];
+        card.tag_card_off = vec![0, 0];
+        card.tag_illus_off = vec![0, 0];
+        card.closed_null_index = vec![-1];
         damage(&mut card);
-        let stock = StockSections {
-            shop_slug_off: none.clone(),
-            shop_name_off: none.clone(),
-            stock_langs_off: none.clone(),
-            stock_line_start: none,
-            ..StockSections::default()
-        };
         let counts = Counts {
             closed_terms: 1,
             tags: 1,
@@ -403,7 +379,7 @@ mod tests {
 
     #[test]
     fn passes_a_whole_snapshot() {
-        if let Err(e) = checked("whole", |_| {}) {
+        if let Err(e) = checked(|_| {}) {
             panic!("{e}");
         }
     }
@@ -411,7 +387,7 @@ mod tests {
     #[test]
     fn refuses_a_meta_generation_that_isnt_the_directorys() {
         for generation in [json!(Generation::named(2)), json!(1), json!("1")] {
-            let refused = checked_with_meta("generation", generation.clone(), |_| {});
+            let refused = checked_with_meta(generation.clone(), |_| {});
             assert_eq!(
                 refused.unwrap_err().0,
                 "meta_json's generation isn't the directory's",
@@ -422,19 +398,19 @@ mod tests {
 
     #[test]
     fn refuses_an_index_into_nothing() {
-        for (name, null_index) in [("past", 0), ("negative", -2)] {
-            let refused = checked(name, |card| card.closed_null_index = vec![null_index]);
+        for null_index in [0, -2] {
+            let refused = checked(|card| card.closed_null_index = vec![null_index]);
             assert_eq!(
                 refused.unwrap_err().0,
                 format!("closed.null_index holds {null_index}, which indexes none of its 0 rows")
             );
         }
-        let short = checked("short", |card| card.tag_child_off = vec![0]);
+        let short = checked(|card| card.tag_child_off = vec![0]);
         assert_eq!(
             short.unwrap_err().0,
             "tag.child_off holds 1 offsets for 1 rows"
         );
-        let dangling = checked("dangling", |card| {
+        let dangling = checked(|card| {
             card.tag_child_off = vec![0, 1];
             card.tag_child_items = vec![1];
         });
