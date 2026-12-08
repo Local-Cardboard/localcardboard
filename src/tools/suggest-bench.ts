@@ -10,7 +10,6 @@ import { suggest } from "@/db/search/suggest";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
-import { holdHeavyRunLock, progressNote } from "./machine-lock";
 import { loadGoldenList } from "./suggest-eval";
 
 const PORT = 3170;
@@ -371,7 +370,6 @@ function readRuns(): number {
 
 async function main(): Promise<number> {
   const runCount = readRuns();
-  const note = await holdHeavyRunLock("bench:suggest");
   const db = getDb();
   try {
     console.log(`database ${await describeDatabase(db)}`);
@@ -381,10 +379,7 @@ async function main(): Promise<number> {
       `texts    ${golden} from the golden list and ${starts} starts of the ${BEST_NAMES} best-ranked names, ${texts.length} in all, one request at a time`,
     );
     console.log(`machine  ${availableParallelism()} cores`);
-    note("building the site");
     build();
-    const startedAt = Date.now();
-    note(progressNote(0, runCount, "runs", startedAt));
     const runs: Run[] = [];
     const header = ["run", "kind  ", "   p50", "   p95", "    max", "  first", "late", "errors"]
       .concat(["load average   ", " busy", "server", "postgres", "bench", "wall s"])
@@ -402,7 +397,6 @@ async function main(): Promise<number> {
       }
       runs.push(await timeRun(db, "direct", texts, sendToSuggest(db)));
       console.log(runLine(number, runs.at(-1)!));
-      note(progressNote(number, runCount, "runs", startedAt));
     }
 
     printSummary("", runs);

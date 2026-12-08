@@ -6,7 +6,6 @@ Local Cardboard uses no external or per-agent automatic memory plugin (decision 
 
 - A decision with a real trade-off goes in `docs/adr/` and a term in `GLOSSARY.md`.
 - Standing workflow preferences belong in `AGENTS.md` or the topic guide under `docs/agents/`.
-- Server facts, host names, network addresses and secret paths belong in `SERVER.local.md` (local only, never committed).
 
 ## An approach that failed
 

@@ -243,7 +243,7 @@ run() {
   [ $# -gt 0 ] && shift
   [ "${1:-}" = "--" ] && shift
   [ -n "$label" ] && [ $# -gt 0 ] || die "run takes a label, then --, then the command"
-  node "$ROOT/.claude/hooks/card-database-tests.mjs" "$@" ||
+  node "$ROOT/src/tools/card-database-tests.mjs" "$@" ||
     die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
   need_launch
   local file code=0

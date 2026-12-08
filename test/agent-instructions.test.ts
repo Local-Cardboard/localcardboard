@@ -78,10 +78,43 @@ describe("the agents' settings", () => {
         "Read(./.env)",
         "Read(./.env.local)",
         "Read(./secrets/**)",
-        "Edit(~/.local/share/lcb-agent-guard/**)",
-        "Write(~/.local/share/lcb-agent-guard/**)",
       ]),
     );
+    const bashDenies = settings.permissions.deny.flatMap((rule) => {
+      const pattern = /^Bash\((.+)\)$/.exec(rule)?.[1];
+      if (!pattern) return [];
+      const regex = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+      return [new RegExp(`^${regex}$`)];
+    });
+    const denied = (command: string) => bashDenies.some((rule) => rule.test(command));
+    for (const command of [
+      "gh auth token",
+      "git push --force",
+      "git push --force-with-lease",
+      "git push origin main --force",
+      "git push -f",
+      "git push -f origin main",
+      "git push origin main -f",
+      "git push origin -f main",
+      "git push --no-verify",
+      "git push origin main --no-verify",
+      "git commit --no-verify -m msg",
+      "git commit -m msg --no-verify",
+      "git commit -n",
+      "git commit -n -m msg",
+      "git commit -m msg -n",
+      "git commit -a -n -m msg",
+      "git branch -D feat",
+    ]) {
+      expect(denied(command), `expected deny for: ${command}`).toBe(true);
+    }
+    for (const command of [
+      "git push origin my-feature",
+      "git commit -m 'fix -name'",
+      "git branch -d feat",
+    ]) {
+      expect(denied(command), `unexpected deny for: ${command}`).toBe(false);
+    }
   });
 
   it("have no .mwgrc", () => {

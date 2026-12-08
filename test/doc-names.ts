@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { locatedCommandWords, readsStdin, shellLine, unwrap } from "../.claude/hooks/call.mjs";
+import { locatedCommandWords, readsStdin, shellLine, unwrap } from "../src/tools/call.mjs";
 import { adrSection } from "./adr-format";
 
 // A repository path, code name or `npm run` script a doc writes in backticks, and where.

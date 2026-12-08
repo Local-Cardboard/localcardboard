@@ -1,20 +1,20 @@
 # Moxfield's deck API: what the website calls and what our server gets back
 
-Checked on 2026-11-24. There are two sources. The first is a HAR file that Ronny exported from Chrome 158 while he opened three public decks on moxfield.com, logged out. The second is 16 requests sent from the dev server with the user-agent Moxfield issued us ([`architecture.md`](../architecture.md), section 6): the main session's probe from the evening before, ten by this research between 01:15 and 01:31 Chicago time, three by reviewers, two at 01:47 and one at 08:38, and two at 09:20 for an unlisted and a private deck of Ronny's own. Every line says **confirmed**, with the HAR entry or the request that showed it, or **inferred**. Nothing here is a decision. A fifth deck, built on 2026-11-24 to test what the others lacked and captured in a browser without our user-agent, is in [The unlisted test deck](#the-unlisted-test-deck). Decisions 124, 125, 126 and 127 rest on these facts.
+Checked on 2026-11-24. There are two sources. The first is a HAR file that Ronny exported from Chrome 158 while he opened three public decks on moxfield.com, logged out. The second is 16 requests sent from our development machine, on a home internet address, with the user-agent Moxfield issued us ([`architecture.md`](../architecture.md), section 6): the main session's probe from the evening before, ten by this research between 01:15 and 01:31 Chicago time, three by reviewers, two at 01:47 and one at 08:38, and two at 09:20 for an unlisted and a private deck of Ronny's own. Every line says **confirmed**, with the HAR entry or the request that showed it, or **inferred**. Nothing here is a decision. A fifth deck, built on 2026-11-24 to test what the others lacked and captured in a browser without our user-agent, is in [The unlisted test deck](#the-unlisted-test-deck). Decisions 124, 125, 126 and 127 rest on these facts.
 
-`HAR 0` to `HAR 8` are the nine entries of the HAR, in order. `R1` to `R16` are the requests in [The requests sent](#the-requests-sent). The tools, the HAR and every raw response are outside the repo, in `~/moxfield-research/` on the dev server. [How to rerun the checks](#how-to-rerun-the-checks) lists the commands.
+`HAR 0` to `HAR 8` are the nine entries of the HAR, in order. `R1` to `R16` are the requests in [The requests sent](#the-requests-sent). The tools, the HAR and every raw response stayed outside the repo, on the machine that sent the requests. [The research tools](#the-research-tools) says what each tool did.
 
 ## Summary for Ronny
 
 1. **One call returns a whole deck.** It is `GET https://api2.moxfield.com/v3/decks/all/{publicId}`, where `{publicId}` is the part of the deck page's address right after `/decks/`. It takes no parameters. It is the only deck call in the capture.
-2. **Our user-agent works from this server, and the call needs no other header.** A request that set the `User-Agent` header and nothing else returned the full deck (R3, R14). Whether a request without it is refused is not known, and that request must never be sent.
+2. **Our user-agent works from our development machine, and the call needs no other header.** A request that set the `User-Agent` header and nothing else returned the full deck (R3, R14). Whether a request without it is refused is not known, and that request must never be sent.
 3. **Node's built-in `fetch` got Cloudflare's block page, and what differed was the TLS handshake, not a header.** `fetch` adds one extension to its TLS hello, named ALPN, and `node:https` does not (measured on a local port). All four requests from a client that sends the extension got the block page, whichever headers they set (R1, R6, R8, R10). All twelve from a client that does not send it got an answer from Moxfield, `fetch` included (R2 to R5, R7, R9, R11 to R16). No hello that went to Moxfield was captured, and what rule Cloudflare applies is not known. `createHttpClient` sends through plain `fetch`, so it would be blocked as it is written today (inferred from R6).
 4. **`fetch` can send one request twice.** After a 421 answer it sends the request again by itself, a few milliseconds later (measured on a local server). Its caller sees one call. `node:https` sends once.
 5. **Each printing in a deck carries a Scryfall id, and nothing carries an oracle ID.** 478 of the 480 distinct Scryfall ids in the decks' boards are in our card data: 476 in `card_printing`, and two online-only printings in `digital_printing`. The other two are ids that Scryfall merged into other printings in 2024. Scryfall's list of migrations names the new id for each, and both new ids are in our card data. No code in the repo reads that list.
 6. **A deck is large.** The 256-card deck is 1.6 MB of plain JSON, and 150 KB when the request asks for compression.
 7. **A deck that does not exist returns a JSON 404, and so does a private deck** (R7, R13, R16). The two bodies are the same apart from a trace id, so the import cannot tell a private deck from a missing one. An unlisted deck returns the full deck, as a public one does (R15). The three answers seen differ in a way code can read. A deck is 200 with JSON, a missing or private deck is 404 with JSON, and Cloudflare's block is 403 with its own HTML page.
 8. **The same deck does not return the same bytes twice.** Prices change between calls. `version` rises on any edit, also one that leaves the list as it was (R3 against R14). So neither a hash of the body nor `version` says that the list changed.
-9. **Every request came from the dev server, and each from a new process.** Production will run at a hosting company, and Cloudflare can treat such an address differently from a home address (inferred). A server that stays up also sends a different TLS hello from its second connection on (measured on a local port). The handshake result needs a check from the production server, with the client the import will use, before the import relies on it. The production server is not built yet, so that check stays open.
+9. **Every request came from our development machine, and each from a new process.** Production will run at a hosting company, and Cloudflare can treat such an address differently from a home address (inferred). A server that stays up also sends a different TLS hello from its second connection on (measured on a local port). The handshake result needs a check from the production server, with the client the import will use, before the import relies on it. The production server is not built yet, so that check stays open.
 10. **A request without our user-agent must never be sent.** Moxfield's approval covers only requests that carry the user-agent, and a request without it would put the API access at risk (Ronny, 2026-11-24). So whether Moxfield refuses such a request stays unknown. [Not tested](#not-tested) lists everything that is open.
 
 ## What the deck page calls
@@ -53,7 +53,7 @@ One header is enough. It is `User-Agent`, set to the user-agent Moxfield issued 
 | `Accept-Language`, `Cache-Control`, `Pragma`, `Priority`, `sec-ch-ua*`, `sec-fetch-*` | Chrome's values | No | Confirmed: R2 to R5 |
 | `Cookie` | Unknown. Chrome's sanitized HAR export leaves cookies out | No | Confirmed: R2 to R5 sent none |
 
-The headers that `fetch` adds did not get a request blocked either. R11 was a `fetch` call and returned 200 (confirmed). The same call, sent to a server on the dev server, carries `accept-language: *`, `sec-fetch-mode: cors`, `accept-encoding` and `connection: keep-alive` (measured locally. R11's own bytes were not captured).
+The headers that `fetch` adds did not get a request blocked either. R11 was a `fetch` call and returned 200 (confirmed). The same call, sent to a local server, carries `accept-language: *`, `sec-fetch-mode: cors`, `accept-encoding` and `connection: keep-alive` (measured locally. R11's own bytes were not captured).
 
 The browser used HTTP/2. HTTP/1.1 also works (confirmed, R2 to R5).
 
@@ -67,7 +67,7 @@ ALPN is the part of a TLS hello where a client lists the protocols it can speak 
 - R2 to R5, R7, R9 and R12 to R16 were `node:https` calls, which send no ALPN extension (measured the same way).
 - R10 was a `node:https` call that asked for the extension with the `ALPNProtocols` option.
 - R11 was a `fetch` call through a connection opened without the extension.
-- R1 was the main session's script, sent before the replay tool existed. The script calls `fetch` with `redirect: "manual"`, our user-agent and `Accept`. A copy is in `~/moxfield-research/r1-probe/`. Its two ledger rows were written by hand afterwards, from what the script printed.
+- R1 was the main session's script, sent before the replay tool existed. The script calls `fetch` with `redirect: "manual"`, our user-agent and `Accept`. A copy stayed with the research tools. Its two ledger rows were written by hand afterwards, from what the script printed.
 
 | | Hello without ALPN | Hello with ALPN `http/1.1` |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ ALPN is the part of a TLS hello where a client lists the protocols it can speak 
 - **Blocks and answers alternated.** R8 was blocked, R9 answered, R10 was blocked and R11 answered, all within four minutes. So the block was not on our address (the statuses confirmed).
 - **The headers that `fetch` adds did not matter.** R8 replaced `accept-language: *` with a browser's value and was still blocked. R9 added `sec-fetch-mode: cors` to `node:https` and returned 200. R11 was a plain `fetch` call with its usual headers and returned 200 (the statuses confirmed, the headers of R8 and R11 measured on a local server).
 
-The two hellos were captured on a port of the dev server itself, with Node 24.22.1 (measured, `hello-compare.mjs`):
+The two hellos were captured on a local port, with Node 24.22.1 (measured, `hello-compare.mjs`):
 
 - `node:https` sends 11 extensions and no ALPN.
 - `fetch` sends 12 extensions. The extra one is ALPN with `http/1.1`.
@@ -92,7 +92,7 @@ That Cloudflare decides by the hello is inferred from these outcomes. One added 
 
 The block page has status 403, `content-type: text/html; charset=UTF-8`, the title `Attention Required! | Cloudflare` and the text "Sorry, you have been blocked" (confirmed from the four saved pages: R1, R6, R8, R10). Each was 4,547 bytes. The page holds the caller's IP address, so its length can differ from another server. A 403 whose body carries that title or that text is Cloudflare refusing the client, and it says nothing about the deck. What any other 403 means is not known, because no request returned one.
 
-These facts about our code bear on this (read from the source, not run):
+These facts about our code bear on this (read from the source at commit `b68968fc`, not run). The client has since moved from `src/lib/http-client.ts` to `src/lib/http-client/index.ts`.
 
 - `createHttpClient` sends through `fetch` unless the caller passes another function in `options.fetch` (`src/lib/http-client.ts:52`). That option has the type of `fetch` itself, so another transport passed there has to return a `Response` (`src/lib/http-client.ts:26`).
 - It sets `User-Agent` to the app's public `userAgent` constant, not to a value the caller gives (`src/lib/http-client.ts:77`).
@@ -101,7 +101,7 @@ These facts about our code bear on this (read from the source, not run):
 - It sets no timeout on a request. It retries a network error and a 5xx, and it retries a 429 after at least 30 seconds (`src/lib/http-client.ts:23`, `:108`). `maxRetries: 0` turns its own retries off.
 - `spacedHost` and `minIntervalMs` space the starts of one caller's requests. Two calls that run at the same time read the same last-request time, wait the same time and send together (`src/lib/http-client.ts:70` to `:72`). Nov 27, 2026: both options are gone, and so is `answerStatuses`; every request to a Scryfall host takes the machine's turn instead, one a second from all processes together (decision 139).
 - `getJson` returns the parsed body only, with no status and no content type. A status outside 2xx throws unless `answerStatuses` lists it, and then `getJson` parses the body as JSON, which fails on Cloudflare's HTML page (`src/lib/http-client.ts:84`, `:114`).
-- Lint bans the name `fetch` in `src/lib`, `src/db` and `src/imports` outside `src/lib/http-client.ts` (`oxlint.config.ts:242`). No lint rule covers `node:https`. `AGENTS.md` states the wider rule, that server code's HTTP goes through `createHttpClient`.
+- Lint banned the name `fetch` in `src/lib`, `src/db` and `src/imports` outside `src/lib/http-client.ts`, and no lint rule covered `node:https`. Lint now bans `fetch` in all of `src` outside `src/lib/http-client/index.ts` (`oxlint.config.ts:561`), and Node's network modules outside the two transports, `src/lib/http-client/moxfield.ts` and `scryfall-transport.ts` (`oxlint.config.ts:531`).
 - `undici` is not in `package.json`. The copy in `node_modules` comes with `shadcn` (`npm ls undici`).
 
 ## The response
@@ -130,7 +130,7 @@ The commander deck's 211 copies are 99 in `mainboard`, 1 in `commanders`, 8 in `
 
 That is 4.5 to 6.4 KB of plain JSON for each board entry. How large a deck can get is not known. `isTooBeaucoup` is `false` on all three decks, and what sets it is not known either.
 
-The nine requests that returned a deck took 127 to 188 ms each, from the start of the request to the last byte (measured: R2 to R5, R9, R11, R12, R14, R15). These are nine single requests from the dev server, not a benchmark.
+The nine requests that returned a deck took 127 to 188 ms each, from the start of the request to the last byte (measured: R2 to R5, R9, R11, R12, R14, R15). These are nine single requests from our development machine, not a benchmark.
 
 ## The response fields
 
@@ -306,7 +306,7 @@ With `printingData` expanded, the deck has 19 board entries, Lurrus counted in b
 
 ## Not tested
 
-- **Anything from the production server.** Every request came from the dev server's home address. The production server is not built yet, so this stays open until it is (Ronny, 2026-11-24).
+- **Anything from the production server.** Every request came from our development machine's home address. The production server is not built yet, so this stays open until it is (Ronny, 2026-11-24).
 - **A 429 or a 5xx from Moxfield.** None was seen, and a 429 must not be provoked.
 - **A request without our user-agent, or with another one.** This must never be sent. Moxfield's approval covers only requests that carry the user-agent it issued, and a request without it would put the API access at risk (Ronny, 2026-11-24). That the user-agent is what lets our server in therefore stays inferred.
 - **A TLS hello that offers `h2`.** Chrome's hello does, and Chrome gets the deck, but Chrome differs from our clients in more than that.
@@ -347,59 +347,23 @@ Ronny's first limits were 30 requests and a stop at the second 403. The main ses
 | R15 | 15:20:52 | `node:https` | No ALPN | Ronny's unlisted deck | `User-Agent`, `Accept` | 200 | 493,788 bytes |
 | R16 | 15:20:56 | `node:https` | No ALPN | Ronny's private deck | `User-Agent`, `Accept` | 404 | 162 bytes of JSON |
 
-## How to rerun the checks
+## The research tools
 
-`~/moxfield-research/` on the dev server holds the tools in `tools/`, the HAR in `har-file/`, the HAR's response bodies in `har/`, the replayed bodies in `replays/`, Scryfall's answers in `scryfall/`, R1's script in `r1-probe/` and the ledger of every request in `ledger.jsonl`. The folder is not backed up.
+The tools, the HAR, the HAR's response bodies, the replayed bodies, Scryfall's answers, R1's script and the ledger of every request stayed outside the repo, on the machine that sent the requests.
 
-List the HAR's entries with the numbers this page uses:
+- `har-read.py` listed the HAR's entries with the numbers this page uses.
+- `deck-shape.py` printed the count for each field in [The response fields](#the-response-fields).
+- `note-numbers.py` printed the other numbers on this page. They are the board and id counts, the comparisons between the HAR and the replays, the ledger's rows, Scryfall's two migration rows, R15 and R16, and the mapping against the local card database, which it only read.
+- `hello-compare.mjs` and `hello-second-connection.mjs` compared the TLS hellos of `node:https` and `fetch` on a local port, and then the hello of a second connection from one process.
+- `fence-test.sh` proved the replay tool's limits against a local server. It sent nothing to Moxfield, and printed PASS or FAIL for each of 51 checks.
+- `mutants.py` checked that the proof could fail. It broke one limit at a time in a copy of the tool and ran the test on each copy. On 2026-11-24 the test caught all 36 broken copies.
 
-```sh
-python3 -I ~/moxfield-research/tools/har-read.py api ~/moxfield-research/har-file/moxfield.com.har
-```
+`mox-get.mjs` was the only tool that sent to Moxfield, and `send.sh` ran it. It kept these limits:
 
-Print the count for each field in [The response fields](#the-response-fields):
+- It read the issued user-agent from its own file, so a caller could not hand it another one, and it refused a request that did not carry it.
+- It sent the deck call only, through `node:https` only, and a caller could not set `Host`.
+- It kept requests 3 seconds apart. It stopped for good at its request cap, at its 403 cap or at the first 429.
+- It worked out the wait and the caps from the ledger, so it sent nothing while a ledger row was one it could not read.
+- Only one copy of it sent, because a second copy would have kept a ledger of its own.
 
-```sh
-python3 -I ~/moxfield-research/tools/deck-shape.py ~/moxfield-research/har/*decks-all*.json
-```
-
-Print the other numbers on this page. They are the board and id counts, the comparisons between the HAR and the replays, the ledger's rows, Scryfall's two migration rows, R15 and R16, and the mapping against the local card database, which it only reads:
-
-```sh
-python3 -I ~/moxfield-research/tools/note-numbers.py
-```
-
-Print the request log and the smallest gap:
-
-```sh
-node ~/moxfield-research/tools/mox-get.mjs --report
-```
-
-Compare the TLS hellos of `node:https` and `fetch` on a local port, and then the hello of a second connection from one process:
-
-```sh
-node ~/moxfield-research/tools/hello-compare.mjs
-node ~/moxfield-research/tools/hello-second-connection.mjs
-```
-
-Prove the replay tool's limits against a server on the dev server itself. It sends nothing to Moxfield, and prints PASS or FAIL for each of 51 checks:
-
-```sh
-bash ~/moxfield-research/tools/fence-test.sh "$(mktemp -d)"
-```
-
-Check that the proof can fail. This breaks one limit at a time in a copy of the tool and runs the test on each copy. On 2026-11-24 the test caught all 36 broken copies:
-
-```sh
-python3 -I ~/moxfield-research/tools/mutants.py "$(mktemp -d)/copies"
-```
-
-`mox-get.mjs` is the only tool that sends to Moxfield, and `send.sh` runs it. These are its limits:
-
-- It reads the issued user-agent from its own file, so a caller cannot hand it another one, and it refuses a request that does not carry it.
-- It sends the deck call only, through `node:https` only, and a caller cannot set `Host`.
-- It keeps requests 3 seconds apart. It stops for good at its request cap, at its 403 cap or at the first 429.
-- It works out the wait and the caps from the ledger, so it sends nothing while a ledger row is one it cannot read.
-- Only the copy in `~/moxfield-research/tools/` sends. A copy somewhere else would keep a ledger of its own.
-
-The two caps are constants at the top of the file, and `--report` prints how much of each is used. The tool was changed between R14 and R15. R15 and R16 are from the tool as it is now.
+The two caps were constants at the top of the file. `--report` printed the request log, the smallest gap and how much of each cap was used. The tool was changed between R14 and R15, and R15 and R16 came from the changed tool.
