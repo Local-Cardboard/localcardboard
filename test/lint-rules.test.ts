@@ -1259,10 +1259,32 @@ const alteredPictures: [string, string][] = [
       'const BLURRED = "aspect-card blur";',
     ),
   ],
+  [
+    "rounded-lg",
+    withPicture('<img src={props.image} alt="" data-proto="card-art" className="rounded-lg" />'),
+  ],
+  [
+    "blur-sm",
+    withPicture('<img src={props.image} alt="" data-proto="card-art" className="blur-sm" />'),
+  ],
+  [
+    "object-cover",
+    withPicture(
+      '<div data-pv="card-frame"><img src={props.image} alt="" className="object-cover" /></div>',
+    ),
+  ],
+  [
+    "rounded-md",
+    withPicture(
+      '<div data-pv="visual-tile-art"><img src={props.image} alt="" className="rounded-md" /></div>',
+    ),
+  ],
 ];
 const unalteredPictures = [
   '<img src={props.image} alt="" className="aspect-card rounded-none object-contain" />',
+  '<img src={props.image} alt="" data-proto="card-art" />',
   '<div data-takeover="card-picture"><img src={props.image} alt="" className="absolute inset-0 size-full object-contain" /></div>',
+  '<div data-pv="card-frame"><img src={props.image} alt="" className="size-full object-contain" /></div>',
   '<img src={props.card.imageUris.display} alt="" className="size-full object-contain blur-none" />',
   '<img src={props.image} alt="" className="size-8 rounded-full object-cover" />',
 ].map((picture) => withPicture(picture));
@@ -1291,6 +1313,17 @@ const guardedMotion = [
   'cn(wide && "animate-spin", "motion-reduce:animate-none")',
   'cn(wide && "animate-spin", wide && "motion-reduce:animate-none")',
   '"animate-in fade-in"',
+].map((classes) => moving(classes));
+const unguardedImportantMotion: [string, string][] = [
+  ["animate-spin!", moving('"animate-spin! motion-reduce:animate-none"')],
+  ["!animate-pulse", moving('"!animate-pulse motion-reduce:animate-none"')],
+  ["md:animate-spin!", moving('"md:animate-spin! md:motion-reduce:animate-none"')],
+];
+const guardedImportantMotion = [
+  '"animate-spin! motion-reduce:animate-none!"',
+  '"!animate-pulse motion-reduce:!animate-none"',
+  '"motion-safe:animate-spin!"',
+  '"animate-spin motion-reduce:animate-none!"',
 ].map((classes) => moving(classes));
 const REDUCED_MOTION = "design-gaps(reduced-motion-animation)";
 
@@ -1324,6 +1357,12 @@ const mutedUnderCards: [string, string][] = [
     ),
   ],
   [
+    CARD_ON_MUTED,
+    onSurface(
+      '<div className="bg-muted"><div className="bg-overlay-scrim"><article className="bg-card shadow-card" /></div></div>',
+    ),
+  ],
+  [
     MUTED_IN_CARD,
     onSurface(
       '<article className="bg-card shadow-card"><div className="bg-muted p-2" /></article>',
@@ -1338,6 +1377,8 @@ const mutedUnderCards: [string, string][] = [
 ];
 const sunkenUnderCards = [
   '<div className="bg-surface-sunken p-4"><article className="bg-card shadow-card" /></div>',
+  '<div className="bg-muted"><div className="bg-surface-sunken p-4"><article className="bg-card shadow-card" /></div></div>',
+  '<article className="bg-card shadow-card"><div className="bg-background p-4"><div className="bg-muted p-2" /></div></article>',
   '<div className={wide ? "bg-muted" : "bg-surface-sunken"}><article className="bg-card shadow-card" /></div>',
   '<div className="hover:bg-muted"><article className="bg-card shadow-card" /></div>',
   '<article className="bg-card shadow-card"><div className={cn(wide && "bg-muted")} /></article>',
@@ -1353,6 +1394,8 @@ const gapCases = [
   ...unalteredPictures,
   ...unguardedMotion.map(([, code]) => code),
   ...guardedMotion,
+  ...unguardedImportantMotion.map(([, code]) => code),
+  ...guardedImportantMotion,
   ...mutedUnderCards.map(([, code]) => code),
   ...sunkenUnderCards,
 ].flatMap((code) => [...GAP_FILES, PRIMITIVE].map((path) => ({ path, code })));
@@ -1420,6 +1463,24 @@ describe("a pulse, spin or bounce under reduced motion", () => {
   it.each(guardedMotion)("allows motion-safe, or a stop with its variants: %s", (code) => {
     for (const path of GAP_FILES) expect(designRules(path, code)).toEqual([]);
   });
+
+  it.each(unguardedImportantMotion)(
+    "refuses an important %s stopped only by a normal animate-none: %s",
+    (token, code) => {
+      for (const path of GAP_FILES) {
+        expect(reported(path, code, REDUCED_MOTION)).toEqual([
+          expect.stringContaining(`${token} keeps moving when the player asks for reduced motion`),
+        ]);
+      }
+    },
+  );
+
+  it.each(guardedImportantMotion)(
+    "allows an important animation stopped by an important animate-none or motion-safe: %s",
+    (code) => {
+      for (const path of GAP_FILES) expect(reported(path, code, REDUCED_MOTION)).toEqual([]);
+    },
+  );
 
   it("leaves the primitives' own files alone", () => {
     expect(reported(PRIMITIVE, unguardedMotion[0]![1], REDUCED_MOTION)).toEqual([]);

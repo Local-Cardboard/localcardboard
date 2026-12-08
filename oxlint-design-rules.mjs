@@ -60,14 +60,23 @@ function scanToken(token, { onColon, onPart }) {
   }
 }
 
-function utilityOf(token) {
+function rawUtilityOf(token) {
   let start = 0;
   scanToken(token, {
     onColon(i) {
       start = i + 1;
     },
   });
-  return token.slice(start).replace(/^!|!$/g, "");
+  return token.slice(start);
+}
+
+function utilityOf(token) {
+  return rawUtilityOf(token).replace(/^!|!$/g, "");
+}
+
+function isImportant(token) {
+  const raw = rawUtilityOf(token);
+  return raw.startsWith("!") || raw.endsWith("!");
 }
 
 function variantsOf(token) {
@@ -216,7 +225,9 @@ function classTokens(node, sourceCode) {
 // string's JavaScript conditions and its own Tailwind variants.
 function fallbacksIn(strings, isFallback) {
   return strings.flatMap(({ conditions, tokens }) =>
-    tokens.filter(isFallback).map((token) => ({ conditions, variants: variantsOf(token) })),
+    tokens
+      .filter(isFallback)
+      .map((token) => ({ conditions, variants: variantsOf(token), important: isImportant(token) })),
   );
 }
 
@@ -827,15 +838,22 @@ const inputTextOnly = {
 };
 
 const CARD_PICTURE_SOURCE = /cards\.scryfall\.io|image_uris|imageUris/;
+const CARD_PICTURE_PV = new Set(["card-frame", "visual-tile-art"]);
 
 function isCardPicture(img, strings, sourceCode) {
   if (strings.some(({ tokens }) => tokens.some((token) => utilityOf(token) === "aspect-card"))) {
     return true;
   }
+  if (literalAttribute(img, "data-proto") === "card-art") return true;
   const source = attributeOf(img, "src")?.value;
   if (source && CARD_PICTURE_SOURCE.test(sourceCode.getText(source))) return true;
   for (const outer of enclosingElements(img)) {
-    if (literalAttribute(outer, "data-takeover") === "card-picture") return true;
+    if (
+      literalAttribute(outer, "data-takeover") === "card-picture" ||
+      CARD_PICTURE_PV.has(literalAttribute(outer, "data-pv"))
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -871,11 +889,15 @@ const isStill = (token) =>
   utilityOf(token) === "animate-none" && variantsOf(token).includes("motion-reduce");
 
 // A variant puts an animation later in Tailwind's CSS (md:, dark:) or gives it a stronger
-// selector (hover:), so the motion-reduce:animate-none that stops it carries those variants too.
+// selector (hover:), and ! makes it important, so the motion-reduce:animate-none that stops
+// it carries those variants and importance too.
 function stoppedBy(stills, string, token) {
   const variants = variantsOf(token);
-  const matching = stills.filter((still) =>
-    variants.every((variant) => still.variants.includes(variant)),
+  const important = isImportant(token);
+  const matching = stills.filter(
+    (still) =>
+      (!important || still.important) &&
+      variants.every((variant) => still.variants.includes(variant)),
   );
   return coveredBy(matching, string, token, ["motion-reduce"]);
 }
@@ -912,6 +934,25 @@ const SURFACE_MESSAGES = {
     "bg-muted inside a raised bg-card turns lighter than bg-card in dark mode. Use bg-surface-sunken for a recessed area (DESIGN.md).",
 };
 
+const OPAQUE_SURFACES = new Set([
+  "bg-background",
+  "bg-card",
+  "bg-popover",
+  "bg-secondary",
+  "bg-muted",
+  "bg-surface-sunken",
+  "bg-accent",
+  "bg-primary",
+  "bg-destructive",
+  "bg-destructive-subtle",
+  "bg-danger-solid",
+  "bg-success",
+  "bg-success-subtle",
+  "bg-warning",
+  "bg-warning-subtle",
+  "bg-out-of-stock-bg",
+]);
+
 const noCardOnMuted = {
   meta: { type: "problem" },
   create(context) {
@@ -920,16 +961,18 @@ const noCardOnMuted = {
         .filter(({ conditions }) => conditions.length === 0)
         .flatMap(({ tokens }) => tokens.filter((token) => variantsOf(token).length === 0))
         .map(utilityOf);
-      return Object.keys(SURFACE_MESSAGES).find((surface) => always.includes(surface));
+      return always.findLast((surface) => OPAQUE_SURFACES.has(surface));
     };
     return {
       JSXOpeningElement(node) {
         const surface = unconditionalSurface(node);
-        if (!surface) return;
+        if (!surface || !(surface in SURFACE_MESSAGES)) return;
         for (const outer of enclosingElements(node)) {
           const under = unconditionalSurface(outer);
           if (!under) continue;
-          if (under !== surface) context.report({ node, message: SURFACE_MESSAGES[surface] });
+          if (under in SURFACE_MESSAGES && under !== surface) {
+            context.report({ node, message: SURFACE_MESSAGES[surface] });
+          }
           return;
         }
       },
