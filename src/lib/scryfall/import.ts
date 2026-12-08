@@ -62,13 +62,12 @@ function scryfallReader(client: HttpClient) {
 function scryfallSource(
   client: HttpClient,
 ): ImportSource<ScryfallFile, ScryfallCounts, ScryfallCounts> {
-  const reader = scryfallReader(client);
-  const { tally } = reader;
+  const { tally, find, read } = scryfallReader(client);
   return {
     name: SCRYFALL_SOURCE,
     staging: SCRYFALL_STAGING,
-    find: reader.find,
-    read: reader.read,
+    find,
+    read,
     save: (tx, file, flags) => saveSnapshot(tx, { ...file, cardFile: tally }, flags),
     saveUnchanged: (tx, file, flags) => saveSnapshot(tx, { ...file, cardFile: null }, flags),
     readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),

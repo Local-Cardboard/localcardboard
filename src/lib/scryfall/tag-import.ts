@@ -40,34 +40,25 @@ function tagReader(kind: TagKind, client: HttpClient) {
       withDownloadFolder("tags", async (folder) => {
         const path = join(folder, basename(new URL(file.uri).pathname));
         await client.download(file.uri, path, { bytes: file.listing.compressed_size });
-        await stageTagFile(stage, kind, path, tally);
+        const tags = readTags(kind, path, tally);
+        await stage(
+          TAG_STAGING.tags,
+          toRows(tags, (tag) => [tag.id, JSON.stringify(tag)]),
+        );
       }),
   };
 }
 
 function tagSource(kind: TagKind, client: HttpClient): ImportSource<TagFile, TagCounts> {
-  const reader = tagReader(kind, client);
-  const { tally } = reader;
+  const { tally, find, read } = tagReader(kind, client);
   return {
     name: TAG_FILES[kind].source,
     staging: TAG_STAGING,
-    find: reader.find,
-    read: reader.read,
+    find,
+    read,
     save: (tx, _file, { allowMissing }) => applyTags(tx, { kind, allowMissing, tally }),
     readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),
   };
-}
-
-async function stageTagFile(
-  stage: Stager,
-  kind: TagKind,
-  path: string,
-  tally: TagTally,
-): Promise<void> {
-  await stage(
-    TAG_STAGING.tags,
-    toRows(readTags(kind, path, tally), (tag) => [tag.id, JSON.stringify(tag)]),
-  );
 }
 
 export function importTagFile(options: TagImportOptions): Promise<TagFileOutcome> {

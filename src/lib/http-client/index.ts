@@ -32,7 +32,7 @@ const REDIRECTS = [301, 302, 303, 307, 308];
 const MAX_REDIRECTS = 5;
 
 const MOXFIELD_REFUSAL =
-  "Not sent: Moxfield calls go through src/lib/http-client/moxfield.ts, not createHttpClient (decision 124)";
+  "Not sent: Moxfield calls go through their own transport, not createHttpClient (decision 124)";
 
 function isMoxfield(url: string): boolean {
   const host = new URL(url).hostname.replace(/\.+$/, "");
