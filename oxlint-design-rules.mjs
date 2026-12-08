@@ -60,14 +60,23 @@ function scanToken(token, { onColon, onPart }) {
   }
 }
 
-function utilityOf(token) {
+function rawUtilityOf(token) {
   let start = 0;
   scanToken(token, {
     onColon(i) {
       start = i + 1;
     },
   });
-  return token.slice(start).replace(/^!|!$/g, "");
+  return token.slice(start);
+}
+
+function utilityOf(token) {
+  return rawUtilityOf(token).replace(/^!|!$/g, "");
+}
+
+function isImportant(token) {
+  const raw = rawUtilityOf(token);
+  return raw.startsWith("!") || raw.endsWith("!");
 }
 
 function variantsOf(token) {
@@ -205,11 +214,20 @@ function classStrings(node, sourceCode, objects = "keys", visiting = new Set(), 
   }
 }
 
+function classTokens(node, sourceCode) {
+  return classStrings(node, sourceCode).map((string) => ({
+    ...string,
+    tokens: string.text.split(/\s+/).filter(Boolean),
+  }));
+}
+
 // Each fallback class (overscroll-contain, forced-colors:outline) in a class list, with its
 // string's JavaScript conditions and its own Tailwind variants.
 function fallbacksIn(strings, isFallback) {
   return strings.flatMap(({ conditions, tokens }) =>
-    tokens.filter(isFallback).map((token) => ({ conditions, variants: variantsOf(token) })),
+    tokens
+      .filter(isFallback)
+      .map((token) => ({ conditions, variants: variantsOf(token), important: isImportant(token) })),
   );
 }
 
@@ -413,8 +431,6 @@ const paletteTypeRoles = {
   },
 };
 
-// Keyboard focus in the search palette is an outline, which Windows high contrast mode keeps.
-// A ring is a box shadow, which that mode removes.
 const FOCUS_VARIANT = /(?:^|-)focus(?:-visible|-within)?$/;
 
 const paletteFocusOutline = {
@@ -426,7 +442,7 @@ const paletteFocusOutline = {
         if (!variantsOf(token).some((variant) => FOCUS_VARIANT.test(variant))) continue;
         context.report({
           node,
-          message: `${token} draws keyboard focus as a box shadow, which forced colours remove. Use focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring in the search palette.`,
+          message: `${token} draws keyboard focus as a box shadow, which forced colours remove. Use focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring.`,
         });
       }
     });
@@ -496,10 +512,24 @@ function jsxName(name) {
   return name.type === "JSXIdentifier" ? name.name : null;
 }
 
-function enclosingElement(opening, test) {
+function attributeOf(opening, name) {
+  return opening.attributes.find((one) => one.type === "JSXAttribute" && one.name.name === name);
+}
+
+function literalAttribute(opening, name) {
+  const value = attributeOf(opening, name)?.value;
+  return staticText(value?.type === "JSXExpressionContainer" ? value.expression : value);
+}
+
+function* enclosingElements(opening) {
   for (let up = opening.parent.parent; up; up = up.parent) {
-    if (up.type !== "JSXElement") continue;
-    const name = jsxName(up.openingElement.name);
+    if (up.type === "JSXElement") yield up.openingElement;
+  }
+}
+
+function enclosingElement(opening, test) {
+  for (const outer of enclosingElements(opening)) {
+    const name = jsxName(outer.name);
     if (name && test(name)) return name;
   }
   return null;
@@ -617,6 +647,17 @@ function insideClassList(node) {
   return false;
 }
 
+function eachOutermostClassList(check) {
+  return {
+    JSXAttribute(node) {
+      if (isClassName(node)) check(node.value);
+    },
+    CallExpression(node) {
+      if (isClassCall(node) && !insideClassList(node)) check(node);
+    },
+  };
+}
+
 // Tailwind 4's outline utilities that draw one: a style (outline-solid) or a width above zero
 // (outline, outline-2, outline-[1px]). outline-none and outline-hidden turn it off, and an
 // offset or a colour alone draws none.
@@ -640,11 +681,8 @@ const forcedColorsShadows = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    const check = (node) => {
-      const strings = classStrings(node, context.sourceCode).map((string) => ({
-        ...string,
-        tokens: string.text.split(/\s+/).filter(Boolean),
-      }));
+    return eachOutermostClassList((node) => {
+      const strings = classTokens(node, context.sourceCode);
       const outlines = fallbacksIn(strings, isForcedOutline);
       for (const string of strings) {
         const token = string.tokens.find(
@@ -660,15 +698,7 @@ const forcedColorsShadows = {
           message: `${token} draws a shadow behind a variant, which the forced-colours outline in src/app/globals.css misses. Add forced-colors:outline to the same class list, with no condition or variant the shadow lacks.`,
         });
       }
-    };
-    return {
-      JSXAttribute(node) {
-        if (isClassName(node)) check(node.value);
-      },
-      CallExpression(node) {
-        if (isClassCall(node) && !insideClassList(node)) check(node);
-      },
-    };
+    });
   },
 };
 
@@ -692,13 +722,7 @@ const noHandRolledWidgets = {
       JSXOpeningElement(node) {
         const name = jsxName(node.name);
         if (!name || !/^[a-z]/.test(name)) return;
-        const attribute = node.attributes.find(
-          (one) => one.type === "JSXAttribute" && one.name.name === "role",
-        );
-        const value = attribute?.value;
-        const role = staticText(
-          value?.type === "JSXExpressionContainer" ? value.expression : value,
-        );
+        const role = literalAttribute(node, "role");
         if (!WIDGET_ROLES.has(role)) return;
         context.report({
           node,
@@ -734,7 +758,7 @@ const cardUsesShadowNotBorder = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    const check = (node) => {
+    return eachOutermostClassList((node) => {
       const strings = unconditionalClassStrings(node).map((string) => ({
         node: string.node,
         bare: string.text
@@ -755,15 +779,7 @@ const cardUsesShadowNotBorder = {
         message:
           "A raised card (bg-card) uses shadow-card for its edge instead of a solid border. Use shadow-card without border-border, or bg-surface-sunken for a recessed panel.",
       });
-    };
-    return {
-      JSXAttribute(node) {
-        if (isClassName(node)) check(node.value);
-      },
-      CallExpression(node) {
-        if (isClassCall(node) && !insideClassList(node)) check(node);
-      },
-    };
+    });
   },
 };
 
@@ -771,11 +787,8 @@ const overflowNeedsOverscrollContain = {
   meta: { type: "suggestion" },
   create(context) {
     const reported = new Set();
-    const check = (node) => {
-      const strings = classStrings(node, context.sourceCode).map((string) => ({
-        ...string,
-        tokens: string.text.split(/\s+/).filter(Boolean),
-      }));
+    return eachOutermostClassList((node) => {
+      const strings = classTokens(node, context.sourceCode);
       const contained = fallbacksIn(strings, (token) => OVERSCROLL_CONTAIN.test(utilityOf(token)));
       for (const string of strings) {
         const scrollToken = string.tokens.find(
@@ -789,13 +802,179 @@ const overflowNeedsOverscrollContain = {
           message: `${scrollToken} scrolls without overscroll-contain, so wheel and touch scroll can chain behind it. Add overscroll-contain to the same class list, with no condition or variant the scroll lacks.`,
         });
       }
+    });
+  },
+};
+
+const NON_TEXT_TYPES = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "image",
+  "range",
+  "color",
+  "hidden",
+]);
+const TEXT_FIELDS = new Set(["Input", "InputGroupInput"]);
+
+const inputTextOnly = {
+  meta: { type: "problem" },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        const name = jsxName(node.name);
+        if (!TEXT_FIELDS.has(name)) return;
+        const type = literalAttribute(node, "type");
+        if (!NON_TEXT_TYPES.has(type)) return;
+        context.report({
+          node,
+          message: `<${name} type="${type}"> turns a text field into another control. Use that control's own primitive from src/components/INDEX.md, such as Button to press or Combobox to pick a value, or add it with npx shadcn add, such as npx shadcn add checkbox or radio-group.`,
+        });
+      },
+    };
+  },
+};
+
+const CARD_PICTURE_SOURCE = /cards\.scryfall\.io|image_uris|imageUris/;
+const CARD_PICTURE_PV = new Set(["card-frame", "visual-tile-art"]);
+
+function isCardPicture(img, strings, sourceCode) {
+  if (strings.some(({ tokens }) => tokens.some((token) => utilityOf(token) === "aspect-card"))) {
+    return true;
+  }
+  if (literalAttribute(img, "data-proto") === "card-art") return true;
+  const source = attributeOf(img, "src")?.value;
+  if (source && CARD_PICTURE_SOURCE.test(sourceCode.getText(source))) return true;
+  for (const outer of enclosingElements(img)) {
+    if (
+      literalAttribute(outer, "data-takeover") === "card-picture" ||
+      CARD_PICTURE_PV.has(literalAttribute(outer, "data-pv"))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function altersPicture(utility) {
+  return /^(?:object-cover|rounded(?:-.+)?|blur(?:-.+)?)$/.test(utility) && !/-none$/.test(utility);
+}
+
+const unalteredCardImage = {
+  meta: { type: "problem" },
+  create(context) {
+    const { sourceCode } = context;
+    return {
+      JSXOpeningElement(node) {
+        if (jsxName(node.name) !== "img") return;
+        const strings = classTokens(attributeOf(node, "className")?.value, sourceCode);
+        if (!isCardPicture(node, strings, sourceCode)) return;
+        for (const string of strings) {
+          for (const token of string.tokens.filter((one) => altersPicture(utilityOf(one)))) {
+            context.report({
+              node: string.node,
+              message: `${token} on a card picture: Scryfall's images are never cropped, rounded or blurred; keep object-contain and square corners so the artist and copyright line stay intact (DESIGN.md, docs/agents/data-sources.md).`,
+            });
+          }
+        }
+      },
+    };
+  },
+};
+
+const MOVING = /^animate-(?:pulse|bounce|spin|ping)$/;
+const isStill = (token) =>
+  utilityOf(token) === "animate-none" && variantsOf(token).includes("motion-reduce");
+
+// A variant puts an animation later in Tailwind's CSS (md:, dark:) or gives it a stronger
+// selector (hover:), and ! makes it important, so the motion-reduce:animate-none that stops
+// it carries those variants and importance too.
+function stoppedBy(stills, string, token) {
+  const variants = variantsOf(token);
+  const important = isImportant(token);
+  const matching = stills.filter(
+    (still) =>
+      (!important || still.important) &&
+      variants.every((variant) => still.variants.includes(variant)),
+  );
+  return coveredBy(matching, string, token, ["motion-reduce"]);
+}
+
+const reducedMotionAnimation = {
+  meta: { type: "suggestion" },
+  create(context) {
+    const reported = new Set();
+    return eachOutermostClassList((node) => {
+      const strings = classTokens(node, context.sourceCode);
+      const stills = fallbacksIn(strings, isStill);
+      for (const string of strings) {
+        const token = string.tokens.find(
+          (one) =>
+            MOVING.test(utilityOf(one)) &&
+            !variantsOf(one).includes("motion-safe") &&
+            !stoppedBy(stills, string, one),
+        );
+        if (!token || reported.has(string.node)) continue;
+        reported.add(string.node);
+        context.report({
+          node: string.node,
+          message: `${token} keeps moving when the player asks for reduced motion. Write motion-safe:${utilityOf(token)}, or add motion-reduce:animate-none to the same class list, with the animation's variants and no condition it lacks.`,
+        });
+      }
+    });
+  },
+};
+
+const SURFACE_MESSAGES = {
+  "bg-card":
+    "bg-card on a bg-muted area: raised cards sit on bg-surface-sunken, never bg-muted, which turns lighter than bg-card in dark mode (DESIGN.md).",
+  "bg-muted":
+    "bg-muted inside a raised bg-card turns lighter than bg-card in dark mode. Use bg-surface-sunken for a recessed area (DESIGN.md).",
+};
+
+const OPAQUE_SURFACES = new Set([
+  "bg-background",
+  "bg-card",
+  "bg-popover",
+  "bg-secondary",
+  "bg-muted",
+  "bg-surface-sunken",
+  "bg-accent",
+  "bg-primary",
+  "bg-destructive",
+  "bg-destructive-subtle",
+  "bg-danger-solid",
+  "bg-success",
+  "bg-success-subtle",
+  "bg-warning",
+  "bg-warning-subtle",
+  "bg-out-of-stock-bg",
+]);
+
+const noCardOnMuted = {
+  meta: { type: "problem" },
+  create(context) {
+    const unconditionalSurface = (opening) => {
+      const always = classTokens(attributeOf(opening, "className")?.value, context.sourceCode)
+        .filter(({ conditions }) => conditions.length === 0)
+        .flatMap(({ tokens }) => tokens.filter((token) => variantsOf(token).length === 0))
+        .map(utilityOf);
+      return always.findLast((surface) => OPAQUE_SURFACES.has(surface));
     };
     return {
-      JSXAttribute(node) {
-        if (isClassName(node)) check(node.value);
-      },
-      CallExpression(node) {
-        if (isClassCall(node) && !insideClassList(node)) check(node);
+      JSXOpeningElement(node) {
+        const surface = unconditionalSurface(node);
+        if (!surface || !(surface in SURFACE_MESSAGES)) return;
+        for (const outer of enclosingElements(node)) {
+          const under = unconditionalSurface(outer);
+          if (!under) continue;
+          if (under in SURFACE_MESSAGES && under !== surface) {
+            context.report({ node, message: SURFACE_MESSAGES[surface] });
+          }
+          return;
+        }
       },
     };
   },
@@ -807,8 +986,10 @@ const designGaps = {
     "card-shape": cardShape,
     "card-uses-shadow-not-border": cardUsesShadowNotBorder,
     "forced-colors-shadows": forcedColorsShadows,
+    "input-text-only": inputTextOnly,
     "list-parts": listParts,
     "no-arbitrary-values": noArbitraryValues,
+    "no-card-on-muted": noCardOnMuted,
     "no-hand-rolled-widgets": noHandRolledWidgets,
     "no-style-elements": noStyleElements,
     "no-unknown-classes": noUnknownClasses,
@@ -816,8 +997,10 @@ const designGaps = {
     "palette-focus-outline": paletteFocusOutline,
     "palette-motion-tokens": paletteMotionTokens,
     "palette-type-roles": paletteTypeRoles,
+    "reduced-motion-animation": reducedMotionAnimation,
     "require-static-classes": requireStaticClasses,
     "tooltip-text-only": tooltipTextOnly,
+    "unaltered-card-image": unalteredCardImage,
   },
 };
 

@@ -1,10 +1,6 @@
 # Components
 
-Every component in the design system, by what it is for. Read this list before you decide that a component doesn't exist, and change a component's row in the same change as the component. Each file in `src/components/ui/` has one row, ending with its import path.
-
-Every component here is a shadcn primitive, copied into `src/components/ui/` with `npx shadcn add <name>`. There are no composites yet. The rules for choosing and using them are in `DESIGN.md`.
-
-Some files also export parts with no look of their own, such as `ButtonBase` in `src/components/ui/button.tsx`. Only the prototypes in `src/app/prototypes/` use them, styled from `src/app/prototypes/prototype.css`.
+Every component in `src/components/ui/` is a shadcn primitive added with `npx shadcn add <name>`. There are no composites yet. Design rules live in `DESIGN.md`.
 
 ## Actions
 
@@ -24,10 +20,10 @@ Some files also export parts with no look of their own, such as `ButtonBase` in 
 
 ## Overlays
 
-- Dialog: a modal window over a scrim that keeps focus until the player closes it. Use Drawer for a panel that slides in from an edge, and Popover for a panel that stays beside its trigger. Give every dialog a `DialogTitle`, hidden with `sr-only` when it shouldn't show. `@/components/ui/dialog`
+- Dialog: a modal window over a scrim that keeps focus until the player closes it. Use Drawer for a panel that slides in from an edge, and Popover for a panel that stays beside its trigger. `@/components/ui/dialog`
 - Drawer: a panel that slides in from an edge of the screen and closes with a swipe. Use Dialog for a centred window. `@/components/ui/drawer`
 - Popover: a panel anchored to its trigger that can hold controls. Use Tooltip for a short label, and Dialog when the task needs the player's whole attention. `@/components/ui/popover`
-- Tooltip: a short label shown on hover or keyboard focus. Use Popover when the player clicks something inside the panel. `@/components/ui/tooltip`
+- Tooltip: a short label shown on hover or keyboard focus. Use Popover for interactive content. `@/components/ui/tooltip`
 
 ## States
 

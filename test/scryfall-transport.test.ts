@@ -35,6 +35,7 @@ import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryf
 import { runCommand } from "./command";
 import { paceFolder } from "./fake-machine";
 import { refusedPort } from "./moxfield-server";
+import { MTGJSON_REFUSAL } from "./refuse-scryfall-lookups";
 import { selfSigned } from "./self-signed";
 
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
@@ -896,4 +897,62 @@ dns.lookup("api.scryfall.com", (error) => {
         .sort(),
     );
   });
+
+  it("fails a fetch to one of MTGJSON's hosts", async () => {
+    const tried = connections();
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(fetch("https://mtgjson.com/api/v5/Meta.json")).rejects.toThrow(MTGJSON_REFUSAL);
+    await expect(fetch(new Request("https://API.MTGJSON.com./api/v5/Meta.json"))).rejects.toThrow(
+      MTGJSON_REFUSAL,
+    );
+
+    expect(tried).toEqual([]);
+    expect(said.mock.calls).toEqual([
+      ["refuse-scryfall: not sent to https://mtgjson.com/api/v5/Meta.json\n"],
+      ["refuse-scryfall: not sent to https://api.mtgjson.com./api/v5/Meta.json\n"],
+    ]);
+  });
+
+  it("fails with Node's network modules called with one of MTGJSON's hosts", async () => {
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const request = httpsRequest("https://mtgjson.com:9/api/v5/Meta.json").end();
+    const failed = new Promise<string>((done) =>
+      request.on("error", (error) => done(error.message)),
+    );
+
+    expect(await failed).toBe(MTGJSON_REFUSAL);
+    await expect(dns.promises.lookup("mtgjson.com")).rejects.toThrow(MTGJSON_REFUSAL);
+    await expect(promisify(dns.lookup)("api.mtgjson.com.")).rejects.toThrow(MTGJSON_REFUSAL);
+    request.destroy();
+
+    expect(said.mock.calls).toEqual(
+      ["mtgjson.com", "mtgjson.com", "api.mtgjson.com."].map((host) => [
+        `refuse-scryfall: not looked up: ${host}\n`,
+      ]),
+    );
+  });
+
+  it(
+    "fails a lookup of one of MTGJSON's hosts in a script a test runs",
+    { timeout: 30_000 },
+    async () => {
+      const script = `
+const dns = require("node:dns");
+dns.lookup("api.mtgjson.com", (error) => {
+  if (!error) return console.log("looked up");
+  fetch("https://api.mtgjson.com:2/api/v5/Meta.json").then(
+    () => console.log("sent"),
+    (failure) => console.log(failure.cause?.message ?? failure.message),
+  );
+});
+`;
+      const ran = await promisify(execFile)(process.execPath, ["-e", script]);
+
+      expect(ran).toEqual({
+        stdout: `${MTGJSON_REFUSAL}\n`,
+        stderr: "refuse-scryfall: not looked up: api.mtgjson.com\n".repeat(2),
+      });
+    },
+  );
 });

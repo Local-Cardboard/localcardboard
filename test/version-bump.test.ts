@@ -259,7 +259,7 @@ describe("this change", () => {
       const result = checkRepoVersionBump(comparison);
       const advice =
         result.kind === "missing-bump"
-          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message (decision 36)`
+          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message (decision 36). An edited PR body counts from the next push; a commit message counts at once.`
           : "";
       expect(result.kind, advice).not.toBe("missing-bump");
     },
