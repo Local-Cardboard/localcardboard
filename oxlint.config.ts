@@ -67,32 +67,18 @@ const MOXFIELD_IMPORTS = {
     },
   ],
 };
-const UI_SDK_MESSAGE =
-  "Import a ui-sdk component from its own React entry, @ui-sdk/react/<name>: not the package root, ui-sdk's own @ui-sdk/core/internal, or another framework's package.";
-const UI_SDK_IMPORTS = {
-  paths: [{ name: "@ui-sdk/react", message: UI_SDK_MESSAGE }],
-  patterns: [
-    {
-      group: ["core/internal", "vue", "svelte", "solid", "web"].flatMap((name) => [
-        `@ui-sdk/${name}`,
-        `@ui-sdk/${name}/**`,
-      ]),
-      message: UI_SDK_MESSAGE,
-    },
-  ],
-};
 type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
 
-// One no-restricted-imports rule from several bans, ui-sdk's always among them, as an
-// override's option replaces the option of an override before it.
+// One no-restricted-imports rule from several bans, as an override's option replaces the
+// option of an override before it.
 const restrictedImports = (...bans: ImportBans[]): ["error", ImportBans] => [
   "error",
   {
-    paths: [...bans, UI_SDK_IMPORTS].flatMap((ban) => ban.paths),
-    patterns: [...bans, UI_SDK_IMPORTS].flatMap((ban) => ban.patterns),
+    paths: bans.flatMap((ban) => ban.paths),
+    patterns: bans.flatMap((ban) => ban.patterns),
   },
 ];
 
@@ -146,7 +132,7 @@ const dbBoundaries = [
   },
   {
     under: ["src/db/search/", "src/app/"],
-    allowed: ["src/db/search/dev-stock.ts", "src/app/prototypes/"],
+    allowed: ["src/db/search/dev-stock.ts"],
     properties: [
       { object: "cardPrinting", property: "contentWarning" },
       { object: "cardPrinting", property: "missingSince" },
@@ -156,21 +142,10 @@ const dbBoundaries = [
   },
   {
     under: ["src/db/search/", "src/app/"],
-    allowed: ["src/db/search/dev-stock.ts", "src/app/prototypes/"],
+    allowed: ["src/db/search/dev-stock.ts"],
     properties: [{ object: "shop", property: "listed" }],
     sqlPattern: String.raw`(?:\b(?:WHERE|AND|OR|NOT)\s+(?:[A-Za-z_"]+\.)?"?listed"?\b|\bshop"?\."?listed\b)`,
     message: "Filter listed shops through countedShops (src/db/shops.ts).",
-  },
-  {
-    under: ["src/app/", "src/components/"],
-    allowed: ["src/app/prototypes/"],
-    properties: [
-      { object: "cardSet", property: "iconSvgUri" },
-      { object: "cardSymbol", property: "svgUri" },
-    ],
-    sqlPattern: String.raw`\b(?:icon_svg_uri|svg_uri)\b`,
-    message:
-      "Show set and card symbols from our own copy, never Scryfall's icon_svg_uri or svg_uri links (Scryfall redraws them).",
   },
   {
     under: ["src/db/search/"],
@@ -216,75 +191,9 @@ const testExports = {
   message: "A test file exports nothing; put a shared helper in a module of its own.",
 };
 
-const CN_IMPORTS = { cn: "@/lib/cn", "@/lib/utils": "@/lib/cn" };
-const PROTOTYPE_ONLY = "has no look and is for src/app/prototypes/ only";
-const PROTOTYPE_PARTS = Object.fromEntries(
-  [
-    ["ButtonBase", "Button"],
-    ["CommandRoot", "Command"],
-    ["CommandField", "CommandInput"],
-    ["CommandItems", "CommandList"],
-    ["CommandSection", "CommandGroup"],
-    ["CommandRow", "CommandItem"],
-    ["DialogBackdrop", "DialogContent, which renders its own overlay"],
-    ["DialogPopup", "DialogContent"],
-    ["PopoverPortal", "PopoverContent, which renders its own portal and positioner"],
-    ["PopoverPositioner", "PopoverContent, which renders its own portal and positioner"],
-    ["PopoverPopup", "PopoverContent"],
-  ].map(([part, styled]) => [part, `${styled} (${part} ${PROTOTYPE_ONLY})`]),
-);
-const OWN_OVERLAY = {
-  DialogOverlay:
-    "DialogContent, which renders its own overlay (DialogOverlay is for src/components/ui/dialog.tsx only)",
-};
-const deprecated = (components: Record<string, string>): ["error", object] => [
-  "error",
-  { imports: CN_IMPORTS, components },
-];
-
-// The parts each composable primitive needs, as outtrue's complete-composition reads
-// them: a | between parts that stand in for one another, and last the parts that may sit
-// under it, its first part among them.
-function composed(required: string, others: string) {
-  const parts = required.split(" ").map((part) => (part.includes("|") ? part.split("|") : part));
-  return [...parts, [required.split(" ")[0]!.split("|"), others.split(" ")].flat()];
-}
-const COMPOSITION_PARTS = {
-  Dialog: composed(
-    "DialogContent|DialogPopup DialogTitle",
-    "DialogBackdrop DialogClose DialogDescription DialogFooter DialogHeader DialogOverlay DialogPortal DialogTrigger",
-  ),
-  Drawer: composed(
-    "DrawerContent DrawerTitle",
-    "DrawerClose DrawerDescription DrawerFooter DrawerHeader DrawerOverlay DrawerPortal DrawerSwipeHandle DrawerTrigger",
-  ),
-  Popover: composed(
-    "PopoverContent|PopoverPopup PopoverTrigger",
-    "PopoverDescription PopoverHeader PopoverPortal PopoverPositioner PopoverTitle",
-  ),
-  Tooltip: composed("TooltipTrigger TooltipContent", "TooltipProvider"),
-  Command: composed(
-    "CommandInput CommandList",
-    "CommandDialog CommandEmpty CommandField CommandGroup CommandItem CommandItems CommandRoot CommandRow CommandSection CommandSeparator CommandShortcut",
-  ),
-  Combobox: composed(
-    "ComboboxInput|ComboboxChips|ComboboxTrigger ComboboxContent ComboboxList",
-    "ComboboxChip ComboboxChipsInput ComboboxCollection ComboboxEmpty ComboboxGroup ComboboxItem ComboboxLabel ComboboxSeparator ComboboxValue",
-  ),
-  InputGroup: composed(
-    "InputGroupInput|InputGroupTextarea InputGroupAddon",
-    "InputGroupButton InputGroupText",
-  ),
-};
-
-const CODE = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
-const UI = "src/components/ui/**";
-
 export default defineConfig({
-  plugins: ["typescript", "react", "jsx-a11y", "import"],
+  plugins: ["typescript", "react", "import"],
   jsPlugins: [
-    { name: "design-system", specifier: "outtrue" },
-    "./oxlint-design-rules.mjs",
     // Next's rules from Next's own plugin: Oxlint's nextjs plugin lacks one of them and
     // misses or adds findings in three (decision 95).
     { name: "next-plugin", specifier: "@next/eslint-plugin-next" },
@@ -293,7 +202,6 @@ export default defineConfig({
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
-  settings: { "design-system": { primitives: ["src/components/ui", "@ui-sdk/react/"] } },
   ignorePatterns: [
     ".agents/skills/**",
     ".claude/skills/**",
@@ -334,16 +242,12 @@ export default defineConfig({
     ),
     ...at(
       "warn",
-      `no-unused-vars import/no-anonymous-default-export
-      jsx-a11y/aria-props jsx-a11y/aria-proptypes jsx-a11y/aria-unsupported-elements
-      jsx-a11y/role-has-required-aria-props jsx-a11y/role-supports-aria-props
-      react/exhaustive-deps react/incompatible-library react/unsupported-syntax`,
+      `no-unused-vars import/no-anonymous-default-export react/exhaustive-deps react/incompatible-library react/unsupported-syntax`,
     ),
     "no-unused-expressions": [
       "warn",
       { allowShortCircuit: false, allowTaggedTemplates: false, allowTernary: false },
     ],
-    "jsx-a11y/alt-text": ["warn", { elements: ["img"], img: ["Image"] }],
     "local/restricted-syntax": syntax(),
   },
   overrides: [
@@ -355,81 +259,8 @@ export default defineConfig({
       },
     },
     {
-      files: [CODE],
-      rules: {
-        "design-system/one-way-imports": [
-          "error",
-          { layers: ["src/components/ui", "src/components", "src/app"] },
-        ],
-        "design-system/no-deprecated": deprecated({ ...PROTOTYPE_PARTS, ...OWN_OVERLAY }),
-      },
-    },
-    {
-      // outtrue (decision 130). src/components/ui is left out, shadcn's own source as
-      // its CLI writes it (decision 89): these rules hold the pages that use it, and the
-      // next block holds the primitives themselves.
-      files: [CODE],
-      excludeFiles: [UI],
-      rules: {
-        ...at(
-          "error",
-          `design-system/known-tokens design-system/layout-only-classname
-          design-system/no-duplicate-primitives design-system/no-important
-          design-system/no-raw-values design-system/no-reach-in-selectors
-          design-system/no-rebuilt-primitives design-system/no-template-classname
-          design-system/prefer-shorthand design-system/no-theme-overrides
-          design-system/semantic-tokens-only design-system/no-inline-style
-          design-gaps/no-style-elements design-gaps/no-unknown-classes`,
-        ),
-        "design-system/complete-composition": [
-          "error",
-          { parts: COMPOSITION_PARTS, primitives: ["src/components/ui"] },
-        ],
-        "design-system/icon-button-label": ["error", { components: ["Button", "ButtonBase"] }],
-        "design-system/wrapped-libraries": [
-          "error",
-          {
-            libraries: `@base-ui/react @base-ui-components/react @radix-ui/ radix-ui
-              @headlessui/react @ark-ui/react react-aria-components cmdk`.split(/\s+/),
-          },
-        ],
-      },
-    },
-    {
-      files: [UI],
-      rules: {
-        ...at(
-          "error",
-          `design-system/classname-passthrough design-system/closed-variants
-          design-system/no-boolean-variants design-system/primitive-naming`,
-        ),
-        "design-system/index-in-sync": ["error", { index: "src/components/INDEX.md" }],
-      },
-    },
-    {
-      files: ["src/components/ui/dialog.tsx"],
-      rules: { "design-system/no-deprecated": deprecated(PROTOTYPE_PARTS) },
-    },
-    {
-      files: ["src/app/prototypes/**"],
-      rules: { "design-system/no-deprecated": deprecated(OWN_OVERLAY) },
-    },
-    {
-      files: ["src/{app,components}/**"],
-      excludeFiles: [UI],
-      rules: at(
-        "error",
-        "design-gaps/tooltip-text-only design-gaps/input-text-only design-gaps/unaltered-card-image",
-      ),
-    },
-    {
-      files: ["src/{app,components}/**"],
-      excludeFiles: [UI, "src/app/prototypes/**"],
-      rules: at("error", "react/no-array-index-key design-gaps/no-hand-rolled-widgets"),
-    },
-    {
-      files: ["src/app/prototypes/search-palette/**"],
-      rules: { "design-gaps/palette-type-roles": "error" },
+      files: ["src/app/**"],
+      rules: at("error", "react/no-array-index-key"),
     },
     {
       files: ["src/app/api/**", "src/db/**/*-endpoint.ts"],

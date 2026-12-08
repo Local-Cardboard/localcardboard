@@ -12,8 +12,6 @@ const FORMAT_SETTINGS = new Set([".oxfmtrc.jsonc", "package.json", "bun.lock"]);
 const LINT_SETTINGS = new Set([
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
-  "oxlint-design-rules.mjs",
-  "src/app/globals.css",
   "tsconfig.json",
   "package.json",
   "bun.lock",

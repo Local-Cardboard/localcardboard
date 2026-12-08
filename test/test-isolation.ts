@@ -38,45 +38,8 @@ export interface EnvironmentSnapshot {
   fakeTimers: boolean;
 }
 
-// tslib's CommonJS build puts each helper it exports on globalThis too. Node loads that
-// build for cmdk (through react-remove-scroll), so drawing the command component adds them.
-const TSLIB_HELPERS = [
-  "__extends",
-  "__assign",
-  "__rest",
-  "__decorate",
-  "__param",
-  "__esDecorate",
-  "__runInitializers",
-  "__propKey",
-  "__setFunctionName",
-  "__metadata",
-  "__awaiter",
-  "__generator",
-  "__exportStar",
-  "__createBinding",
-  "__values",
-  "__read",
-  "__spread",
-  "__spreadArrays",
-  "__spreadArray",
-  "__await",
-  "__asyncGenerator",
-  "__asyncDelegator",
-  "__asyncValues",
-  "__makeTemplateObject",
-  "__importStar",
-  "__importDefault",
-  "__classPrivateFieldGet",
-  "__classPrivateFieldSet",
-  "__classPrivateFieldIn",
-  "__addDisposableResource",
-  "__disposeResources",
-  "__rewriteRelativeImportExtension",
-];
-
 // Singletons that dependencies install once on globalThis when first imported.
-const LIBRARY_GLOBALS = new Set(["__zod_globalConfig", "__zod_globalRegistry", ...TSLIB_HELPERS]);
+const LIBRARY_GLOBALS = new Set(["__zod_globalConfig", "__zod_globalRegistry"]);
 
 const ownGlobalKeys = () =>
   new Set(Object.getOwnPropertyNames(globalThis).filter((key) => !LIBRARY_GLOBALS.has(key)));

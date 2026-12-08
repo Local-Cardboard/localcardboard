@@ -28,13 +28,11 @@ const LINT_STEPS = (
 ).scripts.lint
   .split("&&")
   .map((step) => step.trim());
-// The files Oxlint reads besides the ones it lints: its config, its plugins and the theme
-// they read, the TypeScript settings and the packages.
+// The files Oxlint reads besides the ones it lints: its config, its plugins, the TypeScript
+// settings and the packages.
 const LINT_SETTINGS = [
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
-  "oxlint-design-rules.mjs",
-  "src/app/globals.css",
   "tsconfig.json",
   "package.json",
   "bun.lock",

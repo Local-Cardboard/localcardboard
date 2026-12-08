@@ -398,6 +398,7 @@ const conditionOrder = inListOrder(conditions, sql`line.condition`);
 const cardStockOrder = sql`${countedShopOrder}, line.set_code, line.collector_number,
   ${finishOrder}, ${conditionOrder}, line.lang`;
 
+// @internal Only tests read one card's stock with it, since the pages moved to their own repo.
 export async function cardStock(
   db: Db,
   cardKey: string,

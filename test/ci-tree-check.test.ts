@@ -343,7 +343,6 @@ it("lets only the listed ci steps be skipped or fail in a job that passes", () =
       "github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'",
   });
   expect(ciSteps.filter((step) => step["continue-on-error"]).map((step) => step.name)).toEqual([
-    "ARIA rules (warning)",
     "Search daemon (warning)",
   ]);
 });

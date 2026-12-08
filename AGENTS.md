@@ -17,6 +17,5 @@ Task guides live in `docs/agents/`:
 - Architecture, hosting or a decision: [architecture](docs/architecture.md).
 - Shop stock, card images, Scryfall, MTGJSON or Moxfield: [data sources](docs/agents/data-sources.md).
 - Imports: [database](docs/agents/database.md). Search syntax: [search words](docs/agents/search-words.md).
-- UI: the [design rules](DESIGN.md), [component index](src/components/INDEX.md) and [frontend](docs/agents/frontend.md). Paper boards: [designing with Ronny](docs/agents/design.md).
 - Tests: [testing](docs/agents/testing.md). Proving a change in the real app: the `verify-localcardboard` skill. Changing the search daemon's snapshots or fallback: the `verify-search-fallback` skill.
 - Pushing, reviewing or merging: [Git and CI](docs/agents/git.md).

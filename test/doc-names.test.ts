@@ -468,9 +468,7 @@ function filesUnder(path: string): string[] {
 describe("the docs' names", () => {
   const docs = [
     "AGENTS.md",
-    "DESIGN.md",
     "docs/architecture.md",
-    "src/components/INDEX.md",
     ...filesUnder("docs/agents"),
     ...filesUnder("docs/adr"),
   ].filter((path) => path.endsWith(".md") && existsSync(path));
@@ -502,7 +500,7 @@ describe("the docs' names", () => {
     const kinds = references.map(({ kind }) => kind);
     expect(kinds).toEqual(expect.arrayContaining(["path", "script"]));
     const files = references.map(({ file }) => file);
-    const groups = ["AGENTS.md", "DESIGN.md", "docs/architecture.md", "docs/agents/", "docs/adr/"];
+    const groups = ["AGENTS.md", "docs/architecture.md", "docs/agents/", "docs/adr/"];
     expect(groups.filter((group) => !files.some((file) => file.startsWith(group)))).toEqual([]);
   });
 });

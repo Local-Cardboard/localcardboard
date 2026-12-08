@@ -26,7 +26,6 @@ const LINKED = [
   "next.config.ts",
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
-  "oxlint-design-rules.mjs",
   ".oxfmtrc.jsonc",
   "knip.jsonc",
   // Without it Oxlint lints the linked node_modules too.

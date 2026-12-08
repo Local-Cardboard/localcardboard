@@ -223,21 +223,6 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # Four of axe's rules on every scene test/server-render.test.tsx draws
-      # (test/aria-rules.ts). The reader is our own small subset of axe, so it only
-      # warns: continue-on-error shows a failure as an annotation and leaves the job,
-      # and Record the tested tree, green. PGlite mode, which these tests never open,
-      # keeps it off the database. Added Dec 5, 2026. Once it has stayed clean on main
-      # and every PR until Dec 19, 2026, it may block: delete the ARIA_RULES condition in
-      # that file's draw(), so the Test step runs it, and delete this step.
-      - name: ARIA rules (warning)
-        continue-on-error: true
-        env:
-          ARIA_RULES: "1"
-          DATABASE_URL: ""
-          TEST_DATABASE: pglite
-        run: npm test -- test/server-render.test.tsx
-
       - name: Restore Cargo cache
         if: steps.changes.outputs.rust == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -314,7 +299,7 @@ jobs:
 
       # Main's Tree check reads this notice: the tree this job checked out and
       # the main it compared the change with, written only once every step before
-      # it passed. A failed ARIA rules step doesn't stop it, as that step only
+      # it passed. A failed Search daemon step doesn't stop it, as that step only
       # warns. On a PR, the event's commit is the PR merged into main, and its
       # first parent is that main. It reads the event's commit, not HEAD: a step
       # before this one could move HEAD, and none can change the event.
