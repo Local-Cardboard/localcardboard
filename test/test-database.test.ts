@@ -14,7 +14,7 @@ describe("assertSafeTestDatabase", () => {
     const refused: [url: string, name: string][] = [
       ["postgresql:///localcardboard", "localcardboard"],
       ["postgresql:///localcardboard?host=/var/run/postgresql", "localcardboard"],
-      ["postgres://lcb-claude@localhost:5432/localcardboard?sslmode=disable", "localcardboard"],
+      ["postgres://dev@localhost:5432/localcardboard?sslmode=disable", "localcardboard"],
       ["postgresql://%2Fvar%2Frun%2Fpostgresql/localcardboard", "localcardboard"],
       ["postgresql:///%6cocalcardboard", "localcardboard"],
       ["postgresql:///LocalCardboard", "LocalCardboard"],
@@ -102,9 +102,9 @@ describe("localBaseDatabaseName", () => {
 
 describe("staleTestDatabases", () => {
   const checkouts = [
-    "/home/lcb-claude/localcardboard",
-    "/home/lcb-claude/.t3/worktrees/localcardboard/t3-LOC-133-stale-test-d-06187bddc1653618",
-    "/home/lcb-claude/localcardboard/.claude/worktrees/fix-it",
+    "/home/dev/localcardboard",
+    "/home/dev/.t3/worktrees/localcardboard/t3-LOC-133-stale-test-d-06187bddc1653618",
+    "/home/dev/localcardboard/.claude/worktrees/fix-it",
   ];
   const running = "lcb_test_t3_loc_133_stale_test_d_06187bddc1653618";
   const removed = "lcb_test_t3_loc_27_nonbreaking_h_e81f8ccc8c9e7089";

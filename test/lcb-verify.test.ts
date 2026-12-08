@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isTestArgv, isTestCommand } from "../.claude/hooks/card-database-tests.mjs";
+import { isTestArgv, isTestCommand } from "../src/tools/card-database-tests.mjs";
 
 describe("isTestCommand", () => {
   it("knows a test command behind settings and wrappers, and nothing else", () => {
@@ -712,16 +712,7 @@ if (existsSync(features)) {
       prepare: "installs the git hooks",
       "prove:search-text": "the prove-search-text skill drives it",
       "web:guidance": "looks up a web platform guide for the modern-web-guidance skill",
-      "guard:install": "installs the shell guard for the agents on the host, not the app",
-      "guard:status": "reads the installed shell guard's state on the host, not the app",
-      "guard:review-shadow": "reads the shell guard's recorded hits on the host, not the app",
       "branches:prune": "sorts and archives git branches, not the app",
-      "host:check": "checks this server's agent setup, not the app",
-      "agents:plan": "compares this server's agents with the agent inventory, not the app",
-      "agents:apply": "changes this server's agents to match the agent inventory, not the app",
-      "agents:rollback": "puts back this server's agents from an inventory backup, not the app",
-      "agents:snapshot": "lists what this server's agents load, not the app",
-      "agents:verify": "checks fresh T3 sessions of this server's agents, not the app",
     };
     const files = readdirSync(features).filter((name) => name.endsWith(".md"));
     const entries = files.filter((name) => name !== "README.md");

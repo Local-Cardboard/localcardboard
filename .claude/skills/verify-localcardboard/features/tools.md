@@ -37,7 +37,7 @@ Preconditions:
 ## Gotchas
 
 - `db:generate` writes into `drizzle/` in the checkout. A column it adds is named as the schema names it, so look for that spelling in `information_schema.columns`.
-- `stock-reads` timings bend on this server: a line whose CPU share is past about 10% is worth little. Compare two runs only on the same database, on an idle machine, with `--runs 5` or more.
+- `stock-reads` timings bend on a busy machine: a line whose CPU share is past about 10% is worth little. Compare two runs only on the same database, on an idle machine, with `--runs 5` or more.
 - `bench:suggest` needs port 3170 free, and fails when another server holds it. Its times bend like `stock-reads`': a run whose busy cores are well above 2 shared the machine. Read the load average and busy cores before trusting a p95. A late answer, one past the endpoint's 200 ms, fails the run with exit code 1: on a busy machine, run it again when it is quiet. Ctrl+C stops the server it started.
 - `bench:suggest` waits for any other heavy run on the machine before starting its build. The recipe times exclude that wait.
 - `ci:usage` asks GitHub through `gh` once for each run, about 1,000 calls a week, so a week takes about a minute and a month about a minute and a half. It needs Blacksmith's CLI at `~/.local/bin/blacksmith` for the month's bill and `--check`; CI can't run it. CI skips a draft PR, so a branch's pushes count only once its PR is ready for review.

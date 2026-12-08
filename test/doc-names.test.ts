@@ -492,7 +492,7 @@ describe("the docs' names", () => {
   ].filter((path) => path.endsWith(".md") && existsSync(path));
   const references = docs.flatMap((path) => docReferences(path, readFileSync(path, "utf8")));
   const declaredByFile = new Map(
-    ["src", "test", ".claude/hooks"]
+    ["src", "test"]
       .flatMap(filesUnder)
       .filter(isCodeFile)
       .map((path) => [path, new Set(topLevelNames(path, readFileSync(path, "utf8")))]),

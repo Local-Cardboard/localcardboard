@@ -1,10 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
-  // reads from them alone and finds code only a test calls (LOC-71): the Claude hooks
-  // .claude/settings.json runs and the one lcb-verify.sh runs, the CI failure alert its
-  // workflow runs, shadcn's components (a
-  // page picks from src/components/ui, so a component nobody uses yet still counts,
+  // reads from them alone and finds code only a test calls (LOC-71): the test-command
+  // check lcb-verify.sh runs, the CI failure alert its workflow runs, shadcn's components
+  // (a page picks from src/components/ui, so a component nobody uses yet still counts,
   // decision 89), and every command package.json runs, its git hooks' included, as
   // production mode reads only its start script. The prover's .mjs builds its .ts with
   // esbuild, which Knip can't follow.
@@ -15,15 +14,14 @@
   // the import run test/command.ts starts with its download damaged.
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
-    ".claude/hooks/{agent-guard,guard-self-test,card-database-tests}.mjs!",
+    "src/tools/card-database-tests.mjs!",
     ".github/ci-failure-alert.ts!",
     "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{agent-guard-install,branch-prune,ci-usage,heavy-run,host-check,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
-    "src/tools/agent-inventory/{cli,verify}.ts!",
+    "src/tools/{branch-prune,ci-usage,heavy-run,pre-push,scryfall-get,scryfall-search,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
     "src/tools/prove-search-text.{mjs,ts}!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
@@ -34,7 +32,7 @@
   ],
   // Knip's own project, and in production mode none of the tests' helpers.
   "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
-  // The hooks' exports too. Knip leaves the pages and test files its plugins find
+  // The entries' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
   // A name its own module uses is live code, even when a test imports it too, so
@@ -44,8 +42,7 @@
   // @internal beside it with the reason, which production mode skips.
   "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
-  // system's: the stand-ins' certificates are made with it (test/self-signed.ts). codex is
-  // Codex's own command, which test/agent-guard-install.test.ts runs only where it is.
+  // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
   "ignoreBinaries": [
     "post-commit",
     "post-checkout",
@@ -54,7 +51,6 @@
     "openssl",
     // heavy-run reads the machine lock with the system's flock.
     "flock",
-    "codex",
   ],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
@@ -62,9 +58,9 @@
   "ignoreIssues": {
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
     "src/db/migrate.ts": ["binaries"],
-    // The types for the hooks' modules, which TypeScript finds by name: their
-    // callers import the .mjs, so Knip sees neither the file nor its exports used.
-    ".claude/hooks/*.d.mts": ["files", "exports"],
+    // The types for the .mjs tools, which TypeScript finds by name: their callers
+    // import the .mjs, so Knip sees neither the file nor its exports used.
+    "src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
     // A component's exports wait for the page that uses them.
     "src/components/ui/*.tsx": ["exports", "types"],
     // Reading a deck from a Moxfield link: nothing but tests calls it yet (LOC-58).

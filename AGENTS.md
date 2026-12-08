@@ -2,7 +2,7 @@
 
 Local Cardboard helps Magic players find a card in stock at a local game shop and sends them to the shop, starting in Tulsa.
 
-Install with `bun install --frozen-lockfile`. Check with `npm run typecheck`, `npm run lint` and `npm test`. GitHub Actions runs `npm run build`, so skip it on the shared server.
+Install with `bun install --frozen-lockfile`. Check with `npm run typecheck`, `npm run lint` and `npm test`.
 
 After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing.
 

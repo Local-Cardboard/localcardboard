@@ -309,7 +309,10 @@ export function shellLine([shell, ...args]) {
   return isShell(shell) ? shellInput(args).line : undefined;
 }
 
-/** Whether a shell reads its commands from stdin: no -c and no script, or -s. */
+/**
+ * Whether a shell reads its commands from stdin: no -c and no script, or -s.
+ * @internal The repository documentation check reads a heredoc a shell runs.
+ */
 export function readsStdin([shell, ...args]) {
   return isShell(shell) && shellInput(args).stdin;
 }

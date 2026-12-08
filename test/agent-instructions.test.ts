@@ -73,14 +73,7 @@ describe("the agents' settings", () => {
     );
     expect(settings.autoMemoryEnabled).toBe(false);
     expect(settings.permissions.deny).toEqual(
-      expect.arrayContaining([
-        "Bash(gh auth *)",
-        "Read(./.env)",
-        "Read(./.env.local)",
-        "Read(./secrets/**)",
-        "Edit(~/.local/share/lcb-agent-guard/**)",
-        "Write(~/.local/share/lcb-agent-guard/**)",
-      ]),
+      expect.arrayContaining(["Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)"]),
     );
   });
 

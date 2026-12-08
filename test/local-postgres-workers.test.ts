@@ -13,7 +13,7 @@ afterEach(async () => {
 }, 180_000);
 
 describe("workersFor", () => {
-  // The development server's Postgres gives non-superusers 57 connections.
+  // A Postgres with max_connections 60 and 3 reserved gives non-superusers 57 connections.
   it.for([
     ["nothing else open", 57, 6, 6],
     ["others holding 44", 13, 6, 4],

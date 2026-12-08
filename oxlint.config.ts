@@ -54,7 +54,6 @@ type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
-const LOOPBACK_PROBE_FILES = ["src/tools/agent-inventory/probe-server.ts"];
 
 const restrictedImports = (...bans: ImportBans[]): ImportBans => ({
   paths: bans.flatMap((ban) => ban.paths),
@@ -534,7 +533,6 @@ export default defineConfig({
         "src/lib/http-client/moxfield.ts",
         "src/lib/http-client/scryfall-transport.ts",
         "src/lib/moxfield/deck.ts",
-        ...LOOPBACK_PROBE_FILES,
       ],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(TRANSPORT_IMPORTS, UI_SDK_IMPORTS)],
@@ -548,15 +546,6 @@ export default defineConfig({
       files: ["src/lib/moxfield/deck.ts"],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(NETWORK_IMPORTS, UI_SDK_IMPORTS)],
-      },
-    },
-    {
-      files: LOOPBACK_PROBE_FILES,
-      rules: {
-        "no-restricted-imports": [
-          "error",
-          restrictedImports({ paths: [], patterns: [MOXFIELD_IMPORT] }, UI_SDK_IMPORTS),
-        ],
       },
     },
     {
