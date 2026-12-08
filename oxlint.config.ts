@@ -1,4 +1,14 @@
+import next from "@next/eslint-plugin-next";
 import { defineConfig } from "oxlint";
+
+// Each rule named in a list, at one level.
+const at = (level: "error" | "warn", rules: string) =>
+  Object.fromEntries(
+    rules
+      .trim()
+      .split(/\s+/)
+      .map((rule) => [rule, level]),
+  );
 
 const nestedSql = {
   selector:
@@ -13,6 +23,28 @@ const joinedInPlace = {
   message: "Name the list before joining it inside a template literal: build it as a const first.",
 };
 
+const computedImport = {
+  selector: "ImportExpression[source.type!='Literal']",
+  message: "Import a module by its name written out, so lint can check what it is.",
+};
+
+const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS|^\s*COPY\s/`;
+const ownStaging = {
+  selector: `:matches(Literal[value=${stagingSql}], TemplateElement[value.raw=${stagingSql}])`,
+  message:
+    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
+};
+
+// local/restricted-syntax's option for a file, as an override's option replaces the
+// option of an override before it.
+type Selector = { selector: string; message: string };
+const syntax = (...more: Selector[]): ["error", ...Selector[]] => [
+  "error",
+  nestedSql,
+  joinedInPlace,
+  ...more,
+];
+
 const FETCH_MESSAGE =
   'Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits. Browser code, in a module that starts with "use client", calls the bare fetch with one of our own routes, such as fetch("/api/suggest").';
 
@@ -24,15 +56,16 @@ const NETWORK_IMPORTS = {
     .map((name) => ({ name, message: NETWORK_MESSAGE })),
   patterns: [{ group: ["undici/**"], message: NETWORK_MESSAGE }],
 };
-const MOXFIELD_IMPORT = {
-  group: ["**/moxfield", "**/moxfield.*"],
-  message:
-    "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
-  allowTypeImports: true,
-};
-const TRANSPORT_IMPORTS = {
-  paths: NETWORK_IMPORTS.paths,
-  patterns: [...NETWORK_IMPORTS.patterns, MOXFIELD_IMPORT],
+const MOXFIELD_IMPORTS = {
+  paths: [],
+  patterns: [
+    {
+      group: ["**/moxfield", "**/moxfield.*"],
+      message:
+        "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
+      allowTypeImports: true,
+    },
+  ],
 };
 const UI_SDK_MESSAGE =
   "Import a ui-sdk component from its own React entry, @ui-sdk/react/<name>: not the package root, ui-sdk's own @ui-sdk/core/internal, or another framework's package.";
@@ -48,32 +81,39 @@ const UI_SDK_IMPORTS = {
     },
   ],
 };
-// One no-restricted-imports option from several, as an override's option replaces the
-// option of an override before it.
 type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
-const LOCAL_SOCKET_FILES = ["src/db/search/daemon-connection.ts"];
 
-const restrictedImports = (...bans: ImportBans[]): ImportBans => ({
-  paths: bans.flatMap((ban) => ban.paths),
-  patterns: bans.flatMap((ban) => ban.patterns),
-});
-const computedImport = {
-  selector: "ImportExpression[source.type!='Literal']",
-  message: "Import a module by its name written out, so lint can check what it is.",
-};
+// One no-restricted-imports rule from several bans, ui-sdk's always among them, as an
+// override's option replaces the option of an override before it.
+const restrictedImports = (...bans: ImportBans[]): ["error", ImportBans] => [
+  "error",
+  {
+    paths: [...bans, UI_SDK_IMPORTS].flatMap((ban) => ban.paths),
+    patterns: [...bans, UI_SDK_IMPORTS].flatMap((ban) => ban.patterns),
+  },
+];
 
-const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS|^\s*COPY\s/`;
-const ownStaging = {
-  selector: `:matches(Literal[value=${stagingSql}], TemplateElement[value.raw=${stagingSql}])`,
-  message:
-    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
+// The files that send to Moxfield or Scryfall themselves, or to the search daemon's local
+// socket, and the bans each keeps. Everywhere else in src keeps all of them.
+const TRANSPORTS: Record<string, ImportBans[]> = {
+  "src/lib/http-client/moxfield.ts": [],
+  "src/lib/moxfield/deck.ts": [NETWORK_IMPORTS],
+  "src/lib/http-client/scryfall-transport.ts": [MOXFIELD_IMPORTS],
+  "src/db/search/daemon-connection.ts": [MOXFIELD_IMPORTS],
 };
 
 const COMMAND_MESSAGE =
   "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
+const COMMAND_IMPORTS = {
+  paths: [
+    { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
+    { name: "postgres", message: COMMAND_MESSAGE },
+  ],
+  patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
+};
 
 const dbBoundaries = [
   {
@@ -149,8 +189,6 @@ const dbBoundaries = [
   },
 ];
 
-const PAGE_FILES = "src/app/**/{page,layout,template,default}.tsx";
-
 // What Next reads from a page or layout besides its default export
 // (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
 // generate-static-params, route-segment-config). Knip leaves those files' exports
@@ -181,7 +219,6 @@ const testExports = {
 };
 
 const CN_IMPORTS = { cn: "@/lib/cn", "@/lib/utils": "@/lib/cn" };
-
 const PROTOTYPE_ONLY = "has no look and is for src/app/prototypes/ only";
 const PROTOTYPE_PARTS = Object.fromEntries(
   [
@@ -202,79 +239,48 @@ const OWN_OVERLAY = {
   DialogOverlay:
     "DialogContent, which renders its own overlay (DialogOverlay is for src/components/ui/dialog.tsx only)",
 };
+const deprecated = (components: Record<string, string>): ["error", object] => [
+  "error",
+  { imports: CN_IMPORTS, components },
+];
 
-function composed(required: (string | string[])[], otherParts: string[]) {
-  return [...required, [required[0]!, ...otherParts].flat()];
+// The parts each composable primitive needs, as outtrue's complete-composition reads
+// them: a | between parts that stand in for one another, and last the parts that may sit
+// under it, its first part among them.
+function composed(required: string, others: string) {
+  const parts = required.split(" ").map((part) => (part.includes("|") ? part.split("|") : part));
+  return [...parts, [required.split(" ")[0]!.split("|"), others.split(" ")].flat()];
 }
 const COMPOSITION_PARTS = {
   Dialog: composed(
-    [["DialogContent", "DialogPopup"], "DialogTitle"],
-    [
-      "DialogBackdrop",
-      "DialogClose",
-      "DialogDescription",
-      "DialogFooter",
-      "DialogHeader",
-      "DialogOverlay",
-      "DialogPortal",
-      "DialogTrigger",
-    ],
+    "DialogContent|DialogPopup DialogTitle",
+    "DialogBackdrop DialogClose DialogDescription DialogFooter DialogHeader DialogOverlay DialogPortal DialogTrigger",
   ),
   Drawer: composed(
-    ["DrawerContent", "DrawerTitle"],
-    [
-      "DrawerClose",
-      "DrawerDescription",
-      "DrawerFooter",
-      "DrawerHeader",
-      "DrawerOverlay",
-      "DrawerPortal",
-      "DrawerSwipeHandle",
-      "DrawerTrigger",
-    ],
+    "DrawerContent DrawerTitle",
+    "DrawerClose DrawerDescription DrawerFooter DrawerHeader DrawerOverlay DrawerPortal DrawerSwipeHandle DrawerTrigger",
   ),
   Popover: composed(
-    [["PopoverContent", "PopoverPopup"], "PopoverTrigger"],
-    ["PopoverDescription", "PopoverHeader", "PopoverPortal", "PopoverPositioner", "PopoverTitle"],
+    "PopoverContent|PopoverPopup PopoverTrigger",
+    "PopoverDescription PopoverHeader PopoverPortal PopoverPositioner PopoverTitle",
   ),
-  Tooltip: composed(["TooltipTrigger", "TooltipContent"], ["TooltipProvider"]),
+  Tooltip: composed("TooltipTrigger TooltipContent", "TooltipProvider"),
   Command: composed(
-    ["CommandInput", "CommandList"],
-    [
-      "CommandDialog",
-      "CommandEmpty",
-      "CommandField",
-      "CommandGroup",
-      "CommandItem",
-      "CommandItems",
-      "CommandRoot",
-      "CommandRow",
-      "CommandSection",
-      "CommandSeparator",
-      "CommandShortcut",
-    ],
+    "CommandInput CommandList",
+    "CommandDialog CommandEmpty CommandField CommandGroup CommandItem CommandItems CommandRoot CommandRow CommandSection CommandSeparator CommandShortcut",
   ),
   Combobox: composed(
-    [["ComboboxInput", "ComboboxChips", "ComboboxTrigger"], "ComboboxContent", "ComboboxList"],
-    [
-      "ComboboxChip",
-      "ComboboxChipsInput",
-      "ComboboxCollection",
-      "ComboboxEmpty",
-      "ComboboxGroup",
-      "ComboboxItem",
-      "ComboboxLabel",
-      "ComboboxSeparator",
-      "ComboboxValue",
-    ],
+    "ComboboxInput|ComboboxChips|ComboboxTrigger ComboboxContent ComboboxList",
+    "ComboboxChip ComboboxChipsInput ComboboxCollection ComboboxEmpty ComboboxGroup ComboboxItem ComboboxLabel ComboboxSeparator ComboboxValue",
   ),
   InputGroup: composed(
-    [["InputGroupInput", "InputGroupTextarea"], "InputGroupAddon"],
-    ["InputGroupButton", "InputGroupText"],
+    "InputGroupInput|InputGroupTextarea InputGroupAddon",
+    "InputGroupButton InputGroupText",
   ),
 };
 
-const LAYERS = { layers: ["src/components/ui", "src/components", "src/app"] };
+const CODE = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
+const UI = "src/components/ui/**";
 
 export default defineConfig({
   plugins: ["typescript", "react", "jsx-a11y", "import"],
@@ -302,224 +308,134 @@ export default defineConfig({
     "next-env.d.ts",
   ],
   rules: {
-    "next-plugin/google-font-display": "warn",
-    "next-plugin/google-font-preconnect": "warn",
-    "next-plugin/inline-script-id": "error",
-    "next-plugin/next-script-for-ga": "warn",
-    "next-plugin/no-assign-module-variable": "error",
-    "next-plugin/no-async-client-component": "warn",
-    "next-plugin/no-before-interactive-script-outside-document": "warn",
-    "next-plugin/no-css-tags": "warn",
-    "next-plugin/no-document-import-in-page": "error",
-    "next-plugin/no-duplicate-head": "error",
-    "next-plugin/no-head-element": "warn",
-    "next-plugin/no-head-import-in-document": "error",
-    "next-plugin/no-html-link-for-pages": "error",
-    "next-plugin/no-img-element": "warn",
-    "next-plugin/no-location-assign-relative-destination": "warn",
-    "next-plugin/no-page-custom-font": "warn",
-    "next-plugin/no-script-component-in-head": "error",
-    "next-plugin/no-styled-jsx-in-document": "warn",
-    "next-plugin/no-sync-scripts": "error",
-    "next-plugin/no-title-in-document-head": "warn",
-    "next-plugin/no-typos": "warn",
-    "next-plugin/no-unwanted-polyfillio": "warn",
-    // typescript/ban-ts-comment checks TypeScript files only and differs on two cases.
-    "local/ban-ts-comment": "error",
-    "no-array-constructor": "error",
-    "typescript/no-duplicate-enum-values": "error",
-    "typescript/no-empty-object-type": "error",
-    "typescript/no-explicit-any": "error",
-    "typescript/no-extra-non-null-assertion": "error",
-    "typescript/no-misused-new": "error",
-    "typescript/no-namespace": "error",
-    "typescript/no-non-null-asserted-optional-chain": "error",
-    "typescript/no-require-imports": "error",
-    "typescript/no-this-alias": "error",
-    "typescript/no-unnecessary-type-constraint": "error",
-    "typescript/no-unsafe-declaration-merging": "error",
-    "typescript/no-unsafe-function-type": "error",
+    ...Object.fromEntries(
+      Object.entries(next.configs["core-web-vitals"].rules ?? {}).map(([rule, level]) => [
+        rule.replace("@next/next/", "next-plugin/"),
+        level,
+      ]),
+    ),
+    ...at(
+      "error",
+      `no-array-constructor
+      typescript/ban-ts-comment typescript/no-duplicate-enum-values
+      typescript/no-empty-object-type typescript/no-explicit-any
+      typescript/no-extra-non-null-assertion typescript/no-misused-new typescript/no-namespace
+      typescript/no-non-null-asserted-optional-chain typescript/no-require-imports
+      typescript/no-this-alias typescript/no-unnecessary-type-constraint
+      typescript/no-unsafe-declaration-merging typescript/no-unsafe-function-type
+      typescript/no-wrapper-object-types typescript/prefer-as-const
+      typescript/prefer-namespace-keyword typescript/triple-slash-reference
+      react/error-boundaries react/globals react/immutability
+      react/preserve-manual-memoization react/purity react/refs react/rules-of-hooks
+      react/set-state-in-effect react/set-state-in-render react/static-components
+      react/use-memo react/display-name react/jsx-key react/jsx-no-comment-textnodes
+      react/jsx-no-duplicate-props react/jsx-no-undef react/no-children-prop
+      react/no-danger-with-children react/no-direct-mutation-state react/no-find-dom-node
+      react/no-is-mounted react/no-render-return-value react/no-string-refs
+      react/no-unescaped-entities react/require-render-return`,
+    ),
+    ...at(
+      "warn",
+      `no-unused-vars import/no-anonymous-default-export
+      jsx-a11y/aria-props jsx-a11y/aria-proptypes jsx-a11y/aria-unsupported-elements
+      jsx-a11y/role-has-required-aria-props jsx-a11y/role-supports-aria-props
+      react/exhaustive-deps react/incompatible-library react/unsupported-syntax`,
+    ),
     "no-unused-expressions": [
       "warn",
       { allowShortCircuit: false, allowTaggedTemplates: false, allowTernary: false },
     ],
-    "no-unused-vars": "warn",
-    "typescript/no-wrapper-object-types": "error",
-    "typescript/prefer-as-const": "error",
-    "typescript/prefer-namespace-keyword": "error",
-    "typescript/triple-slash-reference": "error",
-    "import/no-anonymous-default-export": "warn",
     "jsx-a11y/alt-text": ["warn", { elements: ["img"], img: ["Image"] }],
-    "jsx-a11y/aria-props": "warn",
-    "jsx-a11y/aria-proptypes": "warn",
-    "jsx-a11y/aria-unsupported-elements": "warn",
-    "jsx-a11y/role-has-required-aria-props": "warn",
-    "jsx-a11y/role-supports-aria-props": "warn",
-    "react/error-boundaries": "error",
-    "react/exhaustive-deps": "warn",
-    "react/globals": "error",
-    "react/immutability": "error",
-    "react/incompatible-library": "warn",
-    "react/preserve-manual-memoization": "error",
-    "react/purity": "error",
-    "react/refs": "error",
-    "react/rules-of-hooks": "error",
-    "react/set-state-in-effect": "error",
-    "react/set-state-in-render": "error",
-    "react/static-components": "error",
-    "react/unsupported-syntax": "warn",
-    "react/use-memo": "error",
-    "react/display-name": "error",
-    "local/react-class-display-name": "error",
-    "react/jsx-key": "error",
-    "react/jsx-no-comment-textnodes": "error",
-    "react/jsx-no-duplicate-props": "error",
-    "react/jsx-no-undef": "error",
-    "react/no-children-prop": "error",
-    "react/no-danger-with-children": "error",
-    "react/no-direct-mutation-state": "error",
-    "react/no-find-dom-node": "error",
-    "react/no-is-mounted": "error",
-    "react/no-render-return-value": "error",
-    "react/no-string-refs": "error",
-    "react/no-unescaped-entities": "error",
-    "react/require-render-return": "error",
-    "local/react-no-deprecated": "error",
-    "local/restricted-syntax": ["error", nestedSql, joinedInPlace],
+    "local/restricted-syntax": syntax(),
   },
   overrides: [
     {
       files: ["**/*.{ts,tsx,mts,cts}"],
       rules: {
-        "no-var": "error",
+        ...at("error", "no-var prefer-rest-params prefer-spread"),
         "prefer-const": ["error", { destructuring: "any", ignoreReadBeforeAssign: false }],
-        "prefer-rest-params": "error",
-        "prefer-spread": "error",
+      },
+    },
+    {
+      files: [CODE],
+      rules: {
+        "design-system/one-way-imports": [
+          "error",
+          { layers: ["src/components/ui", "src/components", "src/app"] },
+        ],
+        "design-system/no-deprecated": deprecated({ ...PROTOTYPE_PARTS, ...OWN_OVERLAY }),
       },
     },
     {
       // outtrue (decision 130). src/components/ui is left out, shadcn's own source as
       // its CLI writes it (decision 89): these rules hold the pages that use it, and the
       // next block holds the primitives themselves.
-      files: ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
-      excludeFiles: ["src/components/ui/**"],
+      files: [CODE],
+      excludeFiles: [UI],
       rules: {
+        ...at(
+          "error",
+          `design-system/known-tokens design-system/layout-only-classname
+          design-system/no-duplicate-primitives design-system/no-important
+          design-system/no-raw-values design-system/no-reach-in-selectors
+          design-system/no-rebuilt-primitives design-system/no-template-classname
+          design-system/prefer-shorthand design-system/no-theme-overrides
+          design-system/semantic-tokens-only design-system/no-inline-style
+          design-gaps/no-style-elements design-gaps/no-unknown-classes`,
+        ),
         "design-system/complete-composition": [
           "error",
           { parts: COMPOSITION_PARTS, primitives: ["src/components/ui"] },
         ],
         "design-system/icon-button-label": ["error", { components: ["Button", "ButtonBase"] }],
-        "design-system/known-tokens": "error",
-        "design-system/layout-only-classname": "error",
-        "design-system/no-deprecated": [
-          "error",
-          { imports: CN_IMPORTS, components: { ...PROTOTYPE_PARTS, ...OWN_OVERLAY } },
-        ],
-        "design-system/no-duplicate-primitives": "error",
-        "design-system/no-important": "error",
-        "design-system/no-raw-values": "error",
-        "design-system/no-reach-in-selectors": "error",
-        "design-system/no-rebuilt-primitives": "error",
-        "design-system/no-template-classname": "error",
-        "design-system/prefer-shorthand": "error",
         "design-system/wrapped-libraries": [
           "error",
           {
-            libraries: [
-              "@base-ui/react",
-              "@base-ui-components/react",
-              "@radix-ui/",
-              "radix-ui",
-              "@headlessui/react",
-              "@ark-ui/react",
-              "react-aria-components",
-              "cmdk",
-            ],
+            libraries: `@base-ui/react @base-ui-components/react @radix-ui/ radix-ui
+              @headlessui/react @ark-ui/react react-aria-components cmdk`.split(/\s+/),
           },
         ],
-        "design-system/no-theme-overrides": "error",
-        "design-system/semantic-tokens-only": "error",
-        "design-system/no-inline-style": "error",
-        "design-gaps/no-arbitrary-values": "error",
-        "design-gaps/no-style-elements": "error",
-        "design-gaps/no-unknown-classes": "error",
-        "design-gaps/require-static-classes": "error",
-        "design-system/one-way-imports": ["error", LAYERS],
       },
     },
     {
-      files: ["src/components/ui/**"],
+      files: [UI],
       rules: {
-        "design-system/index-in-sync": ["error", { index: "src/components/INDEX.md" }],
-        "design-system/classname-passthrough": "error",
-        "design-system/closed-variants": "error",
-        "design-system/no-boolean-variants": "error",
-        "design-system/primitive-naming": "error",
-        "design-system/one-way-imports": ["error", LAYERS],
-        "design-system/no-deprecated": [
+        ...at(
           "error",
-          { imports: CN_IMPORTS, components: { ...PROTOTYPE_PARTS, ...OWN_OVERLAY } },
-        ],
+          `design-system/classname-passthrough design-system/closed-variants
+          design-system/no-boolean-variants design-system/primitive-naming`,
+        ),
+        "design-system/index-in-sync": ["error", { index: "src/components/INDEX.md" }],
       },
     },
     {
       files: ["src/components/ui/dialog.tsx"],
-      rules: {
-        "design-system/no-deprecated": [
-          "error",
-          { imports: CN_IMPORTS, components: PROTOTYPE_PARTS },
-        ],
-      },
+      rules: { "design-system/no-deprecated": deprecated(PROTOTYPE_PARTS) },
     },
     {
       files: ["src/app/prototypes/**"],
-      rules: {
-        "design-system/no-deprecated": ["error", { imports: CN_IMPORTS, components: OWN_OVERLAY }],
-      },
+      rules: { "design-system/no-deprecated": deprecated(OWN_OVERLAY) },
     },
     {
       files: ["src/{app,components}/**"],
-      excludeFiles: ["src/components/ui/**"],
-      rules: {
-        "design-gaps/tooltip-text-only": "error",
-        "design-gaps/list-parts": "error",
-        "design-gaps/palette-focus-outline": "error",
-        "design-gaps/input-text-only": "error",
-        "design-gaps/unaltered-card-image": "error",
-        "design-gaps/reduced-motion-animation": "error",
-        "design-gaps/no-card-on-muted": "error",
-      },
-    },
-    {
-      files: ["src/app/**"],
-      rules: { "design-gaps/forced-colors-shadows": "error" },
+      excludeFiles: [UI],
+      rules: at(
+        "error",
+        "design-gaps/tooltip-text-only design-gaps/input-text-only design-gaps/unaltered-card-image",
+      ),
     },
     {
       files: ["src/{app,components}/**"],
-      excludeFiles: ["src/components/ui/**", "src/app/prototypes/**"],
-      rules: {
-        "react/no-array-index-key": "error",
-        "design-gaps/card-uses-shadow-not-border": "error",
-        "design-gaps/overflow-needs-overscroll-contain": "error",
-      },
-    },
-    {
-      files: ["src/app/api/**", "src/db/**/*-endpoint.ts"],
-      rules: {
-        "local/api-response-cache-control": "error",
-      },
-    },
-    {
-      files: ["src/app/**"],
-      excludeFiles: ["src/app/prototypes/**"],
-      rules: { "design-gaps/no-hand-rolled-widgets": "error" },
+      excludeFiles: [UI, "src/app/prototypes/**"],
+      rules: at("error", "react/no-array-index-key design-gaps/no-hand-rolled-widgets"),
     },
     {
       files: ["src/app/prototypes/search-palette/**"],
-      rules: {
-        "design-gaps/palette-type-roles": "error",
-        "design-gaps/palette-motion-tokens": "error",
-      },
+      rules: { "design-gaps/palette-type-roles": "error" },
+    },
+    {
+      files: ["src/app/api/**", "src/db/**/*-endpoint.ts"],
+      rules: { "local/api-response-cache-control": "error" },
     },
     {
       // Rules that need TypeScript's types, from tsrs-lint when `npm run lint` passes
@@ -529,9 +445,10 @@ export default defineConfig({
       // tried Nov 18, 2026, their 164 findings were noise but for one.
       files: ["**/*.{ts,tsx,mts}"],
       rules: {
-        "typescript/no-floating-promises": "error",
-        "typescript/no-misused-promises": "error",
-        "typescript/await-thenable": "error",
+        ...at(
+          "error",
+          "typescript/no-floating-promises typescript/no-misused-promises typescript/await-thenable",
+        ),
         "typescript/switch-exhaustiveness-check": [
           "error",
           { considerDefaultExhaustiveForUnions: true },
@@ -541,54 +458,22 @@ export default defineConfig({
     {
       files: ["src/**"],
       rules: {
+        ...at("error", "local/no-bare-pipe local/scryfall-image-links local/public-env"),
         "local/db-boundaries": ["error", ...dbBoundaries],
-        "local/no-bare-pipe": "error",
-        "local/restricted-syntax": ["error", nestedSql, joinedInPlace, computedImport],
-        "local/scryfall-image-links": "error",
-        "local/public-env": "error",
-        "design-gaps/card-shape": "error",
+        "local/restricted-syntax": syntax(computedImport),
       },
     },
     {
       files: ["src/**"],
-      excludeFiles: [
-        "src/lib/http-client/moxfield.ts",
-        "src/lib/http-client/scryfall-transport.ts",
-        "src/lib/moxfield/deck.ts",
-        ...LOCAL_SOCKET_FILES,
-      ],
+      excludeFiles: Object.keys(TRANSPORTS),
       rules: {
-        "no-restricted-imports": ["error", restrictedImports(TRANSPORT_IMPORTS, UI_SDK_IMPORTS)],
+        "no-restricted-imports": restrictedImports(NETWORK_IMPORTS, MOXFIELD_IMPORTS),
       },
     },
-    {
-      files: ["src/lib/http-client/moxfield.ts"],
-      rules: { "no-restricted-imports": ["error", UI_SDK_IMPORTS] },
-    },
-    {
-      files: ["src/lib/moxfield/deck.ts"],
-      rules: {
-        "no-restricted-imports": ["error", restrictedImports(NETWORK_IMPORTS, UI_SDK_IMPORTS)],
-      },
-    },
-    {
-      files: LOCAL_SOCKET_FILES,
-      rules: {
-        "no-restricted-imports": [
-          "error",
-          restrictedImports({ paths: [], patterns: [MOXFIELD_IMPORT] }, UI_SDK_IMPORTS),
-        ],
-      },
-    },
-    {
-      files: ["src/lib/http-client/scryfall-transport.ts"],
-      rules: {
-        "no-restricted-imports": [
-          "error",
-          restrictedImports({ paths: [], patterns: [MOXFIELD_IMPORT] }, UI_SDK_IMPORTS),
-        ],
-      },
-    },
+    ...Object.entries(TRANSPORTS).map(([file, bans]) => ({
+      files: [file],
+      rules: { "no-restricted-imports": restrictedImports(...bans) },
+    })),
     {
       files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
@@ -605,9 +490,7 @@ export default defineConfig({
     {
       files: ["src/{lib,db,imports}/**"],
       excludeFiles: ["src/db/staging.ts"],
-      rules: {
-        "local/restricted-syntax": ["error", nestedSql, joinedInPlace, ownStaging, computedImport],
-      },
+      rules: { "local/restricted-syntax": syntax(ownStaging, computedImport) },
     },
     {
       files: ["src/imports/**"],
@@ -621,38 +504,20 @@ export default defineConfig({
             message: COMMAND_MESSAGE,
           })),
         ],
-        // This replaces the src/** rule here, so its imports are added in.
-        "no-restricted-imports": [
-          "error",
-          restrictedImports(
-            {
-              paths: [
-                { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
-                { name: "postgres", message: COMMAND_MESSAGE },
-              ],
-              patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
-            },
-            TRANSPORT_IMPORTS,
-            UI_SDK_IMPORTS,
-          ),
-        ],
+        "no-restricted-imports": restrictedImports(
+          COMMAND_IMPORTS,
+          NETWORK_IMPORTS,
+          MOXFIELD_IMPORTS,
+        ),
       },
     },
     {
-      files: [PAGE_FILES],
-      rules: {
-        "local/restricted-syntax": [
-          "error",
-          nestedSql,
-          joinedInPlace,
-          computedImport,
-          ...pageExports,
-        ],
-      },
+      files: ["src/app/**/{page,layout,template,default}.tsx"],
+      rules: { "local/restricted-syntax": syntax(computedImport, ...pageExports) },
     },
     {
       files: ["test/**/*.test.{ts,tsx}"],
-      rules: { "local/restricted-syntax": ["error", nestedSql, joinedInPlace, testExports] },
+      rules: { "local/restricted-syntax": syntax(testExports) },
     },
     {
       files: ["test/**"],
