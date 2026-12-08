@@ -6,8 +6,6 @@ Install dependencies with `bun install --frozen-lockfile`. Install a system pack
 
 After a handoff or a provider switch, read the thread with `t3_thread_read` before editing. After a compaction, read only the parts the summary leaves unclear. Put files another agent must read in the worktree or `~/.t3/userdata/attachments`, never under `$TMPDIR` or `/tmp`.
 
-Add a skill with `npx skills add <repo> -s <skill> -a universal --copy -y`. Remove one with `npx skills remove <skill> -y`.
-
 Use the words in the [glossary](GLOSSARY.md). Write docs and comments in plain, short sentences. Explain unclear technical points in plain words, and lay out open trade-offs so Ronny can answer with short choices. Keep side findings out of the current change and file them as the [Linear guide](docs/agents/linear.md) says.
 
 ## Read for your task
