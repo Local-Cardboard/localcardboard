@@ -54,6 +54,7 @@ type ImportBans = {
   paths: { name: string; importNames?: string[]; message: string }[];
   patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
 };
+const LOCAL_SOCKET_FILES = ["src/db/search/daemon-connection.ts"];
 
 const restrictedImports = (...bans: ImportBans[]): ImportBans => ({
   paths: bans.flatMap((ban) => ban.paths),
@@ -128,6 +129,7 @@ const dbBoundaries = [
       "src/db/search/card-printings.ts",
       "src/db/search/joke-printings.ts",
       "src/db/search/sets.ts",
+      "src/db/search/closed-sql.ts",
     ],
     properties: [{ object: "cardPrinting", property: "oracleId" }],
     sqlPattern: String.raw`\boracle_id\b`,
@@ -533,6 +535,7 @@ export default defineConfig({
         "src/lib/http-client/moxfield.ts",
         "src/lib/http-client/scryfall-transport.ts",
         "src/lib/moxfield/deck.ts",
+        ...LOCAL_SOCKET_FILES,
       ],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(TRANSPORT_IMPORTS, UI_SDK_IMPORTS)],
@@ -546,6 +549,15 @@ export default defineConfig({
       files: ["src/lib/moxfield/deck.ts"],
       rules: {
         "no-restricted-imports": ["error", restrictedImports(NETWORK_IMPORTS, UI_SDK_IMPORTS)],
+      },
+    },
+    {
+      files: LOCAL_SOCKET_FILES,
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          restrictedImports({ paths: [], patterns: [MOXFIELD_IMPORT] }, UI_SDK_IMPORTS),
+        ],
       },
     },
     {

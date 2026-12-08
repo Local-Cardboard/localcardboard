@@ -5,6 +5,7 @@ const THIS_FILE = "test/moxfield-fences.test.ts";
 const TRANSPORT = "src/lib/http-client/moxfield.ts";
 const CALLER = "src/lib/moxfield/deck.ts";
 const SCRYFALL_TRANSPORT = "src/lib/http-client/scryfall-transport.ts";
+const SEARCH_DAEMON = "src/db/search/daemon-connection.ts";
 
 const files = repoFiles.filter((path) => path !== THIS_FILE);
 const underSrcOrTest = files.filter((path) => /^(?:src|test)\//.test(path));
@@ -55,7 +56,15 @@ describe("Moxfield's fences", () => {
 
   it("keep Node's network modules in the transports, Moxfield's and Scryfall's", () => {
     const src = sources.filter((path) => path.startsWith("src/"));
-    expect(namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT])).toEqual([]);
+    expect(namedOutside(src, NETWORK, [TRANSPORT, SCRYFALL_TRANSPORT, SEARCH_DAEMON])).toEqual([]);
+  });
+
+  it("let the search daemon's connection open a socket on this machine and nothing else", () => {
+    const daemon = readRepoFile(SEARCH_DAEMON);
+    expect(daemon).toContain('import { connect, type Socket } from "node:net";');
+    expect(daemon.match(/\bconnect\([^)]*\)/g)).toEqual(["connect({ path })"]);
+    expect(uses(SEARCH_DAEMON, daemon, "listen")).toBe(false);
+    expect(uses(SEARCH_DAEMON, daemon, "createConnection")).toBe(false);
   });
 
   it("find a network module by a path inside it", () => {

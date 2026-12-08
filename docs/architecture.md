@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Milestones 0–3 (scaffold, shops, card data, prices), M8 (search) and M10 (deepening) are merged. Linear team LCB tracks what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 3, 2026 |
+| **Last updated** | Dec 7, 2026 |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
@@ -44,8 +44,10 @@ It depends on Scryfall for card data, search syntax and card images, on MTGJSON 
 flowchart LR
     Player([Player]) -->|search, browse| CF[Cloudflare free plan<br/>CDN, SSL, DDoS]
     CF --> Web[Next.js app<br/>search, card pages]
-    Web --> DB[(PostgreSQL + PostGIS<br/>cards, tags, shops, stock, prices)]
+    Web -->|search, autocomplete| Searchd[Rust search daemon<br/>mmap snapshot, Unix socket]
+    Web -->|fallback, card pages| DB[(PostgreSQL + PostGIS<br/>cards, tags, shops, stock, prices)]
     Import[Nightly import jobs] --> DB
+    Import -->|npm run searchd:snapshot| Searchd
     Scryfall[(Scryfall bulk data<br/>cards, tags)] --> Import
     MTGJSON[(MTGJSON prices)] --> Import
     Shops[(Shop inventory<br/>Shopify / export / spreadsheet)] --> Import
@@ -54,12 +56,13 @@ flowchart LR
 
     subgraph Vultr["Vultr server, Dallas (size not chosen)"]
         Web
+        Searchd
         DB
         Import
     end
 ```
 
-Cloudflare serves a cached page when it can, and otherwise the app renders from our own Postgres. Nothing waits on Scryfall, MTGJSON or a shop at search time, and search never calls Scryfall ([decision 58](adr/0058-search-never-calls-scryfall.md)). Card images are the one thing a browser loads from Scryfall, per its rules ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The search area sits beside the search text, never inside it, so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)).
+Cloudflare serves a cached page when it can, and otherwise the app renders from our own Postgres. Search and name suggestions can route to a local Rust search daemon instead, which reads a memory-mapped snapshot of Postgres ([decision 159](adr/0159-rust-search-daemon.md)). It runs the 235 benchmark searches in 528 ms end to end (407 ms inside the daemon) where Postgres takes 45.5 s, serves 3,241 raw searches a second across 64 clients, and peaks at 78.9 MiB RSS. `LCB_SEARCH_SOCKET` enables it. When unset, Postgres answers everything. When the daemon cannot answer, Postgres falls back unless `LCB_SEARCH_FALLBACK` is `off`. A full snapshot build takes 8.8 s, a stock-only update takes 0.16 s, and the daemon swaps snapshots without a restart. Nothing waits on Scryfall, MTGJSON or a shop at search time, and search never calls Scryfall ([decision 58](adr/0058-search-never-calls-scryfall.md)). Card images are the one thing a browser loads from Scryfall, per its rules ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The search area sits beside the search text, never inside it, so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)).
 
 GitHub Actions builds and deploys, which keeps memory-heavy Next.js builds off the server.
 

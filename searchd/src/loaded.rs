@@ -1,0 +1,132 @@
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
+use crate::format::Snapshot;
+use crate::layout::{CardView, META_JSON, StockView};
+use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
+use crate::{Error, Result, bail, check};
+
+pub struct LoadedSnapshot {
+    pub path: PathBuf,
+    pub snapshot: Snapshot,
+    pub generation: String,
+    pub printings: usize,
+    pub words: usize,
+    pub lines: usize,
+    pub line_words: usize,
+    pub english: Option<i32>,
+    pub normal: Option<i32>,
+    pub sld: Option<i32>,
+    pub hidden: Vec<u32>,
+    pub art_keys: usize,
+    pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
+    pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
+    pub first_flavors: OnceLock<Vec<i32>>,
+}
+
+pub struct Marks {
+    pub tuples: Vec<u64>,
+    pub strings: Vec<u64>,
+}
+
+impl LoadedSnapshot {
+    /// Maps and checks a snapshot. The check reads every byte on a temporary mapping so
+    /// the long-lived mapping faults only pages searches touch. Both map the same open
+    /// file descriptor, so a rename over the path cannot swap in an unchecked inode.
+    pub fn open(path: &Path) -> Result<LoadedSnapshot> {
+        let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
+        check::check(&Snapshot::from_file(&file)?)?;
+        let snapshot = Snapshot::from_file(&file)?;
+        let directory = snapshot.directory();
+        let counts = &directory.counts;
+        let card = CardView::load(&snapshot)?;
+        let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
+        let mut hidden = Vec::new();
+        for id in meta["hiddenTags"].as_array().into_iter().flatten() {
+            let Some(id) = id.as_str().and_then(parse_uuid) else {
+                bail!("meta_json's hidden tag {id} isn't a UUID");
+            };
+            if let Ok(at) = card.tag_id.binary_search(&id) {
+                hidden.push(at as u32);
+            }
+        }
+        let art_keys = card
+            .p_art_key
+            .iter()
+            .filter_map(|&k| usize::try_from(k).ok()?.checked_add(1))
+            .max()
+            .unwrap_or(0);
+        let lines = counts.lines as usize;
+        Ok(LoadedSnapshot {
+            path: path.to_path_buf(),
+            generation: directory.generation.to_string(),
+            printings: counts.printings as usize,
+            words: counts.words as usize,
+            lines,
+            line_words: lines.div_ceil(64),
+            english: str_id(&card, b"en"),
+            normal: str_id(&card, b"normal"),
+            sld: str_id(&card, b"sld"),
+            hidden,
+            art_keys,
+            str_marks: Default::default(),
+            face_marks: Default::default(),
+            first_flavors: OnceLock::new(),
+            snapshot,
+        })
+    }
+
+    pub fn cards(&self) -> Result<CardView<'_>> {
+        CardView::load(&self.snapshot)
+    }
+
+    pub fn stock(&self) -> Result<StockView<'_>> {
+        StockView::load(&self.snapshot)
+    }
+
+    pub fn meta_json(&self) -> Result<&str> {
+        std::str::from_utf8(self.snapshot.raw(META_JSON)?)
+            .map_err(|e| Error(format!("meta_json: {e}")))
+    }
+}
+
+pub fn text<'a>(card: &CardView<'a>, id: usize) -> &'a [u8] {
+    &card.str_bytes[card.str_off[id] as usize..card.str_off[id + 1] as usize]
+}
+
+pub fn str_id(card: &CardView<'_>, bytes: &[u8]) -> Option<i32> {
+    let (mut lo, mut hi) = (0usize, card.str_off.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match text(card, mid).cmp(bytes) {
+            std::cmp::Ordering::Equal => return i32::try_from(mid).ok(),
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    None
+}
+
+pub fn parse_uuid(text: &str) -> Option<[u8; 16]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    let mut digits = 0;
+    for (at, &c) in bytes.iter().enumerate() {
+        if matches!(at, 8 | 13 | 18 | 23) {
+            if c != b'-' {
+                return None;
+            }
+            continue;
+        }
+        let d = (c as char).to_digit(16)? as u8;
+        out[digits / 2] |= if digits % 2 == 0 { d << 4 } else { d };
+        digits += 1;
+    }
+    Some(out)
+}

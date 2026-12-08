@@ -1,7 +1,7 @@
 import { isTimedOut, readsBefore, type Db } from "@/db/query";
 import { readSearch } from "@/lib/search/reader";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
-import { suggest } from "./suggest";
+import { suggest, suggestFromDaemon } from "./suggest";
 
 const TIME_LIMIT_MS = 200;
 const KEPT_AN_HOUR = "public, max-age=3600";
@@ -13,9 +13,12 @@ export async function answerSuggest(db: Db, request: Request): Promise<Response>
   const text = new URL(request.url).searchParams.get("q") ?? "";
   const noNames: SuggestResponse = { mode: "name", query: text, names: [], confident: false };
   if (!readSearch(text).ok) return answer(noNames, KEPT_AN_HOUR);
-  const read = readsBefore(db, performance.now() + TIME_LIMIT_MS);
+  const deadline = performance.now() + TIME_LIMIT_MS;
+  const read = readsBefore(db, deadline);
   try {
-    return answer(await read((tx) => suggest(tx, text)), KEPT_AN_HOUR);
+    const names =
+      (await suggestFromDaemon(db, text, deadline)) ?? (await read((tx) => suggest(tx, text)));
+    return answer(names, KEPT_AN_HOUR);
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return answer(noNames, "no-store");

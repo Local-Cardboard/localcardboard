@@ -27,3 +27,22 @@ export function getDatabasePoolMax(env: Record<string, string | undefined> = pro
   }
   return max;
 }
+
+const SEARCH_FALLBACKS = ["postgres", "off"] as const;
+
+export interface SearchDaemonSettings {
+  socket: string;
+  fallback: (typeof SEARCH_FALLBACKS)[number];
+}
+
+export function getSearchDaemon(
+  env: Record<string, string | undefined> = process.env,
+): SearchDaemonSettings | undefined {
+  const socket = env.LCB_SEARCH_SOCKET;
+  if (!socket) return undefined;
+  const fallback = SEARCH_FALLBACKS.find(
+    (name) => name === (env.LCB_SEARCH_FALLBACK || "postgres"),
+  );
+  if (!fallback) throw new Error("LCB_SEARCH_FALLBACK must be postgres or off");
+  return { socket, fallback };
+}

@@ -1,0 +1,219 @@
+use crate::Result;
+use crate::format::{Snapshot, Writer};
+
+macro_rules! sections {
+    (
+        $(#[$doc:meta])* $owned:ident / $view:ident {
+            $($(#[$field_doc:meta])* $field:ident: $ty:ty = $name:literal,)*
+        }
+    ) => {
+        $(#[$doc])*
+        #[derive(Default)]
+        pub struct $owned {
+            $($(#[$field_doc])* pub $field: Vec<$ty>,)*
+        }
+
+        $(#[$doc])*
+        pub struct $view<'a> {
+            $($(#[$field_doc])* pub $field: &'a [$ty],)*
+        }
+
+        impl $owned {
+            pub const NAMES: &'static [&'static str] = &[$($name),*];
+
+            pub fn write(&self, writer: &mut Writer) -> Result<()> {
+                $(writer.put($name, &self.$field)?;)*
+                Ok(())
+            }
+        }
+
+        impl<'a> $view<'a> {
+            pub fn load(snapshot: &'a Snapshot) -> Result<Self> {
+                Ok(Self { $($field: snapshot.section($name)?,)* })
+            }
+
+            pub fn lengths(&self) -> Vec<(&'static str, usize)> {
+                vec![$(($name, self.$field.len()),)*]
+            }
+        }
+    };
+}
+
+sections! {
+    CardSections / CardView {
+        str_off: u32 = "str.off",
+        str_bytes: u8 = "str.bytes",
+        str_flags: u8 = "str.flags",
+        tup_off: u32 = "tup.off",
+        tup_items: i32 = "tup.items",
+        ntup_off: u32 = "ntup.off",
+        ntup_items: f64 = "ntup.items",
+
+        p_sid: [u8; 16] = "p.sid",
+        p_card: u32 = "p.card",
+        p_oracle_null: u8 = "p.oracle_null",
+        p_name: i32 = "p.name",
+        p_name_rank: u32 = "p.name_rank",
+        p_set_code: i32 = "p.set_code",
+        p_own_set: i32 = "p.own_set",
+        p_collector_number: i32 = "p.collector_number",
+        p_collector_value: f64 = "p.collector_value",
+        p_setnum_rank: u32 = "p.setnum_rank",
+        p_released: i32 = "p.released",
+        p_spoiled: i32 = "p.spoiled",
+        p_year: i32 = "p.year",
+        p_lang: i32 = "p.lang",
+        p_promo: u8 = "p.promo",
+        p_rarity: i32 = "p.rarity",
+        p_edhrec: i32 = "p.edhrec",
+        p_penny: i32 = "p.penny",
+        p_rarity_place: i32 = "p.rarity_place",
+        p_artist_rank: i32 = "p.artist_rank",
+        p_is_default: u8 = "p.is_default",
+        p_ub: u8 = "p.ub",
+        p_price: i64 = "p.price",
+        p_price_nonfoil: i64 = "p.price_nonfoil",
+        p_price_foil: i64 = "p.price_foil",
+        p_price_etched: i64 = "p.price_etched",
+        p_mv1: f64 = "p.mv1",
+        p_power: f64 = "p.power",
+        p_toughness: f64 = "p.toughness",
+        p_colour_place: i32 = "p.colour_place",
+        p_art_key: i32 = "p.art_key",
+        p_type_line: i32 = "p.type_line",
+        p_f_oracle: i32 = "p.f_oracle",
+        p_f_full: i32 = "p.f_full",
+        p_f_tilde: i32 = "p.f_tilde",
+        p_f_tilde_full: i32 = "p.f_tilde_full",
+        p_f_flavor: i32 = "p.f_flavor",
+        p_front_flavor: i32 = "p.front_flavor",
+        p_layout: i32 = "p.layout",
+        p_folded_keywords: i32 = "p.folded_keywords",
+        p_folded_artist: i32 = "p.folded_artist",
+        p_artist_count: i32 = "p.artist_count",
+        p_watermarks: i32 = "p.watermarks",
+        p_border: i32 = "p.border",
+        p_face_colors: i32 = "p.face_colors",
+        p_color_identity: i32 = "p.color_identity",
+        p_produced_mana: i32 = "p.produced_mana",
+        p_f_mv: i32 = "p.f_mv",
+        p_f_pow: i32 = "p.f_pow",
+        p_f_tou: i32 = "p.f_tou",
+        p_f_loy: i32 = "p.f_loy",
+        p_f_cost: i32 = "p.f_cost",
+        p_f_perm_cost: i32 = "p.f_perm_cost",
+        p_games: i32 = "p.games",
+        p_exact_names: i32 = "p.exact_names",
+        p_flavor_present: u8 = "p.flavor_present",
+        p_flavor_folded: i32 = "p.flavor_folded",
+        p_name_matched: i32 = "p.name_matched",
+        p_flavor_whole_matched: i32 = "p.flavor_whole_matched",
+        p_name_phrase: i32 = "p.name_phrase",
+        p_flavor_front_phrase: i32 = "p.flavor_front_phrase",
+        p_folded_name: i32 = "p.folded_name",
+        p_illus_off: u32 = "p.illus_off",
+        p_illus_items: u32 = "p.illus_items",
+
+        bits_shown: u64 = "bits.shown",
+        bits_extra: u64 = "bits.extra",
+        bits_also_a: u64 = "bits.also_a",
+
+        rank_tail: u32 = "rank.tail",
+        rank_oldest: u32 = "rank.oldest",
+        rank_newest: u32 = "rank.newest",
+        rank_promo: u32 = "rank.promo",
+        rank_atypical: u32 = "rank.atypical",
+
+        illus_print_off: u32 = "illus.print_off",
+        illus_print_items: u32 = "illus.print_items",
+
+        cn_ids: u32 = "cn.ids",
+        cn_off: u32 = "cn.off",
+        cn_bytes: u8 = "cn.bytes",
+
+        card_key: [u8; 16] = "card.key",
+        card_rank: u32 = "card.rank",
+        card_prints: i32 = "card.prints",
+        card_paper_prints: i32 = "card.paper_prints",
+        card_sets: i32 = "card.sets",
+        card_paper_sets: i32 = "card.paper_sets",
+        card_illustrations: i32 = "card.illustrations",
+
+        tag_id: [u8; 16] = "tag.id",
+        tag_name_keys: u32 = "tag.name_keys",
+        tag_name_off: u32 = "tag.name_off",
+        tag_name_items: u32 = "tag.name_items",
+        tag_child_off: u32 = "tag.child_off",
+        tag_child_items: u32 = "tag.child_items",
+        tag_card_off: u32 = "tag.card_off",
+        tag_card_items: u32 = "tag.card_items",
+        tag_illus_off: u32 = "tag.illus_off",
+        tag_illus_items: u32 = "tag.illus_items",
+
+        closed_true: u64 = "closed.true",
+        closed_null_index: i32 = "closed.null_index",
+        closed_null: u64 = "closed.null",
+
+        name_card: u32 = "name.card",
+        name_name: i32 = "name.name",
+        name_face: i32 = "name.face",
+        name_folded: i32 = "name.folded",
+        name_spaced: i32 = "name.spaced",
+        name_name_matched: i32 = "name.name_matched",
+        name_prior: i32 = "name.prior",
+        name_face_place: i32 = "name.face_place",
+        name_name_rank: u32 = "name.name_rank",
+        name_name_length: i32 = "name.name_length",
+        name_face_length: i32 = "name.face_length",
+        name_front: u8 = "name.front",
+        name_blob_off: u32 = "name.blob_off",
+        name_blob: u8 = "name.blob",
+        name_by_folded: u32 = "name.by_folded",
+
+        idx_folded_name_ids: u32 = "idx.folded_name_ids",
+        idx_folded_names_keys: u32 = "idx.folded_names.keys",
+        idx_folded_names_off: u32 = "idx.folded_names.off",
+        idx_folded_names_items: u32 = "idx.folded_names.items",
+        idx_spaced_names_keys: u32 = "idx.spaced_names.keys",
+        idx_spaced_names_off: u32 = "idx.spaced_names.off",
+        idx_spaced_names_items: u32 = "idx.spaced_names.items",
+    }
+}
+
+sections! {
+    StockSections / StockView {
+        shop_id: i32 = "shop.id",
+        shop_listed: u8 = "shop.listed",
+        shop_lat: f64 = "shop.lat",
+        shop_lng: f64 = "shop.lng",
+        shop_slug_rank: u32 = "shop.slug_rank",
+        shop_slug_off: u32 = "shop.slug.off",
+        shop_slug_bytes: u8 = "shop.slug.bytes",
+        shop_name_off: u32 = "shop.name.off",
+        shop_name_bytes: u8 = "shop.name.bytes",
+        stock_printing: u32 = "stock.printing",
+        stock_shop: u32 = "stock.shop",
+        stock_finish: u8 = "stock.finish",
+        stock_lang: u32 = "stock.lang",
+        stock_price_cents: i64 = "stock.price_cents",
+        stock_langs_off: u32 = "stock.langs.off",
+        stock_langs_bytes: u8 = "stock.langs.bytes",
+        stock_line_start: u32 = "stock.line_start",
+        stock_with_lines: u64 = "bits.with_lines",
+        stock_shop_bits: u64 = "stock.shop_bits",
+    }
+}
+
+pub const META_JSON: &str = "meta_json";
+
+pub const STR_NOT_ASCII: u8 = 1;
+pub const STR_HOLDS_KS: u8 = 2;
+pub const STR_HOLDS_MINUS: u8 = 4;
+
+pub const FINISH_NONFOIL: u8 = 1;
+pub const FINISH_FOIL: u8 = 2;
+pub const FINISH_ETCHED: u8 = 4;
+
+pub const TRI_FALSE: u8 = 0;
+pub const TRI_TRUE: u8 = 1;
+pub const TRI_NULL: u8 = 2;

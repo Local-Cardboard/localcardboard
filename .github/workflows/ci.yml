@@ -168,7 +168,8 @@ jobs:
       # could not merge. The prover runs when the files the change
       # touches include code it loads, tsconfig.json, .nvmrc or this workflow,
       # and when there is no base to compare with. The audit runs on a PR by
-      # the same rule, for bun.lock, bunfig.toml and this workflow.
+      # the same rule, for bun.lock, bunfig.toml and this workflow, and the search
+      # daemon's checks for searchd/, the search and suggest code and this workflow.
       - name: Detect what changed
         id: changes
         env:
@@ -183,6 +184,7 @@ jobs:
             echo "No base to compare with; running the search text prover and the audit."
             echo "search_text=true" >> "$GITHUB_OUTPUT"
             echo "dependencies=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$RUNNER_TEMP/changed"
@@ -202,6 +204,11 @@ jobs:
             echo "dependencies=true" >> "$GITHUB_OUTPUT"
           else
             echo "dependencies=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(searchd/|drizzle/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names|schema|stock|geography|query)\.ts$|src/lib/(env|hidden-tag-file)\.ts$|src/lib/scryfall/languages\.ts$|data/hidden-tags\.json$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Node.js
@@ -247,6 +254,39 @@ jobs:
       - name: Prove search text
         if: steps.changes.outputs.search_text == 'true'
         run: npm run prove:search-text
+
+      - name: Restore Cargo cache
+        if: steps.changes.outputs.rust == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            searchd/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('searchd/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      # A new check warns first (decision 152). continue-on-error shows a failure as an
+      # annotation and leaves the job, and Record the tested tree, green. Added Dec 7,
+      # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
+      # remove continue-on-error so it blocks merges.
+      - name: Search daemon (warning)
+        if: steps.changes.outputs.rust == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        working-directory: searchd
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 --component clippy,rustfmt
+            export PATH="$HOME/.cargo/bin:$PATH"
+          else
+            rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+            rustup default 1.100.1
+          fi
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
 
       - name: Migrate database
         run: npm run db:migrate

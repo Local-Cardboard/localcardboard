@@ -1,0 +1,193 @@
+mod clients;
+mod handle;
+mod peer;
+mod pool;
+
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use std::{fs, process};
+
+use arc_swap::ArcSwap;
+use serde_json::{Value, json};
+
+use crate::format;
+use crate::loaded::LoadedSnapshot;
+use crate::{Error, Result, bail};
+
+pub struct Options {
+    pub snapshot: PathBuf,
+    pub socket: String,
+    pub threads: usize,
+    pub max_queue: usize,
+    pub idle_exit: Duration,
+    pub owner: Option<u32>,
+    pub allow_any_user: bool,
+}
+
+pub fn default_threads() -> usize {
+    thread::available_parallelism().map_or(4, |n| n.get().min(8))
+}
+
+pub struct State {
+    pub current: ArcSwap<LoadedSnapshot>,
+    reloading: Mutex<()>,
+    served: AtomicU64,
+    started: Instant,
+    threads: usize,
+    max_queue: usize,
+    owner: u32,
+    allow_any_user: bool,
+}
+
+#[derive(Clone)]
+enum Address {
+    Abstract(Vec<u8>),
+    Path(PathBuf),
+}
+
+impl Address {
+    fn parse(socket: &str) -> Address {
+        match socket.strip_prefix('@') {
+            Some(name) => Address::Abstract(name.as_bytes().to_vec()),
+            None => Address::Path(PathBuf::from(socket)),
+        }
+    }
+
+    #[cfg(test)]
+    fn connect(&self) -> std::io::Result<UnixStream> {
+        match self {
+            Address::Abstract(name) => {
+                UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?)
+            }
+            Address::Path(path) => UnixStream::connect(path),
+        }
+    }
+
+    fn bind(&self) -> Result<(UnixListener, Option<(u64, u64)>)> {
+        match self {
+            Address::Abstract(name) => {
+                let listener = UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)
+                    .map_err(|e| {
+                        Error(format!(
+                            "can't listen on @{}: {e}",
+                            String::from_utf8_lossy(name)
+                        ))
+                    })?;
+                Ok((listener, None))
+            }
+            Address::Path(path) => {
+                let _one_at_a_time = format::lock(path)?;
+                if let Ok(meta) = fs::symlink_metadata(path) {
+                    if !meta.file_type().is_socket() {
+                        bail!("{} exists and isn't a socket", path.display());
+                    }
+                    if UnixStream::connect(path).is_ok() {
+                        bail!("a daemon already answers on {}", path.display());
+                    }
+                    fs::remove_file(path)?;
+                }
+                let dir = private_temp_dir(path)?;
+                let tmp = dir.join("s");
+                let bound = UnixListener::bind(&tmp)
+                    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))
+                    .and_then(|listener| {
+                        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+                        fs::rename(&tmp, path)?;
+                        Ok(listener)
+                    });
+                let _ = fs::remove_dir_all(&dir);
+                let listener = bound?;
+                let meta = fs::metadata(path)?;
+                Ok((listener, Some((meta.dev(), meta.ino()))))
+            }
+        }
+    }
+
+    fn remove(&self, made: Option<(u64, u64)>) {
+        if let (Address::Path(path), Some(made)) = (self, made)
+            && let Ok(_one_at_a_time) = format::lock(path)
+            && fs::metadata(path).is_ok_and(|m| (m.dev(), m.ino()) == made)
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Creates a short owner-only directory beside `path` so `dir/s` stays within Linux's
+/// 107-byte sun_path limit for long worktree socket paths.
+fn private_temp_dir(path: &Path) -> Result<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let start = process::id() & 0xfff;
+    for offset in 0..4096u32 {
+        let dir = parent.join(format!(".{:x}", (start + offset) & 0xfff));
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::from(e)),
+        }
+    }
+    bail!(
+        "couldn't create a temporary socket directory in {}",
+        parent.display()
+    );
+}
+
+pub fn serve(options: Options) -> Result<Value> {
+    let loaded = LoadedSnapshot::open(&options.snapshot)?;
+    let address = Address::parse(&options.socket);
+    let (listener, made) = address.bind()?;
+    let state = Arc::new(State {
+        current: ArcSwap::from_pointee(loaded),
+        reloading: Mutex::new(()),
+        served: AtomicU64::new(0),
+        started: Instant::now(),
+        threads: options.threads.max(1),
+        max_queue: options.max_queue,
+        owner: match options.owner {
+            Some(uid) => uid,
+            None => peer::own_uid(),
+        },
+        allow_any_user: options.allow_any_user,
+    });
+    let served = clients::serve(&state, listener, options.idle_exit);
+    address.remove(made);
+    served?;
+    Ok(json!({
+        "served": state.served.load(Ordering::Relaxed),
+        "uptimeMs": state.started.elapsed().as_millis() as u64,
+    }))
+}
+
+fn reload(state: &State, req: &Value) -> Vec<u8> {
+    let began = Instant::now();
+    let id = req.get("id");
+    let _one_at_a_time = state.reloading.lock().unwrap();
+    let path = match req.get("path").and_then(Value::as_str) {
+        Some(path) => PathBuf::from(path),
+        None => state.current.load().path.clone(),
+    };
+    match LoadedSnapshot::open(Path::new(&path)) {
+        Ok(fresh) => {
+            let generation = fresh.generation.clone();
+            state.current.store(Arc::new(fresh));
+            let mut out = handle::begin(id);
+            out.extend_from_slice(
+                format!("\"ok\":true,\"generation\":\"{generation}\"").as_bytes(),
+            );
+            handle::finish(out, began)
+        }
+        Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),
+    }
+}
+
+#[cfg(test)]
+mod tests;

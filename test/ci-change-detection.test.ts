@@ -72,7 +72,77 @@ it.each([
   {
     source: "docs/old.md",
     target: "docs/new.md",
-    expected: { search_text: "false", dependencies: "false" },
+    expected: { search_text: "false", dependencies: "false", rust: "false" },
+  },
+  {
+    source: "docs/main.rs",
+    target: "searchd/src/main.rs",
+    expected: { search_text: "false", dependencies: "false", rust: "true" },
+  },
+  {
+    source: "searchd/Cargo.lock",
+    target: "docs/Cargo.lock",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/daemon-search.ts",
+    target: "src/db/search/daemon-search.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/engine.ts",
+    target: "src/db/search/engine.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "src/lib/search/reader.ts",
+    target: "docs/reader.ts",
+    expected: { search_text: "true", rust: "true" },
+  },
+  ...[
+    "fold",
+    "shown-printings",
+    "prices",
+    "shops",
+    "card-names",
+    "schema",
+    "stock",
+    "geography",
+    "query",
+  ].map((name) => ({
+    source: `docs/${name}.ts`,
+    target: `src/db/${name}.ts`,
+    expected: { search_text: "false", rust: "true" },
+  })),
+  {
+    source: "docs/migration.sql",
+    target: "drizzle/0071_test/migration.sql",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/hidden-tag-file.ts",
+    target: "src/lib/hidden-tag-file.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/hidden-tags.json",
+    target: "data/hidden-tags.json",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/languages.ts",
+    target: "src/lib/scryfall/languages.ts",
+    expected: { search_text: "true", rust: "true" },
+  },
+  {
+    source: "docs/env.ts",
+    target: "src/lib/env.ts",
+    expected: { search_text: "false", rust: "true" },
+  },
+  {
+    source: "docs/schedule.ts",
+    target: "src/lib/schedule.ts",
+    expected: { search_text: "false", rust: "false" },
   },
   {
     source: "bun.lock",

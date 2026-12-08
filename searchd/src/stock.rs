@@ -1,0 +1,165 @@
+use postgres::Transaction;
+use serde_json::{Value, json};
+
+use crate::db::{self, Uuid};
+use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, StockSections};
+use crate::plan::StockQueries;
+use crate::{Result, bail};
+
+struct Shop {
+    id: i32,
+    slug: String,
+    name: String,
+    lat: f64,
+    lng: f64,
+    listed: bool,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct StockLine {
+    printing: u32,
+    shop: u32,
+    finish: u8,
+    lang: String,
+    price_cents: i64,
+}
+
+pub struct Stock {
+    pub sections: StockSections,
+    pub shops_json: Value,
+}
+
+fn finish_bit(finish: &str) -> u8 {
+    match finish {
+        "nonfoil" => FINISH_NONFOIL,
+        "foil" => FINISH_FOIL,
+        "etched" => FINISH_ETCHED,
+        _ => 0,
+    }
+}
+
+pub fn read(
+    transaction: &mut Transaction<'_>,
+    queries: &StockQueries,
+    sids: &[[u8; 16]],
+    words: usize,
+) -> Result<Stock> {
+    let mut shops = Vec::new();
+    for row in transaction.query(&queries.shops, &[])? {
+        let [id, slug, name, lat, lng, listed] =
+            db::columns(&row, ["id", "slug", "name", "lat", "lng", "listed"])?;
+        shops.push(Shop {
+            id: db::get(&row, id)?,
+            slug: db::get(&row, slug)?,
+            name: db::get(&row, name)?,
+            lat: db::get(&row, lat)?,
+            lng: db::get(&row, lng)?,
+            listed: db::get(&row, listed)?,
+        });
+    }
+    let mut lines: Vec<StockLine> = Vec::new();
+    let mut at = None;
+    let lines_sql = &queries.lines;
+    db::stream(transaction, "stock_cur", lines_sql, 4000, |row| {
+        let [sid, shop, finish, lang, price] = *at.get_or_insert(db::columns(
+            row,
+            ["scryfall_id", "shop_id", "finish", "lang", "price"],
+        )?);
+        let Ok(printing) = sids.binary_search(&db::get::<Uuid>(row, sid)?.0) else {
+            return Ok(());
+        };
+        let shop_id: i32 = db::get(row, shop)?;
+        let Ok(shop) = shops.binary_search_by_key(&shop_id, |s| s.id) else {
+            bail!("stock line for shop {shop_id}, which isn't a shop");
+        };
+        let price = db::get::<Option<&str>>(row, price)?
+            .map(db::cents)
+            .transpose()?;
+        lines.push(StockLine {
+            printing: printing as u32,
+            shop: shop as u32,
+            finish: finish_bit(db::get(row, finish)?),
+            lang: db::get(row, lang)?,
+            price_cents: price.unwrap_or(-1),
+        });
+        Ok(())
+    })?;
+    lines.sort_unstable();
+    Ok(Stock {
+        sections: sections(&shops, &lines, sids.len(), words),
+        shops_json: shops_json(&shops),
+    })
+}
+
+fn pool<'a>(texts: impl Iterator<Item = &'a str>) -> (Vec<u32>, Vec<u8>) {
+    let mut off = vec![0];
+    let mut bytes = Vec::new();
+    for text in texts {
+        bytes.extend_from_slice(text.as_bytes());
+        off.push(bytes.len() as u32);
+    }
+    (off, bytes)
+}
+
+fn sections(shops: &[Shop], lines: &[StockLine], printings: usize, words: usize) -> StockSections {
+    let mut langs: Vec<&str> = lines.iter().map(|l| l.lang.as_str()).collect();
+    langs.sort_unstable();
+    langs.dedup();
+    let (shop_slug_off, shop_slug_bytes) = pool(shops.iter().map(|s| s.slug.as_str()));
+    let (shop_name_off, shop_name_bytes) = pool(shops.iter().map(|s| s.name.as_str()));
+    let (stock_langs_off, stock_langs_bytes) = pool(langs.iter().copied());
+    let mut by_slug: Vec<usize> = (0..shops.len()).collect();
+    by_slug.sort_by(|&a, &b| shops[a].slug.cmp(&shops[b].slug));
+    let mut shop_slug_rank = vec![0; shops.len()];
+    for (rank, &shop) in by_slug.iter().enumerate() {
+        shop_slug_rank[shop] = rank as u32;
+    }
+    let mut stock_line_start = vec![0u32; printings + 1];
+    let mut stock_with_lines = vec![0u64; words];
+    let line_words = lines.len().div_ceil(64);
+    let mut stock_shop_bits = vec![0u64; line_words * shops.len()];
+    for (l, line) in lines.iter().enumerate() {
+        let printing = line.printing as usize;
+        stock_line_start[printing + 1] += 1;
+        stock_with_lines[printing / 64] |= 1 << (printing % 64);
+        stock_shop_bits[line.shop as usize * line_words + l / 64] |= 1 << (l % 64);
+    }
+    for i in 0..printings {
+        stock_line_start[i + 1] += stock_line_start[i];
+    }
+    StockSections {
+        shop_id: shops.iter().map(|s| s.id).collect(),
+        shop_listed: shops.iter().map(|s| u8::from(s.listed)).collect(),
+        shop_lat: shops.iter().map(|s| s.lat).collect(),
+        shop_lng: shops.iter().map(|s| s.lng).collect(),
+        shop_slug_rank,
+        shop_slug_off,
+        shop_slug_bytes,
+        shop_name_off,
+        shop_name_bytes,
+        stock_printing: lines.iter().map(|l| l.printing).collect(),
+        stock_shop: lines.iter().map(|l| l.shop).collect(),
+        stock_finish: lines.iter().map(|l| l.finish).collect(),
+        stock_lang: lines
+            .iter()
+            .map(|l| langs.binary_search(&l.lang.as_str()).unwrap() as u32)
+            .collect(),
+        stock_price_cents: lines.iter().map(|l| l.price_cents).collect(),
+        stock_langs_off,
+        stock_langs_bytes,
+        stock_line_start,
+        stock_with_lines,
+        stock_shop_bits,
+    }
+}
+
+fn shops_json(shops: &[Shop]) -> Value {
+    json!({
+        "id": shops.iter().map(|s| s.id).collect::<Vec<_>>(),
+        "slug": shops.iter().map(|s| s.slug.as_str()).collect::<Vec<_>>(),
+        "name": shops.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        "lat": shops.iter().map(|s| s.lat).collect::<Vec<_>>(),
+        "lng": shops.iter().map(|s| s.lng).collect::<Vec<_>>(),
+        "listed": shops.iter().map(|s| u8::from(s.listed)).collect::<Vec<_>>(),
+    })
+}

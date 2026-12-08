@@ -113,7 +113,7 @@ function flavorNameHolds(folded: SQL, test: SQL): SQL {
 // (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026). A term
 // search reads as the name word of its whole text (asNameWord) is one: o>rnithopterr
 // (LOC-169).
-function typedNameWords(search: Part): Term[] {
+export function typedNameWords(search: Part): Term[] {
   return topParts(search).filter((part): part is Term => {
     if (part.type !== "term") return false;
     const word = asNameWord(part) ?? part;
@@ -133,7 +133,7 @@ function topParts(search: Part): Part[] {
     : [search];
 }
 
-const SUGGESTION_SIMILARITY = 0.5;
+export const SUGGESTION_SIMILARITY = 0.5;
 
 // The lookup finds names through the folded name index, whose trigrams ignore word
 // order and spaces less kindly: `boltlightening` is 0.37 inside `lightningbolt`, so
@@ -156,7 +156,15 @@ export async function suggestCorrection(
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
   const name = await suggestedName(read, words, extras);
-  if (name === undefined) return undefined;
+  return name === undefined ? undefined : correction(search, text, words, name);
+}
+
+export function correction(
+  search: Part,
+  text: string,
+  words: Term[],
+  name: string,
+): DidYouMean | undefined {
   const rest = topParts(search).filter((part) => !words.includes(part as Term) && !leftOut(part));
   const corrected = correctedSearch(text, rest, name);
   return readSearch(corrected).ok ? { name, search: corrected } : undefined;
