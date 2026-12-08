@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
@@ -11,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, bail};
 
-pub const MAGIC: &[u8; 8] = b"LCBNAT02";
-pub const VERSION: u32 = 2;
+pub const MAGIC: &[u8; 8] = b"LCBNAT03";
+pub const VERSION: u32 = 3;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 const ALIGN: u64 = 64;
@@ -60,10 +61,69 @@ pub struct Counts {
     pub lines: u64,
 }
 
+/// A snapshot's name: 32 random bytes as 64 lowercase hex digits. Every write mints a new
+/// one, so two snapshots share a generation only when one is a copy of the other. It has
+/// no order. Only equality means anything.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub struct Generation(String);
+
+impl Generation {
+    pub fn mint() -> Result<Generation> {
+        Self::mint_with(getrandom::fill)
+    }
+
+    fn mint_with(
+        fill: impl FnOnce(&mut [u8]) -> std::result::Result<(), getrandom::Error>,
+    ) -> Result<Generation> {
+        let mut bytes = [0u8; 32];
+        fill(&mut bytes).map_err(|e| Error(format!("snapshot generation: {e}")))?;
+        let mut text = String::with_capacity(64);
+        for byte in bytes {
+            write!(text, "{byte:02x}").unwrap();
+        }
+        Ok(Generation(text))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl Generation {
+    pub(crate) fn named(n: u64) -> Generation {
+        Generation(format!("{n:064x}"))
+    }
+}
+
+impl TryFrom<String> for Generation {
+    type Error = Error;
+
+    fn try_from(text: String) -> Result<Generation> {
+        if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            bail!("{text:?} isn't a snapshot generation");
+        }
+        Ok(Generation(text))
+    }
+}
+
+impl From<Generation> for String {
+    fn from(generation: Generation) -> String {
+        generation.0
+    }
+}
+
+impl fmt::Display for Generation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Directory {
     pub version: u32,
-    pub generation: u64,
+    pub generation: Generation,
     pub counts: Counts,
     pub card_end: u64,
     pub sections: BTreeMap<String, Section>,
@@ -155,7 +215,7 @@ impl Writer {
         Ok(())
     }
 
-    fn finish(self, generation: u64, counts: Counts) -> Result<File> {
+    fn finish(self, generation: Generation, counts: Counts) -> Result<File> {
         let Some(card_end) = self.card_end else {
             bail!("the card part was never ended")
         };
@@ -198,7 +258,7 @@ pub fn lock(path: &Path) -> Result<File> {
 
 pub fn write_atomically(
     out: &Path,
-    fill: impl FnOnce(&mut Writer) -> Result<(u64, Counts)>,
+    fill: impl FnOnce(&mut Writer) -> Result<(Generation, Counts)>,
 ) -> Result<u64> {
     let tmp = PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()));
     let written = (|| {
@@ -226,7 +286,7 @@ pub fn write_atomically(
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
     if head.len() < HEADER_LEN || &head[..8] != MAGIC {
-        bail!("not an LCBNAT02 snapshot");
+        bail!("not an LCBNAT03 snapshot");
     }
     let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
     let crc = u32::from_le_bytes(head[12..16].try_into().unwrap());
@@ -334,6 +394,8 @@ impl Snapshot {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     struct Scratch(PathBuf);
@@ -374,7 +436,7 @@ mod tests {
             w.end_card_part()?;
             w.put("stock.finish", stock)?;
             w.put_raw("meta_json", "json", 2, b"{}")?;
-            Ok((7, counts(stock.len() as u64)))
+            Ok((Generation::named(7), counts(stock.len() as u64)))
         })
         .unwrap()
     }
@@ -386,7 +448,7 @@ mod tests {
         let bytes = write_sample(&out, &[1, 2, 4]);
         let snapshot = Snapshot::open(&out).unwrap();
         assert_eq!(snapshot.len(), bytes);
-        assert_eq!(snapshot.directory().generation, 7);
+        assert_eq!(snapshot.directory().generation, Generation::named(7));
         assert_eq!(snapshot.directory().counts, counts(3));
         assert_eq!(snapshot.section::<i64>("p.price").unwrap(), [100, -1, 2500]);
         assert!(snapshot.section::<f64>("p.mv1").unwrap()[1].is_nan());
@@ -427,8 +489,80 @@ mod tests {
             Snapshot::open(&out).is_err(),
             "a damaged directory was read"
         );
-        file.write_all_at(b"LCBNAT01", 0).unwrap();
-        assert!(Snapshot::open(&out).is_err(), "an old snapshot was read");
+        file.write_all_at(b"LCBNAT02", 0).unwrap();
+        let error = Snapshot::open(&out)
+            .err()
+            .expect("a version 2 snapshot was read");
+        assert_eq!(error.0, "not an LCBNAT03 snapshot");
+    }
+
+    fn header(directory: &Value) -> Vec<u8> {
+        let json = serde_json::to_vec(directory).unwrap();
+        let mut head = MAGIC.to_vec();
+        head.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        head.extend_from_slice(&crc32fast::hash(&json).to_le_bytes());
+        head.extend_from_slice(&json);
+        head
+    }
+
+    #[test]
+    fn reads_a_generation_only_in_its_one_spelling() {
+        for text in [
+            format!("{:064x}", 0x0123_4567_89ab_cdef_u64),
+            "0".repeat(64),
+        ] {
+            let generation: Generation = serde_json::from_value(json!(text)).unwrap();
+            assert_eq!(generation.as_str(), text);
+            assert_eq!(serde_json::to_value(&generation).unwrap(), json!(text));
+        }
+        let good = "ab".repeat(32);
+        for bad in [
+            json!(5),
+            json!(null),
+            json!(good.to_uppercase()),
+            json!(&good[1..]),
+            json!(format!("{good}0")),
+            json!(format!("\"{}", &good[1..])),
+            json!(format!(" {}", &good[1..])),
+            json!(format!("{}\n", &good[1..])),
+        ] {
+            assert!(
+                serde_json::from_value::<Generation>(bad.clone()).is_err(),
+                "read {bad} as a generation"
+            );
+        }
+        let directory = |generation: Value| {
+            json!({
+                "version": VERSION, "generation": generation, "counts": Counts::default(),
+                "card_end": DATA_START, "sections": {},
+            })
+        };
+        let read = parse_directory(&header(&directory(json!(good)))).unwrap();
+        assert_eq!(read.generation.as_str(), good);
+        for bad in [json!(5), json!(good.to_uppercase())] {
+            assert!(
+                parse_directory(&header(&directory(bad.clone()))).is_err(),
+                "read a directory whose generation is {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn mints_a_new_generation_every_time() {
+        let (one, two) = (Generation::mint().unwrap(), Generation::mint().unwrap());
+        assert_ne!(one, two);
+        for generation in [one, two] {
+            assert_eq!(
+                Generation::try_from(generation.to_string()).unwrap(),
+                generation
+            );
+        }
+        let zeros = Generation::mint_with(|bytes| {
+            bytes.fill(0);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(zeros.as_str(), "0".repeat(64));
     }
 
     #[test]
@@ -441,9 +575,22 @@ mod tests {
             bail!("the database went away")
         });
         assert!(failed.is_err());
+        let unminted = write_atomically(&out, |w| {
+            w.put("p.price", &[1i64])?;
+            w.end_card_part()?;
+            let generation = Generation::mint_with(|bytes| {
+                bytes.fill(1);
+                Err(getrandom::Error::UNSUPPORTED)
+            })?;
+            Ok((generation, counts(0)))
+        });
+        assert!(
+            unminted.is_err_and(|e| e.0.starts_with("snapshot generation: ")),
+            "a snapshot was written without a random generation"
+        );
         let unended = write_atomically(&out, |w| {
             w.put("p.price", &[1i64])?;
-            Ok((9, counts(0)))
+            Ok((Generation::named(9), counts(0)))
         });
         assert!(
             unended.is_err(),
@@ -475,12 +622,12 @@ mod tests {
             w.copy_card_part(&mut source, &directory)?;
             w.put("stock.finish", &[4u8, 4, 2, 1])?;
             w.put_raw("meta_json", "json", 9, b"{\"a\":1}  ")?;
-            Ok((8, counts(4)))
+            Ok((Generation::named(8), counts(4)))
         })
         .unwrap();
         let after = Snapshot::open(&old).unwrap();
         after.verify_checksums().unwrap();
-        assert_eq!(after.directory().generation, 8);
+        assert_eq!(after.directory().generation, Generation::named(8));
         assert_eq!(after.directory().card_end, directory.card_end);
         for name in ["p.price", "p.mv1", "p.sid"] {
             assert_eq!(after.directory().sections[name], directory.sections[name]);

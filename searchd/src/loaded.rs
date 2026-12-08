@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::format::Snapshot;
+use crate::format::{Generation, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::{Error, Result, bail, check};
@@ -12,7 +12,6 @@ use crate::{Error, Result, bail, check};
 pub struct LoadedSnapshot {
     pub path: PathBuf,
     pub snapshot: Snapshot,
-    pub generation: String,
     pub printings: usize,
     pub words: usize,
     pub lines: usize,
@@ -62,7 +61,6 @@ impl LoadedSnapshot {
         let lines = counts.lines as usize;
         Ok(LoadedSnapshot {
             path: path.to_path_buf(),
-            generation: directory.generation.to_string(),
             printings: counts.printings as usize,
             words: counts.words as usize,
             lines,
@@ -77,6 +75,10 @@ impl LoadedSnapshot {
             first_flavors: OnceLock::new(),
             snapshot,
         })
+    }
+
+    pub fn generation(&self) -> &Generation {
+        &self.snapshot.directory().generation
     }
 
     pub fn cards(&self) -> Result<CardView<'_>> {

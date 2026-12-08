@@ -4,10 +4,6 @@
 (* and the Node client in src/db/search/ that compiles a search against    *)
 (* one snapshot's tables. code-facts.tsv names the line of code behind     *)
 (* each part of this model that a code change can make untrue.             *)
-(*                                                                         *)
-(* A snapshot is a record [gen, cid]. gen is the generation the writer     *)
-(* stamps on it. cid is the model's own id for its contents. Every write  *)
-(* gets a new one, so two snapshots with one cid hold the same data.       *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -18,7 +14,10 @@ CONSTANTS
     MaxClock,      \* the wall clock (format::now_ms) reads 1..MaxClock
     MaxStops,      \* times the daemon process stops
     MaxDrops,      \* times the client's socket closes while the daemon runs
-    MaxMetaReads   \* times the client asks the daemon for its tables
+    MaxMetaReads,  \* times the client asks the daemon for its tables
+    Paths,         \* snapshot files. "a" is the one `serve --snapshot` opens.
+    AllowLoss,     \* files can go missing or unreadable, and minting can fail
+    AllowOwner     \* the owner can ask for a reload of any path, at any time
 
 -----------------------------------------------------------------------------
 (* Code facts. Change these when the code they name changes.               *)
@@ -43,39 +42,56 @@ DaemonChecksGen == TRUE
 \* (serve/mod.rs).
 ReloadsOneAtATime == TRUE
 
-Max(a, b) == IF a >= b THEN a ELSE b
-
-\* builder/mod.rs build(): built.max(previous.map_or(0, |d| d.generation + 1)).
-BuildGeneration(now, previous) == Max(now, previous + 1)
-
-\* stock_update.rs update(): now.max(directory.generation + 1).
-StockGeneration(now, previous) == Max(now, previous + 1)
-
------------------------------------------------------------------------------
+Fresh(n) == <<"random", n>>
+MutantGen(n) == <<"mutant", n>>
+NoGen == <<"none", 0>>
+SeedIds == 2
 
 Writers == ({"build"} \X (1..Builds)) \cup ({"stock"} \X (1..StockUpdates))
 Kind(w) == w[1]
 
-NoSnap == [gen |-> 0, cid |-> 0]
-NoReply == [kind |-> "none", gen |-> 0, cid |-> 0]
+\* Generation::mint() (format.rs): 32 bytes from getrandom::fill. Two draws
+\* match with a chance of 1 in 2^256, so the model gives every write its
+\* own name.
+Mint(w) == Fresh(SeedIds + IF Kind(w) = "build" THEN w[2] ELSE Builds + w[2])
+
+BuildGeneration(w, now, header, prior) == Mint(w)
+StockGeneration(w, priorGen) == Mint(w)
+
+-----------------------------------------------------------------------------
+
+Max(a, b) == IF a >= b THEN a ELSE b
+
+NoSnap == [path |-> "none", cid |-> 0, gen |-> NoGen]
+NoReply == [kind |-> "none", path |-> "none", cid |-> 0]
+StaleReply == [kind |-> "stale", path |-> "none", cid |-> 0]
 NoWriter == <<"none", 0>>
+
+DirectReload == <<"owner", 0>>
+Reloaders == IF AllowOwner THEN Writers \cup {DirectReload} ELSE Writers
+
+Seed(p, start) ==
+    CASE start = "missing" -> NoSnap
+      [] p = "a" \/ start = "copy" -> [path |-> p, cid |-> 1, gen |-> Fresh(1)]
+      [] OTHER -> [path |-> p, cid |-> 2, gen |-> Fresh(2)]
 
 \* "postgres" means throughDaemon returned undefined, so Postgres answered
 \* the whole search.
 Ended == {"answered", "postgres", "timedOut"}
 
 VARIABLES
-    clock,      \* what format::now_ms() reads now
-    disk,       \* the snapshot file at the --out path
+    disk,
+    header,
     written,    \* every snapshot ever written: history for the invariants
     nextCid,
-    lock,       \* who holds <path>.lock (format::lock)
+    lock,
+    target,
     wpc,
     up,         \* the daemon process runs
     current,    \* the snapshot it serves (State.current)
     asked,      \* writers whose reload request waits for state.reloading
-    opened,     \* writer -> snapshot a reload thread opened but hasn't stored
-    newest,     \* the highest generation the daemon has served: history
+    opened,
+    newestServed,
     stops,
     drops,
     slot,       \* SearchDaemon.tables: 0, or the id of the cached promise
@@ -87,42 +103,56 @@ VARIABLES
     tables,     \* the snapshot whose tables the search compiled against
     step,       \* how many calls of this attempt got an ok reply
     reply,
-    used,       \* the cids of the ok replies this attempt used
-    floor       \* newest when the search began
+    used,
+    floor       \* newestServed when the search began
 
-writerVars == <<clock, disk, written, nextCid, lock, wpc>>
-daemonVars == <<up, current, asked, opened, newest, stops, drops>>
+writerVars == <<disk, header, written, nextCid, lock, target, wpc>>
+daemonVars == <<up, current, asked, opened, newestServed, stops, drops>>
 clientVars == <<slot, promise, metaReads, pc, attempt, reading, tables, step, reply, used, floor>>
 vars == <<writerVars, daemonVars, clientVars>>
 
+Snapshots == written \cup {NoSnap}
+Cids == 0..(SeedIds + Builds + StockUpdates)
+
 TypeOK ==
-    /\ clock \in 1..MaxClock
-    /\ lock \in Writers \cup {NoWriter}
+    /\ disk \in [Paths -> Snapshots]
+    /\ header \in [Paths -> {"good", "missing", "unreadable"}]
+    /\ lock \in [Paths -> Writers \cup {NoWriter}]
+    /\ target \in [Writers -> Paths \cup {"none"}]
     /\ wpc \in [Writers -> {"idle", "locked", "written", "unlocked", "waitReload", "reloaded", "done"}]
     /\ up \in BOOLEAN
+    /\ current \in Snapshots
+    /\ up => current \in written
     /\ asked \subseteq Writers
+    /\ opened \in [Reloaders -> Snapshots]
+    /\ newestServed \in [Paths -> Cids]
     /\ slot \in 0..MaxMetaReads
     /\ metaReads \in 0..MaxMetaReads
     /\ pc \in [Searches -> {"idle", "needTables", "waitTables", "compiled", "waitReply"} \cup Ended]
     /\ attempt \in [Searches -> 1..MostAttempts]
+    /\ tables \in [Searches -> Snapshots]
     /\ step \in [Searches -> 0..CallsPerSearch]
+    /\ floor \in [Searches -> [Paths -> Cids]]
 
 Init ==
-    /\ clock = 1
-    /\ disk = [gen |-> 1, cid |-> 1]
-    /\ written = {[gen |-> 1, cid |-> 1]}
-    /\ nextCid = 2
-    /\ lock = NoWriter
+    /\ \E start \in [Paths -> {"own", "copy", "missing"}] :
+          /\ Searches # {} => start["a"] # "missing"
+          /\ disk = [p \in Paths |-> Seed(p, start[p])]
+    /\ header = [p \in Paths |-> IF disk[p] = NoSnap THEN "missing" ELSE "good"]
+    /\ written = {disk[p] : p \in Paths} \ {NoSnap}
+    /\ nextCid = SeedIds + 1
+    /\ lock = [p \in Paths |-> NoWriter]
+    /\ target = [w \in Writers |-> "none"]
     /\ wpc = [w \in Writers |-> "idle"]
-    /\ up = TRUE
-    /\ current = [gen |-> 1, cid |-> 1]
+    /\ up = (disk["a"] # NoSnap)
+    /\ current = disk["a"]
     /\ asked = {}
-    /\ opened = [w \in Writers |-> NoSnap]
-    /\ newest = 1
+    /\ opened = [r \in Reloaders |-> NoSnap]
+    /\ newestServed = [p \in Paths |-> IF p = "a" THEN disk[p].cid ELSE 0]
     /\ stops = 0
     /\ drops = 0
     /\ slot = 0
-    /\ promise = [i \in 1..MaxMetaReads |-> [st |-> "unused", gen |-> 0, cid |-> 0]]
+    /\ promise = [i \in 1..MaxMetaReads |-> [st |-> "unused", snap |-> NoSnap]]
     /\ metaReads = 0
     /\ pc = [s \in Searches |-> "idle"]
     /\ attempt = [s \in Searches |-> 1]
@@ -131,57 +161,78 @@ Init ==
     /\ step = [s \in Searches |-> 0]
     /\ reply = [s \in Searches |-> NoReply]
     /\ used = [s \in Searches |-> {}]
-    /\ floor = [s \in Searches |-> 0]
+    /\ floor = [s \in Searches |-> [p \in Paths |-> 0]]
 
 -----------------------------------------------------------------------------
-(* The wall clock. It can step back, as when NTP corrects it.              *)
+(* The files. The daemon's mapping of the old file stays as it was.       *)
 
-ClockTicks ==
-    /\ clock < MaxClock
-    /\ clock' = clock + 1
-    /\ UNCHANGED <<disk, written, nextCid, lock, wpc, daemonVars, clientVars>>
+FileBecomesUnavailable(p, h) ==
+    /\ AllowLoss
+    /\ header[p] = "good"
+    /\ header' = [header EXCEPT ![p] = h]
+    /\ UNCHANGED <<disk, written, nextCid, lock, target, wpc, daemonVars, clientVars>>
 
-ClockStepsBack ==
-    /\ clock > 1
-    /\ clock' = clock - 1
-    /\ UNCHANGED <<disk, written, nextCid, lock, wpc, daemonVars, clientVars>>
+HeaderReadableAgain(p) ==
+    /\ AllowLoss
+    /\ header[p] = "unreadable"
+    /\ header' = [header EXCEPT ![p] = "good"]
+    /\ UNCHANGED <<disk, written, nextCid, lock, target, wpc, daemonVars, clientVars>>
 
 -----------------------------------------------------------------------------
 (* Writers. build: lock, write, unlock, then main.rs asks for a reload.    *)
 (* update-stock: lock, write, ask for a reload, then unlock.               *)
 
 AfterReload(w) == IF Kind(w) = "build" THEN "done" ELSE "reloaded"
+CanWrite(w, p) == Kind(w) = "build" \/ header[p] = "good"
 
-TakesLock(w) ==
+TakesLock(w, p) ==
     /\ wpc[w] = "idle"
-    /\ lock = NoWriter
-    /\ lock' = w
+    /\ lock[p] = NoWriter
+    /\ lock' = [lock EXCEPT ![p] = w]
+    /\ target' = [target EXCEPT ![w] = p]
     /\ wpc' = [wpc EXCEPT ![w] = "locked"]
-    /\ UNCHANGED <<clock, disk, written, nextCid, daemonVars, clientVars>>
+    /\ UNCHANGED <<disk, header, written, nextCid, daemonVars, clientVars>>
 
-\* Reads the old file's generation, writes a temporary file, and renames
-\* it over the path. Only the rename is visible to anyone else.
 WritesSnapshot(w) ==
     /\ wpc[w] = "locked"
-    /\ LET gen == IF Kind(w) = "build"
-                  THEN BuildGeneration(clock, disk.gen)
-                  ELSE StockGeneration(clock, disk.gen)
-           new == [gen |-> gen, cid |-> nextCid]
-       IN /\ disk' = new
-          /\ written' = written \cup {new}
+    /\ LET p == target[w]
+           prior == Cardinality({x \in written : x.path = p})
+       IN /\ CanWrite(w, p)
+          /\ \E now \in 1..MaxClock :
+                LET gen == IF Kind(w) = "build"
+                           THEN BuildGeneration(w, now, header[p], prior)
+                           ELSE StockGeneration(w, disk[p].gen)
+                    new == [path |-> p, cid |-> nextCid, gen |-> gen]
+                IN /\ disk' = [disk EXCEPT ![p] = new]
+                   /\ written' = written \cup {new}
+          /\ header' = [header EXCEPT ![p] = "good"]
     /\ nextCid' = nextCid + 1
     /\ wpc' = [wpc EXCEPT ![w] = "written"]
-    /\ UNCHANGED <<clock, lock, daemonVars, clientVars>>
+    /\ UNCHANGED <<lock, target, daemonVars, clientVars>>
+
+StockReadFails(w) ==
+    /\ Kind(w) = "stock"
+    /\ wpc[w] = "locked"
+    /\ header[target[w]] # "good"
+    /\ lock' = [lock EXCEPT ![target[w]] = NoWriter]
+    /\ wpc' = [wpc EXCEPT ![w] = "done"]
+    /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
+
+MintFails(w) ==
+    /\ AllowLoss
+    /\ wpc[w] = "locked"
+    /\ CanWrite(w, target[w])
+    /\ lock' = [lock EXCEPT ![target[w]] = NoWriter]
+    /\ wpc' = [wpc EXCEPT ![w] = "done"]
+    /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
 
 ReleasesLock(w) ==
     /\ \/ Kind(w) = "build" /\ wpc[w] = "written"
        \/ Kind(w) = "stock" /\ wpc[w] = "reloaded"
-    /\ lock' = NoWriter
+    /\ lock' = [lock EXCEPT ![target[w]] = NoWriter]
     /\ wpc' = [wpc EXCEPT ![w] = IF Kind(w) = "build" THEN "unlocked" ELSE "done"]
-    /\ UNCHANGED <<clock, disk, written, nextCid, daemonVars, clientVars>>
+    /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
 
-\* protocol::reload connects and sends the reload. If the daemon is down
-\* the connect fails and the writer reports the error.
 AsksReload(w) ==
     /\ \/ Kind(w) = "build" /\ wpc[w] = "unlocked"
        \/ Kind(w) = "stock" /\ wpc[w] = "written"
@@ -190,30 +241,40 @@ AsksReload(w) ==
             /\ wpc' = [wpc EXCEPT ![w] = "waitReload"]
        ELSE /\ asked' = asked
             /\ wpc' = [wpc EXCEPT ![w] = AfterReload(w)]
-    /\ UNCHANGED <<clock, disk, written, nextCid, lock>>
-    /\ UNCHANGED <<up, current, opened, newest, stops, drops, clientVars>>
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, target>>
+    /\ UNCHANGED <<up, current, opened, newestServed, stops, drops, clientVars>>
 
 -----------------------------------------------------------------------------
-NoReloadOpen == \A w \in Writers : opened[w] = NoSnap
+NoReloadOpen == \A r \in Reloaders : opened[r] = NoSnap
 
-\* A reload thread takes state.reloading and opens the file at the path.
-ReloadOpens(w) ==
+ReloadOpens(r, p) ==
+    /\ up
+    /\ opened[r] = NoSnap
+    /\ ReloadsOneAtATime => NoReloadOpen
+    /\ IF r = DirectReload THEN TRUE ELSE r \in asked /\ target[r] = p
+    /\ header[p] = "good"
+    /\ opened' = [opened EXCEPT ![r] = disk[p]]
+    /\ asked' = asked \ {r}
+    /\ UNCHANGED <<writerVars, up, current, newestServed, stops, drops, clientVars>>
+
+ReloadFails(w) ==
     /\ up
     /\ w \in asked
     /\ ReloadsOneAtATime => NoReloadOpen
-    /\ opened' = [opened EXCEPT ![w] = disk]
+    /\ header[target[w]] # "good"
     /\ asked' = asked \ {w}
-    /\ UNCHANGED <<writerVars, up, current, newest, stops, drops, clientVars>>
-
-\* state.current.store, then the ok reply to the writer.
-ReloadStores(w) ==
-    /\ up
-    /\ opened[w] # NoSnap
-    /\ current' = opened[w]
-    /\ newest' = Max(newest, opened[w].gen)
-    /\ opened' = [opened EXCEPT ![w] = NoSnap]
     /\ wpc' = [wpc EXCEPT ![w] = AfterReload(w)]
-    /\ UNCHANGED <<clock, disk, written, nextCid, lock>>
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, target>>
+    /\ UNCHANGED <<up, current, opened, newestServed, stops, drops, clientVars>>
+
+ReloadStores(r) ==
+    /\ up
+    /\ opened[r] # NoSnap
+    /\ current' = opened[r]
+    /\ newestServed' = [newestServed EXCEPT ![opened[r].path] = Max(@, opened[r].cid)]
+    /\ opened' = [opened EXCEPT ![r] = NoSnap]
+    /\ wpc' = IF r = DirectReload THEN wpc ELSE [wpc EXCEPT ![r] = AfterReload(r)]
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, target>>
     /\ UNCHANGED <<up, asked, stops, drops, clientVars>>
 
 \* DaemonConnection.end: every waiting call fails, and onClose clears
@@ -234,17 +295,17 @@ DaemonStops ==
     /\ up' = FALSE
     /\ stops' = stops + 1
     /\ asked' = {}
-    /\ opened' = [w \in Writers |-> NoSnap]
+    /\ opened' = [r \in Reloaders |-> NoSnap]
     /\ wpc' = [w \in Writers |-> IF wpc[w] = "waitReload" THEN AfterReload(w) ELSE wpc[w]]
     /\ ClientSocketCloses
-    /\ UNCHANGED <<clock, disk, written, nextCid, lock, current, newest, drops>>
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, target, current, newestServed, drops>>
 
-\* `lcb-search serve --snapshot <path>` opens the file at the path.
-DaemonStarts ==
+DaemonStarts(p) ==
     /\ ~up
+    /\ header[p] = "good"
     /\ up' = TRUE
-    /\ current' = disk
-    /\ newest' = Max(newest, disk.gen)
+    /\ current' = disk[p]
+    /\ newestServed' = [newestServed EXCEPT ![p] = Max(@, disk[p].cid)]
     /\ UNCHANGED <<writerVars, asked, opened, stops, drops, clientVars>>
 
 SocketCloses ==
@@ -252,7 +313,7 @@ SocketCloses ==
     /\ drops < MaxDrops
     /\ drops' = drops + 1
     /\ ClientSocketCloses
-    /\ UNCHANGED <<writerVars, up, current, asked, opened, newest, stops>>
+    /\ UNCHANGED <<writerVars, up, current, asked, opened, newestServed, stops>>
 
 -----------------------------------------------------------------------------
 (* The Node client: engine.ts search() -> throughDaemon ->                 *)
@@ -262,7 +323,7 @@ SearchStarts(s) ==
     /\ pc[s] = "idle"
     /\ pc' = [pc EXCEPT ![s] = "needTables"]
     /\ attempt' = [attempt EXCEPT ![s] = 1]
-    /\ floor' = [floor EXCEPT ![s] = newest]
+    /\ floor' = [floor EXCEPT ![s] = newestServed]
     /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, reading, tables, step, reply, used>>
 
 \* this.tables ??= this.startReadTables(). The meta call reads gen and the
@@ -280,10 +341,9 @@ ReadsTables(s) ==
                /\ metaReads' = id
                /\ reading' = [reading EXCEPT ![s] = id]
                /\ IF up
-                  THEN /\ promise' = [promise EXCEPT ![id] =
-                                        [st |-> "pending", gen |-> current.gen, cid |-> current.cid]]
+                  THEN /\ promise' = [promise EXCEPT ![id] = [st |-> "pending", snap |-> current]]
                        /\ slot' = id
-                  ELSE /\ promise' = [promise EXCEPT ![id] = [st |-> "failed", gen |-> 0, cid |-> 0]]
+                  ELSE /\ promise' = [promise EXCEPT ![id] = [st |-> "failed", snap |-> NoSnap]]
                        /\ slot' = 0
     /\ UNCHANGED <<writerVars, daemonVars, attempt, tables, step, reply, used, floor>>
 
@@ -296,7 +356,7 @@ TablesArrive(i) ==
 GetsTables(s) ==
     /\ pc[s] = "waitTables"
     /\ promise[reading[s]].st = "ok"
-    /\ tables' = [tables EXCEPT ![s] = [gen |-> promise[reading[s]].gen, cid |-> promise[reading[s]].cid]]
+    /\ tables' = [tables EXCEPT ![s] = promise[reading[s]].snap]
     /\ pc' = [pc EXCEPT ![s] = "compiled"]
     /\ step' = [step EXCEPT ![s] = 0]
     /\ used' = [used EXCEPT ![s] = {}]
@@ -319,15 +379,15 @@ SendsCall(s) ==
             /\ UNCHANGED reply
        ELSE LET stale == DaemonChecksGen /\ CarriesGen(step[s] + 1) /\ tables[s].gen # current.gen
             IN /\ reply' = [reply EXCEPT ![s] =
-                              IF stale THEN [kind |-> "stale", gen |-> current.gen, cid |-> 0]
-                                       ELSE [kind |-> "ok", gen |-> current.gen, cid |-> current.cid]]
+                              IF stale THEN StaleReply
+                                       ELSE [kind |-> "ok", path |-> current.path, cid |-> current.cid]]
                /\ pc' = [pc EXCEPT ![s] = "waitReply"]
     /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, step, used, floor>>
 
 GetsOkReply(s) ==
     /\ pc[s] = "waitReply"
     /\ reply[s].kind = "ok"
-    /\ used' = [used EXCEPT ![s] = @ \cup {reply[s].cid}]
+    /\ used' = [used EXCEPT ![s] = @ \cup {[path |-> reply[s].path, cid |-> reply[s].cid]}]
     /\ step' = [step EXCEPT ![s] = @ + 1]
     /\ pc' = [pc EXCEPT ![s] = IF step[s] + 1 = CallsPerSearch THEN "answered" ELSE "compiled"]
     /\ reply' = [reply EXCEPT ![s] = NoReply]
@@ -373,10 +433,14 @@ Finished ==
 -----------------------------------------------------------------------------
 
 Next ==
-    \/ ClockTicks \/ ClockStepsBack
-    \/ \E w \in Writers : TakesLock(w) \/ WritesSnapshot(w) \/ ReleasesLock(w) \/ AsksReload(w)
-    \/ \E w \in Writers : ReloadOpens(w) \/ ReloadStores(w)
-    \/ DaemonStops \/ DaemonStarts \/ SocketCloses
+    \/ \E p \in Paths, h \in {"missing", "unreadable"} : FileBecomesUnavailable(p, h)
+    \/ \E p \in Paths : HeaderReadableAgain(p)
+    \/ \E w \in Writers :
+          \/ \E p \in Paths : TakesLock(w, p)
+          \/ WritesSnapshot(w) \/ StockReadFails(w) \/ MintFails(w)
+          \/ ReleasesLock(w) \/ AsksReload(w) \/ ReloadFails(w)
+    \/ \E r \in Reloaders : (\E p \in Paths : ReloadOpens(r, p)) \/ ReloadStores(r)
+    \/ DaemonStops \/ (\E p \in Paths : DaemonStarts(p)) \/ SocketCloses
     \/ \E s \in Searches :
           \/ SearchStarts(s) \/ ReadsTables(s) \/ GetsTables(s) \/ TablesFail(s)
           \/ SendsCall(s) \/ GetsOkReply(s) \/ GetsStaleReply(s) \/ FallsBack(s) \/ TimesOut(s)
@@ -392,14 +456,15 @@ SearchSymmetry == Permutations(Searches)
 \* A search the daemon answered used replies from the one snapshot whose
 \* tables it compiled against.
 OneSnapshotPerAnswer ==
-    \A s \in Searches : pc[s] = "answered" => used[s] = {tables[s].cid}
+    \A s \in Searches : pc[s] = "answered" => {r.cid : r \in used[s]} = {tables[s].cid}
 
-\* A search the daemon answered is never older than a snapshot the daemon
-\* had already served when the search began.
+\* Each reply a search the daemon answered used is no older than the newest
+\* snapshot the daemon had served from that reply's path when the search
+\* began. Order exists only within one path: the order of its writes.
 NoOlderThanServed ==
-    \A s \in Searches : pc[s] = "answered" => tables[s].gen >= floor[s]
+    \A s \in Searches : pc[s] = "answered" => \A r \in used[s] : r.cid >= floor[s][r.path]
 
-\* Two snapshots with one generation hold the same data.
+\* Two snapshots with one generation hold the same data, at any path.
 GenerationNamesOneSnapshot ==
     \A a, b \in written : a.gen = b.gen => a.cid = b.cid
 

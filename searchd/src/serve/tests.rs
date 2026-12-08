@@ -6,7 +6,7 @@ use std::thread;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::format::{self, Counts};
+use crate::format::{self, Counts, Generation};
 use crate::layout::{CardSections, META_JSON, StockSections};
 use crate::protocol::{read_frame, write_frame};
 use crate::query::{Clock, Q, Stop, search};
@@ -37,11 +37,11 @@ impl Drop for Dir {
     }
 }
 
-fn empty_snapshot(path: &Path, generation: u64) {
-    padded_snapshot(path, generation, 0);
+fn empty_snapshot(path: &Path, n: u64) {
+    padded_snapshot(path, Generation::named(n), 0);
 }
 
-fn padded_snapshot(path: &Path, generation: u64, pad: usize) {
+fn padded_snapshot(path: &Path, generation: Generation, pad: usize) {
     format::write_atomically(path, |writer| {
         let one = vec![0u32];
         let card = CardSections {
@@ -151,19 +151,21 @@ fn answers_meta_ping_stats_and_searches() {
     let meta = call(&mut stream, json!({ "id": 1, "op": "meta" }));
     assert_eq!(meta["ok"], true, "{meta}");
     assert_eq!(meta["id"], 1);
-    assert_eq!(meta["generation"], "7");
-    assert_eq!(meta["meta"]["generation"], 7);
+    let seven = Generation::named(7);
+    assert_eq!(meta["generation"], seven.as_str());
+    assert_eq!(meta["meta"]["generation"], seven.as_str());
     assert_eq!(meta["meta"]["closedKeys"], json!([]));
     let ping = call(&mut stream, json!({ "id": 2, "op": "ping" }));
-    assert_eq!(ping["generation"], "7");
+    assert_eq!(ping["generation"], seven.as_str());
     let stats = call(&mut stream, json!({ "id": 3, "op": "stats" }));
+    assert_eq!(stats["generation"], seven.as_str());
     assert_eq!(stats["threads"], 2);
     assert_eq!(stats["maxQueue"], 4);
     assert_eq!(stats["pid"], process::id());
     let search = call(
         &mut stream,
         json!({
-            "id": 4, "op": "search", "gen": "7", "today": 20_000,
+            "id": 4, "op": "search", "gen": seven, "today": 20_000,
             "leaves": [{ "p": { "op": "const", "v": 1 } }], "tree": { "l": 0, "n": false },
             "unique": "cards", "order": "name", "page": 1, "pageSize": 10, "unstocked": true,
             "area": { "lat": 36.154, "lng": -95.9928, "miles": 25 },
@@ -186,10 +188,23 @@ fn answers_meta_ping_stats_and_searches() {
     stop(server);
 }
 
+fn tags(stream: &mut UnixStream, generation: Option<Value>) -> Value {
+    let mut req = json!({ "id": 1, "op": "tags", "keys": [] });
+    if let Some(generation) = generation {
+        req["gen"] = generation;
+    }
+    call(stream, req)
+}
+
+fn ping(stream: &mut UnixStream) -> Value {
+    call(stream, json!({ "id": 1, "op": "ping" }))["generation"].clone()
+}
+
 #[test]
 fn reloads_and_stops_for_its_owner() {
     let dir = Dir::new();
     let (first, second) = (dir.0.join("a.bin"), dir.0.join("b.bin"));
+    let (one, two) = (Generation::named(1), Generation::named(2));
     empty_snapshot(&first, 1);
     empty_snapshot(&second, 2);
     let server = start(options(&first, abstract_socket()));
@@ -199,27 +214,74 @@ fn reloads_and_stops_for_its_owner() {
         json!({ "id": 1, "op": "reload", "path": second.to_str().unwrap() }),
     );
     assert_eq!(reply["ok"], true, "{reply}");
-    assert_eq!(reply["generation"], "2");
+    assert_eq!(reply["generation"], two.as_str());
+    assert_eq!(ping(&mut stream), two.as_str());
     assert_eq!(
-        call(&mut stream, json!({ "id": 2, "op": "ping" }))["generation"],
-        "2"
+        tags(&mut stream, Some(json!(one)))["error"],
+        "stale generation"
     );
-    let stale = call(
-        &mut stream,
-        json!({ "id": 3, "op": "tags", "gen": "1", "keys": [] }),
-    );
-    assert_eq!(stale["error"], "stale generation");
     let bad = call(
         &mut stream,
         json!({ "id": 4, "op": "reload", "path": dir.0.join("none.bin").to_str().unwrap() }),
     );
     assert_eq!(bad["ok"], false);
-    assert_eq!(
-        call(&mut stream, json!({ "id": 5, "op": "ping" }))["generation"],
-        "2"
-    );
+    assert_eq!(ping(&mut stream), two.as_str());
     let reloaded = crate::protocol::reload(Path::new(&server.socket), &first).unwrap();
-    assert_eq!(reloaded["generation"], "1");
+    assert_eq!(reloaded["generation"], one.as_str());
+    assert_eq!(tags(&mut stream, Some(json!(one)))["ok"], true);
+    assert_eq!(
+        tags(&mut stream, Some(json!(two)))["error"],
+        "stale generation"
+    );
+    let again = crate::protocol::reload(Path::new(&server.socket), &first).unwrap();
+    assert_eq!(again["generation"], one.as_str());
+    stop(server);
+}
+
+#[test]
+fn tells_apart_snapshots_at_two_paths() {
+    let dir = Dir::new();
+    let (first, second) = (dir.0.join("a.bin"), dir.0.join("b.bin"));
+    let (one, two) = (Generation::mint().unwrap(), Generation::mint().unwrap());
+    padded_snapshot(&first, one.clone(), 0);
+    padded_snapshot(&second, two.clone(), 0);
+    let server = start(options(&first, abstract_socket()));
+    let mut stream = connect(&server);
+    assert_eq!(tags(&mut stream, Some(json!(one)))["ok"], true);
+    let reloaded = crate::protocol::reload(Path::new(&server.socket), &second).unwrap();
+    assert_eq!(reloaded["generation"], two.as_str());
+    for sent in [json!(one), json!(5), json!("5"), json!(null), json!(true)] {
+        let reply = tags(&mut stream, Some(sent.clone()));
+        assert_eq!(reply["error"], "stale generation", "gen {sent}: {reply}");
+    }
+    assert_eq!(tags(&mut stream, Some(json!(two)))["ok"], true);
+    assert_eq!(tags(&mut stream, None)["ok"], true, "a call with no gen");
+    stop(server);
+}
+
+#[test]
+fn refuses_the_old_generation_after_a_damaged_file_is_rebuilt() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    let old = Generation::mint().unwrap();
+    padded_snapshot(&snapshot, old.clone(), 0);
+    let server = start(options(&snapshot, abstract_socket()));
+    let mut stream = connect(&server);
+    let damaged = dir.0.join("damaged.bin");
+    fs::write(&damaged, b"not a snapshot").unwrap();
+    fs::rename(&damaged, &snapshot).unwrap();
+    assert!(crate::protocol::reload(Path::new(&server.socket), &snapshot).is_err());
+    assert_eq!(ping(&mut stream), old.as_str());
+    assert_eq!(tags(&mut stream, Some(json!(old)))["ok"], true);
+    let new = Generation::mint().unwrap();
+    padded_snapshot(&snapshot, new.clone(), 0);
+    let reloaded = crate::protocol::reload(Path::new(&server.socket), &snapshot).unwrap();
+    assert_eq!(reloaded["generation"], new.as_str());
+    assert_eq!(
+        tags(&mut stream, Some(json!(old)))["error"],
+        "stale generation"
+    );
+    assert_eq!(tags(&mut stream, Some(json!(new)))["ok"], true);
     stop(server);
 }
 
@@ -381,7 +443,7 @@ fn keeps_up_with_a_client_that_reads_late() {
     for id in 0..n {
         let reply = read_frame(&mut stream).unwrap();
         assert_eq!(reply["id"], id, "{reply}");
-        assert_eq!(reply["generation"], "8");
+        assert_eq!(reply["generation"], Generation::named(8).as_str());
     }
     sending.join().unwrap();
     stop(server);
@@ -391,7 +453,7 @@ fn keeps_up_with_a_client_that_reads_late() {
 fn answers_frames_it_held_back_once_the_client_reads() {
     let dir = Dir::new();
     let snapshot = dir.0.join("s.bin");
-    padded_snapshot(&snapshot, 11, 64 << 10);
+    padded_snapshot(&snapshot, Generation::named(11), 64 << 10);
     let server = start(options(&snapshot, abstract_socket()));
     let mut stream = connect(&server);
     let mut requests = Vec::new();
@@ -403,7 +465,7 @@ fn answers_frames_it_held_back_once_the_client_reads() {
     for id in 0..40 {
         let reply = read_frame(&mut stream).unwrap();
         assert_eq!(reply["id"], id);
-        assert_eq!(reply["meta"]["generation"], 11);
+        assert_eq!(reply["meta"]["generation"], Generation::named(11).as_str());
     }
     stop(server);
 }

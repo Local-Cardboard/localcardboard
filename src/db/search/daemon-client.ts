@@ -126,7 +126,15 @@ export class SearchDaemon {
       // A slow tables read is the daemon failing, not the search timing out, so callers fall back.
       throw new Error(`the search daemon didn't send its tables in ${TABLES_TIME_LIMIT_MS} ms`);
     });
-    const meta = { ...(reply.meta as Meta), generation: String(reply.generation) };
+    const { generation } = reply;
+    const meta = reply.meta as Meta | undefined;
+    if (
+      typeof generation !== "string" ||
+      !/^[0-9a-f]{64}$/.test(generation) ||
+      meta?.generation !== generation
+    ) {
+      throw new Error("the search daemon sent tables with a bad generation");
+    }
     return {
       meta,
       closedIndex: new Map(meta.closedKeys.map((key, k) => [key, k])),

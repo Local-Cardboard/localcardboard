@@ -318,7 +318,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     if keys as u64 != counts.closed_terms || shops as u64 != counts.shops {
         bail!("meta_json's {keys} closed keys and {shops} shops don't match the counts");
     }
-    if meta["generation"].as_u64() != Some(snapshot.directory().generation) {
+    if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
         bail!("meta_json's generation isn't the directory's");
     }
     Ok(())
@@ -331,21 +331,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::format::{self, Counts};
+    use crate::format::{self, Counts, Generation};
     use crate::layout::{CardSections, StockSections};
 
     fn checked(name: &str, damage: impl FnOnce(&mut CardSections)) -> Result<()> {
+        checked_with_meta(name, json!(Generation::named(1)), damage)
+    }
+
+    fn checked_with_meta(
+        name: &str,
+        meta_generation: Value,
+        damage: impl FnOnce(&mut CardSections),
+    ) -> Result<()> {
         let path = std::env::temp_dir().join(format!(
             "lcb-search-check-{name}-{}.bin",
             std::process::id()
         ));
-        write(&path, damage);
+        write(&path, meta_generation, damage);
         let checked = check(&Snapshot::open(&path).unwrap());
         let _ = std::fs::remove_file(&path);
         checked
     }
 
-    fn write(path: &Path, damage: impl FnOnce(&mut CardSections)) {
+    fn write(path: &Path, meta_generation: Value, damage: impl FnOnce(&mut CardSections)) {
         let (none, one) = (vec![0u32], vec![0u32, 0]);
         let mut card = CardSections {
             str_off: none.clone(),
@@ -383,12 +391,12 @@ mod tests {
             writer.end_card_part()?;
             stock.write(writer)?;
             let meta = serde_json::to_vec(&json!({
-                "generation": 1,
+                "generation": meta_generation,
                 "closedKeys": ["k"],
                 "shops": { "slug": [] },
             }))?;
             writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-            Ok((1, counts))
+            Ok((Generation::named(1), counts))
         })
         .unwrap();
     }
@@ -397,6 +405,18 @@ mod tests {
     fn passes_a_whole_snapshot() {
         if let Err(e) = checked("whole", |_| {}) {
             panic!("{e}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_meta_generation_that_isnt_the_directorys() {
+        for generation in [json!(Generation::named(2)), json!(1), json!("1")] {
+            let refused = checked_with_meta("generation", generation.clone(), |_| {});
+            assert_eq!(
+                refused.unwrap_err().0,
+                "meta_json's generation isn't the directory's",
+                "{generation}"
+            );
         }
     }
 

@@ -439,6 +439,7 @@ dependencies = [
  "crc32fast",
  "fancy-regex",
  "geographiclib-rs",
+ "getrandom",
  "libc",
  "memchr",
  "memmap2",

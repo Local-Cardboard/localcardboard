@@ -33,7 +33,7 @@ $V launch --daemon --web
 This copies `localcardboard` (about 4 s) and migrates the copy. It builds the daemon (24 s the first time, about 1 s after that), writes the daemon's snapshot of the copy (about 5 s), and starts the daemon. Then it starts the dev site and runs `doctor`. The run is ready when the command exits 0 and doctor prints both of these lines:
 
 ```
-search     daemon pid <pid> on <run folder>/search.sock, snapshot generation <n> (<size> MiB), <n> requests served
+search     daemon pid <pid> on <run folder>/search.sock, snapshot generation <generation> (<size> MiB), <n> requests served
 dev site   http://127.0.0.1:<port> (pid <pid>, this checkout's), searching on daemon
 ```
 

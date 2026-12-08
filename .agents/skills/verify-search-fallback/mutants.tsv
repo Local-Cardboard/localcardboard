@@ -1,7 +1,11 @@
-# Each line: a name, the invariant TLC must then report broken, text in SearchSnapshots.tla, and what replaces it.
-# check.sh --mutants applies each one to a scratch copy.
-no gen check in work()	OneSnapshotPerAnswer	DaemonChecksGen == TRUE	DaemonChecksGen == FALSE
-search call sent without gen	OneSnapshotPerAnswer	CarriesGen(k) == TRUE	CarriesGen(k) == (k = 1)
-update-stock keeps the generation	GenerationNamesOneSnapshot	StockGeneration(now, previous) == Max(now, previous + 1)	StockGeneration(now, previous) == previous
-build stamps the clock alone	GenerationNamesOneSnapshot	BuildGeneration(now, previous) == Max(now, previous + 1)	BuildGeneration(now, previous) == now
-reloads run at once	NoOlderThanServed	ReloadsOneAtATime == TRUE	ReloadsOneAtATime == FALSE
+# Each line: a name, the invariant TLC must then report broken, text in SearchSnapshots.tla, what replaces it,
+# and the config to check it under. check.sh --mutants applies each one to a scratch copy.
+no gen check in work()	OneSnapshotPerAnswer	DaemonChecksGen == TRUE	DaemonChecksGen == FALSE	Chart.cfg
+search call sent without gen	OneSnapshotPerAnswer	CarriesGen(k) == TRUE	CarriesGen(k) == (k = 1)	Chart.cfg
+helper sent without gen	OneSnapshotPerAnswer	CarriesGen(k) == TRUE	CarriesGen(k) == (k = CallsPerSearch)	Paths.cfg
+update-stock keeps the generation	GenerationNamesOneSnapshot	StockGeneration(w, priorGen) == Mint(w)	StockGeneration(w, priorGen) == priorGen	Chart.cfg
+build stamps the clock alone	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == MutantGen(now)	Mint.cfg
+build counts only this file path	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == IF header = "good" THEN MutantGen(prior + 1) ELSE Mint(w)	Mint.cfg
+build uses the clock on unreadable header	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == IF header = "unreadable" THEN MutantGen(now) ELSE Mint(w)	Mint.cfg
+build uses the clock on missing header	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == IF header = "missing" THEN MutantGen(now) ELSE Mint(w)	Mint.cfg
+reloads run at once	NoOlderThanServed	ReloadsOneAtATime == TRUE	ReloadsOneAtATime == FALSE	Paths.cfg

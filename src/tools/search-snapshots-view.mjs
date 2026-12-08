@@ -6,7 +6,7 @@ const search = (v, s) => {
   if (pc === "compiled" || pc === "waitReply") {
     return tables.cid === v.current.cid
       ? "Searching, tables match the daemon"
-      : "Searching, tables older than the daemon";
+      : "Searching, tables from a snapshot the daemon left";
   }
   if (pc === "answered") return "The daemon answered";
   if (pc === "postgres") return "Postgres answered";
@@ -15,8 +15,14 @@ const search = (v, s) => {
 
 const snapshot = (v) => {
   if (!v.up) return "Daemon stopped";
-  if (v.disk.cid !== v.current.cid) return "New file written, daemon on the old one";
-  return v.current.cid === 1 ? "Daemon on the first snapshot" : "Daemon on a newer snapshot";
+  const path = v.current.path;
+  const at = Object.keys(v.disk).length > 1 ? ` at path ${path}` : "";
+  if (v.header[path] === "missing") return `Daemon on a file since deleted${at}`;
+  if (v.header[path] === "unreadable") return `Daemon on a file that no longer opens${at}`;
+  if (v.disk[path].cid !== v.current.cid) return `New file written${at}, daemon on the old one`;
+  return v.current.cid === 1
+    ? `Daemon on the first snapshot${at}`
+    : `Daemon on a newer snapshot${at}`;
 };
 
 export const title = "A search while the snapshot is rewritten";
@@ -31,27 +37,30 @@ export const state = (v) => {
 };
 
 const labels = {
-  ClockTicks: "the clock moves on",
-  ClockStepsBack: "the clock steps back",
-  TakesLock: "a writer takes the snapshot lock",
-  WritesSnapshot: "a writer renames a new snapshot over the file",
+  FileBecomesUnavailable: "a snapshot file is deleted or stops opening",
+  HeaderReadableAgain: "the file opens again",
+  TakesLock: "a writer takes the lock of the path it writes",
+  WritesSnapshot: "a writer renames a new snapshot over its file",
+  StockReadFails: "update-stock can't read the old file and stops",
+  MintFails: "the random source fails, so the writer stops",
   ReleasesLock: "the writer releases the lock",
-  AsksReload: "the writer asks the daemon to reload",
-  ReloadOpens: "the daemon opens the file at the path",
+  AsksReload: "the writer asks the daemon to reload its path",
+  ReloadOpens: "the daemon opens the file at the path it was asked for",
+  ReloadFails: "the file doesn't open, so the daemon keeps its snapshot",
   ReloadStores: "the daemon swaps to the file it opened",
   DaemonStops: "the daemon stops",
-  DaemonStarts: "the daemon starts on the file",
+  DaemonStarts: "the daemon starts on a path's file",
+  SocketCloses: "the socket closes",
   SearchStarts: "a player searches",
   ReadsTables: "the client asks for the tables",
   TablesArrive: "the tables arrive",
   GetsTables: "the client compiles the search",
+  TablesFail: "the tables read fails",
   SendsCall: "the client sends a call",
   GetsOkReply: "the daemon answers the call",
   GetsStaleReply: "the daemon refuses: stale generation",
-  TablesFail: "the tables read fails",
   FallsBack: "the daemon is busy or slow",
   TimesOut: "the search runs out of time",
-  SocketCloses: "the socket closes",
   Finished: "nothing is left to do",
 };
 

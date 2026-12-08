@@ -87,9 +87,13 @@ mod tests {
     #[test]
     fn asks_the_daemon_to_reload() {
         let socket = socket_path("reload");
-        let served = daemon(&socket, json!({ "id": 1, "ok": true, "generation": 9 }));
+        let generation = crate::format::Generation::named(9);
+        let served = daemon(
+            &socket,
+            json!({ "id": 1, "ok": true, "generation": generation }),
+        );
         let reply = reload(&socket, Path::new("/srv/snap.bin")).unwrap();
-        assert_eq!(reply["generation"], 9);
+        assert_eq!(reply["generation"], generation.as_str());
         assert_eq!(
             served.join().unwrap(),
             json!({ "id": 1, "op": "reload", "path": "/srv/snap.bin" })
