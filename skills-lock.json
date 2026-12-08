@@ -16,14 +16,6 @@
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
-    "animate-expo": {
-      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
-      "computedHash": "f221c9cfe03d9255ac3e2383bfb8b1481036142fe2fe9567403eb071d21092bb",
-      "installMode": "copy",
-      "skillPath": "skills/animate-expo/SKILL.md",
-      "source": "emilkowalski/skills",
-      "sourceType": "github"
-    },
     "animation-performance": {
       "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
       "computedHash": "1ff92f577fc2b7781ed622fd4eb5e514c252cf5cb95c3661743cd127ee01290a",
@@ -37,14 +29,6 @@
       "computedHash": "e1d19134dc63dfb09379f7b42557b63b6123becdd36d15bae991d0b6ca5b2110",
       "installMode": "copy",
       "skillPath": "skills/animation-vocabulary/SKILL.md",
-      "source": "emilkowalski/skills",
-      "sourceType": "github"
-    },
-    "apple-design": {
-      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
-      "computedHash": "163ba8b42c7d9d5ccb08674266d4727c9ec610b9d876c906b1f29ce5e0d933da",
-      "installMode": "copy",
-      "skillPath": "skills/apple-design/SKILL.md",
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
@@ -136,14 +120,6 @@
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
-    "pick-ui-library": {
-      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
-      "computedHash": "088bfc6aea9057892a308b2a1d28daa91086afafbf59e60c73932c4bc6852d61",
-      "installMode": "copy",
-      "skillPath": "skills/pick-ui-library/SKILL.md",
-      "source": "emilkowalski/skills",
-      "sourceType": "github"
-    },
     "prototype": {
       "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
       "computedHash": "00fb13a91dbb746e2be91ae4dd67c4cc1f9907351f2d404a0cc6c849be1ebd95",
@@ -182,14 +158,6 @@
       "installMode": "copy",
       "skillPath": "skills/transitions-polish/SKILL.md",
       "source": "Jakubantalik/transitions.dev",
-      "sourceType": "github"
-    },
-    "write-swift": {
-      "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
-      "computedHash": "8e4baab8638930f60e44545f9cc2ec61b0ee18b1b9b18aafe29ebc0bdd6972b8",
-      "installMode": "copy",
-      "skillPath": "skills/write-swift/SKILL.md",
-      "source": "emilkowalski/skills",
       "sourceType": "github"
     }
   },
