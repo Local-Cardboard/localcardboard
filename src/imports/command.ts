@@ -3,13 +3,18 @@ import { connectForImport } from "@/db/client";
 import { peakMemoryMb, type ImportFlags } from "@/db/import-run";
 import type { ImportDb } from "@/db/staging";
 import { errorMessage } from "@/lib/error-message";
+import { describeOdd, type OddRecord } from "@/lib/odd-records";
 import { describeLetThrough, type BrakeShare } from "@/lib/safety-brake";
 
 type Outcome =
   | { status: "failed"; error: string }
   | {
       status: "succeeded" | "unchanged";
-      counts: { brakeOverridden?: BrakeShare[]; peakMemoryMb: number };
+      counts: {
+        brakeOverridden?: BrakeShare[];
+        oddRecords?: readonly OddRecord[];
+        peakMemoryMb: number;
+      };
     };
 
 type Done<O extends Outcome> = Exclude<O, { status: "failed" }>;
@@ -65,6 +70,12 @@ export function printRunReportLine(label: string, value: string | number): void 
   console.log(`  ${label.padEnd("peak memory".length)} ${value}`);
 }
 
+// A --check report's count of odd records, each listed under it.
+export function oddRecordsLine(records: readonly OddRecord[]): ReportLine {
+  const listEach = () => records.forEach((odd) => console.log(`    ${describeOdd(odd)}`));
+  return ["odd records", records.length, listEach];
+}
+
 export const NIGHTLY_FLAGS = {
   force: { type: "boolean", default: false },
   "allow-missing": { type: "boolean", default: false },
@@ -92,7 +103,9 @@ function report<O extends Outcome>(name: string, runs: Runs<O>, print: Printed<O
   const printed = (outcome: O, runName?: string): string | undefined => {
     if (outcome.status === "failed") return outcome.error;
     print(outcome as Done<O>, runName);
-    for (const share of outcome.counts.brakeOverridden ?? []) {
+    const { oddRecords = [], brakeOverridden = [] } = outcome.counts;
+    for (const odd of oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
+    for (const share of brakeOverridden) {
       console.warn(`  warning: ${describeLetThrough(share)}`);
     }
     return undefined;

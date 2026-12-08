@@ -185,8 +185,8 @@ const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS 
 
 const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 
-// 16 printings have a flavour name only on their faces (Nov 25, 2026), as Huntmaster of
-// the Fells' lmar 3 has Colonel John Jameson // Man-Wolf.
+// Some printings have a flavour name only on their faces, as Huntmaster of the Fells'
+// lmar 3 has Colonel John Jameson // Man-Wolf.
 const flavorName = flavorNameOf(cardPrinting);
 const flavorNames = exactNamesOf({ name: flavorName.whole });
 const isFlavorNamed = sql`(${flavorName.present} AND ${flavorNames} @> ARRAY[entry.name])`;
@@ -209,8 +209,8 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
     AND (${answeredById} OR ${answeredByDigitalId}) AND ${ofFoundCard} AND ${isShown}
   LIMIT 1`;
 
-// 23 sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
-// being mm on both (Nov 25, 2026). A missing set's codes name nothing, and a set's code
+// Some sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
+// being mm on both. A missing set's codes name nothing, and a set's code
 // names its own printings alone: a dropped set's printings keep the code the new set
 // took, so they are told apart by their own set (decision 145).
 const setAliases = sql`SELECT ${cardSet.code} AS code, ${cardSet.scryfallId} AS set_id,

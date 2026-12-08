@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
-import { inList } from "./compare";
+import { inList } from "./sql-helpers";
 import { extraPrinting } from "./extras";
 import type { WordGroup } from "./word-group";
 

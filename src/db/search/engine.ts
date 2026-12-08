@@ -1,5 +1,4 @@
 import { sql, type SQL } from "drizzle-orm";
-import { marksAsRead } from "@/db/fold";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { joinedMarketPrice, joinPrintingMarketPrices, printingMarketPrice } from "@/db/prices";
 import { causeWithCode, isTimedOut, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
@@ -11,69 +10,34 @@ import {
   type ShownPrinting,
 } from "@/db/shown-printings";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { displayOptionsOf } from "@/lib/search/display-options";
-import { postgresPattern } from "@/lib/search/patterns";
-import {
-  readSearch,
-  type Group,
-  type Part,
-  type SearchReading,
-  type Span,
-  type Term,
-} from "@/lib/search/reader";
+import type { Group, Part, SearchReading, Span, Term } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
-import { blockWords } from "./blocks";
-import { cardShapeWords } from "./card-shapes";
-import { cheapestWords } from "./cheapest";
-import { throughDaemon } from "./daemon-client";
-import { searchWithDaemon } from "./daemon-search";
-import { colourWords } from "./colours";
-import { commanderRoleWords } from "./commander-roles";
-import { contentWarningWords } from "./content-warnings";
-import { matchingAndFitting, type FittingSearch } from "./copies";
-import { dateWords } from "./dates";
-import { defaultWords } from "./default";
-import { devotionWords } from "./devotion";
-import { extrasCondition } from "./extras";
-import { fieldWords } from "./fields";
-import { finishWords } from "./finishes";
-import { flagWords } from "./flags";
-import { formatWords } from "./formats";
-import { landListWords } from "./land-lists";
-import { languageWords } from "./languages";
-import { layoutWords } from "./layouts";
-import { lookWords } from "./look";
-import { manaWords } from "./mana";
-import { nameWords, suggestCorrection, type DidYouMean } from "./names";
-import { newPrintingWords } from "./new-printings";
-import { pictureWords } from "./picture";
-import { priceWords } from "./prices";
-import { printCountWords } from "./print-counts";
-import { printedInWords } from "./printed-in";
-import { printingNicknameWords } from "./printing-nicknames";
-import { promoKindWords } from "./promo-kinds";
-import { rarityWords } from "./rarity";
-import { searchedPart, timedOut, warningsFor } from "./refusals";
-import { reprintWords } from "./reprints";
-import { resultOrder, type ResultOrder } from "./order";
-import { picksByMarketPrice, representativeOrder } from "./representative";
-import { setKindWords } from "./set-kinds";
-import { setWords } from "./sets";
-import { shopWords } from "./shops";
-import { tagWords } from "./tags";
-import { specialFoilWords } from "./special-foils";
-import { statManaRuleWords } from "./stat-mana-rules";
-import { statWords } from "./stats";
+import { cardWords } from "./card-words";
 import {
   hasFittingCopy,
   joinShownShops,
+  matchingAndFitting,
   readShops,
   shownShops,
   shownShopsJson,
+  type FittingSearch,
   type SearchShop,
-} from "./stock";
-import { textPattern, textWords } from "./text";
-import { typeRuleWords } from "./type-rules";
+} from "./copies";
+import { copyWords } from "./copy-words";
+import { throughDaemon } from "./daemon-client";
+import { searchWithDaemon } from "./daemon-search";
+import { extrasCondition } from "./extras";
+import { isWords } from "./is-words";
+import { nameWords, suggestCorrection, type DidYouMean } from "./names";
+import { resultOrder, type ResultOrder } from "./order";
+import { printingNicknameWords } from "./printing-nicknames";
+import { printingWords } from "./printing-words";
+import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
+import { picksByMarketPrice, representativeOrder } from "./representative";
+import { setWords } from "./sets";
+import { termPattern } from "./sql-helpers";
+import { tagWords } from "./tags";
+import { textWords } from "./text";
 import {
   KEPT_TERM_WARNINGS,
   NEEDS_A_COPY,
@@ -163,14 +127,12 @@ export async function searchWithTimeLimit(
   );
   if (fromDaemon) return fromDaemon;
 
-  const reading = readSearch(text);
-  if (!reading.ok) {
-    return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
-  }
-  const displayOptions = displayOptionsOf(reading);
+  const typed = readText(text);
+  if (!("reading" in typed)) return typed;
+  const { reading, displayOptions } = typed;
   const kept: SearchWarning[] = [];
   try {
-    await markIgnoredTerms(read, reading, context, displayOptions.replaced);
+    await markIgnoredTerms(read, reading, context);
     await collectKeptWarnings(read, reading, context, kept);
     const warnings = warningsFor(reading, kept);
     const filter = searchedPart(reading, displayOptions, warnings);
@@ -225,29 +187,18 @@ async function suggestionIfInTime(
   }
 }
 
-// The checks only the database can make, as on Scryfall:
-// - a pattern PostgreSQL can't read, in PostgreSQL's own words: `t:/(/ t:pest` finds
-//   the 8 Pests, and says "Invalid regular expression: parentheses () not balanced".
-//   It checks the pattern as the word reads it: Scryfall's
-//   `t:dragon o:/[a--]/` finds 425 cards, reading `[a—]` (Nov 24, 2026);
-// - a value the database doesn't know (a word group's checks), such as a date's set
-//   code, or a kw: keyword no printing lists: `!"Llanowar Elves" kw:fly` finds the
-//   card, and says "Unknown keyword “fly”" (both Oct 30, 2026).
+// The checks only the database can make, each ignoring its term with a warning, as on
+// Scryfall: a pattern PostgreSQL can't read, in PostgreSQL's own words, and a value the
+// database doesn't know (a word group's checks), such as a kw: keyword no printing lists.
 async function markIgnoredTerms(
   read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
-  replaced: readonly Term[],
 ): Promise<void> {
-  for (const term of replaced) {
-    term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };
-  }
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
-      const pattern =
-        term.word === "name" ? postgresPattern(marksAsRead(term.value)) : textPattern(term.value);
-      const problem = await patternProblem(read, pattern);
+      const problem = await patternProblem(read, termPattern(term));
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
       const searched = asNameWord(term) ?? term;
@@ -312,40 +263,12 @@ function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
 export const WORD_GROUPS: WordGroup[] = [
   nameWords,
   textWords,
-  colourWords,
-  manaWords,
-  devotionWords,
-  statWords,
+  cardWords,
   setWords,
-  blockWords,
-  rarityWords,
-  formatWords,
-  dateWords,
-  lookWords,
-  contentWarningWords,
-  layoutWords,
-  typeRuleWords,
-  statManaRuleWords,
-  setKindWords,
-  flagWords,
-  promoKindWords,
-  pictureWords,
-  specialFoilWords,
-  fieldWords,
-  defaultWords,
-  finishWords,
-  languageWords,
-  priceWords,
-  shopWords,
+  printingWords,
+  isWords,
+  copyWords,
   tagWords,
-  printCountWords,
-  printedInWords,
-  reprintWords,
-  newPrintingWords,
-  cheapestWords,
-  landListWords,
-  commanderRoleWords,
-  cardShapeWords,
   printingNicknameWords,
 ];
 
@@ -386,10 +309,8 @@ function copySide(copyCondition: CopyCondition, side: Side): SQL {
 }
 
 export function termCondition(term: Term, side: Side, context: SearchContext): SQL {
-  // A term Scryfall reads as a name word is searched as one (asNameWord): pow>"er" and
-  // pow>er are power, and t>goblin tgoblin. A number word's value with a plus sign and any
-  // comparison but : and = finds nothing, as on Scryfall; the words module ignored it with
-  // : or =.
+  // A term Scryfall reads as a name word is searched as one (asNameWord): t>goblin is
+  // tgoblin. A number word's value with a plus sign finds nothing (readsNoNumber).
   const nameWord = asNameWord(term);
   if (nameWord) return termCondition(nameWord, side, context);
   if (readsNoNumber(term)) return sql`false`;
@@ -409,9 +330,8 @@ interface PageRow {
 }
 
 // Whether a two-faced printing's back shows its front's picture, which illustration_ids
-// lists once (31 printings, Nov 2, 2026: Unstable's double-faced tokens among them).
-// Never null. The stored card is read only for a printing with faces and one picture:
-// reading it for every printing took game:paper unique:art from 0.5 s to 2.6.
+// lists once. Never null. The stored card is read only for a printing with faces and one
+// picture, as reading it for every printing is slow.
 const frontArt = sql`${cardPrinting.data}->'card_faces'->0->>'illustration_id'`;
 const backArt = sql`${cardPrinting.data}->'card_faces'->1->>'illustration_id'`;
 const backRepeatsFront = sql`CASE
@@ -423,16 +343,11 @@ export const RESULT_KEYS: Record<string, SQL> = {
   cards: cardKey,
   prints: sql`${cardPrinting.scryfallId}`,
   // Every face's illustration ID, as Scryfall tells a two-faced printing's artworks apart
-  // by its back too, and whether its back repeats its front's, as Scryfall tells a token
-  // with one picture on both faces from a one-faced one with that picture; whatever the
-  // card, as two cards sharing a picture are one result; and every printing with no art
-  // is one result, an empty list (research note §2, "unique:art"). Never null, so `IN`
-  // finds it. As one text, `{id,id}false`, not a row of the two: Postgres can't hash a
-  // row for inStock's IN, and looked up each artwork's shops one by one instead
-  // (game:paper unique:art past the 5-second limit with shops' stock, 1.5 s as text).
-  // Compared byte by byte ("C"): two keys are equal either way, and sorting 110,000 of
-  // them by the database's collation, as `results` does to keep one printing of each,
-  // took 260 ms of game:paper unique:art.
+  // by its back too, and whether its back repeats its front's; whatever the card, as two
+  // cards sharing a picture are one result; and every printing with no art is one result
+  // (research note §2, "unique:art"). Never null, so `IN` finds it. As one text, not a
+  // row: Postgres can't hash a row for inStock's IN. Compared byte by byte ("C"), as
+  // sorting the keys by the database's collation is slow.
   art: sql`(${cardPrinting.illustrationIds}::text || ${backRepeatsFront}::text) COLLATE "C"`,
 };
 
@@ -461,9 +376,7 @@ async function findCards(
   // The printing's market price (prices.ts), looked up once for a pick or an order by it:
   // for every matching printing when the pick goes by it, or with unique:prints, where
   // each is its own result. Else only the order needs it, so it's looked up for each
-  // result kept, one by one. Postgres guesses 200 results for any pick, so a join there
-  // looked each one up anyway, and slower: game:paper order:usd prefer:oldest took 520 ms
-  // that way, 440 ms this way.
+  // result kept, one by one, which beat a join.
   const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
   const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
   const matchingPrices = joinPrintingMarketPrices(

@@ -1,6 +1,13 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Area } from "@/db/geography";
 import { cardPrinting } from "@/db/schema";
+import {
+  countedShopOrder,
+  countedShops,
+  readFoundShop,
+  type FoundShop,
+  type FoundShopJson,
+} from "@/db/shops";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { stockSummaryOfShown } from "@/db/stock";
 import { representativeColumns } from "./representative";
@@ -42,10 +49,9 @@ export function matchingAndFitting(search: FittingSearch): SQL {
   }
   const printingCopies = joinCopies(cardPrinting.scryfallId, area);
   // The printings that match and those with a fitting copy are found apart: tested
-  // together, (printing) OR a fitting copy, every printing was read and no index helped
-  // (!"Lightning Bolt" usd>100 took 1.3 s). IS TRUE keeps the IN a test of one hashed
-  // list, as stock.ts's shownShops does: as a join, Postgres misjudged the list's size,
-  // past the 5-second limit for usd<5 otag:removal.
+  // together, (printing) OR a fitting copy, every printing was read and no index helped.
+  // IS TRUE keeps the IN a test of one hashed list, as shownShops does: as a join,
+  // Postgres misjudged the list's size and ran past the time limit.
   return sql`fitting AS (
       SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
         ${fittingColumns}
@@ -65,4 +71,46 @@ export function matchingAndFitting(search: FittingSearch): SQL {
 function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
   const copies = stockSummaryOfShown({ area });
   return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
+}
+
+export interface SearchShop extends FoundShop {
+  lowestShopPrice: string | null;
+}
+
+export const hasFittingCopy: SQL = sql`matching.scryfall_id IN (SELECT fitting.scryfall_id FROM fitting)`;
+
+export function joinLowestShopPrice(result: SQL): SQL {
+  return sql`LEFT JOIN (
+      SELECT result, min(shop_price) AS price FROM fitting GROUP BY result
+    ) AS lowest_shop ON lowest_shop.result = ${result}`;
+}
+export const lowestShopPrice = sql`lowest_shop.price`;
+
+// Each shown result's shops with a fitting copy, as JSON, with the lowest price of each,
+// for the whole page at once.
+export function shownShops(results: SQL, area: Area | undefined): SQL {
+  const counted = countedShops({ area });
+  return sql`shown_shop AS (
+    SELECT shop_price.result, json_agg(json_build_object(
+        'shop', counted.found, 'lowestShopPrice', shop_price.lowest_shop_price::text
+      ) ORDER BY ${countedShopOrder})::text AS shops
+    FROM (
+      SELECT result, shop_id, min(shop_price) AS lowest_shop_price
+      FROM fitting
+      WHERE (fitting.result IN (${results})) IS TRUE
+      GROUP BY result, shop_id
+    ) AS shop_price
+    JOIN ${counted} AS counted ON counted.id = shop_price.shop_id
+    GROUP BY shop_price.result
+  )`;
+}
+
+export function joinShownShops(result: SQL): SQL {
+  return sql`LEFT JOIN shown_shop ON shown_shop.result = ${result}`;
+}
+export const shownShopsJson = sql`COALESCE(shown_shop.shops, '[]')`;
+
+export function readShops(json: string): SearchShop[] {
+  const shops = JSON.parse(json) as { shop: FoundShopJson; lowestShopPrice: string | null }[];
+  return shops.map(({ shop, lowestShopPrice }) => ({ ...readFoundShop(shop), lowestShopPrice }));
 }

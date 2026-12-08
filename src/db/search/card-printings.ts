@@ -1,7 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
 import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
 import { isCurrent, ownSetIsOne } from "./set-lookup";
+import { hasPromoType } from "./sql-helpers";
 
 export function cardsWhose(test: SQL): SQL {
   return sql`(${cardKey} IN (
@@ -13,10 +15,9 @@ export function cardsWhose(test: SQL): SQL {
 // ones the Scryfall import keeps of those it skips, never shown or searched themselves
 // (decision 31). A printing is `paper` for paperprints and papersets when it is
 // one of ours or in a paper set, as card_set holds every set Scryfall lists but its
-// digital ones: Scryfall's !"Mardu Hateblade" paperprints=2 counts ktk 16y, on Arena
-// alone but in Khans of Tarkir (Nov 2, 2026). A paper set that isn't missing, and the
-// printing's own: one that took a dropped set's code leaves the dropped set's digital-only
-// printings digital (decision 145).
+// digital ones, so an Arena-only printing in a paper set counts. A paper set that isn't
+// missing, and the printing's own: one that took a dropped set's code leaves the dropped
+// set's digital-only printings digital (decision 145).
 const inPaperSet = ownSetIsOne(digitalPrinting, isCurrent(cardSet));
 const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
 const everyGame = sql`(
@@ -56,8 +57,52 @@ export const paperSetCount = sql`count(DISTINCT every_game.set_code) FILTER (WHE
 export const frontArt = sql`${cardPrinting.illustrationIds}[1]`;
 
 // Scryfall's own flag on the printing (`reprint`), not worked out from dates: mostly
-// every printing in the set the card first came out in is new (tle 74 and 171) and the
-// rest are reprints, though some promos beside that set are new too (pone 169s).
-// is:reprint reads it (reprints.ts), and the new: words break a same-day tie with it
-// (new-printings.ts).
+// every printing in the set the card first came out in is new and the rest are
+// reprints, though some promos beside that set are new too. is:reprint reads it, and
+// the new: words break a same-day tie with it.
 export const reprint = sql`${cardPrinting.reprint}`;
+
+const joke = alias(cardPrinting, "joke");
+
+// What makes a printing a joke card's, as near as Scryfall's is:funny can be measured
+// (research note §2, "Kinds of set"): it is legal nowhere (no card legal
+// or banned in Vintage is funny), and it is in a funny set, unless it is an Attraction
+// without an acorn stamp, a sticker sheet or a token that isn't silver-bordered (the
+// Happy Holidays Treasure); or it is a playtest card, in any set; or it is
+// silver-bordered and not a token (the Secret Lair Ponies; Unstable's tokens aren't).
+// The set is the printing's own (decision 145).
+const playtest = hasPromoType("playtest", joke);
+const funnySet = sql`${cardSet.setType} = 'funny'`;
+const inFunnySet = ownSetIsOne(joke, funnySet);
+const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
+  (${inFunnySet}
+    AND NOT (${joke.typeLine} ILIKE '%attraction%' AND ${joke.securityStamp} IS DISTINCT FROM 'acorn')
+    AND ${joke.typeLine} NOT ILIKE '%stickers%'
+    AND (${joke.layout} <> 'token' OR ${joke.borderColor} = 'silver'))
+  OR ${playtest}
+  OR (${joke.borderColor} = 'silver' AND ${joke.layout} <> 'token'))`;
+
+function jokeCards(which: SQL): SQL {
+  return sql`SELECT ${joke.oracleId}
+  FROM ${cardPrinting} AS joke WHERE ${which}`;
+}
+
+// Every printing of a card with a joke printing is funny: Scryfall's is:funny finds
+// Blacker Lotus's memorabilia and Secret Lair printings because of its Unglued one.
+const everyJokeCard = jokeCards(jokePrinting);
+export const funnyPrinting: SQL = sql`${cardPrinting.oracleId} IN (${everyJokeCard})`;
+
+// is:funny's test, never null: false for a printing with no oracle ID (decision 47),
+// and no null in the list, so -is:funny keeps every other printing. The IN can then be
+// a join on the oracle ID index, which COALESCE around it rules out.
+const jokeCardsWithIds = jokeCards(sql`${joke.oracleId} IS NOT NULL AND ${jokePrinting}`);
+export const funnyCard: SQL = sql`(${cardPrinting.oracleId} IS NOT NULL
+  AND ${cardPrinting.oracleId} IN (${jokeCardsWithIds}))`;
+
+// Every printing of a card one of whose printings lists related cards, as Scryfall's
+// is:related finds. EXISTS, not IN: a printing with no oracle ID (decision 47) would put a
+// null in the list, and -is:related would find nothing.
+const related = alias(cardPrinting, "related");
+export const relatedCard = sql`EXISTS (SELECT FROM ${cardPrinting} AS related
+  WHERE ${related.oracleId} = ${cardPrinting.oracleId}
+    AND ${related.presentFields} @> ARRAY['all_parts']::text[])`;

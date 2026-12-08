@@ -11,18 +11,11 @@ import type { Area } from "@/db/geography";
 import { isTimedOut } from "@/db/query";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
 import { readDate } from "@/lib/search/dates";
-import { displayOptionsOf, type DisplayOptions } from "@/lib/search/display-options";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
 import { readDevotion, readManaCost } from "@/lib/search/mana";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readValue } from "@/lib/search/read";
-import {
-  readSearch,
-  type Join,
-  type Part,
-  type SearchReading,
-  type Term,
-} from "@/lib/search/reader";
+import type { Join, Part, SearchReading, Term } from "@/lib/search/reader";
 import { readManaValue, readNumberValue, readStatValue } from "@/lib/search/stats";
 import {
   asNameWord,
@@ -33,33 +26,33 @@ import {
 } from "@/lib/search/words";
 import type { SearchDaemon, Send, Tables } from "./daemon-client";
 import {
+  aSetNamed,
   blockRelated,
   CLOSED_WORDS,
+  closedKey,
   colourValueTest,
   COMPARE,
   compareSets,
   constant,
-  copyWordOf,
   COPY_IS,
   COPY_WORDS,
+  copyWordOf,
   costOf,
   dayOfIso,
+  extrasShow,
   F,
   foldLettersAndDigits,
   foldName,
   groupRelated,
-  hasTrigram,
-  MULTICOLOUR_AS_COUNT,
   NUL,
   NULL_DAY,
   numberOp,
   numberOrStat,
-  type Op,
-  otherPlaceNamed,
   popcount,
   priceOp,
   reMatcher,
   setIn,
+  setsOf,
   sideOp,
   similarity,
   squashTag,
@@ -68,19 +61,28 @@ import {
   textMatcher,
   truthTable,
   unaccentedLower,
+  type Op,
 } from "./daemon-ops";
-import { aSetNamed, extrasShow, setsOf } from "./daemon-sets";
 import type { SearchCard, SearchRequest, SearchResult, SearchWarning } from "./engine";
 import { correction, SUGGESTION_SIMILARITY, typedNameWords, type DidYouMean } from "./names";
-import { searchedPart, timedOut, warningsFor } from "./refusals";
-import { textPattern } from "./text";
+import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
+import {
+  colourComparison,
+  hasTrigram,
+  LEFT_OUT_SET_TYPES,
+  MULTICOLOUR_AS_COUNT,
+  placeNamed,
+  termPattern,
+  TODAY,
+  typesFoundBy,
+  typesGiven,
+  wholeTypes,
+} from "./sql-helpers";
+import { missingShopWarning, type KeptWarning } from "./word-group";
 
 const METRES_PER_MILE = 1609.344;
 
 const FINISH_BIT: Record<string, number> = { nonfoil: 1, foil: 2, etched: 4 };
-const URZA = "urza";
-const FOUND_BY_URZA = ["urza's", "urzan"];
-const LEFT_OUT_SET_TYPES = new Set(["promo", "masterpiece", "from_the_vault", "memorabilia"]);
 const KEPT_WARNING_WORD = "shop";
 
 type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & { area?: Area };
@@ -103,20 +105,6 @@ export async function searchWithDaemon(
     const read = readText(request.text);
     return "reading" in read ? timedOut(warningsFor(read.reading, [])) : read;
   }
-}
-
-type Read = { reading: SearchReading; displayOptions: DisplayOptions };
-
-function readText(text: string): Read | SearchResult {
-  const reading = readSearch(text);
-  if (!reading.ok) {
-    return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };
-  }
-  const displayOptions = displayOptionsOf(reading);
-  for (const term of displayOptions.replaced) {
-    term.treatment = { kind: "replaced", reason: `a later ${term.word}: replaces it` };
-  }
-  return { reading, displayOptions };
 }
 
 interface Leaf {
@@ -244,7 +232,7 @@ class Query {
     if (copy) return this.copyPrintingSide(term, copy);
     if (CLOSED_WORDS.has(term.word)) {
       const canonical = canonicalValue(term.word, term.value);
-      const key = `${term.word}|${term.comparison === "=" ? ":" : term.comparison}|${canonical}`;
+      const key = closedKey(term.word, term.comparison, canonical);
       const found = canonical === undefined ? undefined : this.tables.closedIndex.get(key);
       if (found === undefined) throw new Error(`the snapshot has no closed term ${key}`);
       return { op: "closed", k: found };
@@ -367,20 +355,14 @@ class Query {
     if (typed === null) return constant(F);
     const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
     if (!this.tables.cardTypes.has(type)) return inside();
-    const types = type === URZA ? [type, ...FOUND_BY_URZA] : [type];
-    const escaped = types.map((t) => t.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
-    const alternation = `(${escaped.join("|")})`;
+    const types = typesFoundBy(type);
     return {
       op: "typeKnown",
       line: {
-        ...reMatcher(`(^|\\s)${alternation}(\\s|$)`, true, false),
+        ...reMatcher(wholeTypes(types), true, false),
         ...(types.length === 1 && /^[\x20-\x7e]+$/.test(type) && { lit: type }),
       },
-      given: reMatcher(
-        `(^|\\n)~ is also an? ([^.\\n]*[ ,])?${alternation}([ ,.\\n]|$)`,
-        true,
-        false,
-      ),
+      given: reMatcher(typesGiven(types), true, false),
     };
   }
 
@@ -398,10 +380,7 @@ class Query {
 
   private colourCondition(term: Term): Op {
     const value = readValue(readColours(withoutMarks(term.value)), "colour");
-    const colourCount = value.kind === "colours" || value.kind === "colourless";
-    const asColon = term.word === "id" ? "<=" : value.kind === "colourless" ? "=" : ">=";
-    const comparison = term.comparison === ":" && colourCount ? asColon : term.comparison;
-    const table = truthTable(colourValueTest(comparison, value));
+    const table = truthTable(colourValueTest(colourComparison(term, value), value));
     return { op: term.word === "id" ? "colourId" : "colourFaces", table };
   }
 
@@ -429,8 +408,7 @@ class Query {
     let last: number | null;
     if (period === undefined) {
       const lowered = term.value.toLowerCase();
-      first = last =
-        lowered === "now" || lowered === "today" ? this.today : this.setReleaseDay(lowered);
+      first = last = TODAY.has(lowered) ? this.today : this.setReleaseDay(lowered);
     } else {
       first = dayOfIso(period.first);
       last = dayOfIso(period.last);
@@ -483,16 +461,14 @@ class Query {
   }
 
   private otherPlace(term: Term): Op | undefined {
-    const game = canonicalValue("game", term.value);
-    if (game !== undefined) return { op: "tupleHas", col: "games", s: game };
-    const setType = canonicalValue("st", term.value);
-    if (setType !== undefined)
-      return { op: "ownSetIn", sets: this.setsOfType((t) => t === setType) };
-    const rarity = canonicalValue("r", term.value);
-    if (rarity !== undefined && rarity === term.value.toLowerCase()) {
-      return { op: "rarityIn", rarity, leftOut: this.setsOfType((t) => LEFT_OUT_SET_TYPES.has(t)) };
+    const place = placeNamed(term.value);
+    if (place === undefined) return undefined;
+    if ("game" in place) return { op: "tupleHas", col: "games", s: place.game };
+    if ("setType" in place) {
+      return { op: "ownSetIn", sets: this.setsOfType((t) => t === place.setType) };
     }
-    return undefined;
+    const leftOut = this.setsOfType((t) => LEFT_OUT_SET_TYPES.includes(t));
+    return { op: "rarityIn", rarity: place.rarity, leftOut };
   }
 
   private setsOfType(test: (type: string) => boolean): number[] {
@@ -509,7 +485,7 @@ class Query {
   private copyPrintingSide(term: Term, copy: string): Op {
     if (copy === "is") {
       const canonical = canonicalValue("is", term.value);
-      const found = this.tables.closedIndex.get(`is|:|${canonical}`);
+      const found = this.tables.closedIndex.get(closedKey("is", ":", canonical));
       if (found === undefined) throw new Error(`the snapshot has no closed term is:${canonical}`);
       return { op: "closed", k: found };
     }
@@ -562,9 +538,7 @@ class Query {
     for (const term of reading.terms) {
       if (term.treatment.kind !== "searched") continue;
       if (term.form === "regex") {
-        const pattern =
-          term.word === "name" ? postgresPattern(marksAsRead(term.value)) : textPattern(term.value);
-        patterns.set(term, pattern);
+        patterns.set(term, termPattern(term));
         continue;
       }
       const searched = asNameWord(term) ?? term;
@@ -611,12 +585,7 @@ class Query {
       return [{ known, reason: `unknown keyword "${term.value}"` }];
     },
     date: (q, term) => {
-      if (
-        readDate(term.value) !== undefined ||
-        ["now", "today"].includes(term.value.toLowerCase())
-      ) {
-        return [];
-      }
+      if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return [];
       const code = term.value.toLowerCase();
       const sets = q.tables.meta.sets;
       const known = sets.code.some((c, k) => c === code && sets.current[k] === 1);
@@ -624,7 +593,7 @@ class Query {
     },
     in: (q, term) => {
       const asRead = { ...term, value: valueAsRead(term.word, term.value) };
-      if (otherPlaceNamed(asRead)) return [];
+      if (placeNamed(asRead.value)) return [];
       const reason = `in: "${term.value}" isn't a set, set type, game, rarity or language`;
       return [{ known: aSetNamed(q.tables.meta.sets, asRead.value), reason }];
     },
@@ -648,20 +617,18 @@ class Query {
     });
   }
 
-  private shopWarning(term: Term): Pick<SearchWarning, "kind" | "reason"> | undefined {
+  private shopWarning(term: Term): KeptWarning | undefined {
     const area = this.area;
     if (this.shopsNamed(term.value, area ? true : undefined).length > 0) return undefined;
-    const outside = area ? this.shopsNamed(term.value, false) : [];
-    if (!area || outside.length === 0) {
-      return { kind: "no-such-shop", reason: `no shop matches "${term.value}"` };
-    }
     const { slug, name } = this.tables.meta.shops;
-    const away = outside
-      .map((k) => ({ k, miles: Math.round(this.metres![k]! * 1e8) / 1e8 / METRES_PER_MILE }))
-      .sort((a, b) => a.miles - b.miles || slug[a.k]!.localeCompare(slug[b.k]!, "en-US"))
-      .map(({ k, miles }) => `${name[k]} is ${miles.toFixed(1)} miles away`);
-    const reason = `${away.join(", ")}, outside the ${Number(area.miles.toFixed(1))}-mile search area`;
-    return { kind: "outside-area", reason };
+    const miles = (k: number) => Math.round(this.metres![k]! * 1e8) / 1e8 / METRES_PER_MILE;
+    const outside = (area ? this.shopsNamed(term.value, false) : [])
+      .map((k) => ({ k, name: name[k]!, distanceMiles: miles(k) }))
+      .sort(
+        (a, b) =>
+          a.distanceMiles - b.distanceMiles || slug[a.k]!.localeCompare(slug[b.k]!, "en-US"),
+      );
+    return missingShopWarning(term.value, area, outside);
   }
 
   private typedNames(root: Part): TypedNames | undefined {

@@ -79,5 +79,4 @@ function printOutcome(outcome: Exclude<TagFileOutcome, { status: "failed" }>, na
       `${counts.taggingsRemoved} removed`,
   );
   printRunReportLine("odd", `${counts.oddRecords.length} lines skipped`);
-  for (const odd of counts.oddRecords) console.warn(`  warning: ${describeOdd(odd)}`);
 }

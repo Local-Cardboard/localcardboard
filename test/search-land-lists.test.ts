@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { landNamesMatchingNoCard } from "@/db/search/land-lists";
+import { landNamesMatchingNoCard } from "@/db/search/is-words";
 import { database, everyPrinting, names, searchData } from "./search-data";
 import { landListLines } from "./search-fixtures";
 

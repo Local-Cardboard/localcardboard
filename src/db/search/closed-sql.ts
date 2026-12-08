@@ -27,31 +27,16 @@ import {
   printCount,
   setCount,
 } from "./card-printings";
-import { defaultPrinting } from "./default-printing";
+import { defaultPrinting } from "./representative";
+import { CLOSED_WORDS, closedKey } from "./daemon-ops";
 import { RESULT_KEYS, termCondition } from "./engine";
 import { extraPrinting } from "./extras";
-import { frontStat } from "./front-stats";
+import { frontStat, rarityPlace, universesBeyond } from "./sql-helpers";
 import { colourPlace } from "./order";
-import { illustrationCount } from "./print-counts";
-import { universesBeyond } from "./promo-types";
-import { rarityPlace } from "./rarities";
+import { illustrationCount } from "./printing-words";
 import { heldAlone, setHasPrinting, squashedName } from "./set-lookup";
 import { squashed } from "./tags";
 
-const CLOSED_WORDS = [
-  "is",
-  "f",
-  "banned",
-  "restricted",
-  "r",
-  "game",
-  "frame",
-  "stamp",
-  "st",
-  "layout",
-  "new",
-  "cheapest",
-] as const;
 const ORDERED_COMPARISONS = [":", "!=", "<", "<=", ">", ">="];
 
 const dialect = new PgDialect();
@@ -89,10 +74,6 @@ function text(query: SQL): string {
   return rendered;
 }
 
-function closedKey(word: string, comparison: string, canonical: string): string {
-  return `${word}|${comparison === "=" ? ":" : comparison}|${canonical}`;
-}
-
 function closedTerms(): { key: string; term: Term }[] {
   const terms = new Map<string, Term>();
   for (const word of CLOSED_WORDS) {
@@ -118,9 +99,8 @@ const day = (date: SQL) => sql`(${date} - DATE '1970-01-01')`;
 const elements = (json: SQL) =>
   sql`CASE WHEN jsonb_typeof(${json}) = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(${json})) END`;
 
-// Decompresses card_printing.data once per row instead of ~20 times (reducing the
-// printings scan from 13.9 s to 5.9 s on 110,861 printings, Dec 7, 2026). OFFSET 0 acts
-// as an optimization fence that preserves scryfall_id order.
+// Decompresses card_printing.data once per row instead of about 20 times. OFFSET 0 is an
+// optimization fence that keeps scryfall_id order.
 const onePrinting = sql.join(
   Object.values(getColumns(cardPrinting)).map((column) =>
     column.name === "data"

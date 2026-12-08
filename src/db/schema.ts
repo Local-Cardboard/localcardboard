@@ -95,7 +95,7 @@ function flag(field: string): SQL {
 // Its own part in a meld: meld_part or meld_result, the component of the entry in its
 // related cards that has its name; null when it isn't one. A reprint's related cards
 // list the first printing's IDs (sld 1336b lists emn 15b's), so its name finds its
-// entry and its ID wouldn't (Ronny, Oct 30, 2026).
+// entry and its ID wouldn't (Ronny).
 const ownMeldEntry = sql.raw(
   `'$.all_parts[*] ? (@.name == $name && (@.component == "meld_part" || @.component == "meld_result")).component'`,
 );
@@ -125,8 +125,7 @@ export const PRESENT_FIELD_NAMES = [
 export type PresentField = (typeof PRESENT_FIELD_NAMES)[number];
 
 // A value that counts: not null and not "", and, in a list, each entry (lax mode reads
-// a list's entries, so an empty list has none). Scryfall writes no artist as "" (765
-// printings, Oct 30, 2026; its not:artist finds 766, digital ones included). Each kind
+// a list's entries, so an empty list has none). Scryfall writes no artist as "". Each kind
 // is tested on its own, as comparing a number with "" is neither true nor false.
 const COUNTS = `@.type() != "null" && !(@.type() == "string" && @ == "")`;
 
@@ -141,7 +140,7 @@ const presentFields = sql.raw(`array_remove(ARRAY[${fieldChecks.join(", ")}], NU
 
 // The printing's illustration ID, then each face's, each kept only where it first
 // appears: a split, flip or adventure card repeats its own on its first face, and some
-// two-faced tokens and art cards show one picture on both (31 printings, Nov 1, 2026).
+// two-faced tokens and art cards show one picture on both.
 // array_position finds an ID among those before it, and a missing one among missing
 // ones, so each appears once and array_remove drops the missing. Each face is picked by
 // number, as no built-in function maps a JSON list to a uuid[] without a subquery.
@@ -178,10 +177,7 @@ const producedManaBits = colourBits(sql`data->'produced_mana'`, {
 });
 
 // A stat as Scryfall prints it, as a number search can compare. Values that aren't
-// numbers follow one rule, worked out from Scryfall's own search (Oct 30, 2026: pow=0
-// finds Tarmogoyf, */1+*; tou=7 finds Shapeshifter, */7-*; pow>100 finds Infinity
-// Elemental, ∞; tou=1 finds Chimney Goyf, *+1; pow=0 finds Catch of the Day, ?; and
-// Dungeon Master, loyalty 1d4+1, matches no loyalty):
+// numbers follow one rule, worked out from Scryfall's own search:
 // - the marks *, X, ? and ² count for nothing, and so does a sign they leave at the
 //   end: *, X, ? and *² are 0, 1+* is 1, 7-* is 7 and *+1 is 1;
 // - ∞ is infinity, above every number;
@@ -218,8 +214,7 @@ function costsOf(filter: string): SQL {
 }
 
 // Reminder text: a stretch in brackets, one bracket inside another included, and the
-// space before it (Scryfall: Lightning Runner's "{E}{E} (two energy counters), then"
-// matches o:"{e}{e}, then you may pay"; Oct 30, 2026).
+// space before it, as Scryfall drops them.
 const REMINDER_TEXT = String.raw`' ?\((?:[^()]|\([^()]*\))*\)'`;
 
 // A text field of each face, or of the card when it has no faces, after `edit`
@@ -240,10 +235,8 @@ function faceTexts(
 
 const withoutReminderText = (text: string) => `regexp_replace(${text}, ${REMINDER_TEXT}, '', 'g')`;
 
-// The words that make "this <word>" the card itself, as ~ matches it. Measured on
-// Scryfall, Oct 30, 2026: fo:"this <word>" -fo:"~" finds nothing for each of these, but
-// finds cards for planeswalker, room, door, conspiracy, scheme, plane, phenomenon,
-// commander, emblem, turn, ability, mana and effect.
+// The words that make "this <word>" the card itself, as ~ matches it on Scryfall. Other
+// words, such as planeswalker, room and emblem, don't.
 const SELF_WORDS = [
   ...["creature", "land", "artifact", "enchantment", "battle", "spell", "card", "permanent"],
   ...["token", "aura", "equipment", "vehicle", "saga", "siege", "class", "case", "mount"],
@@ -252,16 +245,14 @@ const SELF_WORDS = [
 
 // One more choice for the pattern that finds the card's name in its rules text: "|"
 // and the name with every mark backslashed, so it matches literally. A name holding
-// "." or "!" is left out, as Scryfall leaves it (Black Waltz No. 3, Kaboom!, Mr.
-// Foxglove and M.O.D.O.K. aren't found by their names; Oct 30, 2026).
+// "." or "!" is left out, as Scryfall leaves it (Kaboom! isn't found by its name).
 const orName = (name: string) =>
   String.raw`CASE WHEN ${name} ~ '[.!]' THEN '' ELSE '|' || regexp_replace(${name}, '[^[:alnum:][:space:]]', '\\\&', 'g') END`;
 
 // Rules text with the card itself written ~, as ~ in o: and fo: matches it (research
 // note §2, q16 and q39): the card's full name, the face's own name and the part of it
-// before the first ", ", " of " or " the " ("Alirios" for Alirios, Enraptured; Scryfall
-// also finds Krydle of Baldur's Gate and Phage the Untouchable by their first names,
-// Oct 30, 2026), as whole words with their capitals as written, and "this <word>" for
+// before the first ", ", " of " or " the " ("Alirios" for Alirios, Enraptured), as
+// whole words with their capitals as written, and "this <word>" for
 // the words above. Any other short name stays as written (Edgar Markov's "Whenever
 // Edgar attacks"). The pattern's first choice is ~ itself, so it holds at least one.
 const withCardAsTilde = (text: string, face: string) => {
@@ -373,15 +364,14 @@ export const cardPrinting = pgTable(
     // The mana cost of each face that has one, as Scryfall prints it ({2}{R}), so a
     // mana word can match either face (research note §7): a transform card's back has
     // no cost of its own. A card with no cost on any face has one empty cost, which
-    // Scryfall counts as less than {0} (Wasteland is m<{0}, not m={0}; Oct 30, 2026).
+    // Scryfall counts as less than {0} (Wasteland is m<{0}, not m={0}).
     // A JSON list, since no built-in function makes a text[] from a JSON one.
     faceManaCost: jsonb("face_mana_cost")
       .$type<string[]>()
       .notNull()
       .generatedAlwaysAs(costsOf('@.mana_cost != ""')),
     // The mana cost of each face that is a permanent, for devotion; a face that isn't
-    // one gives none (Scryfall: Bonecrusher Giant is devotion={R} but not
-    // devotion<{R}, though Stomp costs {1}{R}; Oct 30, 2026).
+    // one gives none (Bonecrusher Giant is devotion={R} though Stomp costs {1}{R}).
     permanentManaCost: jsonb("permanent_mana_cost")
       .$type<string[]>()
       .notNull()
@@ -422,7 +412,7 @@ export const cardPrinting = pgTable(
       .generatedAlwaysAs(sql`array_remove(${flavorTexts}, NULL)`),
     // The card's keyword abilities, from every face, folded as kw: matches them and
     // set between bars: |flying|firststrike|. Scryfall ignores spaces and marks in a
-    // keyword (kw:firststrike finds First strike; Oct 30, 2026). Folded from the
+    // keyword (kw:firststrike finds First strike). Folded from the
     // list's JSON text, as no built-in function folds each entry of a JSON list without
     // a subquery: the ", " between entries becomes a bar, and the shape check keeps
     // bars, quotes and backslashes out of keywords.

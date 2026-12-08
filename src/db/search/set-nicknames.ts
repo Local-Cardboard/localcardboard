@@ -1,11 +1,10 @@
 // Scryfall's set nicknames (#167): words its s:, e:, set:, edition:, b:, g: and in: read
 // as a set, besides the set's code and whole name (s:alpha is s:lea, s:ff s:fin). Its
-// syntax guide doesn't list them, and its set list doesn't carry them, so this is the
-// list measured on Scryfall's search on Nov 3, 2026, with `npm run scryfall:search`:
-// every value below finds the set it is listed under there, and nothing else (s:alpha
-// -s:lea and s:lea -s:alpha both give nothing, with extras and every game);
-// a nickname Scryfall adds later is missing until someone measures it. Each
-// value is lower-case letters and digits, as setNicknameOf reads a value.
+// syntax guide doesn't list them, and its set list doesn't carry them, so this list was
+// measured on Scryfall's search: every value below finds the set it is listed under
+// there, and nothing else. A nickname Scryfall adds later is missing until someone
+// measures it. Each value is lower-case letters and digits, as setNicknameOf reads a
+// value.
 export const SET_NICKNAMES: Record<string, string[]> = {
   "10e": ["tenth"],
   "2ed": ["2e", "unl", "unlimited"],
@@ -157,11 +156,8 @@ const SET_OF_NICKNAME = new Map(
 
 // A set word's value as Scryfall compares it with a set's nickname or squashed name:
 // lower-cased, without its spaces, hyphens, underscores, dots and apostrophes
-// (s:"al-pha" is s:alpha, s:"urzas saga" s:usg; Nov 3, 2026). Other marks stay, so
-// s:"al:pha", s:"al/pha" and s:"Alpha!" find nothing, as on Scryfall, and so does
-// t:dragon b:alpha, where s: reads sets between commas; in:alpha, is ignored with a
-// warning here, as an in: value naming no set is, and finds nothing there (Nov 24, 2026;
-// #635).
+// (s:"al-pha" is s:alpha). Other marks stay, so s:"al:pha" finds nothing, as on
+// Scryfall (#635).
 export function squashed(value: string): string {
   return value.toLowerCase().replace(/[\s\-_.']/g, "");
 }

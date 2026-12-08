@@ -16,7 +16,8 @@ import { isShown } from "@/db/shown-printings";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, readSearch, type Part, type Term } from "@/lib/search/reader";
 import { asNameWord } from "@/lib/search/words";
-import { exactNameCondition, exactNameInput } from "./exact-name";
+import { exactNameCondition, exactNameInput } from "./exact-name-check";
+import { hasTrigram } from "./sql-helpers";
 import type { WordGroup } from "./word-group";
 
 export const nameWords: WordGroup = {
@@ -30,15 +31,13 @@ export const nameWords: WordGroup = {
 // or one face's name, read the same way, so `!"lim dul's hex"` finds Lim-Dûl's Hex and
 // `!wasteland` Waste Land too. A quoted phrase matches inside the whole name as written,
 // capitals aside (phraseAsMatched), so `"lim-dul"` and `"lim dûl"` find nothing. A
-// pattern runs over the whole name as written, faces joined by " // " and accents kept:
-// on Scryfall name:/^lightning bolt$/ finds only Lightning Bolt, and name:/lim-dul/
-// nothing. In each, a typed mark is read as Scryfall reads it (marksAsRead): on Scryfall
-// !“Urza’s Saga” finds Urza's Saga (Nov 23, 2026), and name:/human–time/ Human—Time Lord
-// Meta-Crisis (Nov 24, 2026). Research note §2, "Exact names and quoted phrases" (#617).
+// pattern runs over the whole name as written, faces joined by " // " and accents kept,
+// so name:/lim-dul/ finds nothing. In each, a typed mark is read as Scryfall reads it
+// (marksAsRead), so !“Urza’s Saga” finds Urza's Saga. Research note §2, "Exact names and
+// quoted phrases" (#617).
 //
 // Each but a pattern also matches the printing's flavour name, as on Scryfall (research
-// note §2, "Flavour names"; #614): `felix` finds Barrowgoyf by its sld 2702 printing,
-// "Feral Felix" (Nov 24, 2026). A plain word matches inside the whole flavour name,
+// note §2, "Flavour names"; #614). A plain word matches inside the whole flavour name,
 // every face's, and a quoted phrase inside the front face's alone; an exact name is the
 // whole flavour name, not one face's.
 function nameCondition(term: Term): SQL {
@@ -52,8 +51,8 @@ function nameCondition(term: Term): SQL {
   if (term.form === "quoted" && !term.exact) return phraseCondition(read, matched);
   const value = sql`${nameLettersAsRead(read)}::text`;
   // A word or an exact name of nothing but what a name word drops matches every name:
-  // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and on Scryfall
-  // t:dragon date<2026-11-01 `…`, `!` and `!"%"` give its 428 cards (Nov 24, 2026; #620).
+  // `fire // ice` finds Fire // Ice and Sword of Fire and Ice (#184), and `…`, `!` and
+  // `!"%"` find every card, as on Scryfall (#620).
   if (matched === "") return sql`TRUE`;
   if (holdsControlCharacter(read)) return sql`FALSE`;
   const folded = foldName(value);
@@ -69,8 +68,7 @@ function nameCondition(term: Term): SQL {
   return sql`(${nameMatches} OR ${inFlavorName})`;
 }
 
-// A phrase of spaces alone matches every name: on Scryfall t:dragon date<2026-11-01 " "
-// gives its 428 cards (Nov 24, 2026; #620).
+// A phrase of spaces alone matches every name, as on Scryfall (#620).
 function phraseCondition(read: string, matched: string): SQL {
   const phrase = phraseAsMatched(read);
   if (phrase === null) return sql`FALSE`;
@@ -84,13 +82,6 @@ function phraseCondition(read: string, matched: string): SQL {
   const flavorNameMatches = flavorNameHolds(folded, inFront);
   const inFlavorName = hasTrigram(matched) ? flavorNameMatches : foundOnce(flavorNameMatches);
   return sql`(${inName} OR ${inFlavorName})`;
-}
-
-// A word of fewer than three letters and digits has no trigram, so the folded name index
-// returns every printing for it, and testing each one's flavour name there took about
-// half as long again as finding the flavour names once (decision 120).
-function hasTrigram(matched: string): boolean {
-  return matched.replace(/[^a-z0-9]/g, "").length >= 3;
 }
 
 function foundOnce(condition: SQL): SQL {
@@ -108,9 +99,8 @@ function flavorNameHolds(folded: SQL, test: SQL): SQL {
 // "Did you mean" (spec #35 user story 4). The search's typed name words:
 // plain words and quoted phrases, not `name:`, `!` or a pattern, as Scryfall offers one
 // only for these (`lightening -t:instant` gets "lightning", `name:lightening` and
-// `!"lightening bolt"` nothing; Nov 2, 2026). Only those in the "and" at the search's
-// top: not negated, not in an "or", and not in brackets, for which Scryfall offers none
-// (`(lightening bolt) -t:creature`, `t:instant (lightening bolt)`; Nov 3, 2026). A term
+// `!"lightening bolt"` nothing). Only those in the "and" at the search's top: not
+// negated, not in an "or", and not in brackets, for which Scryfall offers none. A term
 // search reads as the name word of its whole text (asNameWord) is one: o>rnithopterr
 // (LOC-169).
 export function typedNameWords(search: Part): Term[] {
@@ -217,11 +207,11 @@ async function suggestedName(
 }
 
 // The search with its typed name words replaced by `name`, as Scryfall's link writes it
-// (research note §2, "Did you mean"; measured Nov 3, 2026): the name first, then the
+// (research note §2, "Did you mean"): the name first, then the
 // rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
 // `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
 // stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
-// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`; Nov 4),
+// link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`),
 // and so does a term the search ignored (`lightening bolt kw:fly`), as leftOut says. The
 // display options stay, where Scryfall's link drops them or Scryfall offers none
 // (decision 73).
@@ -230,7 +220,7 @@ function correctedSearch(text: string, rest: Part[], name: string): string {
   return [spelledForLink(name), ...kept].join(" ");
 }
 
-// `name` as Scryfall's link spells it (measured Nov 3, 2026): in small letters, as plain
+// `name` as Scryfall's link spells it: in small letters, as plain
 // words even when typed in quotes, and without the name's own `"` and `:`, so Henzie
 // "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
 // `circle of protection red`. In quotes when plain words would still read as something

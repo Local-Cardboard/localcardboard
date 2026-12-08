@@ -1,12 +1,13 @@
 import { sql, type SQL } from "drizzle-orm";
 import { escapesAsRead, foldAeLigature } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
-import type { Term } from "@/lib/search/reader";
 import { readValue } from "@/lib/search/read";
+import type { Term } from "@/lib/search/reader";
 import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
-import { compared } from "./compare";
+import { cardsWhose } from "./card-printings";
 import {
+  aSetNamed,
   isCurrent,
   member,
   named,
@@ -15,14 +16,25 @@ import {
   setTypeIs,
   squashedName,
 } from "./set-lookup";
-import type { WordGroup } from "./word-group";
+import { compared, LEFT_OUT_SET_TYPES, placeNamed } from "./sql-helpers";
+import type { ValueCheck, WordGroup } from "./word-group";
 
+// The set words, as Scryfall matches them (research note §2). A set goes by its code, its
+// name squashed or a nickname (set-lookup.ts), whatever its capitals. A set the set list
+// doesn't have finds nothing, with no warning, as on Scryfall.
 export const setWords: WordGroup = {
   conditions: {
     s: setCodeCondition,
     cn: collectorNumberCondition,
-    st: setTypeCondition,
-    oracleid: oracleIdCondition,
+    st: (term) => setTypeIs(canonicalValue("st", term.value)!),
+    oracleid: (term) =>
+      sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`,
+    b: blockCondition,
+    g: setGroupCondition,
+    in: (term) => cardsWhose(sql`bool_or(${printedIn(term)})`),
+  },
+  checks: {
+    in: (term) => setCheck(asRead(term), term.value),
   },
 };
 
@@ -32,12 +44,8 @@ function setCodeCondition(term: Term): SQL {
 
 const setValueAsRead = (typed: string): string => foldAeLigature(valueAsRead("s", typed));
 
-// The printings in any of these sets of an s: value, each read without the marks s:
-// drops, whatever its capitals: by its code, its name squashed or one of Scryfall's
-// nicknames, as `b:` and `g:` name one (set-lookup.ts; Scryfall's s:zendikar finds zen's
-// printings, and s:zendi nothing). A set code no printing has finds nothing, with no
-// warning, as on Scryfall (`t:pest or s:zzz` finds the 8 Pests; all Oct 30, 2026). Each
-// way of naming a set is one list, compared once (LOC-155).
+// The printings in any of the sets an s: value names, each read without the marks s:
+// drops. Each way of naming a set is one list, compared once (LOC-155).
 function setsNamedBy(typed: readonly string[]): SQL {
   const values = typed.map(setValueAsRead);
   const codes = sql.join(
@@ -79,23 +87,12 @@ export function anyPrintingInSetsNamedByCode(
   )`;
 }
 
-// `cn` compares numbers when its value is a plain number, as Scryfall does (Oct 30,
-// 2026; research note §2): a collector number's number is every digit in it, joined
-// (s:unh cn=104 finds 104 and 104★, s:pjsc cn=20251 finds 2025-1), or 0 when it has
-// none (!"Viscera Seer" s:sld cn>=0 finds VS). A lone star, X, Y or Z is 0 (t:creature
-// date<2026-11-01 cn=x and cn=* find Viscera Seer alone, Nov 24, 2026, and cn=y and
-// cn=z too, Nov 27, 2026; LOC-142). Any other value, or one in quotes, matches the
-// whole collector number with : or =, whatever its capitals (s:unh cn:"104★" finds
-// 104★ alone, s:pbro cn:"105S" finds 105s), with its escapes read (escapesAsRead:
-// s:pbro cn:"105\S" and cn:\105s find 105s, and s:dmu cn:"1\\0" nothing; Nov 27,
-// 2026). With any other comparison the engine searches such a
-// value as a name word (asNameWord in the words module), in quotes or not: s:unh cn>abc
-// and cn>="104" find nothing, with no warning, as no name holds "cnabc" or "cn=104", and
-// t:creature date<2026-11-01 cn>"ish" and cn>ish find Arctic Nishoba (Nov 26 and 27,
-// 2026; LOC-69). A plain number may have a minus sign or decimals, but not a plus sign:
-// s:unh cn>-1 finds the whole set, s:unh cn=5.0 finds 5, and s:unh cn=+5 nothing. A
-// stat's name compares the number with each face's stat: Scryfall's t:creature
-// date<2026-11-01 cn:tou finds 195 cards, as ours does (Nov 24, 2026).
+// `cn` compares numbers when its value is a plain number, as Scryfall does: a collector
+// number's number is every digit in it, joined, or 0 when it has none. A lone star, X, Y
+// or Z is 0 (LOC-142). Any other value, or one in quotes, matches the whole collector
+// number with : or =, whatever its capitals, with its escapes read (escapesAsRead). With
+// any other comparison the engine searches such a value as a name word (asNameWord;
+// LOC-69).
 function collectorNumberCondition(term: Term): SQL {
   const number = collectorNumberCompared(term);
   if (number) return compared(collectorNumberValue, term.comparison, number);
@@ -112,13 +109,61 @@ export function collectorNumberCompared(term: Term): StatValue | undefined {
 
 const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.collectorNumber}, '[^0-9]', '', 'g'), '')::numeric, 0)`;
 
-// `st:core` finds the printings whose set has that set type, by any spelling the words
-// module takes for it (Scryfall's st:dueldeck and st:duel-deck find what st:duel_deck
-// does; Oct 30 and Nov 23, 2026).
-function setTypeCondition(term: Term): SQL {
-  return setTypeIs(canonicalValue("st", term.value)!);
+// `b:wwk` finds the printings of every set in Worldwake's block. A set in no block stands
+// for itself and its parent, but not its children, as on Scryfall.
+export function blockCondition(term: Term): SQL {
+  return setsOf(
+    [term.value],
+    sql`${member.blockCode} = ${named.blockCode}
+      OR (${named.blockCode} IS NULL AND ${member.code} IN (${named.code}, ${named.parentSetCode}))`,
+  );
 }
 
-function oracleIdCondition(term: Term): SQL {
-  return sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`;
+// `g:ecc` finds the set, its parent, its siblings and its children, but neither a
+// grandchild nor a grandparent, as on Scryfall.
+export function setGroupCondition(term: Term): SQL {
+  return setsOf(
+    [term.value],
+    sql`${member.code} IN (${named.code}, ${named.parentSetCode})
+      OR ${member.parentSetCode} IN (${named.code}, ${named.parentSetCode})`,
+  );
+}
+
+// in: (#124) finds the cards that ever had a printing in a set, a set type, a game or at
+// a rarity, on every printing of the card, whatever the rest of the search matches. Its
+// value is read without underscores and hyphens, whatever it names.
+function asRead(term: Term): Term {
+  return { ...term, value: valueAsRead(term.word, term.value) };
+}
+
+// A set by its code or whole name comes first, as Scryfall's in:planechase is the set
+// named Planechase, not st:planechase. Then a game, set type or rarity.
+function printedIn(typed: Term): SQL {
+  const term = asRead(typed);
+  const inSet = setsOf([term.value], sql`${member.code} = ${named.code}`);
+  const other = otherPlace(term);
+  if (other === undefined) return inSet;
+  return sql`CASE WHEN ${aSetNamed(term.value)} THEN ${inSet} ELSE ${other} END`;
+}
+
+function otherPlace(term: Term): SQL | undefined {
+  const place = placeNamed(term.value);
+  if (place === undefined) return undefined;
+  if ("game" in place) return sql`${cardPrinting.games} ? ${place.game}`;
+  if ("setType" in place) return setTypeIs(place.setType);
+  return sql`${cardPrinting.rarity} = ${place.rarity} AND NOT ${rarityLeftOut}`;
+}
+
+// The printings whose rarity in: leaves out, as Scryfall's does: those in promo,
+// masterpiece, From the Vault and memorabilia sets, and in Secret Lair Drop.
+const rarityLeftOut = sql`(${cardPrinting.setCode} = 'sld' OR ${setTypeIs(...LEFT_OUT_SET_TYPES)})`;
+
+// Any other value must be a set's code or whole name, as for s:. Scryfall finds nothing
+// for in:zzz, with no warning; we ignore it with one.
+function setCheck(term: Term, typed: string): ValueCheck | undefined {
+  if (placeNamed(term.value) !== undefined) return undefined;
+  return {
+    known: aSetNamed(term.value),
+    reason: `in: "${typed}" isn't a set, set type, game, rarity or language`,
+  };
 }
