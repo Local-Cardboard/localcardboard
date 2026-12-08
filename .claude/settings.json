@@ -16,6 +16,7 @@
       "Bash(gh pr view *)"
     ],
     "deny": [
+      "Bash(gh auth *)",
       "Read(./.env)",
       "Read(./.env.local)",
       "Read(./secrets/**)",

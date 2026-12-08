@@ -73,7 +73,12 @@ describe("the agents' settings", () => {
     );
     expect(settings.autoMemoryEnabled).toBe(false);
     expect(settings.permissions.deny).toEqual(
-      expect.arrayContaining(["Read(./.env)", "Read(./.env.local)", "Read(./secrets/**)"]),
+      expect.arrayContaining([
+        "Bash(gh auth *)",
+        "Read(./.env)",
+        "Read(./.env.local)",
+        "Read(./secrets/**)",
+      ]),
     );
   });
 
