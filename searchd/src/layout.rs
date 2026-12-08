@@ -101,6 +101,7 @@ sections! {
         p_f_tou: i32 = "p.f_tou",
         p_f_loy: i32 = "p.f_loy",
         p_f_cost: i32 = "p.f_cost",
+        p_f_perm_cost: i32 = "p.f_perm_cost",
         p_games: i32 = "p.games",
         p_exact_names: i32 = "p.exact_names",
         p_flavor_present: u8 = "p.flavor_present",

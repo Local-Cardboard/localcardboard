@@ -29,18 +29,18 @@ export class DaemonConnection {
   ) {}
 
   async call(body: Record<string, unknown>, waitMs: number): Promise<Reply> {
-    const socket = await (this.opening ??= this.open());
+    const until = performance.now() + waitMs;
+    const late = () => new Error(`the search daemon didn't answer in ${Math.round(waitMs)} ms`);
+    const socket = await within((this.opening ??= this.open()), waitMs, late);
     if (socket !== this.socket) throw new Error("the search daemon closed the connection");
+    const leftMs = until - performance.now();
+    if (leftMs <= 0) throw late();
     const id = this.nextId++;
     const json = Buffer.from(JSON.stringify({ id, ...body }), "utf8");
     const head = Buffer.alloc(4);
     head.writeUInt32LE(json.length, 0);
     return new Promise<Reply>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.settle(id)?.reject(
-          new Error(`the search daemon didn't answer in ${Math.round(waitMs)} ms`),
-        );
-      }, waitMs);
+      const timer = setTimeout(() => this.settle(id)?.reject(late()), leftMs);
       if (this.waiting.size === 0) socket.ref();
       this.waiting.set(id, { resolve, reject, timer });
       socket.write(Buffer.concat([head, json]));
@@ -128,6 +128,23 @@ export class DaemonConnection {
     for (const id of [...this.waiting.keys()]) this.settle(id)?.reject(error);
     this.onClose();
   }
+}
+
+export function within<T>(promise: Promise<T>, waitMs: number, late: () => Error): Promise<T> {
+  if (waitMs <= 0) return Promise.reject(late());
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(late()), waitMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function isReply(value: unknown): value is Reply {

@@ -1,13 +1,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { snapshotPlan } from "@/db/search/closed-sql";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { DaemonConnection } from "@/db/search/daemon-connection";
-import { search, searchWithTimeLimit, type SearchRequest } from "@/db/search/engine";
+import { daemonWords } from "@/db/search/daemon-search";
+import { search, searchWithTimeLimit, WORD_GROUPS, type SearchRequest } from "@/db/search/engine";
 import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
@@ -143,6 +146,81 @@ describe("with a socket no daemon listens on", () => {
   });
 });
 
+describe("with a daemon that takes requests and never answers", () => {
+  it("falls back to Postgres before the daemon sends its tables", async () => {
+    await withSilentDaemon(false, async () => {
+      const request = { text: "sol ring", area: tulsaArea };
+      const found = await searchWithTimeLimit(database.db, request, 800);
+      expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
+      expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
+    });
+  });
+
+  it("falls back to Postgres after the daemon sends its tables", async () => {
+    await withSilentDaemon(true, async () => {
+      const request = { text: "sol ring", area: tulsaArea };
+      const found = await searchWithTimeLimit(database.db, request, 800);
+      expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
+      expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
+    });
+  });
+
+  it("falls back to Postgres for a suggestion in its 200 ms", async () => {
+    await withSilentDaemon(true, async () => {
+      const answer = await suggestAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+      expect(answer).toEqual({
+        caching: "public, max-age=3600",
+        body: await fromPostgres(() => suggest(database.db, "sol")),
+      });
+      expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+    });
+  });
+
+  it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    const request = { text: "sol ring", area: tulsaArea };
+    await withSilentDaemon(false, async () => {
+      await expect(searchWithTimeLimit(database.db, request, 100)).rejects.toThrow(
+        /^the search daemon didn't send its tables in \d+ ms$/,
+      );
+    });
+    await withSilentDaemon(true, async () => {
+      const didntAnswer = /^the search daemon didn't answer in \d+ ms$/;
+      await expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer);
+      await expect(searchWithTimeLimit(database.db, request, 100)).rejects.toThrow(didntAnswer);
+    });
+  });
+});
+
+describe("the search daemon", () => {
+  it("answers every word a word group answers", () => {
+    const words = daemonWords();
+    const closedKeys = snapshotPlan().terms.map(({ key }) => key);
+    const closedIs = (value: string) => closedKeys.includes(`is|:|${value}`);
+    const unanswered = WORD_GROUPS.flatMap((group) => [
+      ...Object.keys(group.conditions ?? {}).filter((word) =>
+        words.closedWords.has(word)
+          ? !closedKeys.some((key) => key.startsWith(`${word}|`))
+          : !words.conditions.has(word),
+      ),
+      ...Object.keys(group.copyConditions ?? {}).filter((word) => !words.copyWords.has(word)),
+      ...Object.keys(group.isWords ?? {})
+        .filter((value) => !closedIs(value))
+        .map((value) => `is:${value}`),
+      ...Object.keys(group.copyIsWords ?? {})
+        .filter((value) => !words.copyIsWords.has(value) || !closedIs(value))
+        .map((value) => `is:${value}`),
+      ...Object.keys(group.checks ?? {})
+        .filter((word) => !words.checks.has(word))
+        .map((word) => `${word}: check`),
+      ...Object.keys(group.keptWarnings ?? {})
+        .filter((word) => !words.keptWarnings.has(word))
+        .map((word) => `${word}: warning`),
+    ]);
+    expect(unanswered).toEqual([]);
+  });
+});
+
 describe("with a socket named by digits alone", () => {
   it("looks for a socket file of that name, never a TCP port", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "12345");
@@ -191,6 +269,24 @@ const SEARCHES: SearchRequest[] = [
   { text: "mv<=9 order:name direction:desc", page: 1, pageSize: 2 },
   { text: "mv<=9 order:name direction:desc", page: 2, pageSize: 2 },
   { text: "mv<=9 order:name direction:asc", page: 2, pageSize: 2 },
+  { text: "devotion:u" },
+  { text: "devotion=uu" },
+  { text: "devotion<r" },
+  { text: "devotion:{u/b}" },
+  { text: "-devotion:r" },
+  { text: "edhrec<100" },
+  { text: "edhrec>=1000" },
+  { text: "-edhrec<1" },
+  { text: "edhrec>pow" },
+  { text: "mv=1.00000000000000001" },
+  { text: "mv>1.00000000000000001" },
+  { text: "mv<1.00000000000000001" },
+  { text: "mv!=1.00000000000000001" },
+  { text: "mv=0.99999999999999999" },
+  { text: "mv=1.00000000000000000" },
+  { text: "shopprice=2.50000000000000001", area: tulsaArea },
+  { text: "shopprice<2.50000000000000001", area: tulsaArea },
+  { text: "shopprice=2.50", area: tulsaArea },
 ];
 
 const SUGGESTIONS = [
@@ -317,6 +413,53 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
     });
   },
 );
+
+const TABLES = {
+  timeZone: "America/Chicago",
+  sets: { code: [], squashed: [], type: [], released: [], blockCode: [], parent: [], current: [] },
+  keywords: [],
+  cardTypes: [],
+  shops: { slug: [], name: [], lat: [], lng: [], listed: [] },
+  closedKeys: [],
+  printingSetCodes: [],
+  extraSetCodes: [],
+};
+
+let silentDaemons = 0;
+
+async function withSilentDaemon(sendsTables: boolean, work: () => Promise<void>) {
+  const socket = `@lcb-search-test-silent-${process.pid}-${(silentDaemons += 1)}`;
+  const connections = new Set<Socket>();
+  const server = createServer((connection) => {
+    connections.add(connection);
+    let held = Buffer.alloc(0);
+    connection.on("data", (chunk: Buffer) => {
+      held = Buffer.concat([held, chunk]);
+      while (held.length >= 4 && held.length >= 4 + held.readUInt32LE(0)) {
+        const end = 4 + held.readUInt32LE(0);
+        const { id, op } = JSON.parse(held.toString("utf8", 4, end)) as { id: number; op: string };
+        held = held.subarray(end);
+        if (sendsTables && op === "meta") {
+          const reply = Buffer.from(JSON.stringify({ id, ok: true, generation: 1, meta: TABLES }));
+          const head = Buffer.alloc(4);
+          head.writeUInt32LE(reply.length, 0);
+          connection.write(Buffer.concat([head, reply]));
+        }
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(`\0${socket.slice(1)}`, resolve));
+  vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await work();
+  } finally {
+    warn.mockRestore();
+    closeSearchDaemons();
+    for (const connection of connections) connection.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
 
 async function answering(socket: string): Promise<void> {
   const connection = new DaemonConnection(socket, () => {});

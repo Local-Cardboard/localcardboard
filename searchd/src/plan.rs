@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Result, bail};
 
@@ -29,6 +29,22 @@ pub struct Queries {
     pub tags: String,
     pub taggings: String,
     pub card_names: String,
+    #[serde(flatten)]
+    pub stock: StockQueries,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockQueries {
+    pub shops: String,
+    pub lines: String,
+}
+
+#[derive(Deserialize)]
+pub struct StockPlan {
+    pub version: u32,
+    #[serde(flatten)]
+    pub queries: StockQueries,
 }
 
 #[derive(Deserialize)]
@@ -37,17 +53,31 @@ pub struct Term {
     pub sql: String,
 }
 
+fn read_text(path: &Path) -> Result<String> {
+    if path == Path::new("-") {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        Ok(text)
+    } else {
+        Ok(std::fs::read_to_string(path)?)
+    }
+}
+
 impl Plan {
     pub fn read(path: &Path) -> Result<Plan> {
-        let mut text = String::new();
-        if path == Path::new("-") {
-            std::io::stdin().read_to_string(&mut text)?;
-        } else {
-            text = std::fs::read_to_string(path)?;
-        }
-        let plan: Plan = serde_json::from_str(&text)?;
+        let plan: Plan = serde_json::from_str(&read_text(path)?)?;
         if plan.version != 1 {
             bail!("plan version {} isn't 1", plan.version);
+        }
+        Ok(plan)
+    }
+}
+
+impl StockPlan {
+    pub fn read(path: &Path) -> Result<StockPlan> {
+        let plan: StockPlan = serde_json::from_str(&read_text(path)?)?;
+        if plan.version != 1 {
+            bail!("stock plan version {} isn't 1", plan.version);
         }
         Ok(plan)
     }

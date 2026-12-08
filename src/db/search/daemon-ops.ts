@@ -51,15 +51,14 @@ export const CLOSED_WORDS = new Set([
 
 export const NULL_DAY = -2147483648;
 
-const COPY_IS = new Set(["foil", "nonfoil", "etched"]);
+export const COPY_IS = new Set(["foil", "nonfoil", "etched"]);
+export const COPY_WORDS = new Set(["usd", "shopprice", "lang", "shop"]);
 const TEXT_WORDS = new Set(["o", "fo", "ft", "t", "a", "kw", "wm", "name"]);
 
 export const constant = (v: number): Op => ({ op: "const", v });
 
-const jsonNumber = (x: number): number | string => (Number.isFinite(x) ? x : String(x));
-
 export function numberOrStat(value: StatValue): Op {
-  return value.kind === "number" ? { n: jsonNumber(Number(value.number)) } : { stat: value.stat };
+  return value.kind === "number" ? { n: value.number } : { stat: value.stat };
 }
 
 export function numberOp(col: string, cmp: Comparison, value: StatValue): Op {
@@ -181,11 +180,7 @@ export function copyWordOf(term: Term): string | undefined {
     const v = canonicalValue("is", term.value);
     return v !== undefined && COPY_IS.has(v) ? "is" : undefined;
   }
-  return ["usd", "shopprice", "lang", "shop"].includes(term.word) ? term.word : undefined;
-}
-
-export function collectorNumberCompared(term: Term): boolean {
-  return term.form === "plain" && readNumberValue(term.value).ok;
+  return COPY_WORDS.has(term.word) ? term.word : undefined;
 }
 
 export function otherPlaceNamed(term: Term): boolean {

@@ -157,9 +157,12 @@ impl Work<'_> {
             ),
             Task::CardTypes => Done::CardTypes(texts(transaction, &queries.card_types)?),
             Task::Keywords => Done::Keywords(texts(transaction, &queries.keywords)?),
-            Task::Stock => {
-                Done::Stock(Box::new(stock::read(transaction, self.sids, self.words())?))
-            }
+            Task::Stock => Done::Stock(Box::new(stock::read(
+                transaction,
+                &queries.stock,
+                self.sids,
+                self.words(),
+            )?)),
         })
     }
 

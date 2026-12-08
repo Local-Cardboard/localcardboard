@@ -246,6 +246,7 @@ pub fn read_printings(
                 f_tou,
                 f_loy,
                 f_cost,
+                f_perm_cost,
                 games,
                 illus,
                 exact_names,
@@ -309,6 +310,7 @@ pub fn read_printings(
                     "f_tou",
                     "f_loy",
                     "f_cost",
+                    "f_perm_cost",
                     "games",
                     "illus",
                     "exact_names",
@@ -437,6 +439,8 @@ pub fn read_printings(
             c.p_f_loy.push(number_tuple(numbers, texts(f_loy)?)?);
             c.p_f_cost
                 .push(string_tuple(strings, tuples, texts(f_cost)?));
+            c.p_f_perm_cost
+                .push(string_tuple(strings, tuples, texts(f_perm_cost)?));
             c.p_games.push(string_tuple(strings, tuples, texts(games)?));
             for picture in db::get::<Vec<Option<Uuid>>>(row, illus)?
                 .into_iter()

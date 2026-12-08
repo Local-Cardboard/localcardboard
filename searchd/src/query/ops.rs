@@ -1,5 +1,8 @@
+use std::cmp::Ordering;
+
 use serde_json::Value;
 
+use super::decimal::ExactNumber;
 use super::matcher::Matcher;
 use super::{Q, Res, Stop, fail, flag, need, need_arr, need_num, need_str, number};
 use crate::loaded;
@@ -39,6 +42,18 @@ impl Cmp {
             Cmp::Ge => a >= b,
         }
     }
+
+    #[inline]
+    pub fn test_ord(self, ord: Ordering) -> bool {
+        match self {
+            Cmp::Eq => ord.is_eq(),
+            Cmp::Ne => ord.is_ne(),
+            Cmp::Lt => ord.is_lt(),
+            Cmp::Le => ord.is_le(),
+            Cmp::Gt => ord.is_gt(),
+            Cmp::Ge => ord.is_ge(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,7 +87,7 @@ pub struct By {
 
 #[derive(Clone, Copy)]
 pub enum Against {
-    Number(f64),
+    Number(ExactNumber),
     Stat(Side),
 }
 
@@ -81,7 +96,7 @@ impl By {
         let cmp = Cmp::read(j.get("cmp"))?;
         let against = match j.get("stat").and_then(Value::as_str) {
             Some(_) => Against::Stat(Side::read(j.get("stat"))?),
-            None => Against::Number(number(j.get("n"))?),
+            None => Against::Number(ExactNumber::read(j.get("n"))?),
         };
         Ok(By { cmp, against })
     }
@@ -97,6 +112,7 @@ pub enum NumCol {
     Sets,
     PaperSets,
     Illustrations,
+    Edhrec,
 }
 
 pub type Table = Box<[bool; 256]>;
@@ -145,6 +161,11 @@ pub enum Op<'a> {
         cmp: Cmp,
         generic: u128,
         symbols: Vec<(Vec<u8>, i64)>,
+    },
+    Devotion {
+        cmp: Cmp,
+        mask: u8,
+        count: i64,
     },
     Side {
         side: Side,
@@ -227,6 +248,27 @@ fn table(v: Option<&Value>) -> Res<Table> {
 
 fn int(v: f64) -> i64 {
     v as i64
+}
+
+pub fn colour_bit(b: u8) -> u8 {
+    match b {
+        b'W' => 1,
+        b'U' => 2,
+        b'B' => 4,
+        b'R' => 8,
+        b'G' => 16,
+        _ => 0,
+    }
+}
+
+fn colour_mask(colours: &str) -> Res<u8> {
+    if colours.is_empty() {
+        return fail("devotion colours missing");
+    }
+    colours.bytes().try_fold(0, |mask, c| match colour_bit(c) {
+        0 => fail("unknown devotion colour"),
+        bit => Ok(mask | bit),
+    })
 }
 
 fn mask(items: &[Value], size: usize, what: &str) -> Res<Vec<bool>> {
@@ -355,6 +397,11 @@ impl<'a> Op<'a> {
                     symbols,
                 }
             }
+            "devotion" => Op::Devotion {
+                cmp: Cmp::read(j.get("cmp"))?,
+                mask: colour_mask(need_str(j, "colours")?)?,
+                count: int(need_num(j, "count")?),
+            },
             "side" => Op::Side {
                 side: Side::read(j.get("side"))?,
                 by: By::read(j)?,
@@ -373,6 +420,7 @@ impl<'a> Op<'a> {
                     "setCount" => NumCol::Sets,
                     "paperSetCount" => NumCol::PaperSets,
                     "illustrationCount" => NumCol::Illustrations,
+                    "edhrec" => NumCol::Edhrec,
                     _ => return fail("unknown number column"),
                 },
                 by: By::read(j)?,

@@ -360,6 +360,12 @@ function countingLines(printings: SQL, area: Area | undefined, columns: SQL): SQ
     FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
 }
 
+// The stock lines in stock, as the search daemon's snapshot holds them (decision 159).
+export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} AS scryfall_id,
+  ${stockLine.shopId} AS shop_id, ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
+  ${stockLine.shopPrice}::text AS price
+  FROM ${stockLine} WHERE ${stockLine.inStock}`;
+
 // The counted shops' IDs as one list, so stock_line's pages are read once for all of
 // them: joined shop by shop, each of Tulsa's 16 shops read most of its pages again
 // (game:paper unique:art read 18,805 blocks of a 2,194-page table). EXISTS skips the

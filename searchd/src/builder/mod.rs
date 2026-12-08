@@ -195,6 +195,7 @@ pub fn build(options: &Options) -> Result<Report> {
         "closedKeys": plan.terms.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
         "printingSetCodes": assembled.printing_set_codes,
         "extraSetCodes": assembled.extra_set_codes,
+        "stockQueries": plan.queries.stock,
     });
     meta["shops"] = stock.shops_json;
     let mut counts = assembled.counts;

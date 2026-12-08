@@ -35,6 +35,12 @@ export function readFoundShop({ distanceMiles, ...found }: FoundShopJson): Found
 
 export const countedShopOrder: SQL = sql`distance_miles, slug`;
 
+// Every shop, as the search daemon's snapshot holds them (decision 159).
+export const snapshotShopsQuery: SQL = sql`SELECT ${shop.id} AS id, ${shop.slug} AS slug,
+  ${shop.name} AS name, ST_Y(${shop.location}::geometry) AS lat,
+  ST_X(${shop.location}::geometry) AS lng, ${shop.listed} AS listed
+  FROM ${shop} ORDER BY ${shop.id}`;
+
 export function countedShops({ area, name }: CountedShopFilter = {}): SQL {
   return shopsWhere(area, area && inArea(shop.location, area), name);
 }

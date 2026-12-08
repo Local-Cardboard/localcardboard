@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use bytemuck::Pod;
 use memmap2::MmapMut;
@@ -15,6 +16,9 @@ use super::{
 };
 use crate::geo;
 use crate::json_out;
+
+/// As long as Postgres gives a did-you-mean (SUGGESTION_TIME_LIMIT_MS in names.ts).
+const DYM_TIME_LIMIT: Duration = Duration::from_secs(1);
 
 macro_rules! put {
     ($out:expr, $($arg:tt)*) => {
@@ -677,7 +681,18 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         && total == 0
         && left_out == 0
     {
-        did_you_mean(q, dym, &leaves, &allowed, out)?;
+        let mark = out.len();
+        let capped = q.clock.capped(DYM_TIME_LIMIT);
+        let clock = std::mem::replace(&mut q.clock, capped);
+        let suggested = did_you_mean(q, dym, &leaves, &allowed, out);
+        q.clock = clock;
+        match suggested {
+            Err(Stop::TimedOut) => {
+                out.truncate(mark);
+                out.extend_from_slice(b",\"dym\":null");
+            }
+            other => other?,
+        }
     }
     Ok(())
 }
@@ -689,6 +704,9 @@ fn did_you_mean(
     allowed: &Rc<Bits>,
     out: &mut Vec<u8>,
 ) -> Res<()> {
+    if q.clock.expired() {
+        return Err(Stop::TimedOut);
+    }
     let c = q.c;
     let mut every = allowed.clone();
     let mut some_has_all = true;
@@ -743,6 +761,7 @@ fn did_you_mean(
     out.extend_from_slice(b",\"dym\":[");
     let mut listed = 0;
     for i in 0..q.n {
+        q.clock.tick()?;
         let folded = c.p_folded_name[i];
         if folded < 0 || passes.get(folded as usize) != Some(true) || !get(allowed, i) {
             continue;

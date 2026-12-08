@@ -158,8 +158,8 @@ export async function searchWithTimeLimit(
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
   const asked = { text, area, page, pageSize };
-  const fromDaemon = await throughDaemon(db, (daemon) =>
-    searchWithDaemon(daemon, asked, context.hiddenTags, deadline),
+  const fromDaemon = await throughDaemon(db, (daemon, reserveFallback) =>
+    searchWithDaemon(daemon, asked, context.hiddenTags, deadline, reserveFallback),
   );
   if (fromDaemon) return fromDaemon;
 

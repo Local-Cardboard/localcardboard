@@ -3,12 +3,8 @@ use serde_json::{Value, json};
 
 use crate::db::{self, Uuid};
 use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, StockSections};
+use crate::plan::StockQueries;
 use crate::{Result, bail};
-
-const SHOPS: &str = "SELECT id, slug, name, ST_Y(location::geometry) AS lat,
-  ST_X(location::geometry) AS lng, listed FROM shop ORDER BY id";
-const LINES: &str = "SELECT scryfall_id, shop_id, finish, lang, shop_price::text AS price
-  FROM stock_line WHERE in_stock";
 
 struct Shop {
     id: i32,
@@ -42,21 +38,29 @@ fn finish_bit(finish: &str) -> u8 {
     }
 }
 
-pub fn read(transaction: &mut Transaction<'_>, sids: &[[u8; 16]], words: usize) -> Result<Stock> {
+pub fn read(
+    transaction: &mut Transaction<'_>,
+    queries: &StockQueries,
+    sids: &[[u8; 16]],
+    words: usize,
+) -> Result<Stock> {
     let mut shops = Vec::new();
-    for row in transaction.query(SHOPS, &[])? {
+    for row in transaction.query(&queries.shops, &[])? {
+        let [id, slug, name, lat, lng, listed] =
+            db::columns(&row, ["id", "slug", "name", "lat", "lng", "listed"])?;
         shops.push(Shop {
-            id: db::get(&row, 0)?,
-            slug: db::get(&row, 1)?,
-            name: db::get(&row, 2)?,
-            lat: db::get(&row, 3)?,
-            lng: db::get(&row, 4)?,
-            listed: db::get(&row, 5)?,
+            id: db::get(&row, id)?,
+            slug: db::get(&row, slug)?,
+            name: db::get(&row, name)?,
+            lat: db::get(&row, lat)?,
+            lng: db::get(&row, lng)?,
+            listed: db::get(&row, listed)?,
         });
     }
     let mut lines: Vec<StockLine> = Vec::new();
     let mut at = None;
-    db::stream(transaction, "stock_cur", LINES, 4000, |row| {
+    let lines_sql = &queries.lines;
+    db::stream(transaction, "stock_cur", lines_sql, 4000, |row| {
         let [sid, shop, finish, lang, price] = *at.get_or_insert(db::columns(
             row,
             ["scryfall_id", "shop_id", "finish", "lang", "price"],

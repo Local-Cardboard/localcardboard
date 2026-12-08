@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::format::{self, Snapshot};
 use crate::layout::META_JSON;
+use crate::plan::{StockPlan, StockQueries};
 use crate::{Error, Result, bail, db, protocol, stock};
 
 #[derive(Serialize)]
@@ -22,23 +23,43 @@ pub struct Report {
     pub reloaded: Option<Value>,
 }
 
-pub fn update(url: &str, path: &Path, socket: Option<&Path>) -> Result<Report> {
+pub fn update(
+    url: &str,
+    path: &Path,
+    socket: Option<&Path>,
+    stock_sql: Option<&Path>,
+) -> Result<Report> {
     let started = Instant::now();
     let _lock = format::lock(path)?;
     let snapshot = Snapshot::open(path)?;
     let directory = snapshot.directory().clone();
     let sids: &[[u8; 16]] = snapshot.section("p.sid")?;
     let mut meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
+    let queries: StockQueries = match stock_sql {
+        Some(plan) => StockPlan::read(plan)?.queries,
+        None => serde_json::from_value(meta["stockQueries"].take()).map_err(|_| {
+            Error(format!(
+                "{} holds no stock queries: pass --stock-sql",
+                path.display()
+            ))
+        })?,
+    };
 
     let mut client = db::connect(url)?;
     let mut transaction = db::read_only(&mut client)?;
-    let stock = stock::read(&mut transaction, sids, directory.counts.words as usize)?;
+    let stock = stock::read(
+        &mut transaction,
+        &queries,
+        sids,
+        directory.counts.words as usize,
+    )?;
     transaction.commit()?;
     drop(client);
 
     let now = format::now_ms();
     let generation = now.max(directory.generation + 1);
     meta["shops"] = stock.shops_json;
+    meta["stockQueries"] = json!(queries);
     meta["generation"] = json!(generation);
     meta["stockAtMs"] = json!(now);
     let meta = serde_json::to_vec(&meta)?;

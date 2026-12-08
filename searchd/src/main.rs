@@ -51,6 +51,10 @@ enum Command {
         /// The daemon's socket, to tell it to map the new snapshot.
         #[arg(long)]
         socket: Option<PathBuf>,
+        /// The stock plan `stockPlan()` in closed-sql.ts makes, or - to read it from stdin.
+        /// Without it, the queries the snapshot was built with.
+        #[arg(long = "stock-sql")]
+        stock_sql: Option<PathBuf>,
     },
     /// Check a snapshot's checksums and tables, and print its counts.
     Check {
@@ -125,8 +129,10 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
             db,
             snapshot,
             socket,
+            stock_sql,
         } => {
-            let report = stock_update::update(&db, &snapshot, socket.as_deref())?;
+            let report =
+                stock_update::update(&db, &snapshot, socket.as_deref(), stock_sql.as_deref())?;
             serde_json::to_value(report)?
         }
         Command::Serve {

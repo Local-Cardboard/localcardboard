@@ -13,7 +13,7 @@ import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colour
 import { readDate } from "@/lib/search/dates";
 import { displayOptionsOf, type DisplayOptions } from "@/lib/search/display-options";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
-import { readManaCost } from "@/lib/search/mana";
+import { readDevotion, readManaCost } from "@/lib/search/mana";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readValue } from "@/lib/search/read";
 import {
@@ -40,6 +40,8 @@ import {
   compareSets,
   constant,
   copyWordOf,
+  COPY_IS,
+  COPY_WORDS,
   costOf,
   dayOfIso,
   F,
@@ -79,6 +81,7 @@ const FINISH_BIT: Record<string, number> = { nonfoil: 1, foil: 2, etched: 4 };
 const URZA = "urza";
 const FOUND_BY_URZA = ["urza's", "urzan"];
 const LEFT_OUT_SET_TYPES = new Set(["promo", "masterpiece", "from_the_vault", "memorabilia"]);
+const KEPT_WARNING_WORD = "shop";
 
 type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & { area?: Area };
 
@@ -87,10 +90,13 @@ export async function searchWithDaemon(
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
+  reserveFallback: boolean,
 ): Promise<SearchResult> {
   try {
-    return await daemon.withTables(deadline, (tables, send) =>
-      new Query(tables, send, hiddenTags, request.area).run(request),
+    return await daemon.withTables(
+      deadline,
+      (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
+      reserveFallback,
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;
@@ -118,6 +124,8 @@ interface Leaf {
   q?: Op;
 }
 type Node = { l: number; n: boolean } | { j: Join; n: boolean; c: Node[] };
+
+type TagCounts = Map<string, [number, number]>;
 
 interface TypedNames {
   words: Term[];
@@ -241,33 +249,33 @@ class Query {
       if (found === undefined) throw new Error(`the snapshot has no closed term ${key}`);
       return { op: "closed", k: found };
     }
-    const make = this.conditions[term.word];
+    const make = Query.conditions[term.word];
     if (!make) throw new Error(`the search daemon has no condition for ${term.word}:`);
-    return make(term);
+    return make(this, term);
   }
 
-  private readonly conditions: Record<string, (term: Term) => Op> = {
-    name: (t) => this.nameCondition(t),
-    t: (t) => this.typeCondition(t),
-    o: (t) => this.rulesTextCondition(t),
-    fo: (t) => this.rulesTextCondition(t),
-    ft: (t) => this.flavourTextCondition(t),
-    kw: (t) => {
+  static readonly conditions: Record<string, (query: Query, term: Term) => Op> = {
+    name: (q, t) => q.nameCondition(t),
+    t: (q, t) => q.typeCondition(t),
+    o: (q, t) => q.rulesTextCondition(t),
+    fo: (q, t) => q.rulesTextCondition(t),
+    ft: (q, t) => q.flavourTextCondition(t),
+    kw: (_, t) => {
       const folded = foldLettersAndDigits(nameLettersAsRead(t.value));
       if (folded === "") return constant(F);
       return { op: "strcol", col: "foldedKeywords", m: { k: "inc", s: `|${folded}|` } };
     },
-    a: (t) => {
+    a: (_, t) => {
       if (holdsControlCharacter(t.value)) return constant(F);
       return { op: "strcol", col: "foldedArtist", m: { k: "inc", s: foldName(t.value) } };
     },
-    artists: (t) => numberOp("artistCount", t.comparison, aNumber(t)),
-    wm: (t) => ({ op: "tupleHas", col: "watermarks", s: foldAeLigature(t.value).toLowerCase() }),
-    border: (t) => ({ op: "strcol", col: "border", m: { k: "eq", s: t.value.toLowerCase() } }),
-    c: (t) => this.colourCondition(t),
-    id: (t) => this.colourCondition(t),
-    produces: (t) => this.producedManaCondition(t),
-    m: (t) => {
+    artists: (_, t) => numberOp("artistCount", t.comparison, aNumber(t)),
+    wm: (_, t) => ({ op: "tupleHas", col: "watermarks", s: foldAeLigature(t.value).toLowerCase() }),
+    border: (_, t) => ({ op: "strcol", col: "border", m: { k: "eq", s: t.value.toLowerCase() } }),
+    c: (q, t) => q.colourCondition(t),
+    id: (q, t) => q.colourCondition(t),
+    produces: (q, t) => q.producedManaCondition(t),
+    m: (_, t) => {
       const wanted = readValue(readManaCost(t.value), "mana");
       return {
         op: "mana",
@@ -276,45 +284,47 @@ class Query {
         symbols: Object.entries(wanted.symbols),
       };
     },
-    mv: (t) => {
+    devotion: (_, t) => {
+      const { colours, count } = readValue(readDevotion(t.value), "devotion");
+      const cmp = t.comparison === ":" ? ">=" : t.comparison;
+      return { op: "devotion", cmp, colours: colours.join(""), count };
+    },
+    mv: (_, t) => {
       const value = readValue(readManaValue(t.value, t.comparison), "mana value");
       if (value.kind === "number" || value.kind === "stat")
         return sideOp("mv", value, t.comparison);
       return { op: "mvParity", rem: value.kind === "even" ? 0 : 1, neg: t.comparison === "!=" };
     },
-    pow: (t) => sideOp("pow", readValue(readStatValue(t.value, "pow"), "stat"), t.comparison),
-    tou: (t) => sideOp("tou", readValue(readStatValue(t.value, "tou"), "stat"), t.comparison),
-    loy: (t) => sideOp("loy", readValue(readStatValue(t.value, "loy"), "stat"), t.comparison),
-    pt: (t) => sideOp("pt", readValue(readStatValue(t.value, "pt"), "stat"), t.comparison),
-    year: (t) => {
+    pow: (_, t) => sideOp("pow", readValue(readStatValue(t.value, "pow"), "stat"), t.comparison),
+    tou: (_, t) => sideOp("tou", readValue(readStatValue(t.value, "tou"), "stat"), t.comparison),
+    loy: (_, t) => sideOp("loy", readValue(readStatValue(t.value, "loy"), "stat"), t.comparison),
+    pt: (_, t) => sideOp("pt", readValue(readStatValue(t.value, "pt"), "stat"), t.comparison),
+    year: (_, t) => {
       const year = readNumberValue(t.value);
       return year.ok ? numberOp("year", t.comparison, year.value) : constant(F);
     },
-    date: (t) => this.dateCondition(t),
-    cn: (t) => this.collectorNumberCondition(t),
-    s: (t) => this.setCodeCondition(t),
-    b: (t) =>
+    date: (q, t) => q.dateCondition(t),
+    cn: (q, t) => q.collectorNumberCondition(t),
+    s: (q, t) => q.setCodeCondition(t),
+    b: (q, t) =>
       setIn(
-        setsOf(this.tables.meta.sets, [t.value], (m, n) =>
-          blockRelated(this.tables.meta.sets, m, n),
-        ),
+        setsOf(q.tables.meta.sets, [t.value], (m, n) => blockRelated(q.tables.meta.sets, m, n)),
       ),
-    g: (t) =>
+    g: (q, t) =>
       setIn(
-        setsOf(this.tables.meta.sets, [t.value], (m, n) =>
-          groupRelated(this.tables.meta.sets, m, n),
-        ),
+        setsOf(q.tables.meta.sets, [t.value], (m, n) => groupRelated(q.tables.meta.sets, m, n)),
       ),
-    in: (t) => this.printedInCondition(t),
-    prints: (t) => numberOp("printCount", t.comparison, aNumber(t)),
-    paperprints: (t) => numberOp("paperPrintCount", t.comparison, aNumber(t)),
-    sets: (t) => numberOp("setCount", t.comparison, aNumber(t)),
-    papersets: (t) => numberOp("paperSetCount", t.comparison, aNumber(t)),
-    illustrations: (t) => numberOp("illustrationCount", t.comparison, aNumber(t)),
-    function: (t) => this.tagCondition("function", t),
-    art: (t) => this.tagCondition("art", t),
-    usdfoil: (t) => priceOp("priceFoil", t),
-    oracleid: (t) => ({ op: "oracleId", want: t.value.toLowerCase() }),
+    in: (q, t) => q.printedInCondition(t),
+    prints: (_, t) => numberOp("printCount", t.comparison, aNumber(t)),
+    paperprints: (_, t) => numberOp("paperPrintCount", t.comparison, aNumber(t)),
+    sets: (_, t) => numberOp("setCount", t.comparison, aNumber(t)),
+    papersets: (_, t) => numberOp("paperSetCount", t.comparison, aNumber(t)),
+    illustrations: (_, t) => numberOp("illustrationCount", t.comparison, aNumber(t)),
+    edhrec: (_, t) => numberOp("edhrec", t.comparison, aNumber(t)),
+    function: (q, t) => q.tagCondition("function", t),
+    art: (q, t) => q.tagCondition("art", t),
+    usdfoil: (_, t) => priceOp("priceFoil", t),
+    oracleid: (_, t) => ({ op: "oracleId", want: t.value.toLowerCase() }),
   };
 
   private nameCondition(term: Term): Op {
@@ -571,7 +581,7 @@ class Query {
       const found = reply.problems as (string | null)[];
       [...patterns.keys()].forEach((term, k) => found[k] && problems.set(term, found[k]));
     }
-    const tagCounts = new Map<string, [number, number]>();
+    const tagCounts: TagCounts = new Map();
     if (tagKeys.length > 0) {
       const reply = await this.send({ op: "tags", keys: tagKeys, hidden: this.hiddenTags });
       (reply.counts as [number, number][]).forEach((count, k) => tagCounts.set(tagKeys[k]!, count));
@@ -583,58 +593,48 @@ class Query {
         if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
         continue;
       }
-      const unknown = this.checks(asNameWord(term) ?? term, tagCounts).find(
-        (check) => !check.known,
-      );
+      const searched = asNameWord(term) ?? term;
+      const checks = Query.checks[searched.word]?.(this, searched, tagCounts) ?? [];
+      const unknown = checks.find((check) => !check.known);
       if (unknown) term.treatment = { kind: "unknown", reason: unknown.reason };
     }
   }
 
-  private checks(term: Term, tagCounts: Map<string, [number, number]>) {
-    switch (term.word) {
-      case "kw": {
-        const folded = foldLettersAndDigits(nameLettersAsRead(term.value));
-        const known =
-          !holdsControlCharacter(term.value) && folded !== "" && this.tables.keywords.has(folded);
-        return [{ known, reason: `unknown keyword "${term.value}"` }];
-      }
-      case "date": {
-        if (
-          readDate(term.value) !== undefined ||
-          ["now", "today"].includes(term.value.toLowerCase())
-        ) {
-          return [];
-        }
-        const code = term.value.toLowerCase();
-        const sets = this.tables.meta.sets;
-        const known = sets.code.some((c, k) => c === code && sets.current[k] === 1);
-        return [{ known, reason: `date: "${term.value}" isn't a date or a set code` }];
-      }
-      case "in": {
-        const asRead = { ...term, value: valueAsRead(term.word, term.value) };
-        if (otherPlaceNamed(asRead)) return [];
-        const reason = `in: "${term.value}" isn't a set, set type, game, rarity or language`;
-        return [{ known: aSetNamed(this.tables.meta.sets, asRead.value), reason }];
-      }
-      case "function":
-      case "art": {
-        const kind = term.word;
-        const [all, visible] = holdsControlCharacter(term.value)
-          ? [0, 0]
-          : (tagCounts.get(`${kind}|${squashTag(term.value)}`) ?? [0, 0]);
-        return [
-          { known: all > 0, reason: `no ${kind} tag is named "${term.value}"` },
-          { known: visible > 0, reason: `the ${kind} tag "${term.value}" is hidden` },
-        ];
-      }
-      default:
+  static readonly checks: Record<
+    string,
+    (query: Query, term: Term, tagCounts: TagCounts) => { known: boolean; reason: string }[]
+  > = {
+    kw: (q, term) => {
+      const folded = foldLettersAndDigits(nameLettersAsRead(term.value));
+      const known =
+        !holdsControlCharacter(term.value) && folded !== "" && q.tables.keywords.has(folded);
+      return [{ known, reason: `unknown keyword "${term.value}"` }];
+    },
+    date: (q, term) => {
+      if (
+        readDate(term.value) !== undefined ||
+        ["now", "today"].includes(term.value.toLowerCase())
+      ) {
         return [];
-    }
-  }
+      }
+      const code = term.value.toLowerCase();
+      const sets = q.tables.meta.sets;
+      const known = sets.code.some((c, k) => c === code && sets.current[k] === 1);
+      return [{ known, reason: `date: "${term.value}" isn't a date or a set code` }];
+    },
+    in: (q, term) => {
+      const asRead = { ...term, value: valueAsRead(term.word, term.value) };
+      if (otherPlaceNamed(asRead)) return [];
+      const reason = `in: "${term.value}" isn't a set, set type, game, rarity or language`;
+      return [{ known: aSetNamed(q.tables.meta.sets, asRead.value), reason }];
+    },
+    function: (_, term, tagCounts) => tagChecks("function", term, tagCounts),
+    art: (_, term, tagCounts) => tagChecks("art", term, tagCounts),
+  };
 
   private async keptWarnings(reading: SearchReading): Promise<SearchWarning[]> {
     const shopTerms = reading.terms.filter(
-      (term) => term.treatment.kind === "searched" && term.word === "shop",
+      (term) => term.treatment.kind === "searched" && term.word === KEPT_WARNING_WORD,
     );
     if (shopTerms.length > 0 && this.area && !this.metres) {
       const { lat, lng } = this.area.place;
@@ -672,6 +672,28 @@ class Query {
     if (folded === "") return undefined;
     return { words, leaves: words.map((w) => this.leaf(asNameWord(w) ?? w)), typed, folded };
   }
+}
+
+function tagChecks(kind: "function" | "art", term: Term, tagCounts: TagCounts) {
+  const [all, visible] = holdsControlCharacter(term.value)
+    ? [0, 0]
+    : (tagCounts.get(`${kind}|${squashTag(term.value)}`) ?? [0, 0]);
+  return [
+    { known: all > 0, reason: `no ${kind} tag is named "${term.value}"` },
+    { known: visible > 0, reason: `the ${kind} tag "${term.value}" is hidden` },
+  ];
+}
+
+// @internal
+export function daemonWords() {
+  return {
+    conditions: new Set(Object.keys(Query.conditions)),
+    closedWords: CLOSED_WORDS,
+    copyWords: COPY_WORDS,
+    copyIsWords: COPY_IS,
+    checks: new Set(Object.keys(Query.checks)),
+    keptWarnings: new Set([KEPT_WARNING_WORD]),
+  };
 }
 
 function suggestCorrection(

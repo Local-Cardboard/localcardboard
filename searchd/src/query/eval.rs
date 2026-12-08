@@ -2,8 +2,9 @@ use std::time::{Duration, Instant};
 
 use memchr::memmem;
 
+use super::decimal::ExactNumber;
 use super::matcher::{Matcher, matches, matches_raw};
-use super::ops::{Against, By, Cmp, LangFilter, NumCol, Op, Side};
+use super::ops::{Against, By, Cmp, LangFilter, NumCol, Op, Side, colour_bit};
 use super::{
     Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, Tri, and3, fail, get, ones, or3, set, tri,
 };
@@ -161,10 +162,44 @@ fn some_vs_stat(q: &Q, cmp: Cmp, stat: Side, i: usize, v: f64) -> bool {
 fn compare(q: &Q, by: &By, i: usize, v: Option<f64>) -> u8 {
     match (by.against, v) {
         (Against::Number(_), None) => NUL,
-        (Against::Number(n), Some(v)) => tri(by.cmp.test(v, n)),
+        (Against::Number(n), Some(v)) => tri(n.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o))),
         (Against::Stat(_), None) => F,
         (Against::Stat(stat), Some(v)) => tri(some_vs_stat(q, by.cmp, stat, i, v)),
     }
+}
+
+fn compare_cents(q: &Q, by: &By, i: usize, cents: i64) -> u8 {
+    if cents < 0 {
+        return F;
+    }
+    let holds = |n: ExactNumber| n.cmp_cents(cents).is_some_and(|o| by.cmp.test_ord(o));
+    tri(match by.against {
+        Against::Number(n) => holds(n),
+        Against::Stat(stat) => side_values(q, stat, i)
+            .as_slice()
+            .iter()
+            .any(|&o| holds(ExactNumber::of_f64(o))),
+    })
+}
+
+/// Counts the braced symbols holding one of the colours in `mask`, as Postgres's
+/// `regexp_count(cost, '\{[^}]*[colours][^}]*\}')` does.
+fn devotion_count(cost: &[u8], mask: u8) -> i64 {
+    let (mut count, mut at) = (0, 0);
+    while let Some(open) = memchr::memchr(b'{', &cost[at..]) {
+        let inside = at + open + 1;
+        let Some(close) = memchr::memchr(b'}', &cost[inside..]) else {
+            break;
+        };
+        if cost[inside..inside + close]
+            .iter()
+            .any(|&b| colour_bit(b) & mask != 0)
+        {
+            count += 1;
+        }
+        at = inside + close + 1;
+    }
+    count
 }
 
 fn count_of(p: &[u8], sym: &[u8]) -> usize {
@@ -270,6 +305,12 @@ fn num_col(q: &Q, col: NumCol, i: usize) -> Option<f64> {
         NumCol::Sets => f64::from(c.card_sets[card]),
         NumCol::PaperSets => f64::from(c.card_paper_sets[card]),
         NumCol::Illustrations => f64::from(c.card_illustrations[card]),
+        NumCol::Edhrec => {
+            if c.p_edhrec[i] < 0 {
+                return None;
+            }
+            f64::from(c.p_edhrec[i])
+        }
     })
 }
 
@@ -604,11 +645,34 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             q.scratch = scratch;
             r?
         }
+        Op::Devotion { cmp, mask, count } => {
+            let mut memo = Memo::new(q.tuples());
+            each(w, end, dom, |i| {
+                let t = c.p_f_perm_cost[i];
+                if t < 0 {
+                    return Ok(F);
+                }
+                let t = t as usize;
+                let v = match memo.get(t) {
+                    Some(v) => v,
+                    None => {
+                        let v = q.tuple(t).iter().any(|&id| {
+                            id >= 0
+                                && cmp
+                                    .test_ord(devotion_count(q.text(id as usize), *mask).cmp(count))
+                        });
+                        memo.put(t, v);
+                        v
+                    }
+                };
+                Ok(tri(v))
+            })?
+        }
         Op::Side { side, by } => each(w, end, dom, |i| {
             let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
                 !v.is_nan()
                     && match by.against {
-                        Against::Number(n) => by.cmp.test(v, n),
+                        Against::Number(n) => n.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o)),
                         Against::Stat(stat) => some_vs_stat(q, by.cmp, stat, i, v),
                     }
             });
@@ -621,7 +685,13 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             });
             Ok(tri(hit))
         })?,
-        Op::Num { col, by } => each(w, end, dom, |i| Ok(compare(q, by, i, num_col(q, *col, i))))?,
+        Op::Num { col, by } => each(w, end, dom, |i| {
+            Ok(match num_col(q, *col, i) {
+                // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.
+                None if *col == NumCol::Edhrec => F,
+                v => compare(q, by, i, v),
+            })
+        })?,
         Op::Date { cmp, first, last } => {
             let bound = if matches!(cmp, Cmp::Lt | Cmp::Ge) {
                 *first
@@ -699,14 +769,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 })?
             }
         }
-        Op::Price { col, by } => each(w, end, dom, |i| {
-            let cents = col[i];
-            Ok(if cents < 0 {
-                F
-            } else {
-                compare(q, by, i, Some(cents as f64 / 100.0))
-            })
-        })?,
+        Op::Price { col, by } => each(w, end, dom, |i| Ok(compare_cents(q, by, i, col[i])))?,
         Op::OracleId(want) => each(w, end, dom, |i| {
             Ok(tri(c.p_oracle_null[i] == 0
                 && want.is_some_and(|u| {
@@ -728,13 +791,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
 
 pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
     let (c, s) = (q.c, q.s);
-    let price = |by: &By, i: usize, cents: i64| -> u8 {
-        if cents < 0 {
-            F
-        } else {
-            compare(q, by, i, Some(cents as f64 / 100.0))
-        }
-    };
+    let price = |by: &By, i: usize, cents: i64| compare_cents(q, by, i, cents);
     each(q.wl, q.clock.deadline(), ldom, |l| {
         Ok(match op {
             Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
@@ -760,6 +817,23 @@ pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_devotion_as_postgres_does() {
+        let (w, u, b, r) = (1, 2, 4, 8);
+        assert_eq!(devotion_count(b"{1}{W}{W}", w), 2);
+        assert_eq!(devotion_count(b"{1}{W}{W}", u), 0);
+        assert_eq!(devotion_count(b"{W/U}{U}{2/U}", u), 3);
+        assert_eq!(devotion_count(b"{W/U}{U}", w | u), 2);
+        assert_eq!(devotion_count(b"{U/P}{B}", u | b), 2);
+        assert_eq!(devotion_count(b"{R}{R}{G}", r), 2);
+        assert_eq!(devotion_count(b"{{R}", r), 1);
+        assert_eq!(devotion_count(b"{2{R}{R}", r), 2);
+        assert_eq!(devotion_count(b"{2}{R", r), 0);
+        assert_eq!(devotion_count(b"R{2}", r), 0);
+        assert_eq!(devotion_count(b"", r), 0);
+        assert_eq!(devotion_count(b"{X}{r}", r), 0);
+    }
 
     #[test]
     fn stops_a_scan_past_its_deadline() {

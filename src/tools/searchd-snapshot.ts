@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
-import { snapshotPlan } from "@/db/search/closed-sql";
+import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import { getDatabaseUrl } from "@/lib/env";
 
 const BINARY = "searchd/target/release/lcb-search";
@@ -19,12 +19,12 @@ export function runSnapshot(argv: string[]): number {
   const databaseUrl = getDatabaseUrl();
   const socket = values.socket === undefined ? [] : ["--socket", values.socket];
   const [args, plan] = values["stock-only"]
-    ? [["update-stock", "--snapshot", values.out, ...socket], undefined]
+    ? [["update-stock", "--stock-sql", "-", "--snapshot", values.out, ...socket], stockPlan()]
     : [["build", "--closed-sql", "-", "--out", values.out, ...socket], snapshotPlan()];
   const run = spawnSync(values.binary, args, {
     env: { ...process.env, DATABASE_URL: databaseUrl },
-    input: plan && JSON.stringify(plan),
-    stdio: [plan ? "pipe" : "ignore", "inherit", "inherit"],
+    input: JSON.stringify(plan),
+    stdio: ["pipe", "inherit", "inherit"],
   });
   if (run.error && "code" in run.error && run.error.code === "ENOENT") {
     throw new Error(`${values.binary} isn't built: npm run searchd:build builds it`);

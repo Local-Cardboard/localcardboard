@@ -1,3 +1,4 @@
+pub mod decimal;
 pub mod eval;
 pub mod matcher;
 pub mod ops;
@@ -66,6 +67,17 @@ impl Clock {
 
     pub fn deadline(&self) -> Instant {
         self.deadline
+    }
+
+    pub fn capped(&self, limit: Duration) -> Clock {
+        Clock {
+            deadline: self.deadline.min(Instant::now() + limit),
+            ticks: 0,
+        }
+    }
+
+    pub fn expired(&self) -> bool {
+        Instant::now() > self.deadline
     }
 
     #[inline]

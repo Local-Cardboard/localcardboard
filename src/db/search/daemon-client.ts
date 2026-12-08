@@ -4,7 +4,7 @@ import { marksAsRead, nameLettersAsRead, nameWordAsMatched } from "@/db/fold";
 import { DeadlineExceeded, isTimedOut, type Db } from "@/db/query";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
-import { DaemonConnection, type Reply } from "./daemon-connection";
+import { DaemonConnection, within, type Reply } from "./daemon-connection";
 import { foldName, nameAsSpaced, type Meta } from "./daemon-ops";
 import type { NameRows } from "./suggest";
 
@@ -38,14 +38,24 @@ export class SearchDaemon {
     this.connection = new DaemonConnection(address, () => (this.tables = undefined));
   }
 
-  async withTables<T>(deadline: number, work: (tables: Tables, send: Send) => Promise<T>) {
+  async withTables<T>(
+    deadline: number,
+    work: (tables: Tables, send: Send) => Promise<T>,
+    reserveFallback: boolean,
+  ) {
     for (let attempt = 1; ; attempt++) {
-      if (deadline <= performance.now()) throw new DeadlineExceeded();
+      const remainingMs = deadline - performance.now();
+      if (remainingMs <= 0) throw new DeadlineExceeded();
       const reading = (this.tables ??= this.startReadTables());
-      const tables = await awaitBefore(reading, deadline);
+      const waitMs = reserveFallback ? remainingMs / 2 : remainingMs + ANSWER_GRACE_MS;
+      const tables = await within(
+        reading,
+        waitMs,
+        () => new Error(`the search daemon didn't send its tables in ${Math.round(waitMs)} ms`),
+      );
       const generation = tables.meta.generation;
       try {
-        return await work(tables, (body) => this.send(body, deadline, generation));
+        return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
       } catch (error) {
         if (!(error instanceof StaleGeneration)) throw error;
         if (this.tables === reading) this.tables = undefined;
@@ -60,7 +70,7 @@ export class SearchDaemon {
     this.connection.close();
   }
 
-  nameRows(deadline: number): NameRows {
+  nameRows(deadline: number, reserveFallback: boolean): NameRows {
     return async (text, joinedByOr, statement) => {
       const typed = nameLettersAsRead(text);
       const typedFolded = foldName(typed);
@@ -74,7 +84,8 @@ export class SearchDaemon {
         .map((word) => nameWordAsMatched(marksAsRead(word)))
         .filter((word) => /[^a-z0-9]/.test(word));
       const op = { op: "suggest", typedFolded, typedSpaced, readWords, markedWords, joinedByOr };
-      const reply = await this.send({ ...op, every: statement === "every" }, deadline);
+      const body = { ...op, every: statement === "every" };
+      const reply = await this.send(body, deadline, reserveFallback);
       const shared = {
         best_whole_key: reply.bestWholeKey as string,
         typo_keys: reply.typoKeys as string[],
@@ -110,7 +121,11 @@ export class SearchDaemon {
   }
 
   private async readTables(deadline: number): Promise<Tables> {
-    const reply = await this.send({ op: "meta" }, deadline);
+    const reply = await this.send({ op: "meta" }, deadline, false).catch((error: unknown) => {
+      if (!(error instanceof DeadlineExceeded)) throw error;
+      // A slow tables read is the daemon failing, not the search timing out, so callers fall back.
+      throw new Error(`the search daemon didn't send its tables in ${TABLES_TIME_LIMIT_MS} ms`);
+    });
     const meta = { ...(reply.meta as Meta), generation: String(reply.generation) };
     return {
       meta,
@@ -123,35 +138,30 @@ export class SearchDaemon {
     };
   }
 
-  private async send(body: Record<string, unknown>, deadline: number, generation?: string) {
+  private async send(
+    body: Record<string, unknown>,
+    deadline: number,
+    reserveFallback: boolean,
+    generation?: string,
+  ) {
     const timeLimitMs = deadline - performance.now();
     if (timeLimitMs <= 0) throw new DeadlineExceeded();
-    const request = { ...body, timeLimitMs, ...(generation !== undefined && { gen: generation }) };
-    const reply = await this.connection.call(request, timeLimitMs + ANSWER_GRACE_MS);
-    if (performance.now() >= deadline) throw new DeadlineExceeded();
+    const waitMs = reserveFallback ? timeLimitMs / 2 : timeLimitMs + ANSWER_GRACE_MS;
+    const daemonLimitMs = reserveFallback
+      ? waitMs - Math.min(ANSWER_GRACE_MS, waitMs / 5)
+      : timeLimitMs;
+    const request = {
+      ...body,
+      timeLimitMs: daemonLimitMs,
+      ...(generation !== undefined && { gen: generation }),
+    };
+    const reply = await this.connection.call(request, waitMs);
     if (reply.ok) return reply;
+    if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (reply.error === "stale generation") throw new StaleGeneration();
     if (reply.timedOut) throw new DeadlineExceeded();
     throw new Error(`the search daemon refused ${String(body.op)}: ${reply.error}`);
   }
-}
-
-function awaitBefore<T>(promise: Promise<T>, deadline: number): Promise<T> {
-  const remainingMs = deadline - performance.now();
-  if (remainingMs <= 0) return Promise.reject(new DeadlineExceeded());
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new DeadlineExceeded()), remainingMs);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
 }
 
 function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
@@ -185,14 +195,14 @@ let warnedAt = -Infinity;
 
 export async function throughDaemon<T extends object>(
   db: Db,
-  ask: (daemon: SearchDaemon) => Promise<T>,
+  ask: (daemon: SearchDaemon, reserveFallback: boolean) => Promise<T>,
 ): Promise<T | undefined> {
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   let daemon = daemons.get(settings.socket);
   if (!daemon) daemons.set(settings.socket, (daemon = new SearchDaemon(settings.socket)));
   try {
-    return await ask(daemon);
+    return await ask(daemon, settings.fallback === "postgres");
   } catch (error) {
     if (isTimedOut(error) || settings.fallback === "off") throw error;
     if (performance.now() - warnedAt >= WARN_EVERY_MS) {
@@ -207,4 +217,5 @@ export async function throughDaemon<T extends object>(
 export function closeSearchDaemons(): void {
   for (const daemon of daemons.values()) daemon.close();
   daemons.clear();
+  warnedAt = -Infinity;
 }

@@ -228,6 +228,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         card.p_f_flavor,
         card.p_watermarks,
         card.p_f_cost,
+        card.p_f_perm_cost,
         card.p_games,
         card.p_exact_names,
     ] {

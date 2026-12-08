@@ -9,6 +9,7 @@ use super::*;
 use crate::format::{self, Counts};
 use crate::layout::{CardSections, META_JSON, StockSections};
 use crate::protocol::{read_frame, write_frame};
+use crate::query::{Clock, Q, Stop, search};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -555,4 +556,43 @@ fn refuses_a_column_of_the_wrong_kind() {
     assert_eq!(reply["ok"], false, "{reply}");
     assert_eq!(reply["error"], "unknown tuple column", "{reply}");
     stop(server);
+}
+
+#[test]
+fn keeps_an_empty_search_when_did_you_mean_runs_out_of_time() {
+    let dir = Dir::new();
+    let snapshot = dir.0.join("s.bin");
+    empty_snapshot(&snapshot, 15);
+    let loaded = LoadedSnapshot::open(&snapshot).unwrap();
+    let (card, stock) = (loaded.cards().unwrap(), loaded.stock().unwrap());
+    let run = |words: Value, clock: Clock| {
+        let req = json!({
+            "today": 20000,
+            "leaves": [{ "p": { "op": "const", "v": 0 } }],
+            "tree": { "l": 0, "n": false },
+            "unique": "cards",
+            "order": "name",
+            "page": 1,
+            "pageSize": 10,
+            "unstocked": true,
+            "dym": { "words": words, "folded": "lightnig" },
+        });
+        let mut q = Q::new(&loaded, &card, &stock, &req, clock)?;
+        let mut out = b"{".to_vec();
+        search::search(&mut q, &req, &mut out)?;
+        out.push(b'}');
+        Ok::<Value, Stop>(serde_json::from_slice(&out).unwrap())
+    };
+    let expired = Clock::new(Duration::ZERO);
+    thread::sleep(Duration::from_millis(2));
+    let reply = run(json!([0]), expired).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["total"], 0, "{reply}");
+    assert_eq!(reply["leftOut"], 0, "{reply}");
+    assert_eq!(reply["dym"], Value::Null, "{reply}");
+    let malformed = run(json!([5]), Clock::new(Duration::from_secs(60)));
+    assert_eq!(
+        malformed.err(),
+        Some(Stop::Fail("dym word out of range".into()))
+    );
 }

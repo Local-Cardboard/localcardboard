@@ -1,42 +1,11 @@
 import { foldAeLigature, straightQuoteMarks } from "@/db/fold";
 import { readValue } from "@/lib/search/read";
-import type { Part, Term } from "@/lib/search/reader";
-import { asNameWord, canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
+import type { Part } from "@/lib/search/reader";
+import { setsNamed, valueAsRead } from "@/lib/search/words";
 import type { Tables } from "./daemon-client";
-import { blockRelated, collectorNumberCompared, groupRelated, type SetTable } from "./daemon-ops";
+import { blockRelated, groupRelated, type SetTable } from "./daemon-ops";
+import { extrasCheck } from "./extras";
 import { setNicknameOf, squashed as squashedSetValue } from "./set-nicknames";
-
-const EXTRA_TYPES = new Set([
-  "token",
-  "emblem",
-  "plane",
-  "phenomenon",
-  "scheme",
-  "vanguard",
-  "card",
-]);
-const EXTRA_IS_WORDS = new Set([
-  "token",
-  "artseries",
-  "planar",
-  "dfc",
-  "doublesided",
-  "oversized",
-  "playtest",
-  "thick",
-  "surgefoil",
-  "glossy",
-  "draculaseries",
-  "extra",
-  "fbb",
-  "watermark",
-  "flavorname",
-  "related",
-  "back",
-  "tcgplayer",
-  "cardmarket",
-]);
-const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 
 export function setsOf(
   sets: SetTable,
@@ -77,36 +46,18 @@ function namedSets(sets: SetTable, values: readonly string[]): number[] {
   return out;
 }
 
-export function extrasShow(tables: Tables, part: Part, negated = false): boolean {
-  const isNegated = negated !== part.negated;
-  if (part.type === "term") return termShows(tables, asNameWord(part) ?? part, isNegated);
-  return part.parts.some((inner) => extrasShow(tables, inner, isNegated));
-}
-
-function termShows(tables: Tables, term: Term, negated: boolean): boolean {
-  const value = term.value.toLowerCase();
-  const plain = term.form !== "regex";
-  if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
-  if (term.word === "border" && !negated && value === "silver") return true;
-  if (EXTRA_WORDS.has(term.word)) return true;
-  const cnWord = term.word === "cn" && (term.comparison === ":" || term.comparison === "=");
-  if (cnWord && (term.negated || !collectorNumberCompared(term))) return true;
-  if (term.word === "name" && term.form === "regex") return true;
-  if (term.word === "is") {
-    const isValue = canonicalValue("is", term.value);
-    if (isValue === "funny" && !negated) return true;
-    if (isValue !== undefined && EXTRA_IS_WORDS.has(isValue)) return true;
-  }
-  if (term.word === "s" && plain) return setCodesShow(tables, term.value);
-  if ((term.word === "b" || term.word === "g") && plain) {
-    const sets = tables.meta.sets;
-    const related = term.word === "b" ? blockRelated : groupRelated;
+export function extrasShow(tables: Tables, part: Part): boolean {
+  const check = extrasCheck(part);
+  if (check === true) return true;
+  const sets = tables.meta.sets;
+  return check.some(({ kind, term }) => {
+    if (kind === "s") return setCodesShow(tables, term.value);
+    const related = kind === "b" ? blockRelated : groupRelated;
     return anyExtraIn(
       tables,
       setsOf(sets, [term.value], (m, n) => related(sets, m, n)),
     );
-  }
-  return false;
+  });
 }
 
 function anyExtraIn(tables: Tables, codes: Set<string>): boolean {

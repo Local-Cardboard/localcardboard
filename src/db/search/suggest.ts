@@ -58,7 +58,9 @@ export function suggestFromDaemon(
   text: string,
   deadline: number,
 ): Promise<SuggestResponse | undefined> {
-  return throughDaemon(db, (daemon) => suggestFrom(daemon.nameRows(deadline), text));
+  return throughDaemon(db, (daemon, reserveFallback) =>
+    suggestFrom(daemon.nameRows(deadline, reserveFallback), text),
+  );
 }
 
 async function suggestFrom(nameRows: NameRows, text: string): Promise<SuggestResponse> {
@@ -74,8 +76,8 @@ async function suggestFrom(nameRows: NameRows, text: string): Promise<SuggestRes
 
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
   const deadline = performance.now() + DAEMON_TIME_LIMIT_MS;
-  const fromDaemon = await throughDaemon(db, (daemon) =>
-    answerReadsFrom(daemon.nameRows(deadline), text),
+  const fromDaemon = await throughDaemon(db, (daemon, reserveFallback) =>
+    answerReadsFrom(daemon.nameRows(deadline, reserveFallback), text),
   );
   return fromDaemon ?? answerReadsFrom(postgresRows(db), text);
 }

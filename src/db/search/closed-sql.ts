@@ -14,6 +14,8 @@ import {
   tagging,
 } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
+import { snapshotShopsQuery } from "@/db/shops";
+import { snapshotStockLinesQuery } from "@/db/stock";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { readSearch, type Term } from "@/lib/search/reader";
 import { canonicalValue, searchWords } from "@/lib/search/words";
@@ -164,6 +166,7 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.faceManaValue}::text[] AS f_mv, ${cardPrinting.facePower}::text[] AS f_pow,
   ${cardPrinting.faceToughness}::text[] AS f_tou, ${cardPrinting.faceLoyalty}::text[] AS f_loy,
   ${elements(sql`${cardPrinting.faceManaCost}`)} AS f_cost,
+  ${elements(sql`${cardPrinting.permanentManaCost}`)} AS f_perm_cost,
   ${elements(sql`${cardPrinting.games}`)} AS games,
   ${cardPrinting.illustrationIds} AS illus,
   ${exactNamesOf(cardPrinting)} AS exact_names,
@@ -221,6 +224,8 @@ const queries = {
     char_length(${cardName.name}) AS name_length, char_length(${cardName.face}) AS face_length,
     (${cardName.name} LIKE ${cardName.face} || ' // %') IS TRUE AS front
   FROM ${cardName} ORDER BY ${cardName.cardKey}::text, ${cardName.face}`,
+  shops: snapshotShopsQuery,
+  lines: snapshotStockLinesQuery,
 };
 
 export function snapshotPlan() {
@@ -237,6 +242,10 @@ export function snapshotPlan() {
       sql: text(termCondition(term, "printing", context)),
     })),
   };
+}
+
+export function stockPlan() {
+  return { version: 1, shops: text(snapshotShopsQuery), lines: text(snapshotStockLinesQuery) };
 }
 
 if (import.meta.main) process.stdout.write(`${JSON.stringify(snapshotPlan())}\n`);

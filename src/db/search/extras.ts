@@ -117,25 +117,36 @@ const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 // extra printing, negated too (b:dmu); s: is setCodesShow. Scryfall's b:sld, b:secretlair
 // and b:"secret lair drop" give 1,827 cards, and g:sld, g:secretlair and g:"secret lair
 // drop" 1,941 (Nov 3, 2026; #167).
-const SET_WORDS: Record<string, (term: Term) => SQL> = {
-  b: blockCondition,
-  g: setGroupCondition,
+const SET_WORDS: Record<ExtrasSetTerm["kind"], (term: Term) => SQL> = {
+  s: (term) => setCodesShow(term.value),
+  b: (term) => hasExtra(blockCondition(term)),
+  g: (term) => hasExtra(setGroupCondition(term)),
 };
+
+// A set word's term, which shows extras when a set it names has an extra printing.
+export type ExtrasSetTerm = { kind: "s" | "b" | "g"; term: Term };
 
 // The condition that leaves extras out of the part's results, unless the part names
 // them. One term that names them anywhere shows them for the whole search, as on
 // Scryfall (t:pest (t:token or t:creature) finds the playtest Pest too).
 export function extrasCondition(part: Part): SQL {
-  const shows = showingTerms(part, false);
-  if (shows === true) return sql`true`;
+  const check = extrasCheck(part);
+  if (check === true) return sql`true`;
+  const shows = check.map(({ kind, term }) => SET_WORDS[kind](term));
   const shown = [sql`NOT ${extraPrinting}`, ...shows];
   return sql`(${sql.join(shown, sql` OR `)})`;
 }
 
-function showingTerms(part: Part, negated: boolean): true | SQL[] {
+// True when the part shows extras whatever its sets hold, else the set words' terms that
+// show them. The search daemon reads it too.
+export function extrasCheck(part: Part): true | ExtrasSetTerm[] {
+  return showingTerms(part, false);
+}
+
+function showingTerms(part: Part, negated: boolean): true | ExtrasSetTerm[] {
   const isNegated = negated !== part.negated;
   if (part.type === "term") return termShows(asNameWord(part) ?? part, isNegated);
-  const found: SQL[] = [];
+  const found: ExtrasSetTerm[] = [];
   for (const inner of part.parts) {
     const shows = showingTerms(inner, isNegated);
     if (shows === true) return true;
@@ -144,7 +155,7 @@ function showingTerms(part: Part, negated: boolean): true | SQL[] {
   return found;
 }
 
-function termShows(term: Term, negated: boolean): true | SQL[] {
+function termShows(term: Term, negated: boolean): true | ExtrasSetTerm[] {
   const value = term.value.toLowerCase();
   const plain = term.form !== "regex";
   if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
@@ -166,9 +177,8 @@ function termShows(term: Term, negated: boolean): true | SQL[] {
     if (isValue === "funny" && !negated) return true;
     if (isValue !== undefined && EXTRA_IS_WORDS.has(isValue)) return true;
   }
-  if (term.word === "s" && plain) return setCodesShow(term.value);
-  const setCondition = SET_WORDS[term.word];
-  if (setCondition && plain) return [hasExtra(setCondition(term))];
+  const kind = term.word;
+  if ((kind === "s" || kind === "b" || kind === "g") && plain) return [{ kind, term }];
   return [];
 }
 
@@ -182,7 +192,7 @@ function hasExtra(matches: SQL): SQL {
 // s:SLD and s:"sld" give s:sld's 1,859 cards, and s:s_ld, which finds sld's printings,
 // 1,822; s:sld,m19 gives 2,125, and s:secretlair,m19 2,088; t:pest s:"stx, tstx" gives 2
 // cards, as s:stx,tstx does, and s:" tstx" 1 (Nov 24, 2026; #635).
-function setCodesShow(value: string): SQL[] {
+function setCodesShow(value: string): SQL {
   const typed = readValue(setsNamed(value), "s");
-  return [anyPrintingInSetsNamedByCode(typed, extraPrinting)];
+  return anyPrintingInSetsNamedByCode(typed, extraPrinting);
 }
