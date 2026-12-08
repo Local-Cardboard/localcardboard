@@ -4,7 +4,7 @@ Local Cardboard helps Magic players find a card in stock at a local game shop an
 
 Install with `bun install --frozen-lockfile`. Install a system package with `sudo agent-pkg-install <name>`, which runs pacman and needs no password. Check with `npm run typecheck`, `npm run lint` and `npm test`.
 
-After compaction, a handoff or a provider switch, read the thread with `t3_thread_read` before editing.
+After a handoff or a provider switch, read the thread with `t3_thread_read` before editing. After a compaction, read only the parts the summary leaves unclear.
 
 Skills are in `.agents/skills`, and `.claude/skills` is a link to that folder. Add a skill with `npx skills add <repo> -s <skill> -a universal --copy -y`, which records it in `skills-lock.json`. Remove one with `npx skills remove <skill> -y`. Lint skips `.agents/skills`, so a repo skill keeps its JavaScript or TypeScript in `src/tools`.
 

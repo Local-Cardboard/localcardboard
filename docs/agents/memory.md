@@ -14,6 +14,7 @@ Local Cardboard uses no external or per-agent automatic memory plugin (decision 
 
 ## Resuming or handing off a thread
 
-- After a compaction, a handoff or a switch of provider, read this thread's record with T3's `t3_thread_read` before the next edit. A handoff carries at most 64 KB, and it drops attachments, tool state and reasoning.
+- After a handoff or a switch of provider, read this thread's record with T3's `t3_thread_read` before the next edit. A handoff carries at most 64 KB, and it drops attachments, tool state and reasoning.
+- After a compaction, read only the parts of the record that the summary leaves unclear. A full read fills the context that the compaction freed.
 - Put a file that another agent must read in the worktree or in `~/.t3/userdata/attachments`. Never hand over a path under `$TMPDIR` or `/tmp`.
 - T3 starts each Antigravity run with its own `TMPDIR` under `~/.t3/userdata/antigravity-tmp/`, so `$TMPDIR` names a different folder in each agent. Files under `/tmp`, Claude's scratchpad among them, can be cleared before the other agent reads them.
