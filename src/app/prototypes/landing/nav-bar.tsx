@@ -29,7 +29,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SlidingTabs, barTextOf, type Recent } from "../search-palette/palette";
+import { barTextOf, type Recent } from "../search-palette/palette";
+import { SlidingTabs } from "../search-palette/parts";
 
 export type Distance = "10" | "25" | "50" | "any";
 const DISTANCES: { id: Distance; label: string }[] = [
