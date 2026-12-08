@@ -127,9 +127,7 @@ const cardKeyBypass = [
 ];
 const cardKeyOwners = [
   "src/db/search/tags.ts",
-  "src/db/search/fields.ts",
   "src/db/search/card-printings.ts",
-  "src/db/search/joke-printings.ts",
   "src/db/search/sets.ts",
   "src/db/shown-printings.ts",
 ];

@@ -50,9 +50,7 @@
   "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
   // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
-  // esbuild built the search text prover, which is gone: drop it with bun.lock in a change
-  // of its own.
-  "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs", "esbuild"],
+  "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],
   "ignoreIssues": {
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
     "src/db/migrate.ts": ["binaries"],
