@@ -5,15 +5,15 @@ description: "Model-check that a search the Rust search daemon (searchd/, lcb-se
 
 # Verify the search daemon's snapshot handoff
 
-The Node client compiles each search against one snapshot's tables: its shop list, rule numbers and set data. It then sends one to four calls to the daemon, and each call carries the generation of those tables. The daemon can swap snapshots between any two calls. This check runs TLC, the TLA+ model checker, over every order of those steps within its bounds, and checks that no answer mixes snapshots or goes back in time.
+The Node client compiles each search against one snapshot's tables: its shop list, rule numbers and set data. It then sends one to four calls to the daemon, and each call carries the generation of those tables. The daemon can swap snapshots between any two calls. This check runs TLC, the TLA+ model checker, over every order of those steps within its bounds, and checks that no answer mixes snapshots or uses a snapshot older than one the daemon already served.
 
 ## What it proves
 
 `SearchSnapshots.tla` checks three properties. Each is an invariant in `SearchSnapshots.cfg`.
 
-- **OneSnapshotPerAnswer.** A search the daemon answers used the tables and every reply of one snapshot. Harm if broken: shop and rule numbers from one snapshot are read against another's data, so a player sees the wrong shop, a wrong stock line, or cards that don't match the search.
-- **NoOlderThanServed.** A search the daemon answers never comes from a snapshot older than one the daemon had already served when the search began. Harm if broken: a player sees stock that a newer snapshot had already replaced.
-- **GenerationNamesOneSnapshot.** Two snapshots with the same generation hold the same data. Harm if broken: the daemon's stale-generation check lets a mixed search through, which breaks the first property.
+- **OneSnapshotPerAnswer.** A search the daemon answers used the tables and every reply of one snapshot. If it breaks, shop and rule numbers from one snapshot are read against another's data, so a player sees the wrong shop, a wrong stock line, or cards that don't match the search.
+- **NoOlderThanServed.** A search the daemon answers never comes from a snapshot older than one the daemon had already served when the search began. If it breaks, a player sees stock that a newer snapshot had already replaced.
+- **GenerationNamesOneSnapshot.** Two snapshots with the same generation hold the same data. If it breaks, the daemon's stale-generation check lets a mixed search through, which breaks the first property.
 
 The model also checks `TypeOK` and that no state gets stuck.
 
@@ -51,7 +51,14 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 
 ## Read the result
 
-Read every result with the pstack `/statechart` skill. To give it its inputs, run `check.sh --chart <a new folder outside the repo>`. The folder gets the model, `SearchSnapshots.cfg` (the full bounds), `Chart.cfg` (one search and one `update-stock`, small enough to draw) and `view.mjs`, which labels states and steps in plain words. The command also prints where it put Java and `tla2tools.jar`, in case `/statechart` asks for them.
+Read every result with the pstack `/statechart` skill. To give it its inputs, run `check.sh --chart <a new folder outside the repo>`. The folder gets these files:
+
+- the model,
+- `SearchSnapshots.cfg`, with the full bounds,
+- `Chart.cfg`, with one search and one `update-stock`, small enough to draw,
+- `view.mjs`, which labels states and steps in plain words.
+
+The command also prints where it put Java and `tla2tools.jar`, in case `/statechart` asks for them.
 
 **Exit 0.** The properties hold within the bounds below. For a picture, give `/statechart` the model with `Chart.cfg` and `view.mjs`. It draws one search while `update-stock` rewrites the snapshot. The full bounds have too many states to draw. In that chart, "Searching, tables older than the daemon" can still lead to "The daemon answered". That is a search whose replies all left the daemon before the swap, so it finished on the old snapshot.
 
@@ -69,7 +76,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 ## Update the model when you change covered code
 
 1. For each fact `check.sh` lists, open the model part named in the first column of `code-facts.tsv`. For each covered change it didn't list, find the part in the table below.
-2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load. When you add or rename an action, label it in the view that `check.sh --chart` writes. `/statechart` refuses a bug path with an unlabeled step.
+2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load. When you add or rename an action, label it in `view.mjs` in this folder. `/statechart` refuses a bug path with an unlabeled step.
 3. Replace the snippet in `code-facts.tsv` with the new line of code.
 4. Change a property only when the promise changed on purpose. Write down the old and new wording and the evidence: a decision record, a test, or the commit message.
 5. Run `check.sh`. Then run `check.sh --mutants`, which applies each break in `mutants.tsv` to a scratch copy of the model. Every mutant must be caught. If you changed a line a mutant edits, update the mutant so it still breaks the model the way its name says.
@@ -130,10 +137,10 @@ The model assumes:
 
 ## Result at the sync commit
 
-All three properties hold within the bounds. Two results surprised:
+All three properties hold within the bounds. Two results were unexpected:
 
-- Only the final `search` call needs `gen`. If an earlier call comes from a newer snapshot, the daemon never goes back, so the `search` call is refused as stale. The mutant that drops `gen` from the `search` call fails.
-- Clearing the tables cache is about speed, not correctness. See the list above.
+- Only the final `search` call needs `gen`. If an earlier call comes from a newer snapshot, the daemon never returns to an older one, so it refuses the `search` call as stale. The mutant that drops `gen` from the `search` call fails.
+- Clearing the tables cache is about speed, not correctness. See [What it does not cover](#what-it-does-not-cover).
 
 ## Coverage record
 

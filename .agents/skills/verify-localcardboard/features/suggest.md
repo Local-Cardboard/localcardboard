@@ -1,6 +1,6 @@
 # Name suggestions
 
-While a player types a card's name, Local Cardboard suggests up to 10 card names, best first, and says whether the first is surely the card meant. Text written in search syntax gets no names. The search palette shows these names, and the site serves them as JSON at `/api/suggest`.
+While a player types a card's name, Local Cardboard suggests up to 10 card names, best first, and says whether it is confident that the first is the card the player meant. Text written in search syntax gets no names. The search palette shows these names, and the site serves them as JSON at `/api/suggest`.
 
 ## Sub-features
 
@@ -23,7 +23,7 @@ While a player types a card's name, Local Cardboard suggests up to 10 card names
 
 Preconditions:
 
-- `$V doctor` exits 0. The endpoint steps also need the dev site: read `<port>` from doctor's `dev site` line.
+- `$V doctor` exits 0. The endpoint steps also need the dev site. Read `<port>` from doctor's `dev site` line.
 - Cite each evidence file's `search daemon:` line for the path that answered. The answers are the same on both paths.
 
 - **Prefix.** Run `$V run suggest-prefix -- npm run -s suggest -- lightn`. Expect exit 0, `"lightn": 10 names, none confident`, and `Lightning Bolt (prefix)` among the first five lines.

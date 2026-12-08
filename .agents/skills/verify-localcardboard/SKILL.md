@@ -1,6 +1,6 @@
 ---
 name: verify-localcardboard
-description: Drive the real Local Cardboard app the way a player does and prove a change works. Covers the search command, name suggestions, the search palette prototype in a browser and the deck check, on a throwaway copy of the card database, with search answered by the Rust search daemon or by Postgres, and every step kept as evidence. Use after changing search, suggestions, stock, shops, the search daemon, a migration or a page, or when asked to verify, prove or show that something works in the real app and not only in tests.
+description: Drive the real Local Cardboard app the way a player does and prove a change works. Covers the search command, name suggestions, the search palette prototype in a browser and the deck check. Runs on a throwaway copy of the card database, with the Rust search daemon or Postgres answering searches, and keeps every step as evidence. Use after changing search, suggestions, stock, shops, the search daemon, a migration or a page, or when asked to verify, prove or show that something works in the real app and not only in tests.
 ---
 
 # Verify Local Cardboard
@@ -39,7 +39,7 @@ dev site   http://127.0.0.1:<port> (pid <pid>, this checkout's), searching on da
 
 Leave out what you don't need:
 
-- `$V launch` makes the database alone. Postgres answers every search.
+- `$V launch` makes only the database. Postgres answers every search.
 - `--daemon` adds the search daemon. `--web` adds the dev site.
 - `--fresh` downloads the card data from Scryfall and MTGJSON and makes up stock. Use it only when `localcardboard` is missing. It takes many minutes and shares the machine's one Scryfall request a second (decision 139).
 - `--empty` makes the tables and the 16 shops, with no cards.
@@ -50,14 +50,14 @@ Running `launch` again keeps the database and only migrates it. Run `cleanup` fi
 
 ## Doctor
 
-`$V doctor` reads only. Run it first, and again whenever anything looks off. It exits 1 when the run is not worth driving.
+`$V doctor` reads only. Run it first, and again whenever anything looks off. It exits 1 when the database is missing or stale, the copy has no printings, the `search` line flags a problem, or the dev site is down or started before the daemon.
 
-- `database`: the run's database, how it was made, and the migrations applied of those in the checkout. `STALE` means you run `launch` again.
+- `database`: the run's database, how it was made, and the migrations applied of those in the checkout. `STALE` means the copy lacks some of the checkout's migrations. Run `launch` again.
 - `rows`: printings, shops and stock lines. A copy has all three above 0.
 - `card file`: the date of the Scryfall card file the printings came from.
 - `commit`: shown only when the checkout's commit moved after launch.
-- `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built: run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
-- `dev site`: its URL, its pid, and the search path it uses. `DOWN` means you read `web.log` in the run folder.
+- `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built. Run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
+- `dev site`: its URL, its pid, and the search path it uses. On `DOWN`, read `web.log` in the run folder.
 - `browser`: agent-browser's version, or `MISSING`.
 
 ## Drive

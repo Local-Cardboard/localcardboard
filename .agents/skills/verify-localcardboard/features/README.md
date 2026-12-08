@@ -1,6 +1,6 @@
 # Local Cardboard verification map
 
-This folder is the maintained source for verifying what a player of Local Cardboard sees. Read this index before you drive the app, then use the feature's own file as the recipe. `$V` is `src/tools/lcb-verify.sh`, and [`../SKILL.md`](../SKILL.md) lists its commands.
+This folder holds the recipes for verifying what a player of Local Cardboard sees. Read this index before you drive the app, then use the feature's own file as the recipe. `$V` is `src/tools/lcb-verify.sh`, and [`../SKILL.md`](../SKILL.md) lists its commands.
 
 ## Baseline preconditions
 
@@ -21,11 +21,11 @@ This folder is the maintained source for verifying what a player of Local Cardbo
 
 - Capture the action and the resulting state, not only the last output.
 - Command proof is the evidence file each command writes: the command, the database, the commit, the `search daemon:` line, the exit code, stdout and stderr.
-- A write is proved by a `$V sql` step that reads the rows back, and by a search that shows what a player would see.
+- Prove a write with a `$V sql` step that reads the rows back, and with a search that shows what a player would see.
 - Page proof is a `$V shot` picture and accessibility tree, or the status, HTML and picture from `$V page`. Open each picture before you cite it.
 - Name the feature ID and the entry point with every evidence file you cite.
 - Say which search path answered, from the `search daemon:` line.
-- Report an entry point you couldn't reach with the command you tried and what was missing. Never report it as verified through another path.
+- When you can't reach an entry point, report it with the command you tried and what was missing. Never report it as verified through another path.
 
 ## Feature entry contract
 

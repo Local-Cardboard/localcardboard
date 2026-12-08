@@ -1,6 +1,6 @@
 # Search daemon and fallback
 
-A player's search and name suggestions are answered by the Rust search daemon when the app is pointed at it, and by Postgres when the daemon is down. The player sees the same cards, shops and warnings either way. The daemon answers from a snapshot of the database, so a change to shops or stock reaches it only after a snapshot reload.
+The Rust search daemon answers a player's searches and name suggestions when the app is pointed at it, and Postgres answers them when the daemon is down. The player sees the same cards, shops and warnings either way. The daemon answers from a snapshot of the database, so a change to shops or stock reaches it only after a snapshot reload.
 
 ## Sub-features
 
@@ -36,7 +36,7 @@ Preconditions:
 - **Fallback refused.** With the daemon still stopped, run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=fallback-off $V search bolt`. Expect exit 1, no card lines, and `search: can't reach the search daemon at <run folder>/search.sock (ENOENT)`.
 - **The dev site falls back.** Run `$V run endpoint-postgres -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=sol%20ri'`. Expect a body with `"name":"Sol Ring"` and `search daemon: not answering` in the evidence file. Run `$V run site-warning -- grep -n 'Postgres answers instead' <run folder>/web.log`. Expect exit 0 and at least one `can't reach the search daemon` line.
 - **Daemon back.** Run `$V daemon start`. Expect `search daemon ready on <run folder>/search.sock (snapshot generation <n>)`. Run `$V run endpoint-daemon-again -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=sol%20rin'`. Expect `search daemon: answered 1 requests during this command`, with no restart of the dev site.
-- **Stale snapshot.** Unlist one shop in the run's database: `$V sql unlist "UPDATE shop SET listed = false WHERE slug = 'board-wipe-owasso'"`. Expect `UPDATE 1`. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=stale $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. The daemon still answers from its snapshot: `1 card, page 1 of 1` and a line listing `board-wipe-owasso`.
+- **Stale snapshot.** Unlist one shop in the run's database: `$V sql unlist "UPDATE shop SET listed = false WHERE slug = 'board-wipe-owasso'"`. Expect `UPDATE 1`. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=stale $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. The daemon still answers from its snapshot, so expect `1 card, page 1 of 1` and a line listing `board-wipe-owasso`.
 - **Reload.** Run `$V daemon snapshot --stock-only`. Expect exit 0 and one JSON line with `"shops":16`, a `"previousGeneration"` and a `"reloaded"` object with `"ok":true`. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=reloaded $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. Expect `0 cards, page 1 of 1`, then `Matches nothing:` and `  shop:board-wipe-owasso: no shop matches "board-wipe-owasso"`, which is what Postgres answers.
 - **Put the baseline back.** Run `$V sql relist "UPDATE shop SET listed = true WHERE slug = 'board-wipe-owasso'"`, then `$V daemon snapshot --stock-only`. `$V search 'shop:board-wipe-owasso !"Lightning Bolt"'` lists `board-wipe-owasso` again.
 
