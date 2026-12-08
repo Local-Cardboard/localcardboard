@@ -1,0 +1,42 @@
+# Deck check
+
+A player brings a deck list, pasted as text or read from a saved Moxfield deck, and checks it. Local Cardboard lists the entries it counted and how it found each card, then ranks the counted shops by how many of the deck's copies each has in stock, with the total shop price. A search area limits the counted shops and adds their distance.
+
+## Sub-features
+
+- `deck-paste` reads a pasted deck list, by name or by set code and collector number, with a sideboard.
+- `deck-saved` reads a saved Moxfield deck file and leaves the maybeboard out unless asked.
+- `deck-include` counts optional boards with `--include`.
+- `deck-exact` counts only the exact printings a list names, with `--mode exact`.
+- `deck-area` limits the counted shops to a search area and shows their distance.
+- `deck-not-found` lists an entry it can't find, and still checks the rest.
+- `deck-refused` refuses a wrong flag, with one `deck:` line and exit 1.
+
+## How to get to it (user POV)
+
+- Run `npm run deck -- --paste <file>`, or `--paste -` to read the list from stdin.
+- Run `npm run deck -- --saved <Moxfield deck JSON file>`.
+- Add `--include maybe,tokens,planes,schemes`, `--mode exact`, or `--place <latitude>,<longitude> --miles <n>`.
+
+## Driving it with lcb-verify
+
+Preconditions:
+
+- `$V doctor` exits 0, with stock lines above 0 and 16 shops.
+- The deck check reads Postgres only. Its evidence files show `sent 0 replies` on a run with the daemon.
+
+- **Pasted list.** Run `$V run deck-paste -- sh -c 'printf "4 Lightning Bolt\n1 Sol Ring\n2 Counterspell (DMR) 45\n1 Not A Real Card Name\n\nSideboard\n1 Pyroblast\n" | npm run -s deck -- --paste -'`. Expect exit 0, `Counted: 9 copies in 5 entries`, `  4 Lightning Bolt: by name`, `  2 Counterspell (DMR 45): by set and number, as dmr 45 <Scryfall ID>`, `  1 Not A Real Card Name: not found`, `sideboard: 1 copy in 1 entry`, a `Found: <n> of 9 copies` line, and `Shops, most copies covered first:` with one line per shop, such as `  trade-routes-tulsa: <n> of 9 copies, $<total>`.
+- **Short copies.** In the same output, a shop that lacks a card has a `    short:` line under it, such as `    short: 1 Pyroblast`.
+- **Saved Moxfield deck.** Run `$V run deck-saved -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json`. Expect `Fixture Test Deck (commander, unlisted)`, `Counted: 18 copies in 17 entries`, `Not counted: maybe, 1 copy; add --include maybe`, and `Found: 18 of 18 copies`.
+- **Optional board.** Run `$V run deck-maybe -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include maybe`. Expect `Counted: 19 copies in 18 entries`, `maybe: 1 copy in 1 entry` and `Found: 19 of 19 copies`.
+- **Exact printings.** Run `$V run deck-exact -- sh -c 'printf "2 Counterspell (DMR) 45\n4 Lightning Bolt\n" | npm run -s deck -- --paste - --mode exact'`. Expect `Exact printings only: 4 copies name no printing we hold.`, because the Lightning Bolt entry names no printing.
+- **Search area.** Run `$V run deck-area -- sh -c 'printf "4 Lightning Bolt\n1 Sol Ring\n" | npm run -s deck -- --paste - --place 36.154,-95.9928 --miles 10'`. Expect each shop line to end with a distance such as `3.8 mi`, at most `10.0 mi`, nearest first among shops that cover the same number of copies.
+- **Wrong flags.** Run `$V run deck-include-wrong -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include nope`. Expect exit 1 and `deck: --include takes maybe, tokens, planes, schemes, not "nope"`. Run `$V run deck-no-deck -- npm run -s deck`. Expect exit 1 and `deck: --saved or --paste names the deck to read`.
+
+## Gotchas
+
+- A pasted printing is written `(DMR) 45`, with the collector number after the bracket. `(dmr 45)` reads as part of the name and gives `not found`.
+- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. Reading a deck from a Moxfield link needs the issued user-agent, and nothing but the tests calls it yet ([data sources](../../../../docs/agents/data-sources.md)).
+- `--parse-only` prints the counted entries without checking stock or opening the database.
+- Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
+- `npm run dev-stock` makes up the stock. Shop prices and copies change when the run's database is rebuilt from a newer development database.

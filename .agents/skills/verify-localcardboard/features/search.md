@@ -1,0 +1,59 @@
+# Card search
+
+A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards no shop has. Until a page runs full searches, the search command is the only entry point.
+
+## Sub-features
+
+- `search-name` finds cards by a word of the name, ignoring case, accents, punctuation and spaces, and by an exact name with `!`.
+- `search-words` narrows by search words (`t:`, `c:`, `mv`, `o:`, `is:` and the rest) joined by spaces, `or`, brackets and a minus sign.
+- `search-paging` reports the total and the page, and `--page` moves through the pages, refusing a page past the last.
+- `search-did-you-mean` suggests a name when a misspelled one finds nothing.
+- `search-ignored` runs the rest of a search when one term can't be answered, and names the term and the reason.
+- `search-nothing` names a kept term that can match nothing.
+- `search-refused` refuses a search it can't run, with the reason, and exits 1.
+- `search-each` runs several searches, one line each, with the time each took.
+- `search-stock` lists the shops that have each card, and `include:unstocked` adds the cards no shop has.
+- `search-area` keeps only shops inside a search area, shows their distance, and lists them nearest first.
+- `search-shop` narrows to one shop with `shop:`, and says when that shop is outside the search area.
+
+## How to get to it (user POV)
+
+- Run `npm run search -- '<search>'` in the checkout.
+- Add `--page <n>` or `--page all` for other pages, and `--ids` for Scryfall IDs.
+- Run `npm run search -- --each '<search>' '<search>'` for one line per search.
+- Run `npm run search -- --place <latitude>,<longitude> --miles <n> '<search>'` for a search area.
+
+## Driving it with lcb-verify
+
+Preconditions:
+
+- `$V doctor` exits 0, with printings above 100,000 and stock lines above 0.
+- Every step works the same with or without the daemon. Cite each evidence file's `search daemon:` line for the path that answered.
+
+- **Name word.** Run `$V search bolt`, then `$V search BOLT`. Both first lines give the same total and page count, such as `31 cards, page 1 of 1`. Run `$V search 'limdulsvault include:unstocked'`. Expect `1 card, page 1 of 1` and a `Lim-Dûl's Vault` line.
+- **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and one Lightning Bolt line. Exact names also match card faces, so the set restriction keeps this example to one card.
+- **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Expect exit 0 and a card count. Run `$V search 't:goblin c:r mv<=2 -t:goblin'`. Expect `0 cards, page 1 of 1`.
+- **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Expect three lines. The third count is at most the sum of the first two and at least the larger one.
+- **Second page.** Run `$V search t:creature` and read P from `page 1 of P`. Run `$V search --page 2 t:creature`. The first line reads `page 2 of P` with the same total, and no card line repeats one from page 1.
+- **Past the last page.** Run `$V search --page <P+1> t:creature`. Expect exit 1, no card lines, and `search: page <P+1> isn't a page; the last is page <P>`. Run `$V search --page 0 t:creature`. Expect exit 1 and `search: page 0 of 175 cards isn't a page`.
+- **Did you mean.** Run `$V search 'lightnig bolt'`. Expect `0 cards, page 1 of 1`, then `Did you mean Lightning Bolt? Search: lightning bolt`.
+- **Ignored term.** Run `$V search 'cube:vintage bolt'`. Expect exit 0, the same cards as `bolt`, then `Ignored:` and `  cube:vintage: Scryfall doesn't publish its cube lists`.
+- **Matches nothing.** Run `$V search 'shop:nosuchshop bolt'`. Expect `0 cards`, then `Matches nothing:` and `  shop:nosuchshop: no shop matches "nosuchshop"`.
+- **Refused.** Run `$V search '(order:cmc bolt)'`. Expect exit 1 and `Refused: order: may not be used inside brackets.` Run `$V search '(t:elf'`. Expect exit 1 and `Refused: This search has a ( that no ) closes.` Run `$V search 't:elf)'`. Expect exit 1, `Refused: This search has a ) that closes no bracket.`, and `  ): has no opening bracket` under `Ignored:`.
+- **In stock only.** Run `$V search bolt` and read M from the line `M more no shop has; add include:unstocked to see them`. Run `$V search 'bolt include:unstocked'`. Its total is the first total plus M, and M of its lines end with `not in stock`.
+- **Stored stock agrees.** Run `$V search 'name:/^Lightning Bolt$/'` and note its shops and shop prices. Run `$V sql bolt-stock "SELECT s.slug, min(l.shop_price) FROM stock_line l JOIN shop s ON s.id = l.shop_id JOIN card_printing p ON p.scryfall_id = l.scryfall_id WHERE p.name = 'Lightning Bolt' AND NOT p.content_warning AND p.missing_since IS NULL AND l.in_stock AND s.listed GROUP BY s.slug ORDER BY s.slug"`. The slugs and lowest shop prices match the search line.
+- **Search area.** Run `$V search --place 36.154,-95.9928 --miles 10 'name:/^Lightning Bolt$/'`. Each shop ends with a distance such as `3.8 mi`, at most `10.0 mi`, and the distances never decrease along the line.
+- **Area needs both flags.** Run `$V search --place 36.154,-95.9928 bolt`, then `$V search --miles 10 bolt`. Each exits 1, with `search: --place needs --miles` and `search: --miles needs --place`.
+- **Area out of range.** Run `$V search --place 999,999 --miles 10 bolt`. Expect exit 1 and an error that starts `search: --place takes a latitude from -90 to 90 and a longitude from -180 to 180`. Run `$V search --place 36.154,-95.9928 --miles 0 bolt`. Expect exit 1 and `search: --miles takes a distance above 0, not 0`.
+- **One shop.** Run `$V search 'shop:dragonslayer-games-tulsa !"Sol Ring"'`. Expect at least one card line, and every line lists only `dragonslayer-games-tulsa`.
+- **Shop outside the area.** Run `$V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'`. Expect `0 cards` and `  shop:"board wipe": Board Wipe is 12.5 miles away, outside the 1-mile search area` under `Matches nothing:`.
+
+## Gotchas
+
+- A card missing from the output may only be out of stock. Add `include:unstocked` before you call it a search bug.
+- The search command has no `--help`. An unknown flag exits 1 with one `search:` line.
+- `--place 36.154,-95.9928` is downtown Tulsa. With `--miles 3` it can hold no shop that stocks a given card, so `0 cards` with a `more no shop has` line is correct there.
+- `npm run dev-stock` makes up the stock until shops send real stock (M4). It proves how stock is read and shown, not how a shop's file matches printings.
+- Searches and their warnings share a five-second limit. Run a timed-out search again on its own before you report it.
+- A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
+- A count can differ from Scryfall's because the run's database holds an older day's cards. Compare on data loaded the same day before you call a difference a search bug.

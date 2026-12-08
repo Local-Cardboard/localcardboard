@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -137,6 +137,9 @@ describe("lcb-verify.sh", () => {
     for (const tool of ["npm", "npx", "dropdb"]) {
       writeFileSync(join(bin, tool), '#!/bin/sh\necho "ran $0 $*"\n', { mode: 0o755 });
     }
+    writeFileSync(join(bin, "agent-browser"), `#!/bin/sh\necho "$*" >>"${folder}/browser.log"\n`, {
+      mode: 0o755,
+    });
   });
 
   afterEach(() => {
@@ -150,7 +153,13 @@ describe("lcb-verify.sh", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
-  const lcbVerify = (args: string[], { database = true } = {}) => {
+  const lcbVerify = (
+    args: string[],
+    {
+      database = true,
+      extraEnv = {},
+    }: { database?: boolean; extraEnv?: Record<string, string> } = {},
+  ) => {
     const ran = spawnSync("bash", [script, ...args], {
       encoding: "utf8",
       env: {
@@ -159,13 +168,16 @@ describe("lcb-verify.sh", () => {
         FAKE_DATABASE: database ? "1" : "",
         LCB_VERIFY_HOME: runs,
         PGHOST: join(folder, "no-server"),
+        ...extraEnv,
       },
       timeout: 30_000,
     });
     return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
   };
-  const run = (args: string[], options?: { database?: boolean }) =>
-    lcbVerify(["run", ...args], options);
+  const run = (
+    args: string[],
+    options?: { database?: boolean; extraEnv?: Record<string, string> },
+  ) => lcbVerify(["run", ...args], options);
   const kept = () =>
     readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((path) =>
       path.startsWith("runs"),
@@ -196,11 +208,11 @@ describe("lcb-verify.sh", () => {
       return false;
     }
   };
-  const launched = (sitePid: number) => {
+  const launched = (sitePid: number, more = "") => {
     mkdirSync(join(runFolder(), "evidence"), { recursive: true });
     writeFileSync(
       join(runFolder(), "state"),
-      `MODE=empty\nHEAD=0000000\nWEB_PID=${sitePid}\nWEB_PORT=3100\n`,
+      `MODE=empty\nHEAD=0000000\nWEB_PID=${sitePid}\nWEB_PORT=3100\n${more}`,
     );
     for (const log of ["migrate.log", "seed.log", "web.log"]) {
       writeFileSync(join(runFolder(), log), "");
@@ -233,7 +245,7 @@ describe("lcb-verify.sh", () => {
       const files = kept().filter((path) => path.endsWith(".txt"));
       expect(files).toEqual([expect.stringMatching(/\/evidence\/01-ok\.txt$/)]);
       expect(readFileSync(join(folder, files[0] ?? ""), "utf8")).toMatch(
-        /^\$ echo hello\n[\s\S]*--- stdout ---\nhello\n/,
+        /^\$ echo hello\n[\s\S]*\nsearch daemon: none in this run, so Postgres answers every search\n[\s\S]*--- stdout ---\nhello\n/,
       );
       expect(run(["search", "--", "npm", "run", "-s", "search", "--", "bolt"])).toMatchObject({
         code: 0,
@@ -267,12 +279,17 @@ describe("lcb-verify.sh", () => {
     });
   });
 
-  it("env names the run's database for a shell", () => {
+  it("env names the run's database for a shell, and clears LCB_SEARCH_SOCKET on a Postgres-only run", () => {
     expect(lcbVerify(["env"])).toEqual({
       code: 0,
-      stdout: `export PGHOST=${join(folder, "no-server")} DATABASE_URL=postgresql:///${runDatabase}\n`,
+      stdout: `export PGHOST=${join(folder, "no-server")} DATABASE_URL=postgresql:///${runDatabase} LCB_SEARCH_SOCKET=\n`,
       stderr: "",
     });
+    expect(
+      run(["no-socket", "--", "sh", "-c", 'printf "%s" "$LCB_SEARCH_SOCKET"'], {
+        extraEnv: { LCB_SEARCH_SOCKET: "/tmp/other-daemon.sock" },
+      }),
+    ).toMatchObject({ code: 0, stdout: "" });
   });
 
   it("doctor says when the run's database is missing", () => {
@@ -288,16 +305,119 @@ describe("lcb-verify.sh", () => {
     });
   });
 
+  describe("with a search daemon", () => {
+    const framing = `
+      const net = require("node:net");
+      const frame = (value) => {
+        const body = Buffer.from(JSON.stringify(value));
+        const head = Buffer.alloc(4);
+        head.writeUInt32LE(body.length);
+        return Buffer.concat([head, body]);
+      };
+      const onFrames = (socket, take) => {
+        let got = Buffer.alloc(0);
+        socket.on("data", (chunk) => {
+          got = Buffer.concat([got, chunk]);
+          while (got.length >= 4 && got.length >= 4 + got.readUInt32LE(0)) {
+            const length = got.readUInt32LE(0);
+            take(JSON.parse(got.toString("utf8", 4, 4 + length)));
+            got = got.subarray(4 + length);
+          }
+        });
+      };`;
+    const fakeDaemon = `${framing}
+      let served = 0;
+      net.createServer((socket) =>
+        onFrames(socket, ({ id }) => socket.write(frame({ id, ok: true, served: served++ }))),
+      ).listen(process.argv[2]);`;
+    const fakeClient = `${framing}
+      const [path, count] = process.argv.slice(2);
+      let left = Number(count);
+      const socket = net.connect({ path });
+      socket.on("connect", () => {
+        for (let id = 1; id <= left; id++) socket.write(frame({ id, op: "search" }));
+      });
+      onFrames(socket, () => --left === 0 && socket.end());`;
+    const socket = () => join(runFolder(), "search.sock");
+    const evidence = (file: string) => readFileSync(join(runFolder(), "evidence", file), "utf8");
+
+    beforeEach(() => {
+      mkdirSync(runFolder(), { recursive: true });
+      writeFileSync(join(runFolder(), "state"), "SEARCH_VIA=daemon\n");
+      writeFileSync(join(folder, "daemon.cjs"), fakeDaemon);
+      writeFileSync(join(folder, "client.cjs"), fakeClient);
+    });
+
+    it("sends commands to its socket, and says so to a shell", () => {
+      expect(run(["socket", "--", "sh", "-c", 'echo "$LCB_SEARCH_SOCKET"'])).toMatchObject({
+        code: 0,
+        stdout: `${socket()}\n`,
+      });
+      expect(lcbVerify(["env"]).stdout).toBe(
+        `export PGHOST=${join(folder, "no-server")} DATABASE_URL=postgresql:///${runDatabase} LCB_SEARCH_SOCKET=${socket()}\n`,
+      );
+    });
+
+    it("notes in the evidence how many requests the daemon answered during a command, or that it wasn't answering", () => {
+      const ask = (requests: number) => [
+        process.execPath,
+        join(folder, "client.cjs"),
+        socket(),
+        String(requests),
+      ];
+      expect(run(["down", "--", "true"]).code).toBe(0);
+      expect(evidence("01-down.txt")).toContain(
+        `\nsearch daemon: not answering on ${socket()}, so Postgres answered any search`,
+      );
+      const daemon = spawn(process.execPath, [join(folder, "daemon.cjs"), socket()], {
+        detached: true,
+        stdio: "ignore",
+      });
+      sites.push(daemon.pid ?? 0);
+      execFileSync("sh", ["-c", 'until [ -S "$1" ]; do sleep 0.05; done', "sh", socket()], {
+        timeout: 5000,
+      });
+      expect(run(["two", "--", ...ask(2)]).code).toBe(0);
+      expect(evidence("02-two.txt")).toContain(
+        "\nsearch daemon: sent 2 replies during this command (counts busy and error replies too)\n",
+      );
+      expect(run(["none", "--", "true"]).code).toBe(0);
+      expect(evidence("03-none.txt")).toContain(
+        "\nsearch daemon: sent 0 replies during this command (counts busy and error replies too)\n",
+      );
+    });
+
+    it("lets no browser step run without this run's dev site", () => {
+      expect(lcbVerify(["browser", "open", "/"])).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: "lcb-verify: the dev site isn't running: 'launch --web'\n",
+      });
+      expect(existsSync(join(folder, "browser.log"))).toBe(false);
+    });
+  });
+
   describe("cleanup", () => {
-    it("stops the dev site's process group, drops the database and keeps only the evidence", () => {
+    it("closes the browser, stops the dev site's and the daemon's process groups, drops the database and keeps only the evidence", () => {
       const site = startSite(root);
-      const members = group(site);
-      expect(members).toHaveLength(2);
-      launched(site);
+      const daemon = startSite(root);
+      const members = [...group(site), ...group(daemon)];
+      expect(members).toHaveLength(4);
+      launched(site, `SEARCH_VIA=daemon\nDAEMON_PID=${daemon}\nBROWSER=on\n`);
+      for (const file of [
+        "search.sock",
+        "search.sock.lock",
+        "search.lcb-snap.bin",
+        "search.lcb-snap.bin.lock",
+      ]) {
+        writeFileSync(join(runFolder(), file), "");
+      }
       expect(lcbVerify(["cleanup"])).toEqual({
         code: 0,
         stdout: [
+          `closed the browser session lcb-verify-${name}`,
           `stopped the dev site (process group ${site})`,
+          `stopped the search daemon (process group ${daemon})`,
           `ran ${join(bin, "dropdb")} ${runDatabase}`,
           `dropped ${runDatabase}`,
           `evidence kept in ${join(runFolder(), "evidence")}`,
@@ -306,6 +426,9 @@ describe("lcb-verify.sh", () => {
         stderr: "",
       });
       expect(members.filter(running)).toEqual([]);
+      expect(readFileSync(join(folder, "browser.log"), "utf8")).toBe(
+        `--session lcb-verify-${name} close\n`,
+      );
       expect(readdirSync(runFolder(), { recursive: true })).toEqual([
         "evidence",
         join("evidence", "01-search.txt"),
@@ -591,6 +714,17 @@ exit 0
       "rows       printings ? shops ? stock lines ?",
       "card file  ?",
     ]);
+  });
+
+  it("doctor fails while the run's search daemon is down, and says Postgres answers instead", () => {
+    expect(lcbVerify(["launch"]).code).toBe(0);
+    const run = join(folder, "runs", name);
+    writeFileSync(join(run, "state"), "SEARCH_VIA=daemon\n", { flag: "a" });
+    const doctor = lcbVerify(["doctor"]);
+    expect(doctor.code).toBe(1);
+    expect(doctor.stdout).toContain(
+      `\nsearch     daemon DOWN: nothing answers on ${join(run, "search.sock")}, so Postgres answers with a warning ('daemon start' starts it)\n`,
+    );
   });
 
   it("doctor names the date and age of the card file the printings came from, or says none was loaded", () => {

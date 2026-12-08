@@ -280,6 +280,8 @@ export default defineConfig({
   options: { reportUnusedDisableDirectives: "warn" },
   settings: { "design-system": { primitives: ["src/components/ui", "@ui-sdk/react/"] } },
   ignorePatterns: [
+    ".agents/skills/**",
+    ".claude/skills/**",
     ".claude/worktrees/**",
     ".next/**",
     "out/**",
