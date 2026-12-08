@@ -1,6 +1,6 @@
 # Name suggestions
 
-While a player types a card's name, Local Cardboard suggests up to 10 card names, best first, and says whether it is confident that the first is the card the player meant. Text written in search syntax gets no names. The search palette shows these names, and the site serves them as JSON at `/api/suggest`.
+While a player types a card's name, Local Cardboard suggests up to 10 card names, best first, and says whether it is confident that the first is the card the player meant. Text written in search syntax gets no names. The site serves these names as JSON at `/api/suggest`.
 
 ## Sub-features
 
@@ -16,7 +16,6 @@ While a player types a card's name, Local Cardboard suggests up to 10 card names
 
 - Run `npm run suggest -- '<text>'` in the checkout.
 - Open `/api/suggest?q=<text>` on the dev site.
-- Type in the search palette's field on `/prototypes/landing` ([Search palette](./palette.md)).
 - Run `npm run eval:suggest` for the scores.
 
 ## Driving it with lcb-verify
@@ -40,6 +39,6 @@ Preconditions:
 
 - `eval:suggest` scores the database it is pointed at. Its scores mean something only on the full card data, such as the run's copy.
 - `eval:suggest -- --write-cards` rewrites the test cards in `test/fixtures/`. Run it only to refresh them after changing the golden list or the ranking.
-- A browser can answer a repeated `/api/suggest` query from its cache for an hour. `curl` never does.
+- A browser or a proxy can answer a repeated `/api/suggest` query from its cache for an hour. `curl` never does.
 - The endpoint gives up after 200 ms and then answers no names with `cache-control: no-store`. Run a query that came back that way again before you report it.
 - Time the endpoint only on a production build, with `npm run bench:suggest`. The dev site compiles routes on first use.

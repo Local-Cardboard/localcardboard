@@ -45,7 +45,7 @@ Preconditions:
 - `LCB_SEARCH_FALLBACK=off` reaches only the command it prefixes. The dev site was started without it, so it always falls back.
 - The dev site warns about a fallback at most once a minute. A second fallback within the minute leaves no new line in `web.log`. Use the `search daemon:` line or `$V daemon` counts instead.
 - `/api/suggest` answers with `Cache-Control: public, max-age=3600`. A browser can answer a repeated query from its cache without asking the site. Use a new query for each step that must reach the site.
-- A page's own requests can land in the next command's count. Read `$V daemon` before and after a browser journey and subtract 1 for the first read.
+- A dev site request can land in the next command's count. Read `$V daemon` before and after it and subtract 1 for the first read.
 - The unlisting step writes the `shop` table directly. It stands in for `npm run import:shops` with `"listed": false`, and it runs only on the run's database.
 - `daemon snapshot --stock-only` rewrites shops and stock only. After a change to cards, tags or prices, run `$V daemon snapshot` without the flag.
 - A change under `searchd/` or `src/db/search/` makes doctor print `STALE`. Run `$V daemon stop`, then `$V daemon start`, which rebuilds the binary and the snapshot.

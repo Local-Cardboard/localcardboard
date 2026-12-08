@@ -139,9 +139,6 @@ describe("lcb-verify.sh", () => {
     for (const tool of ["npm", "npx", "dropdb"]) {
       writeFileSync(join(bin, tool), '#!/bin/sh\necho "ran $0 $*"\n', { mode: 0o755 });
     }
-    writeFileSync(join(bin, "agent-browser"), `#!/bin/sh\necho "$*" >>"${folder}/browser.log"\n`, {
-      mode: 0o755,
-    });
   });
 
   afterEach(() => {
@@ -382,22 +379,15 @@ describe("lcb-verify.sh", () => {
         "\nsearch daemon: sent 0 replies during this command (counts busy and error replies too)\n",
       );
     });
-
-    it("lets no browser step run without this run's dev site", () => {
-      expect(lcbVerify(["browser", "open", "/"])).toEqual(
-        failed("lcb-verify: the dev site isn't running: 'launch --web'\n"),
-      );
-      expect(existsSync(join(folder, "browser.log"))).toBe(false);
-    });
   });
 
   describe("cleanup", () => {
-    it("closes the browser, stops the dev site's and the daemon's process groups, drops the database and keeps only the evidence", () => {
+    it("stops the dev site's and the daemon's process groups, drops the database and keeps only the evidence", () => {
       const site = startSite(root);
       const daemon = startSite(root);
       const members = [...group(site), ...group(daemon)];
       expect(members).toHaveLength(4);
-      launched(site, `SEARCH_VIA=daemon\nDAEMON_PID=${daemon}\nBROWSER=on\n`);
+      launched(site, `SEARCH_VIA=daemon\nDAEMON_PID=${daemon}\n`);
       for (const file of [
         "search.sock",
         "search.sock.lock",
@@ -409,7 +399,6 @@ describe("lcb-verify.sh", () => {
       expect(lcbVerify(["cleanup"])).toEqual({
         code: 0,
         stdout: [
-          `closed the browser session lcb-verify-${name}`,
           `stopped the dev site (process group ${site})`,
           `stopped the search daemon (process group ${daemon})`,
           `ran ${join(bin, "dropdb")} ${runDatabase}`,
@@ -420,9 +409,6 @@ describe("lcb-verify.sh", () => {
         stderr: "",
       });
       expect(members.filter(running)).toEqual([]);
-      expect(readFileSync(join(folder, "browser.log"), "utf8")).toBe(
-        `--session lcb-verify-${name} close\n`,
-      );
       expect(readdirSync(runFolder(), { recursive: true })).toEqual([
         "evidence",
         join("evidence", "01-search.txt"),

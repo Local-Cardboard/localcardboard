@@ -13,7 +13,7 @@ This folder holds the recipes for verifying what a player of Local Cardboard see
 
 - Start every recipe from the baseline unless its preconditions say otherwise. A recipe that writes says how to put the baseline back. Otherwise run `$V cleanup` and launch again.
 - Treat every command as literal. Keep quotes and flags unchanged.
-- Run searches through `$V search`, other commands through `$V run <label> -- <command>`, reads of stored rows through `$V sql`, and browser steps through `$V browser` and `$V shot`.
+- Run searches through `$V search`, other commands through `$V run <label> -- <command>`, and reads of stored rows through `$V sql`.
 - Card data changes daily. A count or a name in this map is an example from Dec 7, 2026. Where a recipe needs an exact value, it reads it from the database first.
 - After a write to the run's database, run `$V daemon snapshot` before a daemon search can see the write.
 
@@ -22,7 +22,6 @@ This folder holds the recipes for verifying what a player of Local Cardboard see
 - Capture the action and the resulting state, not only the last output.
 - Command proof is the evidence file each command writes: the command, the database, the commit, the `search daemon:` line, the exit code, stdout and stderr.
 - Prove a write with a `$V sql` step that reads the rows back, and with a search that shows what a player would see.
-- Page proof is a `$V shot` picture and accessibility tree, or the status, HTML and picture from `$V page`. Open each picture before you cite it.
 - Name the feature ID and the entry point with every evidence file you cite.
 - Say which search path answered, from the `search daemon:` line.
 - When you can't reach an entry point, report it with the command you tried and what was missing. Never report it as verified through another path.
@@ -43,5 +42,4 @@ Keep implementation detail out of the map. Name only player paths, stable handle
 - [Card search](./search.md): the search command's names, search words, pages, warnings and refusals, stock at shops, the search area and `shop:`.
 - [Search daemon and fallback](./search-daemon.md): searches and suggestions answered by the daemon, the same answers from Postgres, the fallback when the daemon is down, `LCB_SEARCH_FALLBACK=off`, and a snapshot reload after a write.
 - [Name suggestions](./suggest.md): the names suggested for typed text, from the suggest command and from `/api/suggest`.
-- [Search palette](./palette.md): the home screen prototype in a browser, its search palette with suggestions, a card's printings and the shops that have them in stock, and the Sets and Shops tabs.
 - [Deck check](./deck.md): a pasted deck list or a saved Moxfield deck, the cards found, and the counted shops ranked by the copies they cover.
