@@ -7,6 +7,7 @@ import { getDb } from "@/db/client";
 import { cardName } from "@/db/card-names";
 import { count, rows, type Db } from "@/db/query";
 import { suggest } from "@/db/search/suggest";
+import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
@@ -22,6 +23,17 @@ const FEW_LETTERS = 3;
 const LETTER = /[\p{L}\p{N}]/u;
 // Linux's USER_HZ, the unit of the CPU times in /proc.
 const TICKS_PER_SECOND = 100;
+const HARD_TEXTS = [
+  "of the",
+  "an of",
+  "ion",
+  "the one",
+  "lighnting blot",
+  "briansotrm",
+  "thoguhtsezie",
+  "godzilla king of the monsters",
+];
+const HARD_TEXT_TIMES = 50;
 
 const NEXT = "node_modules/.bin/next";
 const quietNext = { ...process.env, NEXT_TELEMETRY_DISABLED: "1" };
@@ -76,6 +88,13 @@ async function benchTexts(db: Db): Promise<{ texts: BenchText[]; golden: number 
     texts: [...startOf].map(([text, name]) => ({ text, startOf: name })),
     golden: golden.length,
   };
+}
+
+function describeSearch(): string {
+  const daemon = getSearchDaemon();
+  if (!daemon) return "Postgres alone (LCB_SEARCH_SOCKET is unset or empty)";
+  const fallback = daemon.fallback === "off" ? "no fallback" : "Postgres as its fallback";
+  return `the search daemon at ${daemon.socket}, with ${fallback}`;
 }
 
 async function describeDatabase(db: Db): Promise<string> {
@@ -203,6 +222,14 @@ const sendToSuggest =
   (db: Db): Send =>
   async (text) => ({ answer: await suggest(db, text) });
 
+async function timeOne(send: Send, text: string): Promise<{ time: number; outcome: Outcome }> {
+  const start = performance.now();
+  const outcome = await send(text).catch((error: unknown) => ({
+    error: `${JSON.stringify(text)}: ${errorMessage(error)}`,
+  }));
+  return { time: performance.now() - start, outcome };
+}
+
 async function timeRun(
   db: Db,
   kind: Kind,
@@ -219,11 +246,8 @@ async function timeRun(
   const times: number[] = [];
   const outcomes: Outcome[] = [];
   for (const { text } of texts) {
-    const start = performance.now();
-    const outcome = await send(text).catch((error: unknown) => ({
-      error: `${JSON.stringify(text)}: ${errorMessage(error)}`,
-    }));
-    times.push(performance.now() - start);
+    const { time, outcome } = await timeOne(send, text);
+    times.push(time);
     outcomes.push(outcome);
   }
   const wallSeconds = (performance.now() - started) / 1000;
@@ -255,10 +279,10 @@ async function timeRun(
 
 const lateAnswers = (run: Run) => run.outcomes.filter((outcome) => "late" in outcome).length;
 
-const errorsOf = (run: Run) =>
+const errorsOf = (run: Pick<Run, "outcomes">) =>
   run.outcomes.flatMap((outcome) => ("error" in outcome ? [outcome.error] : []));
 
-function nearestRankPercentile({ times }: Run, p: number): number {
+function nearestRankPercentile({ times }: Pick<Run, "times">, p: number): number {
   const sorted = [...times].sort((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
 }
@@ -277,6 +301,7 @@ function runLine(number: number, run: Run): string {
     run.kind.padEnd(6),
     ms(nearestRankPercentile(run, 50)).padStart(6),
     ms(nearestRankPercentile(run, 95)).padStart(6),
+    ms(nearestRankPercentile(run, 99)).padStart(6),
     ms(nearestRankPercentile(run, 100)).padStart(7),
     ms(run.times[0]!).padStart(7),
     String(lateAnswers(run)).padStart(4),
@@ -296,7 +321,8 @@ function summaryLine(kind: Kind, runs: readonly Run[]): string {
   const at = (p: number) => ofKind.map((run) => nearestRankPercentile(run, p));
   const spread = (values: number[]) =>
     `${ms(median(values))} ms (${ms(Math.min(...values))} to ${ms(Math.max(...values))})`;
-  return `  ${kind.padEnd(6)}  p50 ${spread(at(50))}, p95 ${spread(at(95))}`;
+  const cells = [50, 95, 99].map((p) => `p${p} ${spread(at(p))}`).concat(`max ${spread(at(100))}`);
+  return `  ${kind.padEnd(6)}  ${cells.join(", ")}`;
 }
 
 function printSummary(label: string, runs: readonly Run[]): void {
@@ -304,6 +330,48 @@ function printSummary(label: string, runs: readonly Run[]): void {
   const counted = count === 1 ? "1 run" : `${count} runs`;
   console.log(`\nmedian of ${counted} (range)${label}:`);
   for (const kind of ["cold", "warm", "direct"] as const) console.log(summaryLine(kind, runs));
+}
+
+interface HardText {
+  text: string;
+  times: number[];
+  outcomes: Outcome[];
+}
+
+async function timeHardTextsInRounds(send: Send): Promise<HardText[]> {
+  const hard: HardText[] = HARD_TEXTS.map((text) => ({ text, times: [], outcomes: [] }));
+  for (let round = 0; round < HARD_TEXT_TIMES; round++) {
+    for (const { text, times, outcomes } of hard) {
+      const { time, outcome } = await timeOne(send, text);
+      times.push(time);
+      outcomes.push(outcome);
+    }
+  }
+  return hard;
+}
+
+function describeAnswer(outcome: Outcome): string {
+  if (!("answer" in outcome)) return "error" in outcome ? outcome.error : "a late answer";
+  const { answer } = outcome;
+  if (answer.mode === "syntax") return "search syntax";
+  const [first] = answer.names;
+  if (!first) return "no names";
+  const names = answer.names.length === 1 ? "1 name" : `${answer.names.length} names`;
+  const confident = answer.confident ? ", confident" : "";
+  return `${names}, first ${first.name} (${first.tier}${confident})`;
+}
+
+function printHardTexts(hard: readonly HardText[]): void {
+  const width = Math.max(...hard.map(({ text }) => JSON.stringify(text).length)) + 2;
+  const header = ["   p50", "   p95", "   p99", "    max", "  answer"].join("");
+  console.log(`\n${HARD_TEXT_TIMES} times each hard text, straight to suggest, in ms:`);
+  console.log(`  ${"text".padEnd(width)}${header}`);
+  for (const timed of hard) {
+    const cells = [50, 95, 99].map((p) => ms(nearestRankPercentile(timed, p)).padStart(6));
+    const max = ms(nearestRankPercentile(timed, 100)).padStart(7);
+    const label = JSON.stringify(timed.text).padEnd(width);
+    console.log(`  ${label}${cells.join("")}${max}  ${describeAnswer(timed.outcomes[0]!)}`);
+  }
 }
 
 interface Checks {
@@ -373,6 +441,7 @@ async function main(): Promise<number> {
   const db = getDb();
   try {
     console.log(`database ${await describeDatabase(db)}`);
+    console.log(`search   ${describeSearch()}`);
     const { texts, golden } = await benchTexts(db);
     const starts = texts.length - golden;
     console.log(
@@ -381,8 +450,8 @@ async function main(): Promise<number> {
     console.log(`machine  ${availableParallelism()} cores`);
     build();
     const runs: Run[] = [];
-    const header = ["run", "kind  ", "   p50", "   p95", "    max", "  first", "late", "errors"]
-      .concat(["load average   ", " busy", "server", "postgres", "bench", "wall s"])
+    const header = ["run", "kind  ", "   p50", "   p95", "   p99", "    max", "  first", "late"]
+      .concat(["errors", "load average   ", " busy", "server", "postgres", "bench", "wall s"])
       .join("  ");
     console.log(`\ntimes in ms, CPU in s\n${header}`);
     for (let number = 1; number <= runCount; number++) {
@@ -408,6 +477,8 @@ async function main(): Promise<number> {
     const fewCount = few.filter(Boolean).length;
     printSummary(` for the ${fewCount} texts under ${FEW_LETTERS} letters`, timesOf(true));
     printSummary(` for the other ${texts.length - fewCount}`, timesOf(false));
+    const hard = await timeHardTextsInRounds(sendToSuggest(db));
+    printHardTexts(hard);
 
     const cardNames = new Set(
       (
@@ -418,7 +489,7 @@ async function main(): Promise<number> {
       ).map(({ name }) => name),
     );
     const checks = check(texts, runs, cardNames);
-    const errors = runs.flatMap(errorsOf);
+    const errors = [...runs, ...hard].flatMap(errorsOf);
     const late = runs.reduce((sum, run) => sum + lateAnswers(run), 0);
     console.log("\nchecks:");
     for (const line of [
