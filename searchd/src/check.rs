@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use crate::format::Snapshot;
 use crate::layout::{CardView, META_JSON, StockView};
+use crate::suggest::index;
 use crate::{Result, bail};
 
 fn offsets(name: &str, off: &[u32], items: usize) -> Result<()> {
@@ -47,6 +48,142 @@ fn zero_tail(name: &str, bits: &[u64], rows: usize, items: usize) -> Result<()> 
     Ok(())
 }
 
+/// Checks that each run of items between two offsets strictly rises.
+fn rising_runs<T: Ord>(name: &str, off: &[u32], items: &[T]) -> Result<()> {
+    if off.windows(2).any(|w| {
+        items[w[0] as usize..w[1] as usize]
+            .windows(2)
+            .any(|p| p[0] >= p[1])
+    }) {
+        bail!("{name} has a run that doesn't strictly rise");
+    }
+    Ok(())
+}
+
+/// Checks the suggest index: places and the names at them agree, tables are in the order
+/// lookups search them, and every item indexes something.
+fn check_suggest(card: &CardView) -> Result<()> {
+    let names = card.name_rank.len();
+    for (name, items) in [
+        ("name.rank", card.name_rank),
+        ("name.by_rank", card.name_by_rank),
+        ("name.by_folded", card.name_by_folded),
+        ("sug.stripped.rank", card.sug_stripped_rank),
+        ("sug.acronym.rank", card.sug_acronym_rank),
+        ("sug.word.ranks", card.sug_word_ranks),
+        ("sug.run.ranks", card.sug_run_ranks),
+    ] {
+        below(name, items, names as u64, false)?;
+    }
+    if (0..names).any(|r| card.name_by_rank.get(card.name_rank[r] as usize) != Some(&(r as u16))) {
+        bail!("name.rank and name.by_rank don't match");
+    }
+    below("name.kind", card.name_kind, 4, false)?;
+    let folded_at = |rank: u16| {
+        (
+            card.name_folded[card.name_by_rank[rank as usize] as usize],
+            rank,
+        )
+    };
+    if card
+        .name_by_folded
+        .windows(2)
+        .any(|w| folded_at(w[0]) >= folded_at(w[1]))
+    {
+        bail!("name.by_folded isn't in folded name order");
+    }
+    for (name, off, items) in [
+        ("sug.word", card.sug_word_off, card.sug_word_ranks.len()),
+        (
+            "sug.word_key",
+            card.sug_word_key_off,
+            card.sug_word_key_items.len(),
+        ),
+        (
+            "sug.name_key",
+            card.sug_name_key_off,
+            card.sug_name_key_items.len(),
+        ),
+        ("sug.run", card.sug_run_off, card.sug_run_ranks.len()),
+    ] {
+        offsets(name, off, items)?;
+    }
+    let words = card.sug_word.len();
+    for (name, len) in [
+        ("sug.stripped.rank", card.sug_stripped_rank.len()),
+        ("sug.acronym.rank", card.sug_acronym_rank.len()),
+        ("sug.acronym.spoken", card.sug_acronym_spoken.len()),
+        ("sug.word.rarity", card.sug_word_rarity.len()),
+        ("sug.word.first_count", card.sug_word_first_count.len()),
+        (
+            "sug.word.first_min_prior",
+            card.sug_word_first_min_prior.len(),
+        ),
+        ("sug.word.off", card.sug_word_off.len() - 1),
+        ("sug.word_key.off", card.sug_word_key_off.len() - 1),
+        ("sug.name_key.off", card.sug_name_key_off.len() - 1),
+        ("sug.run.off", card.sug_run_off.len() - 1),
+    ] {
+        let want = match name {
+            "sug.stripped.rank" => card.sug_stripped_text.len(),
+            "sug.acronym.rank" | "sug.acronym.spoken" => card.sug_acronym_text.len(),
+            "sug.word_key.off" => index::buckets(&index::WORD_KEY_BITS),
+            "sug.name_key.off" => index::buckets(&index::NAME_KEY_BITS),
+            "sug.run.off" => card.sug_run_keys.len(),
+            _ => words,
+        };
+        if len != want {
+            bail!("section {name} holds {len} rows, not {want}");
+        }
+    }
+    ascending("sug.word", card.sug_word)?;
+    ascending("sug.run.keys", card.sug_run_keys)?;
+    let stripped: Vec<_> = card
+        .sug_stripped_text
+        .iter()
+        .zip(card.sug_stripped_rank)
+        .collect();
+    ascending("sug.stripped", &stripped)?;
+    let acronyms: Vec<_> = card
+        .sug_acronym_text
+        .iter()
+        .zip(card.sug_acronym_rank)
+        .collect();
+    ascending("sug.acronym", &acronyms)?;
+    below("sug.acronym.spoken", card.sug_acronym_spoken, 2, false)?;
+    rising_runs("sug.word.ranks", card.sug_word_off, card.sug_word_ranks)?;
+    rising_runs("sug.run.ranks", card.sug_run_off, card.sug_run_ranks)?;
+    rising_runs(
+        "sug.word_key.items",
+        card.sug_word_key_off,
+        card.sug_word_key_items,
+    )?;
+    rising_runs(
+        "sug.name_key.items",
+        card.sug_name_key_off,
+        card.sug_name_key_items,
+    )?;
+    let low = |items: &[u32]| {
+        items
+            .iter()
+            .map(|&i| (i & 0xFFFF) as u16)
+            .collect::<Vec<_>>()
+    };
+    below(
+        "sug.word_key.items",
+        &low(card.sug_word_key_items),
+        words as u64,
+        false,
+    )?;
+    below(
+        "sug.name_key.items",
+        &low(card.sug_name_key_items),
+        names as u64,
+        false,
+    )?;
+    Ok(())
+}
+
 pub fn check(snapshot: &Snapshot) -> Result<()> {
     snapshot.verify_checksums()?;
     let counts = &snapshot.directory().counts;
@@ -71,9 +208,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             "closed.null" => Some(counts.closed_with_nulls as usize * words),
             "str.flags" => Some(counts.strings as usize),
             "stock.shop_bits" => Some(line_words * counts.shops as usize),
-            _ if name.starts_with("name.") && !name.starts_with("name.blob") => {
-                Some(counts.names as usize)
-            }
+            _ if name.starts_with("name.") => Some(counts.names as usize),
             _ if name.starts_with("shop.")
                 && !name.contains(".off")
                 && !name.contains(".bytes") =>
@@ -106,16 +241,10 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("tag.child", card.tag_child_off, card.tag_child_items.len()),
         ("tag.card", card.tag_card_off, card.tag_card_items.len()),
         ("tag.illus", card.tag_illus_off, card.tag_illus_items.len()),
-        ("name.blob", card.name_blob_off, card.name_blob.len()),
         (
             "idx.folded_names",
             card.idx_folded_names_off,
             card.idx_folded_names_items.len(),
-        ),
-        (
-            "idx.spaced_names",
-            card.idx_spaced_names_off,
-            card.idx_spaced_names_items.len(),
         ),
         (
             "shop.slug",
@@ -155,16 +284,10 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("tag.child_off", card.tag_child_off, counts.tags as usize),
         ("tag.card_off", card.tag_card_off, counts.tags as usize),
         ("tag.illus_off", card.tag_illus_off, counts.tags as usize),
-        ("name.blob_off", card.name_blob_off, counts.names as usize),
         (
             "idx.folded_names.off",
             card.idx_folded_names_off,
             card.idx_folded_names_keys.len(),
-        ),
-        (
-            "idx.spaced_names.off",
-            card.idx_spaced_names_off,
-            card.idx_spaced_names_keys.len(),
         ),
         ("shop.slug.off", stock.shop_slug_off, counts.shops as usize),
         ("shop.name.off", stock.shop_name_off, counts.shops as usize),
@@ -186,7 +309,6 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     ascending("tag.id", card.tag_id)?;
     ascending("tag.name_keys", card.tag_name_keys)?;
     ascending("idx.folded_names.keys", card.idx_folded_names_keys)?;
-    ascending("idx.spaced_names.keys", card.idx_spaced_names_keys)?;
     ascending("cn.ids", card.cn_ids)?;
     let string_columns = [
         card.p_name,
@@ -217,6 +339,9 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("name.folded", card.name_folded),
         ("name.spaced", card.name_spaced),
         ("name.name_matched", card.name_name_matched),
+        ("sug.stripped.text", card.sug_stripped_text),
+        ("sug.acronym.text", card.sug_acronym_text),
+        ("sug.word", card.sug_word),
     ] {
         below(name, column, counts.strings, false)?;
     }
@@ -244,7 +369,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         below("a number tuple column", column, counts.number_tuples, true)?;
     }
     let (printings, cards) = (counts.printings, counts.cards);
-    let (illustrations, tags, names) = (counts.illustrations, counts.tags, counts.names);
+    let (illustrations, tags) = (counts.illustrations, counts.tags);
     for (name, items, bound) in [
         ("cn.ids", card.cn_ids, counts.strings),
         ("tag.name_keys", card.tag_name_keys, counts.strings),
@@ -261,13 +386,11 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("tag.card_items", card.tag_card_items, cards),
         ("tag.illus_items", card.tag_illus_items, illustrations),
         ("name.card", card.name_card, cards),
-        ("name.by_folded", card.name_by_folded, names),
         (
             "idx.folded_names.items",
             card.idx_folded_names_items,
             card.idx_folded_name_ids.len() as u64,
         ),
-        ("idx.spaced_names.items", card.idx_spaced_names_items, names),
         ("stock.printing", stock.stock_printing, printings),
         ("stock.shop", stock.stock_shop, counts.shops),
         ("stock.lang", stock.stock_lang, langs as u64),
@@ -307,6 +430,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     ] {
         zero_tail(name, bits, rows, items)?;
     }
+    check_suggest(&card)?;
     if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");
     }

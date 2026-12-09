@@ -4,9 +4,10 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::format::{Generation, Snapshot};
+use crate::format::{Generation, Place, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
+use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
 pub struct LoadedSnapshot {
@@ -23,6 +24,8 @@ pub struct LoadedSnapshot {
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
+    pub suggest_prefixes: Prefixes,
+    card_places: Vec<Place>,
 }
 
 pub struct Marks {
@@ -40,7 +43,8 @@ impl LoadedSnapshot {
         let snapshot = Snapshot::from_file(&file)?;
         let directory = snapshot.directory();
         let counts = &directory.counts;
-        let card = CardView::load(&snapshot)?;
+        let card_places = CardView::places(&snapshot)?;
+        let card = CardView::at(&snapshot, &card_places)?;
         let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
         let mut hidden = Vec::new();
         for id in meta["hiddenTags"].as_array().into_iter().flatten() {
@@ -71,6 +75,8 @@ impl LoadedSnapshot {
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
+            suggest_prefixes: Prefixes::of(&card),
+            card_places,
             snapshot,
         })
     }
@@ -80,7 +86,7 @@ impl LoadedSnapshot {
     }
 
     pub fn cards(&self) -> Result<CardView<'_>> {
-        CardView::load(&self.snapshot)
+        CardView::at(&self.snapshot, &self.card_places)
     }
 
     pub fn stock(&self) -> Result<StockView<'_>> {

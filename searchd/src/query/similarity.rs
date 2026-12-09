@@ -101,29 +101,6 @@ impl Sim {
         }
         best
     }
-
-    pub fn similarity(&mut self, a: &[u32], text: &[u8]) -> f32 {
-        trigrams(byte_units(text), &mut self.list);
-        self.list.sort_unstable();
-        self.list.dedup();
-        let (na, nb) = (a.len(), self.list.len());
-        if na == 0 || nb == 0 {
-            return 0.0;
-        }
-        let (mut i, mut j, mut count) = (0, 0, 0usize);
-        while i < na && j < nb {
-            match a[i].cmp(&self.list[j]) {
-                std::cmp::Ordering::Equal => {
-                    count += 1;
-                    i += 1;
-                    j += 1;
-                }
-                std::cmp::Ordering::Less => i += 1,
-                std::cmp::Ordering::Greater => j += 1,
-            }
-        }
-        (count as f64 / (na + nb - count) as f64) as f32
-    }
 }
 
 pub fn rows_with(
@@ -162,11 +139,9 @@ mod tests {
     fn scores_as_pg_trgm_does() {
         let mut sim = Sim::default();
         let typed = trigram_set("lightning bolt");
-        assert_eq!(sim.similarity(&typed, b"lightning bolt"), 1.0);
         assert_eq!(sim.word_similarity(&typed, b"lightning bolt"), 1.0);
         let typed = trigram_set("bolt");
         assert_eq!(sim.word_similarity(&typed, b"lightning bolt"), 1.0);
-        assert!(sim.similarity(&typed, b"lightning bolt") < 0.5);
         let typed = trigram_set("lightnig");
         let w = sim.word_similarity(&typed, b"lightning bolt");
         assert!(w > 0.5 && w < 1.0, "{w}");

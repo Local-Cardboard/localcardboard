@@ -1,9 +1,17 @@
+import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rows } from "@/db/query";
 import { search } from "@/db/search/engine";
 import { suggest } from "@/db/search/suggest";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { loadGoldenList } from "@/tools/suggest-eval";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "./db";
 import { importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 
 const goldenNames = (await loadGoldenList()).filter(({ mode }) => mode === "name");
@@ -159,9 +167,9 @@ describe("a name or search syntax", () => {
     expect((await names("aether+vial"))[0]).toMatchObject({ name: "Aether Vial", tier: "fuzzy" });
   });
 
-  // pg_trgm scores a text's set of trigrams, so a word typed again changes no typo match
-  // or order, and is read once for them (LOC-181).
-  it("answers a text repeating its words as it reads them, a typo's place included", async () => {
+  // A typed word is read once for the word lists, so a word typed again changes no word
+  // match or its order (LOC-181).
+  it("answers a text repeating its words as it reads them", async () => {
     const answer = async (text: string) => {
       const found = await suggested(text);
       return found.mode === "name" ? [found.confident, ...found.names.map(({ name }) => name)] : [];
@@ -171,27 +179,15 @@ describe("a name or search syntax", () => {
       "Library of Alexandria",
       "Path of Ancestry",
       "Birds of Paradise",
-      "Force of Will",
-      "Wrath of God",
       "Vault of Champions",
+      "Force of Will",
+      "Ornithopter of Paradise",
+      "Sword of the Animist",
       "Force of Negation",
-      "Mask of Memory",
-      "Echo of Eons",
+      "Loran of the Third Path",
       "Bident of Thassa",
     ]);
-    expect(await answer("counter counter spell spell")).toEqual([
-      true,
-      "Spell Counter",
-      "Counterspell",
-      "Countersquall",
-      "Counterflux",
-      "Spell Contortion",
-      "Gimli, Counter of Kills",
-      "Counterbalance",
-      "Countermand",
-      "Counterpoint",
-      "Counterlash",
-    ]);
+    expect(await answer("counter counter spell spell")).toEqual([true, "Spell Counter"]);
   });
 
   it("answers the text it was given", async () => {
@@ -233,28 +229,32 @@ describe("the order of names", () => {
     ]);
   });
 
-  // The first name the text gives, and another it lists after.
-  const firstBefore = async (text: string, first: string, after: string) => {
+  // The first name the text gives, and whether it lists another name after that one.
+  const firstThen = (listsOther: boolean) => async (text: string, first: string, other: string) => {
     const found = (await names(text)).map(({ name }) => name);
     expect(found[0]).toBe(first);
-    expect(found).toContain(after);
+    expect(found.includes(other)).toBe(listsOther);
   };
 
+  it.each([["poner", "Ponder", "Weed-Pruner Poplar"]])(
+    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s, and lists %s after it (LOC-108)",
+    firstThen(true),
+  );
+
   it.each([
-    ["poner", "Ponder", "Weed-Pruner Poplar"],
     ["counterpell", "Counterspell", "Spell Counter"],
     ["counterpsell", "Counterspell", "Spell Counter"],
   ])(
-    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s before %s (LOC-108)",
-    firstBefore,
+    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s, and leaves out %s (LOC-108)",
+    firstThen(false),
   );
 
   it.each([
     ["scaldng", "Scalding Tarn", "Scald"],
     ["firy intervention", "Fiery Intervention", "Integrity // Intervention"],
   ])(
-    "lets a far more popular typo match before one a little nearer the whole text: %s gives %s before %s (LOC-108)",
-    firstBefore,
+    "lets a far more popular typo match before one a little nearer the whole text: %s gives %s, and leaves out %s (LOC-108)",
+    firstThen(false),
   );
 
   it.each([
@@ -324,6 +324,12 @@ describe("a confident first name", () => {
       "Sacred Ground",
     ],
     ["a typo match far nearer its whole name", "thoughtsize", "Thoughtseize"],
+    [
+      "a typo match of one swapped pair, far more popular than the rest",
+      "brainstrom",
+      "Brainstorm",
+    ],
+    ["the one name holding the text, a letter left out", "blance", "Balance"],
   ])("is confident when %s: %s", async (_, text, name) => {
     expect(await firstName(text)).toBe(name);
     expect(await confident(text)).toBe(true);
@@ -333,7 +339,6 @@ describe("a confident first name", () => {
     ["many names start with it", "lightn"],
     ["many names hold it", "bolt"],
     ["it is as near several names", "thrax"],
-    ["typo matches tie", "brainstrom"],
     ["a more popular name goes on from the whole name typed", "elesh norn"],
     ["a more popular name goes on from a whole name, _____ Goblin", "goblin"],
     ["a typed word is in no part of the name", "ajani steadfast emblem"],
@@ -349,7 +354,6 @@ describe("a confident first name", () => {
       "the typo match first is nearest as a whole, but word_similarity puts another first",
       "sheoldredd",
     ],
-    ["the one name holding the text is far from it as a whole, as Balance is not", "blance"],
     ["the one name holding three letters holds them across two words", "kci"],
     ["a name not listed, Genesis, is nearer the whole text", "geness"],
     ["a typed word is no slip of a word of the name: the emblem's", "sorin, solemn visitor emblem"],
@@ -372,6 +376,34 @@ describe("names that fit by more than a typo", () => {
       const found = new Set(result.cards.map(({ cardKey }) => cardKey));
       const missing = fits.filter(({ cardKey }) => !found.has(cardKey)).map(({ name }) => name);
       expect(missing).toEqual([]);
+    },
+  );
+});
+
+// Postgres compiles a statement with LLVM when it guesses the statement costs more than
+// jit_above_cost, 100,000 by default. CI's Postgres has LLVM, and compiling took about a
+// second for each suggestion. On these cards that statement's guess was over 500,000; on
+// the full catalog the guess now stays under 22,000 (Dec 9, 2026). PGlite has no LLVM.
+describe.runIf(hasRealPostgres)("the suggest statement's guessed cost", () => {
+  type Explained = { "QUERY PLAN": [{ Plan: { "Total Cost": number } }] };
+
+  it.each(["lightning", "lightnig bolt", "briansotrm", "not a real magic card", "ol"])(
+    "stays under jit_above_cost for %j",
+    async (text) => {
+      const costs: number[] = [];
+      const explaining = new Proxy(database.db, {
+        get(target, key, receiver) {
+          if (key !== "execute") return Reflect.get(target, key, receiver);
+          return async (query: SQL) => {
+            const [explained] = await rows<Explained>(target, sql`EXPLAIN (FORMAT JSON) ${query}`);
+            costs.push(explained!["QUERY PLAN"][0].Plan["Total Cost"]);
+            return target.execute(query);
+          };
+        },
+      });
+      await suggest(explaining, text);
+      expect(costs).toHaveLength(1);
+      expect(costs[0]).toBeLessThan(100_000);
     },
   );
 });

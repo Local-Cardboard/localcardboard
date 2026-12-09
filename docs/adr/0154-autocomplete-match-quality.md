@@ -5,3 +5,7 @@ The first suggestion should be the name the player most likely meant. A stronger
 ## Considered Options
 
 The earlier rule never marked a typo confident, even when the intended name was unambiguous. Popularity-first ordering also promoted well-known cards above names that better matched the text.
+
+## Consequences
+
+[Decision 160](0160-compact-autocomplete-index-and-weighted-scorer.md) replaced these rules with a weighted scorer. Match quality still ranks ahead of popularity, and more clear typos are confident.

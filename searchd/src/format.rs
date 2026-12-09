@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, bail};
 
-pub const MAGIC: &[u8; 8] = b"LCBNAT03";
-pub const VERSION: u32 = 3;
+pub const MAGIC: &[u8; 8] = b"LCBNAT04";
+pub const VERSION: u32 = 4;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 const ALIGN: u64 = 64;
@@ -118,6 +118,13 @@ impl fmt::Display for Generation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// A checked section's bytes in the mapping, so a view skips the lookup by name.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    offset: usize,
+    len: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -286,7 +293,7 @@ pub fn write_atomically(
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
     if head.len() < HEADER_LEN || &head[..8] != MAGIC {
-        bail!("not an LCBNAT03 snapshot");
+        bail!("not an LCBNAT04 snapshot");
     }
     let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
     let crc = u32::from_le_bytes(head[12..16].try_into().unwrap());
@@ -363,6 +370,25 @@ impl Snapshot {
     pub fn raw(&self, name: &str) -> Result<&[u8]> {
         let section = self.entry(name)?;
         Ok(&self.map[section.offset as usize..(section.offset + section.len) as usize])
+    }
+
+    /// Where a section lies, once its kind and count are checked.
+    pub fn place<T: Elem>(&self, name: &str) -> Result<Place> {
+        self.section::<T>(name)?;
+        let section = self.entry(name)?;
+        Ok(Place {
+            offset: section.offset as usize,
+            len: section.len as usize,
+        })
+    }
+
+    /// A section's items at a place this snapshot's `place` found.
+    pub fn at<T: Elem>(&self, place: Place) -> Result<&[T]> {
+        let bytes = self
+            .map
+            .get(place.offset..place.offset + place.len)
+            .ok_or_else(|| Error("a section place lies outside the snapshot".to_owned()))?;
+        bytemuck::try_cast_slice(bytes).map_err(|e| Error(format!("section place: {e}")))
     }
 
     pub fn section<T: Elem>(&self, name: &str) -> Result<&[T]> {
@@ -469,11 +495,11 @@ mod tests {
             Snapshot::open(&out).is_err(),
             "a damaged directory was read"
         );
-        file.write_all_at(b"LCBNAT02", 0).unwrap();
+        file.write_all_at(b"LCBNAT03", 0).unwrap();
         let error = Snapshot::open(&out)
             .err()
-            .expect("a version 2 snapshot was read");
-        assert_eq!(error.0, "not an LCBNAT03 snapshot");
+            .expect("a version 3 snapshot was read");
+        assert_eq!(error.0, "not an LCBNAT04 snapshot");
     }
 
     fn header(directory: &Value) -> Vec<u8> {

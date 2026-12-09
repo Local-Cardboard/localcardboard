@@ -1,6 +1,5 @@
 import { getColumns, sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { cardName } from "@/db/card-names";
 import { nameAsMatched, phraseCaseFolded } from "@/db/fold";
 import { marketPrice, printingMarketPrice } from "@/db/prices";
 import {
@@ -8,6 +7,10 @@ import {
   cardPrinting,
   cardSet,
   cardType,
+  cardNameIndex,
+  cardNameMwkey,
+  cardNameVkey,
+  cardNameVocab,
   exactNamesOf,
   flavorNameOf,
   tag,
@@ -18,6 +21,7 @@ import { snapshotShopsQuery } from "@/db/shops";
 import { snapshotStockLinesQuery } from "@/db/stock";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { readSearch, type Term } from "@/lib/search/reader";
+import { KEY_KIND } from "@/lib/search/suggest-keys";
 import { canonicalValue, searchWords } from "@/lib/search/words";
 import {
   cardTotals,
@@ -34,6 +38,7 @@ import { extraPrinting } from "./extras";
 import { frontStat, rarityPlace, universesBeyond } from "./sql-helpers";
 import { colourPlace } from "./order";
 import { illustrationCount } from "./printing-words";
+import { wordRarity } from "./suggest-candidates";
 import { heldAlone, setHasPrinting, squashedName } from "./set-lookup";
 import { squashed } from "./tags";
 
@@ -180,6 +185,11 @@ const everyGameCounts = everyGameTotals(
   sql`ARRAY[${printCount}, ${paperPrintCount}, ${setCount}, ${paperSetCount}]::int[]`,
 );
 
+// Rows in the card name index, which a word's rarity counts against.
+const indexRows = sql`(SELECT max(row_id) + 1 FROM ${cardNameIndex})`;
+// The daemon reads acronyms from each name, so it skips their keys.
+const firstAcronymKey = sql.raw((BigInt(KEY_KIND.acronym) << 56n).toString());
+
 const queries = {
   printingIds: sql`SELECT ${cardPrinting.scryfallId} AS sid FROM ${cardPrinting} ORDER BY 1`,
   printings,
@@ -196,14 +206,17 @@ const queries = {
   FROM ${tag} ORDER BY ${tag.id}`,
   taggings: sql`SELECT ${tagging.tagId} AS tag, ${tagging.oracleId} AS oracle,
     ${tagging.illustrationId} AS illustration FROM ${tagging}`,
-  cardNames: sql`SELECT ${cardName.cardKey} AS card, ${cardName.name} AS name, ${cardName.face} AS face,
-    ${cardName.folded} AS folded, ${cardName.spaced} AS spaced, ${cardName.prior} AS prior,
-    ${nameAsMatched(sql`${cardName.name}`)} AS name_matched,
-    array_position(string_to_array(${cardName.name}, ' // '), ${cardName.face}) AS face_place,
-    dense_rank() OVER (ORDER BY ${cardName.name}) AS name_rank,
-    char_length(${cardName.name}) AS name_length, char_length(${cardName.face}) AS face_length,
-    (${cardName.name} LIKE ${cardName.face} || ' // %') IS TRUE AS front
-  FROM ${cardName} ORDER BY ${cardName.cardKey}::text, ${cardName.face}`,
+  cardNames: sql`SELECT i.row_id, i.card_key AS card, i.name, i.face, i.folded, i.spaced,
+    i.name_matched, i.prior, i.named_rank, i.row_kind::int, i.face_place::int,
+    i.face_length::int, i.is_front, i.sets::int, i.game_changer, i.word_count::int,
+    i.the_stripped, i.acronyms
+  FROM ${cardNameIndex} AS i ORDER BY i.row_id`,
+  nameWords: sql`SELECT v.word_id, v.word, v.first_count, v.first_min_prior, v.row_ids,
+    ${wordRarity(sql`v.doc_freq`, indexRows)} AS rarity
+  FROM ${cardNameVocab} AS v ORDER BY v.word_id`,
+  nameWordKeys: sql`SELECT k.k, k.word_ids FROM ${cardNameVkey} AS k ORDER BY k.k`,
+  nameKeys: sql`SELECT k.k, k.row_ids FROM ${cardNameMwkey} AS k
+    WHERE k.k < ${firstAcronymKey} ORDER BY k.k`,
   shops: snapshotShopsQuery,
   lines: snapshotStockLinesQuery,
 };

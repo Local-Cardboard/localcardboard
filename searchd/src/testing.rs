@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::layout::{CardSections, StockSections};
+use crate::suggest::index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -52,9 +53,11 @@ pub fn empty_sections() -> (CardSections, StockSections) {
         tag_child_off: one(),
         tag_card_off: one(),
         tag_illus_off: one(),
-        name_blob_off: one(),
         idx_folded_names_off: one(),
-        idx_spaced_names_off: one(),
+        sug_word_off: one(),
+        sug_word_key_off: vec![0; index::buckets(&index::WORD_KEY_BITS) + 1],
+        sug_name_key_off: vec![0; index::buckets(&index::NAME_KEY_BITS) + 1],
+        sug_run_off: one(),
         ..CardSections::default()
     };
     let stock = StockSections {

@@ -1,5 +1,5 @@
-use crate::Result;
-use crate::format::{Snapshot, Writer};
+use crate::format::{Place, Snapshot, Writer};
+use crate::{Error, Result};
 
 macro_rules! sections {
     (
@@ -27,7 +27,19 @@ macro_rules! sections {
 
         impl<'a> $view<'a> {
             pub fn load(snapshot: &'a Snapshot) -> Result<Self> {
-                Ok(Self { $($field: snapshot.section($name)?,)* })
+                Self::at(snapshot, &Self::places(snapshot)?)
+            }
+
+            /// Each section's place, in field order, for `at`.
+            pub fn places(snapshot: &Snapshot) -> Result<Vec<Place>> {
+                Ok(vec![$(snapshot.place::<$ty>($name)?,)*])
+            }
+
+            /// The view at the places `places` found in this snapshot.
+            pub fn at(snapshot: &'a Snapshot, places: &[Place]) -> Result<Self> {
+                let mut places = places.iter().copied();
+                let mut next = || places.next().ok_or_else(|| Error("too few section places".to_owned()));
+                Ok(Self { $($field: snapshot.at(next()?)?,)* })
             }
 
             pub fn lengths(&self) -> Vec<(&'static str, usize)> {
@@ -160,21 +172,50 @@ sections! {
         name_name_matched: i32 = "name.name_matched",
         name_prior: i32 = "name.prior",
         name_face_place: i32 = "name.face_place",
-        name_name_rank: u32 = "name.name_rank",
-        name_name_length: i32 = "name.name_length",
         name_face_length: i32 = "name.face_length",
         name_front: u8 = "name.front",
-        name_blob_off: u32 = "name.blob_off",
-        name_blob: u8 = "name.blob",
-        name_by_folded: u32 = "name.by_folded",
+        name_kind: u8 = "name.kind",
+        name_sets: u16 = "name.sets",
+        name_game_changer: u8 = "name.game_changer",
+        name_word_count: u8 = "name.word_count",
+        /// Each name's place in popularity order, and the name at each place.
+        name_rank: u16 = "name.rank",
+        name_by_rank: u16 = "name.by_rank",
+        /// Places of the names, ordered by folded name, then place.
+        name_by_folded: u16 = "name.by_folded",
+
+        /// Names without a leading "the", ordered by that text, then place.
+        sug_stripped_text: i32 = "sug.stripped.text",
+        sug_stripped_rank: u16 = "sug.stripped.rank",
+        /// Each name's acronyms, ordered by acronym, then place. Spoken is 1 for an
+        /// acronym other than the name's first.
+        sug_acronym_text: i32 = "sug.acronym.text",
+        sug_acronym_rank: u16 = "sug.acronym.rank",
+        sug_acronym_spoken: u8 = "sug.acronym.spoken",
+        /// The name words in word order, each with its rarity and the places of the
+        /// names holding it, in popularity order.
+        sug_word: i32 = "sug.word",
+        sug_word_rarity: u32 = "sug.word.rarity",
+        sug_word_first_count: u16 = "sug.word.first_count",
+        sug_word_first_min_prior: u16 = "sug.word.first_min_prior",
+        sug_word_off: u32 = "sug.word.off",
+        sug_word_ranks: u16 = "sug.word.ranks",
+        /// Hashed word keys by bucket (see suggest::index), each item a key fragment
+        /// over a word id.
+        sug_word_key_off: u32 = "sug.word_key.off",
+        sug_word_key_items: u32 = "sug.word_key.items",
+        /// Hashed name keys by bucket, each item a key fragment over a place.
+        sug_name_key_off: u32 = "sug.name_key.off",
+        sug_name_key_items: u32 = "sug.name_key.items",
+        /// Three-letter runs of folded names, hashed, with the places holding each.
+        sug_run_keys: u64 = "sug.run.keys",
+        sug_run_off: u32 = "sug.run.off",
+        sug_run_ranks: u16 = "sug.run.ranks",
 
         idx_folded_name_ids: u32 = "idx.folded_name_ids",
         idx_folded_names_keys: u32 = "idx.folded_names.keys",
         idx_folded_names_off: u32 = "idx.folded_names.off",
         idx_folded_names_items: u32 = "idx.folded_names.items",
-        idx_spaced_names_keys: u32 = "idx.spaced_names.keys",
-        idx_spaced_names_off: u32 = "idx.spaced_names.off",
-        idx_spaced_names_items: u32 = "idx.spaced_names.items",
     }
 }
 

@@ -116,7 +116,8 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
         }
         "suggest" => {
             let card = loaded.cards().map_err(stop_of)?;
-            suggest::suggest(&card, &mut Clock::new(limit), req, out)
+            let prefixes = &loaded.suggest_prefixes;
+            suggest::suggest(&card, prefixes, &mut Clock::new(limit), req, out)
         }
         "tags" => tags(loaded, &loaded.cards().map_err(stop_of)?, req, out),
         "regex_check" => {

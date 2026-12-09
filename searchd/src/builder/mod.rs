@@ -14,7 +14,7 @@ use serde_json::json;
 use self::assemble::assemble;
 use self::printings::{Printings, Sets, read_printings};
 use self::queue::{Done, Gathered, Queue, Task, Work};
-use self::tables::{card_names, tag_tables};
+use self::tables::{card_names, name_keys, tag_tables};
 use crate::db::{self, Uuid};
 use crate::format::{self, Counts, Generation};
 use crate::layout::{META_JSON, TRI_FALSE, TRI_NULL, TRI_TRUE};
@@ -169,6 +169,7 @@ pub fn build(options: &Options) -> Result<Report> {
     let mut printings = printings;
     let tags = tag_tables(&mut transaction, &plan, &mut printings, &gathered.tags)?;
     card_names(&mut transaction, &plan, &mut printings)?;
+    name_keys(&mut transaction, &plan, &mut printings)?;
     transaction.commit()?;
     drop(client);
     lap(&mut phases, "taggings_and_names");

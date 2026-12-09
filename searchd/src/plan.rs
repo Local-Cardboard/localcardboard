@@ -29,6 +29,9 @@ pub struct Queries {
     pub tags: String,
     pub taggings: String,
     pub card_names: String,
+    pub name_words: String,
+    pub name_word_keys: String,
+    pub name_keys: String,
     #[serde(flatten)]
     pub stock: StockQueries,
 }
