@@ -1,4 +1,4 @@
-import { and, desc, eq, max, sql } from "drizzle-orm";
+import { and, desc, eq, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
 import type { Db } from "./query";
@@ -83,6 +83,10 @@ function withPeakMemory<Counts extends object>(counts: Counts): Logged<Counts> {
 
 const lastRunFinishedByHandle = new WeakMap<ImportDb, Promise<void>>();
 
+export function importRunLock(source: string): SQL {
+  return sql`hashtextextended('import_run:' || ${source}, 0)`;
+}
+
 export async function runImport<
   File extends SourceFile,
   Counts extends Record<string, unknown>,
@@ -101,7 +105,7 @@ export async function runImport<
     fileUpdatedAt: file?.updatedAt,
   });
   const saveFlags = { allowMissing: flags.allowMissing ?? false };
-  const lockKey = sql`hashtextextended('import_run:' || ${source.name}, 0)`;
+  const lockKey = importRunLock(source.name);
   const saveWithRow = <Saved extends object>(
     db: Db,
     status: "succeeded" | "unchanged",

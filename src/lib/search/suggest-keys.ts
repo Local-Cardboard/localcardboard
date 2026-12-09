@@ -1,0 +1,543 @@
+// Names and words come in folded by foldName and nameAsSpaced: only ASCII letters, digits
+// and, in a spaced name, single spaces.
+
+export const ROW_KIND = { card: 0, face: 1, flavorName: 2, printedName: 3 } as const;
+export type RowKind = (typeof ROW_KIND)[keyof typeof ROW_KIND];
+
+// The kind is the key's top byte, so keys of two kinds never meet.
+export const KEY_KIND = {
+  wordDelete: 1,
+  prefixDelete: 2,
+  wordPhonetic: 3,
+  wordSkeleton: 4,
+  skeletonDelete: 5,
+  trigram: 6,
+  nameDelete: 7,
+  namePhonetic: 8,
+  nameSkeleton: 9,
+  acronym: 10,
+} as const;
+export type KeyKind = (typeof KEY_KIND)[keyof typeof KEY_KIND];
+
+// The search daemon builds its keys in 64-byte buffers that drop what doesn't fit, so a
+// key here keeps at most 64 letters too.
+const MOST_KEY_LETTERS = 64;
+
+class KeyLetters {
+  private letters = "";
+
+  add(letter: string): void {
+    if (this.letters.length < MOST_KEY_LETTERS) this.letters += letter;
+  }
+
+  addOnce(letter: string): void {
+    if (!this.letters.endsWith(letter)) this.add(letter);
+  }
+
+  toString(): string {
+    return this.letters;
+  }
+}
+
+// Dropping either letter of a double gives the same word, so only the first is dropped.
+export function deletes1(word: string): string[] {
+  const kept = word.slice(0, MOST_KEY_LETTERS);
+  const deletes: string[] = [];
+  for (let i = 0; i < kept.length; i++) {
+    if (i > 0 && kept[i] === kept[i - 1]) continue;
+    deletes.push(kept.slice(0, i) + kept.slice(i + 1));
+  }
+  return deletes;
+}
+
+const isVowel = (letter: string) => "aeiou".includes(letter);
+const isVowelOrY = (letter: string) => "aeiouy".includes(letter);
+const softens = (letter: string) => letter !== "" && "eiy".includes(letter);
+const SILENT_FIRST = new Set(["kn", "gn", "pn", "wr", "ps"]);
+
+export function magicPhonetic(word: string): string {
+  if (word === "x") return "s";
+  const out = new KeyLetters();
+  const n = word.length;
+  let i = 0;
+  const start = word.slice(0, 2);
+  if (SILENT_FIRST.has(start)) {
+    i = 1;
+  } else if (start === "ae" || start === "oe") {
+    out.addOnce("e");
+    i = 2;
+  } else if (start === "rh" || start === "wh") {
+    out.addOnce(start[0]!);
+    i = 2;
+  } else if (n >= 2 && word[0] === "x") {
+    out.addOnce("s");
+    i = 1;
+  }
+  while (i < n) {
+    const c = word[i]!;
+    const next = word[i + 1] ?? "";
+    const after = word[i + 2] ?? "";
+    const pair = c + next;
+    if (pair === "ph") {
+      out.addOnce("f");
+    } else if (pair === "ae" || pair === "oe") {
+      out.addOnce("e");
+    } else if (pair === "qu") {
+      out.addOnce("k");
+      out.addOnce("w");
+    } else if (pair === "ck" || pair === "ch") {
+      out.addOnce("k");
+    } else if (pair === "sc" && softens(after)) {
+      out.addOnce("s");
+    } else if (pair === "gh") {
+      if (i === 0 || !isVowelOrY(word[i - 1]!)) out.addOnce("g");
+    } else if (pair === "th" || pair === "sh" || pair === "wh") {
+      out.addOnce(c);
+    } else if (pair === "dg" && softens(after)) {
+      out.addOnce("j");
+    } else if (c === "x") {
+      out.addOnce("k");
+      out.addOnce("s");
+      i += 1;
+      continue;
+    } else if (c === "c" || c === "g" || c === "q" || c === "z" || c === "y") {
+      out.addOnce(SOUNDS_ALONE[c]!(next));
+      i += 1;
+      continue;
+    } else if ((c === "a" || c === "o") && (next === "w" || next === "u")) {
+      out.addOnce("o");
+    } else if ((c === "e" && "iyae".includes(next) && next !== "") || pair === "ie") {
+      out.addOnce("i");
+    } else if (pair === "ai") {
+      out.addOnce("e");
+    } else if (i + 2 === n && (pair === "le" || pair === "al" || pair === "el")) {
+      out.addOnce("l");
+      break;
+    } else {
+      out.addOnce(c);
+      i += 1;
+      continue;
+    }
+    i += 2;
+  }
+  return out.toString();
+}
+
+const SOUNDS_ALONE: Record<string, (next: string) => string> = {
+  c: (next) => (softens(next) ? "s" : "k"),
+  g: (next) => (softens(next) ? "j" : "g"),
+  q: () => "k",
+  z: () => "s",
+  y: () => "i",
+};
+
+export function consonantSkeleton(word: string): string {
+  if (word === "x") return "s";
+  const n = word.length;
+  const sounds = new KeyLetters();
+  let i = 0;
+  const start = word.slice(0, 2);
+  if (start === "ae" || start === "oe") {
+    sounds.addOnce("e");
+    i = 2;
+  } else if (n >= 2 && word[0] === "x") {
+    sounds.addOnce("s");
+    i = 1;
+  }
+  while (i < n) {
+    const c = word[i]!;
+    const next = word[i + 1] ?? "";
+    if (c === "p" && next === "h") {
+      sounds.addOnce("f");
+      i += 2;
+    } else if (c === "c" && (next === "k" || next === "h")) {
+      sounds.addOnce("k");
+      i += 2;
+    } else if (c === "x") {
+      sounds.addOnce("k");
+      sounds.addOnce("s");
+      i += 1;
+    } else {
+      sounds.addOnce(SKELETON_LETTER[c] ?? c);
+      i += 1;
+    }
+  }
+  const [first = "", ...rest] = sounds.toString();
+  return first + rest.filter((letter) => !isVowel(letter)).join("");
+}
+
+const SKELETON_LETTER: Record<string, string> = { c: "k", q: "k", z: "s", y: "i" };
+
+const BRITISH_SPELLINGS: { holds: string[]; spellings: [string, string][] }[] = [
+  {
+    holds: ["ou"],
+    spellings: [
+      ["plough", "plow"],
+      ["armour", "armor"],
+      ["harbour", "harbor"],
+      ["honour", "honor"],
+      ["vigour", "vigor"],
+      ["colour", "color"],
+      ["favour", "favor"],
+      ["flavour", "flavor"],
+      ["valour", "valor"],
+      ["rumour", "rumor"],
+      ["saviour", "savior"],
+    ],
+  },
+  {
+    holds: ["re"],
+    spellings: [
+      ["manoeuvre", "maneuver"],
+      ["sceptre", "scepter"],
+      ["spectre", "specter"],
+      ["centre", "center"],
+      ["theatre", "theater"],
+    ],
+  },
+  {
+    holds: ["ey", "ll", "ce", "ef"],
+    spellings: [
+      ["defence", "defense"],
+      ["jewelled", "jeweled"],
+      ["artefact", "artifact"],
+      ["grey", "gray"],
+    ],
+  },
+];
+
+/**
+ * Magic's names use American spelling. Returns null when the text has no British spelling.
+ * @internal Only tests call it until the suggest engine reads typed text with it. The
+ * index keeps names as printed.
+ */
+export function britishNormalize(folded: string): string | null {
+  if (folded.length < 4 || folded.length > MOST_KEY_LETTERS) return null;
+  let spelled = folded;
+  for (const { holds, spellings } of BRITISH_SPELLINGS) {
+    if (!holds.some((pair) => folded.includes(pair))) continue;
+    for (const [british, american] of spellings) spelled = spelled.replaceAll(british, american);
+  }
+  return spelled === folded ? null : spelled;
+}
+
+export function wordsOf(spaced: string): string[] {
+  return spaced.split(" ").filter((word) => word !== "");
+}
+
+// Bits 0 to 25 are a to z. The ten digits share bits 26 to 31.
+export function firstCharMask(spaced: string): number {
+  let mask = 0;
+  for (const word of wordsOf(spaced)) {
+    const code = word.charCodeAt(0);
+    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) mask |= 1 << (26 + ((code - 48) % 6));
+  }
+  return mask;
+}
+
+export function theStripped(spaced: string, folded: string): string | null {
+  return spaced.startsWith("the ") && folded.startsWith("the") && folded.length > 3
+    ? folded.slice(3)
+    : null;
+}
+
+const ACRONYM_WORDS = { fewest: 3, most: 6 };
+
+export function acronymsOf(spaced: string): string[] {
+  const words = wordsOf(spaced);
+  if (words.length < ACRONYM_WORDS.fewest || words.length > ACRONYM_WORDS.most) return [];
+  const acronym = words.map((word) => word[0]).join("");
+  const spoken = words.map((word) => (word === "and" ? "n" : word[0])).join("");
+  return spoken === acronym ? [acronym] : [acronym, spoken];
+}
+
+const BASIC_LAND_PRIOR = 5;
+const OTHER_BASIC_PRIOR = 150;
+const BASIC_LANDS = new Set(["Plains", "Island", "Swamp", "Mountain", "Forest"]);
+
+// EDHREC ranks no basic land, which would put Island behind every ranked card named
+// Island-something.
+export function priorOf(prior: number | null, basicLand: boolean, name: string): number | null {
+  if (prior !== null || !basicLand) return prior;
+  return BASIC_LANDS.has(name) ? BASIC_LAND_PRIOR : OTHER_BASIC_PRIOR;
+}
+
+// The search daemon packs some counts in 16 bits.
+const MOST_COUNTED = 0xffff;
+
+export function wordKeys(word: string, add: (kind: KeyKind, text: string) => void): void {
+  if (word.length >= 3) for (const text of deletes1(word)) add(KEY_KIND.wordDelete, text);
+  for (const letters of [5, 6]) {
+    if (word.length <= letters) continue;
+    for (const text of deletes1(word.slice(0, letters))) add(KEY_KIND.prefixDelete, text);
+  }
+  if (word.length < 2) return;
+  const sound = magicPhonetic(word);
+  if (sound.length >= 2) add(KEY_KIND.wordPhonetic, sound);
+  const skeleton = consonantSkeleton(word);
+  if (skeleton.length < 2) return;
+  add(KEY_KIND.wordSkeleton, skeleton);
+  if (skeleton.length < 4) return;
+  for (const text of deletes1(skeleton)) add(KEY_KIND.skeletonDelete, text);
+}
+
+const NAME_DELETE_LETTERS = { fewest: 4, most: 14 };
+
+export function nameKeys(
+  row: { folded: string; spaced: string; acronyms: string[] },
+  add: (kind: KeyKind, text: string) => void,
+): void {
+  const { folded, spaced } = row;
+  for (const trigram of new Set(trigramsOf(folded))) add(KEY_KIND.trigram, trigram);
+  if (spaced.includes(" ")) {
+    const letters = folded.length;
+    const { fewest, most } = NAME_DELETE_LETTERS;
+    if (wordsOf(spaced).length === 2 && letters >= fewest && letters <= most) {
+      for (const text of deletes1(folded)) add(KEY_KIND.nameDelete, text);
+    }
+    if (letters >= 4) {
+      const sound = magicPhonetic(folded);
+      if (sound.length >= 3) add(KEY_KIND.namePhonetic, sound);
+      const skeleton = consonantSkeleton(folded);
+      if (skeleton.length >= 3) add(KEY_KIND.nameSkeleton, skeleton);
+    }
+  }
+  for (const acronym of row.acronyms) add(KEY_KIND.acronym, acronym);
+}
+
+function trigramsOf(folded: string): string[] {
+  const trigrams: string[] = [];
+  for (let i = 0; i + 3 <= folded.length; i++) trigrams.push(folded.slice(i, i + 3));
+  return trigrams;
+}
+
+// FNV-1a 64's start and prime. The prime is 2^40 + 0x1b3. A JavaScript number holds only
+// 53 bits, so the hash is kept as two 32-bit halves.
+const FNV_START = { high: 0xcbf29ce4, low: 0x84222325 };
+const FNV_PRIME_LOW = 0x1b3;
+const TWO_TO_32 = 0x100000000;
+const UTF8 = new TextEncoder();
+
+function keyHalves(kind: KeyKind, text: string): { high: number; low: number } {
+  const ascii = /^[\x00-\x7f]*$/.test(text);
+  const bytes = ascii ? null : UTF8.encode(text);
+  const length = bytes ? bytes.length : text.length;
+  let { high, low } = FNV_START;
+  for (let i = 0; i < length; i++) {
+    low = (low ^ (bytes ? bytes[i]! : text.charCodeAt(i))) >>> 0;
+    const product = low * FNV_PRIME_LOW;
+    high = (Math.imul(high, FNV_PRIME_LOW) + Math.floor(product / TWO_TO_32) + (low << 8)) >>> 0;
+    low = product >>> 0;
+  }
+  return { high: (kind << 24) | (high & 0xffffff), low };
+}
+
+/**
+ * A JavaScript number can't hold a 64-bit key, so it goes as text for a ::bigint cast.
+ * @internal Only tests call it until the suggest engine that looks keys up is built.
+ */
+export function suggestKey(kind: KeyKind, text: string): string {
+  const { high, low } = keyHalves(kind, text);
+  return keyText(high, low);
+}
+
+function keyText(high: number, low: number): string {
+  return ((BigInt(high) << 32n) | BigInt(low)).toString();
+}
+
+const CHUNK_PAIRS = 65_536;
+
+interface PairChunk {
+  high: Int32Array;
+  low: Uint32Array;
+  ids: Int32Array;
+  ranks: Int32Array;
+}
+
+// A full catalog has about a million keys, too many for one object each in the Scryfall
+// import's 256 MB heap, so they go in typed arrays a chunk at a time.
+export class KeyPostings {
+  private chunks: PairChunk[] = [];
+  length = 0;
+
+  add(kind: KeyKind, text: string, id: number, rank = id): void {
+    const at = this.length++ % CHUNK_PAIRS;
+    if (at === 0) {
+      this.chunks.push({
+        high: new Int32Array(CHUNK_PAIRS),
+        low: new Uint32Array(CHUNK_PAIRS),
+        ids: new Int32Array(CHUNK_PAIRS),
+        ranks: new Int32Array(CHUNK_PAIRS),
+      });
+    }
+    const chunk = this.chunks.at(-1)!;
+    const { high, low } = keyHalves(kind, text);
+    chunk.high[at] = high;
+    chunk.low[at] = low;
+    chunk.ids[at] = id;
+    chunk.ranks[at] = rank;
+  }
+
+  // All pairs of one key land in the same part, so each part's keys can be grouped on
+  // their own.
+  *parts(size: number): Generator<{ keys: string[]; ids: number[]; ranks: number[] }> {
+    const count = Math.max(1, Math.ceil(this.length / size));
+    for (let part = 0; part < count; part++) {
+      const keys: string[] = [];
+      const ids: number[] = [];
+      const ranks: number[] = [];
+      for (let at = 0; at < this.length; at++) {
+        const chunk = this.chunks[Math.floor(at / CHUNK_PAIRS)]!;
+        const i = at % CHUNK_PAIRS;
+        if (chunk.low[i]! % count !== part) continue;
+        keys.push(keyText(chunk.high[i]!, chunk.low[i]!));
+        ids.push(chunk.ids[i]!);
+        ranks.push(chunk.ranks[i]!);
+      }
+      if (keys.length > 0) yield { keys, ids, ranks };
+    }
+  }
+}
+
+export interface NameSource {
+  cardKey: string;
+  name: string;
+  face: string;
+  folded: string;
+  spaced: string;
+  nameMatched: string;
+  prior: number | null;
+  basicLand: boolean;
+  rowKind: RowKind;
+  facePlace: number | null;
+  isFront: boolean;
+  sets: number;
+  gameChanger: boolean;
+}
+
+export interface IndexRow extends Omit<NameSource, "basicLand"> {
+  rowId: number;
+  namedRank: number;
+  nameLength: number;
+  faceLength: number;
+  theStripped: string | null;
+  acronyms: string[];
+  firstCharMask: number;
+  wordCount: number;
+}
+
+const codePoints = (text: string) => [...text].length;
+
+export function indexRows(sources: NameSource[]): IndexRow[] {
+  const rows = sources.map(({ basicLand, ...source }, rowId): IndexRow => {
+    const prior = priorOf(source.prior, basicLand, source.name);
+    const words = wordsOf(source.spaced);
+    const named = source.rowKind === ROW_KIND.card && prior !== null;
+    return {
+      ...source,
+      rowId,
+      prior,
+      namedRank: 0,
+      nameLength: codePoints(source.name),
+      faceLength: codePoints(source.face),
+      theStripped: theStripped(source.spaced, source.folded),
+      acronyms: named ? acronymsOf(source.spaced) : [],
+      firstCharMask: firstCharMask(source.spaced),
+      wordCount: Math.min(words.length, 255),
+    };
+  });
+  const order = [...rows].sort(namedOrder);
+  order.forEach((row, rank) => (row.namedRank = rank));
+  return rows;
+}
+
+const isAlias = (row: IndexRow) => row.rowKind >= ROW_KIND.flavorName;
+
+function namedOrder(a: IndexRow, b: IndexRow): number {
+  return (
+    Number(isAlias(a)) - Number(isAlias(b)) ||
+    nullsLast(a.prior, b.prior) ||
+    a.nameLength - b.nameLength ||
+    byCodePoint(a.name, b.name) ||
+    byCodePoint(a.cardKey, b.cardKey) ||
+    a.rowKind - b.rowKind ||
+    nullsLast(a.facePlace, b.facePlace) ||
+    a.rowId - b.rowId
+  );
+}
+
+function nullsLast(a: number | null, b: number | null): number {
+  if (a === null || b === null) return Number(a === null) - Number(b === null);
+  return a - b;
+}
+
+// Strings in code point order, which is UTF-8's byte order and the search daemon's.
+// JavaScript compares UTF-16 units, which puts a surrogate before U+E000 to U+FFFF.
+function byCodePoint(a: string, b: string): number {
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    const x = a.charCodeAt(i);
+    const y = b.charCodeAt(i);
+    if (x !== y) return codeUnitRank(x) - codeUnitRank(y);
+  }
+  return a.length - b.length;
+}
+
+const codeUnitRank = (unit: number) =>
+  unit < 0xd800 ? unit : unit >= 0xe000 ? unit - 0x800 : unit + 0x2000;
+
+export interface VocabRow {
+  wordId: number;
+  word: string;
+  docFreq: number;
+  firstCount: number;
+  firstMinPrior: number;
+  rowIds: number[];
+}
+
+const ALIAS_FIRST_PRIOR = 10_000;
+
+export function vocabOf(rows: IndexRow[]): VocabRow[] {
+  const postings = new Map<string, number[]>();
+  const firstCards = new Map<string, { cards: Set<string>; prior: number }>();
+  const firstAlias = new Map<string, number>();
+  for (const row of [...rows].sort((a, b) => a.namedRank - b.namedRank)) {
+    const words = wordsOf(row.spaced);
+    const first = words[0];
+    const prior = row.prior ?? Number.MAX_SAFE_INTEGER;
+    if (first !== undefined && !isAlias(row)) {
+      const seen = firstCards.get(first) ?? { cards: new Set(), prior };
+      seen.cards.add(row.cardKey);
+      seen.prior = Math.min(seen.prior, prior);
+      firstCards.set(first, seen);
+    } else if (first !== undefined) {
+      const aliasPrior = Math.max(prior, ALIAS_FIRST_PRIOR);
+      firstAlias.set(first, Math.min(firstAlias.get(first) ?? aliasPrior, aliasPrior));
+    }
+    for (const word of new Set(words)) {
+      const rowIds = postings.get(word) ?? [];
+      rowIds.push(row.rowId);
+      postings.set(word, rowIds);
+    }
+  }
+  const counted = (value: number) => Math.min(Math.max(value, 0), MOST_COUNTED);
+  return [...postings.keys()].sort().map((word, wordId) => {
+    const rowIds = postings.get(word)!;
+    const cards = firstCards.get(word);
+    const aliasPrior = firstAlias.get(word);
+    const [firstCount, firstMinPrior] = cards
+      ? [cards.cards.size, cards.prior]
+      : aliasPrior !== undefined
+        ? [1, aliasPrior]
+        : [0, MOST_COUNTED];
+    return {
+      wordId,
+      word,
+      docFreq: rowIds.length,
+      firstCount: counted(firstCount),
+      firstMinPrior: counted(firstMinPrior),
+      rowIds,
+    };
+  });
+}

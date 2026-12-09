@@ -1,5 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   char,
   check,
@@ -694,6 +695,65 @@ export const cardType = pgTable(
     index("card_type_lowered_idx").on(table.lowered),
   ],
 );
+
+export const cardNameIndex = pgTable(
+  "card_name_index",
+  {
+    rowId: integer("row_id").primaryKey(),
+    cardKey: uuid("card_key").notNull(),
+    name: text().notNull(),
+    face: text().notNull(),
+    folded: text().notNull(),
+    spaced: text().notNull(),
+    nameMatched: text("name_matched").notNull(),
+    prior: integer(),
+    namedRank: integer("named_rank").notNull(),
+    rowKind: smallint("row_kind").notNull(),
+    facePlace: smallint("face_place"),
+    nameLength: smallint("name_length").notNull(),
+    faceLength: smallint("face_length").notNull(),
+    isFront: boolean("is_front").notNull(),
+    sets: smallint().notNull(),
+    gameChanger: boolean("game_changer").notNull(),
+    theStripped: text("the_stripped"),
+    acronyms: text().array().notNull(),
+    firstCharMask: integer("first_char_mask").notNull(),
+    wordCount: smallint("word_count").notNull(),
+    indexVersion: smallint("index_version").notNull(),
+  },
+  (table) => [
+    index("card_name_index_folded_idx").on(table.folded.op("text_pattern_ops"), table.namedRank),
+    index("card_name_index_the_stripped_idx")
+      .on(table.theStripped, table.namedRank)
+      .where(sql`${table.theStripped} IS NOT NULL`),
+    uniqueIndex("card_name_index_named_rank_idx").on(table.namedRank),
+  ],
+);
+
+export const cardNameVocab = pgTable(
+  "card_name_vocab",
+  {
+    wordId: integer("word_id").primaryKey(),
+    word: text().notNull(),
+    docFreq: integer("doc_freq").notNull(),
+    firstCount: integer("first_count").notNull(),
+    firstMinPrior: integer("first_min_prior").notNull(),
+    rowIds: integer("row_ids").array().notNull(),
+  },
+  (table) => [uniqueIndex("card_name_vocab_word_idx").on(table.word.op("text_pattern_ops"))],
+);
+
+// Keys a misspelled word is found by (KEY_KIND), each with the vocabulary words it finds.
+export const cardNameVkey = pgTable("card_name_vkey", {
+  k: bigint({ mode: "string" }).primaryKey(),
+  wordIds: integer("word_ids").array().notNull(),
+});
+
+// Keys a misspelled name is found by, each with the index rows it finds, best first.
+export const cardNameMwkey = pgTable("card_name_mwkey", {
+  k: bigint({ mode: "string" }).primaryKey(),
+  rowIds: integer("row_ids").array().notNull(),
+});
 
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
