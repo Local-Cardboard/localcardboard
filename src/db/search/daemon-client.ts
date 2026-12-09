@@ -73,11 +73,21 @@ export class SearchDaemon {
   ranker(deadline: number, reserveFallback: boolean): Ranker {
     return async (query, every) => {
       const reply = await this.send({ op: "suggest", ...query, every }, deadline, reserveFallback);
+      const { syntax, names, confident, readKeys } = reply;
+      // A daemon older than this code sends rows to rank instead. Postgres answers then.
+      if (
+        typeof syntax !== "boolean" ||
+        !Array.isArray(names) ||
+        typeof confident !== "boolean" ||
+        !Array.isArray(readKeys)
+      ) {
+        throw new Error("the search daemon sent a suggest reply this code can't read");
+      }
       return {
-        syntax: reply.syntax as boolean,
-        names: reply.names as Suggestion[],
-        confident: reply.confident as boolean,
-        readKeys: reply.readKeys as string[],
+        syntax,
+        names: names as Suggestion[],
+        confident,
+        readKeys: readKeys as string[],
       };
     };
   }

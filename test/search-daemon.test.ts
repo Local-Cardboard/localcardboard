@@ -299,6 +299,32 @@ describe("the search daemon", () => {
   });
 });
 
+describe("with a daemon that sends a suggest reply this code can't read", () => {
+  const cantRead = /^the search daemon sent a suggest reply this code can't read$/;
+
+  it.each([
+    ["rows to rank, as an older daemon does", { rows: [{ name: "Sol Ring" }] }],
+    ["no readKeys", { syntax: false, names: [], confident: false }],
+    ["confident as a string", { syntax: false, names: [], confident: "no", readKeys: [] }],
+  ])("falls back to Postgres for %s", async (_, reply) => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        const suggested = await fromPostgres(() => suggest(database.db, "sol"));
+        expect(suggested.mode === "name" && suggested.names[0]).toMatchObject({ name: "Sol Ring" });
+        expect(await suggest(database.db, "sol")).toEqual(suggested);
+        expect(await cardsAnswerReads(database.db, "sol")).toEqual(
+          await fromPostgres(() => cardsAnswerReads(database.db, "sol")),
+        );
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        await expect(suggest(database.db, "sol")).rejects.toThrow(cantRead);
+        await expect(cardsAnswerReads(database.db, "sol")).rejects.toThrow(cantRead);
+      },
+      { suggest: reply },
+    );
+  });
+});
+
 describe("with a socket named by digits alone", () => {
   it("looks for a socket file of that name, never a TCP port", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "12345");
@@ -535,10 +561,13 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
           await expectSuggestsAsPostgres(text);
         }
       } finally {
-        await importCards();
-        runSnapshot(rebuild);
+        try {
+          await importCards();
+        } finally {
+          runSnapshot(rebuild);
+        }
       }
-    });
+    }, 30_000);
   },
 );
 
@@ -560,7 +589,12 @@ const TABLES_REPLY = {
 
 let silentDaemons = 0;
 
-async function withSilentDaemon(tables: object | undefined, work: () => Promise<void>) {
+// A daemon that answers only meta, with `tables`, and the ops in `answers`.
+async function withSilentDaemon(
+  tables: object | undefined,
+  work: () => Promise<void>,
+  answers: Record<string, object> = {},
+) {
   const socket = `@lcb-search-test-silent-${process.pid}-${(silentDaemons += 1)}`;
   const connections = new Set<Socket>();
   const server = createServer((connection) => {
@@ -572,8 +606,9 @@ async function withSilentDaemon(tables: object | undefined, work: () => Promise<
         const end = 4 + held.readUInt32LE(0);
         const { id, op } = JSON.parse(held.toString("utf8", 4, end)) as { id: number; op: string };
         held = held.subarray(end);
-        if (tables && op === "meta") {
-          const reply = Buffer.from(JSON.stringify({ id, ok: true, ...tables }));
+        const answer = op === "meta" ? tables : answers[op];
+        if (answer) {
+          const reply = Buffer.from(JSON.stringify({ id, ok: true, ...answer }));
           const head = Buffer.alloc(4);
           head.writeUInt32LE(reply.length, 0);
           connection.write(Buffer.concat([head, reply]));
