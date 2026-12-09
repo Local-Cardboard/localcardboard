@@ -10,9 +10,9 @@ export type ShopFileCounts = LoadSummary & {
   shops: number;
 };
 
-function shopFileSource(path: string) {
+function shopFileSource(path: string): ImportSource<SourceFile, ShopFileCounts> {
   let entries: ShopEntry[] | undefined;
-  const source: ImportSource<SourceFile, ShopFileCounts> = {
+  return {
     name: SHOP_FILE_SOURCE,
     staging: {},
     find: async () => ({ uri: path }),
@@ -22,7 +22,6 @@ function shopFileSource(path: string) {
     save: async (tx) => ({ shops: entries!.length, ...(await loadShops(tx, entries!)) }),
     readSoFar: () => (entries ? { shops: entries.length } : {}),
   };
-  return source;
 }
 
 const LOSS_KINDS: Record<keyof ShopLosses, { one: string; several: string }> = {

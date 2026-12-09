@@ -6,6 +6,7 @@ import { findWrittenCards } from "@/db/written-cards";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { cardNames } from "./search-data";
 import {
   fakeScryfall,
   fixtureLines,
@@ -41,48 +42,24 @@ const newTrek = {
   mtgo_code: "ntr",
 };
 
+// The printing numbered n in the set with that ID, which holds the code trk.
+const inTrek = (n: number, setId: string, fields: Record<string, unknown>) =>
+  syntheticPrinting(n, { set: "trk", set_id: setId, ...fields });
 const relic = { name: "Trek Relic", oracle_id: syntheticId(901), collector_number: "1" };
-const relicOld = syntheticPrinting(1, {
-  ...relic,
-  set: "trk",
-  set_id: oldTrek.id,
-  released_at: "2020-01-01",
-});
-const relicNew = syntheticPrinting(2, {
-  ...relic,
-  set: "trk",
-  set_id: newTrek.id,
-  released_at: "2024-06-01",
-});
-const bannerOld = syntheticPrinting(3, {
-  name: "Trek Banner",
-  oracle_id: syntheticId(902),
-  collector_number: "2",
-  set: "trk",
-  set_id: oldTrek.id,
-  released_at: "2020-01-01",
-});
-const relicPromo = syntheticPrinting(4, {
-  ...relic,
-  collector_number: "4",
-  set: "trk",
-  set_id: oldTrek.id,
-  released_at: "2024-06-01",
-});
+const relicOld = inTrek(1, oldTrek.id, { ...relic, released_at: "2020-01-01" });
+const relicNew = inTrek(2, newTrek.id, { ...relic, released_at: "2024-06-01" });
+const banner = { name: "Trek Banner", oracle_id: syntheticId(902), collector_number: "2" };
+const bannerOld = inTrek(3, oldTrek.id, { ...banner, released_at: "2020-01-01" });
+const promo = { ...relic, collector_number: "4", released_at: "2024-06-01" };
+const relicPromo = inTrek(4, oldTrek.id, promo);
 const pennant = { name: "Starfleet Pennant", oracle_id: syntheticId(903), collector_number: "3" };
-const pennantOld = syntheticPrinting(5, { ...pennant, set: "trk", set_id: oldTrek.id });
-const pennantNew = syntheticPrinting(6, { ...pennant, set: "trk", set_id: newTrek.id });
+const pennantOld = inTrek(5, oldTrek.id, pennant);
+const pennantNew = inTrek(6, newTrek.id, pennant);
 const m11 = fixtureSetList.data.find((set) => set.code === "m11") as { id: string };
 const emitter = { name: "Holo Emitter", oracle_id: syntheticId(904) };
 const emitterPaper = syntheticPrinting(7, { ...emitter, set: "m11", set_id: m11.id });
-const emitterDigital = syntheticPrinting(8, {
-  ...emitter,
-  set: "trk",
-  set_id: oldTrek.id,
-  collector_number: "5",
-  digital: true,
-  games: ["arena"],
-});
+const digital = { ...emitter, collector_number: "5", digital: true, games: ["arena"] };
+const emitterDigital = inTrek(8, oldTrek.id, digital);
 const stillListed = [bannerOld, relicPromo, pennantOld, emitterPaper, emitterDigital];
 
 let database: TestDatabase;
@@ -119,7 +96,13 @@ async function found(text: string) {
   return result;
 }
 
-const names = async (text: string) => (await found(text)).cards.map((card) => card.name);
+const names = async (text: string) => cardNames(await found(text));
+// A deck entry naming a card by its set and collector number.
+const entry = (name: string, setCode: string, collectorNumber: string) => ({
+  section: "main" as const,
+  ...{ name, setCode, collectorNumber },
+});
+
 const printings = async (text: string) =>
   (await found(`${text} unique:prints include:extras`)).cards.map(
     (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
@@ -138,9 +121,8 @@ describe("a printing's own set", () => {
     expect(await names("trek")).toEqual(["Trek Relic"]);
     expect(await names("trek include:extras")).toEqual(["Trek Banner", "Trek Relic"]);
     const suggested = await suggest(database.db, "trek");
-    expect(suggested.mode === "name" && suggested.names.map((shown) => shown.name)).toEqual([
-      "Trek Relic",
-    ]);
+    const shown = suggested.mode === "name" && suggested.names.map((name) => name.name);
+    expect(shown).toEqual(["Trek Relic"]);
   });
 });
 
@@ -154,11 +136,8 @@ describe("a code or set name a player types", () => {
   it("names the set that holds the code, not the dropped set, by name", async () => {
     expect(await printings('s:"Star Trek"')).toEqual([]);
     expect(await printings('s:"Star Trek Again"')).toEqual([
-      "Starfleet Pennant trk 3",
-      "Starfleet Pennant trk 3",
-      "Trek Banner trk 2",
-      "Trek Relic trk 1",
-      "Trek Relic trk 4",
+      ...["Starfleet Pennant trk 3", "Starfleet Pennant trk 3", "Trek Banner trk 2"],
+      ...["Trek Relic trk 1", "Trek Relic trk 4"],
     ]);
     const typedOldName = await found('trek in:"Star Trek"');
     expect(typedOldName.warnings.map((warning) => warning.reason)).toEqual([
@@ -167,15 +146,9 @@ describe("a code or set name a player types", () => {
   });
 
   it("reads a deck entry's Arena code as the set that holds it, and the dropped set's as none", async () => {
-    const entry = (setCode: string) => ({
-      section: "main" as const,
-      name: "Trek Relic",
-      setCode,
-      collectorNumber: "1",
-    });
     const [byNewCode, byOldCode, byOldPrinting] = await findWrittenCards(database.db, [
-      entry("ntr"),
-      entry("otr"),
+      entry("Trek Relic", "ntr", "1"),
+      entry("Trek Relic", "otr", "1"),
       { section: "main", name: "Trek Relic", scryfallId: syntheticId(1) },
     ]);
     expect(byNewCode).toMatchObject({
@@ -189,13 +162,6 @@ describe("a code or set name a player types", () => {
 });
 
 describe("a deck entry's set and number", () => {
-  const entry = (name: string, setCode: string, collectorNumber: string) => ({
-    section: "main" as const,
-    name,
-    setCode,
-    collectorNumber,
-  });
-
   it("finds by the new set's Arena code only that set's own printings, though a dropped set's carry its code", async () => {
     const [promoByNewCode, promoByCode, pennantByNewCode, pennantByCode, pennantByOldCode] =
       await findWrittenCards(database.db, [
@@ -222,9 +188,9 @@ describe("a deck entry's set and number", () => {
 
 describe("a digital-only printing of the dropped set", () => {
   it("counts in prints, but not in paperprints or papersets, though a paper set took its code (LCB-240)", async () => {
-    expect(await names('!"Holo Emitter" prints=2')).toEqual(["Holo Emitter"]);
-    expect(await names('!"Holo Emitter" paperprints=1')).toEqual(["Holo Emitter"]);
-    expect(await names('!"Holo Emitter" papersets=1')).toEqual(["Holo Emitter"]);
+    for (const count of ["prints=2", "paperprints=1", "papersets=1"]) {
+      expect(await names(`!"Holo Emitter" ${count}`), count).toEqual(["Holo Emitter"]);
+    }
     const [stored] = await database.rows<{ set_code: string; set_id: string }>(
       sql`SELECT set_code, set_id::text FROM digital_printing WHERE scryfall_id = ${syntheticId(8)}`,
     );
@@ -271,10 +237,8 @@ describe("a printing stored with no set ID", () => {
   });
 
   it("reads its set by its code while no other set has held it, and none once one has", async () => {
-    expect(await names("legacy st:memorabilia include:extras")).toEqual([
-      "Legacy Keepsake",
-      "Legacy Medal",
-    ]);
+    const memorabilia = await names("legacy st:memorabilia include:extras");
+    expect(memorabilia).toEqual(["Legacy Keepsake", "Legacy Medal"]);
     expect(await names("legacy")).toEqual(["Legacy Relic"]);
     expect(await names("legacy st:expansion include:extras")).toEqual([]);
   });

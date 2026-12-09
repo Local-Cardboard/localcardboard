@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   lastSucceededCount,
   peakMemoryMb,
@@ -46,7 +46,23 @@ function priceReader(client: HttpClient) {
     },
     read: (file: PriceFile, stage: Stager) =>
       withDownloadFolder("mtgjson", async (folder) => {
-        await stagePriceFiles(stage, await download(client, folder), file.meta, tally);
+        const path = (key: keyof typeof FILES) =>
+          join(folder, basename(new URL(FILES[key]).pathname));
+        for (const key of ["cardIdentifiers", "tokenIdentifiers", "prices"] as const) {
+          await downloadChecked(client, FILES[key], path(key));
+        }
+        for (const key of ["cardIdentifiers", "tokenIdentifiers"] as const) {
+          const ids = readIdentifiers(path(key), tally);
+          await stage(
+            PRICE_STAGING.identifiers,
+            toRows(ids, (id) => [id.uuid, id.scryfallId]),
+          );
+        }
+        const prices = readPrices(path("prices"), file.meta.date, tally);
+        await stage(
+          PRICE_STAGING.prices,
+          toRows(prices, (p) => [p.line, p.uuid, p.finish, p.price]),
+        );
       }),
   };
 }
@@ -69,58 +85,22 @@ function priceSource(client: HttpClient) {
         throw new Error("MTGJSON's price file has no TCGplayer prices, so nothing was changed");
       }
     },
-    save: (tx, file, flags) => savePrices(tx, { meta: file.meta, fileUri: file.uri, tally }, flags),
+    save: async (tx, { meta, uri }, { allowMissing }) => {
+      const counts = await applyPrices(tx, {
+        date: meta.date,
+        fileUri: uri,
+        reading: { ...tally.summary(), mtgjsonVersion: meta.version },
+        odd: tally.odd,
+        skippedPrices: tally.skippedPrices,
+      });
+      return { ...counts, ...letThroughCounts(await priceBrake(tx, counts, allowMissing)) };
+    },
     readSoFar: () => ({
       ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
       ...(meta ? { mtgjsonVersion: meta.version } : {}),
     }),
   };
   return { source, build: () => meta };
-}
-
-interface PriceFilePaths {
-  prices: string;
-  cardIdentifiers: string;
-  tokenIdentifiers: string;
-}
-
-async function stagePriceFiles(
-  stage: Stager,
-  paths: PriceFilePaths,
-  meta: MtgjsonMeta,
-  tally: MtgjsonTally,
-): Promise<void> {
-  for (const path of [paths.cardIdentifiers, paths.tokenIdentifiers]) {
-    await stage(
-      PRICE_STAGING.identifiers,
-      toRows(readIdentifiers(path, tally), (id) => [id.uuid, id.scryfallId]),
-    );
-  }
-  await stage(
-    PRICE_STAGING.prices,
-    toRows(readPrices(paths.prices, meta.date, tally), (p) => [p.line, p.uuid, p.finish, p.price]),
-  );
-}
-
-interface PriceSnapshot {
-  meta: MtgjsonMeta;
-  fileUri: string;
-  tally: MtgjsonTally;
-}
-
-async function savePrices(
-  tx: Db,
-  { meta, fileUri, tally }: PriceSnapshot,
-  { allowMissing }: { allowMissing: boolean },
-): Promise<PriceCounts> {
-  const counts = await applyPrices(tx, {
-    date: meta.date,
-    fileUri,
-    reading: { ...tally.summary(), mtgjsonVersion: meta.version },
-    odd: tally.odd,
-    skippedPrices: tally.skippedPrices,
-  });
-  return { ...counts, ...letThroughCounts(await priceBrake(tx, counts, allowMissing)) };
 }
 
 export async function importPrices(options: PriceImportOptions): Promise<PriceImportOutcome> {
@@ -152,18 +132,6 @@ async function priceBrake(
     ],
     { allowMissing },
   );
-}
-
-async function download(client: HttpClient, folder: string): Promise<PriceFilePaths> {
-  const paths = {
-    prices: join(folder, "cardPrices.csv.gz"),
-    cardIdentifiers: join(folder, "cardIdentifiers.csv.gz"),
-    tokenIdentifiers: join(folder, "tokenIdentifiers.csv.gz"),
-  };
-  for (const key of ["cardIdentifiers", "tokenIdentifiers", "prices"] as const) {
-    await downloadChecked(client, FILES[key], paths[key]);
-  }
-  return paths;
 }
 
 export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {

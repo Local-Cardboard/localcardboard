@@ -5,14 +5,14 @@
 1. **Measure on Scryfall** with `npm run scryfall:search`. Measure each comparison, a bad value, a pattern (`/…/`), negation, and every value the ticket names. Measure a rule that drops or folds characters for every kind of character the data holds, not just the examples' (#167 dropped every mark, though Scryfall keeps brackets). Look up each card you name in the `localcardboard` database first.
 2. **Record the measurements** in `docs/research/scryfall-search.md` §2, as a bold-titled block with the date. Write what we do differently under "What we do" or "Not followed", with the reason. A field value Scryfall silently answers with nothing can still be ignored here with a warning (Ronny, Nov 1, 2026). Follow Scryfall when the comparison makes the term a name word (LCB-168, Ronny, Dec 1, 2026): read `is>land` as `island`.
 3. **Write the tests first**, in the word group's test file.
-4. **Add the word** in `src/lib/search/words.ts` and its condition in its own file under `src/db/search/`, routed in `WORD_GROUPS`.
+4. **Add the word** in `src/lib/search/words.ts` and its condition in the group file for its kind under `src/db/search/`: `card-words.ts`, `printing-words.ts`, `copy-words.ts`, `sets.ts`, `is-words.ts`, `text.ts` or `names.ts`. A word of a new kind gets its own group file, routed in `WORD_GROUPS`. Put a helper that Postgres and the search daemon both use in `sql-helpers.ts`.
 5. **Show it on the full card database** with `npm run search`, every search you measured in one `--each` call. When the change touches what every search runs, also run `npm run search -- --every-word`, which must end with 0 slow and 0 refused. Compare counts like for like: ours with `include:unstocked` (and `include:extras` when Scryfall's side has `--extras`), Scryfall's with `game:paper`, because our database holds paper printings and no real stock yet.
 
 ## Copy words
 
-- A copy word (`finishes`, `lang:`, `usd`, `shopprice`, `shop:`) returns two conditions: one for `(printing, copy)` pairs and one for printings without a fitting copy (decisions 65, 68 and 73).
+- A copy word (`finishes`, `lang:`, `usd`, `shopprice`, `shop:`) lives in `copy-words.ts` and returns two conditions: one for `(printing, copy)` pairs and one for printings without a fitting copy (decisions 65, 68 and 73).
 - A word that can't be met without a copy, such as `shop:` or `shopprice`, answers the printing side with `NEEDS_A_COPY`.
-- A copy word changes no shared code in `copies.ts`, `stock.ts`, or `engine.ts`.
+- A copy word changes no shared code in `copies.ts` or `engine.ts`.
 - To count on the printings alone, as Scryfall does, pass `--place 0,0 --miles 1` to `npm run search`.
 
 ## Comparing printings with Scryfall's
@@ -32,4 +32,4 @@ Each line `diff` shows past the counts is a card the two sides show by different
 
 `npm run side-by-side` runs the test searches in `src/tools/side-by-side.txt` on both sides. Explain each difference in `docs/research/search-vs-scryfall.md`.
 
-Tickets built at the same time each add a group file, a test file, a line in `WORD_GROUPS`, entries in `words.ts` and research note §2. Keep each addition in its own block, so merging keeps both sides.
+Tickets built at the same time each add a block to a group file, a test file, entries in `words.ts` and research note §2. Keep each addition in its own block, so merging keeps both sides.

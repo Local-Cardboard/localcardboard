@@ -1,81 +1,203 @@
+/** Each simple command of a shell line as its words, unquoted (`$NAME` and `$()` left as text). */
+export function commandWords(line) {
+  return locatedCommandWords(line).map(({ words }) => words);
+}
+
 /**
- * The simple commands of a shell line, in the order the shell reaches them: the commands
- * of a substitution (`$( )`, backticks, `<( )`), in double quotes and unquoted heredocs
- * too, come before the command they are part of. Each is `{ words, redirects }`.
- * Redirections keep shell order, target descriptor and operand (a word or a heredoc
- * body). A word is its `parts`: text (`{ text, quoted }`), a variable
- * (`{ name, quoted }`), a substitution (`{ commands, quoted }`) or a value no reader can
- * know (`{ unknown: true, quoted }`). Keywords and grouping words that lead a command,
- * such as `if`, `do`, `!`, `{` and `done` (KEYWORDS and GROUPING), are left out.
+ * The simple commands of a shell source, in the order the shell reaches them: a
+ * substitution's commands come before the command they are part of. `lines` and
+ * `endLines` give the source line each word starts and ends on. `stdin` is the heredoc
+ * or here-string the command reads.
+ * @internal The repository documentation check uses the command's source line.
  */
-function parseShell(line) {
+export function locatedCommandWords(src) {
   const out = [];
-  if (typeof line === "string") scan(line, 0, undefined, out);
+  const lineAt = (i) => src.slice(0, i).split("\n").length;
+
+  // Reads commands from `i` to `closer` (`)` or a backtick), and returns the index past it.
+  function scan(i, closer) {
+    let command = { words: [], lines: [], endLines: [] };
+    let word, redirect;
+    let heredocs = [];
+    let depth = 0;
+    const add = (text, at) => {
+      word ??= { text: "", line: lineAt(at), start: at };
+      word.text += text;
+    };
+    const endWord = (at) => {
+      if (word && redirect === "<<<") command.stdin = { body: word.text, line: word.line };
+      else if (word && !redirect) {
+        command.words.push(word.text);
+        command.lines.push(word.line);
+        command.endLines.push(lineAt(at - 1));
+      }
+      if (word) word = redirect = undefined;
+    };
+    const endCommand = (at) => {
+      endWord(at);
+      redirect = undefined;
+      while (KEYWORDS.has(command.words[0])) for (const list of LISTS) command[list].shift();
+      if (command.words.length > 0) out.push(command);
+      command = { words: [], lines: [], endLines: [] };
+    };
+    const doubleQuoted = (j) => {
+      for (add("", j); j < src.length && src[j] !== '"'; j++) {
+        if (src[j] === "\\" && '$`"\\\n'.includes(src[j + 1])) {
+          if (src[++j] !== "\n") add(src[j], j);
+        } else if (src[j] === "$" || src[j] === "`") j = dollar(j, true) - 1;
+        else add(src[j], j);
+      }
+      return j + 1;
+    };
+    const dollar = (j, quoted) => {
+      if (src[j] === "`" || src[j + 1] === "(") {
+        const end = src[j] === "`" ? scan(j + 1, "`") : scan(j + 2, ")");
+        add("$()", j);
+        return end;
+      }
+      if (!quoted && src[j + 1] === '"') return doubleQuoted(j + 2);
+      if (quoted || src[j + 1] !== "'") {
+        add("$", j);
+        return j + 1;
+      }
+      j += 2;
+      add("", j);
+      let ended = false;
+      while (j < src.length && src[j] !== "'") {
+        let char = src[j++];
+        if (char === "\\") {
+          const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))?.[1];
+          if (escaped === undefined) break;
+          char = ansiC(escaped);
+          j += escaped.length;
+        }
+        ended ||= char === "\u0000";
+        if (!ended) add(char, j);
+      }
+      return j + 1;
+    };
+
+    while (i < src.length) {
+      const c = src[i];
+      if (c === closer && depth === 0) {
+        endCommand(i);
+        return i + 1;
+      } else if (c === "\\") {
+        if (src[i + 1] !== "\n" && i + 1 < src.length) add(src[i + 1], i);
+        i += 2;
+      } else if (c === "'") {
+        const close = src.indexOf("'", i + 1);
+        add(src.slice(i + 1, close < 0 ? src.length : close), i);
+        i = close < 0 ? src.length : close + 1;
+      } else if (c === '"') i = doubleQuoted(i + 1);
+      else if (c === "$" || c === "`") i = dollar(i, false);
+      else if ((c === "<" || c === ">") && src[i + 1] === "(") {
+        i = scan(i + 2, ")");
+        add("$()", i);
+      } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
+        const op = REDIRECT.exec(src.slice(i))[0];
+        // Unquoted digits just before the operator name the descriptor (2>/dev/null).
+        if (word && !redirect && /^\d+$/.test(src.slice(word.start, i))) word = undefined;
+        else endWord(i);
+        i += op.length;
+        if (op.startsWith("<")) command.stdin = undefined;
+        const delimiter = op.startsWith("<<") && op !== "<<<" && HEREDOC.exec(src.slice(i));
+        if (!delimiter) redirect = op;
+        else {
+          command.stdin = { body: "", line: 0 };
+          const end = delimiter.slice(1).join("");
+          const expands = !/^[ \t]*['"\\]/.test(delimiter[0]);
+          heredocs.push({ target: command.stdin, tabs: op === "<<-", end, expands });
+          i += delimiter[0].length;
+        }
+      } else if (c === "\n") {
+        endCommand(i++);
+        for (const { target, tabs, end, expands } of heredocs) {
+          const body = [];
+          const start = i;
+          target.line = lineAt(i);
+          for (let text; i < src.length; i += text.length + 1) {
+            text = src.slice(i).split("\n", 1)[0];
+            if ((tabs ? text.replace(/^\t+/, "") : text) === end) {
+              i += text.length + 1;
+              break;
+            }
+            body.push(text);
+          }
+          target.body = body.join("\n");
+          // A heredoc with an unquoted end word runs the substitutions in its body.
+          for (let j = start; expands && j < start + target.body.length; j++) {
+            if (src[j] === "\\") j++;
+            else if (src[j] === "`") j = scan(j + 1, "`") - 1;
+            else if (src.startsWith("$(", j)) j = scan(j + 2, ")") - 1;
+          }
+        }
+        heredocs = [];
+      } else if (c === "#" && !word) {
+        i = src.indexOf("\n", i) < 0 ? src.length : src.indexOf("\n", i);
+      } else if (c === " " || c === "\t") endWord(i++);
+      else if (";&|()".includes(c)) {
+        if (c === "(") depth++;
+        if (c === ")") depth = Math.max(0, depth - 1);
+        endCommand(i);
+        i += c === "|" && src[i + 1] === "&" ? 2 : 1;
+      } else add(c, i++);
+    }
+    endCommand(i);
+    return i;
+  }
+
+  scan(0, undefined);
   return out;
 }
 
-/** Each simple command of a line as its words, unquoted (`$NAME` and `$()` left as text). */
-export function commandWords(line) {
-  return parseShell(line).map((command) => command.words.map(plainWord));
+const LISTS = ["words", "lines", "endLines"];
+// Keywords and grouping words that lead a command.
+const KEYWORDS = new Set("do then else elif if while until time ! { } done fi esac".split(" "));
+const ANSI_C = {
+  n: "\n",
+  t: "\t",
+  r: "\r",
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  E: "\x1b",
+  f: "\f",
+  v: "\v",
+};
+// In $'…', a NUL ends the text, as bash keeps it as a C string.
+const ANSI_C_ESCAPE = /^\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)/s;
+
+function ansiC(escaped) {
+  if (/^[xuU]./.test(escaped)) {
+    const code = parseInt(escaped.slice(1), 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+  }
+  if (/^[0-7]/.test(escaped)) return String.fromCharCode(parseInt(escaped, 8) & 0xff);
+  return ANSI_C[escaped] ?? escaped;
 }
+const REDIRECT = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/;
+const HEREDOC = /^[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/;
 
-/** @internal The repository documentation check uses the command's source line. */
-export function locatedCommandWords(source) {
-  const commands = [];
-  scan(source, 0, undefined, commands, sourceLine(source, 1));
-  return commands.map(({ words, redirects }) => {
-    const input = redirects.findLast(({ fd }) => fd === 0);
-    const stdin =
-      input?.op === "<<<" && input.word?.line !== undefined
-        ? { body: plainWord(input.word), line: input.word.line }
-        : input?.body === undefined
-          ? undefined
-          : { body: input.body, line: input.line };
-    return {
-      words: words.map(plainWord),
-      lines: words.map((word) => word.line),
-      endLines: words.map((word) => word.endLine),
-      stdin,
-    };
-  });
-}
-
-function sourceLine(source, firstLine) {
-  return (index) => firstLine + (source.slice(0, index).match(/\n/g)?.length ?? 0);
-}
-
-/** A word's text with its quotes taken out, a variable as `$NAME` and a substitution as `$()`. */
-function plainWord(word) {
-  return word.parts
-    .map((part) => ("text" in part ? part.text : "name" in part ? `$${part.name}` : "$()"))
-    .join("");
-}
-
-const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "time", "!"]);
-const GROUPING = new Set(["{", "}", "done", "fi", "esac"]);
-
-const WRAPPERS = new Map([
-  ["builtin", {}],
-  ["command", { runsNothingWith: ["-v", "-V"] }],
-  ["exec", { valueFlags: ["-a"] }],
-  [
-    "flock",
-    { valueFlags: ["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"], operands: 1 },
-  ],
-  ["ionice", { valueFlags: ["-c", "--class", "-n", "--classdata"] }],
-  ["nice", { valueFlags: ["-n", "--adjustment"] }],
-  ["nohup", {}],
-  ["setsid", {}],
-  ["stdbuf", { valueFlags: ["-i", "-o", "-e"] }],
-  ["sudo", { valueFlags: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"] }],
-  ["timeout", { valueFlags: ["-k", "--kill-after", "-s", "--signal"], operands: 1 }],
-  [
-    "xargs",
-    {
-      valueFlags: ["-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "-n", "-P", "-s"],
-    },
-  ],
-]);
+// Each wrapper's flags that take a value.
+const WRAPPERS = new Map(
+  Object.entries({
+    builtin: "",
+    command: "",
+    exec: "-a",
+    flock: "-w --wait --timeout -E --conflict-exit-code",
+    ionice: "-c --class -n --classdata",
+    nice: "-n --adjustment",
+    nohup: "",
+    setsid: "",
+    stdbuf: "-i -o -e",
+    sudo: "-u -g -C -D -h -p -r -t -U",
+    timeout: "-k --kill-after -s --signal",
+    xargs: "-a --arg-file -d --delimiter -E -I -L -n -P -s",
+  }).map(([name, flags]) => [name, flags.split(" ")]),
+);
+// The wrappers that take operands before the command they run: a lock file, a duration.
+const OPERANDS = { flock: 1, timeout: 1 };
 
 const ENV_OPTIONS = new Map([
   ["ignore-environment", ["i", "flag"]],
@@ -86,6 +208,7 @@ const ENV_OPTIONS = new Map([
   ["default-signal", ["", "optional"]],
   ["block-signal", ["", "optional"]],
   ["chdir", ["C", "value"]],
+  ["env0-from", ["", "value"]],
   ["file", ["f", "value"]],
   ["unset", ["u", "value"]],
   ["argv0", ["a", "value"]],
@@ -212,14 +335,11 @@ function unwrapEnv(words) {
 }
 
 /**
- * The words of the command a command's words run, past its VAR=x settings and each
- * wrapper in front of it, with the wrapper's options, their values and its operands
- * (timeout's duration). A wrapper can run nothing (`command -v`) or run a shell line
- * (`flock <file> -c <line>`).
+ * The words of the command a command's words run, past its VAR=x settings and each wrapper
+ * in front of it. `command -v` runs nothing, and `flock <file> -c <line>` runs a shell line.
  */
 export function unwrap(words) {
-  let i = 0;
-  for (;;) {
+  for (let i = 0; ;) {
     while (/^\w+\+?=/.test(words[i] ?? "")) i++;
     const name = (words[i] ?? "").replace(/^.*\//, "");
     if (name === "busybox" && words[i + 1] === "sh") {
@@ -231,30 +351,24 @@ export function unwrap(words) {
       i = 0;
       continue;
     }
-    const wrapper = WRAPPERS.get(name);
-    if (!wrapper) return { words: words.slice(i) };
-    const { valueFlags = [], operands = 0, runsNothingWith = [] } = wrapper;
+    const flags = WRAPPERS.get(name);
+    if (!flags) return { words: words.slice(i) };
     for (i++; words[i]?.startsWith("-"); i++) {
       const word = words[i];
       if (word === "--") {
         i++;
         break;
       }
-      if (runsNothingWith.includes(word)) return { words: [] };
-      if (word.startsWith("--")) {
-        const [flag, value] = word.split(/=(.*)/s);
-        if (value === undefined && valueFlags.includes(flag)) i++;
-        continue;
-      }
-      for (let at = 1; at < word.length; at++) {
-        const flag = `-${word[at]}`;
-        const value = word.slice(at + 1) || undefined;
-        if (valueFlags.includes(flag)) {
-          if (value === undefined) i++;
-          break;
-        }
-      }
+      if (name === "command" && /^-[vV]$/.test(word)) return { words: [] };
+      // A long flag takes its value after = or in the next word (--chdir=/x, --chdir /x).
+      const [long, attached] = word.startsWith("--") ? word.split(/=(.*)/s) : [];
+      // Short flags end at the first that takes a value: the rest (-k5) or the next word (-iu FOO).
+      const at = long ? -1 : [...word].findIndex((c, k) => k > 0 && flags.includes(`-${c}`));
+      const flag = at > 0 ? `-${word[at]}` : (long ?? word);
+      if (!flags.includes(flag)) continue;
+      if (attached === undefined && !(at > 0 && word.slice(at + 1))) i++;
     }
+    const operands = OPERANDS[name] ?? 0;
     i += operands;
     if (name === "flock" && /^(-c|--command)$/.test(words[i] ?? "")) {
       return { words: [], line: words[i + 1] ?? "" };
@@ -263,25 +377,22 @@ export function unwrap(words) {
   }
 }
 
-/** The words of the command a command's words run (`unwrap`'s words). */
-export function withoutWrappers(words) {
-  return unwrap(words).words;
-}
-
 /** The line a shell runs with -c, read past its other options (`-euo pipefail -c`). */
-export function shellLine([shell, ...args]) {
-  return isShell(shell) ? shellInput(args).line : undefined;
+export function shellLine(words) {
+  return shellInput(words).line;
 }
 
 /**
  * Whether a shell reads its commands from stdin: no -c and no script, or -s.
  * @internal The repository documentation check reads a heredoc a shell runs.
  */
-export function readsStdin([shell, ...args]) {
-  return Boolean(isShell(shell) && shellInput(args).stdin);
+export function readsStdin(words) {
+  return Boolean(shellInput(words).stdin);
 }
 
-function shellInput(args) {
+// Where a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`) reads its commands.
+function shellInput([shell, ...args]) {
+  if (!/^(\S*\/)?(r?ba|da|z)?sh$/.test(shell ?? "")) return {};
   let readsLine = false;
   let forcesStdin = false;
   for (let i = 0; i < args.length; i++) {
@@ -299,240 +410,4 @@ function shellInput(args) {
     }
   }
   return { stdin: !readsLine };
-}
-
-/** Whether a program is a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`). */
-function isShell(program) {
-  return /^(\S*\/)?(r?ba|da|z)?sh$/.test(program ?? "");
-}
-
-function scan(src, i, closer, out, lineAt) {
-  let command = newCommand();
-  let word;
-  let redirect;
-  let heredocs = [];
-  let depth = 0;
-
-  const endWord = () => {
-    if (!word) return;
-    if (lineAt) word.endLine = lineAt(i - 1);
-    if (redirect) command.redirects.push({ ...redirect, word });
-    else command.words.push(word);
-    word = undefined;
-    redirect = undefined;
-  };
-  const endCommand = () => {
-    endWord();
-    if (redirect) command.redirects.push({ ...redirect, word: { parts: [] } });
-    redirect = undefined;
-    while (command.words.length > 0 && isKeyword(command.words[0])) command.words.shift();
-    if (command.words.length > 0 || command.redirects.length > 0) out.push(command);
-    command = newCommand();
-  };
-  const part = (next) => {
-    word ??= lineAt ? { parts: [], line: lineAt(i) } : { parts: [] };
-    const last = word.parts.at(-1);
-    if ("text" in next && last && "text" in last && last.quoted === next.quoted)
-      last.text += next.text;
-    else word.parts.push(next);
-  };
-
-  while (i < src.length) {
-    const c = src[i];
-    if (c === "\\") {
-      if (src[i + 1] !== "\n" && i + 1 < src.length) part({ text: src[i + 1], quoted: true });
-      i += 2;
-    } else if (c === "'") {
-      const close = src.indexOf("'", i + 1);
-      part({ text: src.slice(i + 1, close < 0 ? src.length : close), quoted: true });
-      i = close < 0 ? src.length : close + 1;
-    } else if (c === '"') {
-      i = doubleQuoted(src, i + 1, part, out, lineAt);
-    } else if (c === "$" || c === "`") {
-      i = dollar(src, i, false, part, out, lineAt);
-    } else if ((c === "<" || c === ">") && src[i + 1] === "(") {
-      const from = out.length;
-      i = scan(src, i + 2, ")", out, lineAt);
-      part({ commands: out.slice(from), quoted: false });
-    } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
-      const op = /^(&>>?|<<<|<<-?|<>|>>|>\||>&|<&|<|>)/.exec(src.slice(i))[0];
-      let fd = op.startsWith("<") ? 0 : 1;
-      if (
-        !redirect &&
-        word &&
-        /^\d+$/.test(plainWord(word)) &&
-        word.parts.every((p) => !p.quoted)
-      ) {
-        fd = Number(plainWord(word));
-        word = undefined;
-      } else endWord();
-      i += op.length;
-      if (op === "<<" || op === "<<-") {
-        const delimiter = /^[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s'"<>;&|()]+))/.exec(src.slice(i));
-        if (delimiter) {
-          const target = { op, fd, body: "" };
-          command.redirects.push(target);
-          heredocs.push({
-            target,
-            tabs: op === "<<-",
-            word: delimiter[1] ?? delimiter[2] ?? delimiter[3],
-            quoted: delimiter[3] === undefined || delimiter[0].trimStart().startsWith("\\"),
-          });
-          i += delimiter[0].length;
-        }
-      } else {
-        redirect = { op, fd };
-      }
-    } else if (c === "\n") {
-      endCommand();
-      i = heredocBodies(src, i + 1, heredocs, out, lineAt);
-      heredocs = [];
-    } else if (c === "#" && !word) {
-      const next = src.indexOf("\n", i);
-      i = next < 0 ? src.length : next;
-    } else if (c === " " || c === "\t") {
-      endWord();
-      i++;
-    } else if (c === ")" && closer === ")" && depth === 0) {
-      endCommand();
-      return i + 1;
-    } else if (";&|()".includes(c)) {
-      if (c === "(") depth++;
-      if (c === ")") depth = Math.max(0, depth - 1);
-      endCommand();
-      i += c === "|" && src[i + 1] === "&" ? 2 : 1;
-    } else {
-      part({ text: c, quoted: false });
-      i++;
-    }
-  }
-  endCommand();
-  heredocBodies(src, src.length, heredocs, out, lineAt);
-  return i;
-}
-
-function newCommand() {
-  return { words: [], redirects: [] };
-}
-
-function isKeyword(word) {
-  if (word.parts.length !== 1 || word.parts[0].quoted || !("text" in word.parts[0])) return false;
-  return KEYWORDS.has(word.parts[0].text) || GROUPING.has(word.parts[0].text);
-}
-
-function doubleQuoted(src, i, part, out, lineAt, close = '"') {
-  while (i < src.length && src[i] !== close) {
-    if (src[i] === "\\" && `$\`${close ?? ""}\\\n`.includes(src[i + 1] ?? "")) {
-      if (src[i + 1] !== "\n") part({ text: src[i + 1], quoted: true });
-      i += 2;
-    } else if (src[i] === "$" || src[i] === "`") {
-      i = dollar(src, i, true, part, out, lineAt);
-    } else {
-      part({ text: src[i], quoted: true });
-      i++;
-    }
-  }
-  return i + 1;
-}
-
-function dollar(src, i, quoted, part, out, lineAt) {
-  if (src[i] === "`") {
-    let close = i + 1;
-    while (close < src.length && src[close] !== "`") close += src[close] === "\\" ? 2 : 1;
-    const inner = src.slice(i + 1, close).replace(/\\([`$\\])/g, "$1");
-    const from = out.length;
-    scan(inner, 0, undefined, out, lineAt && sourceLine(inner, lineAt(i + 1)));
-    part({ commands: out.slice(from), quoted });
-    return close + 1;
-  }
-  const next = src[i + 1];
-  if (next === "(" && src[i + 2] === "(") {
-    let depth = 0;
-    let j = i + 1;
-    for (; j < src.length; j++) {
-      if (src[j] === "(") depth++;
-      else if (src[j] === ")" && --depth === 0) break;
-    }
-    part({ unknown: true, quoted });
-    return j + 1;
-  }
-  if (next === "(") {
-    const from = out.length;
-    const end = scan(src, i + 2, ")", out, lineAt);
-    part({ commands: out.slice(from), quoted });
-    return end;
-  }
-  if (next === "{") {
-    const close = src.indexOf("}", i + 2);
-    const inside = src.slice(i + 2, close < 0 ? src.length : close);
-    const plain = /^([A-Za-z_]\w*)(?:(:?[-=?])(.*))?$/s.exec(inside);
-    if (plain && (plain[2] === undefined || !plain[3].includes("$"))) {
-      part({ name: plain[1], quoted });
-    } else part({ unknown: true, quoted });
-    return close < 0 ? src.length : close + 1;
-  }
-  const name = /^[A-Za-z_]\w*/.exec(src.slice(i + 1));
-  if (name) {
-    part({ name: name[0], quoted });
-    return i + 1 + name[0].length;
-  }
-  if (next && /[0-9@*#?$!-]/.test(next)) {
-    part({ unknown: true, quoted });
-    return i + 2;
-  }
-  if (!quoted && next === "'") {
-    let j = i + 2;
-    let text = "";
-    let ended = false;
-    while (j < src.length && src[j] !== "'") {
-      let char = src[j++];
-      if (char === "\\") {
-        const escaped = ANSI_C_ESCAPE.exec(src.slice(j - 1))?.[1];
-        if (escaped === undefined) break;
-        char = ansiC(escaped);
-        j += escaped.length;
-      }
-      ended ||= char === "\u0000";
-      if (!ended) text += char;
-    }
-    part({ text, quoted: true });
-    return j + 1;
-  }
-  if (!quoted && next === '"') return doubleQuoted(src, i + 2, part, out, lineAt);
-  part({ text: "$", quoted });
-  return i + 1;
-}
-
-const ANSI_C = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", f: "\f", v: "\v" };
-// In $'…', a NUL ends the text, as bash keeps it as a C string.
-const ANSI_C_ESCAPE = /^\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|.)/s;
-
-function ansiC(escaped) {
-  if (/^[xuU]./.test(escaped)) {
-    const code = parseInt(escaped.slice(1), 16);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
-  }
-  if (/^[0-7]/.test(escaped)) return String.fromCharCode(parseInt(escaped, 8));
-  return ANSI_C[escaped] ?? escaped;
-}
-
-function heredocBodies(src, i, heredocs, out, lineAt) {
-  for (const heredoc of heredocs) {
-    const lines = [];
-    const bodyStart = i;
-    while (i < src.length) {
-      const next = src.indexOf("\n", i);
-      const text = src.slice(i, next < 0 ? src.length : next);
-      i = next < 0 ? src.length : next + 1;
-      if ((heredoc.tabs ? text.replace(/^\t+/, "") : text) === heredoc.word) break;
-      lines.push(text);
-    }
-    const body = lines.join("\n");
-    heredoc.target.body = body;
-    if (lineAt) heredoc.target.line = lineAt(bodyStart);
-    if (!heredoc.quoted) {
-      doubleQuoted(body, 0, () => {}, out, lineAt && sourceLine(body, lineAt(bodyStart)), null);
-    }
-  }
-  return Math.min(i, src.length);
 }

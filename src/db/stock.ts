@@ -61,50 +61,10 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
         `${finish}, ${condition}, ${lang})`,
     );
   };
-  const refusePrice = (line: ShopStockLine, price: string) =>
-    refuse(
-      line,
-      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-        `to the cent, not ${shownPrice(price)}`,
-    );
   const refused = await firstRefusedInputs(db, stock.lines);
-  // JSON would turn a count that isn't a whole number into no count at all, so the
-  // write would quietly keep the line as just "in stock" (Greptile on #188), and a
-  // price passed as the number NaN into no price (#583).
   for (const [index, line] of stock.lines.entries()) {
-    const unstorableLine =
-      unstorableTextRefusal("a stock line's printing", line.scryfallId) ??
-      unstorableTextRefusal("a stock line's finish", line.finish) ??
-      unstorableTextRefusal("a stock line's condition", line.condition) ??
-      unstorableTextRefusal("a stock line's language", line.lang);
-    if (unstorableLine) throw refuse(line, unstorableLine);
-    if (!finishes.includes(line.finish)) {
-      throw refuse(line, `a stock line's finish must be ${anyOf(finishes)}, not ${line.finish}`);
-    }
-    if (!conditions.includes(line.condition)) {
-      throw refuse(
-        line,
-        `a stock line's condition must be ${anyOf(conditions)}, not ${line.condition}`,
-      );
-    }
-    if (!SCRYFALL_LANGUAGES.has(line.lang)) {
-      throw refuse(line, `a stock line's language must be a Scryfall code, not ${line.lang}`);
-    }
-    if (!("quantity" in line) && typeof line.inStock !== "boolean") {
-      throw refuse(line, "a stock line's in-stock flag must be true or false");
-    }
-    if ("quantity" in line && !Number.isSafeInteger(line.quantity)) {
-      throw refuse(line, `a stock line's count must be a whole number, not ${line.quantity}`);
-    }
-    if ("quantity" in line && line.quantity < 0) {
-      throw refuse(line, `a stock line's count must be 0 or more, not ${line.quantity}`);
-    }
-    if (line.shopPrice !== null && typeof line.shopPrice !== "string") {
-      throw refuse(line, `a stock line's shop price must be text, not ${line.shopPrice}`);
-    }
-    if (line.shopPrice !== null && (!isStorableText(line.shopPrice) || index === refused.price)) {
-      throw refusePrice(line, line.shopPrice);
-    }
+    const problem = lineProblem(line, index === refused.price);
+    if (problem) throw refuse(line, problem);
   }
   if (refused.printing !== null) {
     throw refuse(stock.lines[refused.printing]!, "a stock line's printing must be a UUID");
@@ -285,6 +245,41 @@ const isLineOf = (table: typeof stockLine | typeof droppedStockLine, lines = LIN
 
 const SCRYFALL_LANGUAGES: ReadonlySet<string> = new Set(scryfallLanguages);
 
+// What is wrong with a stock line, if anything. JSON would turn a count that isn't a whole
+// number into no count at all, so the write would quietly keep the line as just "in
+// stock" (Greptile on #188), and a price passed as the number NaN into no price (#583).
+function lineProblem(line: ShopStockLine, priceRefused: boolean): string | undefined {
+  const { finish, condition, lang, shopPrice: price } = line;
+  const unstorable =
+    unstorableTextRefusal("a stock line's printing", line.scryfallId) ??
+    unstorableTextRefusal("a stock line's finish", finish) ??
+    unstorableTextRefusal("a stock line's condition", condition) ??
+    unstorableTextRefusal("a stock line's language", lang);
+  if (unstorable) return unstorable;
+  if (!finishes.includes(finish))
+    return `a stock line's finish must be ${anyOf(finishes)}, not ${finish}`;
+  if (!conditions.includes(condition)) {
+    return `a stock line's condition must be ${anyOf(conditions)}, not ${condition}`;
+  }
+  if (!SCRYFALL_LANGUAGES.has(lang))
+    return `a stock line's language must be a Scryfall code, not ${lang}`;
+  if (!("quantity" in line)) {
+    if (typeof line.inStock !== "boolean")
+      return "a stock line's in-stock flag must be true or false";
+  } else if (!Number.isSafeInteger(line.quantity)) {
+    return `a stock line's count must be a whole number, not ${line.quantity}`;
+  } else if (line.quantity < 0) {
+    return `a stock line's count must be 0 or more, not ${line.quantity}`;
+  }
+  if (price === null) return undefined;
+  if (typeof price !== "string") return `a stock line's shop price must be text, not ${price}`;
+  if (isStorableText(price) && !priceRefused) return undefined;
+  return (
+    "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
+    `to the cent, not ${shownPrice(price)}`
+  );
+}
+
 function anyOf(list: readonly string[]): string {
   const allButLast = list.slice(0, -1).join(", ");
   return `${allButLast} or ${list.at(-1)}`;
@@ -367,8 +362,7 @@ export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} A
   FROM ${stockLine} WHERE ${stockLine.inStock}`;
 
 // The counted shops' IDs as one list, so stock_line's pages are read once for all of
-// them: joined shop by shop, each of Tulsa's 16 shops read most of its pages again
-// (game:paper unique:art read 18,805 blocks of a 2,194-page table). EXISTS skips the
+// them: joined shop by shop, each shop read most of its pages again. EXISTS skips the
 // stock lines when no shop is counted.
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
   const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
@@ -404,6 +398,7 @@ const conditionOrder = inListOrder(conditions, sql`line.condition`);
 const cardStockOrder = sql`${countedShopOrder}, line.set_code, line.collector_number,
   ${finishOrder}, ${conditionOrder}, line.lang`;
 
+// @internal Only tests read one card's stock with it, since the pages moved to their own repo.
 export async function cardStock(
   db: Db,
   cardKey: string,
@@ -458,6 +453,7 @@ interface CardsStock {
   firstShopLeftOut: string | null;
 }
 
+// @internal Tests read a list of cards' stock with it; the deck check runs cardsStockJson.
 export async function cardsStock(
   db: Db,
   cardKeys: readonly string[],

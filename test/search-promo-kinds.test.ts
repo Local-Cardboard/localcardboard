@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROMO_TYPES } from "@/db/search/promo-kinds";
+import { PROMO_TYPES } from "@/db/search/is-words";
 import { everyPrinting, others, searchData } from "./search-data";
 import { promoKindLines } from "./search-fixtures";
 
@@ -68,7 +68,7 @@ const ALIASES: Record<string, string> = {
 
 describe("the kinds of promo", () => {
   it("each read a promo type every fixture printing set has among them", () => {
-    // The local full-card database holds all 22 (Oct 30, 2026; research note §2). The
+    // The local full-card database holds all 22 (research note §2). The
     // other promo types are search-promo-types.test.ts's.
     const fixtureTypes = new Set(printings.flatMap((printing) => printing.promo_types ?? []));
     for (const word of Object.keys(FOUND)) {
@@ -79,40 +79,38 @@ describe("the kinds of promo", () => {
 
   // Each word searches every fixture printing: on PGlite, beside the other test files,
   // that can take longer than vitest's 5 seconds.
-  it("match the printings Scryfall lists as that kind of promo", { timeout: 15_000 }, async () => {
-    for (const [word, found] of Object.entries(FOUND)) {
-      expect(await everyPrinting(`is:${word}`), word).toEqual(found);
-    }
-  });
+  // has: reads as is:.
+  it.each(["is", "has"])(
+    "match the printings Scryfall lists as that kind of promo, with %s:",
+    { timeout: 15_000 },
+    async (key) => {
+      for (const [word, found] of Object.entries(FOUND)) {
+        expect(await everyPrinting(`${key}:${word}`), word).toEqual(found);
+      }
+    },
+  );
 
   it("read Scryfall's other spellings as their word", async () => {
-    // Scryfall: is:judgegift, arenaleague, setpromo, playerrewards and mediainsert
-    // give what their underscored words do (Oct 30, 2026); is:bab gives is:buyabox's 96
-    // cards, is:fridaynightmagic is:fnm's 226, is:planeswalkerstamp and is:pwstamp
-    // is:stamped's 2,568, each with a minus sign before its word nothing, and with
-    // t:dragon date<2026-11-01, is:buy_a_box and is:judge-gift give what is:buyabox and
-    // is:judge_gift do (Nov 23, 2026).
+    // Scryfall: is:judgegift, arenaleague, setpromo, playerrewards and mediainsert give what
+    // their underscored words do; is:bab gives is:buyabox's 96 cards, is:fridaynightmagic
+    // is:fnm's 226, is:planeswalkerstamp and is:pwstamp is:stamped's 2,568, each with a minus
+    // sign before its word nothing, and with t:dragon date<2026-11-01, is:buy_a_box and
+    // is:judge-gift give what is:buyabox and is:judge_gift do.
     for (const [alias, word] of Object.entries(ALIASES)) {
       expect(await everyPrinting(`is:${alias}`), alias).toEqual(FOUND[word]);
     }
   });
 
-  it("read has: as is:", { timeout: 15_000 }, async () => {
-    for (const [word, found] of Object.entries(FOUND)) {
-      expect(await everyPrinting(`has:${word}`), word).toEqual(found);
-    }
-  });
-
   it("leave out a word's printings when negated", async () => {
-    // One condition answers every word, so a few words show it: one printing, several,
-    // and a printing with other kinds too. Scryfall: not:fnm is:fnm finds nothing (Oct
-    // 30, 2026).
+    // One condition answers every word, so a few words show it: one printing, several, and a
+    // printing with other kinds too. Scryfall: not:fnm is:fnm finds nothing.
     const every = await everyPrinting("-is:fnm or is:fnm");
     expect(every).toHaveLength(promoKindLines.length);
     expect(every).toContain(BEARS);
     for (const word of ["fnm", "set_promo", "instore", "judge_gift"]) {
-      expect(await everyPrinting(`-is:${word}`), word).toEqual(others(every, ...FOUND[word]!));
-      expect(await everyPrinting(`not:${word}`), word).toEqual(others(every, ...FOUND[word]!));
+      for (const text of [`-is:${word}`, `not:${word}`]) {
+        expect(await everyPrinting(text), text).toEqual(others(every, ...FOUND[word]!));
+      }
     }
     expect(await everyPrinting("not:fnm is:fnm")).toEqual([]);
   });

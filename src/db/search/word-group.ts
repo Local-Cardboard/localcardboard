@@ -26,6 +26,23 @@ export interface KeptWarning {
   reason: string;
 }
 
+// The warning for a shop: term no listed shop in the area matches, naming the shops it
+// matches outside the area, nearest first.
+export function missingShopWarning(
+  value: string,
+  area: Area | undefined,
+  outside: { name: string; distanceMiles?: number }[],
+): KeptWarning {
+  if (!area || outside.length === 0) {
+    return { kind: "no-such-shop", reason: `no shop matches "${value}"` };
+  }
+  const away = outside.map(
+    ({ name, distanceMiles = 0 }) => `${name} is ${distanceMiles.toFixed(1)} miles away`,
+  );
+  const reason = `${away.join(", ")}, outside the ${Number(area.miles.toFixed(1))}-mile search area`;
+  return { kind: "outside-area", reason };
+}
+
 // What a copy word tests (decisions 65 and 68). Neither SQL may ever be null: a
 // negated term is NOT of it, and NOT null leaves the row out.
 export interface CopyCondition {

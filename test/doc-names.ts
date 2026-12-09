@@ -7,14 +7,7 @@ import { adrSection } from "./adr-format";
 // "`foo` (`src/x.ts`)"), `inFile` pins the check to that file.
 export type DocReference =
   | { kind: "path"; file: string; line: number; raw: string; path: string }
-  | {
-      kind: "symbol";
-      file: string;
-      line: number;
-      raw: string;
-      name: string;
-      inFile?: string;
-    }
+  | { kind: "symbol"; file: string; line: number; raw: string; name: string; inFile?: string }
   | { kind: "script"; file: string; line: number; raw: string; name: string };
 
 export interface Repository {
@@ -276,8 +269,7 @@ function npmOperand(words: string[], start: number): number {
   return index;
 }
 
-// A path may leave off a code file's extension: "either `src/tools/prove-search-text`
-// file (`.mjs` or `.ts`)".
+// A path may leave off a code file's extension (`.mjs` or `.ts`).
 export function isMissing(reference: DocReference, repository: Repository): boolean {
   if (reference.kind === "script") return !repository.hasScript(reference.name);
   if (reference.kind === "symbol") {

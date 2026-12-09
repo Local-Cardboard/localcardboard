@@ -160,9 +160,6 @@ describe("the agents' settings", () => {
       "git commit -m msg -n",
       "git commit -a -n -m msg",
       "git branch -D feat",
-      "npx modern-web-guidance search dialog",
-      "npx -y modern-web-guidance search dialog",
-      "bunx modern-web-guidance search dialog",
     ]) {
       expect(denied(command), `expected deny for: ${command}`).toBe(true);
     }
@@ -170,14 +167,9 @@ describe("the agents' settings", () => {
       "git push origin my-feature",
       "git commit -m 'fix -name'",
       "git branch -d feat",
-      "npm run -s web:guidance -- search dialog",
     ]) {
       expect(denied(command), `unexpected deny for: ${command}`).toBe(false);
     }
-  });
-
-  it("have no .mwgrc", () => {
-    expect(existsSync(".mwgrc")).toBe(false);
   });
 
   it("start the site on 127.0.0.1 alone", () => {

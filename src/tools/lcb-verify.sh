@@ -12,7 +12,6 @@ export PGHOST="${PGHOST:-/var/run/postgresql}"
 URL="postgresql:///$DB"
 SOCKET="$RUN_DIR/search.sock"
 SNAPSHOT="$RUN_DIR/search.lcb-snap.bin"
-BROWSER="lcb-verify-$NAME"
 
 say() { printf '%s\n' "$*"; }
 die() {
@@ -243,7 +242,7 @@ start_web() {
   set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" npx next dev -H 127.0.0.1 -p "$port")"
   set_state WEB_PORT "$port"
   set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
-  curl -sf -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 "http://127.0.0.1:$port/" ||
+  curl -sf -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 "http://127.0.0.1:$port/api/suggest?q=" ||
     die "the dev site didn't answer on port $port: see $RUN_DIR/web.log"
   say "dev site ready at http://127.0.0.1:$port"
 }
@@ -387,7 +386,7 @@ doctor() {
   if [ -n "$(state WEB_PID)" ]; then
     local port
     port=$(state WEB_PORT)
-    if web_alive && curl -sf -o /dev/null "http://127.0.0.1:$port/"; then
+    if web_alive && curl -sf -o /dev/null "http://127.0.0.1:$port/api/suggest?q="; then
       say "dev site   http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), searching on $(state WEB_SEARCH)"
       if uses_daemon && [ "$(state WEB_SEARCH)" != daemon ]; then
         say "           STARTED BEFORE THE DAEMON: it never asks it; run 'cleanup', then 'launch --daemon --web'"
@@ -399,11 +398,6 @@ doctor() {
     fi
   else
     say "dev site   not started ('launch --web' starts it)"
-  fi
-  if command -v agent-browser >/dev/null; then
-    say "browser    $(agent-browser --version 2>/dev/null || echo 'agent-browser (no version)')"
-  else
-    say "browser    MISSING: page, browser and shot need agent-browser (npm install -g agent-browser)"
   fi
   return $bad
 }
@@ -457,60 +451,7 @@ sql() {
   run "$1" -- psql -X -d "$DB" -v ON_ERROR_STOP=1 -c "$2"
 }
 
-page() {
-  need_launch
-  web_alive || die "the dev site isn't running: 'launch --web'"
-  local path=$1 label=${2:-page}
-  local base="http://127.0.0.1:$(state WEB_PORT)"
-  local stem status
-  stem=$(next_stem "$label")
-  status=$(curl -s -o "$stem.html" -w '%{http_code}' "$base$path")
-  stamp >"$stem.txt"
-  say "GET $base$path -> $status (HTML in $stem.html)" | tee -a "$stem.txt"
-  local session="lcb-verify-$NAME-$$" picture
-  if agent-browser --session "$session" open "$base$path" >/dev/null 2>&1 &&
-    agent-browser --session "$session" screenshot "$stem.png" >/dev/null 2>&1; then
-    picture="picture in $stem.png"
-  else
-    picture="no picture: agent-browser couldn't open or picture the page"
-  fi
-  agent-browser --session "$session" close >/dev/null 2>&1 || true
-  say "$picture" | tee -a "$stem.txt"
-  [ "$status" = 200 ]
-}
-
-browser() {
-  [ $# -gt 0 ] || die "browser takes agent-browser's arguments, such as: browser open /prototypes/landing"
-  web_alive || die "the dev site isn't running: 'launch --web'"
-  command -v agent-browser >/dev/null || die "agent-browser isn't installed: npm install -g agent-browser"
-  local args=("$@")
-  if [ "${args[0]}" = open ] && [[ ${args[1]:-} == /* ]]; then
-    args[1]="http://127.0.0.1:$(state WEB_PORT)${args[1]}"
-  fi
-  set_state BROWSER on
-  run "${LCB_VERIFY_LABEL:-browser}" -- agent-browser --session "$BROWSER" "${args[@]}"
-}
-
-shot() {
-  [ $# -eq 1 ] || die "shot takes a label"
-  [ -n "$(state BROWSER)" ] || die "no page open in the run's browser: 'browser open <path>' first"
-  local stem
-  stem=$(next_stem "$1")
-  agent-browser --session "$BROWSER" screenshot "$stem.png" >/dev/null ||
-    die "agent-browser couldn't picture the page"
-  {
-    stamp
-    say "url: $(agent-browser --session "$BROWSER" get url)"
-    agent-browser --session "$BROWSER" snapshot
-  } >"$stem.txt"
-  say "picture in $stem.png, accessibility tree in $stem.txt"
-}
-
 cleanup() {
-  if [ -n "$(state BROWSER)" ]; then
-    agent-browser --session "$BROWSER" close >/dev/null 2>&1 || true
-    say "closed the browser session $BROWSER"
-  fi
   local pid
   pid=$(state WEB_PID)
   if [ -n "$pid" ] && web_alive; then
@@ -527,7 +468,7 @@ cleanup() {
 }
 
 case "${1:-help}" in
-launch | doctor | run | search | sql | page | browser | shot | daemon | cleanup)
+launch | doctor | run | search | sql | daemon | cleanup)
   command=$1
   shift
   "$command" "$@"
@@ -547,9 +488,6 @@ lcb-verify.sh doctor                            is this run's instance worth dri
 lcb-verify.sh search <search command's args>    npm run search on the run's database
 lcb-verify.sh run <label> -- <command…>         any command but tests, against the run's database
 lcb-verify.sh sql <label> '<statement>'         one SQL statement, as proof of what is stored
-lcb-verify.sh page <path> [label]               a page's status, HTML and picture
-lcb-verify.sh browser <agent-browser args…>     drive the run's browser; 'open' takes a path
-lcb-verify.sh shot <label>                      the browser's picture and accessibility tree
 lcb-verify.sh daemon [status|start|stop]        the run's search daemon
 lcb-verify.sh daemon snapshot [--stock-only]    reload the daemon from the run's database
 lcb-verify.sh env                               the variables, to eval for a shell

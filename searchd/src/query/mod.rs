@@ -169,7 +169,6 @@ pub struct Q<'a> {
     pub s: &'a StockView<'a>,
     pub n: usize,
     pub w: usize,
-    pub l: usize,
     pub wl: usize,
     pub today: i32,
     pub hidden: Vec<bool>,
@@ -186,39 +185,15 @@ impl<'a> Q<'a> {
         req: &Value,
         clock: Clock,
     ) -> Res<Q<'a>> {
-        let mut hidden = vec![false; c.tag_id.len()];
-        match req.get("hidden").and_then(Value::as_array) {
-            Some(named) => {
-                for id in named.iter().filter_map(Value::as_str) {
-                    if let Some(at) =
-                        loaded::parse_uuid(id).and_then(|u| c.tag_id.binary_search(&u).ok())
-                    {
-                        hidden[at] = true;
-                    }
-                }
-            }
-            None => {
-                for &at in &loaded.hidden {
-                    hidden[at as usize] = true;
-                }
-            }
-        }
         Ok(Q {
             loaded,
             c,
             s,
             n: loaded.printings,
             w: loaded.words,
-            l: loaded.lines,
             wl: loaded.line_words,
-            today: match req.get("today") {
-                None | Some(Value::Null) => return fail("field today missing or mistyped"),
-                Some(v) => v
-                    .as_f64()
-                    .ok_or(Stop::Fail("field today missing or mistyped".into()))?
-                    as i32,
-            },
-            hidden,
+            today: need_num(req, "today")? as i32,
+            hidden: hidden_tags(loaded, c, req),
             clock,
             scratch: Vec::new(),
             memo: Vec::new(),
@@ -268,6 +243,28 @@ impl<'a> Q<'a> {
         let t = t as usize;
         &self.c.ntup_items[self.c.ntup_off[t] as usize..self.c.ntup_off[t + 1] as usize]
     }
+}
+
+/// Marks each tag the request names as hidden, or the snapshot's hidden tags when it names none.
+pub fn hidden_tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value) -> Vec<bool> {
+    let mut hidden = vec![false; c.tag_id.len()];
+    match req.get("hidden").and_then(Value::as_array) {
+        Some(named) => {
+            for id in named.iter().filter_map(Value::as_str) {
+                if let Some(at) =
+                    loaded::parse_uuid(id).and_then(|u| c.tag_id.binary_search(&u).ok())
+                {
+                    hidden[at] = true;
+                }
+            }
+        }
+        None => {
+            for &at in &loaded.hidden {
+                hidden[at as usize] = true;
+            }
+        }
+    }
+    hidden
 }
 
 pub fn need<'v>(o: &'v Value, key: &str) -> Res<&'v Value> {

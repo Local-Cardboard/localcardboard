@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runSearchCommand } from "@/db/search/command";
-import { landNamesMatchingNoCard } from "@/db/search/land-lists";
+import { landNamesMatchingNoCard } from "@/db/search/is-words";
 import { loadShops } from "@/db/shops";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";

@@ -2,11 +2,9 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
   // reads from them alone and finds code only a test calls (LOC-71): the test-command
-  // check lcb-verify.sh runs, the CI failure alert its workflow runs, shadcn's components
-  // (a page picks from src/components/ui, so a component nobody uses yet still counts,
-  // decision 89), and every command package.json runs, its git hooks' included, as
-  // production mode reads only its start script. The prover's .mjs builds its .ts with
-  // esbuild, which Knip can't follow.
+  // check lcb-verify.sh runs, the CI failure alert its workflow runs, and every command
+  // package.json runs, its git hooks' included, as production mode reads only its start
+  // script.
   // Unmarked, for the tests alone: the fake downloads test/command.ts loads into an
   // import command with node --import, the tripwire test/scryfall-transport.test.ts loads
   // the same way, the process test/scryfall-pace.test.ts starts to take turns beside
@@ -17,13 +15,11 @@
     "src/tools/card-database-tests.mjs!",
     "src/tools/search-snapshots-view.mjs!",
     ".github/ci-failure-alert.ts!",
-    "src/components/ui/*.tsx!",
     "src/imports/{scryfall,prices,tags,shops}.ts!",
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{branch-prune,ci-usage,pre-push,scryfall-get,scryfall-search,searchd-snapshot,side-by-side,stock-reads,suggest-bench,suggest-eval}.ts!",
-    "src/tools/prove-search-text.{mjs,ts}!",
+    "src/tools/{pre-push,scryfall-get,scryfall-search,searchd-snapshot,side-by-side,suggest-bench,suggest-eval}.ts!",
     "test/damaged-download.ts",
     "test/fake-downloads.ts",
     "test/probe-scryfall-headers.ts",
@@ -33,7 +29,7 @@
   ],
   // Knip's own project, and in production mode none of the tests' helpers.
   "project": [
-    "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!",
+    "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
     "!test/**!",
     "!.agents/skills/**",
     "!.agents/skills/**!",
@@ -49,21 +45,9 @@
   "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
   // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
-  "ignoreBinaries": [
-    "post-commit",
-    "post-checkout",
-    "post-merge",
-    "post-rewrite",
-    "openssl",
-    // The local Postgres test lock and the prover's record lock take the system's flock
-    // (src/tools/machine-lock.ts).
-    "flock",
-    // ci:usage reads the bill from Blacksmith's own CLI, installed apart from the repo.
-    "blacksmith",
-  ],
-  // Nothing imports a ui-sdk component yet (decision 88); drop this once a page does.
+  "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
-  "ignoreDependencies": ["@ui-sdk/core", "@ui-sdk/react", "tsrs"],
+  "ignoreDependencies": ["tsrs"],
   "ignoreIssues": {
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
     "src/db/migrate.ts": ["binaries"],
@@ -73,10 +57,12 @@
     // verify-search-fallback/check.sh --chart copies this module out for /statechart,
     // which imports title, state and step dynamically.
     "src/tools/search-snapshots-view.mjs": ["exports"],
-    // A component's exports wait for the page that uses them.
-    "src/components/ui/*.tsx": ["exports", "types"],
     // Reading a deck from a Moxfield link: nothing but tests calls it yet (LOC-58).
     "src/lib/http-client/moxfield.ts": ["files"],
     "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
+    // Since the search text prover went, only tests write a search back from its parts,
+    // and only the local Postgres test lock (test/local-postgres-lock.ts) takes this lock.
+    "src/lib/search/writer.ts": ["files"],
+    "src/tools/machine-lock.ts": ["files", "exports"],
   },
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectNames } from "./search-data";
 import {
   EMERITUS,
   expectIgnored,
@@ -15,38 +16,28 @@ import {
 
 searchSetData();
 
-describe("f (format)", () => {
-  // The fixtures' legalities: Sol Ring is banned in Legacy, Duel Commander, Oathbreaker
-  // and tlr, and restricted in Vintage; the tokens are legal nowhere.
-  const NOT_TOKENS = [
-    "Bloom Tender",
-    "Cloud Sprite",
-    EMERITUS,
-    "Jace, the Mind Sculptor",
-    "Pestilence Demon",
-    "Plains",
-    "Sol Ring",
-  ];
-  const withoutSolRing = NOT_TOKENS.filter((name) => name !== "Sol Ring");
+// The fixtures' legalities: Sol Ring is banned in Legacy, Duel Commander, Oathbreaker
+// and tlr, and restricted in Vintage; the tokens are legal nowhere.
+const NOT_TOKENS = [
+  ...["Bloom Tender", "Cloud Sprite", EMERITUS, "Jace, the Mind Sculptor"],
+  ...["Pestilence Demon", "Plains", "Sol Ring"],
+];
+const withoutSolRing = NOT_TOKENS.filter((name) => name !== "Sol Ring");
+const PAUPER = ["Cloud Sprite", "Plains"];
+const STANDARD = ["Bloom Tender", EMERITUS, "Plains"];
 
+describe("f (format)", () => {
   it("finds cards legal in the format, whatever its capitals", async () => {
-    expect(await names("f:modern")).toEqual(withoutSolRing);
-    expect(await names("format=MODERN")).toEqual(withoutSolRing);
-    expect(await names("f:pauper")).toEqual(["Cloud Sprite", "Plains"]);
-    expect(await names("f:standard")).toEqual(["Bloom Tender", EMERITUS, "Plains"]);
-    expect(await names("f:commander")).toEqual(NOT_TOKENS);
-    expect(await names("f:legacy")).toEqual(withoutSolRing);
+    await expectNames(["f:modern", "format=MODERN", "f:legacy"], withoutSolRing);
+    await expectNames(["f:pauper"], PAUPER);
+    await expectNames(["f:standard"], STANDARD);
+    await expectNames(["f:commander"], NOT_TOKENS);
   });
 
   it("takes every format in Scryfall's card data, tlr included", async () => {
-    expect(await names("f:tlr")).toEqual(["Bloom Tender", "Cloud Sprite", EMERITUS, "Plains"]);
-    expect(await names("f:paupercommander")).toEqual(["Cloud Sprite", "Plains"]);
-    expect(await names("f:penny")).toEqual([
-      "Bloom Tender",
-      "Cloud Sprite",
-      "Pestilence Demon",
-      "Plains",
-    ]);
+    await expectNames(["f:tlr"], ["Bloom Tender", "Cloud Sprite", EMERITUS, "Plains"]);
+    await expectNames(["f:paupercommander"], PAUPER);
+    await expectNames(["f:penny"], ["Bloom Tender", "Cloud Sprite", "Pestilence Demon", "Plains"]);
     for (const format of [
       "future historic timeless gladiator pioneer vintage oathbreaker standardbrawl brawl",
       "competitivebrawl alchemy duel oldschool premodern predh",
@@ -58,41 +49,28 @@ describe("f (format)", () => {
   });
 
   it("counts a card restricted in the format as legal there", async () => {
-    // Scryfall: !"Sol Ring" f:vintage finds Sol Ring (Oct 30, 2026).
-    expect(await names("f:vintage")).toEqual(NOT_TOKENS);
+    // Scryfall: !"Sol Ring" f:vintage finds Sol Ring.
+    await expectNames(["f:vintage"], NOT_TOKENS);
   });
 
   it("takes Scryfall's shortcuts for formats", async () => {
-    // Measured on Scryfall, Oct 30, 2026 (research note §2): each gives the same count
-    // as the format it stands for.
-    expect(await names("f:edh")).toEqual(NOT_TOKENS);
-    expect(await names("f:c")).toEqual(NOT_TOKENS);
-    expect(await names("f:dc")).toEqual(withoutSolRing);
+    // Measured on Scryfall (research note §2): each gives the same count as the format
+    // it stands for. f:1.5, f:ch, f:ok and f:ex are shortcuts no 2017 list names, found by
+    // trying every one- and two-letter value.
+    await expectNames(["f:edh", "f:c", "f:v", "f:1", "f:ch"], NOT_TOKENS);
+    await expectNames(["f:dc", "f:m", "f:l", "f:1.5", "f:ok"], withoutSolRing);
+    await expectNames(["f:s", "f:t2", "f:ex"], STANDARD);
+    await expectNames(["f:p", "f:pdh"], PAUPER);
     expect(await names("f:pd")).toEqual(await names("f:penny"));
-    expect(await names("f:s")).toEqual(["Bloom Tender", EMERITUS, "Plains"]);
-    expect(await names("f:t2")).toEqual(["Bloom Tender", EMERITUS, "Plains"]);
-    expect(await names("f:m")).toEqual(withoutSolRing);
-    expect(await names("f:l")).toEqual(withoutSolRing);
-    expect(await names("f:v")).toEqual(NOT_TOKENS);
-    expect(await names("f:1")).toEqual(NOT_TOKENS);
-    expect(await names("f:p")).toEqual(["Cloud Sprite", "Plains"]);
-    expect(await names("f:pdh")).toEqual(["Cloud Sprite", "Plains"]);
-    // Shortcuts no 2017 list names, found by trying every one- and two-letter value.
-    expect(await names("f:1.5")).toEqual(withoutSolRing);
-    expect(await names("f:ch")).toEqual(NOT_TOKENS);
-    expect(await names("f:ok")).toEqual(withoutSolRing);
-    expect(await names("f:ex")).toEqual(["Bloom Tender", EMERITUS, "Plains"]);
   });
 
   it("takes legal: as f:", async () => {
     // Scryfall: t:pest legal:modern and legal=modern give the 7 cards f:modern does,
     // legal:edh and legal:m read the shortcuts, !"Sol Ring" legal:vintage finds the
     // restricted Sol Ring, and legal:xyz warns "Unknown game format “xyz”"; legality:
-    // and legalities: are unknown (Nov 23, 2026).
-    expect(await names("legal:modern")).toEqual(withoutSolRing);
-    expect(await names("legal=MODERN")).toEqual(withoutSolRing);
-    expect(await names("legal:edh")).toEqual(NOT_TOKENS);
-    expect(await names("legal:vintage")).toEqual(NOT_TOKENS);
+    // and legalities: are unknown.
+    await expectNames(["legal:modern", "legal=MODERN"], withoutSolRing);
+    await expectNames(["legal:edh", "legal:vintage"], NOT_TOKENS);
     await expectIgnored("legal:zzz", 'unknown value "zzz" for f:');
     await expectNameSearch("legal!=modern", "legal=modern");
   });
@@ -105,9 +83,10 @@ describe("f (format)", () => {
 
   it("searches a name for another comparison and warns on an unknown format or a pattern", async () => {
     // Scryfall: `t:pest f:zzz` finds the Pests and warns "Unknown game format “zzz”";
-    // f!=modern and f>modern find nothing; f:/modern/ is ignored (Oct 30, 2026).
-    await expectIgnored("f:zzz", 'unknown value "zzz" for f:');
-    await expectIgnored("f:extended", 'unknown value "extended" for f:');
+    // f!=modern and f>modern find nothing; f:/modern/ is ignored.
+    for (const value of ["zzz", "extended"]) {
+      await expectIgnored(`f:${value}`, `unknown value "${value}" for f:`);
+    }
     await expectNameSearch("f!=modern", "f=modern");
     await expectIgnored("f:/modern/", "f: takes no pattern");
   });
@@ -115,20 +94,17 @@ describe("f (format)", () => {
 
 describe("banned and restricted", () => {
   it("find cards banned or restricted in the format, by any of its spellings", async () => {
-    expect(await names("banned:legacy")).toEqual(["Sol Ring"]);
-    expect(await names("banned:l")).toEqual(["Sol Ring"]);
-    expect(await names("banned:tlr")).toEqual(["Sol Ring"]);
-    expect(await names("banned:vintage")).toEqual([]);
-    expect(await names("restricted:vintage")).toEqual(["Sol Ring"]);
-    // Scryfall: restricted:1 finds the 52 cards restricted:vintage does (Oct 30, 2026).
-    expect(await names("restricted=1")).toEqual(["Sol Ring"]);
-    expect(await names("restricted:legacy")).toEqual([]);
+    // Scryfall: restricted:1 finds the 52 cards restricted:vintage does.
+    const solRing = ["banned:legacy", "banned:l", "banned:tlr", "restricted:vintage"];
+    await expectNames([...solRing, "restricted=1"], ["Sol Ring"]);
+    await expectNames(["banned:vintage", "restricted:legacy"], []);
   });
 
   it("ignore an unknown format, another comparison or a pattern, with a warning", async () => {
-    // Scryfall: `t:pest banned:zzz` warns "Unknown constructed format “zzz”" (Oct 30, 2026).
-    await expectIgnored("banned:zzz", 'unknown value "zzz" for banned:');
-    await expectIgnored("restricted:zzz", 'unknown value "zzz" for restricted:');
+    // Scryfall: `t:pest banned:zzz` warns "Unknown constructed format “zzz”".
+    for (const key of ["banned", "restricted"]) {
+      await expectIgnored(`${key}:zzz`, `unknown value "zzz" for ${key}:`);
+    }
     await expectNameSearch("banned!=modern", "banned=modern");
     await expectIgnored("restricted:/vintage/", "restricted: takes no pattern");
   });
@@ -142,14 +118,7 @@ describe("game", () => {
       "Bloom Tender ecl 166",
       "Jace, the Mind Sculptor wwk 31",
     ]);
-    expect(await names("game=mtgo")).toEqual([
-      "Bloom Tender",
-      "Cloud Sprite",
-      "Jace, the Mind Sculptor",
-      "Pestilence Demon",
-      "Plains",
-      "Sol Ring",
-    ]);
+    expect(await names("game=mtgo")).toEqual(NOT_TOKENS.filter((name) => name !== EMERITUS));
     // A card is found by its printings that aren't on Magic Online. The tokens are
     // extras, shown when the search names them (#98).
     expect(await printings("-game:mtgo")).toEqual([
@@ -162,14 +131,13 @@ describe("game", () => {
   });
 
   it("finds nothing for Scryfall's other games, with no warning", async () => {
-    // Scryfall: game:astral and game:sega find nothing, with no warning (Oct 30, 2026).
-    expect(await names("game:astral")).toEqual([]);
-    expect(await names("game:sega")).toEqual([]);
+    // Scryfall: game:astral and game:sega find nothing, with no warning.
+    await expectNames(["game:astral", "game:sega"], []);
     expect((await find("game:sega")).warnings).toEqual([]);
   });
 
   it("searches a name for another comparison and warns on an unknown game or a pattern", async () => {
-    // Scryfall: `t:pest game:zzz` warns "Unknown game `zzz`" (Oct 30, 2026).
+    // Scryfall: `t:pest game:zzz` warns "Unknown game `zzz`".
     await expectIgnored("game:zzz", 'unknown value "zzz" for game:');
     await expectNameSearch("game!=arena", "game=arena");
     await expectIgnored("game:/arena/", "game: takes no pattern");

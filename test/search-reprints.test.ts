@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { database, everyPrinting, names, searchData } from "./search-data";
+import { database, everyPrinting, expectNames, names, searchData } from "./search-data";
 import {
   ACID_RAIN,
   digitalHistoryLines,
@@ -33,16 +33,9 @@ const EVERY_PRINTING = lines.map(shown).sort();
 
 // The printings Scryfall marks new in their set (`reprint` false).
 const FIRST_PRINTS = [
-  `${AANG} tle 171`,
-  `${AANG} tle 74`,
-  `${OVERLORD} ths 75`,
-  `${ACID_RAIN} leg 44`,
-  `${HAG} leg 49`,
-  `${LANDING} xln 22`,
-  `${HATEBLADE} ktk 16`,
-  `${SHIVAN} lea 174`,
-  `${TROPHY} aer 48`,
-  `${WHITEOUT} ice 275`,
+  ...[`${AANG} tle 171`, `${AANG} tle 74`, `${OVERLORD} ths 75`, `${ACID_RAIN} leg 44`],
+  ...[`${HAG} leg 49`, `${LANDING} xln 22`, `${HATEBLADE} ktk 16`, `${SHIVAN} lea 174`],
+  ...[`${TROPHY} aer 48`, `${WHITEOUT} ice 275`],
 ];
 const REPRINTS = EVERY_PRINTING.filter((printing) => !FIRST_PRINTS.includes(printing));
 
@@ -54,8 +47,8 @@ describe("is:reprint and is:firstprint", () => {
     { timeout: 15_000 },
     async () => {
       // Scryfall: is:reprint and has:reprint give 56,834 paper printings, not:reprint,
-      // -is:reprint and is:firstprint 43,078, and is:firstprint is:reprint none (Nov 2,
-      // 2026). !"Shivan Dragon" is:firstprint finds lea 174 alone.
+      // -is:reprint and is:firstprint 43,078, and is:firstprint is:reprint none. !"Shivan
+      // Dragon" is:firstprint finds lea 174 alone.
       for (const search of ["is:reprint", "has:reprint", "not:firstprint", "-is:firstprint"]) {
         expect(await everyPrinting(search), search).toEqual(REPRINTS);
       }
@@ -66,10 +59,9 @@ describe("is:reprint and is:firstprint", () => {
   );
 
   it("go by Scryfall's flag, not by release date", async () => {
-    // Scryfall: !"Trophy Mage" is:firstprint finds 1 printing, aer 48, though paer 48
-    // came out the same day; !"Abhorrent Overlord" is:firstprint 1, ths 75, though pths
-    // 75★ came out six days before it; !"Aang, Airbending Master" is:firstprint 2, both
-    // its tle printings (Nov 2, 2026).
+    // Scryfall: !"Trophy Mage" is:firstprint finds 1 printing, aer 48, though paer 48 came out
+    // the same day; !"Abhorrent Overlord" is:firstprint 1, ths 75, though pths 75★ came out six
+    // days before it; !"Aang, Airbending Master" is:firstprint 2, both its tle printings.
     expect(await everyPrinting(`!"${TROPHY}" is:firstprint`)).toEqual([`${TROPHY} aer 48`]);
     expect(await everyPrinting(`!"${OVERLORD}" is:firstprint`)).toEqual([`${OVERLORD} ths 75`]);
     expect(await everyPrinting(`!"${AANG}" is:firstprint`)).toEqual([
@@ -81,28 +73,18 @@ describe("is:reprint and is:firstprint", () => {
 
 describe("is:unique", () => {
   it("finds the cards printed in one set alone, as sets=1 does", async () => {
-    // Scryfall: is:unique and is:onlyprint give exactly sets=1's cards, Aang, Airbending
-    // Master among them, printed twice in tle; !"Brine Hag" is:unique finds it, and
-    // !Whiteout is:unique doesn't (Nov 2, 2026).
-    for (const search of ["is:unique", "is:onlyprint", "has:unique"]) {
-      expect(await names(search), search).toEqual([AANG, HAG, HATEBLADE]);
-    }
-    for (const search of ["not:unique", "-is:unique", "-is:onlyprint"]) {
-      expect(await names(search), search).toEqual([
-        OVERLORD,
-        ACID_RAIN,
-        LANDING,
-        SHIVAN,
-        TROPHY,
-        WHITEOUT,
-      ]);
-    }
+    // Scryfall: is:unique and is:onlyprint give exactly sets=1's cards, Aang, Airbending Master
+    // among them, printed twice in tle; !"Brine Hag" is:unique finds it, and !Whiteout
+    // is:unique doesn't.
+    await expectNames(["is:unique", "is:onlyprint", "has:unique"], [AANG, HAG, HATEBLADE]);
+    const rest = [OVERLORD, ACID_RAIN, LANDING, SHIVAN, TROPHY, WHITEOUT];
+    await expectNames(["not:unique", "-is:unique", "-is:onlyprint"], rest);
   });
 
   it("counts digital sets, as Scryfall's sets does", async () => {
-    // Scryfall: !"Acid Rain" is:unique finds nothing, its leg 44 the one paper printing
-    // and me4 36 on Magic Online; !"Mardu Hateblade" is:unique finds it, its ktk 16y on
-    // Arena alone but in the same set (Nov 2, 2026).
+    // Scryfall: !"Acid Rain" is:unique finds nothing, its leg 44 the one paper printing and me4
+    // 36 on Magic Online; !"Mardu Hateblade" is:unique finds it, its ktk 16y on Arena alone but
+    // in the same set.
     expect(await names(`!"${ACID_RAIN}" is:unique`)).toEqual([]);
     expect(await names(`!"${HATEBLADE}" is:unique`)).toEqual([HATEBLADE]);
   });
@@ -120,18 +102,13 @@ describe("is:unique", () => {
 
 describe("is:paperart", () => {
   it("finds every printing, as all our printings are paper ones", async () => {
-    // Scryfall: is:paperart finds every printing, digital ones too (108,778, extras
-    // left out), and -is:paperart none; !Whiteout is:paperart finds mb2 77, which has no
-    // art (Nov 2, 2026).
-    for (const search of ["is:paperart", "has:paperart"]) {
-      expect(await names(search), search).toEqual(EVERY_CARD);
-    }
+    // Scryfall: is:paperart finds every printing, digital ones too (108,778, extras left out),
+    // and -is:paperart none; !Whiteout is:paperart finds mb2 77, which has no art.
+    await expectNames(["is:paperart", "has:paperart"], EVERY_CARD);
     expect(await everyPrinting(`!${WHITEOUT} is:paperart`)).toEqual([
       `${WHITEOUT} ice 275`,
       `${WHITEOUT} mb2 77`,
     ]);
-    for (const search of ["not:paperart", "-is:paperart"]) {
-      expect(await names(search), search).toEqual([]);
-    }
+    await expectNames(["not:paperart", "-is:paperart"], []);
   });
 });

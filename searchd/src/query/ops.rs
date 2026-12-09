@@ -154,9 +154,9 @@ pub enum Op<'a> {
         col: &'a [i32],
         id: Option<i32>,
     },
-    ColourId(Table),
+    /// A colour byte per printing (identity or produced mana) looked up in a truth table.
+    ColourByte(&'a [i32], Table),
     ColourFaces(Table),
-    Produced(Table),
     Mana {
         cmp: Cmp,
         generic: u128,
@@ -225,7 +225,7 @@ impl LangFilter {
     }
 }
 
-const MANA_CAP: u128 = 1 << 120;
+pub const MANA_CAP: u128 = 1 << 120;
 
 pub fn big_of(s: &str) -> u128 {
     let mut v: u128 = 0;
@@ -375,9 +375,9 @@ impl<'a> Op<'a> {
                 col: face_col(need_str(j, "col")?)?.0,
                 id: sid("s")?,
             },
-            "colourId" => Op::ColourId(table(j.get("table"))?),
+            "colourId" => Op::ColourByte(c.p_color_identity, table(j.get("table"))?),
             "colourFaces" => Op::ColourFaces(table(j.get("table"))?),
-            "produced" => Op::Produced(table(j.get("table"))?),
+            "produced" => Op::ColourByte(c.p_produced_mana, table(j.get("table"))?),
             "mana" => {
                 let mut symbols = Vec::new();
                 for pair in need_arr(j, "symbols")? {
@@ -464,7 +464,10 @@ impl<'a> Op<'a> {
                 let lower = want.bytes().all(|b| !b.is_ascii_uppercase());
                 Op::OracleId(loaded::parse_uuid(want).filter(|_| lower))
             }
-            "lang" => Op::Lang(LangFilter::read(j, |code| q.str_id(code))),
+            "lang" => match LangFilter::read(j, |code| q.str_id(code)) {
+                LangFilter::Any => Op::Const(super::T),
+                want => Op::Lang(want),
+            },
             "pLang" => Op::PLang(LangFilter::read(j, |code| stock_lang(q, code))),
             "pFinish" => Op::PFinish(int(need_num(j, "bit")?) as u8),
             "pUsd" => Op::PUsd(By::read(j)?),
@@ -483,19 +486,5 @@ impl<'a> Op<'a> {
 }
 
 fn stock_lang(q: &Q, code: &[u8]) -> Option<i32> {
-    let s = q.s;
-    let langs = s.stock_langs_off.len().saturating_sub(1);
-    let text = |k: usize| {
-        &s.stock_langs_bytes[s.stock_langs_off[k] as usize..s.stock_langs_off[k + 1] as usize]
-    };
-    let (mut lo, mut hi) = (0, langs);
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        match text(mid).cmp(code) {
-            std::cmp::Ordering::Equal => return i32::try_from(mid).ok(),
-            std::cmp::Ordering::Less => lo = mid + 1,
-            std::cmp::Ordering::Greater => hi = mid,
-        }
-    }
-    None
+    loaded::pool_find(q.s.stock_langs_off, q.s.stock_langs_bytes, code)
 }

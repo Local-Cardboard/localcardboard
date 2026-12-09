@@ -31,10 +31,6 @@ const MONSTER = "Monster // Virtuous";
 
 describe("the layout words", () => {
   it("match the printings of each layout", async () => {
-    // Scryfall, with -is:digital, --unique prints --extras: is:split 308 printings,
-    // is:flip 43, is:meld 63 (its parts and results), is:leveler 61, is:class 71,
-    // is:prepare 119, is:augmentation 46 (augments and hosts), is:reversible 83,
-    // is:artseries 2,841, is:planar 324 (planes and the 34 phenomena) (Oct 30, 2026).
     const expected: [string, string[]][] = [
       ["is:split", ["Cut // Ribbons", "Fire // Ice"]],
       ["is:flip", ["Akki Lavarunner // Tok-Tok, Volcano Born", MONSTER]],
@@ -56,19 +52,11 @@ describe("the layout words", () => {
   });
 
   it("take Scryfall's other names for them", async () => {
-    // Scryfall: is:tdfc gives what is:transform does (986 printings), and is:augment what
-    // is:augmentation does (46) (Oct 30, 2026).
     expect(await names("is:tdfc")).toEqual(await names("is:transform"));
     expect(await names("is:augment")).toEqual(await names("is:augmentation"));
   });
 
   it("match tokens by layout or by a Token type line, not emblems", async () => {
-    // Scryfall: is:token gives 3,218 printings: every token and double-faced token
-    // layout (is:token -t:token 282, which include The Ring // The Ring Tempts You, an
-    // emblem), and every printing typed Token whatever its layout (t:token -is:token
-    // none; is:flip is:token the 6 Roles; Mechtitan, a reversible card, and Spirit
-    // Sorcerer Token, a normal one). An emblem's own layout isn't a token's (Oct 30,
-    // 2026).
     expect(await names("is:token")).toEqual([
       MECHTITAN,
       MONSTER,
@@ -80,10 +68,6 @@ describe("the layout words", () => {
   });
 
   it("read a reversible printing's faces' layouts too (#103)", async () => {
-    // Scryfall, with -is:digital, --unique prints --extras: is:adventure gives 404
-    // printings and is:adventure -is:reversible 401; is:reversible is:adventure gives the
-    // 3 reversible Omens (tdm 378, 379, 381), whose faces' layout is adventure, and
-    // not:adventure is:reversible the other 80 (Oct 31, 2026).
     expect(await names("is:reversible is:adventure")).toEqual([REVERSIBLE_BLOOMVINE]);
     expect(await names("is:adventure -is:reversible")).toEqual([
       BLOOMVINE,
@@ -106,8 +90,6 @@ describe("the layout words", () => {
   });
 
   it("leave out each layout's printings when negated", async () => {
-    // Scryfall: not:split is:split and not:token t:token find nothing (Oct 30, 2026).
-    // No fixture printing has a content warning, so -is:contentwarning finds them all.
     const all = await names("-is:contentwarning");
     const others = (...left: string[]) => all.filter((name) => !left.includes(name));
     expect(await names("-is:planar")).toEqual(others("Chaotic Aether", "Tazeem"));
@@ -120,20 +102,12 @@ describe("the layout words", () => {
   });
 
   it("read has: as is:", async () => {
-    // Scryfall: has:token gives the 3,218 printings is:token does (Oct 30, 2026).
     for (const word of ["split", "token", "meld", "planar", "augment", "tdfc", "adventure"]) {
       expect(await names(`has:${word}`), word).toEqual(await names(`is:${word}`));
     }
   });
 });
 
-// layout: (#559), as Scryfall matches it (research note §2, "layout:, usdfoil, the other
-// promo types and lore:"). Scryfall, Nov 23, 2026, --unique prints --extras:
-// layout:token 3,095 printings, layout:token -is:token none, is:token -layout:token
-// 127; layout:modal_dfc and layout:modaldfc 261, layout:double_faced_token and
-// layout:doublefacedtoken 121, layout:art_series and layout:artseries 2,841;
-// layout:adventure is:reversible the 3 Omens; t:pest layout=token 2, layout!=token
-// and layout:tok nothing, layout:/tok/ ignored; layout:battle nothing.
 describe("layout:", () => {
   it("matches the printings of that layout, or with a face of that layout", async () => {
     expect(await names("layout:split")).toEqual(["Cut // Ribbons", "Fire // Ice"]);
@@ -159,9 +133,6 @@ describe("layout:", () => {
   });
 
   it("takes a layout with underscores or hyphens anywhere in it", async () => {
-    // Scryfall: t:dragon layout:trans_form and layout:-transform give
-    // layout:transform's 8 cards, and t:dragon layout:to-ken layout:token's 21 (Nov 23,
-    // 2026).
     expect(await names("layout:modal-dfc")).toEqual(await names("layout:modal_dfc"));
     expect(await names("layout:mo-dal_dfc")).toEqual(await names("layout:modal_dfc"));
     expect(await names("layout:double-faced-token")).toEqual(
@@ -172,15 +143,9 @@ describe("layout:", () => {
   });
 
   it("takes a layout with a dot, a dash, a quote mark or a space in quotes in it (#608)", async () => {
-    // Scryfall: t:pest layout:"modal dfc" and layout:modal.dfc give layout:modal_dfc's 1
-    // card, Blex; t:dragon layout:trans—form and layout:'trans form' layout:transform's 8,
-    // and layout:trans,form nothing (Nov 24, 2026).
     for (const text of [
-      'layout:"modal dfc"',
-      "layout:modal.dfc",
-      "layout:modal—dfc",
-      "layout:modal'dfc",
-      "layout:'Modal DFC'",
+      ...['layout:"modal dfc"', "layout:modal.dfc", "layout:modal—dfc", "layout:modal'dfc"],
+      ...["layout:'Modal DFC'"],
     ]) {
       expect(await names(text), text).toEqual(await names("layout:modal_dfc"));
     }
@@ -226,24 +191,16 @@ describe("the face words", () => {
   ];
 
   it("match modal double-faced cards", async () => {
-    // Scryfall: is:mdfc and is:modaldfc give 261 printings, the modal_dfc layout; is:mdfc
-    // is:transform none (Oct 30, 2026).
     expect(await names("is:mdfc")).toEqual(["Tangled Florahedron // Tangled Vale"]);
     expect(await names("is:modaldfc")).toEqual(await names("is:mdfc"));
   });
 
   it("match every card with two faces of its own, as is:dfc and is:doublesided", async () => {
-    // Scryfall: is:dfc gives 4,292 printings: transform (986), modal (261), reversible
-    // (83), art series (2,841) and double-faced tokens; not meld, flip, split, adventure
-    // or prepare (each with is:dfc none). is:doublesided -is:dfc and is:dfc
-    // -is:doublesided find nothing (Oct 30, 2026).
     expect(await names("is:dfc")).toEqual(DOUBLE_FACED);
     expect(await names("is:doublesided")).toEqual(DOUBLE_FACED);
   });
 
   it("match meld parts and meld results by their own entry in the related cards", async () => {
-    // Scryfall: is:meldpart gives 42 printings and is:meldresult 21 (-is:digital), and
-    // is:meldpart is:meldresult none (Oct 30, 2026).
     expect(await names("is:meldpart")).toEqual(["Bruna, the Fading Light"]);
     expect(await names("is:meldresult")).toEqual(["Brisela, Voice of Nightmares"]);
     // The Secret Lair Brisela (sld 1336b) lists Eldritch Moon's IDs: its name finds it.
@@ -251,8 +208,6 @@ describe("the face words", () => {
   });
 
   it("leave out their printings when negated", async () => {
-    // Scryfall: not:dfc is:transform finds nothing, and not:meldpart is:meld gives the
-    // 21 meld results (Oct 30, 2026).
     const all = await names("-is:contentwarning");
     const others = all.filter((name) => !DOUBLE_FACED.includes(name));
     expect(await names("-is:dfc")).toEqual(others);
@@ -263,8 +218,6 @@ describe("the face words", () => {
   });
 
   it("keep every card that is no meld part or result when negated", async () => {
-    // Scryfall: t:goblin -is:meldpart and t:goblin not:meldresult give the 547 cards
-    // t:goblin does, and t:angel not:meldresult 272 of its 273 (Nov 23, 2026).
     const all = await names("-is:contentwarning");
     expect(await names("-is:meldpart")).toEqual(
       all.filter((name) => name !== "Bruna, the Fading Light"),
@@ -275,8 +228,6 @@ describe("the face words", () => {
   });
 
   it("read has: as is:", async () => {
-    // Scryfall: has:dfc gives the 4,292 printings is:dfc does, and has:meldpart the 42
-    // is:meldpart does (Oct 30, 2026).
     for (const word of ["mdfc", "modaldfc", "dfc", "doublesided", "meldpart", "meldresult"]) {
       expect(await names(`has:${word}`), word).toEqual(await names(`is:${word}`));
     }

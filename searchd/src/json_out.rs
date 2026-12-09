@@ -45,16 +45,9 @@ pub fn uuid(out: &mut Vec<u8>, bytes: &[u8; 16]) {
     out.push(b'"');
 }
 
-pub fn float4(out: &mut Vec<u8>, f: f32) {
-    if f.is_finite() {
-        write!(out, "{f}").unwrap();
-    } else {
-        out.extend_from_slice(b"null");
-    }
-}
-
-pub fn float8(out: &mut Vec<u8>, f: f64) {
-    if f.is_finite() {
+/// Writes a float in the shortest form that reads back at its own width, or null.
+pub fn float<F: Into<f64> + std::fmt::Display + Copy>(out: &mut Vec<u8>, f: F) {
+    if f.into().is_finite() {
         write!(out, "{f}").unwrap();
     } else {
         out.extend_from_slice(b"null");
@@ -107,9 +100,9 @@ mod tests {
             )),
             r#""12345678-9abc-def0-0102-030405060708""#
         );
-        assert_eq!(text(|o| float4(o, 0.3)), "0.3");
-        assert_eq!(text(|o| float4(o, 0.42857143)), "0.42857143");
-        assert_eq!(text(|o| float8(o, 4.5)), "4.5");
+        assert_eq!(text(|o| float(o, 0.3_f32)), "0.3");
+        assert_eq!(text(|o| float(o, 0.42857143_f32)), "0.42857143");
+        assert_eq!(text(|o| float(o, 4.5_f64)), "4.5");
         assert_eq!(text(|o| iso_day(o, 0)), r#""1970-01-01""#);
         assert_eq!(text(|o| iso_day(o, 20_429)), r#""2025-12-07""#);
         assert_eq!(text(|o| iso_day(o, -1)), r#""1969-12-31""#);

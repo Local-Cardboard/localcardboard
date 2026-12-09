@@ -15,18 +15,12 @@ import {
 
 let database: TestDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
+beforeAll(async () => (database = await openTestDatabase()));
 beforeEach(async () => {
   await resetScryfall(database);
   await loadPrintings(database, [...searchLines, twoCardReversibleLine()]);
 });
-
-afterAll(async () => {
-  await database.close();
-});
+afterAll(() => database.close());
 
 const BOLT_ORACLE_ID = "4457ed35-7c10-48c8-9776-456485fdf070";
 const BOLT_LEA = "d573ef03-4730-45aa-93dd-e45ac1dbaf4a";
@@ -47,11 +41,10 @@ describe("shown printings", () => {
   });
 
   it("carry the printing's display fields, and its card's key: its oracle ID", async () => {
+    const bolt = { cardKey: BOLT_ORACLE_ID, oracleId: BOLT_ORACLE_ID, name: "Lightning Bolt" };
     expect(await shownPrintings(database.db, [BOLT_M11, BOLT_LEA])).toEqual([
       {
-        cardKey: BOLT_ORACLE_ID,
-        oracleId: BOLT_ORACLE_ID,
-        name: "Lightning Bolt",
+        ...bolt,
         printing: {
           scryfallId: BOLT_M11,
           setCode: "m11",
@@ -60,9 +53,7 @@ describe("shown printings", () => {
         },
       },
       {
-        cardKey: BOLT_ORACLE_ID,
-        oracleId: BOLT_ORACLE_ID,
-        name: "Lightning Bolt",
+        ...bolt,
         printing: {
           scryfallId: BOLT_LEA,
           setCode: "lea",

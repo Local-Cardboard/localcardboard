@@ -80,27 +80,25 @@ const maybeFirebolt: DeckEntry = { section: "maybe", quantity: 1, name: "Firebol
 const notACard: DeckEntry = { section: "sideboard", quantity: 3, name: "Not A Card" };
 const deck = deckOf([twoShock, bolt, maybeFirebolt, notACard]);
 
-async function shopsCovering(options: DeckCheckOptions = {}) {
-  const check = await checkDeck(database.db, deck, options);
+// A check that wasn't refused, and its ranked shops as "slug copies-covered".
+async function checked(options: DeckCheckOptions = {}, db: Db = database.db, list = deck) {
+  const check = await checkDeck(db, list, options);
   if (!check.ok) throw new Error(check.refusal);
-  return check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`);
+  return check;
 }
+const covering = ({ cover }: Awaited<ReturnType<typeof checked>>) =>
+  cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`);
+const shopsCovering = async (options: DeckCheckOptions = {}) => covering(await checked(options));
 
 describe("checking a deck", () => {
   it("finds each counted entry's card and ranks the counted shops by copies covered", async () => {
-    const check = await checkDeck(database.db, deck);
-    expect(check.ok).toBe(true);
-    if (!check.ok) return;
+    const check = await checked();
     expect(check.entries.map(({ entry, card }) => [entry.name, card.found])).toEqual([
       ["Shock", "card"],
       ["Lightning Bolt", "card"],
       ["Not A Card", "none"],
     ]);
-    expect(check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
-      "test-downtown 2",
-      "test-oklahoma-city 2",
-      "test-midtown 0",
-    ]);
+    expect(covering(check)).toEqual(["test-downtown 2", "test-oklahoma-city 2", "test-midtown 0"]);
     expect(check.shopsLeftOut).toBe(0);
   });
 
@@ -113,14 +111,9 @@ describe("checking a deck", () => {
   });
 
   it("with exact printings, counts only the printing an entry names", async () => {
-    const check = await checkDeck(database.db, deck, { mode: "exact" });
-    if (!check.ok) throw new Error(check.refusal);
+    const check = await checked({ mode: "exact" });
     expect(check.cover.exactShortfall).toBe(1);
-    expect(check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
-      "test-oklahoma-city 2",
-      "test-downtown 1",
-      "test-midtown 0",
-    ]);
+    expect(covering(check)).toEqual(["test-oklahoma-city 2", "test-downtown 1", "test-midtown 0"]);
   });
 
   it("with a search area, ranks only the shops inside it, nearest first on a tie", async () => {
@@ -129,8 +122,7 @@ describe("checking a deck", () => {
       { shop: "test-midtown", scryfallId: printingId("Lightning Bolt", "m11") },
     ]);
     expect(await shopsCovering({ area: tulsaArea })).toEqual(["test-midtown 3", "test-downtown 2"]);
-    const check = await checkDeck(database.db, deck, { area: { ...tulsaArea, miles: 300 } });
-    if (!check.ok) throw new Error(check.refusal);
+    const check = await checked({ area: { ...tulsaArea, miles: 300 } });
     expect(check.cover.shops[0]!.shop).toEqual({
       slug: "test-midtown",
       name: "Test Midtown Cards",
@@ -160,21 +152,16 @@ describe("checking a deck", () => {
   it("ranks only the shops its stock read reached, and counts those left out", async () => {
     // Downtown's 2 lines fit and Oklahoma City's third passes 2. Midtown, between them by
     // slug, has none of these cards, so it was read and covers none.
-    const check = await checkDeck(database.db, deck, { mostStockLines: 2 });
-    if (!check.ok) throw new Error(check.refusal);
-    expect(check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
-      "test-downtown 2",
-      "test-midtown 0",
-    ]);
+    const check = await checked({ mostStockLines: 2 });
+    expect(covering(check)).toEqual(["test-downtown 2", "test-midtown 0"]);
     expect(check.shopsLeftOut).toBe(1);
   });
 
   it("runs inside the caller's transaction, leaving its timeout in place", async () => {
     await database.db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL statement_timeout = '9s'`);
-      const check = await checkDeck(tx, deck);
-      if (!check.ok) throw new Error(check.refusal);
-      expect(check.cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
+      const check = await checked({}, tx);
+      expect(covering(check)).toEqual([
         "test-downtown 2",
         "test-oklahoma-city 2",
         "test-midtown 0",
@@ -185,8 +172,7 @@ describe("checking a deck", () => {
       );
       expect(setting).toEqual({ timeout: "9s" });
       // With no card found, every counted shop is ranked covering none.
-      const none = await checkDeck(tx, deckOf([notACard]));
-      if (!none.ok) throw new Error(none.refusal);
+      const none = await checked({}, tx, deckOf([notACard]));
       expect(none.cover.shops.map(({ covered }) => covered)).toEqual([0, 0, 0]);
     });
   });
@@ -434,18 +420,14 @@ describe("npm run deck", { timeout: 30_000 }, () => {
   });
 
   it("exits with 1 on a mode it doesn't know, or a search area that isn't one", () => {
-    expect(deckCommand("--saved", saved, "--mode", "both")).toEqual({
-      status: 1,
-      error: 'deck: --mode takes any or exact, not "both"',
-    });
-    expect(deckCommand("--saved", saved, "--place", "36.154,-95.9928")).toEqual({
-      status: 1,
-      error: "deck: --place needs --miles",
-    });
-    expect(deckCommand("--saved", saved, "--place", "36.154,-95.9928", "--miles", "0")).toEqual({
-      status: 1,
-      error: "deck: --miles takes a distance above 0, not 0",
-    });
+    const place = ["--place", "36.154,-95.9928"];
+    for (const [args, error] of [
+      [["--mode", "both"], 'deck: --mode takes any or exact, not "both"'],
+      [place, "deck: --place needs --miles"],
+      [[...place, "--miles", "0"], "deck: --miles takes a distance above 0, not 0"],
+    ] as const) {
+      expect(deckCommand("--saved", saved, ...args)).toEqual({ status: 1, error });
+    }
   });
 });
 

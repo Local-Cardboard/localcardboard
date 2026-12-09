@@ -1,4 +1,3 @@
-import { codeAt } from "./string-methods";
 import type { Read } from "./read";
 import type { Comparison } from "./reader";
 
@@ -13,10 +12,8 @@ export const STAT_WORDS = {
 
 export type Stat = keyof typeof STAT_WORDS;
 
-const statWordSet = new Set<string>(Object.keys(STAT_WORDS));
-
 export function isStat(word: string): word is Stat {
-  return statWordSet.has(word);
+  return Object.hasOwn(STAT_WORDS, word);
 }
 
 export const MANA_VALUE_ALIASES = ["manavalue", "cmc"] as const;
@@ -33,35 +30,10 @@ for (const spelling of ["mv", ...MANA_VALUE_ALIASES]) sideSpellings.set(spelling
 // Scryfall ends a number word's value: pow>toux is pow>tou x, pow>toughnessx
 // pow>toughness x, pow>touc pow>tou c and usd>toux usd>tou x (Nov 24, 2026).
 const longestFirst = [...sideSpellings.keys()].sort((a, b) => b.length - a.length);
-const SIDES_BY_FIRST_CODE = new Array<string[] | undefined>(128).fill(undefined);
-for (const spelling of longestFirst) {
-  if (!/^[a-z]+$/.test(spelling)) {
-    throw new Error(`stat spelling ${spelling} must be lower-case ASCII letters`);
-  }
-  for (const code of [spelling.charCodeAt(0), spelling.toUpperCase().charCodeAt(0)]) {
-    (SIDES_BY_FIRST_CODE[code] ??= []).push(spelling);
-  }
-}
+const LEADING_SIDE = new RegExp(`^(?:${longestFirst.join("|")})`, "i");
 
 export function leadingSide(value: string): string | undefined {
-  const first = codeAt(value, 0);
-  const spellings = first < 128 ? SIDES_BY_FIRST_CODE[first] : undefined;
-  if (spellings === undefined) return undefined;
-  for (let i = 0; i < spellings.length; i += 1) {
-    const spelling = spellings[i]!;
-    if (startsWithInAnyCase(value, spelling)) {
-      return spelling.length === value.length ? value : value.slice(0, spelling.length);
-    }
-  }
-  return undefined;
-}
-
-function startsWithInAnyCase(value: string, lower: string): boolean {
-  if (value.length < lower.length) return false;
-  for (let i = 0; i < lower.length; i += 1) {
-    if ((codeAt(value, i) | 32) !== codeAt(lower, i)) return false;
-  }
-  return true;
+  return LEADING_SIDE.exec(value)?.[0];
 }
 
 // A number as typed: a run of digits and dots, with an optional minus sign. Scryfall
@@ -72,96 +44,32 @@ function startsWithInAnyCase(value: string, lower: string): boolean {
 // as +1, +0e, +x or +y, which Scryfall keeps whole (research note §2).
 export const PLUS_SIGNED = /^\+[\d.*xyz]/i;
 
-function isAsciiDigit(code: number): boolean {
-  return code >= 48 && code <= 57;
-}
-
-function isAsciiDigitOrDot(code: number): boolean {
-  return (code >= 48 && code <= 57) || code === 46;
-}
-
-// A star, or an X, Y or Z in either case: what Scryfall reads alone as the number 0
-// (research note §2, "Where a number word's value ends", LOC-142).
-function isStarOrXyz(code: number): boolean {
-  return code === 42 || (code >= 88 && code <= 90) || (code >= 120 && code <= 122);
-}
-
 // Where Scryfall ends a number word's plain value: after its number's run of digits and
 // dots, a lone star, X, Y or Z counting as one. The reader reads the rest as more search
-// text: cn:84a is cn:84 a, pow=xx pow=x x, prints>xa prints>x a, pow=.x pow=. x and
-// cn:zzz cn:z zz (research note §2).
+// text: cn:84a is cn:84 a, pow=xx pow=x x, pow=.x pow=. x and cn:zzz cn:z zz.
+const LEADING_NUMBER = /^(?:-?[\d.]+|[*xyz])/i;
+
 export function leadingNumber(value: string): string | undefined {
-  const len = value.length;
-  if (len === 0) return undefined;
-  const first = codeAt(value, 0);
-  if (isAsciiDigitOrDot(first)) {
-    let i = 1;
-    while (i < len && isAsciiDigitOrDot(codeAt(value, i))) i += 1;
-    return i === len ? value : value.slice(0, i);
-  }
-  if (first === 45) {
-    if (len > 1 && isAsciiDigitOrDot(codeAt(value, 1))) {
-      let i = 2;
-      while (i < len && isAsciiDigitOrDot(codeAt(value, i))) i += 1;
-      return i === len ? value : value.slice(0, i);
-    }
-    return undefined;
-  }
-  if (isStarOrXyz(first)) {
-    return len === 1 ? value : value[0]!;
-  }
-  return undefined;
+  return LEADING_NUMBER.exec(value)?.[0];
 }
 
-// A lone star or X reads as 0 in every number word, as the lookup columns read a * or X
-// stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards, usd>x usd>0's and cn=x
-// cn=0's (Nov 23 and 24, 2026; research note §2). So does a lone Y or Z, which no stat
-// holds: pow=y and pow=Z give pow=0's cards and cn=z cn=0's (Nov 27, 2026; LOC-142).
+// A lone star, X, Y, Z or dot reads as 0 in every number word, as the lookup columns
+// read a * or X stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards (LOC-142).
+const ZERO = /^[*.xyz]$/i;
+const NUMBER = /^(-?)(\d+(?:\.\d*)?|\.\d+|(?=\.))[\d.]*$/;
+
 function readNumber(typed: string): string | undefined {
-  const len = typed.length;
-  if (len === 0) return undefined;
-  if (len === 1) {
-    const code = codeAt(typed, 0);
-    if (isAsciiDigit(code)) return typed;
-    if (isStarOrXyz(code) || code === 46) return "0";
-    return undefined;
-  }
-  let i = codeAt(typed, 0) === 45 ? 1 : 0;
-  let end = 0;
-  const first = codeAt(typed, i);
-  if (isAsciiDigit(first)) {
-    i += 1;
-    while (i < len && isAsciiDigit(codeAt(typed, i))) i += 1;
-    if (i < len && codeAt(typed, i) === 46) {
-      i += 1;
-      while (i < len && isAsciiDigit(codeAt(typed, i))) i += 1;
-    }
-    end = i;
-  } else if (first === 46) {
-    if (i + 1 < len && isAsciiDigit(codeAt(typed, i + 1))) {
-      i += 2;
-      while (i < len && isAsciiDigit(codeAt(typed, i))) i += 1;
-      end = i;
-    } else {
-      i += 1;
-    }
-  } else {
-    return undefined;
-  }
-  if (i === len) return end === len ? typed : "0";
-  for (; i < len; i += 1) {
-    if (!isAsciiDigitOrDot(codeAt(typed, i))) return undefined;
-  }
-  return end === 0 ? "0" : typed.slice(0, end);
+  if (ZERO.test(typed)) return "0";
+  const match = NUMBER.exec(typed);
+  if (!match) return undefined;
+  return match[2] ? match[1]! + match[2] : "0";
 }
 
 // Scryfall ignores a number word's value past 2,461,449,600 either side of 0, read
-// exactly: "Value out of range" for 2461449600.0000000001, none for 2461449600.0 (Nov
-// 23, 2026; research note §2).
+// exactly: "Value out of range" for 2461449600.0000000001, none for 2461449600.0.
 const LARGEST_NUMBER = 2_461_449_600n;
 
 export function isOutOfRange(value: string): boolean {
-  if (value.length <= 9) return false;
   const number = readNumber(value);
   if (number === undefined) return false;
   const [whole, fraction = ""] = number.replace(/^-/, "").split(".");

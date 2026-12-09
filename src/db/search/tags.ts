@@ -26,8 +26,7 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
 // Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
 // built once: IS TRUE keeps the IN a hashed list (as a join, Postgres walked the tags
 // again for every printing), and IS NOT NULL lets the list read the art taggings'
-// index. Finding the printings by ID instead read card_printing a second time
-// (atag:animal 430 ms, 340 ms this way).
+// index. Finding the printings by ID instead read card_printing a second time.
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
   return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
@@ -54,8 +53,8 @@ function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]):
 }
 
 // The IDs of the tags of `kind` the term's value names (#120): those with a slug, label
-// or alias the same as the value once both are squashed, as Scryfall matches tag names
-// (research note scryfall-tags.md §8). Hidden tags are left out (#122), so of tags that
+// or alias the same as the value once both are squashed, as Scryfall matches tag names.
+// Hidden tags are left out (#122), so of tags that
 // share a name only the others are searched.
 function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQL {
   const value = squashed(sql`${term.value}::text`);

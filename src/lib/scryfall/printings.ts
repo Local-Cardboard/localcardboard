@@ -177,7 +177,7 @@ export class PrintingTally {
       const result = processPrintingLine(text, line);
       if (result.kind === "odd") continue;
       const { id } = result.printing;
-      const digest = digestOf(storedOf(result));
+      const digest = hash("sha256", storedOf(result), "base64");
       const first = firsts.get(id);
       if (!first) firsts.set(id, { digest, counted: countedOf(result) });
       else if (digest !== first.digest && !differing.has(id)) differing.set(id, line);
@@ -228,16 +228,8 @@ export async function* readPrintings(
   path: string,
   tally: PrintingTally,
 ): AsyncGenerator<StagedPrinting> {
-  yield* tallyPrintings(gzipLines(path), fileName(path), tally);
-  await tally.settle(() => gzipLines(path), fileName(path));
-}
-
-async function* tallyPrintings(
-  lines: AsyncIterable<string> | Iterable<string>,
-  file: string,
-  tally: PrintingTally,
-): AsyncGenerator<StagedPrinting> {
-  for await (const line of lines) {
+  const file = fileName(path);
+  for await (const line of gzipLines(path)) {
     if (line.trim() === "") continue;
     tally.lines += 1;
     const result = processPrintingLine(line, tally.lines);
@@ -248,6 +240,7 @@ async function* tallyPrintings(
     const first = tally.addRead(result.printing.id, tally.lines, countedOf(result));
     if (first && result.kind === "printing") yield result.printing;
   }
+  await tally.settle(() => gzipLines(path), file);
 }
 
 type PassedLine = Exclude<PrintingLineResult, { kind: "odd" }>;
@@ -272,8 +265,4 @@ function sortedJson(value: unknown): string {
       ? Object.fromEntries(Object.entries(each).sort(([a], [b]) => (a < b ? -1 : 1)))
       : each,
   );
-}
-
-function digestOf(text: string): string {
-  return hash("sha256", text, "base64");
 }

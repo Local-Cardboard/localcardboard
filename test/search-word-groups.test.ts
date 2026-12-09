@@ -9,21 +9,19 @@ describe("word group files", () => {
   const groups = files.filter((file) => /: WordGroup = \{/.test(source.get(file)!));
 
   const allowed = new Map([
-    // Extras show when a search names their set (by code, for s:), so extras.ts asks the s:
-    // and b: words themselves which sets a term names (#98).
-    ["extras.ts <- sets.ts", "the s: condition"],
-    ["extras.ts <- blocks.ts", "the b: condition"],
+    // Extras show when a search names their set (by code, for s:, or by block, for b:), so
+    // extras.ts asks the s: and b: words themselves which sets a term names (#98).
+    ["extras.ts <- sets.ts", "the s: and b: conditions"],
     // The search command's --every-word checks every land list name against the full
     // card database (#127).
-    ["command.ts <- land-lists.ts", "the land list name check"],
-    ["closed-sql.ts <- print-counts.ts", "illustrationCount for the snapshot"],
+    ["command.ts <- is-words.ts", "the land list name check"],
+    ["closed-sql.ts <- printing-words.ts", "illustrationCount for the snapshot"],
     ["closed-sql.ts <- tags.ts", "squashed tag fold for the snapshot"],
     ["daemon-search.ts <- names.ts", "did-you-mean suggestion helpers"],
-    ["daemon-search.ts <- text.ts", "textPattern for regex validation"],
   ]);
 
   it("are found", () => {
-    expect(groups).toEqual(expect.arrayContaining(["layouts.ts", "default.ts", "sets.ts"]));
+    expect(groups).toEqual(expect.arrayContaining(["card-words.ts", "is-words.ts", "sets.ts"]));
   });
 
   it("are imported only by engine.ts", () => {

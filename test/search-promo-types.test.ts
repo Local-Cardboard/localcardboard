@@ -33,9 +33,9 @@ const printingOf = (promoType: string) =>
 searchData({ printings: [bears, ...madeUp], control: "Grizzly Bears" });
 
 describe("the other promo types", () => {
-  // Scryfall, --unique prints --extras: is:boosterfun 9,481 printings, is:promopack
-  // 2,742, is:serialized 299, is:ripplefoil 359, is:ffvii 230, is:thick 98, and every
-  // other one of these at least 1 (Nov 23, 2026).
+  // Scryfall, --unique prints --extras: is:boosterfun 9,481 printings, is:promopack 2,742,
+  // is:serialized 299, is:ripplefoil 359, is:ffvii 230, is:thick 98, and every other one of
+  // these at least 1.
   it("each find the printings with that promo type", { timeout: 30_000 }, async () => {
     for (const promoType of OTHER_PROMO_TYPES) {
       expect(await everyPrinting(`is:${promoType}`), promoType).toEqual([printingOf(promoType)]);
@@ -53,33 +53,23 @@ describe("the other promo types", () => {
   });
 
   it("read Scryfall's other spellings, and a word with underscores or hyphens in it", async () => {
-    // Scryfall: is:wpn gives is:wizardsplaynetwork's 99 cards, is:baf is:bringafriend's
-    // 6, is:halo is:halofoil's 161, is:oilslickfoil is:oilslick's 25, and so on, and each
-    // with a minus sign before its word nothing; with t:dragon date<2026-11-01,
-    // is:promo-pack and is:promo_pack give is:promopack's 72 cards, and is:ser_ial_ized
-    // is:serialized's 8 (Nov 23, 2026).
-    const spellings: Record<string, string> = {
-      wpn: "wizardsplaynetwork",
-      baf: "bringafriend",
-      chocobotrack: "chocobotrackfoil",
-      confetti: "confettifoil",
-      doublerainbowfoil: "doublerainbow",
-      dragonscale: "dragonscalefoil",
-      embossedfoil: "embossed",
-      firstplace: "firstplacefoil",
-      halo: "halofoil",
-      metalfoil: "metal",
-      oilslickfoil: "oilslick",
-      rainbow: "rainbowfoil",
-      raised: "raisedfoil",
-      ripple: "ripplefoil",
-      wizards_play_network: "wizardsplaynetwork",
-      "Promo-Pack": "promopack",
-      promo_pack: "promopack",
-      ser_ial_ized: "serialized",
-    };
-    for (const [spelling, promoType] of Object.entries(spellings)) {
-      expect(await everyPrinting(`is:${spelling}`), spelling).toEqual([printingOf(promoType)]);
+    // Scryfall: is:wpn gives is:wizardsplaynetwork's 99 cards, is:baf is:bringafriend's 6,
+    // is:halo is:halofoil's 161, is:oilslickfoil is:oilslick's 25, and so on, and each with a
+    // minus sign before its word nothing; with t:dragon date<2026-11-01, is:promo-pack and
+    // is:promo_pack give is:promopack's 72 cards, and is:ser_ial_ized is:serialized's 8.
+    const spellings = `
+      wpn:wizardsplaynetwork baf:bringafriend chocobotrack:chocobotrackfoil confetti:confettifoil
+      doublerainbowfoil:doublerainbow dragonscale:dragonscalefoil embossedfoil:embossed
+      firstplace:firstplacefoil halo:halofoil metalfoil:metal oilslickfoil:oilslick
+      rainbow:rainbowfoil raised:raisedfoil ripple:ripplefoil
+      wizards_play_network:wizardsplaynetwork Promo-Pack:promopack promo_pack:promopack
+      ser_ial_ized:serialized
+    `;
+    for (const [spelling, promoType] of spellings
+      .trim()
+      .split(/\s+/)
+      .map((pair) => pair.split(":"))) {
+      expect(await everyPrinting(`is:${spelling}`), spelling).toEqual([printingOf(promoType!)]);
     }
     expect(await everyPrinting("not:w-p-n")).not.toContain(printingOf("wizardsplaynetwork"));
   });

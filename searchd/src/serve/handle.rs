@@ -8,7 +8,7 @@ use crate::geo;
 use crate::json_out;
 use crate::layout::CardView;
 use crate::loaded::{self, LoadedSnapshot};
-use crate::query::{Clock, Q, Res, Stop, fail, need_arr, need_num, search};
+use crate::query::{Clock, Q, Res, Stop, fail, hidden_tags, need_arr, need_num, search};
 use crate::regex_engine;
 use crate::suggest;
 
@@ -151,7 +151,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
                     lat: stock.shop_lat[k],
                     lng: stock.shop_lng[k],
                 };
-                json_out::float8(out, geo::metres(place, shop));
+                json_out::float(out, geo::metres(place, shop));
             }
             out.push(b']');
             Ok(())
@@ -169,23 +169,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
 }
 
 fn tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value, out: &mut Vec<u8>) -> Res<()> {
-    let mut hidden = vec![false; c.tag_id.len()];
-    match req.get("hidden").and_then(Value::as_array) {
-        Some(named) => {
-            for id in named.iter().filter_map(Value::as_str) {
-                if let Some(at) =
-                    loaded::parse_uuid(id).and_then(|u| c.tag_id.binary_search(&u).ok())
-                {
-                    hidden[at] = true;
-                }
-            }
-        }
-        None => {
-            for &at in &loaded.hidden {
-                hidden[at as usize] = true;
-            }
-        }
-    }
+    let hidden = hidden_tags(loaded, c, req);
     out.extend_from_slice(b"\"ok\":true,\"counts\":[");
     for (x, key) in need_arr(req, "keys")?.iter().enumerate() {
         let Some(key) = key.as_str() else {

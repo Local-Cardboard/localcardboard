@@ -99,12 +99,6 @@ describe("fixture market prices", () => {
   });
 });
 
-// usdfoil (#559): the printing's foil market price, as Scryfall's usdfoil reads it.
-// Scryfall: !"Lightning Bolt" e:m10 cn:146 (foil $13.00, nonfoil $1.83) is usdfoil>5,
-// not usdfoil<5; !"Paleoloth" e:con cn:88 (foil $3.48) usdfoil<8; the foil-only
-// !"Sylvan Tutor" e:j20 cn:8 usdfoil>40; the etched-only !"Emrakul, the Aeons Torn"
-// e:2x2 cn:413 not usdfoil>0; foilusd>100 902 cards, as usdfoil>100; usdfoil:abc,
-// usdfoil=+1 and usdfoil:/1/ ignored, usdfoil>abc and usdfoil>=+0 nothing (Nov 23, 2026).
 describe("usdfoil", () => {
   it("compares the printing's foil market price", async () => {
     await loadPrices(database, [
@@ -209,8 +203,6 @@ describe("shopprice", () => {
 
 describe("a card with no fitting copy", () => {
   it("is tested on the nonfoil market price, else the foil, else the etched", async () => {
-    // Scryfall (Nov 1, 2026): Lightning Bolt m10 146, $1.93 nonfoil and $13.00 foil,
-    // isn't found by usd>5.
     await loadPrices(database, [
       { scryfallId: shock, finish: "nonfoil", price: "1.93" },
       { scryfallId: shock, finish: "foil", price: "13.00" },
@@ -261,8 +253,6 @@ describe("as number words", () => {
   });
 
   it("take every comparison and a decimal", async () => {
-    // Scryfall (Nov 1, 2026), Lightning Bolt m10 146 at $1.93: usd=1.93, usd:1.93,
-    // usd>=1.93, usd<=1.93, usd>1.9 and usd<1.95 find it; usd!=1.93 doesn't.
     for (const word of ["usd", "shopprice"]) {
       for (const found of ["=1.93", ":1.93", ">=1.93", "<=1.93", ">1.9", "<1.95", ">.5", "<2."]) {
         expect(await names(`shock ${word}${found}`), `${word}${found}`).toEqual(["Shock"]);
@@ -287,9 +277,6 @@ describe("as number words", () => {
   });
 
   it("read a value that isn't a number with another comparison as a name word", async () => {
-    // Scryfall: t:creature date<2026-11-01 usd>abc and usd>to find nothing, as no name
-    // holds usdabc or usdto (Nov 27, 2026; LOC-69); !"Callous Deceiver" usd>"." finds it
-    // (Nov 26, 2026).
     for (const [text, expected] of [
       ["shock usd>abc", []],
       ["shock shopprice>abc", []],
@@ -303,8 +290,6 @@ describe("as number words", () => {
       ).toEqual(expected);
       expect(result.warnings, text).toEqual([]);
     }
-    // t:creature date<2026-11-01 usd>ec finds Callous Deceiver alone, and -usd>ec every
-    // other card (Nov 27, 2026).
     const deceiver = editedLine(searchLine("Shock"), 1, {
       name: "Callous Deceiver",
       oracle_id: syntheticId(300),
@@ -321,8 +306,6 @@ describe("as number words", () => {
   });
 
   it("ignore a plus sign with : or =, and find nothing with it otherwise", async () => {
-    // Scryfall (Nov 1, 2026): usd=+1 is ignored ("Unknown keyword “usd”"), and
-    // usd>=+0 finds nothing, with no warning.
     await expectIgnored("usd=+1", 'usd: "+1" has a plus sign');
     await expectIgnored("shopprice:+1", 'shopprice: "+1" has a plus sign');
     for (const text of ["shock usd>=+0", "shock shopprice>=+0"]) {
@@ -333,11 +316,6 @@ describe("as number words", () => {
   });
 
   it("ignore a value in quotes with : or =, and read the term as a name word otherwise", async () => {
-    // Scryfall: t:pest usd="1" is ignored ("Unknown keyword “usd”"), and usd>"1",
-    // usd>'1' and usd>“1” find nothing, with no warning, as do usd<"1" and usd!="1" (Nov
-    // 24, 2026); t:creature date<2026-11-01 usd>"." and usd<"." give the 22 cards of the
-    // name word usd, Callous Deceiver among them (Nov 26, 2026; research note §2,
-    // "Numbers in quotes").
     await expectIgnored('usd="1.93"', 'usd: "1.93" is in quotes');
     await expectIgnored("shopprice:'1.93'", 'shopprice: "1.93" is in quotes');
     for (const text of ['shock usd>"1"', "shock usd>'1'", "shock shopprice>“1”"]) {
@@ -359,10 +337,6 @@ describe("as number words", () => {
   });
 });
 
-// Scryfall compares a price with a stat or the mana value, each face's (Nov 24, 2026):
-// t:creature date<2026-11-01 usd>tou gives 4,354 cards, usd<tou 16,406, usd=tou 31,
-// usd>mv 3,745 and usdfoil>tou 5,504; !"Westvale Abbey" (a land, back 9/7) is found by
-// usd<pow, not by usd<pt.
 describe("against a stat", () => {
   // Agent Venom is 2/3 with mana value 3, Boltwing Marauder 5/4 with 5, and Westvale
   // Abbey's back 9/7, with mana value 0. Agents of HYDRA (1/1) has no price.

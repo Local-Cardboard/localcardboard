@@ -19,7 +19,6 @@ const TEST_ADDRESSES: Record<string, string> = {
   [THIS_FILE]: "the code these fences must find",
   "test/import-scryfall.test.ts": "the fake Scryfall's file and symbol addresses",
   "test/import-tags.test.ts": "the fake Scryfall's tag file addresses",
-  "test/lint-rules.test.ts": "string probes fed to oxlint for card-image rules, never sent",
   "test/probe-scryfall-headers.ts": "loads the fake Scryfall before opening the request",
   "test/scryfall-client.test.ts": "the client's requests, answered by fakes and stand-ins",
   "test/scryfall-fixtures.ts": "the fake Scryfall's addresses",
@@ -114,17 +113,12 @@ function startsThreads(path: string, source: string): boolean {
 
 describe("Scryfall's fences", () => {
   it("read the code under src, the scripts and the configs", () => {
-    expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/scryfall-search.ts"]));
+    expect(sources).toEqual(expect.arrayContaining([CLIENT, PACE, "src/tools/pre-push.ts"]));
     expect(allCode).toEqual(
       expect.arrayContaining([CLIENT, "oxlint.config.ts", ".github/ci-failure-alert.ts"]),
     );
     expect(files).toEqual(
-      expect.arrayContaining([
-        "package.json",
-        "src/tools/lcb-verify.sh",
-        "oxlint-local-rules.mjs",
-        "src/tools/build-commissioner-woff2.py",
-      ]),
+      expect.arrayContaining(["package.json", "src/tools/lcb-verify.sh", "oxlint-local-rules.mjs"]),
     );
   });
 

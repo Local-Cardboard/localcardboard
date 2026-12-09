@@ -8,7 +8,6 @@ use std::os::fd::AsRawFd;
 pub struct Peer {
     pub pid: i32,
     pub uid: u32,
-    pub gid: u32,
 }
 
 pub fn peer_of(stream: &impl AsRawFd) -> io::Result<Peer> {
@@ -39,7 +38,6 @@ pub fn peer_of(stream: &impl AsRawFd) -> io::Result<Peer> {
     Ok(Peer {
         pid: cred.pid,
         uid: cred.uid,
-        gid: cred.gid,
     })
 }
 

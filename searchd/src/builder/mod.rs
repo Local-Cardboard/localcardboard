@@ -168,7 +168,7 @@ pub fn build(options: &Options) -> Result<Report> {
 
     let mut printings = printings;
     let tags = tag_tables(&mut transaction, &plan, &mut printings, &gathered.tags)?;
-    let names = card_names(&mut transaction, &plan, &mut printings)?;
+    card_names(&mut transaction, &plan, &mut printings)?;
     transaction.commit()?;
     drop(client);
     lap(&mut phases, "taggings_and_names");
@@ -178,7 +178,7 @@ pub fn build(options: &Options) -> Result<Report> {
         .stock
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
-    let assembled = assemble(printings, &sets, &mut gathered, tags, names)?;
+    let assembled = assemble(printings, &sets, &mut gathered, tags)?;
     let mut meta = json!({
         "builtAtMs": built,
         "stockAtMs": built,

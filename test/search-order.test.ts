@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import {
+  cardNames,
   database,
   expectIgnored,
   expectNameSearch,
@@ -64,7 +65,6 @@ describe("order:cmc", () => {
   });
 
   it("takes mv and manavalue for cmc, as Scryfall does", async () => {
-    // Scryfall: t:pest order:mv, order:MV and order:manavalue as order:cmc (Nov 2, 2026).
     for (const text of ["order:mv", "order:MV", "order:manavalue"]) {
       expect(await names(`t:instant ${text}`), text).toEqual(BY_MANA_VALUE);
     }
@@ -81,9 +81,6 @@ describe("order:released", () => {
   });
 
   it("goes by the printing prefer: shows", async () => {
-    // Scryfall: (!"Lightning Bolt" or !"Teacher's Pest") order:released direction:asc
-    // lists Lightning Bolt last by msc 806 (2026), and first with prefer:oldest, by lea
-    // 161 (Nov 2, 2026).
     expect(await printings("t:instant order:released direction:asc prefer:oldest")).toEqual([
       "Lightning Bolt lea 161",
       "Ethereal Haze chk 9",
@@ -107,10 +104,6 @@ describe("order:released", () => {
   });
 
   it("sorts printings released the same day by set code, then collector number as a number, in the direction", async () => {
-    // Scryfall: !"Lightning Bolt" unique:prints order:released direction:asc lists slz
-    // 63, 184, 305 and sta 42 before sta 105, and the reverse without direction:asc
-    // (Nov 2, 2026). Made-up printings released the same day as Emeritus of Conflict's
-    // sos 113: Shock in sos at 20, and Abrupt Decay in zzz.
     await loadPrintings(database, [
       editedLine(searchLine("Shock"), 1, {
         set: "sos",
@@ -133,9 +126,6 @@ describe("order:released", () => {
   });
 
   it("reads every digit of a same-day collector number as one number", async () => {
-    // Scryfall: t:goblin order:released prefer:newest lists the 2026-10-19 plst printings
-    // J22-493 (22493), TDC-217, ECL-161 (Nov 3, 2026; #164). Made up on that day in plst:
-    // Shock at J22-493, Abrupt Decay at TDC-217, Ethereal Haze at ECL-161.
     await loadPrintings(database, [
       editedLine(searchLine("Shock"), 5, plst("J22-493")),
       editedLine(searchLine("Abrupt Decay"), 6, plst("TDC-217")),
@@ -164,8 +154,6 @@ function plst(number: string): Record<string, unknown> {
 // 118s), whatever the database's collation.
 describe("one card's same-day printings", () => {
   it("come in collector number order with unique:prints", async () => {
-    // Scryfall: !"Lightning Bolt" unique:prints lists slz 63, 184, 305 (Nov 3, 2026).
-    // Made up: Shock in slz at 184, 305 and 63, released 2026-09-02.
     await loadPrintings(database, [
       editedLine(searchLine("Shock"), 8, slz("184")),
       editedLine(searchLine("Shock"), 9, slz("305")),
@@ -180,9 +168,6 @@ describe("one card's same-day printings", () => {
   });
 
   it("put a number's symbols before its letters, in every order", async () => {
-    // Scryfall: !Blaze s:por unique:prints lang:any, with order:set too, lists por 118,
-    // 118†, 118†s, 118s, and order:released the reverse (Nov 3, 2026); byte order would put
-    // 118s before 118†. Made up: Shock in slz at those four, released 2026-09-02.
     await loadPrintings(database, [
       editedLine(searchLine("Shock"), 11, slz("118s")),
       editedLine(searchLine("Shock"), 12, slz("118†s")),
@@ -224,9 +209,6 @@ describe("order:rarity", () => {
   ];
 
   it("sorts by rarity, highest first, ties in name order in either direction", async () => {
-    // Scryfall: t:pest order:rarity lists the mythics Blex and Gorma first, then Blech
-    // (rare), and with direction:asc the commons first, A to Z, and Blex and Gorma last,
-    // still A to Z (Nov 2, 2026).
     expect(await names("t:instant order:rarity")).toEqual(BY_RARITY);
     expect(await names("t:instant order:rarity direction:asc")).toEqual([
       "A Good Day to Die",
@@ -240,9 +222,6 @@ describe("order:rarity", () => {
   });
 
   it("puts special between rare and mythic, and bonus above mythic", async () => {
-    // Scryfall: !"Akroma, Angel of Wrath" unique:prints order:rarity lists the mythics,
-    // then tsb 1 (special), then lgn 1 (rare) (Nov 2, 2026); bonus is above mythic in r>'s
-    // order (Oct 30, 2026). Made up: Shock as special in zzz, Abrupt Decay as bonus in zzy.
     await loadPrintings(database, [
       editedLine(searchLine("Shock"), 3, { set: "zzz", rarity: "special" }),
       editedLine(searchLine("Abrupt Decay"), 4, { set: "zzy", rarity: "bonus" }),
@@ -273,18 +252,12 @@ describe("order:set", () => {
   ];
 
   it("sorts by the shown printing's set code, A to Z", async () => {
-    // Scryfall: t:pest order:set lists mbs, mom, soc, sos, stx: by code, not release
-    // date or name, and the same with direction:asc (Nov 2, 2026).
     expect(await names("t:instant order:set")).toEqual(BY_SET);
     expect(await names("t:instant order:set direction:asc")).toEqual(BY_SET);
     expect(await names("t:instant order:set direction:desc")).toEqual([...BY_SET].reverse());
   });
 
   it("sorts a set's printings by the digits of their collector number, in the direction", async () => {
-    // Scryfall: !"Lightning Bolt" unique:prints order:set lists sld IFIYW-2 and IFIYW-7
-    // before sld 83, 1638 before 1638★, and plst E01-54, CLB-187, PF19-1, A25-141, as
-    // 154, 187, 191 and 25141; and all of it reversed with direction:desc (Nov 2, 2026).
-    // Made up: Shock in zzz at these numbers.
     const numbers = ["PF19-1", "9★", "CLB-187", "E01-54", "9"];
     await loadPrintings(
       database,
@@ -312,20 +285,11 @@ describe("order:artist", () => {
   ];
 
   it("sorts by the shown printing's artist, A to Z", async () => {
-    // Scryfall: t:pest order:artist lists Brian Valeza, Eelis Kyttanen, Ekaterina Burmak
-    // and on, by first name, and the reverse with direction:desc (Nov 2, 2026).
     expect(await names("t:instant order:artist")).toEqual(BY_ARTIST);
     expect(await names("t:instant order:artist direction:desc")).toEqual([...BY_ARTIST].reverse());
   });
 
   it("ignores capitals, accents, spaces and punctuation, reads every face's artist, and puts no artist first", async () => {
-    // Scryfall (Nov 2, 2026), with unique:prints: Alan Pollack before Al Davidson,
-    // Ângelo Bortolini before Anna Steinbauer, jD between Ilse Gort and Mark Zug, rk post
-    // between Mark Zug and Stephanie Cheung; a:"clint lockwood" lists his own printings,
-    // then those he drew with Eddie Mendoza, Josu Hernaiz and Viko Menezes (the whole
-    // artist, not the front face's alone); Swamp sld 256, with no artist, comes first,
-    // and last with direction:desc; Pest Mascot and Shopkeeper's Bane, both by Filipe
-    // Pagliuso, A to Z in either direction. Made up: Shock in zzz by each of these.
     const artists = ["Al Davidson", "Alan Pollack", "Ângelo Bortolini", "jD", "David Martin", ""];
     await loadPrintings(
       database,
@@ -357,12 +321,10 @@ describe("direction:", () => {
     expect(await names("t:instant order:name direction:desc")).toEqual(reversed);
     expect(await names("t:instant direction:desc")).toEqual(reversed);
     expect(await names("t:instant direction:asc")).toEqual(BY_NAME);
-    // dir: is Scryfall's alias (Nov 2, 2026).
     expect(await names("t:instant dir:desc")).toEqual(reversed);
   });
 
   it("reverses the mana value order, leaving ties in name order", async () => {
-    // Scryfall: t:pest order:cmc direction:desc lists the six 3s A to Z (Nov 2, 2026).
     expect(await names("t:instant order:cmc direction:desc")).toEqual([
       "Fire // Ice",
       "Abrupt Decay",
@@ -378,10 +340,8 @@ describe("direction:", () => {
 
 describe("order: and direction: as search words", () => {
   it("count the last of each, and ignore the ones before it with a warning", async () => {
-    // Scryfall counts the last one, with no warning (Nov 2, 2026). Which one counts is
-    // the display options module's rule, tested in display-options.test.ts.
     const result = await find("t:instant sort:name order:cmc");
-    expect(result.cards.map((card) => card.name)).toEqual(BY_MANA_VALUE);
+    expect(cardNames(result)).toEqual(BY_MANA_VALUE);
     expect(result.warnings).toEqual([
       {
         text: "sort:name",
@@ -391,7 +351,7 @@ describe("order: and direction: as search words", () => {
       },
     ]);
     const directions = await find("t:instant direction:asc direction:desc");
-    expect(directions.cards.map((card) => card.name)).toEqual([...BY_NAME].reverse());
+    expect(cardNames(directions)).toEqual([...BY_NAME].reverse());
     expect(directions.warnings).toEqual([
       {
         text: "direction:asc",
@@ -403,9 +363,6 @@ describe("order: and direction: as search words", () => {
   });
 
   it("ignore a value they don't know, and take only a colon", async () => {
-    // Scryfall: "Unknown order choice “foo” was ignored", "Unknown direction choice “foo”
-    // was ignored", "Unknown keyword “order”" for order=cmc, and nothing, with no
-    // warning, for order>cmc and direction>asc (Nov 2, 2026).
     await expectIgnored("order:foo", 'unknown value "foo" for order:');
     await expectIgnored("direction:foo", 'unknown value "foo" for direction:');
     await expectIgnored("order=cmc", 'order: takes only ":"');
@@ -447,15 +404,9 @@ describe("order:power, order:toughness and order:edhrec", () => {
   const STATS = '(t:creature or !Shock or !"Lightning Bolt")';
   const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
   const INVASION = "Invasion of Zendikar // Awakened Skyclave";
-  // No power or toughness on the card or its front face: Westvale Abbey and Invasion of
-  // Zendikar have theirs on the back alone, as Scryfall sorts them (Nov 2, 2026).
   const NONE = [INVASION, "Lightning Bolt", "Shock", WESTVALE];
 
   it("order:power sorts by power, lowest first, a card with none below every power", async () => {
-    // Scryfall: * and ? count as 0, 1+* as 1 and 2+* as 2, between -1 and .5 and 1;
-    // ∞ above every number; a card's front face counts (Delver of Secrets with 1),
-    // and one with no power comes first, last with direction:desc, A to Z both ways
-    // (Nov 2, 2026).
     const byPower = [
       ...NONE,
       "Tarmogoyf",
@@ -488,8 +439,6 @@ describe("order:power, order:toughness and order:edhrec", () => {
   });
 
   it("order:toughness sorts by toughness, lowest first, a card with none below every toughness", async () => {
-    // Scryfall: 1+* counts as 1 and 7-* as 7, a card's front face counts, and one with
-    // no toughness comes first, last with direction:desc (Nov 2, 2026).
     const byToughness = [
       ...NONE,
       "Little Girl",
@@ -522,9 +471,6 @@ describe("order:power, order:toughness and order:edhrec", () => {
   });
 
   it("order:edhrec sorts by EDHREC rank, lowest first, a card with none above every rank", async () => {
-    // Scryfall: (!"Sol Ring" or !Plains or ...) order:edhrec lists Sol Ring (1) first and
-    // the unranked Cardpecker, Island, Little Girl and Plains last, A to Z; first, still
-    // A to Z, with direction:desc (Nov 2, 2026).
     const byRank = [
       "Lightning Bolt",
       "Abrupt Decay",
@@ -543,9 +489,6 @@ describe("order:power, order:toughness and order:edhrec", () => {
   });
 
   it("take pow and tou for power and toughness, as Scryfall does", async () => {
-    // Scryfall: t:pest order:pow and order:POW as order:power, order:tou as
-    // order:toughness; order:powe, order:edh and order:edhrecrank are unknown (Nov 2,
-    // 2026).
     for (const word of ["power", "toughness"]) {
       const full = await names(`${STATS} order:${word}`);
       expect(await names(`${STATS} order:${word.slice(0, 3).toUpperCase()}`), word).toEqual(full);
@@ -563,10 +506,6 @@ describe("order:penny", () => {
   const UNRANKED = ["A Good Day to Die", EMERITUS, "Lightning Bolt"];
 
   it("sorts by Penny Dreadful rank, lowest first, a card with none above every rank", async () => {
-    // Scryfall: t:pest order:penny lists Signal Pest (364), Blech (7610), Blex (8210),
-    // Teacher's Pest (9524), then the unranked Gorma, Overgrown Pest, Pest Mascot and
-    // Shopkeeper's Bane, A to Z; direction:desc the unranked first, still A to Z, then
-    // Teacher's Pest to Signal Pest (Nov 2, 2026).
     expect(await names("t:instant order:penny")).toEqual([...RANKED, ...UNRANKED]);
     expect(await names("t:instant order:penny direction:asc")).toEqual([...RANKED, ...UNRANKED]);
     expect(await names("t:instant order:penny direction:desc")).toEqual([
@@ -586,8 +525,6 @@ describe("order:penny", () => {
 
 describe("order:spoiled", () => {
   it("sorts a printing with no preview date by its release date, newest first", async () => {
-    // Scryfall's own date for a printing with no preview date isn't published; its order
-    // follows the release date closely (Nov 2, 2026).
     expect(await names("t:instant order:spoiled")).toEqual(NEWEST_FIRST);
     expect(await names("t:instant order:spoiled direction:asc")).toEqual(
       [...NEWEST_FIRST].reverse(),
@@ -595,10 +532,6 @@ describe("order:spoiled", () => {
   });
 
   it("sorts a previewed printing by its preview date", async () => {
-    // Scryfall: !"Lightning Bolt" unique:prints order:spoiled lists sld 1743 (previewed
-    // 2024-10-18, released 2024-11-04) before sld 1822 (released 2024-10-14), and sos 332
-    // (previewed 2026-04-03) after sos 113 (released 2026-04-24) (Nov 2, 2026). Made up:
-    // Shock in zzz, released 2026 and previewed in 2019, and in zzy, released 2019-01-01.
     const preview = {
       source: "Wizards",
       source_uri: "https://x.test/",
@@ -660,33 +593,17 @@ describe("order:color", () => {
   const EVERY_CARD = "(t:instant or -t:instant)";
 
   it("sorts cards by colour, then colourless cards and lands by colour identity, ties in name order", async () => {
-    // Scryfall (Nov 2, 2026): Swords to Plowshares, Counterspell, Dark Ritual, Lightning
-    // Bolt, Llanowar Elves; then two colours WU, UB, BR, RG, GW, WB, UR, BG, RW, GU, three
-    // WUB, UBR, BRG, RGW, GWU, WBG, URW, BGU, RWB, GUR, four WUBR, UBRG, BRGW, RGWU, GWUB,
-    // then five; then colourless cards by colour identity (Mox Pearl, Mox Jet, Bosh and
-    // Mox Ruby, Azorius Signet, Golos, Memnite, Sol Ring); then lands the same way
-    // (Plains, Swamp, Westvale Abbey, Dryad Arbor, Forest, Hallowed Fountain, Command
-    // Tower). Ties A to Z; a two-faced card by its front face (Archangel Avacyn, W // R,
-    // among the white cards; Akoum Warrior, a red creature with a land back, among the
-    // red).
     expect(await names(`${EVERY_CARD} order:color`)).toEqual(BY_PLACE.flat());
     expect(await names(`${EVERY_CARD} order:color direction:asc`)).toEqual(BY_PLACE.flat());
   });
 
   it("reverses with direction:desc, ties still in name order", async () => {
-    // Scryfall: game:paper order:color direction:desc starts with the colourless lands, A
-    // to Z (Abstergo Entertainment, Abundant Countryside, Access Tunnel), and ends with
-    // the white cards (Nov 2, 2026).
     expect(await names(`${EVERY_CARD} order:color direction:desc`)).toEqual(
       [...BY_PLACE].reverse().flat(),
     );
   });
 
   it("puts a coloured land among the lands, and a coloured card by its colours, whatever its colour identity", async () => {
-    // Scryfall: Dryad Arbor, a green land, sorts with Forest among the lands, after the
-    // colourless cards; Mosswood Dreadknight, green with a black adventure (colour
-    // identity BG), among the green cards (Nov 2, 2026). Made up: Shock as a red land
-    // creature, and Firebolt with colour identity BR.
     await loadPrintings(database, [
       editedLine(searchLine("Shock"), 40, {
         name: "Red Land",
@@ -713,8 +630,6 @@ describe("order:color", () => {
   });
 
   it("is written color, in any capitals, as on Scryfall", async () => {
-    // Scryfall: order:COLOR is order:color; order:colors, order:colour, order:ci and
-    // order:identity are unknown (Nov 2, 2026).
     expect(await names(`${EVERY_CARD} order:COLOR`)).toEqual(BY_PLACE.flat());
     await expectIgnored("order:colour", 'unknown value "colour" for order:');
     await expectIgnored("order:colors", 'unknown value "colors" for order:');

@@ -1,6 +1,6 @@
 ---
 name: verify-localcardboard
-description: Drive the real Local Cardboard app the way a player does and prove a change works. Covers the search command, name suggestions, the search palette prototype in a browser and the deck check. Runs on a throwaway copy of the card database, with the Rust search daemon or Postgres answering searches, and keeps every step as evidence. Use after changing search, suggestions, stock, shops, the search daemon, a migration or a page, or when asked to verify, prove or show that something works in the real app and not only in tests.
+description: Drive the real Local Cardboard app the way a player does and prove a change works. Covers the search command, name suggestions and the `/api/suggest` endpoint, and the deck check. Runs on a throwaway copy of the card database, with the Rust search daemon or Postgres answering searches, and keeps every step as evidence. Use after changing search, suggestions, stock, shops, the search daemon, a migration or the API, or when asked to verify, prove or show that something works in the real app and not only in tests.
 ---
 
 # Verify Local Cardboard
@@ -17,14 +17,13 @@ Each checkout gets one run, named after the checkout's folder:
 - a copy of the development database, `lcb_verify_<checkout>`,
 - a search daemon on its own socket, when you ask for one,
 - a dev site on a free port from 3100 to 3199, when you ask for one,
-- one browser session, `lcb-verify-<checkout>`,
 - a run folder, `~/lcb-verify/<checkout>/`, with the evidence in `evidence/`.
 
 Two checkouts run side by side without sharing anything. Two agents in one checkout share one run, so never drive a run that another agent started.
 
 ## Launch
 
-Launch needs Postgres on `/var/run/postgresql` with the `localcardboard` development database, `bun install --frozen-lockfile` done, `cargo` for the daemon, and `agent-browser` for pages.
+Launch needs Postgres on `/var/run/postgresql` with the `localcardboard` development database, `bun install --frozen-lockfile` done, and `cargo` for the daemon.
 
 ```sh
 $V launch --daemon --web
@@ -40,7 +39,7 @@ dev site   http://127.0.0.1:<port> (pid <pid>, this checkout's), searching on da
 Leave out what you don't need:
 
 - `$V launch` makes only the database. Postgres answers every search.
-- `--daemon` adds the search daemon. `--web` adds the dev site.
+- `--daemon` adds the search daemon. `--web` adds the dev site, which serves `/api/suggest`.
 - `--fresh` downloads the card data from Scryfall and MTGJSON and makes up stock. Use it only when `localcardboard` is missing. It takes many minutes and shares the machine's one Scryfall request a second (decision 139).
 - `--empty` makes the tables and the 16 shops, with no cards.
 
@@ -58,7 +57,6 @@ Running `launch` again keeps the database and only migrates it. Run `cleanup` fi
 - `commit`: shown only when the checkout's commit moved after launch.
 - `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built. Run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
 - `dev site`: its URL, its pid, and the search path it uses. On `DOWN`, read `web.log` in the run folder.
-- `browser`: agent-browser's version, or `MISSING`.
 
 ## Drive
 
@@ -69,29 +67,24 @@ Read [`features/README.md`](features/README.md), then follow the recipe in the f
 | `$V search <args>` | `npm run search` on the run's database |
 | `$V run <label> -- <command>` | any command except the tests, with the run's `DATABASE_URL`, and its `LCB_SEARCH_SOCKET` once the daemon was started |
 | `$V sql <label> '<statement>'` | one SQL statement on the run's database |
-| `$V page <path> [label]` | one page's HTTP status, HTML and picture |
-| `$V browser <agent-browser args>` | one agent-browser command in the run's browser session; `open` takes a path on the dev site |
-| `$V shot <label>` | the open page's picture and accessibility tree |
 | `$V daemon` | the daemon's doctor line |
 | `$V daemon stop`, `$V daemon start` | stop or start the daemon; the run keeps sending searches to its socket |
 | `$V daemon snapshot [--stock-only]` | rebuild the snapshot from the run's database and load it without a restart |
 | `$V env` | the run's variables for your own shell: `eval "$($V env)"` |
 
-`browser` passes its arguments to `agent-browser --session lcb-verify-<checkout>`. Run `agent-browser skills get core` for its commands. Prefer `find role <role> click --name "<name>"`, `find text "<text>" click --exact`, `fill`, `press`, `wait --text` and `snapshot` over coordinates.
-
 ### Tell which search path answered
 
 Search and name suggestions go to the daemon when `LCB_SEARCH_SOCKET` is set. When the daemon can't answer, Postgres answers instead (decision 159).
 
-- Every evidence file from `run`, `search`, `sql` and `browser` has a `search daemon:` line. `none in this run` means Postgres answers everything. `sent N replies during this command (counts busy and error replies too)` records how many replies the daemon sent (including `busy` or error replies that fell back to Postgres, and excluding `reload` replies). Pair it with `LCB_SEARCH_FALLBACK=off` or check stderr and `web.log` for fallback warnings to prove the daemon supplied the result. `not answering on <socket>` means Postgres answered.
+- Every evidence file from `run`, `search` and `sql` has a `search daemon:` line. `none in this run` means Postgres answers everything. `sent N replies during this command (counts busy and error replies too)` records how many replies the daemon sent (including `busy` or error replies that fell back to Postgres, and excluding `reload` replies). Pair it with `LCB_SEARCH_FALLBACK=off` or check stderr and `web.log` for fallback warnings to prove the daemon supplied the result. `not answering on <socket>` means Postgres answered.
 - A fallback writes `can't reach the search daemon at <socket> (<code>); Postgres answers instead (said once a minute)` to stderr. For a command, it is in the evidence file. For the dev site, it is in `web.log` in the run folder, at most once a minute.
 - `LCB_SEARCH_FALLBACK=off` in front of a command turns a daemon failure into an error. A command that succeeds with it was answered by the daemon. The setting does not reach the dev site.
-- A page's requests can land in the next command's count. For a browser journey, read `$V daemon` before and after. The second served count, minus the first, minus 1 for the first read itself, is what the daemon answered.
-- The printings and stock in the palette, the home screen prototype's cards, and the deck check read Postgres only.
+- A dev site request can land in the next command's count. Read `$V daemon` before and after it. The second served count, minus the first, minus 1 for the first read itself, is what the daemon answered.
+- The deck check reads Postgres only.
 
 ### Rules for driving
 
-- Drive what a player touches: the search, suggest and deck commands, or a page in the browser. Calling a module from a script proves the function, not the feature.
+- Drive what a player touches: the search, suggest and deck commands, or `/api/suggest` on the dev site. Calling a module from a script proves the function, not the feature.
 - The daemon answers from the snapshot it loaded. After you write to the run's database, run `$V daemon snapshot` before a daemon search can see the change. Add `--stock-only` when only shops or stock changed.
 - `$V run` refuses `npm test`, because tests reset the tables they touch ([testing](../../../docs/agents/testing.md)). Run the tests outside lcb-verify.
 - Never drive `localcardboard` itself, the dev site on port 3000, or a daemon that this run didn't start.
@@ -102,19 +95,17 @@ Search and name suggestions go to the daemon when `LCB_SEARCH_SOCKET` is set. Wh
 
 The evidence stays in `~/lcb-verify/<checkout>/evidence/`, numbered in the order you made it:
 
-- `NN-<label>.txt` for each `run`, `search`, `sql`, `browser` and `daemon snapshot`: the command, the database, the commit, the time, the `search daemon:` line, the exit code, stdout and stderr.
-- `NN-<label>.txt`, `.html` and `.png` for each `page`: the status, the HTML and the picture.
-- `NN-<label>.png` and `.txt` for each `shot`: the picture, the URL and the accessibility tree.
+- `NN-<label>.txt` for each `run`, `search`, `sql` and `daemon snapshot`: the command, the database, the commit, the time, the `search daemon:` line, the exit code, stdout and stderr.
 
 A proof shows these things:
 
-- **The player's path.** Use the commands and pages a player uses. Test-only endpoints and internal setters prove nothing about the feature.
-- **The action and the result.** Keep the step that acted and a step that shows the state after it: a `shot` after a click, a search after a write.
+- **The player's path.** Use the commands and endpoints a player uses. Test-only endpoints and internal setters prove nothing about the feature.
+- **The action and the result.** Keep the step that acted and a step that shows the state after it: a search after a write.
 - **Side effects.** Read the rows a write changed back with `$V sql`.
 - **The search path.** Cite the `search daemon:` line, and the fallback warning when there is one.
 - **Every entry point.** Cover each entry point the feature file lists. Report one you left out as not verified, with the reason.
 - **Real data.** Use the real database engine and the real card data. Made-up stock is the one stand-in, until shops send real stock (M4). Nothing is mocked.
-- **Files, not memory.** Cite evidence files by path. Open each picture before you cite it, because a page can answer 200 with a failed picture.
+- **Files, not memory.** Cite evidence files by path.
 
 When the data lacks something a journey needs, report the failure and add the reason to that feature's Gotchas. Never weaken a journey to make it pass.
 
@@ -124,7 +115,7 @@ When the data lacks something a journey needs, report the failure and add the re
 $V cleanup
 ```
 
-Cleanup closes the run's browser session. It stops the dev site's process group and the daemon's process group, found by the PIDs in the run's state file, and only when they still run from this checkout. It drops the run's database and deletes the snapshot, the socket, the logs and the state file. It keeps `evidence/` and prints `evidence kept in <path>`.
+Cleanup stops the dev site's process group and the daemon's process group, found by the PIDs in the run's state file, and only when they still run from this checkout. It drops the run's database and deletes the snapshot, the socket, the logs and the state file. It keeps `evidence/` and prints `evidence kept in <path>`.
 
 Run cleanup after every attempt, a failed one too. Read the logs in the run folder before cleanup when a step failed: `migrate.log`, `seed.log`, `searchd-build.log`, `snapshot.log`, `searchd.log` and `web.log`.
 

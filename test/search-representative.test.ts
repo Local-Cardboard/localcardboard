@@ -114,8 +114,6 @@ describe("the representative printing", () => {
   });
 
   it("in one set, is the printing with the lowest collector number, read as a number", async () => {
-    // Scryfall shows !"Angelic Purge" by inr 9, not inr 333 (Nov 3, 2026; #164), where
-    // the numbers as text would put 333 first.
     await loadPrintings(database, representativeLines);
     expect(await printings('!"Angelic Purge"')).toEqual(["Angelic Purge inr 9"]);
   });
@@ -222,15 +220,11 @@ describe("prefer:", () => {
   });
 
   it("oldest goes by the date alone, whatever the language or frame", async () => {
-    // As Scryfall shows Nacatl War-Pride by its Italian psal L38 (2005) and Ragavan by
-    // its prerelease promo (Nov 2, 2026).
     await loadPrintings(database, [bolt(1, "zza", "1990-01-01", { ...borderless, ...japanese })]);
     expect(await shownBolt("prefer:oldest")).toEqual(["zza s1"]);
   });
 
   it("newest goes by the date alone, an unreleased preview too", async () => {
-    // As Scryfall shows Thrasios by its Secret Lair preview, sld 2742 (Nov 9, 2026), and
-    // Grizzled Leotau by its Portuguese plst ARB-69 (Nov 2, 2026).
     await loadPrintings(database, [bolt(1, "zza", "2021-01-01", { ...borderless, ...japanese })]);
     expect(await shownBolt("prefer:newest")).toEqual(["zza s1"]);
     await loadPrintings(database, [bolt(2, "zzb", "2099-01-01", borderless)]);
@@ -239,9 +233,6 @@ describe("prefer:", () => {
   });
 
   it("in one set, settles printings released the same day by the lowest Scryfall ID, whatever the language, frame or number", async () => {
-    // As Scryfall shows Emeritus of Conflict with oldest by sos 332 (extended art), not
-    // the default sos 113, and Strategic Planning in sta with either by its Japanese sta
-    // 83, not sta 20 (Nov 27, 2026; LOC-33).
     await loadPrintings(database, [
       bolt(1, "zza", "1990-01-01", scryfallId(3)),
       bolt(2, "zza", "1990-01-01", { ...japanese, ...borderless, ...scryfallId(1) }),
@@ -255,11 +246,6 @@ describe("prefer:", () => {
   });
 
   it("between sets, settles printings released the same day with a promo set's last for oldest and first for newest, then by the lowest Scryfall ID", async () => {
-    // As Scryfall shows Emeritus of Conflict by sos 332 with oldest and psos 113p with
-    // newest, though psos 113p's ID is the lowest of the three, and every card but two of
-    // 12 sets and their promo sets so, among them sos and psos (80 cards) and stx and pstx
-    // (90); between other sets the lowest ID, as for fdn and j25 (72) (Nov 27, 2026;
-    // LOC-33). A promo set is the set's type, not the printing's promo flag.
     await loadSets(database, [promoSet]);
     await loadPrintings(database, [
       bolt(1, "zzp", "1990-01-01", scryfallId(1)),
@@ -275,9 +261,6 @@ describe("prefer:", () => {
   });
 
   it("counts a set whose printings are all promos as a promo set, whatever its type", async () => {
-    // As Scryfall shows each of the 40 cards of in:puma in:uma date=2018-12-07 by its
-    // puma printing with newest and its uma one with oldest, though puma's set type is
-    // masterpiece: every puma printing is a promo (Nov 27, 2026; LOC-145).
     await loadSets(database, [masterpieceSet]);
     await loadPrintings(database, [
       bolt(1, "zzc", "1990-01-01", { promo: true, ...scryfallId(1) }),
@@ -299,8 +282,6 @@ describe("prefer:", () => {
   });
 
   it("warns on equals and searches a name for a greater-than comparison", async () => {
-    // Scryfall ignores prefer=oldest ("Unknown keyword “prefer”") and finds nothing for
-    // prefer>oldest, with no warning (Nov 2, 2026).
     await expectIgnored("prefer=oldest", 'prefer: takes only ":"');
     await expectNameSearch("prefer>oldest", "preferoldest");
   });
@@ -323,18 +304,11 @@ describe("prefer:", () => {
   });
 });
 
-// prefer: by kind of printing (#137; research note §2, "prefer: by kind of printing"):
-// a card is shown by a matching printing of that kind when it has one, else by the
-// default pick. Among several, promo and atypical go by the date alone, as newest does,
-// and settle printings released the same day as Scryfall's do (LOC-137); default, ub
-// and notub by the default pick, as Scryfall's do (Nov 2, 2026).
 describe("prefer: by kind of printing", () => {
   const promo = { promo: true };
   const ub = { promo_types: ["universesbeyond"] };
 
   it("promo shows each card by its newest matching promo, whatever the language or frame", async () => {
-    // As Scryfall shows Lightning Bolt by pw26 5 (atypical), not its default jgp 1, and
-    // Wrath of God by its Japanese pmei 2025-3 (Nov 2, 2026).
     await loadPrintings(database, [
       bolt(1, "zza", "2015-01-01", promo),
       bolt(2, "zzb", "2016-01-01", { ...promo, ...borderless, ...japanese }),
@@ -353,8 +327,6 @@ describe("prefer: by kind of printing", () => {
   });
 
   it("atypical (nondefault) shows each card by its newest matching atypical printing, whatever the language", async () => {
-    // As Scryfall shows The Eternal Wanderer by its Japanese pw26 4 and Phyrexian Tower
-    // by its unreleased preview sds 29 (Nov 2, 2026).
     await loadPrintings(database, [
       bolt(1, "zza", "2015-01-01", borderless),
       bolt(2, "zzb", "2016-01-01", { ...borderless, ...japanese }),
@@ -369,9 +341,6 @@ describe("prefer: by kind of printing", () => {
   });
 
   it("promo and atypical settle printings released the same day in one set by collector number, whatever the language or the Scryfall ID", async () => {
-    // As Scryfall shows Tamiyo, Compleated Sage with either by pneo 238p, not pneo 238s,
-    // the lower ID that newest shows, and Jin-Gitaxias, Progress Tyrant in neo with
-    // atypical by its Phyrexian neo 307, not the English neo 371 (Nov 27, 2026; LOC-137).
     await loadPrintings(database, [
       bolt(1, "zza", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(3) }),
       bolt(2, "zza", "2020-01-01", { ...promo, ...borderless, ...scryfallId(2) }),
@@ -383,11 +352,6 @@ describe("prefer: by kind of printing", () => {
   });
 
   it("promo and atypical settle printings released the same day between sets with a promo set's first, then by set code, whatever the language or is:default", async () => {
-    // As Scryfall shows Invoke Despair with promo by pneo 101p, not the default neo 506,
-    // and Tamiyo, Compleated Sage with atypical by pneo 238p, not neo 306, and puts the
-    // promo set's printing first in 31 of the 39 pairs of a set and its promo set
-    // measured; between other sets by set code, as the Japanese neo 293 Plains before the
-    // English sld 415 (Nov 27, 2026; LOC-137).
     await loadSets(database, [promoSet]);
     await loadPrintings(database, [
       bolt(1, "zza", "2020-01-01", { ...promo, ...borderless, ...japanese, ...scryfallId(1) }),
@@ -400,8 +364,6 @@ describe("prefer: by kind of printing", () => {
   });
 
   it("default shows each card by a matching default printing, picked as the default pick", async () => {
-    // As Scryfall shows Lightning Bolt by msc 806, as without prefer:, not by its newest
-    // default printing, plst CLB-187 (Nov 2, 2026).
     await loadPrintings(database, [
       bolt(1, "zza", "2021-01-01", borderless),
       bolt(2, "zzb", "2020-01-01", japanese),

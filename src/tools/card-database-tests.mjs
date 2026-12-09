@@ -1,91 +1,46 @@
-import { commandWords, shellLine, withoutWrappers } from "./call.mjs";
+import { commandWords, shellLine, unwrap } from "./call.mjs";
 
-const PM_VALUE_FLAGS = new Set([
-  "-C",
-  "-w",
-  "-F",
-  "--prefix",
-  "--userconfig",
-  "--workspace",
-  "--cwd",
-  "--dir",
-  "--filter",
-]);
-const NPX_VALUE_FLAGS = new Set([...PM_VALUE_FLAGS, "-p", "--package", "-c", "--call"]);
-const NODE_VALUE_FLAGS = new Set([
-  "-r",
-  "-C",
-  "--import",
-  "--require",
-  "--loader",
-  "--conditions",
-  "--env-file",
-]);
-const NODE_CODE_FLAGS = new Set(["-e", "--eval", "-p", "--print"]);
+// The flags that take a value, for each program that can start the tests.
+const PM_VALUES = new Set(
+  "-C -w -F --prefix --userconfig --workspace --cwd --dir --filter".split(" "),
+);
+const NPX_VALUES = new Set([...PM_VALUES, "-p", "--package", "-c", "--call"]);
+const NODE_VALUES = new Set("-r -C --import --require --loader --conditions --env-file".split(" "));
+const NODE_CODE = new Set(["-e", "--eval", "-p", "--print"]);
 
-function commandName(token) {
-  return token ? token.replace(/^.*\//, "") : "";
-}
+const isVitest = (word) => /^(?:\S*\/)?vitest(?:\.mjs)?$/.test(word ?? "");
+const programName = (word) => (word ?? "").replace(/^.*\//, "");
 
-function isVitestBinary(token) {
-  return /^(?:\S*\/)?vitest(?:\.mjs)?$/.test(token ?? "");
-}
-
-// Advance past flags (and any separate option values they take) to the next positional word.
-function skipFlags(tokens, start, valueFlags) {
+// The index of the first word from `start` that is neither a flag nor a flag's value.
+function operand(words, start, values) {
   let i = start;
-  while (i < tokens.length) {
-    const token = tokens[i];
-    if (token === "--") return i + 1;
-    if (!token.startsWith("-")) return i;
-    if (valueFlags.has(token)) i++;
-    i++;
+  while (words[i]?.startsWith("-")) {
+    if (words[i] === "--") return i + 1;
+    i += values.has(words[i]) ? 2 : 1;
   }
   return i;
 }
 
-function isDirectTestInvocation(words) {
-  if (words.length === 0) return false;
-  const cmd = commandName(words[0]);
-  if (isVitestBinary(words[0])) return true;
-
-  if (cmd === "npm" || cmd === "pnpm" || cmd === "yarn" || cmd === "bun") {
-    const subIndex = skipFlags(words, 1, PM_VALUE_FLAGS);
-    const sub = words[subIndex];
-    if (!sub) return false;
-    if (sub === "test") return true;
-    if (cmd === "npm" && (sub === "t" || sub === "tst")) return true;
+function runsTests(words) {
+  const program = programName(words[0]);
+  if (isVitest(words[0])) return true;
+  if (["npm", "pnpm", "yarn", "bun"].includes(program)) {
+    const verb = operand(words, 1, PM_VALUES);
+    const sub = words[verb];
     if (sub === "run" || sub === "run-script") {
-      const scriptIndex = skipFlags(words, subIndex + 1, PM_VALUE_FLAGS);
-      return words[scriptIndex] === "test";
+      return words[operand(words, verb + 1, PM_VALUES)] === "test";
     }
-    return false;
+    return sub === "test" || (program === "npm" && (sub === "t" || sub === "tst"));
   }
-
-  if (cmd === "npx") {
-    const targetIndex = skipFlags(words, 1, NPX_VALUE_FLAGS);
-    const target = words[targetIndex];
-    if (!target) return false;
-    if (isVitestBinary(target)) return true;
-    return commandName(target) === "node" && isDirectTestInvocation(words.slice(targetIndex));
+  if (program === "npx") {
+    const target = operand(words, 1, NPX_VALUES);
+    if (isVitest(words[target])) return true;
+    return programName(words[target]) === "node" && runsTests(words.slice(target));
   }
-
-  if (cmd === "node") {
-    let i = 1;
-    while (i < words.length) {
-      const token = words[i];
-      if (token === "--") {
-        i++;
-        break;
-      }
-      if (!token.startsWith("-")) break;
-      if (NODE_CODE_FLAGS.has(token)) return false;
-      if (NODE_VALUE_FLAGS.has(token)) i++;
-      i++;
-    }
-    return isVitestBinary(words[i]);
+  if (program === "node") {
+    const script = operand(words, 1, NODE_VALUES);
+    return isVitest(words[script]) && !words.slice(1, script).some((word) => NODE_CODE.has(word));
   }
-
   return false;
 }
 
@@ -100,9 +55,9 @@ export function isTestCommand(command) {
  * of the line a shell runs with -c (`bash -c "npm test"`).
  */
 export function isTestArgv(argv) {
-  const words = withoutWrappers(argv);
-  const line = shellLine(words);
-  return line === undefined ? isDirectTestInvocation(words) : isTestCommand(line);
+  const { words, line } = unwrap(argv);
+  const nested = line ?? shellLine(words);
+  return nested === undefined ? runsTests(words) : isTestCommand(nested);
 }
 
 // Run as a script, as `lcb-verify.sh run` runs it: exit 1 when its arguments run the tests.

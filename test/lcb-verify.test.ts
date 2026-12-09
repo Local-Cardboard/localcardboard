@@ -22,6 +22,20 @@ describe("isTestCommand", () => {
       "npx -y vitest",
       "node node_modules/vitest/vitest.mjs run",
       "/abs/node_modules/.bin/vitest",
+      "2>/dev/null npm test",
+      "npm 2>/dev/null test",
+      "npm run 2>/dev/null test",
+      'env -S "npm test"',
+      "env -iu FOO npm test",
+      "timeout -vk 5 60 npm test",
+      "xargs -s 100 npm test",
+      "busybox sh -c 'npm test'",
+      'env --split-string="npm test"',
+      'env -S "npm\\_test"',
+      "$'n\\x70m' test",
+      "cat <<EOF\n$(npm test)\nEOF",
+      "cat <<-EOF\n\t`npx vitest run`\n\tEOF",
+      "bash -c 'cat <<EOF\n$(npm test)\nEOF'",
     ]) {
       expect.soft(isTestCommand(command), command).toBe(true);
     }
@@ -31,6 +45,13 @@ describe("isTestCommand", () => {
       "cat vitest.config.ts",
       "npx vitest-preview",
       "npm run test:e2e",
+      "command -p -v npm test",
+      "busybox ls",
+      'env --split-string="npm run search bolt"',
+      "env --version npm test",
+      "cat <<'EOF'\n$(npm test)\nEOF",
+      "cat <<EOF\n\\$(npm test)\nEOF",
+      "cat <<EOF\nnpm test\nEOF",
     ]) {
       expect.soft(isTestCommand(command), command).toBe(false);
     }
@@ -70,12 +91,27 @@ describe("isTestArgv", () => {
       ["timeout", "-k", "5", "600", "npx", "vitest"],
       ["timeout", "--signal", "KILL", "60", "npm", "test"],
       ["timeout", "--kill-after", "5", "60", "npx", "vitest"],
+      ["timeout", "-vk", "5", "60", "npm", "test"],
+      ["env", "-S", "npm test"],
+      ["env", "-iu", "FOO", "npm", "test"],
+      ["xargs", "-s", "100", "npm", "test"],
       ["bash", "-c", "npm test"],
       ["bash", "-c", '"/usr/bin/npm" test'],
       ["bash", "-c", '"/usr/bin/npm" --prefix "/tmp/Local Cardboard" test'],
       ["sh", "-ec", "echo hi && npx vitest run"],
       ["bash", "-euo", "pipefail", "-c", "cd x; npm t"],
       ["env", "FOO=1", "/bin/bash", "-lc", "timeout 60 npm test"],
+      ["busybox", "sh", "-c", "npm test"],
+      ["env", "--split-string=npm test"],
+      ["env", "-S", "npm\\_test"],
+      ["env", "-iS", "FOO=1\\_npm\\_test"],
+      ["bash", "-c", "$'n\\x70m' test"],
+      ["bash", "-c", "$'n\\160m' test"],
+      ["bash", "-c", "$'n\\u0070m' test"],
+      ["bash", "-c", "$'n\\U00000070m' test"],
+      ["bash", "-c", "$'npm\\x00extra' test"],
+      ["bash", "-c", '$"npm" test'],
+      ["bash", "-c", "cat <<EOF\n$(npm test)\nEOF"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(true);
     }
@@ -87,7 +123,7 @@ describe("isTestArgv", () => {
       ["npm", "run", "search", "--", "npm test"],
       ["npm", "run", "-s", "import:shops"],
       ["npm", "run", "-s", "dev-stock"],
-      ["npm", "run", "side-by-side", "--", "--ours"],
+      ["npm", "run", "suggest", "--", "bolt"],
       ["npm", "run", "db:migrate"],
       ["npm", "t-shirt"],
       ["npm", "run", "t"],
@@ -102,6 +138,14 @@ describe("isTestArgv", () => {
       ["bash", "-c", "echo 'npm test'"],
       ["bash", "test.sh"],
       ["bash", "-c"],
+      ["command", "-p", "-v", "npm", "test"],
+      ["busybox", "ls"],
+      ["env", "--split-string=npm run search bolt"],
+      ["env", "--version", "npm", "test"],
+      ["env", "--help", "npm", "test"],
+      ["env", "-S", "echo hi\\cnpm test"],
+      ["env", "-S", "'npm\\_test'"],
+      ["bash", "-c", "cat <<'EOF'\n$(npm test)\nEOF"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(false);
     }
@@ -114,6 +158,8 @@ const name = basename(root)
   .toLowerCase()
   .replace(/[^a-z0-9]/g, "_");
 const runDatabase = `lcb_verify_${name}`;
+// A run of lcb-verify that printed only `stderr` and exited with 1.
+const failed = (stderr: string) => ({ code: 1, stdout: "", stderr });
 
 describe("lcb-verify.sh", () => {
   const refusal =
@@ -137,9 +183,6 @@ describe("lcb-verify.sh", () => {
     for (const tool of ["npm", "npx", "dropdb"]) {
       writeFileSync(join(bin, tool), '#!/bin/sh\necho "ran $0 $*"\n', { mode: 0o755 });
     }
-    writeFileSync(join(bin, "agent-browser"), `#!/bin/sh\necho "$*" >>"${folder}/browser.log"\n`, {
-      mode: 0o755,
-    });
   });
 
   afterEach(() => {
@@ -227,17 +270,13 @@ describe("lcb-verify.sh", () => {
         ["npx", "vitest", "run", "test/glossary.test.ts"],
         ["bash", "-c", "npm test"],
       ]) {
-        expect(run(["bad", "--", ...command])).toEqual({ code: 1, stdout: "", stderr: refusal });
+        expect(run(["bad", "--", ...command])).toEqual(failed(refusal));
       }
       expect(kept()).toEqual([]);
     });
 
     it("refuses a test command before looking for the run's database", () => {
-      expect(run(["bad", "--", "npm", "test"], { database: false })).toEqual({
-        code: 1,
-        stdout: "",
-        stderr: refusal,
-      });
+      expect(run(["bad", "--", "npm", "test"], { database: false })).toEqual(failed(refusal));
     });
 
     it("runs any other command and keeps its evidence", () => {
@@ -272,11 +311,9 @@ describe("lcb-verify.sh", () => {
     expect(kept().filter((path) => path.endsWith(".txt"))).toEqual([
       expect.stringMatching(/\/evidence\/01-shop-rows\.txt$/),
     ]);
-    expect(lcbVerify(["sql", "shop-rows"])).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: "lcb-verify: sql takes a label and one statement\n",
-    });
+    expect(lcbVerify(["sql", "shop-rows"])).toEqual(
+      failed("lcb-verify: sql takes a label and one statement\n"),
+    );
   });
 
   it("env names the run's database for a shell, and clears LCB_SEARCH_SOCKET on a Postgres-only run", () => {
@@ -386,24 +423,15 @@ describe("lcb-verify.sh", () => {
         "\nsearch daemon: sent 0 replies during this command (counts busy and error replies too)\n",
       );
     });
-
-    it("lets no browser step run without this run's dev site", () => {
-      expect(lcbVerify(["browser", "open", "/"])).toEqual({
-        code: 1,
-        stdout: "",
-        stderr: "lcb-verify: the dev site isn't running: 'launch --web'\n",
-      });
-      expect(existsSync(join(folder, "browser.log"))).toBe(false);
-    });
   });
 
   describe("cleanup", () => {
-    it("closes the browser, stops the dev site's and the daemon's process groups, drops the database and keeps only the evidence", () => {
+    it("stops the dev site's and the daemon's process groups, drops the database and keeps only the evidence", () => {
       const site = startSite(root);
       const daemon = startSite(root);
       const members = [...group(site), ...group(daemon)];
       expect(members).toHaveLength(4);
-      launched(site, `SEARCH_VIA=daemon\nDAEMON_PID=${daemon}\nBROWSER=on\n`);
+      launched(site, `SEARCH_VIA=daemon\nDAEMON_PID=${daemon}\n`);
       for (const file of [
         "search.sock",
         "search.sock.lock",
@@ -415,7 +443,6 @@ describe("lcb-verify.sh", () => {
       expect(lcbVerify(["cleanup"])).toEqual({
         code: 0,
         stdout: [
-          `closed the browser session lcb-verify-${name}`,
           `stopped the dev site (process group ${site})`,
           `stopped the search daemon (process group ${daemon})`,
           `ran ${join(bin, "dropdb")} ${runDatabase}`,
@@ -426,9 +453,6 @@ describe("lcb-verify.sh", () => {
         stderr: "",
       });
       expect(members.filter(running)).toEqual([]);
-      expect(readFileSync(join(folder, "browser.log"), "utf8")).toBe(
-        `--session lcb-verify-${name} close\n`,
-      );
       expect(readdirSync(runFolder(), { recursive: true })).toEqual([
         "evidence",
         join("evidence", "01-search.txt"),
@@ -771,11 +795,11 @@ exit 0
     expect(cutOff.code).not.toBe(0);
     expect(cutOff.stderr).toContain(reason);
     rmSync(join(folder, "slots-taken"), { force: true });
-    expect(lcbVerify(["launch"])).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: `lcb-verify: database ${runDatabase} is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'\n`,
-    });
+    expect(lcbVerify(["launch"])).toEqual(
+      failed(
+        `lcb-verify: database ${runDatabase} is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'\n`,
+      ),
+    );
     expect(lcbVerify(["cleanup"])).toMatchObject({ code: 0 });
     expect(lcbVerify(["launch"])).toMatchObject({
       code: 0,

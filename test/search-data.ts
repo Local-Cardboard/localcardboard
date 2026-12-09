@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import { search, type SearchCard, type SearchWarning } from "@/db/search/engine";
 import {
+  search,
+  type SearchCard,
+  type SearchRequest,
+  type SearchWarning,
+} from "@/db/search/engine";
+import {
+  layeredLoad,
   openTestDatabase,
   resetScryfall,
   resetShops,
@@ -13,13 +19,16 @@ import { importSnapshot, importTags, type TestTag } from "./search-fixtures";
 
 // Call searchData at the top of a test file or describe. Its fixtures load through the
 // Scryfall import (#426) before the first test and again after a test that wrote to them;
-// after a test that wrote only shops and stock, those tables are emptied instead.
+// after a test that wrote only shops and stock, those tables are emptied instead. Its
+// `also` adds a describe's own load on top.
 
 // The test file's database, from its beforeAll on.
 export let database: TestDatabase;
 
-// The fixture card expectIgnored finds alongside the word it ignores.
+// The fixture card expectIgnored finds alongside the word it ignores, and the search
+// that finds it.
 let control: string;
+let controlSearch: string;
 
 export function searchData(fixtures: {
   sets?: string[];
@@ -30,8 +39,10 @@ export function searchData(fixtures: {
   // Digital-only printings' lines, for the print counts and kw:, in the same card file.
   digitalPrintings?: string[];
   control: string;
-}): void {
+  controlSearch?: string;
+}): { also(extra: () => Promise<void>): void } {
   control = fixtures.control;
+  controlSearch = fixtures.controlSearch ?? `!"${control}"`;
   let writes: WatchedDatabase;
 
   const load = async () => {
@@ -55,17 +66,19 @@ export function searchData(fixtures: {
     });
   });
 
-  beforeEach(() => writes.loadUnlessHeld(load));
+  const layers = layeredLoad(load);
+  beforeEach(() => writes.loadUnlessHeld(layers.current()));
 
   afterAll(async () => {
     await database.close();
   });
+  return { also: layers.also };
 }
 
 // These tests load no stock, so they search every card (decision 60).
-export async function find(text: string) {
+export async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   const searched = `${text} include:unstocked`;
-  const result = await search(database.db, { text: searched });
+  const result = await search(database.db, { text: searched, ...options });
   expectPlaced(searched, result.warnings);
   if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
   return result;
@@ -78,7 +91,26 @@ export function expectPlaced(text: string, warnings: SearchWarning[]): void {
   }
 }
 
-export const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
+export const cardNames = (result: { cards: SearchCard[] }) => result.cards.map((card) => card.name);
+
+export const names = async (text: string) => cardNames(await find(text));
+
+// Each search finds these cards, by name.
+export async function expectNames(texts: readonly string[], expected: readonly string[]) {
+  for (const text of texts) expect(await names(text), text).toEqual(expected);
+}
+
+// The search finds these cards, by name, with no warning.
+export async function expectFinds(text: string, expected: readonly string[]) {
+  const result = await find(text);
+  expect(cardNames(result), text).toEqual(expected);
+  expect(result.warnings, text).toEqual([]);
+}
+
+// The search finds what `same` finds, with no warning.
+export async function expectSame(text: string, same: string) {
+  await expectFinds(text, await names(same));
+}
 
 export async function expectNameSearch(text: string, name: string) {
   const expected = await find(`name:${name}`);
@@ -131,16 +163,13 @@ export const withExtras = (text: string) => `${text} include:extras`;
 
 export const namesWithExtras = async (text: string) => names(withExtras(text));
 
-// Ignored with the warning, while the rest of the search (`!"<control card>"`) runs.
-export async function expectIgnored(text: string, reason: string) {
-  const before = `!"${control}" `;
+// Ignored with the warning, while the rest of the search (the control search) runs.
+export async function expectIgnored(text: string, reason: string, kind = "unknown") {
+  const before = `${controlSearch} `;
   const result = await find(`${before}${text}`);
-  expect(
-    result.cards.map((card) => card.name),
-    text,
-  ).toEqual([control]);
+  expect(cardNames(result), text).toEqual([control]);
   const span = placeAfter(before, text);
-  expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
+  expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
 }
 
 // Where `text` sits in a search text that starts with `before` and goes on with it: a

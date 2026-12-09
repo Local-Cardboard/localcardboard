@@ -231,10 +231,7 @@ it.each([
   },
   {
     when: "the run carries a second Tested tree notice",
-    answers: {
-      ...green,
-      [annotations(1)]: [testedTree(OTHER_TREE), testedTree(TREE)],
-    },
+    answers: { ...green, [annotations(1)]: [testedTree(OTHER_TREE), testedTree(TREE)] },
     says: "miss: tested tree differs, PR #7 head head",
   },
   {
@@ -340,14 +337,12 @@ it("lets only the listed ci steps be skipped or fail in a job that passes", () =
   const conditions = ciSteps.filter((step) => step.if !== undefined);
   const rust = "steps.changes.outputs.rust == 'true'";
   expect(Object.fromEntries(conditions.map((step) => [step.name, step.if]))).toEqual({
-    "Prove search text": "steps.changes.outputs.search_text == 'true'",
     "Restore Cargo cache": rust,
     "Search daemon (warning)": rust,
     "Audit dependencies":
       "github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'",
   });
   expect(ciSteps.filter((step) => step["continue-on-error"]).map((step) => step.name)).toEqual([
-    "ARIA rules (warning)",
     "Search daemon (warning)",
   ]);
 });

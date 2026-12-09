@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { straightQuoteMarks } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
-import { inList } from "./compare";
+import { inList } from "./sql-helpers";
 import { setNicknameOf, squashed } from "./set-nicknames";
 
 export const named = alias(cardSet, "named");
@@ -24,9 +24,7 @@ export function isCurrent(set: typeof cardSet | typeof named | typeof member): S
 
 // A set's name squashed: lower-cased, without its spaces and the marks Scryfall drops
 // from it, `&`, `'`, `,`, `-`, `.`, `/` and `:`, but with its brackets and `×`
-// (s:duskmournhouseofhorror finds dsk, s:urlconventionpromos purl, and
-// s:"thelist(unfinityfoiledition)" ulst, but s:thelistunfinityfoiledition nothing;
-// Nov 3, 2026).
+// (s:duskmournhouseofhorror finds dsk).
 export const squashedName = (set: typeof cardSet | typeof named): SQL =>
   sql`regexp_replace(lower(${set.name}), '[ &'',./:-]', '', 'g')`;
 
@@ -36,12 +34,9 @@ export function setLookupValue(value: string) {
 }
 
 // A set's whole name matches only squashed (#167; set-nicknames.ts), so not as typed
-// when it holds a mark the squashed name drops and a typed value keeps: t:elf b:"Duel
-// Decks Elves vs Goblins" gives dd1's 19 cards on Scryfall, and b:"Duel Decks: Elves vs.
-// Goblins", g:"Warhammer 40,000 Commander", b:"URL/Convention Promos" and b:"Global
-// Series Jiang Yanggu & Mu Yanling" nothing (Nov 24, 2026; #635). Whether one of the
-// values names the set, each way a list, so a set code compares once with all of them:
-// 230 set codes in s:, each compared on its own, took 2.6 s (LOC-155).
+// when it holds a mark the squashed name drops and a typed value keeps, as on Scryfall
+// (#635). Whether one of the values names the set, each way a list, so a set code
+// compares once with all of them, not once a value (LOC-155).
 function isNamed(set: typeof cardSet | typeof named, values: readonly string[]): SQL {
   const lookups = values.map(setLookupValue);
   const codes = sql.join(

@@ -15,7 +15,7 @@ import {
   type SearchWarning,
 } from "./engine";
 import { checkExactNames } from "./exact-name-check";
-import { landNamesMatchingNoCard } from "./land-lists";
+import { landNamesMatchingNoCard } from "./is-words";
 import { errorMessage } from "@/lib/error-message";
 
 const SLOW_MS = TIME_LIMIT_MS * 0.6;

@@ -137,20 +137,9 @@ One part of the search syntax that tests one thing about a card: a search word, 
 A search word that changes how results are shown, not which cards match: `order:`, `direction:`, `prefer:`, `unique:` and `include:` (Scryfall's name for them).
 _Avoid_: display keyword (in Magic, a keyword is an ability), option on its own
 
-**Advanced search**:
-The popup form that writes search syntax into the search bar, and fills itself in from the bar.
-
 **Search area**:
 A place and a distance from it, chosen by the player. Only listed shops inside it count when search shows who has a card in stock.
 _Avoid_: range, radius, location (the place alone)
-
-**Home screen**:
-The first screen a player sees at the site's address. It holds the search bar; the results are another screen.
-_Avoid_: home page, search page, landing page
-
-**Recently viewed**:
-The cards whose card view a player last opened, newest first, kept in that player's browser.
-_Avoid_: recent searches, history
 
 **Representative printing**:
 The printing whose image stands for a card in search results.

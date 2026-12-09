@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { build } from "esbuild";
+import { dirname, join, relative } from "node:path";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RepoComparison, thisChange } from "./pr-change";
 import {
@@ -125,25 +125,22 @@ describe("checkVersionBump", () => {
 });
 
 describe("RUN_ONLY_BY_TOOLS", () => {
-  it("is every watched file the site and the imports never load", async () => {
-    const { metafile } = await build({
-      entryPoints: globSync([
-        "next.config.ts",
-        // Next.js runs src/proxy.ts and src/instrumentation*.ts from beside src/app.
-        "src/*.{ts,tsx}",
-        "src/app/**/*.{ts,tsx}",
-        "src/imports/*.ts",
-      ]),
-      bundle: true,
-      packages: "external",
-      platform: "node",
-      format: "esm",
-      loader: { ".css": "empty" },
-      metafile: true,
-      write: false,
-      outdir: "unwritten",
-    });
-    const loaded = new Set(Object.keys(metafile.inputs));
+  it("is every watched file the site and the imports never load", () => {
+    const config = ts.readConfigFile("tsconfig.json", ts.sys.readFile);
+    const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
+    const entryPoints = globSync([
+      "next.config.ts",
+      // Next.js runs src/proxy.ts and src/instrumentation*.ts from beside src/app.
+      "src/*.{ts,tsx}",
+      "src/app/**/*.{ts,tsx}",
+      "src/imports/*.ts",
+    ]);
+    const program = ts.createProgram(entryPoints, options);
+    const loaded = new Set(
+      program
+        .getSourceFiles()
+        .map((file) => relative(process.cwd(), file.fileName).replaceAll("\\", "/")),
+    );
     const watched = globSync("src/**/*.{ts,tsx}").filter(
       (file) => checkVersionBump({ ...unchanged, changedFiles: [file] }).kind === "missing-bump",
     );

@@ -2,12 +2,9 @@ import { sql, type SQL } from "drizzle-orm";
 import { cardPrinting } from "@/db/schema";
 import { bitsOf } from "@/lib/search/colours";
 import type { Direction } from "@/lib/search/display-options";
-import { COLLECTOR_NUMBER_ORDER } from "./collector-numbers";
-import { frontStat } from "./front-stats";
-import { rarityPlace } from "./rarities";
+import { COLLECTOR_NUMBER_ORDER, frontStat, frontTypeLine, LAND, rarityPlace } from "./sql-helpers";
 import { defaultPickOrder } from "./representative";
-import { joinLowestShopPrice, lowestShopPrice } from "./stock";
-import { frontTypeLine, LAND } from "./type-line";
+import { joinLowestShopPrice, lowestShopPrice } from "./copies";
 
 interface Order {
   keys: SQL[];
@@ -85,7 +82,7 @@ const ORDERS: Record<string, Order> = {
   },
   // A card with no power or toughness counts as below every one, and one with no EDHREC
   // rank as above every rank, as on Scryfall (#141).
-  // The card's or its front face's (front-stats.ts).
+  // The card's or its front face's (frontStat).
   power: {
     keys: [sql`power`],
     missing: "lowest",
@@ -101,18 +98,15 @@ const ORDERS: Record<string, Order> = {
     missing: "highest",
     printing: sql`${cardPrinting.edhrecRank} AS edhrec_rank`,
   },
-  // Highest rarity first, in Scryfall's order of rarities (rarities.ts): bonus, mythic,
+  // Highest rarity first, in Scryfall's order of rarities (RARITIES): bonus, mythic,
   // special, rare, uncommon, common (#142).
   rarity: { keys: [sql`rarity_place`], printing: sql`${printingRarityPlace} AS rarity_place` },
   // By set code, A to Z, not by release date or name; a set's printings by their
-  // collector number (collector-numbers.ts: every digit as one number, plst E01-54 as 154
-  // before CLB-187 and PF19-1; then por 118† before 118s, sld 1638 before 1638★), all in
-  // the direction, as Scryfall's are reversed with it (#142, #164).
+  // collector number (COLLECTOR_NUMBER_ORDER), all in the direction, as Scryfall's are
+  // reversed with it (#142, #164).
   set: { keys: [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER] },
-  // By the printing's artist, every face's, as Scryfall names them in one ("Clint
-  // Lockwood & Eddie Mendoza" after Clint Lockwood's own), folded as a name is (Alan
-  // Pollack before Al Davidson, Ângelo before Anna, jD between Ilse and Mark); a printing
-  // with no artist first, and last with direction:desc, as Scryfall's are (#142).
+  // By the printing's artist, every face's, as Scryfall names them in one, folded as a
+  // name is; a printing with no artist first, and last with direction:desc (#142).
   artist: {
     keys: [sql`folded_artist COLLATE "C"`],
     printing: sql`${cardPrinting.foldedArtist} AS folded_artist`,
@@ -129,8 +123,7 @@ const ORDERS: Record<string, Order> = {
     keys: [sql`spoiled_at`],
     printing: sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt}) AS spoiled_at`,
   },
-  // Worked out as each printing is read: looked up for each result after, it read every
-  // result's printing again (t:creature order:color 105,000 blocks, 31,000 this way).
+  // Worked out as each printing is read, so the results' printings aren't read twice.
   color: { keys: [sql`colour_place`], printing: sql`${colourPlace} AS colour_place` },
   // Dearest market price first, a result with none below every one, and each card shown
   // by its cheapest printing unless prefer: says otherwise, as Scryfall's are (#145). The
@@ -155,7 +148,7 @@ export interface ResultOrder {
 
 // The order for the sort and direction in effect (display-options.ts): the order's keys
 // in that direction, then name order, A to Z whatever the direction, as
-// Scryfall's ties go (Nov 2, 2026); then, for a card's printings with unique:prints,
+// Scryfall's ties go; then, for a card's printings with unique:prints,
 // those a shop has first, then the default pick's order (representative.ts) whatever
 // prefer: says, as Scryfall lists one card's printings in its own pick's order (#138);
 // then the same way every time, so page 2 continues page 1.

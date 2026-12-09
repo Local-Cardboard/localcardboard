@@ -24,10 +24,9 @@
 //                                              own reader and reports what it read;
 //                                              no database
 import type { TableCounts } from "@/db/scryfall";
-import { describeOdd } from "@/lib/odd-records";
 import { createHttpClient } from "@/lib/http-client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";
-import { printReportLines, printRunReportLine, runImportCommand } from "./command";
+import { oddRecordsLine, printReportLines, printRunReportLine, runImportCommand } from "./command";
 
 const client = createHttpClient();
 
@@ -42,13 +41,7 @@ await runImportCommand("import:scryfall", {
       ["repeated", `${report.repeated} lines with a printing ID read before`],
       ["digital-only", `${report.digitalSkipped} skipped`],
       ["no TCGplayer", report.withoutTcgplayerProductId],
-      [
-        "odd records",
-        report.oddRecords.length,
-        () => {
-          for (const odd of report.oddRecords) console.log(`    ${describeOdd(odd)}`);
-        },
-      ],
+      oddRecordsLine(report.oddRecords),
       ["sets", `${report.sets} (digital-only left out)`],
       ["symbols", report.symbols],
       ["types", describeTypes(report.types)],
@@ -83,7 +76,6 @@ await runImportCommand("import:scryfall", {
           `${counts.oddRecords?.length ?? 0} odd records skipped`,
       );
     }
-    for (const odd of counts.oddRecords ?? []) console.warn(`  warning: ${describeOdd(odd)}`);
   },
 });
 

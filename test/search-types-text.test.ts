@@ -1,15 +1,7 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { search } from "@/db/search/engine";
-import {
-  layeredLoad,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-  watchDatabaseWrites,
-  type WatchedDatabase,
-} from "./db";
+import { describe, expect, it } from "vitest";
+import { resetScryfall } from "./db";
+import { cardNames, database, expectFinds, find, names, searchData } from "./search-data";
 import {
   digitalKeywordLines,
   editedLine,
@@ -30,34 +22,18 @@ import {
 // them (research note §1.3, §2 and §6). Each expected list is worked out by hand from
 // the fixture printings' Scryfall data.
 
-let database: TestDatabase;
-let writes: WatchedDatabase;
-
-const fixtures = layeredLoad(async () => {
-  await resetShops(database);
-  await resetScryfall(database);
-  await loadPrintings(database, [...searchLines, ...textLines]);
+const fixtures = searchData({
+  printings: [...searchLines, ...textLines],
+  control: "Sprouting Thrinax",
 });
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database);
-});
-
-beforeEach(() => writes.loadUnlessHeld(fixtures.current()));
-
-afterAll(async () => {
-  await database.close();
-});
-
-// These tests load no stock, so they search every card (decision 60).
-async function find(text: string) {
-  const result = await search(database.db, { text: `${text} include:unstocked` });
-  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-  return result;
+// Ignored with the warning, while t:lizard after it finds Sprouting Thrinax.
+async function expectIgnoredBefore(text: string, kind: string, reason: string) {
+  const result = await find(`${text} t:lizard`);
+  expect(cardNames(result), text).toEqual(["Sprouting Thrinax"]);
+  const span = { start: 0, end: text.length };
+  expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
 }
-
-const names = async (text: string) => (await find(text)).cards.map((card) => card.name);
 
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
 
@@ -96,7 +72,7 @@ describe("t: patterns", () => {
     for (const shorthand of ["sm", "sc", "ss", "smr", "smh", "smp", "spt", "spp", "smm"]) {
       const result = await find(`t:/\\${shorthand}/ or t:lizard`);
       expect(result.warnings, shorthand).toEqual([]);
-      expect(result.cards.map((card) => card.name)).toEqual(["Sprouting Thrinax"]);
+      expect(cardNames(result)).toEqual(["Sprouting Thrinax"]);
     }
   });
 
@@ -143,7 +119,6 @@ describe("t: (type line)", () => {
   });
 
   it("takes a run of spaces in a phrase as one, as Scryfall does", async () => {
-    // Scryfall: t:"legendary  creature" finds 3,617 cards, as t:"legendary creature" does.
     expect(await names('t:"legendary   creature — human"')).toEqual([
       "Alirios, Enraptured",
       "Krydle of Baldur's Gate",
@@ -176,29 +151,15 @@ describe("t: (type line)", () => {
     expect(await names("t:_and")).toEqual([]);
   });
 
-  it("ignores what it can't search, with a warning, and searches the rest", async () => {
-    for (const [text, kind, reason] of [
-      // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
-      ["t:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
-      ["type:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
-    ] as const) {
-      const result = await find(`${text} t:lizard`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Sprouting Thrinax"]);
-      const span = { start: 0, end: text.length };
-      expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
-    }
-  });
+  it.each([
+    ["t:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
+    ["type:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
+  ])(
+    "ignores %s, which it can't search, with a warning, and searches the rest",
+    expectIgnoredBefore,
+  );
 });
 
-// Scryfall reads a type line or text word with a comparison it doesn't take and no
-// value as the name word of the two, and a pattern after them as a name word of its own:
-// after t:creature date<2026-11-01, t> gives the 12,053 cards of t and -t> the 6,281 of
-// -t; t>/goblin/ the 97 of t /goblin/, -t>/goblin/ the 113 of -t /goblin/ and o>/ath/
-// the 301 of o /ath/; and t>=/goblin/ and kw>/fly/ nothing, as no name holds t= or kw
-// and fly (Nov 27, 2026; LOC-167).
 describe("a type line or text word with a comparison it doesn't take, then no value or a pattern", () => {
   it("is the name word of the word and comparison, and the pattern a name word of its own", async () => {
     for (const [text, split, expected] of [
@@ -211,31 +172,20 @@ describe("a type line or text word with a comparison it doesn't take, then no va
       ["t>=/thrinax/ t:lizard", "t>= /thrinax/ t:lizard", []],
       ["kw</thrinax/ t:lizard", "kw /thrinax/ t:lizard", []],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
       expect(await names(split), split).toEqual(expected);
     }
   });
 });
 
-// Scryfall, Oct 31, 2026 (research note §2, "t: and the types Scryfall knows"): a word
-// that names a type Scryfall knows matches that whole type; any other word, or a
-// phrase, matches inside the type line.
 describe("t: with a type Scryfall knows (#101)", () => {
   fixtures.also(async () => {
     await loadPrintings(database, typeWordLines);
   });
 
   it("matches the whole type, not a type that starts with it", async () => {
-    // Scryfall: !Lander t:land include:extras finds nothing, t:lan finds the token.
     expect(await names("t:land include:extras")).not.toContain("Lander");
     expect(await names("t:lan include:extras")).toContain("Lander");
-    // Scryfall: !"Alacrian Jaguar" t:mount and t:moun find it; t:mount gives 32 cards,
-    // t:mountain 43; !"Invasion of Zendikar" t:bat finds nothing.
     expect(await names("t:mount")).toEqual(["Alacrian Jaguar"]);
     expect(await names("t:moun")).toEqual(["Alacrian Jaguar", "Mountain"]);
     expect(await names("t:mountain")).toEqual(["Mountain"]);
@@ -244,16 +194,12 @@ describe("t: with a type Scryfall knows (#101)", () => {
   });
 
   it("doesn't match a known type at the end of a longer word", async () => {
-    // Scryfall: !"Medusa, Inhuman Queen" t:human finds nothing, t:huma finds her.
     expect(await names("t:human")).not.toContain("Medusa, Inhuman Queen");
     expect(await names("t:huma")).toContain("Medusa, Inhuman Queen");
     expect(await names("t:inhuman")).toEqual(["Medusa, Inhuman Queen"]);
   });
 
   it("matches a type only between spaces, but finds Urza's lands with t:urza", async () => {
-    // Scryfall: !"Urza's Mine" t:urza and t:"urza's" find it, though t:bolas doesn't
-    // find Bolas's; !"Urza's Power Plant" t:plant finds nothing, t:power and
-    // t:"power-plant" find it.
     expect(await names("t:bolas include:extras")).toEqual([]);
     expect(await names(`t:"bolas's" include:extras`)).toEqual(["Pools of Becoming"]);
     expect(await names("t:human include:extras")).not.toContain("The Good Time Sleuth");
@@ -295,36 +241,25 @@ describe("t: with a type from each of Scryfall's type catalogs (#432)", () => {
   });
 
   it("matches an artifact type whole", async () => {
-    // Scryfall: !"The Mightstone and Weakstone" t:stone finds nothing, t:ston finds it;
-    // t:stone gives 2 cards, t:ston -t:stone 1 (Nov 14, 2026).
     expect(await names("t:stone")).toEqual(["The Mind Stone"]);
     expect(await names("t:ston")).toEqual(["The Mightstone and Weakstone", "The Mind Stone"]);
   });
 
   it("matches an enchantment type whole", async () => {
-    // Scryfall: t:plan gives 9 cards, the same 9 as t:/\bplan\b/ (Nov 14, 2026).
     expect(await names("t:plan")).toEqual(["Death to Our Enemies"]);
     expect(await names("t:pla")).toContain("Urza's Power Plant");
   });
 
   it("matches a land type whole", async () => {
-    // Scryfall: !"Cheap Ass" t:town finds nothing, t:tow finds it (Nov 14, 2026).
     expect(await names("t:town")).toEqual(["Adventurer's Inn"]);
     expect(await names("t:tow")).toEqual(["Adventurer's Inn", "Cheap Ass"]);
   });
 
   it("matches a spell type whole", async () => {
-    // Scryfall: !"Dictation Quillograph" t:trap finds nothing, t:tra finds it, each
-    // with extras (Nov 14, 2026).
     expect(await names("t:trap include:extras")).toEqual(["Archive Trap"]);
     expect(await names("t:tra include:extras")).toContain("Dictation Quillograph");
   });
 
-  // No real card can show these two: no type line holds a supertype or Siege, the one
-  // battle type, inside a longer word (Scryfall: t:/siege/ -t:siege finds nothing, nor
-  // does the same search for the seven supertypes; with extras, Nov 14, 2026). So the
-  // card is made up, as Lander was to Land before it was printed: Bartizan Bats with a
-  // type line that holds Snow and Siege inside longer words.
   it("matches a supertype and a battle type whole", async () => {
     const bats = typeWordLines.find((line) => line.includes('"name": "Bartizan Bats"'))!;
     const madeUp = {
@@ -334,7 +269,6 @@ describe("t: with a type from each of Scryfall's type catalogs (#432)", () => {
       name: BESIEGER,
       type_line: "Creature — Snowman Besieger",
     };
-    // The fixtures' one Snow card (mh1 224). Scryfall: t:snow gives 107 cards.
     const golem = statManaRuleLines.find((line) => line.includes('"name": "Icehide Golem"'))!;
     await loadPrintings(database, [golem, JSON.stringify(madeUp)]);
     expect(await names("t:sno")).toEqual(["Icehide Golem", BESIEGER]);
@@ -377,23 +311,18 @@ describe("t: with a type the card's rules text gives it (#102)", () => {
   });
 
   it("gives a type only as a whole type, not to part of a word, a phrase or a pattern", async () => {
-    // Scryfall: !"Tajuru Paragon" with t:rog, t:"elf rogue" and t:/wizard/ finds nothing.
     expect(await names("t:rog include:extras")).not.toContain(PARAGON);
     expect(await names(`t:"elf rogue" include:extras`)).not.toContain(PARAGON);
     expect(await names("t:/wizard/ include:extras")).not.toContain(PARAGON);
   });
 
   it("leaves a type the text gives only on a condition, and every creature type", async () => {
-    // Scryfall: !"Phila, Unsealed" t:rebel finds nothing; t:goblin -t:/goblin/ nothing.
     expect(await names("t:rebel include:extras")).toEqual([]);
     expect(await names("t:phyrexian include:extras")).toEqual([]);
     expect(await names("t:goblin -t:/goblin/ include:extras")).toEqual([]);
   });
 
   it("puts such a card in a party and among outlaws", async () => {
-    // Scryfall: is:party and is:outlaw, each without the types in the type line and
-    // without changelings, give these two and Stonework Packbeast and Veteran Adventurer
-    // (Oct 31, 2026).
     const party = "is:party -t:/cleric|rogue|warrior|wizard/ -kw:changeling include:extras";
     const outlaw =
       "is:outlaw -t:/assassin|mercenary|pirate|rogue|warlock/ -kw:changeling include:extras";
@@ -426,7 +355,6 @@ describe("o: (rules text)", () => {
   it("takes a quoted phrase, punctuation and symbols as written", async () => {
     expect(await names('o:"draw a card."')).toEqual(["A Good Day to Die", FIRE_ICE]);
     expect(await names('o:"{T}: add {c}."')).toEqual(["Adarkar Wastes", "Wasteland", WESTVALE]);
-    // Scryfall: o:"flying haste" finds nothing, o:"flying, haste" 104 cards (Oct 30, 2026).
     expect(await names('o:"flying lifelink"')).toEqual([]);
     expect(await names('o:"flying, lifelink"')).toEqual([WESTVALE]);
     // Accents are kept: Scryfall finds Khârn the Betrayer with o:khârn, not o:kharn.
@@ -444,8 +372,6 @@ describe("o: (rules text)", () => {
     expect(await names('o:"modular 1 ("')).toEqual([]);
     // Firebolt: "Flashback {4}{R} (You may cast this card from your graveyard …)"
     expect(await names("o:graveyard")).toEqual([]);
-    // The space before the reminder goes with it (Scryfall: Lightning Runner matches
-    // o:"{e}{e}, then you may pay", Oct 30, 2026).
     expect(await names('o:"Modular 1."')).toEqual([]);
   });
 
@@ -498,8 +424,6 @@ describe("~ in o: and fo: (the card's name)", () => {
   });
 
   it('leaves "this turn" and other words that aren\'t a kind of card', async () => {
-    // Scryfall: o:"this turn" -o:"~" finds 1,102 cards, o:"this creature" -o:"~" none
-    // (Oct 30, 2026). Ethereal Haze: "dealt by creatures this turn".
     expect(await names('o:"by creatures ~"')).toEqual([]);
   });
 
@@ -509,8 +433,6 @@ describe("~ in o: and fo: (the card's name)", () => {
   });
 
   it('matches the part of a name before "of" or "the"', async () => {
-    // Scryfall finds both (Oct 30, 2026): Krydle of Baldur's Gate says "Whenever Krydle
-    // deals combat damage", Phage the Untouchable "Whenever Phage deals combat damage".
     expect(await names('o:"whenever ~ deals combat damage"')).toEqual([
       "Glint-Eye Nephilim",
       "Krydle of Baldur's Gate",
@@ -519,9 +441,6 @@ describe("~ in o: and fo: (the card's name)", () => {
   });
 
   it('doesn\'t match a name holding "." or "!"', async () => {
-    // Scryfall finds neither (Oct 30, 2026): Black Waltz No. 3 says "Black Waltz No. 3
-    // deals 2 damage", Kaboom! "Kaboom! deals damage". Mr. Foxglove, J. Jonah Jameson,
-    // Dr. McCoy and M.O.D.O.K. aren't found by their names either.
     expect(await names('!"Black Waltz No. 3" o:"~ deals"')).toEqual([]);
     expect(await names('!"Kaboom!" o:"~ deals"')).toEqual([]);
     expect(await names('!"Kaboom!" o:"kaboom! deals"')).toEqual(["Kaboom!"]);
@@ -576,13 +495,11 @@ describe("o: and fo: patterns", () => {
   it("can't run from one face into the other", async () => {
     // q38. Westvale Abbey's front makes a token; its back says indestructible.
     expect(await names('!"Westvale Abbey" o:/token(.|\\n)*indestructible/')).toEqual([]);
-    // Within one face a pattern runs across lines (Scryfall finds it, Oct 30, 2026).
     expect(await names('!"Westvale Abbey" o:/token(.|\\n)*untap it/')).toEqual([WESTVALE]);
     expect(await names("o:/targets\\.(.|\\n)*tap target/")).toEqual([]);
   });
 
   it("reads \\b as a word boundary, the same as \\y", async () => {
-    // Firebolt says "Flashback" (Scryfall: !"Firebolt" o:/\bflash\b/ finds nothing).
     expect(await names("o:/\\bflash\\b/")).toEqual(["Agent Venom"]);
     expect(await names("o:/\\yflash\\y/")).toEqual(["Agent Venom"]);
     expect(await names("o:/flash/")).toEqual(["Agent Venom", "Firebolt"]);
@@ -600,8 +517,6 @@ describe("o: and fo: patterns", () => {
   });
 
   it("reads ~ as the card itself", async () => {
-    // Scryfall finds each (Oct 30, 2026): !"Shock" o:/^~ deals/, !"Krydle of Baldur's
-    // Gate" o:/whenever ~ deals/, !"Alirios, Enraptured" o:/^~ enters tapped\.$/.
     expect(await names("o:/^~ deals/")).toEqual([
       "Emeritus of Conflict // Lightning Bolt",
       "Firebolt",
@@ -617,9 +532,6 @@ describe("o: and fo: patterns", () => {
     expect(await names("o:/^~ enters tapped\\.$/")).toEqual([ALIRIOS]);
     // q39: Edgar Markov says "Whenever Edgar attacks".
     expect(await names('!"Edgar Markov" o:/whenever ~ attacks/')).toEqual([]);
-    // In text read for ~, "this creature" is ~ too, so a pattern holding both ~ and
-    // "this creature" can't find it, as on Scryfall: Glint-Eye Nephilim says "Whenever
-    // this creature deals …" and later ": This creature gets +1/+1" (Oct 30, 2026).
     const both = "whenever ~ deals(.|\\n)*";
     expect(await names(`!"Glint-Eye Nephilim" o:/${both}: this creature gets/`)).toEqual([]);
     expect(await names(`!"Glint-Eye Nephilim" o:/${both}: ~ gets/`)).toEqual([
@@ -685,7 +597,7 @@ describe("kw: (keyword abilities)", () => {
   it("reads other letters as part of a known keyword", async () => {
     const result = await find("kw:flyıng t:creature");
     expect(result.warnings).toEqual([]);
-    expect(result.cards.map((card) => card.name)).toEqual([
+    expect(cardNames(result)).toEqual([
       "Black Waltz No. 3",
       "Boltwing Marauder",
       BLOODCASTER,
@@ -701,46 +613,17 @@ describe("kw: (keyword abilities)", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it("ignores a keyword no printing lists, with a warning, and searches the rest, as Scryfall does", async () => {
-    // Scryfall: !"Llanowar Elves" kw:fly finds the card, warning "Unknown keyword
-    // “fly”" (Oct 30, 2026). A part of a keyword is no keyword.
-    for (const text of ["kw:fly", "kw:first", 'kw:"modular 1"', 'keyword:"!"']) {
-      const result = await find(`${text} t:lizard`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Sprouting Thrinax"]);
-      const value = text.slice(text.indexOf(":") + 1).replaceAll('"', "");
-      expect(result.warnings, text).toEqual([
-        {
-          text,
-          kind: "unknown",
-          reason: `unknown keyword "${value}"`,
-          span: { start: 0, end: text.length },
-        },
-      ]);
-    }
-  });
-
-  it("ignores a keyword holding a control character, with a warning", async () => {
-    // Scryfall: kw:fly U+0001 ing finds every card, warning "Unknown keyword “fly U+0001
-    // ing”" (Nov 24, 2026).
-    const text = "kw:fly\x01ing";
-    const result = await find(`${text} t:lizard`);
-    expect(result.cards.map((card) => card.name)).toEqual(["Sprouting Thrinax"]);
-    expect(result.warnings).toEqual([
-      {
-        text,
-        kind: "unknown",
-        reason: 'unknown keyword "fly\x01ing"',
-        span: { start: 0, end: text.length },
-      },
-    ]);
-  });
+  it.each([
+    ["kw:fly", "fly"],
+    ["kw:first", "first"],
+    ['kw:"modular 1"', "modular 1"],
+    ['keyword:"!"', "!"],
+    ["kw:fly\x01ing", "fly\x01ing"],
+  ])("ignores %j, a keyword no printing lists, with a warning, as Scryfall does", (text, value) =>
+    expectIgnoredBefore(text, "unknown", `unknown keyword "${value}"`),
+  );
 
   it("ignores spaces, hyphens and other marks in a keyword, as Scryfall does", async () => {
-    // Scryfall gives kw:firststrike, kw:first_strike and kw:"first-strike" the same 398
-    // cards as kw:"first strike" (Oct 30, 2026).
     const firstStrike = ["Edgar Markov", "Emeritus of Conflict // Lightning Bolt"];
     for (const spelling of [
       'kw:"first strike"',
@@ -748,12 +631,7 @@ describe("kw: (keyword abilities)", () => {
       "kw:first_strike",
       'kw:"First-Strike"',
     ]) {
-      const result = await find(spelling);
-      expect(result.warnings, spelling).toEqual([]);
-      expect(
-        result.cards.map((card) => card.name),
-        spelling,
-      ).toEqual(firstStrike);
+      await expectFinds(spelling, firstStrike);
     }
   });
 
@@ -773,7 +651,7 @@ describe("ft: (flavour text)", () => {
     const card = '!"A Good Day to Die"';
     const valid = await find(`${card} ft:/[æ-z]/`);
     expect(valid.warnings).toEqual([]);
-    expect(valid.cards.map((printing) => printing.name)).toEqual(["A Good Day to Die"]);
+    expect(cardNames(valid)).toEqual(["A Good Day to Die"]);
 
     const invalid = await find(`${card} ft:/[z-æ]/`);
     expect(invalid.warnings).toMatchObject([
@@ -783,7 +661,7 @@ describe("ft: (flavour text)", () => {
         reason: "invalid pattern: invalid character range",
       },
     ]);
-    expect(invalid.cards.map((printing) => printing.name)).toEqual(["A Good Day to Die"]);
+    expect(cardNames(invalid)).toEqual(["A Good Day to Die"]);
   });
 
   it.each(["ft:æther", "ft:/æther/"])(
@@ -808,8 +686,6 @@ describe("ft: (flavour text)", () => {
   });
 
   it("takes flavour:, flavortext: and flavourtext: as ft:", async () => {
-    // Scryfall: t:pest flavour:x, flavortext:x and flavourtext:x give the 2 cards ft:x
-    // does, and flavour:/x/ the 2 ft:/x/ does (Nov 23, 2026).
     expect(await names("flavour:dove")).toEqual(await names("ft:dove"));
     expect(await names("flavortext:DOVE")).toEqual(await names("ft:dove"));
     expect(await names("flavourtext=dove")).toEqual(await names("ft:dove"));
@@ -818,9 +694,6 @@ describe("ft: (flavour text)", () => {
   });
 
   it("takes a word's name with underscores or hyphens anywhere in it", async () => {
-    // Scryfall: t:pest flavor_text:x, flavor-text:x, fla_vor:x, _flavor:x and
-    // flavor-:x give ft:x's 2 cards, and t:pest ty-pe:legendary and t-:legendary
-    // t:legendary's 3 (Nov 23, 2026).
     for (const text of ["flavor_text:dove", "Flavor-Text:dove", "fla_vor:dove", "_flavor:dove"]) {
       expect(await names(text), text).toEqual(await names("ft:dove"));
       expect((await find(text)).warnings, text).toEqual([]);
@@ -831,9 +704,6 @@ describe("ft: (flavour text)", () => {
   });
 
   it("reads a word's name with two hyphens together in it as a name", async () => {
-    // Scryfall reads `--` as an em dash, which no word's name holds: t:pest
-    // flavor--text:x, t--:legendary and __flavor--text__:x find nothing, with no warning,
-    // and t:pest -flavor--text:x gives the 8 Pests (Nov 24, 2026).
     for (const text of ["flavor--text:dove", "t--:creature", "__flavor--text__:dove"]) {
       expect(await names(text), text).toEqual([]);
       expect((await find(text)).warnings, text).toEqual([]);
@@ -842,10 +712,6 @@ describe("ft: (flavour text)", () => {
   });
 
   it("takes a quoted phrase, punctuation and accents as written", async () => {
-    // Scryfall (Oct 30, 2026): Voldaren Bloodcaster matches ft:"weddings? how quaint"
-    // and ft:"weddings?  how quaint", not ft:"weddings how quaint"; Lim-Dûl's Hex
-    // matches ft:"lim-dûl", not ft:"lim-dul"; A Good Day to Die, whose attribution is
-    // on a line of its own, doesn't match ft:"warriors. —klingon".
     expect(await names('ft:"weddings? how quaint"')).toEqual([BLOODCASTER]);
     expect(await names('ft:"weddings?  how quaint"')).toEqual([BLOODCASTER]);
     expect(await names('ft:"weddings how quaint"')).toEqual([]);
@@ -900,10 +766,6 @@ describe("ft: patterns", () => {
   });
 
   it("reads only the front face's flavour text, as Scryfall's do", async () => {
-    // Scryfall (Oct 30, 2026): !"Voldaren Bloodcaster" ft:/doves/, !"Westvale Abbey"
-    // ft:/griselbrand/ and !"Reckless Waif" ft:/purse/ find nothing, though ft:doves,
-    // ft:griselbrand and ft:purse find them by their backs, and !"Reckless Waif"
-    // ft:/alone/ finds it by its front.
     expect(await names('!"Voldaren Bloodcaster" ft:/doves/')).toEqual([]);
     expect(await names('!"Westvale Abbey" ft:/griselbrand/')).toEqual([]);
     // Ulvenwald Captive's front ends "—Nissa Revane", its back says "twisting".
@@ -926,7 +788,6 @@ describe("ft: patterns", () => {
   });
 
   it("reads an adventure card's flavour text, which is on its first face", async () => {
-    // Scryfall (Oct 30, 2026): !"Obyra's Attendants" ft:/shrieked/ finds it.
     await loadPrintings(database, [bonecrusher]);
     expect(await names("ft:/every tale/")).toEqual(["Bonecrusher Giant // Stomp"]);
   });
@@ -943,31 +804,17 @@ describe("ft: patterns", () => {
 });
 
 describe("rules text, keyword and flavour text words", () => {
-  it("ignores what they can't search, with a warning, and search the rest", async () => {
-    for (const [text, kind, reason] of [
-      // PostgreSQL's own words for what's wrong, as on Scryfall (Oct 30, 2026).
-      ["o:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
-      ["fulloracle:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
-      ["flavor:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
-      // Scryfall: "Unknown regular expression keyword “kw”" (Oct 30, 2026).
-      ["kw:/fly/", "unknown", "kw: takes no pattern"],
-    ] as const) {
-      const result = await find(`${text} t:lizard`);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(["Sprouting Thrinax"]);
-      const span = { start: 0, end: text.length };
-      expect(result.warnings, text).toEqual([{ text, kind, reason, span }]);
-    }
-  });
+  it.each([
+    ["o:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
+    ["fulloracle:/[a/", "invalid", "invalid pattern: brackets [] not balanced"],
+    ["flavor:/(/", "invalid", "invalid pattern: parentheses () not balanced"],
+    ["kw:/fly/", "unknown", "kw: takes no pattern"],
+  ])(
+    "ignores %s, which they can't search, with a warning, and search the rest",
+    expectIgnoredBefore,
+  );
 });
 
-// Scryfall (Nov 23, 2026, research note §2, "Quote marks"): a curly quote mark in a
-// value matches the straight one, plain, quoted or in a pattern. With date<2026-11-01,
-// o:don’t t:instant finds the 88 cards o:don't t:instant does, o:"can’t be blocked" the
-// 550 of o:"can't be blocked", o:'has “{t}: add' the 26 of o:'has "{t}: add', and
-// o:donʼt t:instant none; t:urza’s finds the 8 of t:urza's.
 describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
   const KRYDLE = "Krydle of Baldur's Gate";
 
@@ -1011,12 +858,6 @@ describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
   });
 });
 
-// Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): a typed en dash
-// matches the em dash, plain, quoted or in a pattern; and o:, but not fo:, reads a
-// minus sign as a hyphen, anywhere in the text. With date<2026-11-01,
-// o:"landfall – whenever" finds the 185 cards o:"landfall — whenever" does, o:"-3:" 103
-// and o:"−3:" none, fo:"−3:" 103 and fo:"-3:" none; and o:"[-12]: take" finds
-// Ichormoon Gauntlet.
 describe("dashes in t:, o:, fo: and ft: (#598)", () => {
   const EDGAR = "Edgar Markov";
   const KRYDLE = "Krydle of Baldur's Gate";
@@ -1053,8 +894,6 @@ describe("dashes in t:, o:, fo: and ft: (#598)", () => {
   });
 
   it("reads it so for a pattern that holds no hyphen or minus sign of its own", async () => {
-    // Scryfall, with date<2026-11-01 (Nov 24, 2026): o:/\u002d3:/ finds the 103 cards
-    // o:/-3:/ does, and o:/\u22123:/ none.
     expect(await names("o:/\\u002dx: exile/")).toEqual([TAMIYO]);
     expect(await names("o:/\\u2212x: exile/")).toEqual([]);
     expect(await names("fo:/\\u2212x: exile/")).toEqual([TAMIYO]);
@@ -1084,11 +923,6 @@ describe("dashes in t:, o:, fo: and ft: (#598)", () => {
   });
 });
 
-// Scryfall (Nov 24, 2026, research note §2, "Other typed marks"): two hyphens together
-// are an em dash, paired from the left, plain, quoted or in a pattern. With
-// date<2026-11-01, o:"landfall -- whenever" and o:/landfall -- whenever/ find the 185
-// cards o:"landfall — whenever" does; t:dragon o:/---?/ finds the 43 of t:dragon o:"—",
-// and t:dragon o:/[a--]/ 425 cards, as a pattern [a—]; and o:"--3" finds nothing.
 describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
   const EDGAR = "Edgar Markov";
   const KRYDLE = "Krydle of Baldur's Gate";
@@ -1114,10 +948,6 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
   });
 
   it("reads a non-breaking hyphen beside a hyphen as a hyphen, never paired (LOC-27)", async () => {
-    // Scryfall: o:/‑‑?x: exile/, o:/‑-?x: exile/ and o:/-‑?x: exile/ find the 2 cards of
-    // o:/-x: exile/, Tamiyo, Compleated Sage first; t:dragon o:/‑‑?/ finds the 25 with a
-    // hyphen, where o:/---?/ finds the 43 of o:"—"; and o:"eminence ‑‑ whenever" and
-    // o:"‑-x: exile" find nothing (Nov 27, 2026).
     for (const text of [
       "o:/\u2011\u2011?x: exile/",
       "o:/\u2011-?x: exile/",
@@ -1143,7 +973,7 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
 
   it("checks a pattern as it reads it", async () => {
     const result = await find("o:/eminence [a--] whenever/");
-    expect(result.cards.map((card) => card.name)).toEqual([EDGAR]);
+    expect(cardNames(result)).toEqual([EDGAR]);
     expect(result.warnings).toEqual([]);
   });
 
@@ -1155,14 +985,6 @@ describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
   });
 });
 
-// Scryfall (Nov 27, 2026, research note §2, "A backslash in a value"): in t:, o:, fo: and
-// ft:, quoted or not, a `\` makes the character after it plain, and one with nothing after
-// it matches nothing. With date<2026-11-01, o:"dr\aw a card", o:'dr\aw a card', o:"draw\ a
-// card" and o:"\draw a card" find the 2,489 cards of o:"draw a card", o:dr\aw the 3,688 of
-// o:draw, and t:"dra\gon" and t:dra\gon the 428 of t:dragon, where o:"dr\\aw a card" and
-// t:"dra\\gon" find nothing. Magical Hacker, whose flavour text holds `(4|\|` and `/\r3`,
-// is found by ft:"/\\r3", ft:IVI0/\\ and ft:"\\", and not by ft:"/\r3", ft:"/\" or
-// ft:IVI0/\.
 describe("a backslash in t:, o:, fo: and ft: (LOC-37)", () => {
   const HACKER = "Magical Hacker";
   const EDGAR = "Edgar Markov";
@@ -1222,16 +1044,12 @@ describe("a backslash in t:, o:, fo: and ft: (LOC-37)", () => {
   });
 
   it("leaves the marks typed before it to be read as Scryfall reads them", async () => {
-    // Scryfall, with date<2026-11-01: o:"\--" and o:"\–" find the 3,350 cards of o:"—",
-    // and o:"-\-" nothing. Edgar Markov: "Eminence — Whenever you cast …"
     expect(await names(String.raw`o:"eminence \-- whenever"`)).toEqual([EDGAR]);
     expect(await names(String.raw`o:"eminence \– whenever"`)).toEqual([EDGAR]);
     expect(await names(String.raw`o:"eminence -\- whenever"`)).toEqual([]);
   });
 
   it("still reads ~ after it as the card", async () => {
-    // Scryfall: o:"\~ deals 3 damage" date<2026-11-01 finds the 287 cards of
-    // o:"~ deals 3 damage".
     expect(await names(String.raw`o:"\~ deals 2 damage"`)).toEqual(["Firebolt", FIRE_ICE, "Shock"]);
   });
 
@@ -1243,14 +1061,6 @@ describe("a backslash in t:, o:, fo: and ft: (LOC-37)", () => {
   });
 });
 
-// Scryfall reads a type line or text word with any comparison but : and = as the name
-// word of the whole term, the word as typed, the comparison and the value, of which a
-// name word drops the < > and !, the quote marks and the spaces, and keeps an =: after
-// t:creature date<2026-11-01, t>goblin, T>goblin, t>'goblin' and t>"gob lin" give the 6
-// cards of tgoblin, t>"", t<"" and t>"." the 12,053 of t, o>"" 12,222, o>ath 14 (Gideon
-// the Oathless among them), fo>g 12, kw>"" 85, ft>"" 881, type>"" 9 and oracle>"" 25;
-// t>="", t>=goblin, t<=goblin, t!=goblin and t!="" find nothing, as no name holds t=;
-// -t>goblin gives 18,282 and -o>"" 6,112, each with no warning (Nov 27, 2026; LOC-138).
 describe("a type line or text word with a comparison it doesn't take", () => {
   it("is the name word of the whole term", async () => {
     for (const [text, expected] of [
@@ -1278,12 +1088,7 @@ describe("a type line or text word with a comparison it doesn't take", () => {
       ['!shock ft>""', []],
       ['!shock -ft>""', ["Shock"]],
     ] as const) {
-      const result = await find(text);
-      expect(
-        result.cards.map((card) => card.name),
-        text,
-      ).toEqual(expected);
-      expect(result.warnings, text).toEqual([]);
+      await expectFinds(text, expected);
     }
   });
 });
