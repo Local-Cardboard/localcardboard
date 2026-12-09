@@ -21,7 +21,7 @@ export function locatedCommandWords(src) {
     let heredocs = [];
     let depth = 0;
     const add = (text, at) => {
-      word ??= { text: "", line: lineAt(at) };
+      word ??= { text: "", line: lineAt(at), start: at };
       word.text += text;
     };
     const endWord = (at) => {
@@ -86,7 +86,9 @@ export function locatedCommandWords(src) {
         add("$()", i);
       } else if (c === "<" || c === ">" || (c === "&" && src[i + 1] === ">")) {
         const op = REDIRECT.exec(src.slice(i))[0];
-        endWord(i);
+        // Unquoted digits just before the operator name the descriptor (2>/dev/null).
+        if (word && !redirect && /^\d+$/.test(src.slice(word.start, i))) word = undefined;
+        else endWord(i);
         i += op.length;
         if (op.startsWith("<")) command.stdin = undefined;
         const delimiter = op.startsWith("<<") && op !== "<<<" && HEREDOC.exec(src.slice(i));
@@ -143,7 +145,7 @@ const WRAPPERS = new Map(
   Object.entries({
     builtin: "",
     command: "",
-    env: "-u --unset -C --chdir -a --argv0 -f --file",
+    env: "-u --unset -C --chdir -a --argv0 -f --file -S --split-string",
     exec: "-a",
     flock: "-w --wait --timeout -E --conflict-exit-code",
     ionice: "-c --class -n --classdata",
@@ -153,7 +155,7 @@ const WRAPPERS = new Map(
     stdbuf: "-i -o -e",
     sudo: "-u -g -C -D -h -p -r -t -U",
     timeout: "-k --kill-after -s --signal",
-    xargs: "-a --arg-file -d --delimiter -E -I -L -n -P",
+    xargs: "-a --arg-file -d --delimiter -E -I -L -n -P -s",
   }).map(([name, flags]) => [name, flags.split(" ")]),
 );
 // The wrappers that take operands before the command they run: a lock file, a duration.
@@ -169,13 +171,28 @@ export function unwrap(words) {
     const name = (words[i] ?? "").replace(/^.*\//, "");
     const flags = WRAPPERS.get(name);
     if (!flags) return { words: words.slice(i) };
-    if (name === "command" && /^-[vV]$/.test(words[i + 1] ?? "")) return { words: [] };
     for (i++; words[i]?.startsWith("-"); i++) {
-      if (words[i] === "--") {
+      const word = words[i];
+      if (word === "--") {
         i++;
         break;
       }
-      if (flags.includes(words[i])) i++;
+      if (name === "command" && /^-[vV]$/.test(word)) return { words: [] };
+      // Short flags end at the first that takes a value: the rest (-k5) or the next word (-iu FOO).
+      const at = word.startsWith("--")
+        ? -1
+        : [...word].findIndex((c, k) => k > 0 && flags.includes(`-${c}`));
+      const flag = at > 0 ? `-${word[at]}` : word;
+      if (!flags.includes(flag)) continue;
+      const value = (at > 0 && word.slice(at + 1)) || words[++i];
+      // env -S splits its value, quotes and all, into the words env reads next.
+      if (flag === "-S" || flag === "--split-string") {
+        words = [
+          ...words.slice(0, i + 1),
+          ...commandWords(value ?? "").flat(),
+          ...words.slice(i + 1),
+        ];
+      }
     }
     const operands = OPERANDS[name] ?? 0;
     i += operands;
