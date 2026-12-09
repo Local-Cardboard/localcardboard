@@ -6,7 +6,9 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { cardName } from "@/db/card-names";
 import { count, rows, type Db } from "@/db/query";
+import { DaemonConnection } from "@/db/search/daemon-connection";
 import { suggest } from "@/db/search/suggest";
+import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
@@ -22,6 +24,17 @@ const FEW_LETTERS = 3;
 const LETTER = /[\p{L}\p{N}]/u;
 // Linux's USER_HZ, the unit of the CPU times in /proc.
 const TICKS_PER_SECOND = 100;
+const HARD_TEXTS = [
+  "of the",
+  "an of",
+  "ion",
+  "the one",
+  "lighnting blot",
+  "briansotrm",
+  "thoguhtsezie",
+  "godzilla king of the monsters",
+];
+const HARD_TEXT_TIMES = 50;
 
 const NEXT = "node_modules/.bin/next";
 const quietNext = { ...process.env, NEXT_TELEMETRY_DISABLED: "1" };
@@ -75,6 +88,91 @@ async function benchTexts(db: Db): Promise<{ texts: BenchText[]; golden: number 
   return {
     texts: [...startOf].map(([text, name]) => ({ text, startOf: name })),
     golden: golden.length,
+  };
+}
+
+type SearchDaemon = NonNullable<ReturnType<typeof getSearchDaemon>>;
+
+export function describeSearchConfig(daemon: SearchDaemon | undefined = getSearchDaemon()): string {
+  if (!daemon) return "Postgres alone (LCB_SEARCH_SOCKET is unset or empty)";
+  const fallback = daemon.fallback === "off" ? "no fallback" : "Postgres as its fallback";
+  return `the search daemon at ${daemon.socket}, with ${fallback}`;
+}
+
+async function daemonServed(socket: string): Promise<number | null> {
+  const connection = new DaemonConnection(socket, () => undefined);
+  try {
+    const reply = await connection.call({ op: "stats" }, 1_000);
+    return reply.ok && typeof reply.served === "number" ? reply.served : null;
+  } catch {
+    return null;
+  } finally {
+    connection.close();
+  }
+}
+
+async function indexScans(db: Db): Promise<number> {
+  await db.execute(sql`SELECT pg_stat_force_next_flush()`);
+  await db.execute(sql`SELECT pg_stat_clear_snapshot()`);
+  const found = await rows<{ scans: string }>(
+    db,
+    sql`SELECT (seq_scan + idx_scan)::text AS scans
+      FROM pg_stat_user_tables WHERE relname = 'card_name_index'`,
+  );
+  return found[0] ? Number(found[0].scans) : 0;
+}
+
+export interface ObservedEngine {
+  line: string;
+  unexpectedFallback: boolean;
+}
+
+export function describeObservedEngine(
+  daemon: SearchDaemon | undefined,
+  before: number | null,
+  after: number | null,
+  pgScans: number,
+  nameAnswers: number,
+): ObservedEngine {
+  const thousands = (n: number) => n.toLocaleString("en-US");
+  if (!daemon) {
+    return {
+      line: `Postgres alone (${thousands(pgScans)} card_name_index scans)`,
+      unexpectedFallback: false,
+    };
+  }
+  if (before === null || after === null) {
+    return {
+      line: `Postgres fallback (daemon at ${daemon.socket} was unreachable; ${thousands(pgScans)} card_name_index scans)`,
+      unexpectedFallback: true,
+    };
+  }
+  if (after <= before) {
+    return {
+      line: `daemon counter did not advance (before ${before}, after ${after}; ${thousands(pgScans)} card_name_index scans)`,
+      unexpectedFallback: true,
+    };
+  }
+  // The before stats call itself increments the daemon's served count by 1.
+  const replies = after - before - 1;
+  if (pgScans > 0) {
+    return {
+      line:
+        replies === 0
+          ? `Postgres fallback (daemon sent 0 replies; ${thousands(pgScans)} card_name_index scans)`
+          : `mixed or incompatible daemon (${thousands(replies)} daemon replies, ${thousands(pgScans)} card_name_index scans)`,
+      unexpectedFallback: true,
+    };
+  }
+  if (replies < nameAnswers) {
+    return {
+      line: `mixed (${thousands(replies)} daemon replies for ${thousands(nameAnswers)} name answers)`,
+      unexpectedFallback: true,
+    };
+  }
+  return {
+    line: `the search daemon (${thousands(replies)} replies observed; 0 card_name_index scans)`,
+    unexpectedFallback: false,
   };
 }
 
@@ -203,6 +301,14 @@ const sendToSuggest =
   (db: Db): Send =>
   async (text) => ({ answer: await suggest(db, text) });
 
+async function timeOne(send: Send, text: string): Promise<{ time: number; outcome: Outcome }> {
+  const start = performance.now();
+  const outcome = await send(text).catch((error: unknown) => ({
+    error: `${JSON.stringify(text)}: ${errorMessage(error)}`,
+  }));
+  return { time: performance.now() - start, outcome };
+}
+
 async function timeRun(
   db: Db,
   kind: Kind,
@@ -219,11 +325,8 @@ async function timeRun(
   const times: number[] = [];
   const outcomes: Outcome[] = [];
   for (const { text } of texts) {
-    const start = performance.now();
-    const outcome = await send(text).catch((error: unknown) => ({
-      error: `${JSON.stringify(text)}: ${errorMessage(error)}`,
-    }));
-    times.push(performance.now() - start);
+    const { time, outcome } = await timeOne(send, text);
+    times.push(time);
     outcomes.push(outcome);
   }
   const wallSeconds = (performance.now() - started) / 1000;
@@ -255,10 +358,10 @@ async function timeRun(
 
 const lateAnswers = (run: Run) => run.outcomes.filter((outcome) => "late" in outcome).length;
 
-const errorsOf = (run: Run) =>
+const errorsOf = (run: Pick<Run, "outcomes">) =>
   run.outcomes.flatMap((outcome) => ("error" in outcome ? [outcome.error] : []));
 
-function nearestRankPercentile({ times }: Run, p: number): number {
+function nearestRankPercentile({ times }: Pick<Run, "times">, p: number): number {
   const sorted = [...times].sort((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
 }
@@ -277,6 +380,7 @@ function runLine(number: number, run: Run): string {
     run.kind.padEnd(6),
     ms(nearestRankPercentile(run, 50)).padStart(6),
     ms(nearestRankPercentile(run, 95)).padStart(6),
+    ms(nearestRankPercentile(run, 99)).padStart(6),
     ms(nearestRankPercentile(run, 100)).padStart(7),
     ms(run.times[0]!).padStart(7),
     String(lateAnswers(run)).padStart(4),
@@ -296,7 +400,8 @@ function summaryLine(kind: Kind, runs: readonly Run[]): string {
   const at = (p: number) => ofKind.map((run) => nearestRankPercentile(run, p));
   const spread = (values: number[]) =>
     `${ms(median(values))} ms (${ms(Math.min(...values))} to ${ms(Math.max(...values))})`;
-  return `  ${kind.padEnd(6)}  p50 ${spread(at(50))}, p95 ${spread(at(95))}`;
+  const cells = [50, 95, 99].map((p) => `p${p} ${spread(at(p))}`).concat(`max ${spread(at(100))}`);
+  return `  ${kind.padEnd(6)}  ${cells.join(", ")}`;
 }
 
 function printSummary(label: string, runs: readonly Run[]): void {
@@ -304,6 +409,48 @@ function printSummary(label: string, runs: readonly Run[]): void {
   const counted = count === 1 ? "1 run" : `${count} runs`;
   console.log(`\nmedian of ${counted} (range)${label}:`);
   for (const kind of ["cold", "warm", "direct"] as const) console.log(summaryLine(kind, runs));
+}
+
+interface HardText {
+  text: string;
+  times: number[];
+  outcomes: Outcome[];
+}
+
+async function timeHardTextsInRounds(send: Send): Promise<HardText[]> {
+  const hard: HardText[] = HARD_TEXTS.map((text) => ({ text, times: [], outcomes: [] }));
+  for (let round = 0; round < HARD_TEXT_TIMES; round++) {
+    for (const { text, times, outcomes } of hard) {
+      const { time, outcome } = await timeOne(send, text);
+      times.push(time);
+      outcomes.push(outcome);
+    }
+  }
+  return hard;
+}
+
+function describeAnswer(outcome: Outcome): string {
+  if (!("answer" in outcome)) return "error" in outcome ? outcome.error : "a late answer";
+  const { answer } = outcome;
+  if (answer.mode === "syntax") return "search syntax";
+  const [first] = answer.names;
+  if (!first) return "no names";
+  const names = answer.names.length === 1 ? "1 name" : `${answer.names.length} names`;
+  const confident = answer.confident ? ", confident" : "";
+  return `${names}, first ${first.name} (${first.tier}${confident})`;
+}
+
+function printHardTexts(hard: readonly HardText[]): void {
+  const width = Math.max(...hard.map(({ text }) => JSON.stringify(text).length)) + 2;
+  const header = ["   p50", "   p95", "   p99", "    max", "  answer"].join("");
+  console.log(`\n${HARD_TEXT_TIMES} times each hard text, straight to suggest, in ms:`);
+  console.log(`  ${"text".padEnd(width)}${header}`);
+  for (const timed of hard) {
+    const cells = [50, 95, 99].map((p) => ms(nearestRankPercentile(timed, p)).padStart(6));
+    const max = ms(nearestRankPercentile(timed, 100)).padStart(7);
+    const label = JSON.stringify(timed.text).padEnd(width);
+    console.log(`  ${label}${cells.join("")}${max}  ${describeAnswer(timed.outcomes[0]!)}`);
+  }
 }
 
 interface Checks {
@@ -371,8 +518,10 @@ function readRuns(): number {
 async function main(): Promise<number> {
   const runCount = readRuns();
   const db = getDb();
+  const daemon = getSearchDaemon();
   try {
     console.log(`database ${await describeDatabase(db)}`);
+    console.log(`search   configured: ${describeSearchConfig(daemon)}`);
     const { texts, golden } = await benchTexts(db);
     const starts = texts.length - golden;
     console.log(
@@ -380,9 +529,11 @@ async function main(): Promise<number> {
     );
     console.log(`machine  ${availableParallelism()} cores`);
     build();
+    const servedBefore = daemon ? await daemonServed(daemon.socket) : null;
+    const scansBefore = await indexScans(db);
     const runs: Run[] = [];
-    const header = ["run", "kind  ", "   p50", "   p95", "    max", "  first", "late", "errors"]
-      .concat(["load average   ", " busy", "server", "postgres", "bench", "wall s"])
+    const header = ["run", "kind  ", "   p50", "   p95", "   p99", "    max", "  first", "late"]
+      .concat(["errors", "load average   ", " busy", "server", "postgres", "bench", "wall s"])
       .join("  ");
     console.log(`\ntimes in ms, CPU in s\n${header}`);
     for (let number = 1; number <= runCount; number++) {
@@ -408,6 +559,21 @@ async function main(): Promise<number> {
     const fewCount = few.filter(Boolean).length;
     printSummary(` for the ${fewCount} texts under ${FEW_LETTERS} letters`, timesOf(true));
     printSummary(` for the other ${texts.length - fewCount}`, timesOf(false));
+    const hard = await timeHardTextsInRounds(sendToSuggest(db));
+    const servedAfter = daemon ? await daemonServed(daemon.socket) : null;
+    const scansAfter = await indexScans(db);
+    printHardTexts(hard);
+
+    const nameAnswers = [...runs, ...hard]
+      .flatMap((part) => part.outcomes)
+      .filter((outcome) => "answer" in outcome && outcome.answer.mode === "name").length;
+    const observed = describeObservedEngine(
+      daemon,
+      servedBefore,
+      servedAfter,
+      Math.max(0, scansAfter - scansBefore),
+      nameAnswers,
+    );
 
     const cardNames = new Set(
       (
@@ -418,10 +584,11 @@ async function main(): Promise<number> {
       ).map(({ name }) => name),
     );
     const checks = check(texts, runs, cardNames);
-    const errors = runs.flatMap(errorsOf);
+    const errors = [...runs, ...hard].flatMap(errorsOf);
     const late = runs.reduce((sum, run) => sum + lateAnswers(run), 0);
     console.log("\nchecks:");
     for (const line of [
+      `  answered by: ${observed.line}`,
       ...listed("errors", errors),
       `  late answers: ${late}`,
       ...listed("answers differing from suggest's", checks.differing),
@@ -446,16 +613,19 @@ async function main(): Promise<number> {
       late +
       checks.differing.length +
       checks.notCards.length +
-      checks.badStarts.length;
+      checks.badStarts.length +
+      (observed.unexpectedFallback ? 1 : 0);
     return failed === 0 ? 0 : 1;
   } finally {
     await db.$client.end();
   }
 }
 
-try {
-  process.exitCode = await main();
-} catch (error) {
-  console.error(`bench:suggest: ${errorMessage(error)}`);
-  process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    console.error(`bench:suggest: ${errorMessage(error)}`);
+    process.exitCode = 1;
+  }
 }

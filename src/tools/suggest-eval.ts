@@ -34,53 +34,100 @@ export const GROUPS = {
   "or-names": "a text with the word or in it, a name when it matches a card's, else search syntax",
 } as const;
 
-type Group = keyof typeof GROUPS;
+export const ADVERSARIAL_GROUPS = {
+  exact: "a whole name, from staples and basic lands to the shortest and longest names",
+  "prefix-early": "the first few letters of a name",
+  "shared-family": "a name many cards start with, such as a character's",
+  "leading-the": "a name that starts with The, typed without it",
+  "word-skip": "the start of some words of a name, with the words between left out",
+  "out-of-order": "the words of a name in another order",
+  infix: "the middle of a word of a name",
+  "typo-short": "a short name with one letter wrong, missing, extra or swapped",
+  "typo-single": "a name with one letter wrong, missing, extra or swapped",
+  "typo-multi": "a hard name with two to four letters wrong",
+  phonetic: "a name spelled the way it sounds",
+  british: "a name with British spelling, such as defence or armour",
+  "prefix-typo": "the start of a name with a typo in it",
+  "space-typo": "a name with a space left out or put in, with or without a typo",
+  "skip-and-typo": "some words of a name, with words left out and a typo",
+  "keyboard-typo": "a name with a letter from a key beside the right one",
+  "flavor-and-printed": "a card's flavor name, or its Universes Within name",
+  "punctuation-accents": "a name with its punctuation or accents left out or typed",
+  "split-dfc-room-omen": "one face or half of a card with two, or both, with or without a typo",
+  "initials-acronyms": "the first letters of a name's words, such as wog for Wrath of God",
+  "syntax-and-or": "search syntax, and names with the word or in them",
+  "never-suggested-and-garbage": "text that is no card's name, or the name of an extra",
+  "toddler-garble": "a name with many letters wrong, missing or swapped across its words",
+} as const;
 
-const GROUP_NAMES = Object.keys(GROUPS) as [Group, ...Group[]];
+type Groups = Readonly<Record<string, string>>;
 
-const shared = {
-  text: z.string().min(1),
-  group: z.enum(GROUP_NAMES),
-  heldOut: z.literal(true).optional(),
-};
+interface Suite {
+  file: string;
+  groups: Groups;
+}
 
-const entrySchema = z.discriminatedUnion("mode", [
-  z.strictObject({
-    ...shared,
-    mode: z.literal("syntax"),
-    name: z.null(),
-    confident: z.literal(false),
-  }),
-  z
-    .strictObject({
+const SUITES = {
+  golden: { file: "suggest-golden.json", groups: GROUPS },
+  adversarial: { file: "suggest-adversarial.json", groups: ADVERSARIAL_GROUPS },
+} satisfies Record<string, Suite>;
+
+export type SuiteName = keyof typeof SUITES;
+
+const SUITE_NAMES = Object.keys(SUITES) as SuiteName[];
+
+function entrySchema(groups: Groups) {
+  const shared = {
+    text: z.string().min(1),
+    group: z.enum(Object.keys(groups) as [string, ...string[]]),
+    heldOut: z.literal(true).optional(),
+  };
+  return z.discriminatedUnion("mode", [
+    z.strictObject({
       ...shared,
-      mode: z.literal("name"),
-      name: z.string().min(1).nullable(),
-      confident: z.union([z.boolean(), z.literal("either")]),
-      neverSuggested: z.array(z.string().min(1)).min(1).optional(),
-    })
-    .refine((entry) => entry.name !== null || entry.confident === false, {
-      message: "an entry meaning no one card can't be confident",
+      mode: z.literal("syntax"),
+      name: z.null(),
+      confident: z.literal(false),
     }),
-]);
-
-export type GoldenEntry = z.infer<typeof entrySchema>;
-
-export function readGoldenList(value: unknown): GoldenEntry[] {
-  return z.array(entrySchema).parse(value);
+    z
+      .strictObject({
+        ...shared,
+        mode: z.literal("name"),
+        name: z.string().min(1).nullable(),
+        acceptableNames: z.array(z.string().min(1)).min(2).optional(),
+        confident: z.union([z.boolean(), z.literal("either")]),
+        neverSuggested: z.array(z.string().min(1)).min(1).optional(),
+      })
+      .refine((entry) => entry.name !== null || entry.confident === false, {
+        message: "an entry meaning no one card can't be confident",
+      })
+      .refine(
+        ({ name, acceptableNames }) =>
+          acceptableNames === undefined || (name !== null && acceptableNames.includes(name)),
+        { message: "an entry's acceptable names include its name" },
+      ),
+  ]);
 }
 
-const GOLDEN_LIST = new URL("../../test/fixtures/suggest-golden.json", import.meta.url);
+export type EvalEntry = z.infer<ReturnType<typeof entrySchema>>;
 
-export async function loadGoldenList(): Promise<GoldenEntry[]> {
-  return readGoldenList(JSON.parse(await readFile(GOLDEN_LIST, "utf8")));
+export function readList(suite: SuiteName, value: unknown): EvalEntry[] {
+  return z.array(entrySchema(SUITES[suite].groups)).parse(value);
 }
+
+export async function loadList(suite: SuiteName): Promise<EvalEntry[]> {
+  const list = new URL(`../../test/fixtures/${SUITES[suite].file}`, import.meta.url);
+  return readList(suite, JSON.parse(await readFile(list, "utf8")));
+}
+
+export const loadGoldenList = () => loadList("golden");
 
 export type Suggest = (text: string) => Promise<SuggestResponse>;
 
 interface Outcome {
-  entry: GoldenEntry;
+  entry: EvalEntry;
   rank: number | null;
+  empty: boolean;
   confident: boolean;
   modeRight: boolean;
   keptOut: boolean;
@@ -135,24 +182,50 @@ interface Score {
 
 export interface Scores extends Record<ScoreName, Score> {
   entries: number;
+  emptyOnNamed: number;
 }
 
-export interface Report {
+export interface Report<G extends string> {
+  all: Scores;
   tuning: Scores;
   heldOut: Scores;
-  byGroup: Record<Group, Scores>;
+  byGroup: Record<G, Scores>;
 }
 
-function neverSuggested(entry: GoldenEntry): string[] {
+const FULL_MARKS = 1;
+
+const COMPOSITE_WEIGHTS = {
+  top1: 0.4,
+  meanReciprocalRank: 0.2,
+  recallAt5: 0.15,
+  confidentCoverage: 0.15,
+  confidentPrecision: 0.1,
+} satisfies Partial<Record<ScoreName, number>>;
+
+export function compositeScore(scores: Scores): number {
+  return (Object.keys(COMPOSITE_WEIGHTS) as (keyof typeof COMPOSITE_WEIGHTS)[]).reduce(
+    (sum, score) => sum + COMPOSITE_WEIGHTS[score] * (scores[score].value ?? FULL_MARKS),
+    0,
+  );
+}
+
+function rightNames(entry: EvalEntry): string[] {
+  if (entry.mode === "syntax" || entry.name === null) return [];
+  return entry.acceptableNames ?? [entry.name];
+}
+
+function neverSuggested(entry: EvalEntry): string[] {
   return entry.mode === "name" ? (entry.neverSuggested ?? []) : [];
 }
 
-function outcomeOf(entry: GoldenEntry, answer: SuggestResponse): Outcome {
+function outcomeOf(entry: EvalEntry, answer: SuggestResponse): Outcome {
   const names = answer.mode === "name" ? answer.names.map(({ name }) => name) : [];
-  const index = entry.name === null ? -1 : names.indexOf(entry.name);
+  const right = rightNames(entry);
+  const index = names.findIndex((name) => right.includes(name));
   return {
     entry,
     rank: index === -1 ? null : index + 1,
+    empty: names.length === 0,
     confident: answer.mode === "name" && answer.confident,
     modeRight: answer.mode === entry.mode,
     keptOut: !neverSuggested(entry).some((name) => names.includes(name)),
@@ -169,28 +242,33 @@ function scoresOf(outcomes: Outcome[]): Scores {
       { value: scored.length === 0 ? null : total / scored.length, of: scored.length },
     ];
   });
-  return { entries: outcomes.length, ...(Object.fromEntries(scores) as Record<ScoreName, Score>) };
+  return {
+    entries: outcomes.length,
+    emptyOnNamed: outcomes.filter((outcome) => namesACard(outcome) && outcome.empty).length,
+    ...(Object.fromEntries(scores) as Record<ScoreName, Score>),
+  };
 }
 
-export async function scoreSuggest(
-  entries: readonly GoldenEntry[],
+export async function scoreSuggest<G extends string>(
+  entries: readonly EvalEntry[],
   suggest: Suggest,
-): Promise<Report> {
+  groups: Readonly<Record<G, string>>,
+): Promise<Report<G>> {
   const outcomes: Outcome[] = [];
   for (const entry of entries) outcomes.push(outcomeOf(entry, await suggest(entry.text)));
   const tuning = outcomes.filter(({ entry }) => !entry.heldOut);
-  const byGroup = GROUP_NAMES.map((group): [Group, Scores] => [
+  const byGroup = (Object.keys(groups) as G[]).map((group): [G, Scores] => [
     group,
     scoresOf(tuning.filter(({ entry }) => entry.group === group)),
   ]);
   return {
+    all: scoresOf(outcomes),
     tuning: scoresOf(tuning),
     heldOut: scoresOf(outcomes.filter(({ entry }) => entry.heldOut)),
-    byGroup: Object.fromEntries(byGroup) as Record<Group, Scores>,
+    byGroup: Object.fromEntries(byGroup) as Record<G, Scores>,
   };
 }
 
-const LABEL_WIDTH = Math.max(...GROUP_NAMES.map((group) => group.length)) + 2;
 const CELL_WIDTH = 11;
 
 function cell(score: ScoreName, { value }: Score): string {
@@ -218,21 +296,27 @@ const COLUMNS: Column[] = [
   scoreColumn("confidentCoverage"),
   scoreColumn("mode"),
   scoreColumn("keptOut"),
+  { label: "empty", cell: ({ emptyOnNamed }) => String(emptyOnNamed) },
+  { label: "composite", cell: (scores) => compositeScore(scores).toFixed(4) },
 ];
 
-function row(label: string, scores: Scores): string {
-  const cells = COLUMNS.map((column) => column.cell(scores).padStart(CELL_WIDTH));
-  return label.padEnd(LABEL_WIDTH) + cells.join("");
-}
-
-function formatReport(report: Report): string[] {
+function formatReport<G extends string>(
+  report: Report<G>,
+  groups: Readonly<Record<G, string>>,
+): string[] {
+  const names = Object.keys(groups) as G[];
+  const labelWidth = Math.max(...names.map((group) => group.length)) + 2;
+  const row = (label: string, scores: Scores) =>
+    label.padEnd(labelWidth) +
+    COLUMNS.map((column) => column.cell(scores).padStart(CELL_WIDTH)).join("");
   return [
-    " ".repeat(LABEL_WIDTH) + COLUMNS.map(({ label }) => label.padStart(CELL_WIDTH)).join(""),
+    " ".repeat(labelWidth) + COLUMNS.map(({ label }) => label.padStart(CELL_WIDTH)).join(""),
     row("tuning", report.tuning),
     row("held out", report.heldOut),
+    row("all entries", report.all),
     "",
     "Tuning entries by group:",
-    ...GROUP_NAMES.map((group) => row(`  ${group}`, report.byGroup[group])),
+    ...names.map((group) => row(`  ${group}`, report.byGroup[group])),
   ];
 }
 
@@ -241,12 +325,15 @@ interface NameProblem {
   problem: string;
 }
 
+// A reversible card's printing names the card on both sides, as Sol Ring // Sol Ring.
+const facesOnce = (name: string) => [...new Set(name.split(" // "))].join(" // ");
+
 async function searchShowsCardNamed(db: Db, name: string): Promise<boolean> {
   const quoted = name.replace(/["\\]/g, "\\$&");
   const text = `!"${quoted}" include:unstocked`;
   const result = await search(db, { text });
   if (!result.ok) throw new Error(`${text} was refused: ${result.message}`);
-  return result.cards.some((card) => card.name === name);
+  return result.cards.some((card) => facesOnce(card.name) === name);
 }
 
 async function printingNamed(db: Db, name: string): Promise<boolean> {
@@ -254,12 +341,14 @@ async function printingNamed(db: Db, name: string): Promise<boolean> {
   return (await count(db, named)) > 0;
 }
 
-export async function checkNames(db: Db, entries: readonly GoldenEntry[]): Promise<NameProblem[]> {
+export async function checkNames(db: Db, entries: readonly EvalEntry[]): Promise<NameProblem[]> {
   const problems: NameProblem[] = [];
   for (const entry of entries) {
     const { text } = entry;
-    if (entry.name !== null && !(await searchShowsCardNamed(db, entry.name))) {
-      problems.push({ text, problem: `search shows no card named ${entry.name}` });
+    for (const name of rightNames(entry)) {
+      if (!(await searchShowsCardNamed(db, name))) {
+        problems.push({ text, problem: `search shows no card named ${name}` });
+      }
     }
     for (const name of neverSuggested(entry)) {
       if (await searchShowsCardNamed(db, name)) {
@@ -351,13 +440,13 @@ function textList(values: readonly string[]) {
   return sql`SELECT jsonb_array_elements_text(${JSON.stringify(values)}::text::jsonb)`;
 }
 
-async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
+async function writeCards(db: Db, entries: readonly EvalEntry[]) {
   const answered = new Set<string>();
   for (const entry of entries) {
     for (const key of await cardsAnswerReads(db, entry.text)) answered.add(key);
   }
   const keys = textList([...answered]);
-  const names = textList(entries.flatMap(({ name }) => (name === null ? [] : [name])));
+  const names = textList(entries.flatMap(rightNames));
   const never = textList(entries.flatMap(neverSuggested));
   const faces = sql`SELECT ${cardName.face} FROM ${cardName} WHERE ${cardName.cardKey}::text IN (${keys})`;
   const cards = sql`SELECT ${cardName.cardKey} FROM ${cardName}
@@ -391,35 +480,55 @@ async function writeCards(db: Db, entries: readonly GoldenEntry[]) {
   return { printings: lines.length, sets: sets.length };
 }
 
+async function printNameProblems(db: Db, entries: readonly EvalEntry[]): Promise<number> {
+  const problems = await checkNames(db, entries);
+  for (const { text, problem } of problems) console.log(`${JSON.stringify(text)}: ${problem}`);
+  const checked = entries.flatMap((entry) => [...rightNames(entry), ...neverSuggested(entry)]);
+  console.log(`${checked.length} names checked, ${problems.length} problems`);
+  return problems.length;
+}
+
+function readSuites(suite: string, writeCards: boolean): SuiteName[] {
+  if (writeCards && suite !== "golden") {
+    throw new TypeError(
+      "--write-cards writes the golden list's test cards; it takes no other --suite",
+    );
+  }
+  if (suite === "all") return SUITE_NAMES;
+  const named = SUITE_NAMES.find((name) => name === suite);
+  if (named) return [named];
+  throw new TypeError(`--suite takes golden, adversarial or all, not ${suite}`);
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
+      suite: { type: "string", default: "golden" },
       "check-names": { type: "boolean", default: false },
       "write-cards": { type: "boolean", default: false },
     },
   });
-  const entries = await loadGoldenList();
-  const heldOut = entries.filter((entry) => entry.heldOut).length;
-  console.log(`${entries.length} entries, ${heldOut} held out (test/fixtures/suggest-golden.json)`);
+  const suites = readSuites(values.suite, values["write-cards"]);
   const db = getDb();
   try {
-    if (values["write-cards"]) {
-      const written = await writeCards(db, entries);
-      console.log(`${written.printings} printings and ${written.sets} sets written`);
-      return 0;
+    let problems = 0;
+    for (const [place, suite] of suites.entries()) {
+      if (place > 0) console.log("");
+      const { file, groups }: Suite = SUITES[suite];
+      const entries = await loadList(suite);
+      const heldOut = entries.filter((entry) => entry.heldOut).length;
+      console.log(`${entries.length} entries, ${heldOut} held out (test/fixtures/${file})`);
+      if (values["write-cards"]) {
+        const written = await writeCards(db, entries);
+        console.log(`${written.printings} printings and ${written.sets} sets written`);
+      } else if (values["check-names"]) {
+        problems += await printNameProblems(db, entries);
+      } else {
+        const report = await scoreSuggest(entries, (text) => suggest(db, text), groups);
+        console.log(formatReport(report, groups).join("\n"));
+      }
     }
-    if (!values["check-names"]) {
-      console.log(
-        formatReport(await scoreSuggest(entries, (text) => suggest(db, text))).join("\n"),
-      );
-      return 0;
-    }
-    const problems = await checkNames(db, entries);
-    for (const { text, problem } of problems) console.log(`${JSON.stringify(text)}: ${problem}`);
-    const checked =
-      entries.filter(({ name }) => name !== null).length + entries.flatMap(neverSuggested).length;
-    console.log(`${checked} names checked, ${problems.length} problems`);
-    return problems.length === 0 ? 0 : 1;
+    return problems === 0 ? 0 : 1;
   } finally {
     await db.$client.end();
   }

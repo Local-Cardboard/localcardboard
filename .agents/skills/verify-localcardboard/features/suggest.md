@@ -10,13 +10,13 @@ While a player types a card's name, Local Cardboard suggests up to 10 card names
 - `suggest-or-name` treats a name that contains "or" as a name.
 - `suggest-syntax` gives no names for search syntax.
 - `suggest-endpoint` serves the same names as JSON at `/api/suggest?q=<text>`, cached for an hour.
-- `suggest-eval` scores the suggestions on the golden list of typed names.
+- `suggest-eval` scores the suggestions on the golden list of typed names, and on the adversarial list of harder ones.
 
 ## How to get to it (user POV)
 
 - Run `npm run suggest -- '<text>'` in the checkout.
 - Open `/api/suggest?q=<text>` on the dev site.
-- Run `npm run eval:suggest` for the scores.
+- Run `npm run eval:suggest` for the scores. Add `-- --suite adversarial` for the adversarial list, or `-- --suite all` for both.
 
 ## Driving it with lcb-verify
 
@@ -32,13 +32,14 @@ Preconditions:
 - **Search syntax.** Run `$V run suggest-syntax -- npm run -s suggest -- t:goblin`, then `$V run suggest-or-syntax -- npm run -s suggest -- 'bolt or shock'`. Expect `"t:goblin" is search syntax: no names` and `"bolt or shock" is search syntax: no names`.
 - **Endpoint names.** Run `$V run endpoint-typo -- curl -s -i 'http://127.0.0.1:<port>/api/suggest?q=lightnig%20bolt'`. Expect `HTTP/1.1 200 OK`, `cache-control: public, max-age=3600`, `content-type: application/json`, and a body that starts `{"mode":"name","query":"lightnig bolt","names":[{"name":"Lightning Bolt","face":"Lightning Bolt",` and ends `"confident":true}`.
 - **Endpoint syntax and empty text.** Run `$V run endpoint-syntax -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=t:goblin'`. Expect `{"mode":"syntax","query":"t:goblin"}`. Run `$V run endpoint-empty -- curl -s 'http://127.0.0.1:<port>/api/suggest?q='`. Expect `{"mode":"name","query":"","names":[],"confident":false}`.
-- **Scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Expect exit 0, a line with the entry and held-out counts, a `tuning` row, a `held out` row and a row for each group. Each score is at least its floor in `test/suggest-eval.test.ts`. On Dec 7, 2026 the tuning row read top-1 98.4%, recall@5 100.0%, MRR 0.992 and 95 confident.
-- **Golden names.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names`. Expect exit 0 and a count of names checked with 0 problems.
+- **Scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Expect exit 0, a line with the entry and held-out counts, a `tuning` row, a `held out` row, an `all entries` row and a row for each group. Each score is at least its floor in `test/suggest-eval.test.ts`. On Dec 7, 2026 the tuning row read top-1 98.4%, recall@5 100.0%, MRR 0.992 and 95 confident.
+- **Adversarial scores.** Run `$V run eval-adversarial -- npm run -s eval:suggest -- --suite adversarial`. Expect exit 0, `637 entries, 190 held out (test/fixtures/suggest-adversarial.json)`, the same three rows and a row for each of its 23 groups. On Dec 9, 2026 the `all entries` row read top-1 99.0%, recall@5 99.8%, precision 99.8%, empty 0 and composite 0.9931, through the daemon and on Postgres alike.
+- **Names in the lists.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names --suite all`. Expect exit 0 and, for each list, a count of names checked with 0 problems.
 
 ## Gotchas
 
 - `eval:suggest` scores the database it is pointed at. Its scores mean something only on the full card data, such as the run's copy.
-- `eval:suggest -- --write-cards` rewrites the test cards in `test/fixtures/`. Run it only to refresh them after changing the golden list or the ranking.
+- `eval:suggest -- --write-cards` rewrites the test cards in `test/fixtures/`. Run it only to refresh them after changing the golden list or the ranking. It takes only the golden list.
 - A browser or a proxy can answer a repeated `/api/suggest` query from its cache for an hour. `curl` never does.
 - The endpoint gives up after 200 ms and then answers no names with `cache-control: no-store`. Run a query that came back that way again before you report it.
-- Time the endpoint only on a production build, with `npm run bench:suggest`. The dev site compiles routes on first use.
+- Time the endpoint only on a production build, with `npm run bench:suggest`. The dev site compiles routes on first use. `bench:suggest` prints which search path answered, then p50, p95, p99 and max for each kind of run, and the times of a few hard texts sent straight to suggest.
