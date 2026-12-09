@@ -31,6 +31,8 @@ describe("isTestCommand", () => {
       "xargs -s 100 npm test",
       "busybox sh -c 'npm test'",
       'env --split-string="npm test"',
+      'env -S "npm\\_test"',
+      "$'n\\x70m' test",
       "cat <<EOF\n$(npm test)\nEOF",
       "cat <<-EOF\n\t`npx vitest run`\n\tEOF",
       "bash -c 'cat <<EOF\n$(npm test)\nEOF'",
@@ -46,6 +48,7 @@ describe("isTestCommand", () => {
       "command -p -v npm test",
       "busybox ls",
       'env --split-string="npm run search bolt"',
+      "env --version npm test",
       "cat <<'EOF'\n$(npm test)\nEOF",
       "cat <<EOF\n\\$(npm test)\nEOF",
       "cat <<EOF\nnpm test\nEOF",
@@ -100,6 +103,14 @@ describe("isTestArgv", () => {
       ["env", "FOO=1", "/bin/bash", "-lc", "timeout 60 npm test"],
       ["busybox", "sh", "-c", "npm test"],
       ["env", "--split-string=npm test"],
+      ["env", "-S", "npm\\_test"],
+      ["env", "-iS", "FOO=1\\_npm\\_test"],
+      ["bash", "-c", "$'n\\x70m' test"],
+      ["bash", "-c", "$'n\\160m' test"],
+      ["bash", "-c", "$'n\\u0070m' test"],
+      ["bash", "-c", "$'n\\U00000070m' test"],
+      ["bash", "-c", "$'npm\\x00extra' test"],
+      ["bash", "-c", '$"npm" test'],
       ["bash", "-c", "cat <<EOF\n$(npm test)\nEOF"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(true);
@@ -130,6 +141,10 @@ describe("isTestArgv", () => {
       ["command", "-p", "-v", "npm", "test"],
       ["busybox", "ls"],
       ["env", "--split-string=npm run search bolt"],
+      ["env", "--version", "npm", "test"],
+      ["env", "--help", "npm", "test"],
+      ["env", "-S", "echo hi\\cnpm test"],
+      ["env", "-S", "'npm\\_test'"],
       ["bash", "-c", "cat <<'EOF'\n$(npm test)\nEOF"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(false);

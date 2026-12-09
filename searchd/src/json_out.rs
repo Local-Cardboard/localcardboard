@@ -100,9 +100,9 @@ mod tests {
             )),
             r#""12345678-9abc-def0-0102-030405060708""#
         );
-        assert_eq!(text(|o| float(o, 0.3)), "0.3");
-        assert_eq!(text(|o| float(o, 0.42857143)), "0.42857143");
-        assert_eq!(text(|o| float(o, 4.5)), "4.5");
+        assert_eq!(text(|o| float(o, 0.3_f32)), "0.3");
+        assert_eq!(text(|o| float(o, 0.42857143_f32)), "0.42857143");
+        assert_eq!(text(|o| float(o, 4.5_f64)), "4.5");
         assert_eq!(text(|o| iso_day(o, 0)), r#""1970-01-01""#);
         assert_eq!(text(|o| iso_day(o, 20_429)), r#""2025-12-07""#);
         assert_eq!(text(|o| iso_day(o, -1)), r#""1969-12-31""#);
