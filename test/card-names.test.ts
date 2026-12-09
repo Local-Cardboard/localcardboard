@@ -57,6 +57,7 @@ const japaneseRing = editedLine(lineNamed("Sol Ring"), 10, {
 });
 
 const boltReprint = editedLine(lineNamed("Lightning Bolt"), 11, { set: "2xm" });
+const nullFacesBolt = editedLine(lineNamed("Lightning Bolt"), 17, { card_faces: null });
 const gameChanger = editedLine(lineNamed("Dockside Extortionist"), 12, { game_changer: true });
 
 // EDHREC ranks no basic land.
@@ -383,6 +384,11 @@ describe("card_name_index", () => {
     expect(await keyed(cardNameMwkey, KEY_KIND.acronym, "jtms")).toEqual([[jace]]);
     const solRing = (await indexedCard("Sol Ring")).rowId;
     expect(await keyed(cardNameMwkey, KEY_KIND.nameDelete, "slring")).toEqual([[solRing]]);
+  });
+
+  it("ignores a printing whose card_faces field is JSON null", async () => {
+    await load([nullFacesBolt]);
+    expect((await indexed()).map(({ face }) => face)).toEqual(["Lightning Bolt"]);
   });
 
   it("fails the import, changing nothing, when the index can't be written", async () => {

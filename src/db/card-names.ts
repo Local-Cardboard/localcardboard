@@ -73,7 +73,7 @@ export async function refreshCardNames(db: Db): Promise<void> {
 
 const shown = sql`${isShown} AND NOT ${extraPrinting}`;
 const flavor = flavorNameOf(cardPrinting);
-const cardFaces = sql`jsonb_array_elements(COALESCE(${cardPrinting.data}->'card_faces', '[]'::jsonb))`;
+const cardFaces = sql`jsonb_array_elements(NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb))`;
 const printedName = sql`${cardPrinting.data}->>'printed_name'`;
 const foldedPrinted = foldName(printedName);
 const foldedAlias = foldName(sql`alias`);
