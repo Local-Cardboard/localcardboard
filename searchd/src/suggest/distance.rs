@@ -157,8 +157,9 @@ fn fits_band(m: usize, n: usize) -> bool {
     n < MOST_BANDED && m < 190
 }
 
-// The full cost in a band around the diagonal (fullWithinBand). It stops once a whole row
-// costs more than most. a and b hold at least one letter, and b fewer than ROW.
+// The full cost in a band around the diagonal (fullWithinBand). It stops once neither
+// this row nor a swap jumping from the previous row can stay within most. a and b hold
+// at least one letter, and b fewer than ROW.
 fn full_within_band<const ROW: usize>(a: &[u8], b: &[u8], most: u32) -> u32 {
     let (m, n) = (a.len(), b.len());
     let diff = m.abs_diff(n);
@@ -186,6 +187,7 @@ fn full_within_band<const ROW: usize>(a: &[u8], b: &[u8], most: u32) -> u32 {
             p1[j] = p1[j - 1] + insert_cost[j];
         }
     }
+    let mut prev_row_min = 0u16;
     {
         let swap = swap_row(a[0]);
         cur[0] = 100;
@@ -201,9 +203,10 @@ fn full_within_band<const ROW: usize>(a: &[u8], b: &[u8], most: u32) -> u32 {
         if j_hi < n {
             cur[j_hi + 1] = INF;
         }
-        if u32::from(row_min) > most {
+        if u32::from(row_min) > most && u32::from(prev_row_min) + 60 > most {
             return NOT_WITHIN;
         }
+        prev_row_min = row_min;
         (p2, p1, cur) = (p1, cur, p2);
     }
     for i in 2..=m {
@@ -241,9 +244,10 @@ fn full_within_band<const ROW: usize>(a: &[u8], b: &[u8], most: u32) -> u32 {
             row_min = row_min.min(best);
             j += 1;
         }
-        if u32::from(row_min) > most {
+        if u32::from(row_min) > most && u32::from(prev_row_min) + 60 > most {
             return NOT_WITHIN;
         }
+        prev_row_min = row_min;
         (p2, p1, cur) = (p1, cur, p2);
     }
     let full = u32::from(p1[n]);
@@ -279,14 +283,17 @@ fn bounded_within_band<const ROW: usize>(a: &[u8], b: &[u8], most: u32) -> Dista
             p1[j] = p1[j - 1] + insert_cost[j];
         }
     }
+    let mut prev_row_min = 100u16;
     {
         let swap = swap_row(a[0]);
         cur[0] = 100;
         let j_hi = (1 + band).min(n_eff);
         for j in 1..=j_hi {
-            cur[j] = (p1[j] + 100)
+            let v = (p1[j] + 100)
                 .min(cur[j - 1] + insert_cost[j])
                 .min(p1[j - 1] + u16::from(swap[usize::from(b_index[j])]));
+            cur[j] = v;
+            prev_row_min = prev_row_min.min(v);
         }
         if j_hi < n_eff {
             cur[j_hi + 1] = INF;
@@ -328,9 +335,10 @@ fn bounded_within_band<const ROW: usize>(a: &[u8], b: &[u8], most: u32) -> Dista
             row_min = row_min.min(best);
             j += 1;
         }
-        if check_bound && u32::from(row_min) > most {
+        if check_bound && u32::from(row_min) > most && u32::from(prev_row_min) + 60 > most {
             return NONE_WITHIN;
         }
+        prev_row_min = row_min;
         (p2, p1, cur) = (p1, cur, p2);
     }
     let within = |cost: u16| u32::from(cost) <= most && cost < INF;
@@ -574,6 +582,15 @@ mod tests {
         assert_eq!(full_distance(&a, &b, 3459), NOT_WITHIN);
         assert_eq!(full_distance(b"thoughtsieze", b"thoughtseize", 400), 60);
         assert_eq!(full_distance(b"", b"bolt", 0), NOT_WITHIN);
+        // Tight bounds that only a swap can meet: row i rises above most before row i+1 swaps.
+        assert_eq!(full_distance(b"brainstrom", b"brainstorm", 60), 60);
+        assert_eq!(full_distance(b"brainstrom", b"brainstorm", 59), NOT_WITHIN);
+        assert_eq!(within(b"brainstrom", b"brainstorm", 60), (60, 60, 10));
+        assert_eq!(within(b"brianstrom", b"brainstorm", 150), (120, 120, 10));
+        assert_eq!(full_distance(b"brianstrom", b"brainstorm", 120), 120);
+        assert_eq!(full_distance(b"brianstrom", b"brainstorm", 119), NOT_WITHIN);
+        assert_eq!(full_distance(b"ab", b"ba", 60), 60);
+        assert_eq!(full_distance(b"ab", b"ba", 59), NOT_WITHIN);
     }
 
     #[test]

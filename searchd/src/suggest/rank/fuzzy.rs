@@ -181,13 +181,13 @@ struct Best {
 }
 
 impl<'c, 'a> Ranking<'_, 'c, 'a> {
-    pub(super) fn fuzzy_fits(&mut self) -> Vec<Placed<'c, 'a>> {
+    pub(super) fn fuzzy_fits(&mut self, clock: &Clock) -> Res<Vec<Placed<'c, 'a>>> {
         let (plan, c) = (self.plan, self.c);
         let Some(words) = plan.fuzzy_words else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         if c.pool.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let typed = typed_words(plan.typed_folded, words);
         let tf = plan.typed_folded;
@@ -204,6 +204,9 @@ impl<'c, 'a> Ranking<'_, 'c, 'a> {
         let mut found: Vec<Placed<'c, 'a>> = Vec::new();
         let mut scratch = Scratch::new();
         for (i, hit) in c.pool.iter().enumerate() {
+            if i & 31 == 0 {
+                clock.check()?;
+            }
             if allow_early_stop
                 && i >= 16
                 && top.len() >= MOST_NAMES
@@ -258,7 +261,7 @@ impl<'c, 'a> Ranking<'_, 'c, 'a> {
             higher_first(a.listed_key, b.listed_key).then(a.row.rank.cmp(&b.row.rank))
         });
         found.truncate(FUZZY_KEEP);
-        found
+        Ok(found)
     }
 }
 

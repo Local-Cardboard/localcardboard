@@ -4,6 +4,8 @@
 
 use std::cmp::Ordering;
 
+use crate::query::{Clock, Res};
+
 use super::distance::{
     NOT_WITHIN, Trigrams, distances, distances_within, full_distance, steady_ln,
 };
@@ -331,11 +333,17 @@ struct Ranking<'r, 'c, 'a> {
 }
 
 /// Ranks the fetched lists into the names to list and whether the first is surely meant.
-pub fn rank<'a>(plan: &RankPlan<'_>, candidates: &Candidates<'a>, every: bool) -> Ranked<'a> {
+pub fn rank<'a>(
+    plan: &RankPlan<'_>,
+    candidates: &Candidates<'a>,
+    every: bool,
+    clock: &Clock,
+) -> Res<Ranked<'a>> {
     let tf = plan.typed_folded;
     if tf.len() < 2 {
-        return Ranked::nothing(false, Vec::new());
+        return Ok(Ranked::nothing(false, Vec::new()));
     }
+    clock.check()?;
     let mut ranking = Ranking {
         plan,
         c: candidates,
@@ -351,7 +359,7 @@ pub fn rank<'a>(plan: &RankPlan<'_>, candidates: &Candidates<'a>, every: bool) -
         let early = dedup::dedup(&rows);
         if !every && early.lit_faces >= MOST_NAMES && !ranking.could_promote_acronym(&early.placed)
         {
-            return ranking.finish(early, &[]);
+            return Ok(ranking.finish(early, &[]));
         }
     } else {
         rows.extend(c.exact.iter().map(|row| fit(row, EXACT)));
@@ -369,9 +377,9 @@ pub fn rank<'a>(plan: &RankPlan<'_>, candidates: &Candidates<'a>, every: bool) -
     let literal = dedup::dedup(&rows);
     if plan.joined_by_or {
         if literal.lit_faces == 0 {
-            return Ranked::nothing(true, Vec::new());
+            return Ok(Ranked::nothing(true, Vec::new()));
         }
-        return ranking.finish(literal, &[]);
+        return Ok(ranking.finish(literal, &[]));
     }
     let exact_or_spaced = c.spaced_prefix
         || literal.placed.iter().any(|p| {
@@ -384,12 +392,13 @@ pub fn rank<'a>(plan: &RankPlan<'_>, candidates: &Candidates<'a>, every: bool) -
         && (exact_or_spaced
             || (literal.lit_faces >= MOST_NAMES && (literal.strong_anchor || tf.len() <= 4)));
     if skips_fuzzy && !every {
-        return ranking.finish(literal, &[]);
+        return Ok(ranking.finish(literal, &[]));
     }
-    let fuzzy = ranking.fuzzy_fits();
+    clock.check()?;
+    let fuzzy = ranking.fuzzy_fits(clock)?;
     rows.extend_from_slice(&fuzzy);
     let deduped = dedup::dedup(&rows);
-    ranking.finish(deduped, &fuzzy)
+    Ok(ranking.finish(deduped, &fuzzy))
 }
 
 impl<'a> Ranked<'a> {
