@@ -1817,6 +1817,24 @@ describe("unclosedOf at an end slice rounds, counts from the back or clamps", ()
   });
 });
 
+describe("deep brackets", () => {
+  // Any reader that recurses once per bracket overflows the call stack at this depth.
+  const depth = 10_000;
+
+  it("reads a term inside 10,000 brackets", () => {
+    const text = `${"(".repeat(depth)}t:goblin${")".repeat(depth)}`;
+    for (const reading of [readSyntax(text), readAnyLength(text)]) {
+      expect(reading.root).toMatchObject({ value: "goblin", span: { start: 0, end: text.length } });
+      expect(reading.brackets).toHaveLength(depth);
+      expect(reading.unclosed).toBe("");
+    }
+  });
+
+  it("closes 10,000 open brackets", () => {
+    expect(unclosedOf("(".repeat(depth))).toBe(")".repeat(depth));
+  });
+});
+
 describe("the length limit", () => {
   it("refuses text over 1,000 characters (decision 71)", () => {
     expect(readSearch("a".repeat(1000)).ok).toBe(true);
