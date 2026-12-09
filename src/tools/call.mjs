@@ -96,13 +96,15 @@ export function locatedCommandWords(src) {
         else {
           command.stdin = { body: "", line: 0 };
           const end = delimiter.slice(1).join("");
-          heredocs.push({ target: command.stdin, tabs: op === "<<-", end });
+          const expands = !/^[ \t]*['"\\]/.test(delimiter[0]);
+          heredocs.push({ target: command.stdin, tabs: op === "<<-", end, expands });
           i += delimiter[0].length;
         }
       } else if (c === "\n") {
         endCommand(i++);
-        for (const { target, tabs, end } of heredocs) {
+        for (const { target, tabs, end, expands } of heredocs) {
           const body = [];
+          const start = i;
           target.line = lineAt(i);
           for (let text; i < src.length; i += text.length + 1) {
             text = src.slice(i).split("\n", 1)[0];
@@ -113,6 +115,12 @@ export function locatedCommandWords(src) {
             body.push(text);
           }
           target.body = body.join("\n");
+          // A heredoc with an unquoted end word runs the substitutions in its body.
+          for (let j = start; expands && j < start + target.body.length; j++) {
+            if (src[j] === "\\") j++;
+            else if (src[j] === "`") j = scan(j + 1, "`") - 1;
+            else if (src.startsWith("$(", j)) j = scan(j + 2, ")") - 1;
+          }
         }
         heredocs = [];
       } else if (c === "#" && !word) {
@@ -169,6 +177,10 @@ export function unwrap(words) {
   for (let i = 0; ;) {
     while (/^\w+\+?=/.test(words[i] ?? "")) i++;
     const name = (words[i] ?? "").replace(/^.*\//, "");
+    if (name === "busybox" && words[i + 1] === "sh") {
+      i++;
+      continue;
+    }
     const flags = WRAPPERS.get(name);
     if (!flags) return { words: words.slice(i) };
     for (i++; words[i]?.startsWith("-"); i++) {
@@ -178,13 +190,13 @@ export function unwrap(words) {
         break;
       }
       if (name === "command" && /^-[vV]$/.test(word)) return { words: [] };
+      // A long flag takes its value after = or in the next word (--chdir=/x, --chdir /x).
+      const [long, attached] = word.startsWith("--") ? word.split(/=(.*)/s) : [];
       // Short flags end at the first that takes a value: the rest (-k5) or the next word (-iu FOO).
-      const at = word.startsWith("--")
-        ? -1
-        : [...word].findIndex((c, k) => k > 0 && flags.includes(`-${c}`));
-      const flag = at > 0 ? `-${word[at]}` : word;
+      const at = long ? -1 : [...word].findIndex((c, k) => k > 0 && flags.includes(`-${c}`));
+      const flag = at > 0 ? `-${word[at]}` : (long ?? word);
       if (!flags.includes(flag)) continue;
-      const value = (at > 0 && word.slice(at + 1)) || words[++i];
+      const value = attached ?? ((at > 0 && word.slice(at + 1)) || words[++i]);
       // env -S splits its value, quotes and all, into the words env reads next.
       if (flag === "-S" || flag === "--split-string") {
         words = [
