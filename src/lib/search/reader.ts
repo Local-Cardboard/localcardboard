@@ -141,7 +141,7 @@ function readInternal(text: string, withTreatment: true): SearchReading;
 function readInternal(text: string, withTreatment: false): SyntaxReading;
 function readInternal(text: string, withTreatment: boolean): SearchReading {
   const reader = new Reader(textAsRead(text), withTreatment);
-  const root = reader.level(0);
+  const root = reader.read();
   reader.skipped.sort((a, b) => a.span.start - b.span.start);
   return {
     ok: true,
@@ -308,22 +308,39 @@ class Reader {
     private readonly withTreatment: boolean,
   ) {}
 
-  level(depth: number): Part | null {
+  // Each open bracket waits in `open`, not on the call stack, so brackets nest to any depth.
+  read(): Part | null {
     const { text } = this;
-    const items: Item[] = [];
+    const open: { start: number; negated: boolean; items: Item[] }[] = [];
+    let items: Item[] = [];
     for (;;) {
       this.skipSpaces();
-      if (this.pos >= text.length) break;
-      if (text.charAt(this.pos) === ")") {
-        if (depth > 0) break;
-        this.skip(this.pos, this.pos + 1, NO_OPENING_BRACKET);
-        this.pos += 1;
+      const atEnd = this.pos >= text.length;
+      if (atEnd || text.charAt(this.pos) === ")") {
+        const bracket = open.pop();
+        if (bracket) {
+          const part = this.unary(bracket.start, bracket.negated, this.combine(items));
+          items = bracket.items;
+          if (part) items.push(part);
+        } else if (atEnd) {
+          return this.combine(items);
+        } else {
+          this.skip(this.pos, this.pos + 1, NO_OPENING_BRACKET);
+          this.pos += 1;
+        }
         continue;
       }
-      const item = this.item(depth);
+      const start = this.pos;
+      const negated = isLoneHyphen(text, start);
+      if (text.charAt(negated ? start + 1 : start) === "(") {
+        open.push({ start, negated, items });
+        items = [];
+        this.pos = negated ? start + 2 : start + 1;
+        continue;
+      }
+      const item = this.item();
       if (item) items.push(item);
     }
-    return this.combine(items);
   }
 
   private skipSpaces(): void {
@@ -338,7 +355,7 @@ class Reader {
     }
   }
 
-  private item(depth: number): Item | null {
+  private item(): Item | null {
     const { text } = this;
     const start = this.pos;
     // Two hyphens together are no minus sign: Scryfall reads them as an em dash, so
@@ -354,10 +371,6 @@ class Reader {
     // no name, as on Scryfall: `- dragon` and `(dragon -)` find nothing (#620).
     if (first === "") {
       return this.makeTerm(start, "name", "", ":", "", "plain", '"', false, true, SEARCHED);
-    }
-    if (first === "(") {
-      this.pos += 1;
-      return this.unary(start, negated, depth);
     }
     if (WORD_CHAR.test(first) || isLoneHyphen(text, this.pos)) return this.wordTerm(start, negated);
     return this.nonWordTerm(start, negated, first);
@@ -404,8 +417,7 @@ class Reader {
     return group("or", alternatives);
   }
 
-  private unary(start: number, negated: boolean, depth: number): Part | null {
-    const inner = this.level(depth + 1);
+  private unary(start: number, negated: boolean, inner: Part | null): Part | null {
     if (this.text.charAt(this.pos) === ")") this.pos += 1;
     else this.openBrackets += 1;
     if (!inner) return this.skip(start, this.pos, "has nothing inside");
