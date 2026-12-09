@@ -29,6 +29,11 @@ describe("isTestCommand", () => {
       "env -iu FOO npm test",
       "timeout -vk 5 60 npm test",
       "xargs -s 100 npm test",
+      "busybox sh -c 'npm test'",
+      'env --split-string="npm test"',
+      "cat <<EOF\n$(npm test)\nEOF",
+      "cat <<-EOF\n\t`npx vitest run`\n\tEOF",
+      "bash -c 'cat <<EOF\n$(npm test)\nEOF'",
     ]) {
       expect.soft(isTestCommand(command), command).toBe(true);
     }
@@ -39,6 +44,11 @@ describe("isTestCommand", () => {
       "npx vitest-preview",
       "npm run test:e2e",
       "command -p -v npm test",
+      "busybox ls",
+      'env --split-string="npm run search bolt"',
+      "cat <<'EOF'\n$(npm test)\nEOF",
+      "cat <<EOF\n\\$(npm test)\nEOF",
+      "cat <<EOF\nnpm test\nEOF",
     ]) {
       expect.soft(isTestCommand(command), command).toBe(false);
     }
@@ -88,6 +98,9 @@ describe("isTestArgv", () => {
       ["sh", "-ec", "echo hi && npx vitest run"],
       ["bash", "-euo", "pipefail", "-c", "cd x; npm t"],
       ["env", "FOO=1", "/bin/bash", "-lc", "timeout 60 npm test"],
+      ["busybox", "sh", "-c", "npm test"],
+      ["env", "--split-string=npm test"],
+      ["bash", "-c", "cat <<EOF\n$(npm test)\nEOF"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(true);
     }
@@ -115,6 +128,9 @@ describe("isTestArgv", () => {
       ["bash", "test.sh"],
       ["bash", "-c"],
       ["command", "-p", "-v", "npm", "test"],
+      ["busybox", "ls"],
+      ["env", "--split-string=npm run search bolt"],
+      ["bash", "-c", "cat <<'EOF'\n$(npm test)\nEOF"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(false);
     }
