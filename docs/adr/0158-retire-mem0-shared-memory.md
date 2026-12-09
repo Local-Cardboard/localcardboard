@@ -10,4 +10,4 @@ Pausing Mem0 capture for a trial week would have kept three plugin installs, hoo
 
 ## Consequences
 
-No shared memory plugin runs for Claude, Codex or Antigravity. Claude's own memory folder stays off (`autoMemoryEnabled` in `.claude/settings.json`). A test in `test/agent-instructions.test.ts` fails if it is turned back on.
+No shared memory plugin runs for Claude, Codex or Antigravity. Claude's own memory folder stays off (`autoMemoryEnabled` in `.claude/settings.json`).

@@ -1,8 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
-import { expect, it } from "vitest";
-import { CARD_NAME_INDEX_VERSION, cardName } from "@/db/card-names";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { expect, it, vi } from "vitest";
+import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "@/db/card-names";
+import { importRunLock } from "@/db/import-run";
 import { cardNameIndex } from "@/db/schema";
+import { SCRYFALL_SOURCE } from "@/db/scryfall";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, searchLine } from "./search-fixtures";
 
@@ -15,8 +20,10 @@ async function printingStats(database: TestDatabase) {
   const [printing] = await database.rows<{
     relallvisible: number;
     analyze_count: number;
+    vacuum_count: number;
   }>(sql`
-    SELECT relallvisible, pg_stat_get_analyze_count(oid)::int AS analyze_count
+    SELECT relallvisible, pg_stat_get_analyze_count(oid)::int AS analyze_count,
+      pg_stat_get_vacuum_count(oid)::int AS vacuum_count
     FROM pg_class WHERE oid = 'public.card_printing'::regclass
   `);
   return printing;
@@ -40,16 +47,19 @@ async function withPrinting(work: (database: TestDatabase) => Promise<void>) {
   }
 }
 
+// xmin names the transaction that wrote a row.
 async function cardNameIndexState(database: TestDatabase) {
-  const [state] = await database.rows<{ rows: number; version: number | null }>(
-    sql`SELECT count(*)::int AS rows, min(${cardNameIndex.indexVersion})::int AS version
-      FROM ${cardNameIndex}`,
+  const [state] = await database.rows<{ rows: number; version: number | null; writer: string }>(
+    sql`SELECT count(*)::int AS rows, min(${cardNameIndex.indexVersion})::int AS version,
+      min(xmin::text) AS writer FROM ${cardNameIndex}`,
   );
   return state!;
 }
 
+const refreshCardName = sql`REFRESH MATERIALIZED VIEW ${cardName}`;
+
 it.skipIf(!hasRealPostgres)(
-  "db:migrate restores visibility after a committed printing rewrite",
+  "db:migrate restores visibility after a committed printing rewrite and on --retry-vacuum",
   { timeout: 25_000 },
   () =>
     withPrinting(async (database) => {
@@ -65,22 +75,103 @@ it.skipIf(!hasRealPostgres)(
       const repaired = await printingStats(database);
       expect(repaired?.relallvisible).toBeGreaterThan(0);
       expect(repaired?.analyze_count).toBe(rewritten?.analyze_count);
+      expect(await database.rows(sql`SELECT test_folded_name FROM card_printing`)).toEqual([
+        { test_folded_name: "lightning bolt" },
+      ]);
+
+      execFileSync("npm", ["run", "db:migrate", "--", "--retry-vacuum"], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      const retried = await printingStats(database);
+      expect(retried?.vacuum_count).toBe((repaired?.vacuum_count ?? 0) + 1);
+      expect(retried?.analyze_count).toBe(repaired?.analyze_count);
     }),
 );
 
 it.skipIf(!hasRealPostgres)(
-  "db:migrate builds the card-name index when card_name has names it lacks",
+  "db:migrate names an open transaction older than the rewrite when VACUUM can't help",
   { timeout: 25_000 },
   () =>
     withPrinting(async (database) => {
-      await database.rows(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
+      const reader = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        await reader`BEGIN ISOLATION LEVEL REPEATABLE READ`;
+        await reader`SELECT 1`;
+        await database.rows(rewritePrintings);
+
+        expect(() =>
+          execFileSync("npm", ["run", "db:migrate"], {
+            encoding: "utf8",
+            stdio: "pipe",
+            timeout: 20_000,
+          }),
+        ).toThrow(/A transaction that started before the migration may still be open/);
+        expect((await printingStats(database))?.relallvisible).toBe(0);
+      } finally {
+        await reader.end();
+      }
+    }),
+);
+
+it.skipIf(!hasRealPostgres)(
+  "db:migrate builds the card-name index when missing, leaves a current one alone, and rebuilds older versions",
+  { timeout: 45_000 },
+  () =>
+    withPrinting(async (database) => {
+      await database.rows(refreshCardName);
       expect(await cardNameIndexState(database)).toMatchObject({ rows: 0, version: null });
 
       execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      const built = await cardNameIndexState(database);
+      expect(built).toMatchObject({ rows: 1, version: CARD_NAME_INDEX_VERSION });
 
-      expect(await cardNameIndexState(database)).toMatchObject({
-        rows: 1,
-        version: CARD_NAME_INDEX_VERSION,
-      });
+      // Leaves a current version alone without rewriting.
+      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      expect(await cardNameIndexState(database)).toEqual(built);
+
+      // Rebuilds when an older index_version built it.
+      await rebuildCardNameIndex(database.db);
+      const beforeDowngrade = await cardNameIndexState(database);
+      await database.rows(
+        sql`UPDATE ${cardNameIndex} SET ${sql.identifier(cardNameIndex.indexVersion.name)} = ${CARD_NAME_INDEX_VERSION - 1}`,
+      );
+      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      const rebuilt = await cardNameIndexState(database);
+      expect(rebuilt).toMatchObject({ rows: 1, version: CARD_NAME_INDEX_VERSION });
+      expect(rebuilt.writer).not.toBe(beforeDowngrade.writer);
+    }),
+);
+
+it.skipIf(!hasRealPostgres)(
+  "db:migrate builds the card-name index once a Scryfall import running now ends",
+  { timeout: 25_000 },
+  () =>
+    withPrinting(async (database) => {
+      await database.rows(refreshCardName);
+      const importing = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      const lock = importRunLock(SCRYFALL_SOURCE);
+      let migration: Promise<unknown> | undefined;
+      try {
+        await drizzle({ client: importing }).execute(sql`SELECT pg_advisory_lock(${lock})`);
+        migration = promisify(execFile)("npm", ["run", "db:migrate"], { timeout: 20_000 });
+        await vi.waitFor(
+          async () =>
+            expect(
+              await database.rows(
+                sql`SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`,
+              ),
+            ).toHaveLength(1),
+          { timeout: 15_000, interval: 20 },
+        );
+        expect(await cardNameIndexState(database)).toMatchObject({ rows: 0 });
+
+        await drizzle({ client: importing }).execute(sql`SELECT pg_advisory_unlock(${lock})`);
+        await migration;
+        expect(await cardNameIndexState(database)).toMatchObject({ rows: 1 });
+      } finally {
+        await importing.end();
+        await migration?.catch(() => {});
+      }
     }),
 );

@@ -26,10 +26,8 @@ import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 
 // npm run search itself (src/db/search/command.ts): what it prints for each flag, and
 // its exit code, on the search test cards with made-up stock. The search it runs is
-// tested through search() in the other search-*.test.ts files; its wrong flags in
-// command-flags.test.ts. Most tests run it in this process through runSearchCommand, on
-// the test database. Two start the command, which connects by DATABASE_URL, so this
-// needs Postgres.
+// tested through search() in the other search-*.test.ts files. Most tests run it in
+// this process through runSearchCommand, on the test database.
 
 const tagIdOf = (kind: TagKind, slug: string) => {
   const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);

@@ -1,22 +1,31 @@
+import dns from "node:dns";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import {
   createServer as createHttpServer,
+  get as httpGet,
   type IncomingMessage,
   type Server,
   type ServerResponse,
 } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
-import { createServer as createTcpServer, Socket, type AddressInfo } from "node:net";
+import { connect as http2Connect } from "node:http2";
+import { createServer as createHttpsServer, request as httpsRequest } from "node:https";
+import {
+  connect as tcpConnect,
+  createServer as createTcpServer,
+  Socket,
+  type AddressInfo,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { TLSSocket } from "node:tls";
+import { connect as tlsConnect, type TLSSocket } from "node:tls";
+import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createHttpClient, userAgent } from "@/lib/http-client";
-import type { ScryfallPace } from "@/lib/http-client/scryfall-pace";
-import type { ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
+import { scryfallPace, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
 import { selfSigned } from "./self-signed";
 
 async function refusedPort(): Promise<number> {
@@ -537,5 +546,131 @@ describe("Scryfall's transport", () => {
       "closed",
     );
     expect(requests).toBe(0);
+  });
+});
+
+// vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts
+// in every worker (decision 139). These in-process checks verify nothing reaches Scryfall
+// or MTGJSON without a fake network or stand-in server.
+describe("a test that forgot its fake network", () => {
+  const refusal =
+    "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
+  const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
+  const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
+  const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function tripwires() {
+    return {
+      turn: vi.spyOn(scryfallPace, "send").mockRejectedValue(new Error("took a turn")),
+      sent: vi.spyOn(scryfallTransport, "open").mockRejectedValue(new Error("sent")),
+    };
+  }
+
+  function connections() {
+    const tried: unknown[] = [];
+    vi.spyOn(Socket.prototype, "connect").mockImplementation(function (...args: unknown[]) {
+      tried.push(args[0]);
+      throw new Error("tried to connect");
+    });
+    return tried;
+  }
+
+  it("fails at once, before a turn, with nothing sent", async () => {
+    const { turn, sent } = tripwires();
+    const waited: number[] = [];
+    const client = createHttpClient({ sleep: async (ms) => void waited.push(ms) });
+    const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
+
+    await expect(client.getJson(sets)).rejects.toThrow(refusal);
+    await expect(client.download(file, "/nowhere", { bytes: 1 })).rejects.toThrow(refusal);
+    await expect(
+      client.getResponse("https://api.scryfall.com/cards/search?q=opt", "application/json", [404]),
+    ).rejects.toThrow(refusal);
+
+    expect(turn).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+    expect(waited).toEqual([]);
+  });
+
+  it("fails at a redirect to Scryfall from another host", async () => {
+    const { turn, sent } = tripwires();
+    const elsewhere = createHttpServer((_request, response) =>
+      response.writeHead(302, { location: sets }).end(),
+    );
+    elsewhere.listen(0, "127.0.0.1");
+    await once(elsewhere, "listening");
+    onTestFinished(async () => {
+      elsewhere.closeAllConnections();
+      await new Promise((done) => elsewhere.close(done));
+    });
+    const { port } = elsewhere.address() as AddressInfo;
+
+    await expect(createHttpClient().getJson(`http://127.0.0.1:${port}/card`)).rejects.toThrow(
+      refusal,
+    );
+    expect(turn).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("fails fetch calls to Scryfall and MTGJSON hosts without opening a socket", async () => {
+    expect(REFUSES in globalThis.fetch).toBe(true);
+    const tried = connections();
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const fake = vi.fn(fetch);
+
+    await expect(createHttpClient({ fetch: fake, maxRetries: 0 }).getJson(sets)).rejects.toThrow(
+      `${sets}: gave up after 1 try (${REFUSAL})`,
+    );
+    await expect(fetch(new URL("https://API.Scryfall.com./cards/named?exact=Opt"))).rejects.toThrow(
+      REFUSAL,
+    );
+    await expect(fetch(new Request("https://cards.scryfall.io/large/x.jpg"))).rejects.toThrow(
+      REFUSAL,
+    );
+    await expect(fetch("https://mtgjson.com/api/v5/Meta.json")).rejects.toThrow(MTGJSON_REFUSAL);
+    await expect(fetch(new Request("https://API.MTGJSON.com./api/v5/Meta.json"))).rejects.toThrow(
+      MTGJSON_REFUSAL,
+    );
+
+    expect(fake).toHaveBeenCalledOnce();
+    expect(tried).toEqual([]);
+    expect(said).toHaveBeenCalled();
+  });
+
+  it("fails Node network and DNS calls to Scryfall and MTGJSON hosts while leaving localhost alone", async () => {
+    expect(REFUSES in dns.lookup).toBe(true);
+    expect(REFUSES in dns.promises.lookup).toBe(true);
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const failure = (emitter: { on(event: "error", listener: (error: Error) => void): unknown }) =>
+      new Promise<string>((done) => emitter.on("error", (error) => done(error.message)));
+
+    const scryfallSockets = [
+      httpsRequest("https://api.scryfall.com:9/sets").end(),
+      httpGet("http://scryfall.com:9/"),
+      tcpConnect(9, "data.scryfall.io"),
+      tlsConnect({ host: "cards.scryfall.io", port: 9, servername: "cards.scryfall.io" }),
+      http2Connect("https://API.Scryfall.com.:9"),
+    ];
+    expect(await Promise.all(scryfallSockets.map(failure))).toEqual(
+      Array(scryfallSockets.length).fill(REFUSAL),
+    );
+    for (const socket of scryfallSockets) socket.destroy();
+
+    const mtgjsonReq = httpsRequest("https://mtgjson.com:9/api/v5/Meta.json").end();
+    expect(await failure(mtgjsonReq)).toBe(MTGJSON_REFUSAL);
+    mtgjsonReq.destroy();
+
+    await expect(dns.promises.lookup("api.scryfall.com")).rejects.toThrow(REFUSAL);
+    await expect(promisify(dns.lookup)("data.scryfall.io")).rejects.toThrow(REFUSAL);
+    await expect(dns.promises.lookup("mtgjson.com")).rejects.toThrow(MTGJSON_REFUSAL);
+    expect(await promisify(dns.lookup)("localhost", { family: 4 })).toEqual({
+      address: "127.0.0.1",
+      family: 4,
+    });
+    expect(said).toHaveBeenCalled();
   });
 });

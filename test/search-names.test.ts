@@ -26,6 +26,7 @@ import {
   searchLines,
   tulsaArea,
 } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
 
 const fixtures = searchData({ printings: searchLines, control: "Shock", controlSearch: "shock" });
 
@@ -90,6 +91,17 @@ describe("searching names", () => {
     await expectNames(["!“Lightning Bolt”", "!'Lightning Bolt'"], LIGHTNING_BOLTS);
     expect(await names("'cause or bolt")).toEqual(BOLTS);
     expect(await checkExactNames(database.db)).toMatchObject({ missed: [] });
+  });
+
+  it("reports a printing in checkExactNames when its exact name only finds another card", async () => {
+    const name = "Lightning\u00a0Bolt";
+    await loadPrintings(database, [
+      named("Shock", 30, name, "ad184ae3-d678-4b84-b917-d99e43e21101"),
+    ]);
+    expect(await names(`!"${name}"`)).toContain("Lightning Bolt");
+    expect(await checkExactNames(database.db)).toMatchObject({
+      missed: [{ id: syntheticId(30), name }],
+    });
   });
 
   it("runs a name: pattern over the whole name, as written, and warns on invalid patterns", async () => {

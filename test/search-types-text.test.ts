@@ -705,5 +705,9 @@ describe("rules text, keyword and flavour text words", () => {
     expect(await names('o:"eminence -- whenever"')).toEqual(["Edgar Markov"]);
     expect(await names(String.raw`o:"dr\aw a card."`)).toEqual(["A Good Day to Die", FIRE_ICE]);
     expect(await names(String.raw`ft:"/\\r3"`)).toEqual(["Magical Hacker"]);
+    const trailing = await find(String.raw`ft:"/\"`);
+    expect(trailing.cards).toEqual([]);
+    expect(trailing.warnings).toEqual([]);
+    expect(await names(String.raw`-ft:"/\"`)).toEqual(await names("-zzzzq"));
   });
 });

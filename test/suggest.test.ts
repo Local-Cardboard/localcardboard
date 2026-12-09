@@ -121,7 +121,7 @@ describe("the order of names", () => {
 
   it("ranks typo matches by closeness and popularity", async () => {
     expect((await names("poner"))[0]?.name).toBe("Ponder");
-    expect((await names("counterpell")).map(({ name }) => name)).toContain("Counterspell");
+    expect((await names("counterpell"))[0]?.name).toBe("Counterspell");
     expect((await names("counterpell")).map(({ name }) => name)).not.toContain("Spell Counter");
     expect((await names("tarmogyf")).slice(0, 2).map(({ name }) => name)).toEqual([
       "Tarmogoyf",

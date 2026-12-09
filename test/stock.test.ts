@@ -685,21 +685,28 @@ describe("the stock table's rules, on a write", () => {
     expect(await write(conditions.map((condition) => shock({ condition })))).toEqual(written(5));
   });
 
-  it("refuses invalid finish, count, price, condition, language, or unknown printing without losing prior stock", async () => {
+  it("refuses invalid finish, count, price, condition, language, or unknown printing in latest or stale stock without losing prior stock", async () => {
     await write([firebolt()]);
-    const invalidLines = [
-      shock({ finish: "gilded" as "foil" }),
-      shock({ quantity: -1 }),
-      shock({ quantity: 1.5 }),
-      shock({ shopPrice: "0.00" }),
-      shock({ shopPrice: "-1.00" }),
-      shock({ shopPrice: "NaN" }),
-      shock({ condition: "mint" as "damaged" }),
-      shock({ lang: "xx" }),
-      shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
+    const stale = { arrivedAt: new Date(arrived.getTime() - 60_000) };
+    const invalidLines: [ShopStockLine, RegExp][] = [
+      [shock({ finish: "gilded" as "foil" }), /finish/i],
+      [shock({ quantity: -1 }), /quantity|count/i],
+      [shock({ quantity: Number.NaN }), /whole number|count/i],
+      [shock({ quantity: Number.POSITIVE_INFINITY }), /whole number|count/i],
+      [shock({ quantity: 1.5 }), /whole number|count/i],
+      [shock({ shopPrice: "0.00" }), /shop price/i],
+      [shock({ shopPrice: "-1.00" }), /shop price/i],
+      [shock({ shopPrice: "NaN" }), /shop price/i],
+      [shock({ shopPrice: "Infinity" }), /shop price/i],
+      [shock({ shopPrice: Number.NaN as never }), /shop price/i],
+      [shock({ condition: "mint" as "damaged" }), /condition/i],
+      [shock({ lang: "xx" }), /lang|language/i],
+      [shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }), /printing|scryfall/i],
     ];
-    for (const line of invalidLines) {
-      await expect(write([shock({ finish: "foil" }), line])).rejects.toThrow();
+    for (const [line, expected] of invalidLines) {
+      for (const changes of [{}, stale]) {
+        await expect(write([shock({ finish: "foil" }), line], changes)).rejects.toThrow(expected);
+      }
     }
     expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
     expect(await database.rows(sql`SELECT FROM dropped_stock_line`)).toEqual([]);

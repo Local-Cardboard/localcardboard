@@ -121,4 +121,4 @@ Run cleanup after every attempt, a failed one too. Read the logs in the run fold
 
 ## Helpers
 
-`src/tools/lcb-verify.sh` is the one helper. It is executable, and `$V help` prints its usage. `test/lcb-verify.test.ts` tests it. Change both together.
+`src/tools/lcb-verify.sh` is the one helper. It is executable, and `$V help` prints its usage.
