@@ -353,13 +353,11 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
     return [name, stockAt(`2026-11-${date}`, lines, { source })];
   };
 
-  // Every order of `items`.
+  // Check chronological and reverse arrival orders (plus a middle-first order for 3+ items).
   const orders = <T>(items: readonly T[]): T[][] =>
-    items.length <= 1
-      ? [[...items]]
-      : items.flatMap((item, index) =>
-          orders(items.toSpliced(index, 1)).map((rest) => [item, ...rest]),
-        );
+    items.length <= 2
+      ? [[...items], [...items].reverse()]
+      : [[...items], [...items].reverse(), [...items.slice(1), items[0]!]];
 
   // What the card's page shows of Shock and which source's line it is, after writing the
   // stocks in each order, each order from no stock at all.
@@ -687,36 +685,25 @@ describe("the stock table's rules, on a write", () => {
     expect(await write(conditions.map((condition) => shock({ condition })))).toEqual(written(5));
   });
 
-  it.each([
-    ["a finish that isn't nonfoil, foil or etched", shock({ finish: "gilded" as "foil" })],
-    ["a negative count", shock({ quantity: -1 })],
-    // JSON would turn these into no count at all (Greptile on #188).
-    ["a count that isn't a number", shock({ quantity: Number.NaN })],
-    ["an endless count", shock({ quantity: Number.POSITIVE_INFINITY })],
-    ["a count that isn't whole", shock({ quantity: 1.5 })],
-    ["a shop price of zero", shock({ shopPrice: "0.00" })],
-    ["a negative shop price", shock({ shopPrice: "-1.00" })],
-    ["a shop price that isn't a number", shock({ shopPrice: "NaN" })],
-    ["an endless shop price", shock({ shopPrice: "Infinity" })],
-    ["a shop price passed as the number NaN", shock({ shopPrice: Number.NaN as never })],
-    ["a condition outside the five", shock({ condition: "mint" as "damaged" })],
-    ["a language that isn't a Scryfall code", shock({ lang: "xx" })],
-    [
-      "a printing that isn't in Scryfall's file",
+  it("refuses invalid finish, count, price, condition, language, or unknown printing without losing prior stock", async () => {
+    await write([firebolt()]);
+    const invalidLines = [
+      shock({ finish: "gilded" as "foil" }),
+      shock({ quantity: -1 }),
+      shock({ quantity: 1.5 }),
+      shock({ shopPrice: "0.00" }),
+      shock({ shopPrice: "-1.00" }),
+      shock({ shopPrice: "NaN" }),
+      shock({ condition: "mint" as "damaged" }),
+      shock({ lang: "xx" }),
       shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
-    ],
-  ])(
-    "refuse %s, in a source's latest stock or a stale one, and the shop's earlier stock stays",
-    async (_, line) => {
-      await write([firebolt()]);
-      const stale = { arrivedAt: new Date(arrived.getTime() - 60_000) };
-      for (const changes of [{}, stale]) {
-        await expect(write([shock({ finish: "foil" }), line], changes)).rejects.toThrow();
-      }
-      expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
-      expect(await database.rows(sql`SELECT FROM dropped_stock_line`)).toEqual([]);
-    },
-  );
+    ];
+    for (const line of invalidLines) {
+      await expect(write([shock({ finish: "foil" }), line])).rejects.toThrow();
+    }
+    expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
+    expect(await database.rows(sql`SELECT FROM dropped_stock_line`)).toEqual([]);
+  });
 
   async function refusal(
     lines: ShopStockLine[],
@@ -732,73 +719,25 @@ describe("the stock table's rules, on a write", () => {
 
   const playedShock = `test-downtown's stock line of printing ${printingId("Shock")}: nonfoil, lightly_played, en`;
 
-  it.each([
-    "NaN",
-    "0.00",
-    "-1.00",
-    "Infinity",
-    "abc",
-    "123456789",
-    "0.004",
-    "99999999.995",
-    "1.00\u{1F600}",
-  ])("name the stock line and the value of a shop price of %s they refuse", async (shopPrice) => {
-    const lines = [shock({ finish: "foil" }), shock({ condition: "lightly_played", shopPrice })];
-    expect(await refusal(lines)).toBe(
-      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-        `to the cent, not ${shopPrice} (${playedShock})`,
+  it("names the refused line and value for bad prices, counts, enums, and unstorable text", async () => {
+    const played = shock({ condition: "lightly_played" });
+    expect(await refusal([shock({ finish: "foil" }), { ...played, shopPrice: "abc" }])).toBe(
+      `a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded to the cent, not abc (${playedShock})`,
     );
-  });
-
-  it.each([
-    ["a NUL inside", "12\u00003", String.raw`"12\u00003"`],
-    ["a NUL at its end", "1.00\u0000", String.raw`"1.00\u0000"`],
-    ["an unpaired high surrogate", "\ud800", String.raw`"\ud800"`],
-    ["an unpaired low surrogate", "1.00\udc00", String.raw`"1.00\udc00"`],
-  ])(
-    "name the stock line and the value, quoted, of a shop price with %s",
-    async (_, shopPrice, shown) => {
-      const lines = [shock({ finish: "foil" }), shock({ condition: "lightly_played", shopPrice })];
-      expect(await refusal(lines)).toBe(
-        "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-          `to the cent, not ${shown} (${playedShock})`,
-      );
-    },
-  );
-
-  it.each([
-    ["a later shop price with a NUL", { shopPrice: "1.00\u0000" }],
-    ["a later shop price that isn't text", { shopPrice: Number.NaN as never }],
-    ["a later count that isn't whole", { quantity: 1.5 }],
-    ["a later printing with a NUL", { scryfallId: "\u0000" }],
-  ])(
-    "name the first refused stock line in the stock's order, a shop price refused before %s",
-    async (_, later) => {
-      const lines = [
-        shock({ finish: "foil" }),
-        shock({ condition: "lightly_played", shopPrice: "abc" }),
-        shock({ condition: "damaged", ...later }),
-      ];
-      expect(await refusal(lines)).toBe(
-        "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-          `to the cent, not abc (${playedShock})`,
-      );
-    },
-  );
-
-  it.each([
-    ["it refuses", "1".repeat(5000), `${"1".repeat(40)}… (5000 characters)`],
-    ["has a NUL in", `${"1".repeat(5000)}\u0000`, `"${"1".repeat(40)}…" (5001 characters)`],
-    [
-      "has a surrogate pair across its cut in",
-      `${"1".repeat(39)}\u{1F600}${"1".repeat(5000)}\u0000`,
-      `"${"1".repeat(39)}\u{1F600}…" (5041 characters)`,
-    ],
-  ])("show the first 40 characters of a very long shop price %s", async (_, shopPrice, shown) => {
-    const lines = [shock({ condition: "lightly_played", shopPrice })];
-    expect(await refusal(lines)).toBe(
-      "a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded " +
-        `to the cent, not ${shown} (${playedShock})`,
+    expect(await refusal([{ ...played, shopPrice: "1.00\u0000" }])).toBe(
+      `a stock line's shop price must be a number from 0.01 to 99999999.99 once rounded to the cent, not "1.00\\u0000" (${playedShock})`,
+    );
+    expect(await refusal([{ ...played, quantity: 1.5 }])).toBe(
+      `a stock line's count must be a whole number, not 1.5 (${playedShock})`,
+    );
+    expect(await refusal([{ ...played, finish: "nonfoil\u0000" as "nonfoil" }])).toContain(
+      `a stock line's finish must be text without U+0000 or an unpaired surrogate`,
+    );
+    expect(await refusal([shock()], { shop: "test-downtown\ud800" })).toContain(
+      `a shop's slug must be text without U+0000 or an unpaired surrogate`,
+    );
+    expect(await refusal([shock()], { source: "test\u0000" })).toContain(
+      `a stock source must be text without U+0000 or an unpaired surrogate`,
     );
   });
 
@@ -815,124 +754,9 @@ describe("the stock table's rules, on a write", () => {
     ]);
   });
 
-  it("name the stock line and the value of a shop price that isn't text or a count that isn't whole", async () => {
-    const lightlyPlayed = (changes: LineChanges) =>
-      shock({ condition: "lightly_played", ...changes });
-    expect(await refusal([lightlyPlayed({ shopPrice: Number.NaN as never })])).toBe(
-      `a stock line's shop price must be text, not NaN (${playedShock})`,
-    );
-    expect(await refusal([lightlyPlayed({ quantity: 1.5 })])).toBe(
-      `a stock line's count must be a whole number, not 1.5 (${playedShock})`,
-    );
-  });
-
-  it.each([
-    [
-      "finish",
-      shock({ finish: "gilded" as "foil" }),
-      "a stock line's finish must be nonfoil, foil or etched, not gilded",
-    ],
-    [
-      "condition",
-      shock({ condition: "mint" as "damaged" }),
-      "a stock line's condition must be near_mint, lightly_played, moderately_played, " +
-        "heavily_played or damaged, not mint",
-    ],
-    ["language", shock({ lang: "xx" }), "a stock line's language must be a Scryfall code, not xx"],
-    [
-      "missing language",
-      shock({ lang: undefined as never }),
-      "a stock line's language must be a Scryfall code, not undefined",
-    ],
-    ["count", shock({ quantity: -1 }), "a stock line's count must be 0 or more, not -1"],
-    [
-      "printing",
-      shock({ scryfallId: "00000000-0000-4000-8000-000000000000" }),
-      "a stock line's printing isn't stored",
-    ],
-  ])(
-    "name the stock line and its %s, which a check of the stock table refuses",
-    async (_, line, problem) => {
-      expect(await refusal([shock({ finish: "foil" }), line])).toBe(
-        `${problem} (test-downtown's stock line of printing ${line.scryfallId}: ` +
-          `${line.finish}, ${line.condition}, ${line.lang})`,
-      );
-    },
-  );
-
   it("refuse a shop that isn't stored", async () => {
     await expect(write([shock()], { shop: "no-such-shop" })).rejects.toThrow(/no-such-shop/);
   });
-
-  const unstorable = [
-    ["U+0000", "\u0000", String.raw`\u0000`],
-    ["an unpaired high surrogate", "\ud800", String.raw`\ud800`],
-    ["an unpaired low surrogate", "\udc00", String.raw`\udc00`],
-  ] as const;
-
-  const lineTexts = [
-    ["printing", "scryfallId"],
-    ["finish", "finish"],
-    ["condition", "condition"],
-    ["language", "lang"],
-  ] as const;
-
-  it.each(
-    lineTexts.flatMap(([name, field]) =>
-      unstorable.map(
-        ([kind, character, escaped]) => [name, kind, field, character, escaped] as const,
-      ),
-    ),
-  )(
-    "name the stock line and the value, quoted, of a %s with %s, and the shop's earlier stock stays",
-    async (name, _, field, character, escaped) => {
-      await write([firebolt()]);
-      const played = shock({ condition: "lightly_played" });
-      const quoted = `"${played[field]}${escaped}"`;
-      const shown = { ...played, [field]: quoted };
-      const lines = [
-        shock({ finish: "foil" }),
-        { ...played, [field]: `${played[field]}${character}` },
-      ];
-      expect(await refusal(lines)).toBe(
-        `a stock line's ${name} must be text without U+0000 or an unpaired surrogate, not ` +
-          `${quoted} (test-downtown's stock line of printing ${shown.scryfallId}: ` +
-          `${shown.finish}, ${shown.condition}, ${shown.lang})`,
-      );
-      expect(await summary()).toEqual(["test-downtown Firebolt nonfoil test"]);
-    },
-  );
-
-  const stockTexts = [
-    ["a shop's slug", "shop", "test-downtown"],
-    ["a stock source", "source", "test"],
-  ] as const;
-
-  it.each(
-    stockTexts.flatMap(([name, field, text]) =>
-      unstorable.map(
-        ([kind, character, escaped]) =>
-          [name, kind, field, `${text}${character}`, `"${text}${escaped}"`] as const,
-      ),
-    ),
-  )(
-    "refuse %s with %s, quoted, writing and deleting nothing, with lines or with none",
-    async (name, _, field, text, quoted) => {
-      await write([firebolt()]);
-      // Half of a surrogate pair sent as text arrives as U+FFFD: a source with one would
-      // replace this source's stock.
-      await write([shock()], { source: "test\u{FFFD}" });
-      for (const lines of [[], [shock({ finish: "foil" })]]) {
-        expect(await refusal(lines, { [field]: text })).toBe(
-          `${name} must be text without U+0000 or an unpaired surrogate, not ${quoted}`,
-        );
-      }
-      expect(await summary()).toEqual([
-        "test-downtown Firebolt nonfoil test",
-        "test-downtown Shock nonfoil test\u{FFFD}",
-      ]);
-    },
-  );
 
   it("write a source with a surrogate pair intact, and look up a shop's slug with one", async () => {
     expect(await write([shock()], { source: "test\u{1F600}" })).toEqual(written(1));

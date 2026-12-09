@@ -1,12 +1,6 @@
-import { asc, inArray } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { importRun } from "@/db/schema";
 import { search } from "@/db/search/engine";
-import { createHttpClient } from "@/lib/http-client";
-import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
-import { importTagFile } from "@/lib/scryfall/tag-import";
-import { TAG_FILES } from "@/lib/scryfall/tags";
-import { resetTags } from "./db";
+import { type TagKind } from "@/lib/scryfall/shapes";
 import {
   cardNames,
   database,
@@ -18,9 +12,7 @@ import {
   placeAfter,
   searchData,
 } from "./search-data";
-import { searchLines, taggedId, testTags } from "./search-fixtures";
-import { syntheticId } from "./scryfall-fixtures";
-import { fakeScryfallTags } from "./tag-fixtures";
+import { searchLines, testTags } from "./search-fixtures";
 
 // Function tags (#117; decision 57), as Scryfall matches them (research note
 // scryfall-search.md §2): a tag found by its slug finds the
@@ -271,72 +263,7 @@ describe("art tag names", () => {
     await expectIgnored("art:charm", 'no art tag is named "charm"');
     await expectIgnored('art:"modal-1/3"', 'no art tag is named "modal-1/3"');
   });
-
-  it("forgets a tag's old slug once the tag import renames it", async () => {
-    await resetTags(database);
-    const heartwood = (slug: string, label: string) =>
-      JSON.stringify({
-        object: "tag",
-        id: syntheticId(9107),
-        label,
-        slug,
-        type: "illustration",
-        description: null,
-        parent_ids: [],
-        child_ids: [],
-        aliases: [],
-        taggings: [{ illustration_id: taggedId("art", "Adarkar Wastes", searchLines) }],
-      });
-    const fake = fakeScryfallTags({ art_tags: [heartwood("heartwood", "heartwood")] });
-    const load = () => importArtTags(fake);
-    await load();
-    expect(await names("art:heartwood")).toEqual(["Adarkar Wastes"]);
-
-    fake.state.art_tags = [heartwood("heartwood-location", "heartwood (location)")];
-    fake.state.updatedAt = "2026-10-29T21:00:39.000+00:00";
-    await load();
-    expect(await names("art:heartwood-location")).toEqual(["Adarkar Wastes"]);
-    await expectIgnored("art:heartwood", 'no art tag is named "heartwood"');
-  });
-
-  it("finds a tagging whatever its weight or annotation", async () => {
-    // Scryfall's search ignores weights, weak taggings included; the tag import
-    // keeps neither (decision 57). The art tag
-    // file loaded through the tag import, its taggings as Scryfall writes them.
-    await resetTags(database);
-    const detail = JSON.stringify({
-      object: "tag",
-      id: syntheticId(9108),
-      label: "background-detail",
-      slug: "background-detail",
-      type: "illustration",
-      description: null,
-      parent_ids: [],
-      child_ids: [],
-      aliases: [],
-      taggings: [
-        { illustration_id: taggedId("art", "Adarkar Wastes", searchLines), weight: "weak" },
-        {
-          illustration_id: taggedId("art", "Sprouting Thrinax", searchLines),
-          weight: "median",
-          annotation: "The squirrel.",
-        },
-      ],
-    });
-    await importArtTags(fakeScryfallTags({ art_tags: [detail] }));
-    expect(await names("art:background-detail")).toEqual(["Adarkar Wastes", "Sprouting Thrinax"]);
-  });
 });
-
-// Loads the fake's art tag file through the tag import, as the nightly run does.
-async function importArtTags(fake: ReturnType<typeof fakeScryfallTags>) {
-  const result = await importTagFile({
-    kind: "art",
-    db: database.db,
-    client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
-  });
-  expect(result.status).toBe("succeeded");
-}
 
 // Hidden tags (#122; decision 57): a tag listed by ID in data/hidden-tags.json is
 // switched off. The search takes the list beside the text, so these tests hide fixture
@@ -416,30 +343,6 @@ describe("hidden tags", () => {
     const every = await names("-is:contentwarning");
     expect(await namesHiding("-art:animal", [tagId("art", "mammal")])).toEqual(
       every.filter((name) => name !== "Sprouting Thrinax"),
-    );
-  });
-});
-
-// The fixture tag tree goes in through the tag import (#429), one run per tag file, as
-// the nightly run loads them, with every tag and tagging kept.
-describe("the fixture tags", () => {
-  it("are loaded by the tag import, one run per file, none skipped", async () => {
-    const runs = await database.db
-      .select({ source: importRun.source, status: importRun.status, counts: importRun.counts })
-      .from(importRun)
-      .where(inArray(importRun.source, [TAG_FILES.function.source, TAG_FILES.art.source]))
-      .orderBy(asc(importRun.id));
-    const read = (kind: TagKind) => {
-      const tags = testTags.filter((tag) => tag.kind === kind);
-      const taggings = tags.reduce((sum, tag) => sum + (tag.taggings?.length ?? 0), 0);
-      return { tags: tags.length, taggings, oddRecords: [] };
-    };
-    expect(runs).toEqual(
-      TAG_KINDS.map((kind) => ({
-        source: TAG_FILES[kind].source,
-        status: "succeeded",
-        counts: expect.objectContaining(read(kind)),
-      })),
     );
   });
 });

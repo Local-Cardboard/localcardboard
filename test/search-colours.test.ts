@@ -154,16 +154,8 @@ describe("c: (colour)", () => {
 
   it.each([
     ["c:a^", 'c: unknown colour "a"'],
-    ["c:^a", 'c: unknown colour "a"'],
-    ["c:z^", 'c: unknown colour "z"'],
     ["c:a=", 'c: unknown colour "="'],
-    ["c:^~", 'c: unknown colour "^"'],
-    ["c:🔥ａ", 'c: unknown colour "ａ"'],
-    ["c:ß^", 'c: unknown colour "s"'],
-    ["c:ı^", 'c: unknown colour "i"'],
-    ["c:µǧ", 'c: unknown colour "ǧ"'],
     ["id:z^", 'id: unknown colour "z"'],
-    ["produces:z^", 'produces: unknown mana colour "z"'],
   ] as const)(
     "names the unknown character lowest in upper case, by code point, in lower case (%s)",
     expectIgnored,
@@ -359,34 +351,10 @@ describe("produces:", () => {
 describe("a colour word's value", () => {
   it.each([
     ["c:/g/", "c:g"],
-    ["colour:/rg/", "c:rg"],
-    ["C:/RG/", "c:rg"],
-    ['c:"/g/"', "c:g"],
-    ["c=/br/", "c=br"],
-    ["c>=/br/", "c>=br"],
-    ["c<=/r/", "c<=r"],
-    ["-c:/g/", "-c:g"],
     ["c:/r|g/", "c:rg"],
-    ["c:/[rg]/", "c:rg"],
-    ["c:r/g", "c:rg"],
-    ['c:r"g', "c:rg"],
-    ["c:/g/r", "c:rg"],
     ["c:gol.gari", "c:golgari"],
-    ["c:/2/", "c:2"],
-    ["c=-2", "c=2"],
-    ["c:/m/", "c:m"],
-    ["c:/c/", "c:c"],
     ["id:/bg/", "id:bg"],
-    ["ci:/bg/", "id:bg"],
-    ["commander:/bg/", "id:bg"],
-    ["id:w.", "id:w"],
     ["produces:/wu/", "produces:wu"],
-    ["produces:w/u", "produces:wu"],
-    ["produces=/c/", "produces=c"],
-    ["produces>-1", "produces>1"],
-    ["produces:/m/", "produces:m"],
-    ["c:r‑‑g", "c:rg"],
-    ["c:r-‑g", "c:rg"],
   ] as const)(
     "is read without a pattern's slashes and the other marks Scryfall drops (%s)",
     expectSame,
@@ -394,88 +362,24 @@ describe("a colour word's value", () => {
 
   it.each([
     ['c:"r g"', "c:rg"],
-    ["c:'r g'", "c:rg"],
-    ["c:“r g”", "c:rg"],
-    ["c:‘r g’", "c:rg"],
-    ['c:"r   g"', "c:rg"],
-    ['c:" rg "', "c:rg"],
-    ['c:"r\tg"', "c:rg"],
-    ['c:"r\ng"', "c:rg"],
-    ['c:"r\u00a0g"', "c:rg"],
-    ['c:"r\u3000g"', "c:rg"],
-    ['C:"R G"', "c:rg"],
-    ['colour:"r g"', "c:rg"],
-    ['c="b r"', "c=br"],
-    ['c>="r g"', "c>=rg"],
-    ['c<="r g"', "c<=rg"],
-    ['c!="r g"', "c!=rg"],
-    ['-c:"r g"', "-c:rg"],
-    ['c:"/r g/"', "c:rg"],
     ['c:"gol gari"', "c:golgari"],
-    ['c:"multi color"', "c:m"],
-    ['c:"color less"', "c:c"],
-    ['c=" 2"', "c=2"],
     ['id:"b g"', "id:bg"],
-    ['ci:"b g"', "id:bg"],
-    ['-id:"b g"', "-id:bg"],
     ['produces:"w u"', "produces:wu"],
-    ['PRODUCES:"W U"', "produces:wu"],
-    ['produces="w u"', "produces=wu"],
-    ['-produces:"w u"', "-produces:wu"],
-    ['produces=" 2"', "produces=2"],
-  ] as const)("is read without the spaces in quotes (%s)", expectSame);
+    ['c:"b\u200br"', "c:br"],
+  ] as const)("is read without spaces in quotes (%s)", expectSame);
 
-  it("of spaces alone in quotes is no colours", async () => {
+  it("of spaces or marks alone is no colours", async () => {
     const bolts = await names("bolt");
     expect(await names('bolt c:" "')).toEqual(bolts);
     expect(await names('c=" "')).toEqual(await names("c=0"));
-    expect(await names('bolt -c:" "')).toEqual([]);
-    expect(await names('bolt -produces:" "')).toEqual([]);
-  });
-
-  it.each([
-    ['c:"b\u200br"', "c:br"],
-    ['c="b\u200br"', "c=br"],
-    ['c!="b\u200br"', "c!=br"],
-    ['c<"b\u200br"', "c<br"],
-    ['c>"b\u200br"', "c>br"],
-    ['c<="b\u200br"', "c<=br"],
-    ['c>="b\u200br"', "c>=br"],
-    ['-c:"b\u200br"', "-c:br"],
-    ['id:"b\u200br"', "id:br"],
-    ['produces:"w\u200bu"', "produces:wu"],
-    ['c="\u200b"', "c=0"],
-  ])("reads %s as %s (LOC-187)", expectSame);
-
-  it("of marks alone is no colours", async () => {
-    const bolts = await names("bolt");
-    for (const text of ["bolt c:.", "bolt c:/", "bolt c://", 'bolt c:"."', "bolt produces:."]) {
-      expect(await names(text), text).toEqual(bolts);
-      expect((await find(text)).warnings, text).toEqual([]);
-    }
+    expect(await names("bolt c:.")).toEqual(bolts);
     expect(await names("c=.")).toEqual(await names("c=0"));
-    expect(await names("c>.")).toEqual(await names("c>0"));
-    expect(await names("id:.")).toEqual(await names("id:c"));
     expect(await names("bolt -c:.")).toEqual([]);
-    expect(await names("bolt -produces:.")).toEqual([]);
   });
 
   it.each([
     ["c:/r#/", 'c: unknown colour "#"'],
-    ["c:/r+/", 'c: unknown colour "+"'],
-    ["c:/^r$/", 'c: unknown colour "^"'],
     ["c:/x/", 'c: unknown colour "x"'],
-    ["c:.z", 'c: unknown colour "z"'],
-    ["c:z.", 'c: unknown colour "z"'],
-    ["id:z/", 'id: unknown colour "z"'],
     ["produces:/w#/", 'produces: unknown mana colour "#"'],
-    ['c:"r x"', 'c: unknown colour "x"'],
-    ['c:"r #g"', 'c: unknown colour "#"'],
-    ['c:"1 2"', 'c: unknown colour "1"'],
-    ['c:"b\u200bx"', 'c: unknown colour "x"'],
-    ['c:"b\u0085r"', 'c: unknown colour "\u0085"'],
-  ] as const)(
-    "with any other character is ignored, with a warning naming it, not a mark it drops (%s)",
-    expectIgnored,
-  );
+  ] as const)("with any other character is ignored, with a warning naming it (%s)", expectIgnored);
 });

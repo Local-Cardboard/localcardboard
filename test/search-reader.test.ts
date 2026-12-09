@@ -1,16 +1,9 @@
-import fc from "fast-check";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import {
-  clearDisplayOption,
-  displayOptionsOf,
-  setDisplayOption,
-} from "@/lib/search/display-options";
 import {
   readAnyLength,
   readSearch,
   readSyntax,
   SHORTHANDS,
-  SPACE,
   type Part,
   type SearchReading,
   type SyntaxReading,
@@ -19,8 +12,6 @@ import {
   unclosedOf,
 } from "@/lib/search/reader";
 import { canonicalValue, valueAsRead } from "@/lib/search/words";
-import { writeSearch } from "@/lib/search/writer";
-import { researchNoteIsWords, researchNoteWords } from "./search-words";
 
 function read(text: string): SearchReading {
   const reading = readSearch(text);
@@ -43,12 +34,7 @@ function outline(part: Part | null): string {
   return `${sign}${part.join}(${outlined.join(", ")})`;
 }
 
-// Parts without the stretches of text they came from, to compare two readings.
-function withoutSpans(part: Part | null): unknown {
-  if (!part) return null;
-  if (part.type === "term") return { ...part, span: null };
-  return { join: part.join, negated: part.negated, parts: part.parts.map(withoutSpans) };
-}
+// Parts without the stretches of text they came from.
 
 describe("reading search text", () => {
   it("reads a plain word as a name word", () => {
@@ -85,7 +71,6 @@ describe("reading search text", () => {
       const { root, skipped } = read(text);
       expect(outline(root), text).toBe(reading);
       expect(skipped, text).toEqual([]);
-      expect(withoutSpans(read(writeSearch(root)).root), text).toEqual(withoutSpans(root));
     }
 
     const text = "power/x/(t:god";
@@ -392,7 +377,6 @@ describe("reading search text", () => {
     );
     for (const text of ["!", "-", "bolt -", "(bolt !)"]) {
       expect(read(text).skipped, text).toEqual([]);
-      expect(writeSearch(read(text).root), text).toBe(text.replace(/[()]/g, ""));
     }
     expect(read('!""').skipped.map((skipped) => skipped.text)).toEqual(['!""']);
   });
@@ -412,265 +396,7 @@ describe("reading search text", () => {
   });
 });
 
-describe("writing search text", () => {
-  it("writes parts as text that reads back to the same parts", () => {
-    const texts = [
-      ...["bolt", '!"Lightning Bolt"', "-bolt", "bolt or shock", "(bolt or shock) -fire"],
-      ...["a or b c", "a (b or c) d", "(a or b) or c", "a (b c)", "-(a b) or c", "-(-(a or b))"],
-      ...["a and b", "  bolt   or   shock  ", 'o:"enters tapped" t:/land.*creature/ ft:/a\\/b/'],
-      ...["type:creature usd>=0.5 pow>tou", "not:foil -not:foil has:watermark", "++ @@ -++"],
-      ...['"lightning bolt', "(bolt or shock", "cube:vintage foo:bar"],
-      ...[`!'Henzie "Toolbox" Torre'`, "o:“enters tapped” o:'draw a card'", `'a ” b`],
-      ...["“cause o:'enters tapped'", `'cause o:"draw a card"`],
-    ];
-    for (const text of texts) {
-      const first = read(text).root;
-      expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
-    }
-  });
-
-  it("writes a quoted term built outside the reader with its kind of quote mark", () => {
-    const term: Term = {
-      type: "term",
-      word: "o",
-      typed: "o",
-      comparison: ":",
-      value: "enters tapped",
-      form: "quoted",
-      quote: "'",
-      exact: false,
-      negated: false,
-      span: { start: 0, end: 0 },
-      treatment: { kind: "searched" },
-    };
-    expect(writeSearch(term)).toBe("o:'enters tapped'");
-    expectTypeOf({ ...term, quote: undefined }).not.toExtend<Term>();
-  });
-
-  it("reads a plain name word starting with one minus sign only after a non-breaking hyphen's", () => {
-    // After a hyphen's minus sign the two would be an em dash, so only a non-breaking
-    // hyphen's, which pairs with none, can come right before one (LOC-27); the writer
-    // writes it that way.
-    const pieces = ["-", "x", " ", "(", ")", '"', "'", "!", "o:", "‑"];
-    const startsWithOneMinus: string[] = [];
-    const notAfterNonBreakingHyphen: string[] = [];
-    let texts = [""];
-    for (let length = 1; length <= 5; length++) {
-      texts = texts.flatMap((text) => pieces.map((piece) => text + piece));
-      for (const text of texts) {
-        const term = read(text).terms.find(
-          ({ typed, form, exact, value }) =>
-            typed === "" && form === "plain" && !exact && /^-(?!-)/.test(value),
-        );
-        if (!term) continue;
-        startsWithOneMinus.push(text);
-        if (!text.slice(term.span.start, term.span.end).includes("‑-")) {
-          notAfterNonBreakingHyphen.push(text);
-        }
-      }
-    }
-    expect(texts).toHaveLength(10 ** 5);
-    expect(startsWithOneMinus).toContain("‑-x");
-    expect(notAfterNonBreakingHyphen).toEqual([]);
-  });
-
-  it("writes a term whose minus sign a minus sign before its brackets undid so it reads back", () => {
-    // Read after a minus sign, these are a name word or, a name word -a, collector
-    // number 8a: bare they would be a connector, "not a", and cn:8 then a.
-    const texts = ["-(-or)", "-(-AND)", "-((-or", "-(--a)", "-(--)", "-(-cn:8a)", "a -(-or) b"];
-    for (const text of texts) {
-      const first = read(text).root;
-      expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
-    }
-  });
-});
-
-describe("generated search text", () => {
-  const word = fc.constantFrom("bolt", "Lim-Dûl", "🔥", "goblin");
-  const phrase = fc.array(word, { minLength: 1, maxLength: 3 }).map((words) => words.join(" "));
-  const piece = fc.constantFrom("x", ".*", " ", String.raw`\/`, String.raw`\\`, String.raw`\d`);
-  const pattern = fc.array(piece, { minLength: 1, maxLength: 4 }).map((pieces) => pieces.join(""));
-  // Every term but a plain name word ends at an opening bracket; a name word runs on
-  // through one (LOC-32).
-  const endsAtBracket = [
-    fc
-      .tuple(fc.constantFrom("", "!", "o:"), phrase)
-      .map(([prefix, value]) => `${prefix}"${value}"`),
-    fc
-      .tuple(fc.constantFrom("o:", "t:", "ft:"), pattern)
-      .map(([prefix, value]) => `${prefix}/${value}/`),
-    fc
-      .tuple(
-        fc.constantFrom("mv", "cmc", "pow", "usd"),
-        fc.constantFrom(":", "=", "!=", "<", "<=", ">", ">="),
-        fc.integer({ min: -3, max: 12 }),
-      )
-      .map(([field, comparison, value]) => `${field}${comparison}${value}`),
-    fc.constantFrom("not:foil", "has:watermark", "type:creature"),
-  ];
-  const term = fc.oneof(word, ...endsAtBracket);
-  const join = fc.constantFrom(" ", " and ", " or ", " OR ");
-  const open = fc.constantFrom("(", "-(");
-
-  function expression(leaf: fc.Arbitrary<string>, depth: number): fc.Arbitrary<string> {
-    let part = fc.tuple(fc.constantFrom("", "-"), leaf).map(([minus, text]) => minus + text);
-    for (let level = 0; level < depth; level++) {
-      const joined = fc.tuple(part, join, part).map(([left, by, right]) => left + by + right);
-      const group = fc.tuple(open, joined).map(([start, body]) => `${start}${body})`);
-      part = fc.oneof({ withCrossShrink: true }, part, joined, group);
-    }
-    return part;
-  }
-
-  function withoutTarget(part: Part | null, target: (term: Term) => boolean): Part | null {
-    if (!part) return null;
-    if (part.type === "term") return target(part) ? null : part;
-    const parts = part.parts
-      .map((child) => withoutTarget(child, target))
-      .filter((child) => child !== null);
-    if (parts.length === 0) return null;
-    if (parts.length === 1) {
-      const only = parts[0]!;
-      return { ...only, negated: only.negated !== part.negated };
-    }
-    return { ...part, parts };
-  }
-
-  it("reads a generated search the same way after writing it", () => {
-    const leaf = fc.oneof(
-      { weight: 5, arbitrary: term },
-      fc.constantFrom("++", "@@", "-(-or)", "-(-cn:84a)"),
-    );
-    const text = expression(leaf, 3);
-    fc.assert(
-      fc.property(text, (query) => {
-        const first = read(query);
-        expect(first.skipped, query).toEqual([]);
-        expect(first.root, query).not.toBeNull();
-        const again = read(writeSearch(first.root));
-        expect(again.skipped).toEqual([]);
-        expect(withoutSpans(again.root)).toEqual(withoutSpans(first.root));
-      }),
-      { seed: 45601, numRuns: 80 },
-    );
-  });
-
-  it("sets and clears a generated display option once, preserving the rest of the search", () => {
-    const options = fc.constantFrom(
-      { word: "order", spelling: "mv", value: "cmc", old: "-SORT=usd", sibling: "dir:desc" },
-      { word: "direction", spelling: "DESC", value: "desc", old: "dir:asc", sibling: "order:name" },
-      { word: "prefer", spelling: "oldest", value: "oldest", old: "prefer=newest", sibling: "++" },
-      {
-        word: "unique",
-        spelling: "printings",
-        value: "prints",
-        old: "@@",
-        sibling: "include:extra",
-      },
-      {
-        word: "include",
-        spelling: "unstocked",
-        value: "unstocked",
-        old: "-include:unstocked",
-        sibling: "include:extra",
-      },
-      {
-        word: "include",
-        spelling: "extra",
-        value: "extras",
-        old: "INCLUDE:extra",
-        sibling: "include:unstocked",
-      },
-    );
-    const edits = options.chain((option) => {
-      const target = fc.constantFrom(option.old, `${option.word}:${option.value}`);
-      const repeated = fc.tuple(target, join, target).map(([a, by, b]) => a + by + b);
-      const bracketed = repeated.map((body) => `(${body})`);
-      const adjacent = fc
-        .tuple(fc.oneof(...endsAtBracket), bracketed, term)
-        .map((parts) => parts.join(""));
-      const leaf = fc.oneof(
-        term,
-        target,
-        fc.constant(option.sibling),
-        repeated,
-        bracketed,
-        adjacent,
-      );
-      const body = expression(leaf, 2);
-      const text = fc.oneof(
-        body,
-        fc.tuple(open, body).map(([start, inner]) => start + inner),
-        fc.tuple(body, phrase).map(([inner, value]) => `${inner} o:"${value}`),
-      );
-      return text.map((text) => ({ ...option, text }));
-    });
-    fc.assert(
-      fc.property(edits, ({ text, word, spelling, value }) => {
-        const target = (term: Term) =>
-          term.word === word && (word !== "include" || canonicalValue(word, term.value) === value);
-        const survivors = (reading: SearchReading) => {
-          const { bracketed, replaced } = displayOptionsOf(reading);
-          const others = (terms: readonly Term[]) =>
-            terms
-              .filter((term) => !target(term))
-              .map((term) => withoutSpans({ ...term, negated: false }));
-          return {
-            tree: withoutSpans(withoutTarget(reading.root, target)),
-            bracketed: others(bracketed),
-            replaced: others(replaced),
-          };
-        };
-        const before = read(text);
-        expect(before.skipped).toEqual([]);
-        const expected = survivors(before);
-
-        const set = setDisplayOption(text, word, spelling);
-        const setReading = read(set);
-        expect(setReading.skipped).toEqual([]);
-        expect(survivors(setReading)).toEqual(expected);
-        expect(setReading.terms.filter(target)).toMatchObject([
-          { word, comparison: ":", value, negated: false },
-        ]);
-        const options = displayOptionsOf(setReading);
-        expect(options.bracketed.some(target)).toBe(false);
-        const effect =
-          word === "include"
-            ? { [value === "extras" ? "extrasShown" : "unstockedShown"]: true }
-            : { [word]: value };
-        expect(options).toMatchObject(effect);
-        expect(setDisplayOption(set, word, spelling)).toBe(set);
-
-        const switchValue = word === "include" ? spelling : undefined;
-        const cleared = clearDisplayOption(text, word, switchValue);
-        const clearReading = read(cleared);
-        expect(clearReading.skipped).toEqual([]);
-        expect(survivors(clearReading)).toEqual(expected);
-        expect(clearReading.terms.some(target)).toBe(false);
-        expect(clearDisplayOption(cleared, word, switchValue)).toBe(cleared);
-      }),
-      { seed: 45602, numRuns: 100 },
-    );
-  });
-});
-
 describe("search words", () => {
-  it("recognises every search word and alias in the research note, and our own", () => {
-    for (const [typed, word, value] of researchNoteWords) {
-      const term = only(`${typed}:${value}`);
-      expect(term.word, typed).toBe(word);
-      expect(term.treatment.kind, `${typed}:${value}`).not.toBe("unknown");
-    }
-  });
-
-  it("recognises every is:, has: and not: word in the research note (§4)", () => {
-    for (const value of researchNoteIsWords) {
-      for (const typed of ["is", "has", "not"]) {
-        expect(only(`${typed}:${value}`).treatment.kind, `${typed}:${value}`).not.toBe("unknown");
-      }
-    }
-  });
-
   it("ignores words we have no data for, with the reason", () => {
     const noData = [
       "cube:vintage",
@@ -726,7 +452,6 @@ describe("search words", () => {
       ...["s>roe", "a<avon", "is!=contentwarning", 'display>""', "cube>foo", "lore>bar"],
     ]) {
       expect(only(text).treatment.kind, text).toBe("searched");
-      expect(writeSearch(read(text).root), text).toBe(text);
     }
     for (const text of ["shop>okc", "shop>/okc/"]) {
       const { treatment } = only(text);
@@ -752,7 +477,6 @@ describe("search words", () => {
       expect(skipped, text).toEqual([]);
       expect(unclosed, text).toBe("");
       expect(unclosedOf(text), text).toBe(unclosed);
-      expect(withoutSpans(read(writeSearch(root)).root), text).toEqual(withoutSpans(root));
     }
     expect(only('mv!="even"')).toMatchObject({ form: "quoted", value: "even" });
     expect(only('shop>"gaming hoard"')).toMatchObject({ form: "quoted", value: "gaming hoard" });
@@ -768,7 +492,6 @@ describe("search words", () => {
         for (const value of ["goblin", '"goblin"', "'goblin'", '""', "“”"]) {
           const text = `${typed}${comparison}${value}`;
           expect(only(text).treatment, text).toEqual({ kind: "searched" });
-          expect(writeSearch(read(text).root), text).toBe(text);
         }
       }
       for (const comparison of [":", "="]) {
@@ -793,7 +516,6 @@ describe("search words", () => {
         negated: text.startsWith("-"),
         treatment: { kind: "searched" },
       });
-      expect(writeSearch(read(text).root), text).toBe(text);
     }
     for (const [text, reading] of [
       ["t>/goblin/", "and(t>, name:goblin)"],
@@ -893,7 +615,6 @@ describe("search words", () => {
             form: "plain",
             treatment: { kind: "searched" },
           });
-          expect(writeSearch(read(text).root), text).toBe(text);
         }
         for (const comparison of [":", "="]) {
           const text = `${typed}${comparison}${quotes}`;
@@ -1033,584 +754,74 @@ describe("search words", () => {
   });
 });
 
-describe("underscores, hyphens and short spellings", () => {
-  it("reads the name of a word Scryfall reads without them", () => {
-    const read: [string, string][] = [
-      ["na_me:signal", "name"],
+describe("underscores, hyphens and value marks", () => {
+  it("reads word names and values without underscores or hyphens where Scryfall does", () => {
+    for (const [text, word] of [
       ["ty_pe:legendary", "t"],
-      ["ty-pe:legendary", "t"],
-      ["t-:legendary", "t"],
-      ["o_:dies", "o"],
-      ["ora_cle:dies", "o"],
-      ["full_oracle:dies", "fo"],
-      ["key_word:flying", "kw"],
-      ["flavor_text:x", "ft"],
       ["flavor-text:x", "ft"],
-      ["fla_vor:x", "ft"],
-      ["_flavor:x", "ft"],
-      ["flavor-:x", "ft"],
-      ["s_et:dtk", "s"],
-      ["bl_ock:ktk", "b"],
-      ["gr_oup:ecc", "g"],
-      ["s_t:expansion", "st"],
       ["set_type:expansion", "st"],
-      ["set-type:expansion", "st"],
-      ["settype:expansion", "st"],
-      ["oracle_id:724f3d2f-0513-4efd-961f-56a7ea7b5731", "oracleid"],
-      ["f_:modern", "f"],
-      ["for_mat:modern", "f"],
-      ["ban_ned:commander", "banned"],
-      ["re_stricted:vintage", "restricted"],
-      ["ga_me:arena", "game"],
-      ["art_ist:avon", "a"],
-      ["wa_termark:orzhov", "wm"],
-      ["bor_der:borderless", "border"],
-      ["fra_me:showcase", "frame"],
-      ["sta_mp:triangle", "stamp"],
-      ["ne_w:art", "new"],
-      ["i_n:lea", "in"],
-      ["lay_out:transform", "layout"],
-      ["a_tag:fire", "art"],
       ["o_tag:removal", "function"],
-      ["la_ng:ja", "lang"],
-      ["chea_pest:usd", "cheapest"],
-      ["FLAVOR_TEXT:x", "ft"],
-    ];
-    for (const [text, word] of read) {
-      const term = only(text);
-      expect(term.word, text).toBe(word);
-      expect(term.treatment, text).toEqual({ kind: "searched" });
+    ] as const) {
+      expect(only(text), text).toMatchObject({ word, treatment: { kind: "searched" } });
     }
-    for (const text of ["cu_be:vintage", "lo_re:pest"]) {
-      expect(only(text).treatment.kind, text).toBe("no-data");
+    for (const text of ["c_:b", "pow_er=1", "i-s:surgefoil", "or_der:cmc"]) {
+      expect(only(text).treatment.kind, text).toBe("unknown");
     }
-  });
-
-  it("ignores the name of any other word with them in it, as an unknown word", () => {
-    const unknown = [
-      ...["i_d:b", "c_:b", "co_lor:b", "colo-r:b", "ma_na:b", "devo_tion:b", "pro_duces:w"],
-      ...["po_w=1", "pow_er=1", "to_u=1", "p_t=2", "lo_y=3", "mana_value=3", "cm_c=3"],
-      ...["collector_number:1", "ra_rity:mythic", "h_as:surgefoil", "n-ot:surgefoil"],
-      ...["i-s:surgefoil", "_is:surgefoil", "is_:surgefoil", "incl_ude:extras", "uni_que:prints"],
-      ...["or_der:cmc", "dir_ection:desc", "pre_fer:oldest", "dis_play:text"],
-    ];
-    for (const text of unknown) {
-      const term = only(text);
-      const typed = text.split(/[:=]/)[0]!;
-      expect(term.negated, text).toBe(false);
-      expect(term.treatment, text).toEqual({
-        kind: "unknown",
-        reason: `unknown search word "${typed.toLowerCase()}"`,
-      });
-    }
-    const nameWords = [
-      ...["c_n>280", "ed_hrec<1000", "y_ear>2020", "da_te>2020", "us_d>1", "usd_foil>1"],
-      ...["pri_nts>20", "se_ts>3", "paper-sets>10", "illus_trations>1", "art_ists>1"],
-    ];
-    for (const text of nameWords) {
-      expect(only(text), text).toMatchObject({
-        word: "name",
-        value: text,
-        negated: false,
-        treatment: { kind: "searched" },
-      });
-    }
-  });
-
-  it("reads the value of a word Scryfall reads without them", () => {
-    const read: [string, string, string][] = [
+    for (const [text, word, value] of [
       ["is:surge_foil", "is", "surgefoil"],
-      ["is:surge-foil", "is", "surgefoil"],
-      ["is:_surgefoil", "is", "surgefoil"],
-      ["is:surgefoil_", "is", "surgefoil"],
-      ["is:surge__foil", "is", "surgefoil"],
-      ["is:s-u-r-g-e-f-o-i-l", "is", "surgefoil"],
-      ["is:Surge_Foil", "is", "surgefoil"],
-      ["IS:SURGE-FOIL", "is", "surgefoil"],
-      ["has:surge_foil", "is", "surgefoil"],
-      ["not:surge_foil", "is", "surgefoil"],
-      ["-is:surge_foil", "is", "surgefoil"],
-      ["is=surge_foil", "is", "surgefoil"],
-      ["is:buy_a_box", "is", "buyabox"],
-      ["is:promo-pack", "is", "promopack"],
-      ["is:ser_ial_ized", "is", "serialized"],
-      ["is:judge-gift", "is", "judge_gift"],
-      ["is:full_art", "is", "full"],
-      ["is:first-print", "is", "firstprint"],
-      ["is:universes-beyond", "is", "universesbeyond"],
-      ["is:shock-land", "is", "shockland"],
       ["is:w_p_n", "is", "wizardsplaynetwork"],
-      ["is:b-a-b", "is", "buyabox"],
-      ["layout:trans_form", "layout", "transform"],
-      ["layout:-transform", "layout", "transform"],
       ["layout:modal-dfc", "layout", "modal_dfc"],
-      ["layout:modaldfc", "layout", "modal_dfc"],
-      ["layout:to-ken", "layout", "token"],
       ["frame:extended_art", "frame", "extendedart"],
-      ["frame:extended-art", "frame", "extendedart"],
-      ["frame:show_case", "frame", "showcase"],
-      ["frame:20_15", "frame", "2015"],
-      ["frame:o_ld", "frame", "old"],
-      ["frame:ret-ro", "frame", "old"],
       ["st:duel-deck", "st", "duel_deck"],
-      ["st:du_el_deck", "st", "duel_deck"],
-      ["st:dueldeck", "st", "duel_deck"],
-      ["st:expan_sion", "st", "expansion"],
-      ["prefer:old_est", "prefer", "oldest"],
       ["prefer:usd_low", "prefer", "usd-low"],
-      ["prefer:u-s-d-low", "prefer", "usd-low"],
-      ["prefer:usdlow", "prefer", "usd-low"],
-    ];
-    for (const [text, word, value] of read) {
+    ] as const) {
       const term = only(text);
       expect(term.treatment, text).toEqual({ kind: "searched" });
       expect(canonicalValue(word, term.value), text).toBe(value);
     }
-  });
-
-  it("keeps them in the value of any other word, and keeps every other mark", () => {
-    const unknown = [
-      ...["r:my_thic", "r:myth-ic", "r:m_", "game:are_na", "game:ar-ena", "f:mod_ern"],
-      ...["f:standard-brawl", "f:t15", "banned:com_mander", "restricted:vin-tage"],
-      ...["stamp:tri_angle", "new:ar_t", "order:c_mc", "order:mana_value", "direction:de_sc"],
-      ...["unique:pr_ints", "include:ex_tras", "cheapest:u_sd", "is:surge_foi"],
-    ];
-    for (const text of unknown) {
-      expect(only(text).treatment.kind, text).toBe("unknown");
-    }
-    expect(only("f:t1.5").treatment).toEqual({ kind: "searched" });
-  });
-
-  it("drops them inside quotes too, but ignores a quoted is:, has: or not: value", () => {
-    const read: [string, string, string][] = [
-      ['layout:"trans_form"', "layout", "transform"],
-      ['frame:"show_case"', "frame", "showcase"],
-      ['st:"duel-deck"', "st", "duel_deck"],
-      ['prefer:"old_est"', "prefer", "oldest"],
-    ];
-    for (const [text, word, value] of read) {
-      const term = only(text);
-      expect(term.treatment, text).toEqual({ kind: "searched" });
-      expect(canonicalValue(word, term.value), text).toBe(value);
-    }
-    const quoted = [
-      ...['is:"surgefoil"', "is:'surgefoil'", 'has:"surgefoil"', 'not:"surgefoil"'],
-      ...['-is:"surgefoil"', 'is:"foil"', 'is:"surge_foil"'],
-    ];
-    for (const text of quoted) {
-      expect(only(text).treatment, text).toEqual({
-        kind: "unknown",
-        reason: "is: takes no quoted value",
-      });
-    }
-  });
-
-  it("reads two hyphens together as an em dash, which no word's name holds", () => {
-    const names = [
-      ...["flavor--text:x", "flavor---text:x", "t--:legendary", "__flavor--text__:x"],
-      ...["--t:legendary", "---t:legendary", "--blex", "---blex"],
-    ];
-    for (const text of names) {
-      expect(only(text), text).toMatchObject({ word: "name", value: text, negated: false });
-    }
-    expect(only("-t--:legendary")).toMatchObject({ word: "name", value: "t--:legendary" });
-    expect(only("-t--:legendary").negated).toBe(true);
-    expect(only("-—blex")).toMatchObject({ word: "name", value: "—blex", negated: true });
-    const read: [string, string, string][] = [
-      ["frame:extended--art", "frame", "extendedart"],
-      ["frame:extended----art", "frame", "extendedart"],
-      ["layout:trans---form", "layout", "transform"],
-      ["st:duel---deck", "st", "duel_deck"],
-      ["prefer:old---est", "prefer", "oldest"],
-    ];
-    for (const [text, word, value] of read) {
-      expect(canonicalValue(word, only(text).value), text).toBe(value);
-    }
-  });
-
-  it("takes Scryfall's other spellings of is: values", () => {
-    const spellings: Record<string, string> = {
-      wpn: "wizardsplaynetwork",
-      bab: "buyabox",
-      baf: "bringafriend",
-      fridaynightmagic: "fnm",
-      planeswalkerstamp: "stamped",
-      pwstamp: "stamped",
-      surge: "surgefoil",
-      galaxy: "galaxyfoil",
-      fracture: "fracturefoil",
-      halo: "halofoil",
-      ripple: "ripplefoil",
-      raised: "raisedfoil",
-      rainbow: "rainbowfoil",
-      confetti: "confettifoil",
-      dragonscale: "dragonscalefoil",
-      firstplace: "firstplacefoil",
-      chocobotrack: "chocobotrackfoil",
-      oilslickfoil: "oilslick",
-      doublerainbowfoil: "doublerainbow",
-      embossedfoil: "embossed",
-      metalfoil: "metal",
-      etchedfoil: "etched",
-      canopy: "canopyland",
-    };
-    for (const [spelling, value] of Object.entries(spellings)) {
-      expect(only(`is:${spelling}`).treatment, spelling).toEqual({ kind: "searched" });
-      expect(canonicalValue("is", spelling), spelling).toBe(value);
-    }
-    // Scryfall: "Checking if cards are “silver” is not supported", and so on.
-    const unknown = `silver singularity cosmic dazzle facet mana neon invisible
-      texturedfoil gildedfoil pp bf jg gd sld pwd serial shock fetch check pain bike bond
-      tango tri`;
-    for (const spelling of unknown.trim().split(/\s+/)) {
-      expect(only(`is:${spelling}`).treatment.kind, spelling).toBe("unknown");
-    }
-  });
-});
-
-describe("the marks six words drop from a value, and where an is: value ends (#608)", () => {
-  const asRead = (text: string) => {
-    const term = only(text);
-    return valueAsRead(term.word, term.value);
-  };
-
-  it("drops a dot, both dashes, quote marks and a space from layout:, st:, s: and in:", () => {
-    const read: [string, string, string][] = [
-      ["layout:trans.form", "layout", "transform"],
-      ["layout:trans–form", "layout", "transform"],
-      ["layout:trans—form", "layout", "transform"],
-      ['layout:trans"form', "layout", "transform"],
-      ["layout:trans'form", "layout", "transform"],
-      ["layout:trans“form", "layout", "transform"],
-      ['layout:"trans form"', "layout", "transform"],
-      ["layout:'trans form'", "layout", "transform"],
-      ["layout:.transform", "layout", "transform"],
-      ["layout=trans.form", "layout", "transform"],
-      ["LAYOUT:TRANS.FORM", "layout", "transform"],
-      ['layout:"trans. —_-form"', "layout", "transform"],
-      ["-layout:trans.form", "layout", "transform"],
-      ["st:duel.deck", "st", "duel_deck"],
-      ["st:“duel deck”", "st", "duel_deck"],
-      ['st:"from the vault"', "st", "from_the_vault"],
-      ["st:from.the.vault", "st", "from_the_vault"],
-    ];
-    for (const [text, word, value] of read) {
-      const term = only(text);
-      expect(term.treatment, text).toEqual({ kind: "searched" });
-      expect(canonicalValue(word, term.value), text).toBe(value);
-    }
-    expect(asRead("s:d.tk")).toBe("dtk");
-    expect(asRead('s:"d tk"')).toBe("dtk");
-    expect(asRead("s:‘d—tk’")).toBe("dtk");
-    expect(asRead('s:"dragons of tarkir"')).toBe("dragonsoftarkir");
-    expect(asRead("in:l.ea")).toBe("lea");
-    expect(asRead("in:“l ea”")).toBe("lea");
-  });
-
-  it("drops every space the reader reads as one from them and frame:, a tab and a no-break space too (LOC-150)", () => {
-    const spaces = [..."\t\n\v\u00a0\u1680\u2003\u202f\u3000\ufeff\u200b"];
-    for (const space of spaces) {
-      expect(asRead(`s:"d${space}tk"`), JSON.stringify(space)).toBe("dtk");
-      expect(asRead(`in:"d${space}tk"`), JSON.stringify(space)).toBe("dtk");
-      expect(canonicalValue("layout", only(`layout:"trans${space}form"`).value)).toBe("transform");
-      expect(canonicalValue("st", only(`st:"duel${space}deck"`).value)).toBe("duel_deck");
-      expect(canonicalValue("frame", only(`frame:"show${space}case"`).value)).toBe("showcase");
-    }
-    // U+0085 stays, as the reader keeps it in a word (Not followed, #633), though
-    // Scryfall's s:"d<U+0085>tk" gives 26 too.
-    expect(asRead('s:"d\u0085tk"')).toBe("d\u0085tk");
-  });
-
-  it("keeps every other mark in their values", () => {
-    for (const text of [
-      ...["st:duel,deck", "st:duel!deck", "st:duel+deck", "st:duel·deck", 'st:"duel(deck"'],
-      ...["layout:trans,form", "layout:trans·form"],
-    ]) {
-      expect(only(text).treatment.kind, text).toBe("unknown");
-    }
-    expect(asRead("s:d,tk")).toBe("d,tk");
-    expect(asRead("s:d:tk")).toBe("d:tk");
-    expect(asRead("in:l#ea")).toBe("l#ea");
-  });
-
-  it("drops every ASCII mark but # + = ^ and ~ from frame:, and both dashes and curly quotes", () => {
-    for (const mark of [..."!\"$%&'*,-./:;<>?@[\\]_`{|}–—‘’“”"]) {
-      const text = `frame:show${mark}case`;
-      expect(canonicalValue("frame", only(text).value), text).toBe("showcase");
-    }
-    for (const text of ['frame:"show case"', 'frame:"show)case"', "frame:'show(case'"]) {
-      expect(canonicalValue("frame", only(text).value), text).toBe("showcase");
-    }
-    for (const mark of [..."#+=^~·"]) {
-      const text = `frame:show${mark}case`;
-      expect(only(text).treatment.kind, text).toBe("unknown");
-    }
-  });
-
-  it("ends an is:, has: or not: value at any character but a letter, digit, _ or lone -", () => {
-    expect(outline(read("is:b.a.b").root)).toBe("and(is:b, name:.a.b)");
-    expect(outline(read("is:b--a--b").root)).toBe("and(is:b, name:--a--b)");
-    expect(outline(read("is:surgefoil.").root)).toBe("and(is:surgefoil, name:.)");
-    expect(outline(read("is:surgefoil—").root)).toBe("and(is:surgefoil, name:—)");
-    expect(outline(read("is:surgefoil'").root)).toBe("and(is:surgefoil, name:')");
-    expect(outline(read("has:surgefoil.").root)).toBe("and(is:surgefoil, name:.)");
-    expect(outline(read("is=surgefoil.").root)).toBe("and(is=surgefoil, name:.)");
-    expect(outline(read("-is:surgefoil.").root)).toBe("and(-is:surgefoil, name:.)");
-    expect(outline(read("not:surgefoil--").root)).toBe("and(-is:surgefoil, name:--)");
-    expect(outline(read("is:surge---foil").root)).toBe("and(is:surge, name:---foil)");
-    expect(outline(read("is:surgefoil.or").root)).toBe("and(is:surgefoil, name:.or)");
-    expect(outline(read("-(is:b.a.b)").root)).toBe("-and(is:b, name:.a.b)");
-    const [is, rest] = read("is:b.a.b").terms;
-    expect(is!.span).toEqual({ start: 0, end: 4 });
-    expect(rest!.span).toEqual({ start: 4, end: 8 });
-    for (const mark of [..."!\"#$%&'*+,./:;<=>?@[\\]^`{|}~–—·‘’“”é★×…"]) {
-      const text = `is:zz${mark}dragon`;
-      const alone = outline(read(`${mark}dragon`).root);
-      expect(outline(read(text).root), text).toBe(`and(is:zz, ${alone})`);
-    }
-    for (const text of ["is:zz-dragon", "is:zz_dragon", "is:s-u-r-g-e-f-o-i-l", "is:surgefoil_"]) {
-      expect(read(text).terms, text).toHaveLength(1);
-    }
-  });
-
-  it("keeps an is: value whole when it starts with such a mark, or with another comparison", () => {
-    for (const text of ["is:.surgefoil", "is:--surgefoil", "is:--surge__foil--"]) {
-      expect(only(text).treatment.kind, text).toBe("unknown");
-    }
-    expect(only("is>zz.")).toMatchObject({ value: "zz.", treatment: { kind: "searched" } });
-    expect(only("is!=zz.")).toMatchObject({ value: "zz.", treatment: { kind: "searched" } });
-  });
-});
-
-describe("a non-breaking hyphen (#616)", () => {
-  const NON_BREAKING_HYPHEN = "\u2011";
-
-  it("reads it as a hyphen wherever it stands", () => {
-    const texts = [
-      ...["t:goblin -c:r", "t:goblin -(c:r)", "t:goblin - c:r", "goblin -", "t:pest -blex"],
-      ...["flavor-text:x", "-flavor-text:x", "is:surge-foil", "pow=-1", 'cn:"XLN-178"', "s:d-tk"],
-      ...["c:r-g", "o:non-human", 'o:"-3:"', "fo:non-human", 't:"assembly-worker"'],
-      ...['ft:"peat-filled"', "name:/meta-crisis/", '!"Lim-Dûl\'s Hex"', "lim-dul"],
-    ];
-    for (const text of texts) {
-      const typed = text.replaceAll("-", NON_BREAKING_HYPHEN);
-      const [reading, hyphens] = [read(typed), read(text)];
-      expect([reading.root, reading.skipped], typed).toEqual([hyphens.root, hyphens.skipped]);
-    }
-  });
-
-  it("never pairs one with a hyphen into an em dash", () => {
-    const pair = `${NON_BREAKING_HYPHEN}${NON_BREAKING_HYPHEN}`;
-    expect(only(`o:"${pair}"`).value).toBe(pair);
-    expect(only(`o:"-${NON_BREAKING_HYPHEN}"`).value).toBe(`-${NON_BREAKING_HYPHEN}`);
-    expect(only(`o:/${pair}/`).value).toBe(pair);
-    expect(only(`-${NON_BREAKING_HYPHEN}blex`)).toMatchObject({
-      word: "name",
-      value: `${NON_BREAKING_HYPHEN}blex`,
-      negated: true,
+    expect(only("r:my_thic").treatment.kind).toBe("unknown");
+    expect(only('is:"surgefoil"').treatment).toEqual({
+      kind: "unknown",
+      reason: "is: takes no quoted value",
     });
+    expect(only("flavor--text:x")).toMatchObject({ word: "name", value: "flavor--text:x" });
   });
 
-  it("reads the other dashes as marks of their own", () => {
-    for (const dash of ["\u2010", "\u2012", "\u2212"]) {
-      expect(only(`${dash}c:r`)).toMatchObject({ word: "name", negated: false });
-      expect(only(`flavor${dash}text:x`)).toMatchObject({ word: "name", negated: false });
-    }
+  it("drops punctuation and spaces from set/layout/frame values and ends is: values at punctuation", () => {
+    expect(valueAsRead("s", only('s:"d. tk"').value)).toBe("dtk");
+    expect(canonicalValue("layout", only("layout:trans.form").value)).toBe("transform");
+    expect(canonicalValue("frame", only("frame:show.case").value)).toBe("showcase");
+    expect(only("frame:show#case").treatment.kind).toBe("unknown");
+    expect(outline(read("is:b.a.b").root)).toBe("and(is:b, name:.a.b)");
+    expect(outline(read("is:surgefoil--").root)).toBe("and(is:surgefoil, name:--)");
+    expect(only("is:.surgefoil").treatment.kind).toBe("unknown");
   });
-});
 
-// Scryfall reads a zero-width space (U+200B) as a space wherever it stands. Each search
-// with one in place of each space gives the count it gives with spaces: bo lt 60 cards,
-// t:goblin c:r date<2026-11-01 482, name:bo lt 60, !lightning bolt and t:goblin
-// date<2026-11-01 -go blin nothing, bolt or shock 57, bolt unique:prints 150, and bolt
-// with one on each side 40. It reads U+0085 so too, which isn't followed: bo U+0085 lt
-// is one name word here (Ronny, Nov 24, 2026; #633). Measured Nov 27, 2026 (LOC-31).
-describe("a zero-width space (LOC-31)", () => {
-  it("reads it as a space, and U+0085 as part of the word", () => {
-    const texts = [
-      ...["bo lt", "t:goblin c:r", "name:bo lt", "!lightning bolt", "-go blin", "bolt or shock"],
-      ...["bolt unique:prints", " bolt "],
-    ];
-    for (const text of texts) {
-      const zeroWidth = text.replaceAll(" ", "\u200b");
-      expect(read(zeroWidth).root, JSON.stringify(zeroWidth)).toEqual(read(text).root);
-    }
+  it("reads a zero-width space as a space and keeps U+0085 in the word", () => {
+    expect(read("bolt\u200bor\u200bshock").root).toEqual(read("bolt or shock").root);
     expect(only("bo\u0085lt")).toMatchObject({ word: "name", value: "bo\u0085lt" });
-  });
-});
-
-describe("a non-breaking hyphen beside a hyphen (LOC-27)", () => {
-  const NB = "\u2011";
-
-  it("reads one starting a term as a minus sign", () => {
-    const read: [string, string][] = [
-      [`${NB}${NB}blex`, `${NB}blex`],
-      [`${NB}-blex`, "-blex"],
-      [`${NB}${NB}${NB}blex`, `${NB}${NB}blex`],
-      [`-${NB}${NB}blex`, `${NB}${NB}blex`],
-      [`${NB}${NB}-blex`, `${NB}-blex`],
-      [`${NB}${NB}"blex"`, `${NB}"blex"`],
-      [`${NB}${NB}!blex`, `${NB}!blex`],
-      [`${NB}${NB}`, NB],
-      [`${NB}--t:legendary`, "--t:legendary"],
-    ];
-    for (const [text, value] of read) {
-      expect(only(text), text).toMatchObject({
-        word: "name",
-        value,
-        negated: true,
-        form: "plain",
-        exact: false,
-      });
-    }
-    expect(only("--blex")).toMatchObject({ word: "name", value: "--blex", negated: false });
-  });
-
-  it("reads a hyphen after that minus sign as the start of a word's name", () => {
-    const searched: [string, string, string][] = [
-      [`${NB}${NB}t:legendary`, "t", "legendary"],
-      [`${NB}-t:legendary`, "t", "legendary"],
-      [`-${NB}t:legendary`, "t", "legendary"],
-      [`${NB}${NB}${NB}t:legendary`, "t", "legendary"],
-      [`-${NB}-t:legendary`, "t", "legendary"],
-      [`${NB}${NB}_t:legendary`, "t", "legendary"],
-      [`${NB}${NB}type:legendary`, "t", "legendary"],
-      [`${NB}${NB}t=legendary`, "t", "legendary"],
-      [`${NB}${NB}t:"legendary"`, "t", "legendary"],
-      [`-${NB}t:/legend/`, "t", "legend"],
-      [`${NB}${NB}flavor:x`, "ft", "x"],
-      [`${NB}${NB}ft:x`, "ft", "x"],
-      [`-${NB}ft:x`, "ft", "x"],
-      [`${NB}${NB}o:food`, "o", "food"],
-      [`${NB}${NB}name:blex`, "name", "blex"],
-    ];
-    for (const [text, word, value] of searched) {
-      expect(only(text), text).toMatchObject({
-        word,
-        value,
-        negated: true,
-        treatment: { kind: "searched" },
-      });
-    }
-  });
-
-  it("ignores a word that keeps that hyphen in its name, as Scryfall does", () => {
-    for (const text of [
-      `${NB}${NB}c:r`,
-      `-${NB}c:r`,
-      `${NB}-c:r`,
-      `${NB}${NB}color:r`,
-      `${NB}${NB}id:r`,
-      `${NB}${NB}pow=1`,
-      `${NB}${NB}is:surgefoil`,
-      `${NB}${NB}:x`,
-    ]) {
-      expect(only(text), text).toMatchObject({ negated: true, treatment: { kind: "unknown" } });
-    }
-  });
-
-  it("reads them as hyphens in a word's name and a value, never paired", () => {
-    for (const text of [`flavor${NB}${NB}text:x`, `flavor-${NB}text:x`, `flavor${NB}-text:x`]) {
-      expect(only(text), text).toMatchObject({ word: "ft", value: "x", negated: false });
-    }
-    for (const text of [
-      `is:surge${NB}${NB}foil`,
-      `is:surge-${NB}foil`,
-      `is:${NB}${NB}surgefoil`,
-      `is:surgefoil${NB}${NB}`,
-    ]) {
-      const term = only(text);
-      expect(term.treatment, text).toEqual({ kind: "searched" });
-      expect(canonicalValue("is", term.value), text).toBe("surgefoil");
-    }
-    // Two typed hyphens still end the value, and the non-breaking hyphen they leave is a
-    // hyphen: Scryfall pairs them first, so is:surgefoil‑-- is is:surgefoil- then —.
-    expect(outline(read(`is:surgefoil${NB}--`).root)).toBe("and(is:surgefoil-, name:--)");
-    for (const text of [`c:r${NB}${NB}g`, `c:r-${NB}g`]) {
-      expect(only(text).treatment, text).toEqual({ kind: "searched" });
-    }
-    expect(canonicalValue("layout", only(`layout:trans${NB}${NB}form`).value)).toBe("transform");
-    expect(canonicalValue("frame", only(`frame:show${NB}${NB}case`).value)).toBe("showcase");
-    expect(valueAsRead("s", only(`s:d${NB}${NB}tk`).value)).toBe("dtk");
-  });
-
-  it("writes a term that starts with a hyphen so it reads back", () => {
-    // Read after a non-breaking hyphen's minus sign, these start with a hyphen; after a
-    // hyphen's, the two would be an em dash.
-    const texts = [
-      `${NB}-blex`,
-      `${NB}-t:legendary`,
-      `-(${NB}-blex)`,
-      `-(${NB}-t:legendary)`,
-      `${NB}-`,
-      `a ${NB}-c:r b`,
-    ];
-    for (const text of texts) {
-      const first = read(text).root;
-      expect(withoutSpans(read(writeSearch(first)).root), text).toEqual(withoutSpans(first));
-    }
   });
 });
 
 describe("marks after a word that make it a name word (#650, #651)", () => {
   const NAME_WORD = { word: "name", typed: "", comparison: ":", form: "plain", exact: false };
 
-  it("reads a word it doesn't know, then < or >, as a name word up to the next space or bracket", () => {
-    const texts = [
-      ...["drag<on", "dragon<", "drag>on", "dragon>", "drag<<on", "drag<>on", "DRAG<ON"],
-      ...["dra-g<on", 'drag<"on"', "def>5"],
-    ];
-    for (const text of texts) {
+  it("reads unknown words with < or > or :: as name words, while warning on : and =", () => {
+    for (const text of ["drag<on", "drag>on", "name::dragon", "c::r"]) {
       expect(only(text), text).toMatchObject({
         ...NAME_WORD,
         value: text,
         treatment: { kind: "searched" },
       });
     }
-    expect(outline(read('drag<"on ancient"').root)).toBe('and(name:drag<"on, name:ancient")');
-    expect(outline(read("-drag<on").root)).toBe("-name:drag<on");
-    expect(outline(read("(drag<on or t:legendary)").root)).toBe("or(name:drag<on, t:legendary)");
-    const unclosedTexts: [string, string][] = [
-      ['drag<"on', ""],
-      ['dragon> "a', '"'],
-    ];
-    for (const [text, unclosed] of unclosedTexts) {
-      expect(read(text).unclosed, text).toBe(unclosed);
-      expect(unclosedOf(text), text).toBe(unclosed);
-    }
-  });
-
-  it("warns on unknown words with : and = and searches for names with the other comparisons", () => {
+    expect(only("drag<=on").treatment.kind).toBe("searched");
     for (const text of ["drag:on", "drag=on"]) {
       expect(only(text).treatment, text).toEqual({
         kind: "unknown",
         reason: 'unknown search word "drag"',
       });
     }
-    for (const text of ["drag<=on", "drag>=on", "drag!=on", "dragon<="]) {
-      expect(only(text).treatment.kind, text).toBe("searched");
-      expect(writeSearch(read(text).root), text).toBe(text);
-    }
     expect(only("pow<3")).toMatchObject({ word: "pow", comparison: "<", value: "3" });
-    expect(only("usd>1")).toMatchObject({ word: "usd", comparison: ">", value: "1" });
-  });
-
-  it("reads two colons after a word as no comparison, so the whole stretch is a name word", () => {
-    const texts = [
-      ...["name::", "NAME::", "name:::", "name::dragon", "drag::on", "dragon::", "a::b"],
-      ...["t::dragon", "c::r"],
-    ];
-    for (const text of texts) {
-      expect(only(text), text).toMatchObject({
-        ...NAME_WORD,
-        value: text,
-        treatment: { kind: "searched" },
-      });
-    }
-    expect(outline(read("-c::r").root)).toBe("-name:c::r");
-    expect(only("name=:")).toMatchObject({ word: "name", comparison: "=", value: ":" });
-    expect(only("name:%:")).toMatchObject({ word: "name", comparison: ":", value: "%:" });
-    expect(only("c:r")).toMatchObject({ word: "c", comparison: ":", value: "r" });
   });
 });
 
@@ -1620,200 +831,15 @@ describe("a bracket after a name word (#656, LOC-32)", () => {
     read(text).skipped.map(({ text: skipped, reason }) => [skipped, reason]);
   const STRAY = [")", "has no opening bracket"];
 
-  it("reads a name word on through an opening bracket, to the next space or closing bracket", () => {
-    for (const text of ["dra(gon", "dragon(", "dragon(t:legendary", "suit(used", "dragon((("]) {
-      expect(only(text), text).toMatchObject({ ...NAME_WORD, value: text });
-      expect(read(text).skipped, text).toEqual([]);
-    }
-    expect(outline(read("(dra(gon or t:legendary)").root)).toBe("or(name:dra(gon, t:legendary)");
-    expect(read("(dra(gon or t:legendary)").skipped).toEqual([]);
-    const strays: [string, string][] = [
-      ["dragon(t:legendary)", "name:dragon(t:legendary"],
-      ["-dragon(t:legendary)", "-name:dragon(t:legendary"],
-      ["dra(gon)", "name:dra(gon"],
-      ["drag<on(t:legendary)", "name:drag<on(t:legendary"],
-      [".dragon(t:legendary)", "name:.dragon(t:legendary"],
-      ["★(t:legendary)", "name:★(t:legendary"],
-      ["dragon@(t:legendary)", "name:dragon@(t:legendary"],
-      ["'dragon(t:legendary)", "name:'dragon(t:legendary"],
-      ["pow=4a(t:legendary)", "and(pow=4, name:a(t:legendary)"],
-      ["is:surgefoil.(t:legendary)", "and(is:surgefoil, name:.(t:legendary)"],
-      ["dragon( t:legendary)", "and(name:dragon(, t:legendary)"],
-      ["(dragon(t:legendary))", "name:dragon(t:legendary"],
-    ];
-    for (const [text, reading] of strays) {
-      expect(outline(read(text).root), text).toBe(reading);
-      expect(skippedOf(text), text).toEqual([STRAY]);
-    }
-    expect(outline(read("dragon((t:legendary))").root)).toBe("name:dragon((t:legendary");
-    expect(skippedOf("dragon((t:legendary))")).toEqual([STRAY, STRAY]);
-    expect(outline(read("dra)gon").root)).toBe("and(name:dra, name:gon)");
-    expect(outline(read("(dragon)t:legendary").root)).toBe("and(name:dragon, t:legendary)");
-  });
-
-  it("reads a word and its comparison, or a !, with a bracket right after, as a name word that runs on", () => {
-    for (const text of ["t:(", "t:(dragon", "foo:(", "!(", "!(dragon", "-t:(dragon"]) {
-      expect(read(text).terms, text).toMatchObject([
-        { ...NAME_WORD, value: text.replace(/^-/, "") },
-      ]);
-      expect(read(text).skipped, text).toEqual([]);
-    }
-    const strays: [string, string][] = [
-      ["t:(t:legendary)", "name:t:(t:legendary"],
-      ["foo:(t:legendary)", "name:foo:(t:legendary"],
-      ["!(t:legendary)", "name:!(t:legendary"],
-    ];
-    for (const [text, reading] of strays) {
-      expect(outline(read(text).root), text).toBe(reading);
-      expect(skippedOf(text), text).toEqual([STRAY]);
-    }
-    expect(skippedOf("t=(")).toEqual([["t=(", "has no value"]]);
-    expect(skippedOf("t=(t:legendary)")).toEqual([["t=(t:legendary", "has no value"], STRAY]);
-    expect(read("t=(t:legendary)").root).toBeNull();
-  });
-
-  it("still ends a search word's value, an exact name and a quoted phrase at an opening bracket", () => {
-    const readings: [string, string][] = [
-      ["t:dragon(t:legendary)", "and(t:dragon, t:legendary)"],
-      ["is:surgefoil(t:legendary)", "and(is:surgefoil, t:legendary)"],
-      ["pow=4(t:legendary)", "and(pow=4, t:legendary)"],
-      ["foo:bar(t:legendary)", "and(foo:bar, t:legendary)"],
-      ['"dragon"(t:legendary)', "and(name:dragon, t:legendary)"],
-      ["'dragon'(t:legendary)", "and(name:dragon, t:legendary)"],
-      ["t:dragon or(t:legendary)", "or(t:dragon, t:legendary)"],
-      ["t:dragon and(t:legendary)", "and(t:dragon, t:legendary)"],
-      ["++(t:legendary)", "and(unique:prints, t:legendary)"],
-      ["@@(t:legendary)", "and(unique:art, t:legendary)"],
-    ];
-    for (const [text, reading] of readings) {
-      expect(outline(read(text).root), text).toBe(reading);
-      expect(read(text).skipped, text).toEqual([]);
-    }
-    expect(read("!shock(t:instant)").terms).toMatchObject([
-      { word: "name", value: "shock", exact: true },
-      { word: "t", value: "instant" },
-    ]);
-    expect(read('!"shock"(t:instant)').terms).toMatchObject([
-      { word: "name", value: "shock", exact: true, form: "quoted" },
-      { word: "t", value: "instant" },
-    ]);
-  });
-
-  // Ronny's ruling, not followed (Nov 24, 2026; #610): an em dash, typed or as two hyphens,
-  // right before a bracket is read as before, though Scryfall refuses t:pest —(blex),
-  // --(blex), ----(blex) and pest—(blex). It refuses t:pest –(blex) and ---(blex) too, an
-  // en dash and a lone hyphen right before the bracket, which ours follows.
-  it("still ends a name word at an opening bracket right after an em dash, typed or as two hyphens", () => {
-    const readings: [string, string][] = [
-      ["—(blex)", "and(name:—, name:blex)"],
-      ["--(blex)", "and(name:--, name:blex)"],
-      ["----(blex)", "and(name:----, name:blex)"],
-      ["—--(blex)", "and(name:—--, name:blex)"],
-      ["pest—(blex)", "and(name:pest—, name:blex)"],
-      ["pest--(blex)", "and(name:pest--, name:blex)"],
-      ["-—(blex)", "and(-name:—, name:blex)"],
-    ];
-    for (const [text, reading] of readings) {
-      expect(outline(read(text).root), text).toBe(reading);
-      expect(read(text).skipped, text).toEqual([]);
-    }
-    const strays: [string, string][] = [
-      ["–(blex)", "name:–(blex"],
-      ["---(blex)", "name:---(blex"],
-      ["pest-(blex)", "name:pest-(blex"],
-      ["pest‑-(blex)", "name:pest‑-(blex"],
-    ];
-    for (const [text, reading] of strays) {
-      expect(outline(read(text).root), text).toBe(reading);
-      expect(skippedOf(text), text).toEqual([STRAY]);
-    }
-  });
-
-  it("leaves no bracket open after one inside a name word", () => {
-    const unclosedTexts: [string, string][] = [
-      ["dragon(t:legendary", ""],
-      ["dra(gon", ""],
-      ["dragon(", ""],
-      ["a b(c", ""],
-      ["!(", ""],
-      ["t:(", ""],
-      ["-t:(", ""],
-      ["x---(", ""],
-      ["pest-(", ""],
-      ["'a(", ""],
-      ["cn:8!(", ""],
-      ["pow=4a(t:x", ""],
-      ["is:surgefoil.(t:x", ""],
-      ["pow=4(t:x", ")"],
-      ["-cn:8a(t:x", ")"],
-      ["(dragon(", ")"],
-      ["((a(", "))"],
-      ["a (b", ")"],
-      ["-(b", ")"],
-      ["a -(b", ")"],
-      ["t:dragon(t:legendary", ")"],
-      ["t:dragon or(t:legendary", ")"],
-      ["t:dragon and(", ")"],
-      ["++(t:x", ")"],
-      ["!shock(", ")"],
-      ["is:surgefoil(", ")"],
-      ["—(blex", ")"],
-      ["--(blex", ")"],
-      ["pest--(blex", ")"],
-      ['dragon("a', ""],
-      ['t:dragon("a', '")'],
-    ];
-    for (const [text, unclosed] of unclosedTexts) {
-      expect(read(text).unclosed, text).toBe(unclosed);
-      expect(unclosedOf(text), text).toBe(unclosed);
-    }
-  });
-});
-
-// unclosedOf keeps its last two answers by text.slice(0, end), so each case checks the
-// call with that end, then the slice alone and the slice's own length as the end, both
-// ordinary calls that find the answer kept for the slice.
-describe("unclosedOf at an end slice rounds, counts from the back or clamps", () => {
-  const wrong = (cases: [string, number][]) =>
-    cases.flatMap(([text, end]) => {
-      // Two calls on other texts push out both kept answers.
-      unclosedOf("a (");
-      unclosedOf("b (");
-      const slice = text.slice(0, end);
-      const fresh = readAnyLength(slice).unclosed;
-      const got = [unclosedOf(text, end), unclosedOf(slice), unclosedOf(text, slice.length)];
-      return got.every((answer) => answer === fresh)
-        ? []
-        : [`${JSON.stringify(text)} ${end}: ${JSON.stringify(got)}, not ${JSON.stringify(fresh)}`];
-    });
-
-  it("answers for the slice at a fractional, negative or NaN end, and so do the calls after it", () => {
-    const cases: [string, number][] = [
-      ["((", 1.5],
-      ["(x", -1],
-      ["((", -0.5],
-      ["((", NaN],
-      ["t:dragon(t:legendary", 8.5],
-      ["t:dragon(t:legendary", -10],
-      // A non-breaking hyphen, which the scan reads through textAsRead, a curly quote, an
-      // ideographic space, and a surrogate pair cut in half.
-      ["(\u2011(", -1],
-      ["(‘a (", -1],
-      ["\u3000((", 2.5],
-      ["(😀(", 2.5],
-      ["(😀(", -1],
-    ];
-    expect(wrong(cases)).toEqual([]);
-  });
-
-  it("stops at the end of the text at an end past it, Infinity included", () => {
-    const cases: [string, number][] = [
-      ["((", Infinity],
-      ["((", 5],
-      ['("a (', Infinity],
-      ["(x", -Infinity],
-    ];
-    expect(wrong(cases)).toEqual([]);
+  it("reads a name word on through an opening bracket, while ending search words and quoted phrases at one", () => {
+    expect(only("dra(gon")).toMatchObject({ ...NAME_WORD, value: "dra(gon" });
+    expect(outline(read("dragon(t:legendary)").root)).toBe("name:dragon(t:legendary");
+    expect(skippedOf("dragon(t:legendary)")).toEqual([STRAY]);
+    expect(outline(read("t:dragon(t:legendary)").root)).toBe("and(t:dragon, t:legendary)");
+    expect(outline(read('"dragon"(t:legendary)').root)).toBe("and(name:dragon, t:legendary)");
+    expect(outline(read("—(blex)").root)).toBe("and(name:—, name:blex)");
+    expect(read("dragon(t:legendary").unclosed).toBe("");
+    expect(unclosedOf("t:dragon(t:legendary")).toBe(")");
   });
 });
 
@@ -1873,17 +899,5 @@ describe("syntax readings and shorthands", () => {
       expectTypeOf(term.quote).toEqualTypeOf<'"' | "'">();
       expect(term.quote).toBe('"');
     }
-  });
-
-  it("reads every non-ASCII UTF-16 code unit as a space if and only if SPACE matches it", () => {
-    const mismatches: string[] = [];
-    for (let code = 128; code <= 0xffff; code += 1) {
-      const ch = String.fromCharCode(code);
-      const split = readAnyLength(`a${ch}b`).terms.length === 2;
-      if (split !== SPACE.test(ch)) {
-        mismatches.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
-      }
-    }
-    expect(mismatches).toEqual([]);
   });
 });

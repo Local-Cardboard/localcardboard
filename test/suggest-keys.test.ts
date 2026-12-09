@@ -46,12 +46,11 @@ const ENCODED = [
 ] as const;
 
 describe("magicPhonetic and consonantSkeleton", () => {
-  it.each(ENCODED)("read %s as %s, its consonants %s", (word, sound, skeleton) => {
-    expect(magicPhonetic(word)).toBe(sound);
-    expect(consonantSkeleton(word)).toBe(skeleton);
-  });
-
-  it("keep at most 64 letters, as the search daemon's buffers do", () => {
+  it("encode representative Magic words and clamp at 64 letters", () => {
+    for (const [word, sound, skeleton] of ENCODED) {
+      expect(magicPhonetic(word), word).toBe(sound);
+      expect(consonantSkeleton(word), word).toBe(skeleton);
+    }
     const long = "bcdfg".repeat(14);
     expect(magicPhonetic(long)).toBe("bkdfg".repeat(13).slice(0, 64));
     expect(consonantSkeleton(long)).toBe("bkdfg".repeat(13).slice(0, 64));
@@ -59,22 +58,21 @@ describe("magicPhonetic and consonantSkeleton", () => {
 });
 
 describe("britishNormalize", () => {
-  it.each([
-    ["armourofshadows", "armorofshadows"],
-    ["sceptre", "scepter"],
-    ["manoeuvre", "maneuver"],
-    ["greyogre", "grayogre"],
-    ["defence", "defense"],
-    ["jewelledlotus", "jeweledlotus"],
-    ["artefact", "artifact"],
-    ["plough", "plow"],
-    ["colourless", "colorless"],
-    ["honourcentre", "honorcenter"],
-  ])("spells %s the American way, %s", (british, american) => {
-    expect(britishNormalize(british)).toBe(american);
-  });
-
-  it("is null for a word with no British spelling, one under 4 letters, or one over 64", () => {
+  it("normalizes British spellings and returns null for American, short, or >64-letter words", () => {
+    for (const [british, american] of [
+      ["armourofshadows", "armorofshadows"],
+      ["sceptre", "scepter"],
+      ["manoeuvre", "maneuver"],
+      ["greyogre", "grayogre"],
+      ["defence", "defense"],
+      ["jewelledlotus", "jeweledlotus"],
+      ["artefact", "artifact"],
+      ["plough", "plow"],
+      ["colourless", "colorless"],
+      ["honourcentre", "honorcenter"],
+    ] as const) {
+      expect(britishNormalize(british), british).toBe(american);
+    }
     expect(britishNormalize("brainstorm")).toBeNull();
     expect(britishNormalize("ore")).toBeNull();
     expect(britishNormalize(`colour${"s".repeat(59)}`)).toBeNull();

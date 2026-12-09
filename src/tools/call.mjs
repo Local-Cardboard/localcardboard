@@ -382,14 +382,6 @@ export function shellLine(words) {
   return shellInput(words).line;
 }
 
-/**
- * Whether a shell reads its commands from stdin: no -c and no script, or -s.
- * @internal The repository documentation check reads a heredoc a shell runs.
- */
-export function readsStdin(words) {
-  return Boolean(shellInput(words).stdin);
-}
-
 // Where a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`) reads its commands.
 function shellInput([shell, ...args]) {
   if (!/^(\S*\/)?(r?ba|da|z)?sh$/.test(shell ?? "")) return {};

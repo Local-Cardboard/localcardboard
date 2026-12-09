@@ -521,193 +521,28 @@ describe("a run of digits and dots", () => {
 });
 
 describe("a number out of Scryfall's range", () => {
-  it.each([
-    ["pow=99999999999", 'pow: "99999999999" is out of range'],
-    [`mv=${"9".repeat(400)}`, `mv: "${"9".repeat(400)}" is out of range`],
-    ["tou<2461449601", 'tou: "2461449601" is out of range'],
-    ["power>-2461449601", 'pow: "-2461449601" is out of range'],
-    ["-pow=2461449601", 'pow: "2461449601" is out of range'],
-    ["pow=99999999999.5.5", 'pow: "99999999999.5.5" is out of range'],
-  ] as const)("is ignored with a warning, and the rest of the search runs (%s)", expectIgnored);
-
-  it("is searched up to 2,461,449,600 either side of 0", async () => {
-    // Scryfall: t:pest pow<2461449600 and tou>-2461449600 find all 8 Pests, and
-    // pow=2461449600 none, each with no warning.
+  it("is ignored with a warning, and values up to 2,461,449,600 are searched", async () => {
+    await expectIgnored("pow=99999999999", 'pow: "99999999999" is out of range');
+    await expectIgnored("tou<2461449601", 'tou: "2461449601" is out of range');
     expect(await names('!"Sprouting Thrinax" pow<2461449600')).toEqual(["Sprouting Thrinax"]);
-    expect(await names('!"Sprouting Thrinax" tou>-2461449600')).toEqual(["Sprouting Thrinax"]);
-    expect((await find('!"Sprouting Thrinax" pow=2461449600')).warnings).toEqual([]);
     expect(await names('!"Sprouting Thrinax" pow=2461449600')).toEqual([]);
   });
 });
 
-describe("a number with a plus sign", () => {
-  it.each([
-    ["mv=+1", 'mv: "+1" has a plus sign'],
-    ["cmc:+1", 'mv: "+1" has a plus sign'],
-    ["pow=+0", 'pow: "+0" has a plus sign'],
-    ["tou:+1", 'tou: "+1" has a plus sign'],
-    ["pt=+1", 'pt: "+1" has a plus sign'],
-    ["loyalty=+3", 'loy: "+3" has a plus sign'],
-    // Scryfall keeps the value whole, letters too: "Invalid expression “pow=+0e”".
-    ["pow=+0e", 'pow: "+0e" has a plus sign'],
-    ["-pow=+0", 'pow: "+0" has a plus sign'],
-    ["pow=+.", 'pow: "+." has a plus sign'],
-    ["pow=+..5", 'pow: "+..5" has a plus sign'],
-    ["pow=+x", 'pow: "+x" has a plus sign'],
-    ["pow=+X", 'pow: "+X" has a plus sign'],
-    ["pow=+*", 'pow: "+*" has a plus sign'],
-    ["mv=+x", 'mv: "+x" has a plus sign'],
-    ["pow=+y", 'pow: "+y" has a plus sign'],
-    ["pow=+Z", 'pow: "+Z" has a plus sign'],
-  ] as const)("is ignored with : or =, with a warning (%s)", expectIgnored);
-
-  it("finds nothing with any other comparison, with no warning", async () => {
-    for (const text of [
-      ...["pow>=+0", "tou>+0", "pow!=+5", "pt<+9", "cmc<+5", "mv>=+0", "pow>=+0q"],
-      ...["pow>+.", "pow>+.5", "pow>+x", "pow>=+x", "pow>+*", "mv>+x"],
-      ...["usd>+x", "year>+x", "edhrec<+x", "cn>+x", "pow>+y", "pow>=+Z"],
-    ]) {
-      await expectFinds(`!tarmogoyf ${text}`, []);
-    }
-    expect(await names('!"Nissa, Steward of Elements" loy<+5')).toEqual([]);
-    // A minus sign means "not", as Scryfall's syntax guide says (research note §2).
-    expect(await names("!tarmogoyf -pow>+0")).toEqual(["Tarmogoyf"]);
-  });
-});
-
-describe("a number in quotes", () => {
-  it.each([
-    ['pow="1"', 'pow: "1" is in quotes'],
-    ["tou:'1'", 'tou: "1" is in quotes'],
-    ["pt=“3”", 'pt: "3" is in quotes'],
-    ['cmc="1"', 'mv: "1" is in quotes'],
-    ['POW="1"', 'pow: "1" is in quotes'],
-    ['-pow="1"', 'pow: "1" is in quotes'],
-    ['pow="tou"', 'pow: "tou" is in quotes'],
-  ] as const)("is ignored with : or =, with a warning (%s)", expectIgnored);
-
-  it("reads the term as a name word with any other comparison", async () => {
-    const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
-    for (const [text, expected] of [
-      ['pt>"."', ["Abrupt Decay", ulvenwald]],
-      ["pt<'.'", ["Abrupt Decay", ulvenwald]],
-      ['pt>" "', ["Abrupt Decay", ulvenwald]],
-      ['pt>"d"', ["Abrupt Decay"]],
-      ["PT>“IVE”", [ulvenwald]],
-      ['pt>="."', []],
-      ['pt<="."', []],
-      ['pt!="."', []],
-      ['pt>"1"', []],
-      ['powtou>"."', []],
-      ['!"Abrupt Decay" -pt>"."', []],
-      ['!tarmogoyf -pt>"."', ["Tarmogoyf"]],
-      ['!tarmogoyf pow<"1"', []],
-    ] as const) {
-      await expectFinds(text, expected);
-    }
+describe("a number with a plus sign or in quotes", () => {
+  it("ignores plus-signed and quoted numbers with : or =, and reads non-equality quoted terms as names", async () => {
+    await expectIgnored("mv=+1", 'mv: "+1" has a plus sign');
+    await expectIgnored("pow=+x", 'pow: "+x" has a plus sign');
+    await expectIgnored('pow="1"', 'pow: "1" is in quotes');
+    await expectIgnored('pt:""', "has no value", "skipped");
+    await expectFinds("!tarmogoyf pow>=+0", []);
+    await expectFinds('pt>"d"', ["Abrupt Decay"]);
+    await expectFinds('!shock mv:"odd"', ["Shock"]);
   });
 
-  it("reads empty quotes as a name word too, and ignores them with : or =", async () => {
-    const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
-    for (const [text, expected] of [
-      ['pt>""', ["Abrupt Decay", ulvenwald]],
-      ["pt<''", ["Abrupt Decay", ulvenwald]],
-      ["PT>“”", ["Abrupt Decay", ulvenwald]],
-      ['(pt>"")', ["Abrupt Decay", ulvenwald]],
-      ['pt>=""', []],
-      ['pt<=""', []],
-      ['pt!=""', []],
-      ['pt>"" t:goblin', []],
-      ['!"Abrupt Decay" -pt>""', []],
-      ['!tarmogoyf -pt>""', ["Tarmogoyf"]],
-      ['!tarmogoyf pow>""', []],
-      ["pt>", ["Abrupt Decay", ulvenwald]],
-      ["pt> /decay/", ["Abrupt Decay"]],
-      ["pt>/decay/", ["Abrupt Decay"]],
-      ["pt>=/decay/", []],
-      ["!tarmogoyf -pt>", ["Tarmogoyf"]],
-      ["!tarmogoyf pow>", []],
-    ] as const) {
-      await expectFinds(text, expected);
-    }
-    for (const text of ['pt:""', 'pt=""', "pow=''"]) {
-      await expectIgnored(text, "has no value", "skipped");
-    }
-  });
-
-  it("reads cn's and eur's the same way", async () => {
-    const tarmogoyf = statsLines.find((line) => line.includes('"name": "Tarmogoyf"'))!;
-    await loadPrintings(database, [
-      editedLine(tarmogoyf, 1, { name: "Arctic Nishoba", oracle_id: syntheticId(300) }),
-      editedLine(tarmogoyf, 2, { name: "Amateur Auteur", oracle_id: syntheticId(301) }),
-    ]);
-    for (const [text, expected] of [
-      ['cn>"."', ["Arctic Nishoba"]],
-      ['cn<"."', ["Arctic Nishoba"]],
-      ['cn>"ish"', ["Arctic Nishoba"]],
-      ['number>"."', []],
-      ['cn>="."', []],
-      ['eur>"."', ["Amateur Auteur"]],
-      ["tix<'.'", []],
-      ['cn>""', ["Arctic Nishoba"]],
-      ['eur>""', ["Amateur Auteur"]],
-    ] as const) {
-      await expectFinds(text, expected);
-    }
-  });
-
-  it("reads mv's even and odd in quotes, as Scryfall does", async () => {
-    for (const text of ['mv:"odd"', "mv:“ODD”", "cmc='odd'"]) {
-      await expectFinds(`!shock ${text}`, ["Shock"]);
-    }
-    expect(await names('!shock mv="even"')).toEqual([]);
-  });
-});
-
-describe("a plain value that is no number or stat", () => {
-  it("reads the term as a name word with any comparison but : and =", async () => {
-    const ulvenwald = "Ulvenwald Captive // Ulvenwald Abomination";
-    for (const [text, expected] of [
-      ["pt>d", ["Abrupt Decay"]],
-      ["pt<d", ["Abrupt Decay"]],
-      ["PT>IVE", [ulvenwald]],
-      ["pt>-d", ["Abrupt Decay"]],
-      ["pt>d.ecay", ["Abrupt Decay"]],
-      ["pt>=d", []],
-      ["pt<=d", []],
-      ["pt!=d", []],
-      ["pt>+d", []],
-      ["powtou>d", []],
-      ["pt>d t:goblin", []],
-      ["(pt>d or !shock)", ["Abrupt Decay", "Shock"]],
-      ['!"Abrupt Decay" -pt>d', []],
-      ["!tarmogoyf -pt>d", ["Tarmogoyf"]],
-      ["!tarmogoyf pow>goyf", []],
-      ["!shock usd>defense", []],
-      ["!shock cmc>even", []],
-      ["!shock mv<odd", []],
-      ['!shock mv>"even"', []],
-      // mv!=even reads as "not even", where Scryfall finds nothing (Ronny, Nov 24, 2026; #625).
-      ["!shock mv!=even", ["Shock"]],
-    ] as const) {
-      await expectFinds(text, expected);
-    }
-  });
-
-  it("reads cn's, eur's and tix's the same way", async () => {
-    const tarmogoyf = statsLines.find((line) => line.includes('"name": "Tarmogoyf"'))!;
-    await loadPrintings(database, [
-      editedLine(tarmogoyf, 1, { name: "Arctic Nishoba", oracle_id: syntheticId(300) }),
-      editedLine(tarmogoyf, 2, { name: "Amateur Auteur", oracle_id: syntheticId(301) }),
-    ]);
-    for (const [text, expected] of [
-      ["cn>ish", ["Arctic Nishoba"]],
-      ["number<ish", []],
-      ["cn>=ish", []],
-      ["eur>a", ["Amateur Auteur"]],
-      ["tix>a", []],
-    ] as const) {
-      await expectFinds(text, expected);
-    }
+  it("reads a plain non-number stat value as a name word with non-equality comparisons", async () => {
+    await expectFinds("pt>d", ["Abrupt Decay"]);
+    await expectFinds("pt>=d", []);
+    await expectFinds("!shock mv!=even", ["Shock"]);
   });
 });

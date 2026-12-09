@@ -49,9 +49,6 @@ export const lookLines: string[] = jsonLines("test/fixtures/search/look.jsonl");
 // 17 more real printings for the is: words (#43).
 export const criteriaLines: string[] = jsonLines("test/fixtures/search/criteria.jsonl");
 
-// 2 more real printings for has:related (#97).
-export const relatedLines: string[] = jsonLines("test/fixtures/search/related.jsonl");
-
 // 16 more real printings for the layout words (#85).
 export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jsonl");
 
@@ -67,9 +64,6 @@ export function twoCardReversibleLine(): string {
   return editedLine(mechtitan, 189, { card_faces: [front, otherCard] });
 }
 
-// 23 more real printings for the is: words that follow the type line (#87).
-export const typeRuleLines: string[] = jsonLines("test/fixtures/search/type-rules.jsonl");
-
 // 2 more real printings for the representative printing's pick (#164).
 export const representativeLines: string[] = jsonLines("test/fixtures/search/representative.jsonl");
 
@@ -84,28 +78,8 @@ export const rulesTypeLines: string[] = jsonLines("test/fixtures/search/rules-ty
 export const setKindLines: string[] = jsonLines("test/fixtures/search/set-kinds.jsonl");
 export const setKindSetLines: string[] = jsonLines("test/fixtures/search/set-kinds-sets.jsonl");
 
-// One more real printing for the picture words (#93).
-export const pictureLines: string[] = jsonLines("test/fixtures/search/picture.jsonl");
-
-// 4 more real printings for the frame and border is: words (#94).
-export const frameLines: string[] = jsonLines("test/fixtures/search/frames.jsonl");
-
 // 23 more real printings for the stat and mana is: words (#88).
 export const statManaRuleLines: string[] = jsonLines("test/fixtures/search/stat-mana-rules.jsonl");
-
-// 23 real printings for the commander-role words (#130).
-export const commanderRoleLines: string[] = jsonLines("test/fixtures/search/commander-roles.jsonl");
-
-// 21 real printings for the card-shape words (#131).
-export const cardShapeLines: string[] = jsonLines("test/fixtures/search/card-shapes.jsonl");
-
-// 15 real printings for the printing nicknames (#132).
-export const printingNicknameLines: string[] = jsonLines(
-  "test/fixtures/search/printing-nicknames.jsonl",
-);
-
-// 6 real printings for the lists and flags (#89).
-export const flagLines: string[] = jsonLines("test/fixtures/search/flags.jsonl");
 
 // 9 more real printings for the extras hidden by default (#98).
 export const extrasLines: string[] = jsonLines("test/fixtures/search/extras.jsonl");
@@ -353,13 +327,6 @@ export async function markMissing(database: TestDatabase, scryfallIds: string[])
 
 // 21 real printings for the kinds of promo (#91).
 export const promoKindLines: string[] = jsonLines("test/fixtures/search/promo-kinds.jsonl");
-
-// 6 real printings for Universes Beyond and the special foils (#92).
-export const specialFoilLines: string[] = jsonLines("test/fixtures/search/special-foils.jsonl");
-
-// 24 real printings for is:default and is:atypical (#95).
-export const defaultLines: string[] = jsonLines("test/fixtures/search/default.jsonl");
-export const defaultSetLines: string[] = jsonLines("test/fixtures/search/default-sets.jsonl");
 
 // 2 real printings for the copy words (#107).
 export const copyLines: string[] = jsonLines("test/fixtures/search/copies.jsonl");
@@ -705,13 +672,6 @@ interface FixturePrinting {
 
 export const fixturePrinting = (line: string) => JSON.parse(line) as FixturePrinting;
 
-// A fixture line's printing as "name set number", as everyPrinting (search-data.ts)
-// gives it.
-export function shown(line: string): string {
-  const printing = fixturePrinting(line);
-  return `${printing.name} ${printing.set} ${printing.collector_number}`;
-}
-
 // The Scryfall ID of the history fixture printing in `set` at collector number `number`.
 export function historyId(set: string, number: string): string {
   const found = historyLines
@@ -759,12 +719,3 @@ export const ACID_RAIN = "Acid Rain";
 // 2 more real printings and their sets for in: (#42 review).
 export const planechaseLines: string[] = jsonLines("test/fixtures/search/planechase.jsonl");
 export const planechaseSetLines: string[] = jsonLines("test/fixtures/search/planechase-sets.jsonl");
-
-// 7 more real printings for the first-print words (#125).
-export const firstPrintLines: string[] = jsonLines("test/fixtures/search/first-prints.jsonl");
-
-// 15 more real printings for the new: words (#126).
-export const newPrintingLines: string[] = jsonLines("test/fixtures/search/new-printings.jsonl");
-
-// 8 real printings for the land nicknames (#127).
-export const landListLines: string[] = jsonLines("test/fixtures/search/land-lists.jsonl");

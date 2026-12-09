@@ -52,7 +52,11 @@ export default defineConfig(async () => {
       pool: "forks",
       globalSetup: ["test/worker-databases.ts"],
       // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
-      setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],
+      setupFiles: [
+        "test/refuse-scryfall.ts",
+        "test/worker-database-setup.ts",
+        ...(process.env.LCB_TEST_AUDIT_COV_DIR ? ["src/tools/test-audit-coverage.ts"] : []),
+      ],
       ...(testDatabase.kind !== "pglite" && { maxWorkers: limit }),
     },
   };

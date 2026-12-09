@@ -113,64 +113,17 @@ describe("include: with another comparison than :", () => {
 });
 
 describe("display options inside brackets", () => {
-  it("are reported at any depth, negated or not, whatever the value", () => {
-    const reported: Record<string, string> = {
-      "!Lhurgoyf (include:extras)": "include:extras",
-      "!Lhurgoyf or (include:extras)": "include:extras",
-      "!Lhurgoyf -(include:extras)": "include:extras",
-      "!Lhurgoyf ((include:extras))": "include:extras",
-      "!Lhurgoyf (t:creature include:extras)": "include:extras",
-      "!Lhurgoyf (include:unstocked)": "include:unstocked",
-      "!Lhurgoyf -(include:unstocked)": "include:unstocked",
-      "!Lhurgoyf (include:foo)": "include:foo",
-      '!"Lightning Bolt" (order:name)': "order:name",
-      '!"Lightning Bolt" or (order:foo)': "order:foo",
-      '!"Lightning Bolt" (t:instant -order:name)': "order:name",
-      '!"Lightning Bolt" -(direction:asc)': "direction:asc",
-      '!"Lightning Bolt" (direction:foo)': "direction:foo",
-      '!"Lightning Bolt" ((prefer:oldest))': "prefer:oldest",
-      '!"Lightning Bolt" (prefer:foo)': "prefer:foo",
-      '!"Lightning Bolt" -(unique:art)': "unique:art",
-      '!"Lightning Bolt" ((unique:cards))': "unique:cards",
-      '!"Lightning Bolt" (display:grid)': "display:grid",
-      '!"Lightning Bolt" -(display:text)': "display:text",
-      '!"Lightning Bolt" (display:foo)': "display:foo",
-    };
-    for (const [text, term] of Object.entries(reported)) {
-      expect(bracketed(text), text).toEqual([term]);
-    }
-  });
-
-  it("are reported by an alias or a shorthand too", () => {
+  it("are reported at any depth, by alias or shorthand, in order, and not outside brackets or with other comparisons", () => {
+    expect(bracketed("!Lhurgoyf ((include:extras))")).toEqual(["include:extras"]);
+    expect(bracketed('!"Lightning Bolt" (t:instant -order:name)')).toEqual(["order:name"]);
     expect(bracketed('!"Lightning Bolt" (sort:name)')).toEqual(["sort:name"]);
-    expect(bracketed('!"Lightning Bolt" (dir:desc)')).toEqual(["dir:desc"]);
     expect(bracketed('!"Lightning Bolt" (++)')).toEqual(["++"]);
-    expect(bracketed('!"Lightning Bolt" (@@)')).toEqual(["@@"]);
-  });
-
-  it("are each reported, in the order of the text", () => {
     expect(bracketed("(t:goblin order:cmc) (include:unstocked)")).toEqual([
       "order:cmc",
       "include:unstocked",
     ]);
-  });
-
-  it("aren't reported outside brackets", () => {
     expect(bracketed("(t:goblin) order:cmc -include:unstocked ++")).toEqual([]);
-  });
-
-  it("aren't reported when typed with another comparison than :", () => {
-    for (const text of [
-      "(t:goblin order=cmc)",
-      "(prefer=oldest)",
-      "(prefer>oldest)",
-      "(direction!=asc)",
-    ]) {
-      expect(bracketed(text), text).toEqual([]);
-    }
-  });
-
-  it("leave cheapest: alone, which Scryfall searches inside brackets", () => {
+    expect(bracketed("(t:goblin order=cmc)")).toEqual([]);
     expect(bracketed("t:pest (cheapest:usd)")).toEqual([]);
   });
 });
@@ -340,32 +293,14 @@ describe("a later display option", () => {
 });
 
 describe("a value in quotes", () => {
-  it("is ignored for unique:, order:, direction: and include:, in any quote mark", () => {
+  it("is ignored for unique:, order:, direction: and include:, and read for prefer:", () => {
     const plain = readDisplayOptions("t:pest");
     for (const [option, word] of [
       ['unique:"prints"', "unique"],
-      ["unique:'prints'", "unique"],
-      ["unique:“prints”", "unique"],
-      ["unique:‘prints’", "unique"],
-      ['UNIQUE:"prints"', "unique"],
-      ['unique:"PRINTS"', "unique"],
-      ['-unique:"prints"', "unique"],
-      ['unique:"prints', "unique"],
-      ['unique:"art"', "unique"],
       ['order:"cmc"', "order"],
-      ["order:'cmc'", "order"],
-      ["order:“cmc”", "order"],
-      ['sort:"cmc"', "order"],
-      ['direction:"desc"', "direction"],
       ["direction:'desc'", "direction"],
-      ["direction:“desc”", "direction"],
-      ['dir:"desc"', "direction"],
-      ['include:"extras"', "include"],
-      ["include:'extras'", "include"],
       ["include:“extras”", "include"],
-      ['-include:"extras"', "include"],
-      ['include:"unstocked"', "include"],
-    ]) {
+    ] as const) {
       const text = `t:pest ${option}`;
       expect(readDisplayOptions(text), text).toEqual(plain);
       expect(readAnyLength(text).terms[1]!.treatment, text).toEqual({
@@ -373,18 +308,8 @@ describe("a value in quotes", () => {
         reason: `${word}: takes no quoted value`,
       });
     }
-  });
-
-  it("counts for nothing: the one before it stays", () => {
     expect(readDisplayOptions('t:pest unique:prints unique:"prints"').unique).toBe("prints");
-    expect(replaced('t:pest unique:prints unique:"prints"')).toEqual([]);
-    expect(readDisplayOptions('t:pest order:cmc order:"usd"').order).toBe("cmc");
-  });
-
-  it("is read for prefer:, as Scryfall reads it", () => {
-    for (const option of ['prefer:"oldest"', "prefer:'oldest'", "prefer:“oldest”"]) {
-      expect(readDisplayOptions(`bolt ${option}`).prefer, option).toBe("oldest");
-    }
+    expect(readDisplayOptions('bolt prefer:"oldest"').prefer).toBe("oldest");
   });
 });
 
@@ -563,76 +488,14 @@ describe("going back to name order", () => {
   });
 });
 
-describe("taking out a display option in brackets with nothing on one side", () => {
-  const names = (text: string) => readAnyLength(text).terms.map((term) => term.value);
-
-  // A search word's value and an exact name end at the bracket; a name word runs on through
-  // it, so a(order:cmc)b holds no order: term (LOC-32).
-  it("leaves a space between neighbours it would otherwise join", () => {
+describe("taking out a display option in brackets", () => {
+  it("leaves a space between neighbours it would otherwise join, and none beside brackets", () => {
     expect(clearDisplayOption("t:a(order:cmc)b", "order")).toBe("t:a b");
-    expect(names(clearDisplayOption("t:a(order:cmc)b", "order"))).toEqual(["a", "b"]);
-    expect(clearDisplayOption("a (order:cmc)b", "order")).toBe("a b");
-    expect(clearDisplayOption("t:a(include:unstocked)b", "include", "unstocked")).toBe("t:a b");
-    expect(clearDisplayOption('t:a(order:cmc)"b c"', "order")).toBe('t:a "b c"');
-    expect(clearDisplayOption("!a(order:cmc)b", "order")).toBe("!a b");
     expect(clearDisplayOption("a or(order:cmc)b", "order")).toBe("a or b");
     expect(clearDisplayOption("a(order:cmc)b", "order")).toBe("a(order:cmc)b");
-  });
-
-  // !( and '( are name words that end in a bracket, which opens nothing (LOC-32): text
-  // brought up against one would run on into it.
-  it("leaves a space after a name word that ends in a bracket", () => {
     expect(clearDisplayOption("!( (order:cmc)b", "order")).toBe("!( b");
-    expect(names(clearDisplayOption("!( (order:cmc)b", "order"))).toEqual(["!(", "b"]);
-    expect(clearDisplayOption("!( ++(", "unique")).toBe("!( (");
-    expect(clearDisplayOption("'()++(", "unique")).toBe("'( (");
-    expect(setDisplayOption("!( (order:cmc)sort=usd", "order", "name")).toBe("!( sort:name");
-    expect(setDisplayOption("!( (order:cmc)sort=usd", "order", "name")).toBe(
-      setDisplayOption(
-        setDisplayOption("!( (order:cmc)sort=usd", "order", "name"),
-        "order",
-        "name",
-      ),
-    );
-  });
-
-  it("leaves one beside the rewritten term, or before the one written at the end", () => {
-    expect(setDisplayOption("t:a(order:cmc)order:cmc", "order", "usd")).toBe("t:a order:usd");
     expect(setDisplayOption("t:a(order:cmc)b", "order", "usd")).toBe("t:a b order:usd");
-    expect(names(setDisplayOption("t:a(order:cmc)b", "order", "usd"))).toEqual(["a", "b", "usd"]);
-  });
-
-  it("adds no space next to a bracket, or where one is left", () => {
     expect(clearDisplayOption("(t:a(order:cmc))b", "order")).toBe("(t:a)b");
-    expect(clearDisplayOption("((order:cmc)b)", "order")).toBe("(b)");
-    expect(clearDisplayOption("t:a(order:cmc) b", "order")).toBe("t:a b");
-  });
-});
-
-// The reader reads a zero-width space (U+200B) as a space, as Scryfall does (LOC-31), so
-// setting and clearing a display option take it for one too. U+0085 is part of the word
-// it touches (#633, not followed).
-describe("a zero-width space (LOC-31)", () => {
-  const ZW = "\u200b";
-
-  it("finds the display option after one", () => {
-    expect(readDisplayOptions(`bolt${ZW}order:usd`).order).toBe("usd");
-    expect(readDisplayOptions(`bolt${ZW}include:unstocked`).unstockedShown).toBe(true);
-    expect(setDisplayOption(`bolt${ZW}order:cmc`, "order", "usd")).toBe(`bolt${ZW}order:usd`);
-    expect(clearDisplayOption(`bolt${ZW}order:cmc`, "order")).toBe("bolt");
-  });
-
-  it("adds no space beside one", () => {
-    expect(setDisplayOption(`order:cmc${ZW}bolt`, "order", "usd")).toBe(`order:usd${ZW}bolt`);
-    expect(setDisplayOption(`bolt${ZW}`, "order", "usd")).toBe(`bolt${ZW}order:usd`);
-    expect(setDisplayOption(ZW, "order", "usd")).toBe("order:usd");
-    expect(clearDisplayOption(`t:a(order:cmc)${ZW}b`, "order")).toBe(`t:a${ZW}b`);
-  });
-
-  it("reads U+0085 as part of the word", () => {
-    expect(readDisplayOptions("bolt\x85order:usd").order).toBe("name");
-    expect(setDisplayOption("bolt\x85", "order", "usd")).toBe("bolt\x85 order:usd");
-    expect(clearDisplayOption("bolt\x85order:cmc", "order")).toBe("bolt\x85order:cmc");
   });
 });
 

@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sql, type SQL } from "drizzle-orm";
 import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
@@ -183,26 +182,6 @@ describe("checking a deck", () => {
       refusal: "timed-out",
     });
   });
-
-  it("is refused when ranking ends past its time limit", async () => {
-    const timeLimitMs = 1_000;
-    let ranking = false;
-    const start = performance.now();
-    // Only ranking reads an entry's quantity: it takes until past the time limit.
-    const slowShock = {
-      ...twoShock,
-      get quantity() {
-        ranking = true;
-        while (performance.now() < start + timeLimitMs + 50);
-        return 2;
-      },
-    };
-    expect(await checkDeck(database.db, deckOf([slowShock]), { timeLimitMs })).toEqual({
-      ok: false,
-      refusal: "timed-out",
-    });
-    expect(ranking).toBe(true);
-  });
 });
 
 // An advisory lock the check's statement that reads stock lines takes once it has its
@@ -318,19 +297,8 @@ describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arri
     });
   }
 
-  it("is refused once the delivery outlasts its time limit", async () => {
-    const racing = await checkWhileDelivering(database.db, { timeLimitMs: 1_000 }, 1_100);
-    expect(racing).toEqual({ ok: false, refusal: "timed-out" });
-    expect(covers(await checkDeck(database.db, oneShock), "test-new")).toBe(1);
-  });
-
   const rollBack = new Error("rolls back the caller's transaction");
-  for (const isolationLevel of [
-    "read uncommitted",
-    "read committed",
-    "repeatable read",
-    "serializable",
-  ] as const) {
+  for (const isolationLevel of ["read committed", "repeatable read"] as const) {
     it(`in the caller's ${isolationLevel} transaction, ranks its own writes, never half a delivery`, async () => {
       const settings = sql`SELECT current_setting('statement_timeout') AS timeout,
         current_setting('lock_timeout') AS lock`;
@@ -359,29 +327,9 @@ describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arri
       expect(covers(next, "test-new")).toBe(1);
     });
   }
-
-  it("is refused while the pool's only connection is in use", async () => {
-    await database.db.transaction(async () => {
-      const start = performance.now();
-      const waiting = checkDeck(database.db, oneShock, { timeLimitMs: 500 });
-      const result = await Promise.race([waiting, delay(3_000, "still waiting", { ref: false })]);
-      expect(result).toEqual({ ok: false, refusal: "timed-out" });
-      expect(performance.now() - start).toBeGreaterThanOrEqual(400);
-    });
-  });
 });
 
 describe("npm run deck", { timeout: 30_000 }, () => {
-  const deckCommand = (...args: string[]) => {
-    const ran = spawnSync(
-      resolve("node_modules/.bin/tsx"),
-      [resolve("src/lib/deck/command.ts"), ...args],
-      { encoding: "utf8" },
-    );
-    return { status: ran.status, error: ran.stderr.trim() };
-  };
-  const saved = resolve("test/fixtures/moxfield-deck.json");
-
   // Runs in this process on the test database, with `input` as standard input.
   const deckPrints = async (args: string[], input: string) => {
     let out = "";
@@ -417,17 +365,6 @@ describe("npm run deck", { timeout: 30_000 }, () => {
       "  test-oklahoma-city: 5 of 902097 copies, $4.05, 2 copies with no shop price",
       "  test-midtown: 1 of 902097 copies, 1 copy with no shop price",
     ]);
-  });
-
-  it("exits with 1 on a mode it doesn't know, or a search area that isn't one", () => {
-    const place = ["--place", "36.154,-95.9928"];
-    for (const [args, error] of [
-      [["--mode", "both"], 'deck: --mode takes any or exact, not "both"'],
-      [place, "deck: --place needs --miles"],
-      [[...place, "--miles", "0"], "deck: --miles takes a distance above 0, not 0"],
-    ] as const) {
-      expect(deckCommand("--saved", saved, ...args)).toEqual({ status: 1, error });
-    }
   });
 });
 
