@@ -125,9 +125,10 @@ describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
     }
   }
 
-  // A refresh that isn't concurrent holds card_name until it commits.
+  // The suggester reads the card name index, so a lock on it holds every suggestion.
   it("answers with no names, and asks that the answer not be kept, after 200 ms", async () => {
-    const { answer, elapsed } = await whileHeld("REFRESH MATERIALIZED VIEW card_name", async () => {
+    const lock = "LOCK TABLE card_name_index IN ACCESS EXCLUSIVE MODE";
+    const { answer, elapsed } = await whileHeld(lock, async () => {
       const start = performance.now();
       const answer = await get(typed("lightnig bolt"));
       return { answer, elapsed: performance.now() - start };

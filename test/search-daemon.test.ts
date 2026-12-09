@@ -38,6 +38,7 @@ import {
   type TestDatabase,
 } from "./db";
 import {
+  editedLine,
   idIn,
   importSnapshot,
   loadStock,
@@ -46,6 +47,7 @@ import {
   testShops,
   tulsaArea,
 } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
 
 const binary = ["release", "debug"]
   .map((profile) => `searchd/target/${profile}/lcb-search`)
@@ -69,18 +71,26 @@ const GENERATION = /^[0-9a-f]{64}$/;
 
 let database: TestDatabase;
 
-beforeAll(async () => {
-  database = await openTestDatabase();
-  await resetShops(database);
+// The test cards and their stock, with `more` printings besides.
+async function importCards(more: string[] = []) {
   await resetScryfall(database);
-  await importSnapshot(database, { sets: suggestSetLines, printings: suggestCardLines });
-  await loadShops(database.db, testShops);
+  await importSnapshot(database, {
+    sets: suggestSetLines,
+    printings: [...suggestCardLines, ...more],
+  });
   await loadStock(database, [
     { shop: "test-downtown", ...SOL_RING_STOCK },
     { shop: "test-midtown", scryfallId: counterspell, finish: "foil", shopPrice: "3.00" },
     { shop: "test-oklahoma-city", scryfallId: idIn(suggestCardLines, "Lightning Bolt") },
     { shop: "test-unlisted", scryfallId: idIn(suggestCardLines, "Arcane Signet") },
   ]);
+}
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  await resetShops(database);
+  await loadShops(database.db, testShops);
+  await importCards();
 });
 
 afterEach(() => {
@@ -324,10 +334,19 @@ const SEARCHES: SearchRequest[] = [
   { text: "mv<=9 order:name direction:asc", page: 2, pageSize: 2 },
 ];
 
+// Each line reaches other candidate lists: whole names and starts, names without "The",
+// acronyms, word lists in and out of order, two- and three-letter parts, typos, marked
+// words, OR, and the other names a card is printed or known by.
 const SUGGESTIONS = [
   ...["sol rin", "lightnig bolt", "aether", "ancient dragon", "akroma's"],
   ...["sol ring or arcane signet", "goblin or elf", "t:goblin", "ab", "x", "", "very cryptic"],
-  ...["atraxa grand unifer"],
+  ...["atraxa grand unifer", "sol ring", "Fact or Fiction", "sol r", "brainst", "one ring"],
+  ...["ten rings", "jtms", "jace mind", "mind sculptor jace", "bolt lightning", "of the"],
+  ...["qx", "ol", "orn", "ulptor", "brainstrom", "blance", "briansotrm", "thoguhtsezie"],
+  ...["tarmogoyd", "counterpsell", "firy intervention", "counter counter spell spell"],
+  ...["t>armogoyf", "o>/rnithopter/", "pow>erbalance", "truth or c", "fire // ice"],
+  ...["circle of protection: red", "jin-gitaxias tyrant", "lim-dul", "henneth annun"],
+  ...["battle bus", "darksteel monolith", "jace beleren", "not a real magic card"],
 ];
 
 describe.skipIf(!hasRealPostgres || binary === undefined)(
@@ -372,7 +391,7 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       expect(await search(noPostgres, request)).toEqual(searched);
     });
 
-    it.each(SUGGESTIONS)("suggests for %j as Postgres does", async (text) => {
+    async function expectSuggestsAsPostgres(text: string) {
       const suggested = await fromPostgres(() => suggest(database.db, text));
       expect(await suggest(noPostgres, text)).toEqual(suggested);
       expect(await cardsAnswerReads(noPostgres, text)).toEqual(
@@ -382,7 +401,9 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
         caching: "public, max-age=3600",
         body: suggested,
       });
-    });
+    }
+
+    it.each(SUGGESTIONS)("suggests for %j as Postgres does", expectSuggestsAsPostgres);
 
     it.each(["sol ring", "sol ring order:cmc order:name"])(
       "refuses %j out of time as Postgres does, before and after reading the tables",
@@ -489,6 +510,34 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
       ]);
       expect(expired).toMatchObject({ ok: false, refusal: "timed-out" });
       expect(healthy).toMatchObject({ ok: true, total: 1 });
+    });
+
+    it("suggests as Postgres does after it reloads a snapshot with more names", async () => {
+      const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
+      const wyrms = Array.from({ length: 600 }, (_, n) =>
+        editedLine(bolt, 9000 + n, {
+          oracle_id: syntheticId(9000 + n),
+          name: `Sol Wyrm ${n}`,
+          edhrec_rank: 1 + n * 3,
+        }),
+      );
+      const { generation: before } = await ask(socket, { op: "ping" });
+      const rebuild = ["--binary", binary!, "--out", snapshot, "--socket", socket];
+      await suggest(noPostgres, "sol ring");
+      try {
+        await importCards(wyrms);
+        expect(runSnapshot(rebuild)).toBe(0);
+        expect((await ask(socket, { op: "ping" })).generation).not.toBe(before);
+        for (const text of ["sol ring", "sol r", "sol wyrm 42", "wyrm", "sol wrym 5", "ol"]) {
+          await expectSuggestsAsPostgres(text);
+        }
+        for (const text of ["lightnig bolt", "brainstrom", "jtms", "one ring", "of the"]) {
+          await expectSuggestsAsPostgres(text);
+        }
+      } finally {
+        await importCards();
+        runSnapshot(rebuild);
+      }
     });
   },
 );

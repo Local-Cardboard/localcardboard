@@ -1,12 +1,12 @@
 import { is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
-import { nameLettersAsRead } from "@/db/fold";
 import { DeadlineExceeded, isTimedOut, type Db } from "@/db/query";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { DaemonConnection, within, type Reply } from "./daemon-connection";
-import { foldName, markedWords, nameAsSpaced, type Meta } from "./daemon-ops";
-import type { NameRows } from "./suggest";
+import type { Meta } from "./daemon-ops";
+import type { Suggestion } from "@/lib/search/suggest-types";
+import type { Ranker } from "./suggest";
 
 const ANSWER_GRACE_MS = 1_000;
 
@@ -70,48 +70,15 @@ export class SearchDaemon {
     this.connection.close();
   }
 
-  nameRows(deadline: number, reserveFallback: boolean): NameRows {
-    return async (text, joinedByOr, statement) => {
-      const typed = nameLettersAsRead(text);
-      const typedFolded = foldName(typed);
-      const typedSpaced = nameAsSpaced(typed);
-      const readWords = typed
-        .split(/\s+/)
-        .map((word) => foldName(word))
-        .filter((word) => word !== "");
-      const op = {
-        op: "suggest",
-        typedFolded,
-        typedSpaced,
-        readWords,
-        markedWords: markedWords(text),
-        joinedByOr,
+  ranker(deadline: number, reserveFallback: boolean): Ranker {
+    return async (query, every) => {
+      const reply = await this.send({ op: "suggest", ...query, every }, deadline, reserveFallback);
+      return {
+        syntax: reply.syntax as boolean,
+        names: reply.names as Suggestion[],
+        confident: reply.confident as boolean,
+        readKeys: reply.readKeys as string[],
       };
-      const body = { ...op, every: statement === "every" };
-      const reply = await this.send(body, deadline, reserveFallback);
-      const shared = {
-        best_whole_key: reply.bestWholeKey as string,
-        typo_keys: reply.typoKeys as string[],
-        letters: typedFolded.length,
-        typed_spaced: typedSpaced,
-      };
-      return (reply.rows as DaemonNameRow[]).map((row) => ({
-        card_key: row.cardKey,
-        name: row.name,
-        face: row.face,
-        tier: row.tier,
-        score: row.score,
-        whole: row.whole,
-        spaced: row.spaced,
-        prior: row.prior,
-        shared: row.shared,
-        fits: row.fits,
-        best_whole: row.bestWhole,
-        similar_first_key: row.similarFirstKey,
-        similar_next_score: row.similarNextScore,
-        similar_next_whole: row.similarNextWhole,
-        ...shared,
-      }));
     };
   }
 
@@ -183,23 +150,6 @@ function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
     return new Intl.DateTimeFormat("en-CA", day);
   }
 }
-
-type DaemonNameRow = {
-  cardKey: string;
-  name: string;
-  face: string;
-  tier: number;
-  score: number | null;
-  prior: number | null;
-  shared: boolean;
-  whole: number;
-  spaced: string;
-  fits: number;
-  bestWhole: number;
-  similarFirstKey: string | null;
-  similarNextScore: number;
-  similarNextWhole: number;
-};
 
 const daemons = new Map<string, SearchDaemon>();
 let warnedAt = -Infinity;

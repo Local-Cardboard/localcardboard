@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
@@ -7,8 +6,8 @@ import { syntheticId } from "./scryfall-fixtures";
 
 // Made-up cards at the edges of how suggest finds names (LOC-127): ten names starting a
 // text, and nine; more than ten, one of them exact and one a back face; ten starting a
-// text but for a mark only another name holds; a typo match between suggest's bar, 0.5,
-// and pg_trgm's own, 0.6; and cards whose two faces match as well as each other.
+// text but for a mark only another name holds; a typo match on one of two typed words;
+// and cards whose two faces match as well as each other.
 let database: TestDatabase;
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
@@ -85,16 +84,8 @@ it("lists names starting the text without its mark as typos only", async () => {
   ]);
 });
 
-it("lists a typo match under pg_trgm's own bar of 0.6: dragon wxyz is 0.58 from Dragon 000", async () => {
+it("lists a typo match by one of two typed words: dragon wxyz gives Dragon 000", async () => {
   expect(await listed("dragon wxyz")).toEqual(["Dragon 000 fuzzy"]);
-});
-
-it("leaves pg_trgm's bar as it was for the connection's next statement", async () => {
-  await listed("dragon wxyz");
-  const [setting] = await database.rows<{ bar: string }>(
-    sql`SELECT current_setting('pg_trgm.word_similarity_threshold') AS bar`,
-  );
-  expect(setting?.bar).toBe("0.6");
 });
 
 // The endpoint's time limit is a statement timeout, which Postgres starts again for each

@@ -303,9 +303,13 @@ const KEPT_FIELDS = [
   "type_line",
   "oracle_text",
   "keywords",
+  "flavor_name",
+  "printed_name",
+  "game_changer",
 ];
 const KEPT_FACE_FIELDS = [
   "name",
+  "flavor_name",
   "oracle_id",
   "layout",
   "colors",

@@ -208,8 +208,7 @@ const BRITISH_SPELLINGS: { holds: string[]; spellings: [string, string][] }[] = 
 
 /**
  * Magic's names use American spelling. Returns null when the text has no British spelling.
- * @internal Only tests call it until the suggest engine reads typed text with it. The
- * index keeps names as printed.
+ * The index keeps names as printed, and the suggester reads typed text with it.
  */
 export function britishNormalize(folded: string): string | null {
   if (folded.length < 4 || folded.length > MOST_KEY_LETTERS) return null;
@@ -335,11 +334,25 @@ function keyHalves(kind: KeyKind, text: string): { high: number; low: number } {
 
 /**
  * A JavaScript number can't hold a 64-bit key, so it goes as text for a ::bigint cast.
- * @internal Only tests call it until the suggest engine that looks keys up is built.
+ * @internal Tests call it. The suggester looks keys up by keyRange.
  */
 export function suggestKey(kind: KeyKind, text: string): string {
   const { high, low } = keyHalves(kind, text);
   return keyText(high, low);
+}
+
+const HASH_BITS = 56n;
+
+/**
+ * The lowest and highest keys of a kind whose hash starts with the same `bits` bits as the
+ * text's. The search daemon keeps only a hash's first bits, so a lookup there finds every
+ * key in this range, and Postgres looks up the range too.
+ */
+export function keyRange(kind: KeyKind, text: string, bits: number): [string, string] {
+  const key = BigInt(suggestKey(kind, text));
+  const below = (1n << (HASH_BITS - BigInt(bits))) - 1n;
+  const low = key & ~below;
+  return [low.toString(), (low | below).toString()];
 }
 
 function keyText(high: number, low: number): string {

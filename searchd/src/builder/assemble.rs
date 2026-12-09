@@ -266,28 +266,55 @@ pub fn assemble(
         &mut c.name_folded,
         &mut c.name_spaced,
         &mut c.name_name_matched,
+        &mut c.sug_stripped_text,
+        &mut c.sug_acronym_text,
+        &mut c.sug_word,
     ] {
         remap(column, &new_id);
     }
-    c.name_blob_off = vec![0];
-    for &folded in &c.name_folded {
-        let folded = text(folded);
-        if !folded
+    if let Some(&folded) = c.name_folded.iter().find(|&&folded| {
+        !text(folded)
             .iter()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        {
-            bail!(
-                "folded name {:?} isn't a-z and 0-9",
-                String::from_utf8_lossy(folded)
-            );
-        }
-        c.name_blob.extend_from_slice(folded);
-        c.name_blob.push(b'\n');
-        c.name_blob_off.push(c.name_blob.len() as u32);
+    }) {
+        bail!(
+            "folded name {:?} isn't a-z and 0-9",
+            String::from_utf8_lossy(text(folded))
+        );
     }
-    let mut by_folded: Vec<u32> = (0..c.name_folded.len() as u32).collect();
-    by_folded.sort_unstable_by_key(|&r| (c.name_folded[r as usize], r));
-    c.name_by_folded = by_folded;
+    // String ids rise in byte order, so ordering by id orders by text.
+    let mut by_folded: Vec<(i32, u16)> = c
+        .name_by_rank
+        .iter()
+        .enumerate()
+        .map(|(rank, &r)| (c.name_folded[r as usize], rank as u16))
+        .collect();
+    by_folded.sort_unstable();
+    c.name_by_folded = by_folded.into_iter().map(|(_, rank)| rank).collect();
+    let mut stripped: Vec<(i32, u16)> = c
+        .sug_stripped_text
+        .iter()
+        .copied()
+        .zip(c.sug_stripped_rank.iter().copied())
+        .collect();
+    stripped.sort_unstable();
+    (c.sug_stripped_text, c.sug_stripped_rank) = stripped.into_iter().unzip();
+    let mut acronyms: Vec<(i32, u16, u8)> = (0..c.sug_acronym_text.len())
+        .map(|k| {
+            (
+                c.sug_acronym_text[k],
+                c.sug_acronym_rank[k],
+                c.sug_acronym_spoken[k],
+            )
+        })
+        .collect();
+    acronyms.sort_unstable();
+    c.sug_acronym_text = acronyms.iter().map(|a| a.0).collect();
+    c.sug_acronym_rank = acronyms.iter().map(|a| a.1).collect();
+    c.sug_acronym_spoken = acronyms.iter().map(|a| a.2).collect();
+    if c.sug_word.windows(2).any(|w| w[0] >= w[1]) {
+        bail!("card_name_vocab words aren't in byte order");
+    }
 
     let mut folded_ids: Vec<u32> = c
         .p_folded_name
@@ -298,18 +325,12 @@ pub fn assemble(
     folded_ids.sort_unstable();
     folded_ids.dedup();
     let folded_index = trigram::index(folded_ids.iter().map(|&id| text(id as i32)))?;
-    let spaced_index = trigram::index(c.name_spaced.iter().map(|&id| text(id)))?;
     c.idx_folded_name_ids = folded_ids;
     (
         c.idx_folded_names_keys,
         c.idx_folded_names_off,
         c.idx_folded_names_items,
     ) = (folded_index.keys, folded_index.off, folded_index.items);
-    (
-        c.idx_spaced_names_keys,
-        c.idx_spaced_names_off,
-        c.idx_spaced_names_items,
-    ) = (spaced_index.keys, spaced_index.off, spaced_index.items);
 
     let mut printing_set_codes = Vec::new();
     let mut extra_set_codes = Vec::new();
