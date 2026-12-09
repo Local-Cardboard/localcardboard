@@ -1,8 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { constants } from "node:os";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { Client } from "pg";
 import { getDatabaseUrl } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
+import { ROW_KIND } from "@/lib/search/suggest-keys";
+import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "./card-names";
+import { importRunLock } from "./import-run";
+import { rows } from "./query";
+import { cardNameIndex } from "./schema";
+import { SCRYFALL_SOURCE } from "./scryfall";
 
 async function needsPrintingVacuum(client: Client, retry = false): Promise<boolean> {
   const { rows } = await client.query<{ needs_vacuum: boolean }>(
@@ -45,6 +53,25 @@ async function restorePrintingVisibility(client: Client, retry: boolean) {
   }
 }
 
+// Each Scryfall import builds the card-name index. This builds it when a migration has
+// just made its tables or an older CARD_NAME_INDEX_VERSION built it, once any running
+// import ends.
+async function backfillCardNameIndex(client: Client): Promise<void> {
+  await drizzle({ client }).transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${importRunLock(SCRYFALL_SOURCE)})`);
+    const { rowKind, indexVersion } = cardNameIndex;
+    const [{ stale } = { stale: false }] = await rows<{ stale: boolean }>(
+      tx,
+      sql`SELECT EXISTS (SELECT FROM ${cardName}) AND (
+        (SELECT count(*) FROM ${cardName})
+          <> (SELECT count(*) FROM ${cardNameIndex} WHERE ${rowKind} < ${ROW_KIND.flavorName})
+        OR (SELECT min(${indexVersion}) FROM ${cardNameIndex}) IS DISTINCT FROM ${CARD_NAME_INDEX_VERSION}
+      ) AS stale`,
+    );
+    if (stale) await rebuildCardNameIndex(tx);
+  });
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const retry = args.length === 1 && args[0] === "--retry-vacuum";
@@ -70,12 +97,21 @@ async function main() {
     disconnect ??= error;
   });
   try {
-    await client.connect();
-    await restorePrintingVisibility(client, retry);
-  } catch (error) {
-    throw new Error(
-      `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate -- --retry-vacuum to retry.\n${errorMessage(disconnect ?? error)}`,
-    );
+    try {
+      await client.connect();
+      await restorePrintingVisibility(client, retry);
+    } catch (error) {
+      throw new Error(
+        `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate -- --retry-vacuum to retry.\n${errorMessage(disconnect ?? error)}`,
+      );
+    }
+    try {
+      await backfillCardNameIndex(client);
+    } catch (error) {
+      throw new Error(
+        `Migrations are committed. Building the card-name index failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
+      );
+    }
   } finally {
     await client.end();
   }

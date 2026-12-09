@@ -1,9 +1,14 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
+import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "@/db/card-names";
+import { importRunLock } from "@/db/import-run";
 import { rows } from "@/db/query";
+import { cardNameIndex } from "@/db/schema";
+import { SCRYFALL_SOURCE } from "@/db/scryfall";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, searchLine } from "./search-fixtures";
 
@@ -175,6 +180,89 @@ it.skipIf(!hasRealPostgres)(
         expect((await printingStats(database))?.relallvisible).toBe(0);
       } finally {
         await reader.end();
+      }
+    }),
+);
+
+// xmin names the transaction that wrote a row.
+async function cardNameIndexState(database: TestDatabase) {
+  const [state] = await database.rows<{ rows: number; version: number | null; writer: string }>(
+    sql`SELECT count(*)::int AS rows, min(${cardNameIndex.indexVersion})::int AS version,
+      min(xmin::text) AS writer FROM ${cardNameIndex}`,
+  );
+  return state!;
+}
+
+const refreshCardName = sql`REFRESH MATERIALIZED VIEW ${cardName}`;
+
+it.skipIf(!hasRealPostgres)(
+  "db:migrate builds the card-name index when card_name has names it lacks",
+  { timeout: 25_000 },
+  () =>
+    withPrinting(async (database) => {
+      await database.rows(refreshCardName);
+      expect(await cardNameIndexState(database)).toMatchObject({ rows: 0, version: null });
+
+      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+
+      expect(await cardNameIndexState(database)).toMatchObject({
+        rows: 1,
+        version: CARD_NAME_INDEX_VERSION,
+      });
+    }),
+);
+
+it.skipIf(!hasRealPostgres)(
+  "db:migrate builds the card-name index again when an older version built it, and leaves a current one alone",
+  { timeout: 45_000 },
+  () =>
+    withPrinting(async (database) => {
+      await database.rows(refreshCardName);
+      await rebuildCardNameIndex(database.db);
+      const built = await cardNameIndexState(database);
+
+      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      expect(await cardNameIndexState(database)).toEqual(built);
+
+      await database.rows(
+        sql`UPDATE ${cardNameIndex} SET ${sql.identifier(cardNameIndex.indexVersion.name)} = ${CARD_NAME_INDEX_VERSION - 1}`,
+      );
+      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      const rebuilt = await cardNameIndexState(database);
+      expect(rebuilt).toMatchObject({ rows: 1, version: CARD_NAME_INDEX_VERSION });
+      expect(rebuilt.writer).not.toBe(built.writer);
+    }),
+);
+
+it.skipIf(!hasRealPostgres)(
+  "db:migrate builds the card-name index once a Scryfall import running now ends",
+  { timeout: 25_000 },
+  () =>
+    withPrinting(async (database) => {
+      await database.rows(refreshCardName);
+      const importing = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      const lock = importRunLock(SCRYFALL_SOURCE);
+      let migration: Promise<unknown> | undefined;
+      try {
+        await drizzle({ client: importing }).execute(sql`SELECT pg_advisory_lock(${lock})`);
+        migration = promisify(execFile)("npm", ["run", "db:migrate"], { timeout: 20_000 });
+        await vi.waitFor(
+          async () =>
+            expect(
+              await database.rows(
+                sql`SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`,
+              ),
+            ).toHaveLength(1),
+          { timeout: 15_000, interval: 20 },
+        );
+        expect(await cardNameIndexState(database)).toMatchObject({ rows: 0 });
+
+        await drizzle({ client: importing }).execute(sql`SELECT pg_advisory_unlock(${lock})`);
+        await migration;
+        expect(await cardNameIndexState(database)).toMatchObject({ rows: 1 });
+      } finally {
+        await importing.end();
+        await migration?.catch(() => {});
       }
     }),
 );

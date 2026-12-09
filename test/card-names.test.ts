@@ -1,9 +1,16 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cardName } from "@/db/card-names";
-import { cardPrinting } from "@/db/schema";
+import { CARD_NAME_INDEX_VERSION, cardName } from "@/db/card-names";
+import {
+  cardNameIndex,
+  cardNameMwkey,
+  cardNameVkey,
+  cardNameVocab,
+  cardPrinting,
+} from "@/db/schema";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
+import { KEY_KIND, ROW_KIND, suggestKey, type KeyKind } from "@/lib/search/suggest-keys";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { editedLine, suggestCardLines, suggestSetLines } from "./search-fixtures";
 import { fakeScryfall, syntheticId } from "./scryfall-fixtures";
@@ -37,6 +44,31 @@ const threeFaced = editedLine(lineNamed("Lightning Bolt"), 3, {
   name: "Marang River Regent // Coil and Catch // Marang River Regent",
   edhrec_rank: 3120,
 });
+
+const godzillaBolt = editedLine(lineNamed("Lightning Bolt"), 7, {
+  flavor_name: "Godzilla, King of the Monsters",
+});
+const rickRing = editedLine(lineNamed("Sol Ring"), 8, { printed_name: "Rick, Steadfast Leader" });
+const solRingAgain = editedLine(lineNamed("Sol Ring"), 9, { printed_name: "Sol Ring" });
+const japaneseRing = editedLine(lineNamed("Sol Ring"), 10, {
+  lang: "ja",
+  printed_name: "太陽の指輪",
+  flavor_name: "太陽の指輪",
+});
+
+const boltReprint = editedLine(lineNamed("Lightning Bolt"), 11, { set: "2xm" });
+const gameChanger = editedLine(lineNamed("Dockside Extortionist"), 12, { game_changer: true });
+
+// EDHREC ranks no basic land.
+const basicLand = (n: number, name: string, typeLine: string) =>
+  editedLine(lineNamed("Lightning Bolt"), n, {
+    oracle_id: syntheticId(n + 1),
+    name,
+    type_line: typeLine,
+    edhrec_rank: undefined,
+  });
+const island = basicLand(13, "Island", "Basic Land — Island");
+const snowIsland = basicLand(15, "Snow-Covered Island", "Basic Snow Land — Island");
 
 const printings = [
   ...[
@@ -82,6 +114,59 @@ const nameRows = () =>
   );
 
 const faces = async () => (await nameRows()).map(({ name, face }) => `${name}: ${face}`);
+
+interface IndexedName {
+  rowId: number;
+  name: string;
+  face: string;
+  rowKind: number;
+  prior: number | null;
+  sets: number;
+  gameChanger: boolean;
+  indexVersion: number;
+}
+
+const indexed = () => {
+  const { rowId, name, face, rowKind, prior, sets, gameChanger, indexVersion } = cardNameIndex;
+  return database.rows<IndexedName>(
+    sql`SELECT ${rowId} AS "rowId", ${name}, ${face}, ${rowKind} AS "rowKind", ${prior}, ${sets},
+      ${gameChanger} AS "gameChanger", ${indexVersion} AS "indexVersion"
+      FROM ${cardNameIndex} ORDER BY ${cardNameIndex.namedRank}`,
+  );
+};
+
+const indexedCard = async (name: string) => {
+  const found = (await indexed()).filter((row) => row.name === name && row.face === name);
+  if (found.length !== 1) throw new Error(`${found.length} index rows of ${name}`);
+  return found[0]!;
+};
+
+const keyed = async (
+  table: typeof cardNameVkey | typeof cardNameMwkey,
+  kind: KeyKind,
+  text: string,
+) => {
+  const list = "wordIds" in table ? table.wordIds : table.rowIds;
+  const found = await database.rows<{ ids: number[] }>(
+    sql`SELECT ${list} AS ids FROM ${table} WHERE ${table.k} = ${suggestKey(kind, text)}::bigint`,
+  );
+  return found.map(({ ids }) => ids);
+};
+
+const wordId = async (word: string) => {
+  const found = await database.rows<{ id: number }>(
+    sql`SELECT ${cardNameVocab.wordId} AS id FROM ${cardNameVocab} WHERE ${cardNameVocab.word} = ${word}`,
+  );
+  return found[0]?.id;
+};
+
+const rowsHolding = async (letters: string) => {
+  const found = await database.rows<{ ids: number[] }>(
+    sql`SELECT array_agg(${cardNameIndex.rowId} ORDER BY ${cardNameIndex.namedRank}) AS ids
+      FROM ${cardNameIndex} WHERE strpos(${cardNameIndex.folded}, ${letters}) > 0`,
+  );
+  return found[0]?.ids;
+};
 
 describe("card_name", () => {
   it("holds each face's name and a two-faced card's whole name, of shown printings, extras and content warnings left out", async () => {
@@ -165,6 +250,8 @@ describe("card_name", () => {
     const after = await faces();
     expect(after).toContain("Contract from Below: Contract from Below");
     expect(after.filter((row) => row.startsWith("Sol Ring"))).toEqual([]);
+    const index = await indexed();
+    expect(index.map(({ name, face }) => `${name}: ${face}`).sort()).toEqual(after);
   });
 
   it("follows a set's type, which alone can make a printing an extra", async () => {
@@ -177,11 +264,13 @@ describe("card_name", () => {
     Object.assign(fake.state, { sets: asTokens });
     expect((await importRun(fake)).status).toBe("unchanged");
     expect(await faces()).toEqual([]);
+    expect(await indexed()).toEqual([]);
   });
 
   it("fails the import, changing nothing, when it can't be refreshed", async () => {
     const fake = await load(printings);
     const before = await faces();
+    const indexBefore = await indexed();
     const index = sql.identifier("card_name_card_key_face_idx");
     // Without its unique key the view can't be refreshed concurrently.
     await database.rows(sql`DROP INDEX ${index}`);
@@ -193,6 +282,7 @@ describe("card_name", () => {
       );
       expect(count).toEqual([{ n: printings.length }]);
       expect(await faces()).toEqual(before);
+      expect(await indexed()).toEqual(indexBefore);
     } finally {
       await database.rows(
         sql`CREATE UNIQUE INDEX ${index} ON ${cardName} (${sql.identifier("card_key")}, ${sql.identifier("face")})`,
@@ -211,5 +301,108 @@ describe("card_name", () => {
       "CREATE INDEX card_name_folded_trgm_idx ON card_name USING gin (folded gin_trgm_ops)",
       "CREATE INDEX card_name_spaced_trgm_idx ON card_name USING gin (spaced gin_trgm_ops)",
     ]);
+  });
+});
+
+describe("card_name_index", () => {
+  it("holds each card_name row, then each card's other printed names", async () => {
+    await load([...printings, godzillaBolt, rickRing, solRingAgain, japaneseRing]);
+    const index = await indexed();
+    const cardRows = index.filter(({ rowKind }) => rowKind < ROW_KIND.flavorName);
+    expect(cardRows.map(({ name, face }) => `${name}: ${face}`).sort()).toEqual(await faces());
+    expect(index.filter(({ rowKind }) => rowKind >= ROW_KIND.flavorName)).toEqual([
+      expect.objectContaining({
+        name: "Sol Ring",
+        face: "Rick, Steadfast Leader",
+        rowKind: ROW_KIND.printedName,
+        prior: 1,
+      }),
+      expect.objectContaining({
+        name: "Lightning Bolt",
+        face: "Godzilla, King of the Monsters",
+        rowKind: ROW_KIND.flavorName,
+        prior: (JSON.parse(lineNamed("Lightning Bolt")) as { edhrec_rank: number }).edhrec_rank,
+      }),
+    ]);
+    expect(new Set(index.map(({ indexVersion }) => indexVersion))).toEqual(
+      new Set([CARD_NAME_INDEX_VERSION]),
+    );
+    expect(index.map(({ rowId }) => rowId).sort((a, b) => a - b)).toEqual(
+      index.map((_, rowId) => rowId),
+    );
+  });
+
+  it("ranks the basic lands EDHREC leaves unranked, and counts each card's sets and game changers", async () => {
+    await load([...printings, boltReprint, gameChanger, island, snowIsland]);
+    expect(await indexedCard("Island")).toMatchObject({ prior: 5, sets: 1 });
+    expect(await indexedCard("Snow-Covered Island")).toMatchObject({ prior: 150 });
+    expect(await indexedCard("Lightning Bolt")).toMatchObject({ sets: 2, gameChanger: false });
+    expect(await indexedCard("Dockside Extortionist")).toMatchObject({ gameChanger: true });
+    const first = (await indexed()).slice(0, 3);
+    expect(first.map(({ face, prior }) => [face, prior])).toEqual([
+      ["Dockside Extortionist", 0],
+      ["Sol Ring", 1],
+      ["Island", 5],
+    ]);
+  });
+
+  it("lists each word's rows and keys it and each name, so a misspelling finds them", async () => {
+    await load([...printings, godzillaBolt, island, lineNamed("Jace, the Mind Sculptor")]);
+    const vocab = await database.rows<{ word: string; docFreq: number; rowIds: number[] }>(
+      sql`SELECT ${cardNameVocab.word}, ${cardNameVocab.docFreq} AS "docFreq",
+        ${cardNameVocab.firstCount} AS "firstCount", ${cardNameVocab.firstMinPrior} AS "firstMinPrior",
+        ${cardNameVocab.rowIds} AS "rowIds"
+        FROM ${cardNameVocab} ORDER BY ${cardNameVocab.wordId}`,
+    );
+    const words = vocab.map(({ word }) => word);
+    expect(words).toEqual([...words].sort());
+    expect(vocab.find(({ word }) => word === "bolt")).toEqual({
+      word: "bolt",
+      docFreq: 3,
+      firstCount: 0,
+      firstMinPrior: 65535,
+      rowIds: await rowsHolding("bolt"),
+    });
+    expect(vocab.find(({ word }) => word === "island")).toMatchObject({
+      firstCount: 1,
+      firstMinPrior: 5,
+    });
+    expect(vocab.find(({ word }) => word === "godzilla")).toMatchObject({
+      firstCount: 1,
+      firstMinPrior: 10_000,
+    });
+
+    expect(await keyed(cardNameVkey, KEY_KIND.wordDelete, "islnd")).toEqual([
+      [await wordId("island")],
+    ]);
+    expect(await keyed(cardNameVkey, KEY_KIND.wordDelete, "ing")).toEqual([
+      [await wordId("king"), await wordId("ring")],
+    ]);
+    expect(await keyed(cardNameMwkey, KEY_KIND.trigram, "bol")).toEqual([await rowsHolding("bol")]);
+    const jace = (await indexedCard("Jace, the Mind Sculptor")).rowId;
+    expect(await keyed(cardNameMwkey, KEY_KIND.acronym, "jtms")).toEqual([[jace]]);
+    const solRing = (await indexedCard("Sol Ring")).rowId;
+    expect(await keyed(cardNameMwkey, KEY_KIND.nameDelete, "slring")).toEqual([[solRing]]);
+  });
+
+  it("fails the import, changing nothing, when the index can't be written", async () => {
+    const fake = await load(printings);
+    const before = { names: await faces(), index: await indexed() };
+    const keys = () =>
+      database.rows<{ n: number }>(sql`SELECT count(*)::int AS n FROM ${cardNameMwkey}`);
+    const keysBefore = await keys();
+    const check = sql.identifier("test_unwritable");
+    await database.rows(
+      sql`ALTER TABLE ${cardNameMwkey} ADD CONSTRAINT ${check} CHECK (false) NOT VALID`,
+    );
+    try {
+      const outcome = await importRun(nextFile(fake, [...printings, anteCard]));
+      expect(outcome).toMatchObject({ status: "failed" });
+      expect(await faces()).toEqual(before.names);
+      expect(await indexed()).toEqual(before.index);
+      expect(await keys()).toEqual(keysBefore);
+    } finally {
+      await database.rows(sql`ALTER TABLE ${cardNameMwkey} DROP CONSTRAINT ${check}`);
+    }
   });
 });
