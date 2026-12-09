@@ -22,6 +22,13 @@ describe("isTestCommand", () => {
       "npx -y vitest",
       "node node_modules/vitest/vitest.mjs run",
       "/abs/node_modules/.bin/vitest",
+      "2>/dev/null npm test",
+      "npm 2>/dev/null test",
+      "npm run 2>/dev/null test",
+      'env -S "npm test"',
+      "env -iu FOO npm test",
+      "timeout -vk 5 60 npm test",
+      "xargs -s 100 npm test",
     ]) {
       expect.soft(isTestCommand(command), command).toBe(true);
     }
@@ -31,6 +38,7 @@ describe("isTestCommand", () => {
       "cat vitest.config.ts",
       "npx vitest-preview",
       "npm run test:e2e",
+      "command -p -v npm test",
     ]) {
       expect.soft(isTestCommand(command), command).toBe(false);
     }
@@ -70,6 +78,10 @@ describe("isTestArgv", () => {
       ["timeout", "-k", "5", "600", "npx", "vitest"],
       ["timeout", "--signal", "KILL", "60", "npm", "test"],
       ["timeout", "--kill-after", "5", "60", "npx", "vitest"],
+      ["timeout", "-vk", "5", "60", "npm", "test"],
+      ["env", "-S", "npm test"],
+      ["env", "-iu", "FOO", "npm", "test"],
+      ["xargs", "-s", "100", "npm", "test"],
       ["bash", "-c", "npm test"],
       ["bash", "-c", '"/usr/bin/npm" test'],
       ["bash", "-c", '"/usr/bin/npm" --prefix "/tmp/Local Cardboard" test'],
@@ -102,6 +114,7 @@ describe("isTestArgv", () => {
       ["bash", "-c", "echo 'npm test'"],
       ["bash", "test.sh"],
       ["bash", "-c"],
+      ["command", "-p", "-v", "npm", "test"],
     ]) {
       expect.soft(isTestArgv(argv), argv.join(" ")).toBe(false);
     }
