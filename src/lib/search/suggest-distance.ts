@@ -91,7 +91,8 @@ function freshRows(): [Int32Array, Int32Array, Int32Array] {
 
 const code = (text: string, i: number) => text.charCodeAt(i);
 
-// A table in a band around the diagonal. It stops once a whole row costs more than most.
+// A table in a band around the diagonal. It stops once neither this row nor a swap
+// jumping from the previous row can stay within most.
 function fullWithinBand(a: string, b: string, most: number): number {
   const m = a.length;
   const n = b.length;
@@ -114,6 +115,7 @@ function fullWithinBand(a: string, b: string, most: number): number {
     insertCosts[j] = ic;
     if (j <= initHi) p1[j] = p1[j - 1]! + ic;
   }
+  let prevRowMin = 0;
   {
     const a0 = code(a, 0);
     cur[0] = 100;
@@ -129,7 +131,8 @@ function fullWithinBand(a: string, b: string, most: number): number {
       if (v < rowMin) rowMin = v;
     }
     if (jHi < n) cur[jHi + 1] = INF;
-    if (rowMin > most) return NOT_WITHIN;
+    if (rowMin > most && prevRowMin + 60 > most) return NOT_WITHIN;
+    prevRowMin = rowMin;
     [p2, p1, cur] = [p1, cur, p2];
   }
   for (let i = 2; i <= m; i++) {
@@ -159,7 +162,8 @@ function fullWithinBand(a: string, b: string, most: number): number {
       cur[j] = best;
       if (best < rowMin) rowMin = best;
     }
-    if (rowMin > most) return NOT_WITHIN;
+    if (rowMin > most && prevRowMin + 60 > most) return NOT_WITHIN;
+    prevRowMin = rowMin;
     [p2, p1, cur] = [p1, cur, p2];
   }
   return p1[n]! <= most ? p1[n]! : NOT_WITHIN;
@@ -193,16 +197,19 @@ function boundedWithinBand(a: string, b: string, most: number): Distances {
     insertCosts[j] = ic;
     if (j <= initHi) p1[j] = p1[j - 1]! + ic;
   }
+  let prevRowMin = 100;
   {
     const a0 = code(a, 0);
     cur[0] = 100;
     const jHi = Math.min(1 + band, nEff);
     for (let j = 1; j <= jHi; j++) {
-      cur[j] = Math.min(
+      const v = Math.min(
         p1[j]! + 100,
         cur[j - 1]! + insertCosts[j]!,
         p1[j - 1]! + swapCost(a0, bIndexes[j]!),
       );
+      cur[j] = v;
+      if (v < prevRowMin) prevRowMin = v;
     }
     if (jHi < nEff) cur[jHi + 1] = INF;
     [p2, p1, cur] = [p1, cur, p2];
@@ -234,7 +241,10 @@ function boundedWithinBand(a: string, b: string, most: number): Distances {
       cur[j] = best;
       if (best < rowMin) rowMin = best;
     }
-    if (checkBound && rowMin > most) return { full: NOT_WITHIN, prefix: NOT_WITHIN, prefixEnd: 0 };
+    if (checkBound && rowMin > most && prevRowMin + 60 > most) {
+      return { full: NOT_WITHIN, prefix: NOT_WITHIN, prefixEnd: 0 };
+    }
+    prevRowMin = rowMin;
     [p2, p1, cur] = [p1, cur, p2];
   }
   const full = n <= nEff && p1[n]! <= most && p1[n]! < INF ? p1[n]! : NOT_WITHIN;

@@ -80,6 +80,13 @@ impl Clock {
         Instant::now() > self.deadline
     }
 
+    pub fn check(&self) -> Res<()> {
+        if self.expired() {
+            return Err(Stop::TimedOut);
+        }
+        Ok(())
+    }
+
     #[inline]
     pub fn tick(&mut self) -> Res<()> {
         self.ticks = self.ticks.wrapping_add(1);

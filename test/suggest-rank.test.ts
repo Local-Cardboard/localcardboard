@@ -1,5 +1,12 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { foldName, nameAsSpaced } from "@/db/search/daemon-ops";
+import {
+  distances,
+  distancesWithin,
+  fullDistance,
+  NOT_WITHIN,
+} from "@/lib/search/suggest-distance";
 import { ROW_KIND, type RowKind } from "@/lib/search/suggest-keys";
 import { planOf } from "@/lib/search/suggest-plan";
 import {
@@ -167,5 +174,43 @@ describe("rank", () => {
       confident: false,
       readKeys: [],
     });
+  });
+});
+
+describe("suggest-distance", () => {
+  it("keeps adjacent swaps under tight bounds", () => {
+    expect(fullDistance("brainstrom", "brainstorm", 60)).toBe(60);
+    expect(fullDistance("brainstrom", "brainstorm", 59)).toBe(NOT_WITHIN);
+    expect(distancesWithin("brainstrom", "brainstorm", 60)).toEqual({
+      full: 60,
+      prefix: 60,
+      prefixEnd: 10,
+    });
+    expect(distancesWithin("brianstrom", "brainstorm", 150)).toEqual({
+      full: 120,
+      prefix: 120,
+      prefixEnd: 10,
+    });
+    expect(fullDistance("brianstrom", "brainstorm", 120)).toBe(120);
+    expect(fullDistance("brianstrom", "brainstorm", 119)).toBe(NOT_WITHIN);
+    expect(fullDistance("ab", "ba", 60)).toBe(60);
+    expect(fullDistance("ab", "ba", 59)).toBe(NOT_WITHIN);
+  });
+
+  it("matches the unbounded table whenever a pair fits within the bound", () => {
+    const word = fc.string({ unit: fc.constantFrom(..."abcdrstoee"), minLength: 1, maxLength: 12 });
+    fc.assert(
+      fc.property(word, word, fc.integer({ min: 0, max: 400 }), (a, b, bound) => {
+        const exact = distances(a, b);
+        const wantFull = exact.full <= bound ? exact.full : NOT_WITHIN;
+        const wantPrefix = exact.prefix <= bound ? exact.prefix : NOT_WITHIN;
+        expect(fullDistance(a, b, bound)).toBe(wantFull);
+        const got = distancesWithin(a, b, bound);
+        expect(got.full).toBe(wantFull);
+        expect(got.prefix).toBe(wantPrefix);
+        if (wantPrefix !== NOT_WITHIN) expect(got.prefixEnd).toBe(exact.prefixEnd);
+      }),
+      { numRuns: 1000 },
+    );
   });
 });

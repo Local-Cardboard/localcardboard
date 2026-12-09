@@ -338,7 +338,7 @@ pub fn candidates<'a>(
     names: &Names<'a>,
     plan: &Plan,
     every: bool,
-    clock: &mut Clock,
+    clock: &Clock,
 ) -> Res<Candidates<'a>> {
     SCRATCH.with_borrow_mut(|s| {
         s.fit(names.count());
@@ -351,7 +351,7 @@ fn read<'a>(
     plan: &Plan,
     every: bool,
     s: &mut Scratch,
-    clock: &mut Clock,
+    clock: &Clock,
 ) -> Res<Candidates<'a>> {
     let c = names.c;
     let tf = plan.typed_folded;
@@ -374,7 +374,7 @@ fn read<'a>(
     let spaced_prefix = by_folded[lo..hi]
         .iter()
         .any(|&r| names.spaced(r).starts_with(plan.typed_spaced));
-    clock.tick()?;
+    clock.check()?;
     let mut candidates = Candidates {
         exact: names.rows(&ranks_of(&exact)),
         prefix: names.rows(&ranks_of(&prefix)),
@@ -400,13 +400,13 @@ fn read<'a>(
     if !plan.words.is_empty() {
         candidates.words = word_lists(names, plan, s);
     }
-    clock.tick()?;
+    clock.check()?;
     candidates.infix = names.rows(&infix(names, plan, s));
     let runs = every
         || !plan.marked_words.is_empty()
         || !(!exact.is_empty() || !stripped.is_empty() || spaced_prefix);
     if plan.has_fuzzy() && runs {
-        clock.tick()?;
+        clock.check()?;
         candidates.pool = fuzzy_pool(names, &plan.fuzzy(), s, clock)?;
     }
     Ok(candidates)
@@ -629,7 +629,7 @@ fn fuzzy_pool<'a>(
     names: &Names<'a>,
     fuzzy: &Fuzzy,
     s: &mut Scratch,
-    clock: &mut Clock,
+    clock: &Clock,
 ) -> Res<Vec<PoolHit<'a>>> {
     let c = names.c;
     let n = names.count();
@@ -639,7 +639,7 @@ fn fuzzy_pool<'a>(
     let single = fuzzy.words.len() == 1;
     let most_words = if single { 48 } else { 32 };
     for w in 0..fuzzy.words.len() {
-        clock.tick()?;
+        clock.check()?;
         let probes = fuzzy.probes.iter().filter(|p| p.word == w);
         let mut whole = [false; 2];
         for p in probes.clone() {
@@ -742,9 +742,10 @@ fn fuzzy_pool<'a>(
             s.bits[rank] += 1;
         }
     }
-    clock.tick()?;
+    clock.check()?;
     s.fold_weight.fresh(n);
     for p in &fuzzy.name_probes {
+        clock.check()?;
         let text = fuzzy.text(p.text);
         let most_names = p.most_names as usize;
         match p.how {
