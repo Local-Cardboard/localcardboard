@@ -39,6 +39,8 @@ const STOCK = "Read and write stock through src/db/stock.ts";
 const PACE = "Take and give back the Moxfield call slot through src/lib/moxfield/pace.ts";
 const SHOWN = "Check whether a printing is shown through isShown (src/db/shown-printings.ts)";
 const SHOPS = "Filter listed shops through countedShops (src/db/shops.ts)";
+const SYMBOL_LINKS =
+  "Show set and card symbols from our own copy, never Scryfall's icon_svg_uri or svg_uri links";
 const CARD_KEY = "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards";
 const STAGING = "Stage rows through src/db/staging.ts";
 const PAGE_EXPORTS = "A page or layout exports only what Next reads";
@@ -95,6 +97,12 @@ const shopBypass = [
   inSql("WHERE listed"),
   inSql("WHERE shop.listed"),
 ];
+const symbolLinkBypass = [
+  'import { cardSet } from "@/db/schema";\nexport const symbol = () => cardSet.iconSvgUri;',
+  'import { cardSymbol } from "@/db/schema";\nexport const symbol = () => cardSymbol.svgUri;',
+  inSql("SELECT icon_svg_uri FROM card_set"),
+  inSql("SELECT svg_uri FROM card_symbol"),
+];
 const cardKeyBypass = [
   'import { cardPrinting } from "@/db/schema";\nexport const key = () => cardPrinting.oracleId;',
   'import { cardPrinting as cp } from "@/db/schema";\nexport const key = () => cp.oracleId;',
@@ -121,6 +129,8 @@ const boundaries: Probe[] = [
   ),
   ...probes(["src/db/search/flags.ts", APP_MODULE], shownBypass, [SHOWN]),
   ...probes(["src/db/search/shops.ts", APP_MODULE], shopBypass, [SHOPS]),
+  ...probes(APP_MODULE, symbolLinkBypass, [SYMBOL_LINKS]),
+  ...probes("src/lib/scryfall/shapes.ts", symbolLinkBypass),
   ...probes("src/db/search/colors.ts", cardKeyBypass, [CARD_KEY]),
   // The owning modules, and the exceptions each boundary names.
   ...probes("src/db/import-run.ts", [importRunBypass[0]!, importRunBypass[5]!]),
@@ -471,6 +481,7 @@ const srcFences: Probe[] = [
       "export const { NEXT_PUBLIC_GITHUB_TOKEN } = process.env;",
       "export const address = process.env.NEXT_PUBLIC_DATABASE_URL;",
       "export const password = process.env.NEXT_PUBLIC_ADMIN_PASSWORD;",
+      "export const key = process.env[`NEXT_PUBLIC_MAPS_API_\\u004BEY`];",
     ],
     [PUBLIC_ENV],
   ),
@@ -546,6 +557,16 @@ const srcFences: Probe[] = [
   ...probes("src/db/helper.ts", ["export const helper = () => Response.json({ ok: true });\n"]),
 ];
 
+// A @ts- comment that hides TypeScript's errors, in JavaScript files as well.
+const TS_IGNORE = 'local(ban-ts-comment) Use "@ts-expect-error" instead of "@ts-ignore"';
+const tsComments: Probe[] = [
+  ...probes(
+    ["src/tools/probe.mjs", "src/tools/probe.js", "src/lib/probe.ts"],
+    ["// @ts-ignore\nexport const a = 1;"],
+    [TS_IGNORE],
+  ),
+];
+
 // Name a piece before putting it in a query, everywhere lint reads.
 const QUERY_FILES = [
   "src/db/prices.ts",
@@ -583,6 +604,7 @@ const groups = {
   "exports from a page, a layout or a test file": exportsOf,
   "requests, transports, commands and staging": requests,
   "src's other fences": srcFences,
+  "a @ts- comment": tsComments,
   "naming a piece before putting it in a query": namedPieces,
 };
 const all = Object.values(groups).flat();
