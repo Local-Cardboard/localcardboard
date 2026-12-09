@@ -1,0 +1,4728 @@
+[
+  {
+    "text": "black lotus",
+    "name": "Black Lotus",
+    "mode": "name",
+    "confident": true,
+    "group": "exact",
+    "heldOut": true
+  },
+  {
+    "text": "tarmogoyf",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": true,
+    "group": "exact",
+    "heldOut": true
+  },
+  {
+    "text": "swamp",
+    "name": "Swamp",
+    "mode": "name",
+    "confident": true,
+    "group": "exact",
+    "heldOut": true
+  },
+  {
+    "text": "wastes",
+    "name": "Wastes",
+    "mode": "name",
+    "confident": true,
+    "group": "exact",
+    "heldOut": true
+  },
+  {
+    "text": "mountain",
+    "name": "Mountain",
+    "mode": "name",
+    "confident": true,
+    "group": "exact",
+    "heldOut": true
+  },
+  {
+    "text": "forest",
+    "name": "Forest",
+    "mode": "name",
+    "confident": true,
+    "group": "exact",
+    "heldOut": true
+  },
+  {
+    "text": "sol ring",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "grief",
+    "name": "Grief",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "plains",
+    "name": "Plains",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "lightning bolt",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "balance",
+    "name": "Balance",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "fog",
+    "name": "Fog",
+    "mode": "name",
+    "confident": "either",
+    "group": "exact"
+  },
+  {
+    "text": "seance",
+    "name": "Séance",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "opt",
+    "name": "Opt",
+    "mode": "name",
+    "confident": "either",
+    "group": "exact"
+  },
+  {
+    "text": "six",
+    "name": "Six",
+    "mode": "name",
+    "confident": "either",
+    "group": "exact"
+  },
+  {
+    "text": "island",
+    "name": "Island",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "asmoranomardicadaistinaculdacar",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "mana crypt",
+    "name": "Mana Crypt",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "snow-covered island",
+    "name": "Snow-Covered Island",
+    "mode": "name",
+    "confident": true,
+    "group": "exact"
+  },
+  {
+    "text": "hex",
+    "name": "Hex",
+    "mode": "name",
+    "confident": "either",
+    "group": "exact"
+  },
+  {
+    "text": "fierce g",
+    "name": "Fierce Guardianship",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "otaw",
+    "name": "Otawara, Soaring City",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "fore",
+    "name": "Forest",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "skit",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "dock",
+    "name": "Dockside Extortionist",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "vamp",
+    "name": "Vampiric Tutor",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "cycl",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "swam",
+    "name": "Swamp",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "swor",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "swords to p",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early",
+    "heldOut": true
+  },
+  {
+    "text": "birds of p",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early"
+  },
+  {
+    "text": "the one r",
+    "name": "The One Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early"
+  },
+  {
+    "text": "phel",
+    "name": "Phelddagrif",
+    "acceptableNames": ["Phelia, Exuberant Shepherd", "Phelddagrif"],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "nevi",
+    "name": "Nevinyrral's Disk",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "rhys",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "raga",
+    "name": "Ragavan, Nimble Pilferer",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "sol r",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early"
+  },
+  {
+    "text": "fbl",
+    "name": "Fblthp, the Lost",
+    "acceptableNames": ["Fblthp, the Lost", "Fblthp, Lost on the Range"],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "plai",
+    "name": "Plains",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "deflecting s",
+    "name": "Deflecting Swat",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early"
+  },
+  {
+    "text": "smot",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "force of w",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early"
+  },
+  {
+    "text": "snapcaster m",
+    "name": "Snapcaster Mage",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-early"
+  },
+  {
+    "text": "dem",
+    "name": "Demonic Tutor",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "islan",
+    "name": "Island",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "orci",
+    "name": "Orcish Bowmasters",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "bose",
+    "name": "Boseiju, Who Endures",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "sol",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "moun",
+    "name": "Mountain",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "daut",
+    "name": "Dauthi Voidwalker",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "crater",
+    "name": "Craterhoof Behemoth",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "asmo",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "acceptableNames": ["Asmodeus the Archfiend", "Asmoranomardicadaistinaculdacar"],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-early"
+  },
+  {
+    "text": "urza",
+    "name": "Urza's Saga",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "omnath",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "jace",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "krenko",
+    "name": "Krenko, Mob Boss",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "vorinclex",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "sheoldred",
+    "name": "Sheoldred, the Apocalypse",
+    "acceptableNames": ["Sheoldred // The True Scriptures", "Sheoldred, the Apocalypse"],
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "atraxa",
+    "name": "Atraxa, Praetors' Voice",
+    "acceptableNames": ["Atraxa, Praetors' Voice", "Atraxa, Grand Unifier"],
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "emrakul",
+    "name": "Emrakul, the Aeons Torn",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true
+  },
+  {
+    "text": "goblin",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "heldOut": true,
+    "neverSuggested": ["Goblin"]
+  },
+  {
+    "text": "talisman of",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "liliana",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "niv-mizzet",
+    "name": "Niv-Mizzet, Parun",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "narset",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "sword of",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "bolas",
+    "name": "Bolas's Citadel",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "phyrexian",
+    "name": "Phyrexian Arena",
+    "acceptableNames": [
+      "Phyrexian Arena",
+      "Phyrexian Tower",
+      "Phyrexian Altar",
+      "Phyrexian Metamorph"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "ulamog",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "elesh norn",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "kaalia",
+    "name": "Kaalia of the Vast",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "yawgmoth",
+    "name": "Yawgmoth's Bargain",
+    "acceptableNames": ["Yawgmoth's Bargain", "Yawgmoth, Thran Physician", "Yawgmoth's Will"],
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "teferi",
+    "name": "Teferi's Protection",
+    "acceptableNames": ["Teferi's Protection", "Teferi, Time Raveler"],
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "kozilek",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "force of",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "nicol bolas",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "jin-gitaxias",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "mox",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "thalia",
+    "name": "Thalia, Guardian of Thraben",
+    "acceptableNames": ["Thalia, Heretic Cathar", "Thalia, Guardian of Thraben"],
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "chandra",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "lightning",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family",
+    "neverSuggested": ["Lightning", "Lightning Bolt // Lightning Bolt"]
+  },
+  {
+    "text": "dragon",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "shared-family"
+  },
+  {
+    "text": "wandering emperor",
+    "name": "The Wandering Emperor",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the",
+    "heldOut": true
+  },
+  {
+    "text": "reaver cleaver",
+    "name": "The Reaver Cleaver",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the",
+    "heldOut": true
+  },
+  {
+    "text": "shire",
+    "name": "The Shire",
+    "mode": "name",
+    "confident": false,
+    "group": "leading-the",
+    "heldOut": true
+  },
+  {
+    "text": "tabernacle at pendrell vale",
+    "name": "The Tabernacle at Pendrell Vale",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the",
+    "heldOut": true
+  },
+  {
+    "text": "grey havens",
+    "name": "The Grey Havens",
+    "mode": "name",
+    "confident": false,
+    "group": "leading-the",
+    "heldOut": true
+  },
+  {
+    "text": "great henge",
+    "name": "The Great Henge",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the",
+    "heldOut": true
+  },
+  {
+    "text": "ur dragon",
+    "name": "The Ur-Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "world tree",
+    "name": "The World Tree",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "gitrog monster",
+    "name": "The Gitrog Monster",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "cruelty of gix",
+    "name": "The Cruelty of Gix",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "magic mirror",
+    "name": "The Magic Mirror",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "abyss",
+    "name": "The Abyss",
+    "mode": "name",
+    "confident": false,
+    "group": "leading-the"
+  },
+  {
+    "text": "ur-dragon",
+    "name": "The Ur-Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "locust god",
+    "name": "The Locust God",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "meathook massacre",
+    "name": "The Meathook Massacre",
+    "mode": "name",
+    "confident": "either",
+    "group": "leading-the"
+  },
+  {
+    "text": "reality chip",
+    "name": "The Reality Chip",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "ozolith",
+    "name": "The Ozolith",
+    "mode": "name",
+    "confident": false,
+    "group": "leading-the"
+  },
+  {
+    "text": "immortal sun",
+    "name": "The Immortal Sun",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "scarab god",
+    "name": "The Scarab God",
+    "mode": "name",
+    "confident": true,
+    "group": "leading-the"
+  },
+  {
+    "text": "one ring",
+    "name": "The One Ring",
+    "mode": "name",
+    "confident": "either",
+    "group": "leading-the"
+  },
+  {
+    "text": "boseiju endures",
+    "name": "Boseiju, Who Endures",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "emrakul aeons",
+    "name": "Emrakul, the Aeons Torn",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "korvold king",
+    "name": "Korvold, Fae-Cursed King",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "elesh cenobite",
+    "name": "Elesh Norn, Grand Cenobite",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "sheoldred apocalypse",
+    "name": "Sheoldred, the Apocalypse",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "teferi dominaria",
+    "name": "Teferi, Hero of Dominaria",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "urza artificer",
+    "name": "Urza, Lord High Artificer",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "niv parun",
+    "name": "Niv-Mizzet, Parun",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip",
+    "heldOut": true
+  },
+  {
+    "text": "otawara city",
+    "name": "Otawara, Soaring City",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "ulamog hunger",
+    "name": "Ulamog, the Ceaseless Hunger",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "sword hearth",
+    "name": "Sword of Hearth and Home",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "ragavan pilferer",
+    "name": "Ragavan, Nimble Pilferer",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "thalia guardian",
+    "name": "Thalia, Guardian of Thraben",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "kozilek truth",
+    "name": "Kozilek, Butcher of Truth",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "tabernacle vale",
+    "name": "The Tabernacle at Pendrell Vale",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "kiki mirror",
+    "name": "Kiki-Jiki, Mirror Breaker",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "bolas citadel",
+    "name": "Bolas's Citadel",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "wrath god",
+    "name": "Wrath of God",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "urborg yawgmoth",
+    "name": "Urborg, Tomb of Yawgmoth",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "ugin spirit",
+    "name": "Ugin, the Spirit Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "sword fire",
+    "name": "Sword of Fire and Ice",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "sword feast",
+    "name": "Sword of Feast and Famine",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "fable breaker",
+    "name": "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "muldrotha gravetide",
+    "name": "Muldrotha, the Gravetide",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "atraxa grand",
+    "name": "Atraxa, Grand Unifier",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "jace mind",
+    "name": "Jace, the Mind Sculptor",
+    "mode": "name",
+    "confident": false,
+    "group": "word-skip"
+  },
+  {
+    "text": "yavimaya growth",
+    "name": "Yavimaya, Cradle of Growth",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "elesh machines",
+    "name": "Elesh Norn, Mother of Machines",
+    "mode": "name",
+    "confident": true,
+    "group": "word-skip"
+  },
+  {
+    "text": "tithe smothering",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "foundry sacred",
+    "name": "Sacred Foundry",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "tarn scalding",
+    "name": "Scalding Tarn",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "exile path",
+    "name": "Path to Exile",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "mage snapcaster",
+    "name": "Snapcaster Mage",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "bolt lightning",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "mystic stoneforge",
+    "name": "Stoneforge Mystic",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "deluge toxic",
+    "name": "Toxic Deluge",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "cradle gaea",
+    "name": "Gaea's Cradle",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order",
+    "heldOut": true
+  },
+  {
+    "text": "tutor demonic",
+    "name": "Demonic Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "tear wear",
+    "name": "Wear // Tear",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "ring sol",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "tomb ancient",
+    "name": "Ancient Tomb",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "oracle thassa",
+    "name": "Thassa's Oracle",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "tutor vampiric",
+    "name": "Vampiric Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "rift cyclonic",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "sculptor jace",
+    "name": "Jace, the Mind Sculptor",
+    "mode": "name",
+    "confident": "either",
+    "group": "out-of-order"
+  },
+  {
+    "text": "moon blood",
+    "name": "Blood Moon",
+    "mode": "name",
+    "confident": "either",
+    "group": "out-of-order"
+  },
+  {
+    "text": "behemoth craterhoof",
+    "name": "Craterhoof Behemoth",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "drake gilded",
+    "name": "Gilded Drake",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "ice fire",
+    "name": "Fire // Ice",
+    "mode": "name",
+    "confident": "either",
+    "group": "out-of-order"
+  },
+  {
+    "text": "greaves lightning",
+    "name": "Lightning Greaves",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "breach underworld",
+    "name": "Underworld Breach",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "grave watery",
+    "name": "Watery Grave",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "will force",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": "either",
+    "group": "out-of-order"
+  },
+  {
+    "text": "sentinel esper",
+    "name": "Esper Sentinel",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "titan primeval",
+    "name": "Primeval Titan",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "vial aether",
+    "name": "Aether Vial",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "plowshares swords",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "study rhystic",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": true,
+    "group": "out-of-order"
+  },
+  {
+    "text": "goyf",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "infix",
+    "heldOut": true
+  },
+  {
+    "text": "caster mage",
+    "name": "Snapcaster Mage",
+    "mode": "name",
+    "confident": true,
+    "group": "infix",
+    "heldOut": true
+  },
+  {
+    "text": "coil engine",
+    "name": "Wurmcoil Engine",
+    "mode": "name",
+    "confident": true,
+    "group": "infix",
+    "heldOut": true
+  },
+  {
+    "text": "forge mystic",
+    "name": "Stoneforge Mystic",
+    "mode": "name",
+    "confident": true,
+    "group": "infix"
+  },
+  {
+    "text": "steel colossus",
+    "name": "Blightsteel Colossus",
+    "acceptableNames": ["Blightsteel Colossus", "Darksteel Colossus"],
+    "mode": "name",
+    "confident": false,
+    "group": "infix"
+  },
+  {
+    "text": "hoof behemoth",
+    "name": "Craterhoof Behemoth",
+    "mode": "name",
+    "confident": true,
+    "group": "infix"
+  },
+  {
+    "text": "rite shaman",
+    "name": "Deathrite Shaman",
+    "mode": "name",
+    "confident": true,
+    "group": "infix"
+  },
+  {
+    "text": "crusher giant",
+    "name": "Bonecrusher Giant // Stomp",
+    "mode": "name",
+    "confident": true,
+    "group": "infix"
+  },
+  {
+    "text": "hoof",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "infix"
+  },
+  {
+    "text": "braid elf",
+    "name": "Bloodbraid Elf",
+    "mode": "name",
+    "confident": true,
+    "group": "infix"
+  },
+  {
+    "text": "kinan",
+    "name": "Kinnan, Bonder Prodigy",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "tiamet",
+    "name": "Tiamat",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "krenco",
+    "name": "Krenko, Mob Boss",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "tergid",
+    "name": "Tergrid, God of Fright // Tergrid's Lantern",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "exume",
+    "name": "Exhume",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "pondr",
+    "name": "Ponder",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "sokensan",
+    "name": "Sokenzan, Crucible of Defiance",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "ragavn",
+    "name": "Ragavan, Nimble Pilferer",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "flbthp",
+    "name": "Fblthp, the Lost",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "eigango",
+    "name": "Eiganjo, Seat of the Empire",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short",
+    "heldOut": true
+  },
+  {
+    "text": "blod moon",
+    "name": "Blood Moon",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-short"
+  },
+  {
+    "text": "sol rign",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-short"
+  },
+  {
+    "text": "tefri",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short"
+  },
+  {
+    "text": "subtley",
+    "name": "Subtlety",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "villis",
+    "name": "Vilis, Broker of Blood",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short"
+  },
+  {
+    "text": "bosieju",
+    "name": "Boseiju, Who Endures",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "kalia",
+    "name": "Kaalia of the Vast",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short"
+  },
+  {
+    "text": "fbltp",
+    "name": "Fblthp, the Lost",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short"
+  },
+  {
+    "text": "alurin",
+    "name": "Aluren",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "blance",
+    "name": "Balance",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "prosh",
+    "name": "Prossh, Skyraider of Kher",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short"
+  },
+  {
+    "text": "entome",
+    "name": "Entomb",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "mireym",
+    "name": "Miirym, Sentinel Wyrm",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "toxril",
+    "name": "Toxrill, the Corrosive",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "mirym",
+    "name": "Miirym, Sentinel Wyrm",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "wenota",
+    "name": "Winota, Joiner of Forces",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "islnad",
+    "name": "Island",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "muntain",
+    "name": "Mountain",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "krik",
+    "name": "K'rrik, Son of Yawgmoth",
+    "mode": "name",
+    "confident": false,
+    "group": "typo-short"
+  },
+  {
+    "text": "takemuna",
+    "name": "Takenuma, Abandoned Mire",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "otowara",
+    "name": "Otawara, Soaring City",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "swmap",
+    "name": "Swamp",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "greif",
+    "name": "Grief",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-short"
+  },
+  {
+    "text": "bazar of baghdad",
+    "name": "Bazaar of Baghdad",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "valgovoth",
+    "name": "Valgavoth, Terror Eater",
+    "acceptableNames": ["Valgavoth, Terror Eater", "Valgavoth, Harrower of Souls"],
+    "mode": "name",
+    "confident": false,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "tarmogoyd",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "mox dimond",
+    "name": "Mox Diamond",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "vorincelx",
+    "name": "Vorinclex, Monstrous Raider",
+    "acceptableNames": [
+      "Vorinclex, Monstrous Raider",
+      "Vorinclex, Voice of Hunger",
+      "Vorinclex // The Grand Evolution"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "asmoranomardicadastinaculdacar",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "oposition agent",
+    "name": "Opposition Agent",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "senseis divining tip",
+    "name": "Sensei's Divining Top",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "thoughtsieze",
+    "name": "Thoughtseize",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "fatel push",
+    "name": "Fatal Push",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "swords to plowshores",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single",
+    "heldOut": true
+  },
+  {
+    "text": "domsday",
+    "name": "Doomsday",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "asmoranomardicadaistinaculdakar",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "chaterfang",
+    "name": "Chatterfang, Squirrel General",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "gaeas crable",
+    "name": "Gaea's Cradle",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "counterpsell",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "necropotnce",
+    "name": "Necropotence",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "eternal witnees",
+    "name": "Eternal Witness",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "force of wlil",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "tarmogyf",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "dranith magistrate",
+    "name": "Drannith Magistrate",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "reanimte",
+    "name": "Reanimate",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "rasaketh",
+    "name": "Razaketh, the Foulblooded",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-single"
+  },
+  {
+    "text": "lightnig bolt",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "jin gitaxis",
+    "name": "Jin-Gitaxias, Progress Tyrant",
+    "acceptableNames": [
+      "Jin-Gitaxias, Progress Tyrant",
+      "Jin-Gitaxias, Core Augur",
+      "Jin-Gitaxias // The Great Synthesis"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "typo-single"
+  },
+  {
+    "text": "pheldagrif",
+    "name": "Phelddagrif",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "grim monollith",
+    "name": "Grim Monolith",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "bonecrusher gaint",
+    "name": "Bonecrusher Giant // Stomp",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "show and tall",
+    "name": "Show and Tell",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "ancient tobm",
+    "name": "Ancient Tomb",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "sheolred",
+    "name": "Sheoldred, the Apocalypse",
+    "acceptableNames": ["Sheoldred, the Apocalypse", "Sheoldred // The True Scriptures"],
+    "mode": "name",
+    "confident": false,
+    "group": "typo-single"
+  },
+  {
+    "text": "dathi voidwalker",
+    "name": "Dauthi Voidwalker",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "skithryx",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "mana drian",
+    "name": "Mana Drain",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "hulbreacher",
+    "name": "Hullbreacher",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "cryptic comand",
+    "name": "Cryptic Command",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-single"
+  },
+  {
+    "text": "latril",
+    "name": "Lathril, Blade of the Elves",
+    "mode": "name",
+    "confident": "either",
+    "group": "typo-single"
+  },
+  {
+    "text": "demonic tuter",
+    "name": "Demonic Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "finale of devestation",
+    "name": "Finale of Devastation",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "skitheryx",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "birds of paridise",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "sepulchural primordial",
+    "name": "Sepulchral Primordial",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "solumn simulacram",
+    "name": "Solemn Simulacrum",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "valakut molten pinacle",
+    "name": "Valakut, the Molten Pinnacle",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "nevinryals disk",
+    "name": "Nevinyrral's Disk",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "chains of mephistofelis",
+    "name": "Chains of Mephistopheles",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "ulamog ceasless hungar",
+    "name": "Ulamog, the Ceaseless Hunger",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi",
+    "heldOut": true
+  },
+  {
+    "text": "anointed prosession",
+    "name": "Anointed Procession",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "expressive itteration",
+    "name": "Expressive Iteration",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "teramorphic expance",
+    "name": "Terramorphic Expanse",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "elesh norn mother of mashines",
+    "name": "Elesh Norn, Mother of Machines",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "miirym sentinal wyrm",
+    "name": "Miirym, Sentinel Wyrm",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "mycosinth latice",
+    "name": "Mycosynth Lattice",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "senseis divning tip",
+    "name": "Sensei's Divining Top",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "solemn simulacram",
+    "name": "Solemn Simulacrum",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "enlitened tuter",
+    "name": "Enlightened Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "eldrich evoluton",
+    "name": "Eldritch Evolution",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "nevinirals disk",
+    "name": "Nevinyrral's Disk",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "feirce gardianship",
+    "name": "Fierce Guardianship",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "parrallel lives",
+    "name": "Parallel Lives",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "craterhoof behmoth",
+    "name": "Craterhoof Behemoth",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "consecrated sfinks",
+    "name": "Consecrated Sphinx",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "skitirix",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "asmoranomardicadastinaculdakar",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "feldagriff",
+    "name": "Phelddagrif",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "asmoranomardicadestinakuldacar",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "blightsteel collosus",
+    "name": "Blightsteel Colossus",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "nevenyrals disk",
+    "name": "Nevinyrral's Disk",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "sheoldred the apocolipse",
+    "name": "Sheoldred, the Apocalypse",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "dockside extorsionist",
+    "name": "Dockside Extortionist",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "reliquerry tower",
+    "name": "Reliquary Tower",
+    "mode": "name",
+    "confident": true,
+    "group": "typo-multi"
+  },
+  {
+    "text": "ristic study",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "necusar",
+    "name": "Nekusar, the Mindrazer",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "purforos",
+    "name": "Purphoros, God of the Forge",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "breya aetherium shaper",
+    "name": "Breya, Etherium Shaper",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "ansestral recall",
+    "name": "Ancestral Recall",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "chains of mefistopheles",
+    "name": "Chains of Mephistopheles",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "mana cript",
+    "name": "Mana Crypt",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "mikosynth lattice",
+    "name": "Mycosynth Lattice",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "clothys",
+    "name": "Klothys, God of Destiny",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "mistical tutor",
+    "name": "Mystical Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "efara",
+    "name": "Ephara, God of the Polis",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "skithirix",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "weel of fortune",
+    "name": "Wheel of Fortune",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "firexia",
+    "name": "Portal to Phyrexia",
+    "acceptableNames": [
+      "Phyrexian Arena",
+      "Portal to Phyrexia",
+      "Phyrexian Tower",
+      "Phyrexian Altar"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "exotic orchid",
+    "name": "Exotic Orchard",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "ether vial",
+    "name": "Aether Vial",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "consecrated sphynx",
+    "name": "Consecrated Sphinx",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "burnished heart",
+    "name": "Burnished Hart",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "crusible of worlds",
+    "name": "Crucible of Worlds",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "geas cradle",
+    "name": "Gaea's Cradle",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "bojuca bog",
+    "name": "Bojuka Bog",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "syklonic rift",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "tarmogoyph",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "thotseize",
+    "name": "Thoughtseize",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "guilded drake",
+    "name": "Gilded Drake",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "wayfarers bobble",
+    "name": "Wayfarer's Bauble",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic",
+    "heldOut": true
+  },
+  {
+    "text": "phirexian arena",
+    "name": "Phyrexian Arena",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "chalis of the void",
+    "name": "Chalice of the Void",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "emrakul the eons torn",
+    "name": "Emrakul, the Aeons Torn",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "ciclonic rift",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "silvan library",
+    "name": "Sylvan Library",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "timna",
+    "name": "Tymna the Weaver",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "feldagrif",
+    "name": "Phelddagrif",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "trinisfere",
+    "name": "Trinisphere",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "dryad of the elysian grove",
+    "name": "Dryad of the Ilysian Grove",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "old nawbone",
+    "name": "Old Gnawbone",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "yogmoth",
+    "name": "Yawgmoth, Thran Physician",
+    "acceptableNames": [
+      "Yawgmoth, Thran Physician",
+      "Yawgmoth's Bargain",
+      "Yawgmoth's Will",
+      "Urborg, Tomb of Yawgmoth"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "phonetic"
+  },
+  {
+    "text": "kabal coffers",
+    "name": "Cabal Coffers",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "omnicience",
+    "name": "Omniscience",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "sithis",
+    "name": "Sythis, Harvest's Hand",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "guilded lotus",
+    "name": "Gilded Lotus",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "smothering tythe",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "psycic frog",
+    "name": "Psychic Frog",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "marrow nawer",
+    "name": "Marrow-Gnawer",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "lotus peddle",
+    "name": "Lotus Petal",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "markesa",
+    "name": "Marchesa, the Black Rose",
+    "mode": "name",
+    "confident": false,
+    "group": "phonetic"
+  },
+  {
+    "text": "arkon of cruelty",
+    "name": "Archon of Cruelty",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "emry lurker of the lock",
+    "name": "Emry, Lurker of the Loch",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "gaias cradle",
+    "name": "Gaea's Cradle",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "aesi tyrant of gyre straight",
+    "name": "Aesi, Tyrant of Gyre Strait",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "lotho corrupt sheriff",
+    "name": "Lotho, Corrupt Shirriff",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "underworld breech",
+    "name": "Underworld Breach",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "sychic frog",
+    "name": "Psychic Frog",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "isocron scepter",
+    "name": "Isochron Scepter",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "waistland",
+    "name": "Wasteland",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "yogmoths will",
+    "name": "Yawgmoth's Will",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "valacut",
+    "name": "Valakut, the Molten Pinnacle",
+    "acceptableNames": ["Valakut Awakening // Valakut Stoneforge", "Valakut, the Molten Pinnacle"],
+    "mode": "name",
+    "confident": false,
+    "group": "phonetic"
+  },
+  {
+    "text": "hording broodlord",
+    "name": "Hoarding Broodlord",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "yurico",
+    "name": "Yuriko, the Tiger's Shadow",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "etherflux reservoir",
+    "name": "Aetherflux Reservoir",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "skute swarm",
+    "name": "Scute Swarm",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "cord of calling",
+    "name": "Chord of Calling",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "flage",
+    "name": "Phlage, Titan of Fire's Fury",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "nekropotence",
+    "name": "Necropotence",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "mishras bobble",
+    "name": "Mishra's Bauble",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "zenagos",
+    "name": "Xenagos, God of Revels",
+    "mode": "name",
+    "confident": false,
+    "group": "phonetic"
+  },
+  {
+    "text": "fenax",
+    "name": "Phenax, God of Deception",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "oloro ageless aesthetic",
+    "name": "Oloro, Ageless Ascetic",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "grisselbrand",
+    "name": "Griselbrand",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "tarmagoyf",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "ad nauseum",
+    "name": "Ad Nauseam",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "korvold fay cursed king",
+    "name": "Korvold, Fae-Cursed King",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "orkish bowmasters",
+    "name": "Orcish Bowmasters",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "krufix",
+    "name": "Kruphix, God of Horizons",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "kromatic lantern",
+    "name": "Chromatic Lantern",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "kikar",
+    "name": "Kykar, Wind's Fury",
+    "mode": "name",
+    "confident": false,
+    "group": "phonetic"
+  },
+  {
+    "text": "omnisience",
+    "name": "Omniscience",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "fibblethip",
+    "name": "Fblthp, the Lost",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "fyrexian altar",
+    "name": "Phyrexian Altar",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "rystic study",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "krick",
+    "name": "K'rrik, Son of Yawgmoth",
+    "mode": "name",
+    "confident": "either",
+    "group": "phonetic"
+  },
+  {
+    "text": "narset partner of veils",
+    "name": "Narset, Parter of Veils",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "derevi imperial tactician",
+    "name": "Derevi, Empyrial Tactician",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "mistic remora",
+    "name": "Mystic Remora",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "mithral coat",
+    "name": "Mithril Coat",
+    "mode": "name",
+    "confident": true,
+    "group": "phonetic"
+  },
+  {
+    "text": "defence of the heart",
+    "name": "Defense of the Heart",
+    "mode": "name",
+    "confident": true,
+    "group": "british",
+    "heldOut": true
+  },
+  {
+    "text": "isochron sceptre",
+    "name": "Isochron Scepter",
+    "mode": "name",
+    "confident": true,
+    "group": "british",
+    "heldOut": true
+  },
+  {
+    "text": "hypnotic spectre",
+    "name": "Hypnotic Specter",
+    "mode": "name",
+    "confident": true,
+    "group": "british",
+    "heldOut": true
+  },
+  {
+    "text": "ethereal armour",
+    "name": "Ethereal Armor",
+    "mode": "name",
+    "confident": true,
+    "group": "british",
+    "heldOut": true
+  },
+  {
+    "text": "hinterland harbour",
+    "name": "Hinterland Harbor",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "argentum armour",
+    "name": "Argentum Armor",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "honour of the pure",
+    "name": "Honor of the Pure",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "flawless manoeuvre",
+    "name": "Flawless Maneuver",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "swords to ploughshares",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "jewelled lotus",
+    "name": "Jeweled Lotus",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "blanchwood armour",
+    "name": "Blanchwood Armor",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "amulet of vigour",
+    "name": "Amulet of Vigor",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "grey merchant of asphodel",
+    "name": "Gray Merchant of Asphodel",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "nightveil spectre",
+    "name": "Nightveil Specter",
+    "mode": "name",
+    "confident": true,
+    "group": "british"
+  },
+  {
+    "text": "phirex",
+    "name": "Phyrexian Arena",
+    "acceptableNames": [
+      "Phyrexian Arena",
+      "Phyrexian Tower",
+      "Phyrexian Altar",
+      "Phyrexian Metamorph"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "rhystik",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "sheolr",
+    "name": "Sheoldred, the Apocalypse",
+    "acceptableNames": [
+      "Sheoldred, the Apocalypse",
+      "Sheoldred, Whispering One",
+      "Sheoldred // The True Scriptures"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "omnisien",
+    "name": "Omniscience",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "craterhof",
+    "name": "Craterhoof Behemoth",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "nevinry",
+    "name": "Nevinyrral's Disk",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "relinquar",
+    "name": "Reliquary Tower",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "smothring",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "flbth",
+    "name": "Fblthp, the Lost",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo",
+    "heldOut": true
+  },
+  {
+    "text": "tarmagoy",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "pheldag",
+    "name": "Phelddagrif",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "vorincel",
+    "name": "Vorinclex, Monstrous Raider",
+    "acceptableNames": [
+      "Vorinclex, Monstrous Raider",
+      "Vorinclex, Voice of Hunger",
+      "Vorinclex // The Grand Evolution"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "thoght",
+    "name": "Thought Vessel",
+    "acceptableNames": ["Thought Vessel", "Thoughtseize", "Thought Monitor", "Thought Scour"],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "swords to plough",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "otowar",
+    "name": "Otawara, Soaring City",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "mishras bob",
+    "name": "Mishra's Bauble",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo"
+  },
+  {
+    "text": "bosiej",
+    "name": "Boseiju, Who Endures",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "skithry",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo"
+  },
+  {
+    "text": "brainstro",
+    "name": "Brainstorm",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo"
+  },
+  {
+    "text": "parrallel",
+    "name": "Parallel Lives",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "phyrexan",
+    "name": "Phyrexian Arena",
+    "acceptableNames": [
+      "Phyrexian Arena",
+      "Phyrexian Tower",
+      "Phyrexian Altar",
+      "Phyrexian Metamorph"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "dauthi voidw",
+    "name": "Dauthi Voidwalker",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "muldrot",
+    "name": "Muldrotha, the Gravetide",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo"
+  },
+  {
+    "text": "consecrta",
+    "name": "Consecrated Sphinx",
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "atraxa preat",
+    "name": "Atraxa, Praetors' Voice",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "swords to plows",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "counterps",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo"
+  },
+  {
+    "text": "cyclonik",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": "either",
+    "group": "prefix-typo"
+  },
+  {
+    "text": "solem sim",
+    "name": "Solemn Simulacrum",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "lightnign",
+    "name": "Lightning Greaves",
+    "acceptableNames": ["Lightning Greaves", "Lightning Bolt"],
+    "mode": "name",
+    "confident": false,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "anointed pros",
+    "name": "Anointed Procession",
+    "mode": "name",
+    "confident": true,
+    "group": "prefix-typo"
+  },
+  {
+    "text": "brain storm",
+    "name": "Brainstorm",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "cyclonicrift",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "thought seize",
+    "name": "Thoughtseize",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "lightningbolt",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "time twistre",
+    "name": "Timetwister",
+    "mode": "name",
+    "confident": "either",
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "time twister",
+    "name": "Timetwister",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "swords to plow shares",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "demonictutor",
+    "name": "Demonic Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "rhysticstudy",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo",
+    "heldOut": true
+  },
+  {
+    "text": "brain strom",
+    "name": "Brainstorm",
+    "mode": "name",
+    "confident": "either",
+    "group": "space-typo"
+  },
+  {
+    "text": "stoneforgemystic",
+    "name": "Stoneforge Mystic",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "wurm coil engin",
+    "name": "Wurmcoil Engine",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "solring",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "snapcastermage",
+    "name": "Snapcaster Mage",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "wurm coil engine",
+    "name": "Wurmcoil Engine",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "krarkclan ironworks",
+    "name": "Krark-Clan Ironworks",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "blood braid elf",
+    "name": "Bloodbraid Elf",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "aethervial",
+    "name": "Aether Vial",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "counter spell",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "blood braid ef",
+    "name": "Bloodbraid Elf",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "forceofwill",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "thought sieze",
+    "name": "Thoughtseize",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "stripmine",
+    "name": "Strip Mine",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "counter spel",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": "either",
+    "group": "space-typo"
+  },
+  {
+    "text": "lightnigbolt",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "smotheringtithe",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "solringg",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "timewalk",
+    "name": "Time Walk",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "ethervial",
+    "name": "Aether Vial",
+    "mode": "name",
+    "confident": true,
+    "group": "space-typo"
+  },
+  {
+    "text": "dryad elysian grove",
+    "name": "Dryad of the Ilysian Grove",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo",
+    "heldOut": true
+  },
+  {
+    "text": "tabernacle pendrell",
+    "name": "The Tabernacle at Pendrell Vale",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo",
+    "heldOut": true
+  },
+  {
+    "text": "fable mirror braker",
+    "name": "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo",
+    "heldOut": true
+  },
+  {
+    "text": "urza high artifiser",
+    "name": "Urza, Lord High Artificer",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo",
+    "heldOut": true
+  },
+  {
+    "text": "atraxa voise",
+    "name": "Atraxa, Praetors' Voice",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo",
+    "heldOut": true
+  },
+  {
+    "text": "teferi ravelr",
+    "name": "Teferi, Time Raveler",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "kiki miror",
+    "name": "Kiki-Jiki, Mirror Breaker",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "birds paradse",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "sword fier ice",
+    "name": "Sword of Fire and Ice",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "emrakul eons",
+    "name": "Emrakul, the Aeons Torn",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "thalia thrabn",
+    "name": "Thalia, Guardian of Thraben",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "jace sculpter",
+    "name": "Jace, the Mind Sculptor",
+    "mode": "name",
+    "confident": "either",
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "korvold fay king",
+    "name": "Korvold, Fae-Cursed King",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "urborg yogmoth",
+    "name": "Urborg, Tomb of Yawgmoth",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "sheoldred apocolypse",
+    "name": "Sheoldred, the Apocalypse",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "kozilek distorsion",
+    "name": "Kozilek, the Great Distortion",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "niv parunn",
+    "name": "Niv-Mizzet, Parun",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "swords plowshres",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "skip-and-typo"
+  },
+  {
+    "text": "dark ritusl",
+    "name": "Dark Ritual",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo",
+    "heldOut": true
+  },
+  {
+    "text": "demonic tutir",
+    "name": "Demonic Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo",
+    "heldOut": true
+  },
+  {
+    "text": "swords to pklowshares",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo",
+    "heldOut": true
+  },
+  {
+    "text": "eternal qitness",
+    "name": "Eternal Witness",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo",
+    "heldOut": true
+  },
+  {
+    "text": "birds of parsadise",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo",
+    "heldOut": true
+  },
+  {
+    "text": "smotherimg tithe",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo",
+    "heldOut": true
+  },
+  {
+    "text": "counterspwll",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "cyclobuc rift",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "command tiwer",
+    "name": "Command Tower",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "exotic orchsrd",
+    "name": "Exotic Orchard",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "force of wull",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "sol rimg",
+    "name": "Sol Ring",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "arcane sugnet",
+    "name": "Arcane Signet",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "rhystuc study",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "brainstirm",
+    "name": "Brainstorm",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "ancient timb",
+    "name": "Ancient Tomb",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "path to exole",
+    "name": "Path to Exile",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "lightming bolt",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "mana cryot",
+    "name": "Mana Crypt",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "snapcaster nage",
+    "name": "Snapcaster Mage",
+    "mode": "name",
+    "confident": true,
+    "group": "keyboard-typo"
+  },
+  {
+    "text": "croft manor",
+    "name": "Command Tower",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "paradise chocobo",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "optimus prime",
+    "name": "Darksteel Colossus",
+    "acceptableNames": [
+      "Darksteel Colossus",
+      "Optimus Prime, Hero // Optimus Prime, Autobot Leader"
+    ],
+    "mode": "name",
+    "confident": false,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "skeletor lord of destruction",
+    "name": "Tinybones, the Pickpocket",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "eleven the mage",
+    "name": "Cecily, Haunted Mage",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "theoden strength restored",
+    "name": "Kenrith, the Returned King",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "ryu world warrior",
+    "name": "Vikya, Scorching Stalwart",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "endwalker",
+    "name": "Brainstorm",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed",
+    "heldOut": true
+  },
+  {
+    "text": "dracula lord of blood",
+    "name": "Voldaren Bloodcaster // Bloodbat Summoner",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "balin's tomb",
+    "name": "Ancient Tomb",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "chun-li countless kicks",
+    "name": "Zethi, Arcane Blademaster",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "the dead marshes",
+    "name": "Urborg, Tomb of Yawgmoth",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "blanka ferocious friend",
+    "name": "The Howling Abomination",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "party tree",
+    "name": "The Great Henge",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "chun li",
+    "name": "Zethi, Arcane Blademaster",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "godzilla king of the monsters",
+    "name": "Zilortha, Strength Incarnate",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "negan the cold blooded",
+    "name": "Malik, Grim Manipulator",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "the party tree",
+    "name": "The Great Henge",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "godzila king of monsters",
+    "name": "Zilortha, Strength Incarnate",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "barrow-downs",
+    "name": "Bojuka Bog",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "rick steadfast leader",
+    "name": "Greymond, Avacyn's Stalwart",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "fangorn forest",
+    "name": "Yavimaya, Cradle of Growth",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "shield spy satellite",
+    "name": "Fellwar Stone",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "shards of narsil",
+    "name": "Thorn of Amethyst",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "balins tomb",
+    "name": "Ancient Tomb",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "will the wise",
+    "name": "Wernog, Rider's Chaplain",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "lucille",
+    "name": "Gisa's Favorite Shovel",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "post the enchanter",
+    "name": "Zur the Enchanter",
+    "mode": "name",
+    "confident": true,
+    "group": "flavor-and-printed"
+  },
+  {
+    "text": "will o the wisp",
+    "name": "Will-o'-the-Wisp",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "troll of khazad dum",
+    "name": "Troll of Khazad-dûm",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "summon: bahamut",
+    "name": "Summon: Bahamut",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "circle of protection: red",
+    "name": "Circle of Protection: Red",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "ach hans run",
+    "name": "\"Ach! Hans, Run!\"",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "krrik son of yawgmoth",
+    "name": "K'rrik, Son of Yawgmoth",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "eowyn shieldmaiden",
+    "name": "Éowyn, Shieldmaiden",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "jotun grunt",
+    "name": "Jötun Grunt",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents",
+    "heldOut": true
+  },
+  {
+    "text": "lorien revealed",
+    "name": "Lórien Revealed",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "lim duls vault",
+    "name": "Lim-Dûl's Vault",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "anduril flame of the west",
+    "name": "Andúril, Flame of the West",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "+2 mace",
+    "name": "+2 Mace",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "bfm",
+    "name": "B.F.M. (Big Furry Monster)",
+    "mode": "name",
+    "confident": false,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "marton stromgald",
+    "name": "Márton Stromgald",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "nazgul",
+    "name": "Nazgûl",
+    "mode": "name",
+    "confident": "either",
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "æther vial",
+    "name": "Aether Vial",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "clavileno first of the blessed",
+    "name": "Clavileño, First of the Blessed",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "junun efreet",
+    "name": "Junún Efreet",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "barad dur",
+    "name": "Barad-dûr",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "bartolome del presidio",
+    "name": "Bartolomé del Presidio",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "vault 101",
+    "name": "Vault 101: Birthday Party",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "ghazban ogre",
+    "name": "Ghazbán Ogre",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "gloin dwarf emissary",
+    "name": "Glóin, Dwarf Emissary",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "borrowing 100000 arrows",
+    "name": "Borrowing 100,000 Arrows",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "circle of protection red",
+    "name": "Circle of Protection: Red",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "palantir of orthanc",
+    "name": "Palantír of Orthanc",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "dandan",
+    "name": "Dandân",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "mjolnir storm hammer",
+    "name": "Mjölnir, Storm Hammer",
+    "mode": "name",
+    "confident": true,
+    "group": "punctuation-accents"
+  },
+  {
+    "text": "fire/ice",
+    "name": "Fire // Ice",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "tergrids lantern",
+    "name": "Tergrid, God of Fright // Tergrid's Lantern",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "prismatic brige",
+    "name": "Esika, God of the Tree // The Prismatic Bridge",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "coil and catch",
+    "name": "Marang River Regent // Coil and Catch",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "insectile aberation",
+    "name": "Delver of Secrets // Insectile Aberration",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "fire icce",
+    "name": "Fire // Ice",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "fire ice",
+    "name": "Fire // Ice",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen",
+    "heldOut": true
+  },
+  {
+    "text": "agadeem the undercrypt",
+    "name": "Agadeem's Awakening // Agadeem, the Undercrypt",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "bala ged sanctuary",
+    "name": "Bala Ged Recovery // Bala Ged Sanctuary",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "the prismatic bridge",
+    "name": "Esika, God of the Tree // The Prismatic Bridge",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "petty theft",
+    "name": "Brazen Borrower // Petty Theft",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "seek the beast",
+    "name": "Questing Druid // Seek the Beast",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "steaming sauna",
+    "name": "Roaring Furnace // Steaming Sauna",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "ajani nacatl avenger",
+    "name": "Ajani, Nacatl Pariah // Ajani, Nacatl Avenger",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "insectile aberration",
+    "name": "Delver of Secrets // Insectile Aberration",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "reflection of kiki jiki",
+    "name": "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "ritual chamber",
+    "name": "Unholy Annex // Ritual Chamber",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "ritual chambor",
+    "name": "Unholy Annex // Ritual Chamber",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "wear tear",
+    "name": "Wear // Tear",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "tibalt cosmic impostor",
+    "name": "Valki, God of Lies // Tibalt, Cosmic Impostor",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "promising stairs",
+    "name": "Central Elevator // Promising Stairs",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "tibalt cosmic imposter",
+    "name": "Valki, God of Lies // Tibalt, Cosmic Impostor",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "locthwain scorn",
+    "name": "Virtue of Persistence // Locthwain Scorn",
+    "mode": "name",
+    "confident": true,
+    "group": "split-dfc-room-omen"
+  },
+  {
+    "text": "fotd",
+    "name": "Field of the Dead",
+    "mode": "name",
+    "confident": "either",
+    "group": "initials-acronyms",
+    "heldOut": true
+  },
+  {
+    "text": "wog",
+    "name": "Wrath of God",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms",
+    "heldOut": true
+  },
+  {
+    "text": "totp",
+    "name": "Terror of the Peaks",
+    "mode": "name",
+    "confident": "either",
+    "group": "initials-acronyms",
+    "heldOut": true
+  },
+  {
+    "text": "led",
+    "name": "Lion's Eye Diamond",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms",
+    "heldOut": true
+  },
+  {
+    "text": "gsz",
+    "name": "Green Sun's Zenith",
+    "mode": "name",
+    "confident": "either",
+    "group": "initials-acronyms",
+    "heldOut": true
+  },
+  {
+    "text": "kci",
+    "name": "Krark-Clan Ironworks",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "bsz",
+    "name": "Blue Sun's Zenith",
+    "mode": "name",
+    "confident": "either",
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "bop",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "fon",
+    "name": "Force of Negation",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "fow",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "snt",
+    "name": "Show and Tell",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "stp",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "lotv",
+    "name": "Liliana of the Veil",
+    "mode": "name",
+    "confident": "either",
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "drc",
+    "name": "Dragon's Rage Channeler",
+    "mode": "name",
+    "confident": false,
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "jtms",
+    "name": "Jace, the Mind Sculptor",
+    "mode": "name",
+    "confident": "either",
+    "group": "initials-acronyms"
+  },
+  {
+    "text": "t:goblin",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "order:cmc bolt",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "do or die",
+    "name": "Do or Die",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "bolt or shock",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "!bolt",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "m or e",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "\"bolt\"",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or",
+    "heldOut": true
+  },
+  {
+    "text": "-bolt",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "f:modern t:creature",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "sol ring ++",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "or",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "teysa or scion",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "(bolt)",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "fact or fiction",
+    "name": "Fact or Fiction",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "stand or fall",
+    "name": "Stand or Fall",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "feast or famine",
+    "name": "Feast or Famine",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "live or die",
+    "name": "Live or Die",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "truth or dare",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "/bolt/",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "fact or f",
+    "name": "Fact or Fiction",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "bend or break",
+    "name": "Bend or Break",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "c:r mv<=2",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "exotic or",
+    "name": "Exotic Orchard",
+    "mode": "name",
+    "confident": true,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "sol ring s:lea",
+    "name": null,
+    "mode": "syntax",
+    "confident": false,
+    "group": "syntax-and-or"
+  },
+  {
+    "text": "asdfghjkl",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "heldOut": true
+  },
+  {
+    "text": "pikachu",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "heldOut": true
+  },
+  {
+    "text": "blue eyes white dragon",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "heldOut": true
+  },
+  {
+    "text": "very cryptic command",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "heldOut": true
+  },
+  {
+    "text": "omit variables",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "heldOut": true
+  },
+  {
+    "text": "zzzzzzzzz",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage"
+  },
+  {
+    "text": "so",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage"
+  },
+  {
+    "text": "charizard",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage"
+  },
+  {
+    "text": "ajani steadfast emblem",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Ajani Steadfast Emblem"]
+  },
+  {
+    "text": "zq",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage"
+  },
+  {
+    "text": "clue",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Clue"]
+  },
+  {
+    "text": "invoke prejudice",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Invoke Prejudice"]
+  },
+  {
+    "text": "sol ring emblem",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage"
+  },
+  {
+    "text": "sorin, solemn visitor emblem",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Sorin, Solemn Visitor Emblem"]
+  },
+  {
+    "text": "not a real magic card",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage"
+  },
+  {
+    "text": "treasure",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Treasure"]
+  },
+  {
+    "text": "agyrem",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Agyrem"]
+  },
+  {
+    "text": "crusade",
+    "name": null,
+    "mode": "name",
+    "confident": false,
+    "group": "never-suggested-and-garbage",
+    "neverSuggested": ["Crusade"]
+  },
+  {
+    "text": "phyrexan arenna",
+    "name": "Phyrexian Arena",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "conterpsell",
+    "name": "Counterspell",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "brdis of pradaise",
+    "name": "Birds of Paradise",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "etneral wtniss",
+    "name": "Eternal Witness",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "skithryx blight drgon",
+    "name": "Skithiryx, the Blight Dragon",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "sheoldrd apoclypse",
+    "name": "Sheoldred, the Apocalypse",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "mishars bualbe",
+    "name": "Mishra's Bauble",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "asmorenomardikadastinakuldakar",
+    "name": "Asmoranomardicadaistinaculdacar",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "kiki jki miror braker",
+    "name": "Kiki-Jiki, Mirror Breaker",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble",
+    "heldOut": true
+  },
+  {
+    "text": "fblthp the lsot",
+    "name": "Fblthp, the Lost",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "cyconic rfit",
+    "name": "Cyclonic Rift",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "tarmgyof",
+    "name": "Tarmogoyf",
+    "mode": "name",
+    "confident": "either",
+    "group": "toddler-garble"
+  },
+  {
+    "text": "briansotrm",
+    "name": "Brainstorm",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "nevinryals dksi",
+    "name": "Nevinyrral's Disk",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "doksied extrotionist",
+    "name": "Dockside Extortionist",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "lighnting blot",
+    "name": "Lightning Bolt",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "elesh nrn grand cenbite",
+    "name": "Elesh Norn, Grand Cenobite",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "urzas sgaa",
+    "name": "Urza's Saga",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "orcsh bowmsters",
+    "name": "Orcish Bowmasters",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "snesies divning tpo",
+    "name": "Sensei's Divining Top",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "rgaavan nmible pilfer",
+    "name": "Ragavan, Nimble Pilferer",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "focre of wlil",
+    "name": "Force of Will",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "swrods to plowshres",
+    "name": "Swords to Plowshares",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "atrxaa preators vioce",
+    "name": "Atraxa, Praetors' Voice",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "smotherng ttihe",
+    "name": "Smothering Tithe",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "tefrie protction",
+    "name": "Teferi's Protection",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "rhystc stduy",
+    "name": "Rhystic Study",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "thoguhtsezie",
+    "name": "Thoughtseize",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "dmeonic tutro",
+    "name": "Demonic Tutor",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  },
+  {
+    "text": "craterhof bhemoth",
+    "name": "Craterhoof Behemoth",
+    "mode": "name",
+    "confident": true,
+    "group": "toddler-garble"
+  }
+]
