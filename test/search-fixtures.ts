@@ -524,7 +524,7 @@ export const testTags: TestTag[] = [
   },
 
   // For child tags (#119). Two paths from two-paths down to one tag, as a tag on
-  // Scryfall can have up to 10 parents (research note scryfall-tags.md §4).
+  // Scryfall can have up to 10 parents.
   { id: syntheticId(9201), kind: "function", slug: "two-paths" },
   { id: syntheticId(9202), kind: "function", slug: "two-paths-left", parents: ["two-paths"] },
   { id: syntheticId(9203), kind: "function", slug: "two-paths-right", parents: ["two-paths"] },

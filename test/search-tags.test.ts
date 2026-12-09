@@ -22,8 +22,8 @@ import { searchLines, taggedId, testTags } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 import { fakeScryfallTags } from "./tag-fixtures";
 
-// Function tags (#117; decision 57), as Scryfall matches them (research notes
-// scryfall-tags.md §8 and scryfall-search.md §2): a tag found by its slug finds the
+// Function tags (#117; decision 57), as Scryfall matches them (research note
+// scryfall-search.md §2): a tag found by its slug finds the
 // cards it tags, through their oracle IDs. The test tag tree is testTags.
 
 searchData({ printings: searchLines, tags: testTags, control: "Wasteland" });
@@ -130,7 +130,7 @@ describe("tag names", () => {
   });
 });
 
-// Child tags (#119; research note scryfall-tags.md §4 and §8): searching a tag finds
+// Child tags (#119): searching a tag finds
 // the cards of every tag under it too, down to the deepest level. Taggings keep no
 // weight or annotation (decision 57; import-tags.test.ts), so neither changes results.
 describe("otag with child tags", () => {
@@ -164,8 +164,8 @@ describe("otag with child tags", () => {
 });
 
 // Art tags (#118; decision 57): a tag found by its slug finds the printings whose
-// artwork it tags, through their illustration IDs, on any face (research note
-// scryfall-tags.md §6 and §8), so only the printings with that picture.
+// artwork it tags, through their illustration IDs, on any face, so only the
+// printings with that picture.
 describe("art", () => {
   it("finds the printings whose picture an art tag tags", async () => {
     expect(await everyPrinting("art:squirrel")).toEqual(["Sprouting Thrinax mm3 189"]);
@@ -231,7 +231,7 @@ describe("art", () => {
 });
 
 // Art tag names (#120, searched with art: once #118 built it): as for otag:, a tag is
-// found by its slug, label or alias, squashed (research note scryfall-tags.md §8).
+// found by its slug, label or alias, squashed.
 describe("art tag names", () => {
   it("finds a tag by an alias with an apostrophe, however it is spelled", async () => {
     for (const text of [
@@ -300,8 +300,8 @@ describe("art tag names", () => {
   });
 
   it("finds a tagging whatever its weight or annotation", async () => {
-    // Scryfall's search ignores weights, weak taggings included (research note
-    // scryfall-tags.md §8); the tag import keeps neither (decision 57). The art tag
+    // Scryfall's search ignores weights, weak taggings included; the tag import
+    // keeps neither (decision 57). The art tag
     // file loaded through the tag import, its taggings as Scryfall writes them.
     await resetTags(database);
     const detail = JSON.stringify({

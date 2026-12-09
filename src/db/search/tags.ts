@@ -53,8 +53,8 @@ function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]):
 }
 
 // The IDs of the tags of `kind` the term's value names (#120): those with a slug, label
-// or alias the same as the value once both are squashed, as Scryfall matches tag names
-// (research note scryfall-tags.md §8). Hidden tags are left out (#122), so of tags that
+// or alias the same as the value once both are squashed, as Scryfall matches tag names.
+// Hidden tags are left out (#122), so of tags that
 // share a name only the others are searched.
 function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQL {
   const value = squashed(sql`${term.value}::text`);

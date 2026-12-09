@@ -373,7 +373,7 @@ async function findCards(
 ): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
   const matching = matchingAndFitting(fitting);
   const representative = representativeOrder(preference);
-  // The printing's market price (prices.ts), looked up once for a pick or an order by it:
+  // The printing's market price (src/db/prices.ts), looked up once for a pick or an order by it:
   // for every matching printing when the pick goes by it, or with unique:prints, where
   // each is its own result. Else only the order needs it, so it's looked up for each
   // result kept, one by one, which beat a join.
@@ -408,7 +408,7 @@ async function findCards(
         -- One printing per result: a card's representative printing (representative.ts),
         -- or with unique:prints the printing itself, or with unique:art an artwork's
         -- printing picked the same way. The pick puts a printing with a fitting copy
-        -- first, so the result is in stock when the printing kept has one (stock.ts).
+        -- first, so the result is in stock when the printing kept has one (copies.ts).
         results AS (${results}),
         -- With what the order looks up for each result (order.ts).
         kept AS (

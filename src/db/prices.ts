@@ -204,7 +204,7 @@ export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
 // the prices that meet it, which Postgres reads and hashes once, not one index lookup for
 // each printing and each copy. Never
 // null, and false where there is no price, as coalesce(test(the price), false) is. IS
-// TRUE keeps each a test, as stock.ts's shownShops does: as a plain condition Postgres
+// TRUE keeps each a test, as search/copies.ts's shownShops does: as a plain condition Postgres
 // may run it as a join, one index lookup for each copy again.
 
 export function marketPriceMeets(

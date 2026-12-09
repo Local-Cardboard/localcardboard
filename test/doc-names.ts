@@ -269,8 +269,7 @@ function npmOperand(words: string[], start: number): number {
   return index;
 }
 
-// A path may leave off a code file's extension: "either `src/tools/prove-search-text`
-// file (`.mjs` or `.ts`)".
+// A path may leave off a code file's extension (`.mjs` or `.ts`).
 export function isMissing(reference: DocReference, repository: Repository): boolean {
   if (reference.kind === "script") return !repository.hasScript(reference.name);
   if (reference.kind === "symbol") {

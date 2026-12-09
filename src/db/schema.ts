@@ -540,7 +540,7 @@ export const cardPrinting = pgTable(
     cardBackId: uuid("card_back_id").generatedAlwaysAs(sql`(data->>'card_back_id')::uuid`),
     // Every illustration ID it has, its own and each face's (#116), as art tags match
     // printings by illustration ID (decision 57): a two-faced printing has its pictures
-    // only on its faces (research note scryfall-tags.md §6). Empty when it has none.
+    // only on its faces. Empty when it has none.
     illustrationIds: uuid("illustration_ids").array().notNull().generatedAlwaysAs(illustrationIds),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
     tcgplayerEtchedId: integer("tcgplayer_etched_id").generatedAlwaysAs(
