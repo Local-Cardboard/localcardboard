@@ -147,6 +147,16 @@ const dbBoundaries = [
     message: "Filter listed shops through countedShops (src/db/shops.ts).",
   },
   {
+    under: ["src/app/"],
+    properties: [
+      { object: "cardSet", property: "iconSvgUri" },
+      { object: "cardSymbol", property: "svgUri" },
+    ],
+    sqlPattern: String.raw`\b(?:icon_svg_uri|svg_uri)\b`,
+    message:
+      "Show set and card symbols from our own copy, never Scryfall's icon_svg_uri or svg_uri links (Scryfall redraws them).",
+  },
+  {
     under: ["src/db/search/"],
     allowed: [
       "src/db/search/tags.ts",
@@ -208,10 +218,12 @@ export default defineConfig({
     "next-env.d.ts",
   ],
   rules: {
+    // local/ban-ts-comment, as typescript/ban-ts-comment checks TypeScript files only and
+    // differs on two cases.
     ...at(
       "error",
       `no-array-constructor
-      typescript/ban-ts-comment typescript/no-duplicate-enum-values
+      local/ban-ts-comment typescript/no-duplicate-enum-values
       typescript/no-empty-object-type typescript/no-explicit-any
       typescript/no-extra-non-null-assertion typescript/no-misused-new typescript/no-namespace
       typescript/no-non-null-asserted-optional-chain typescript/no-require-imports

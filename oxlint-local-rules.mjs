@@ -1,5 +1,7 @@
 // restricted-syntax and restricted-globals port ESLint's rules (Copyright OpenJS Foundation
-// and other contributors, <www.openjsf.org>), under the MIT License, whose terms are:
+// and other contributors, <www.openjsf.org>), and ban-ts-comment ports typescript-eslint's
+// (Copyright (c) 2019 typescript-eslint and other contributors). Both are under the MIT
+// License, whose terms are:
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -71,12 +73,14 @@ function constDefinition(variable) {
 }
 
 // Calls check(node, text) on each string the file writes: a literal or a template's piece.
-const eachText = (check) => ({
+// A template's piece is its raw text, or with read "cooked" the text its escapes stand for.
+const eachText = (check, read = "raw") => ({
   Literal(node) {
     if (typeof node.value === "string") check(node, node.value);
   },
   TemplateElement(node) {
-    check(node, node.value.raw);
+    const text = node.value[read];
+    if (typeof text === "string") check(node, text);
   },
 });
 
@@ -232,6 +236,81 @@ const exitCodeOnly = {
             node,
             message: "This test checks only an exit code: check what was printed as well.",
           });
+      },
+    };
+  },
+};
+
+// typescript-eslint's ban-ts-comment with its default options. Oxlint's own checks
+// TypeScript files only and differs from it on two cases (decision 95). The patterns
+// are TypeScript's own, as typescript-eslint copies them.
+const PRAGMA = /^\/\/\/?\s*@ts-(?<directive>check|nocheck)(?<description>.*)$/;
+const LINE_DIRECTIVE = /^\/*\s*@ts-(?<directive>expect-error|ignore)(?<description>.*)/;
+const BLOCK_DIRECTIVE = /^\s*(?:\/|\*)*\s*@ts-(?<directive>expect-error|ignore)(?<description>.*)/;
+const MINIMUM_DESCRIPTION = 3;
+const graphemes = new Intl.Segmenter();
+
+function directiveIn(comment) {
+  if (comment.type === "Line")
+    return (PRAGMA.exec(`//${comment.value}`) ?? LINE_DIRECTIVE.exec(comment.value))?.groups;
+  return BLOCK_DIRECTIVE.exec(comment.value.split(/\r\n|[\r\n\u2028\u2029]/).at(-1))?.groups;
+}
+
+const banTsComment = {
+  meta: {
+    type: "problem",
+    hasSuggestions: true,
+    messages: {
+      tsIgnoreInsteadOfExpectError:
+        'Use "@ts-expect-error" instead of "@ts-ignore", as "@ts-ignore" will do nothing if the following line is error-free.',
+      replaceTsIgnoreWithTsExpectError: 'Replace "@ts-ignore" with "@ts-expect-error".',
+      tsDirectiveComment: 'Do not use "@ts-{{directive}}" because it alters compilation errors.',
+      tsDirectiveCommentRequiresDescription: `Include a description after the "@ts-{{directive}}" directive to explain why the @ts-{{directive}} is necessary. The description must be ${MINIMUM_DESCRIPTION} characters or longer.`,
+    },
+  },
+  create(context) {
+    return {
+      Program(program) {
+        const firstLine = program.body[0]?.loc.start.line;
+        for (const comment of context.sourceCode.getAllComments()) {
+          const found = directiveIn(comment);
+          if (!found) continue;
+          const { directive, description } = found;
+          if (directive === "ignore") {
+            const fixed = comment.value.replace("@ts-ignore", "@ts-expect-error");
+            context.report({
+              node: comment,
+              messageId: "tsIgnoreInsteadOfExpectError",
+              suggest: [
+                {
+                  messageId: "replaceTsIgnoreWithTsExpectError",
+                  fix: (fixer) =>
+                    fixer.replaceText(
+                      comment,
+                      comment.type === "Line" ? `//${fixed}` : `/*${fixed}*/`,
+                    ),
+                },
+              ],
+            });
+          } else if (directive === "nocheck") {
+            // TypeScript reads @ts-nocheck only above the first statement.
+            if (firstLine === undefined || comment.loc.start.line < firstLine)
+              context.report({
+                node: comment,
+                messageId: "tsDirectiveComment",
+                data: { directive },
+              });
+          } else if (
+            directive === "expect-error" &&
+            [...graphemes.segment(description.trim())].length < MINIMUM_DESCRIPTION
+          ) {
+            context.report({
+              node: comment,
+              messageId: "tsDirectiveCommentRequiresDescription",
+              data: { directive },
+            });
+          }
+        }
       },
     };
   },
@@ -422,7 +501,7 @@ const publicEnv = {
       Identifier(node) {
         check(node, node.name);
       },
-      ...eachText(check),
+      ...eachText(check, "cooked"),
     };
   },
 };
@@ -571,6 +650,7 @@ const local = {
   meta: { name: "local" },
   rules: {
     "api-response-cache-control": apiResponseCacheControl,
+    "ban-ts-comment": banTsComment,
     "db-boundaries": dbBoundaries,
     "exit-code-only": exitCodeOnly,
     "no-bare-pipe": noBarePipe,
