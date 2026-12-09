@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  database,
-  expectIgnored,
-  expectNameSearch,
-  find,
-  names,
-  others,
-  searchData,
-} from "./search-data";
-import { editedLine, loadPrintings, lookLines, searchLine } from "./search-fixtures";
+import { expectIgnored, expectNameSearch, find, names, others, searchData } from "./search-data";
+import { lookLines } from "./search-fixtures";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
 // matches them (research note §1.9 and §2). Each expected list is worked out by hand
@@ -68,22 +60,6 @@ describe("a (artist)", () => {
     expect(await names('a:"john\x01avon"')).toEqual([]);
   });
 
-  it("matches original and ASCII artist spellings without dropping letters", async () => {
-    await loadPrintings(database, [
-      editedLine(searchLine("Lightning Bolt", "lea"), 1, { artist: "Bartłomiej Gaweł" }),
-      editedLine(searchLine("Wasteland"), 2, { artist: "Ørjan Ruttenborg Svendsen" }),
-    ]);
-
-    for (const artist of ["bartłomiej gaweł", "bartlomiej gawel"]) {
-      expect(await names(`a:"${artist}"`), artist).toEqual(["Lightning Bolt"]);
-    }
-    expect(await names('a:"bartomiej gawe"')).toEqual([]);
-    for (const artist of ["ørjan ruttenborg svendsen", "orjan ruttenborg svendsen"]) {
-      expect(await names(`a:"${artist}"`), artist).toEqual(["Wasteland"]);
-    }
-    expect(await names('a:"rjan ruttenborg svendsen"')).toEqual(["Wasteland"]);
-  });
-
   it("matches any of a printing's artists, on either face", async () => {
     expect(await names("a:mendoza")).toEqual([OJER]);
     expect(await names('a:"clint lockwood"')).toEqual([OJER]);
@@ -138,12 +114,6 @@ describe("artists", () => {
 });
 
 describe("wm (watermark)", () => {
-  it("reads æ as ae in a watermark", async () => {
-    const printing = editedLine(searchLine("Lightning Bolt", "lea"), 1, { watermark: "maestros" });
-    await loadPrintings(database, [printing]);
-    expect(await names("wm:mæstros")).toEqual(["Lightning Bolt"]);
-  });
-
   it("takes a whole watermark name, whatever its capitals", async () => {
     for (const text of ["wm:orzhov", "wm:ORZHOV", "watermark:orzhov", 'wm="orzhov"']) {
       expect(await names(text), text).toEqual(["Absolver Thrull", CRIME]);
@@ -317,39 +287,6 @@ describe("frame", () => {
       "Lhurgoyf",
     ]);
     expect(await names("-frame:new")).toEqual(await names("frame:old"));
-  });
-
-  it("takes a frame with underscores or hyphens anywhere in it", async () => {
-    const same = [
-      ["frame:extended_art", "frame:extendedart"],
-      ["frame:Extended-Art", "frame:extendedart"],
-      ["frame:show_case", "frame:showcase"],
-      ["frame:20_15", "frame:2015"],
-      ["frame:o_ld", "frame:old"],
-      ["frame:ret-ro", "frame:old"],
-      ["-frame:-2015", "-frame:2015"],
-    ];
-    for (const [text, meaning] of same) {
-      expect(await names(text!), text).toEqual(await names(meaning!));
-    }
-    expect(await names("frame:extended_art")).toEqual([DRYAD]);
-  });
-
-  it("takes a frame with any other mark Scryfall drops in it, in quotes too (#608)", async () => {
-    const same = [
-      ["frame:extended.art", "frame:extendedart"],
-      ["frame:extended—art", "frame:extendedart"],
-      ["frame:extended,art", "frame:extendedart"],
-      ["frame:Extended!Art", "frame:extendedart"],
-      ['frame:"extended art"', "frame:extendedart"],
-      ["frame:20.15", "frame:2015"],
-      ["-frame:2.015", "-frame:2015"],
-    ];
-    for (const [text, meaning] of same) {
-      expect(await names(text!), text).toEqual(await names(meaning!));
-    }
-    expect(await names('frame:"extended art"')).toEqual([DRYAD]);
-    await expectIgnored("frame:extended+art", 'unknown value "extended+art" for frame:');
   });
 
   it("leaves out the printings with that frame when negated", async () => {

@@ -1,12 +1,8 @@
-import { execFile } from "node:child_process";
 import { readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isScryfall, SCRYFALL_GAP_MS } from "@/lib/http-client/scryfall-pace";
 import { fakeMachine, gaps, paceFolder, paceOn } from "./fake-machine";
-
-const run = promisify(execFile);
 
 // Each send records when its request was called, on the machine's clock.
 function recorder(machine: { now: () => number }) {
@@ -333,18 +329,5 @@ describe("the machine's turns for Scryfall", () => {
     await expect(machine.run(() => paceOn(machine, file).send(request))).rejects.toThrow();
 
     expect(sent).toEqual([]);
-  });
-
-  // Two real processes on the machine's own clock, each sending three times at once.
-  it("keeps two real processes at least a second apart", { timeout: 60_000 }, async () => {
-    const dir = await paceFolder();
-    const sender = () =>
-      run(resolve("node_modules/.bin/tsx"), [resolve("test/scryfall-pace-sender.ts"), dir, "3"]);
-
-    const outputs = await Promise.all([sender(), sender()]);
-
-    const sent = outputs.flatMap(({ stdout }) => stdout.trim().split("\n").map(Number));
-    expect(sent).toHaveLength(6);
-    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
   });
 });

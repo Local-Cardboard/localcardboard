@@ -27,8 +27,8 @@ const ATYPICAL = [
 
 describe("is:default and is:atypical", () => {
   it("match the printings with a traditional frame, border and finish, and only those", async () => {
-    // Scryfall, with game:paper, --unique prints --extras: is:default 79,615 printings,
-    // is:atypical 30,964.
+    expect(await names("is:default")).toEqual(DEFAULT);
+    expect(await names("is:atypical")).toEqual(ATYPICAL);
   });
 
   it("leave out the foil-only printings with a special finish, and upside-down cards", async () => {

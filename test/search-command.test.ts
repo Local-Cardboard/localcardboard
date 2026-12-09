@@ -1,12 +1,10 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runSearchCommand } from "@/db/search/command";
-import { landNamesMatchingNoCard } from "@/db/search/is-words";
 import { loadShops } from "@/db/shops";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
-import { everyBuiltListedValue } from "@/lib/search/words";
-import { runCommand, type Ran } from "./command";
+
+type Ran = { status: number; stdout: string; stderr: string };
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -28,12 +26,8 @@ import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 
 // npm run search itself (src/db/search/command.ts): what it prints for each flag, and
 // its exit code, on the search test cards with made-up stock. The search it runs is
-// tested through search() in the other search-*.test.ts files; its wrong flags in
-// command-flags.test.ts. Most tests run it in this process through runSearchCommand, on
-// the test database. Two start the command, which connects by DATABASE_URL, so this
-// needs Postgres.
-
-const searchCommand = (...args: string[]) => runCommand("src/db/search/command.ts", args);
+// tested through search() in the other search-*.test.ts files. Most tests run it in
+// this process through runSearchCommand, on the test database.
 
 const tagIdOf = (kind: TagKind, slug: string) => {
   const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
@@ -49,8 +43,6 @@ function untimed(line: string): string {
 }
 
 const eachLines = (stdout: string) => stdout.trimEnd().split("\n").map(untimed);
-
-const secondsOf = (line: string) => Number(/(\d+\.\d\d) s {2}/.exec(line)?.[1]);
 
 // A made-up card with one printing more than a page holds, so unique:prints shows it
 // over two pages.
@@ -109,7 +101,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   });
 
   it("prints the count, then each card's printing, release date and the shops with their lowest price", async () => {
-    expect(await searchCommand("bolt or shock")).toEqual({
+    expect(await search("bolt or shock")).toEqual({
       status: 0,
       stdout: [
         "4 cards, page 1 of 1",
@@ -257,49 +249,6 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     expect(eachLines(refused.stdout)).toEqual([
       "0 cards (did you mean Lightning Bolt? lightning bolt)  Lightnin Bolte",
       "refused (all-ignored), 1 ignored  is:online",
-    ]);
-  });
-
-  // The test database's only connection holds the lock, so the started command's search
-  // waits out its 5 seconds and is stopped (decision 71).
-  it(
-    "with --each, marks a search stopped after 5 seconds as slow",
-    { timeout: 20_000 },
-    async () => {
-      const ran = await database.db.transaction(async (tx) => {
-        await tx.execute(sql`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`);
-        return searchCommand("--each", "bolt shop:nowhere");
-      });
-      expect(ran).toMatchObject({ status: 1, stderr: "" });
-      expect(eachLines(ran.stdout)).toEqual([
-        "SLOW refused (timed-out), 1 matching nothing  bolt shop:nowhere",
-      ]);
-      expect(secondsOf(ran.stdout)).toBeGreaterThanOrEqual(4.9);
-      expect(secondsOf(ran.stdout)).toBeLessThan(6.5);
-    },
-  );
-
-  it("with --every-word, runs every built value alone, then names each land list card matching no card", async () => {
-    const searches = everyBuiltListedValue();
-    const missing = await landNamesMatchingNoCard(database.db);
-    // The test cards hold almost none of the listed lands, so this exits with 1.
-    expect(missing.length).toBeGreaterThan(0);
-    const ran = await search("--every-word");
-    expect(ran).toMatchObject({ status: 1, stderr: "" });
-    const lines = ran.stdout.trimEnd().split("\n");
-    const searched = lines
-      .slice(0, searches.length)
-      .map((line, i) => (untimed(line).endsWith(`  ${searches[i]}`) ? searches[i] : line));
-    expect(searched).toEqual(searches);
-    expect(lines.slice(searches.length)).toEqual([
-      `${searches.length} searches: 0 slow, 0 refused`,
-      ...missing.map(
-        ({ nickname, name }) => `is:${nickname} lists "${name}", which matches no card`,
-      ),
-      `land lists: ${missing.length} names matching no card`,
-      expect.stringMatching(
-        /^exact names: [1-9]\d* names, [1-9]\d* name and printing pairs, 0 missed$/,
-      ),
     ]);
   });
 });

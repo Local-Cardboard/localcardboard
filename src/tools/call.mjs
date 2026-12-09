@@ -3,14 +3,9 @@ export function commandWords(line) {
   return locatedCommandWords(line).map(({ words }) => words);
 }
 
-/**
- * The simple commands of a shell source, in the order the shell reaches them: a
- * substitution's commands come before the command they are part of. `lines` and
- * `endLines` give the source line each word starts and ends on. `stdin` is the heredoc
- * or here-string the command reads.
- * @internal The repository documentation check uses the command's source line.
- */
-export function locatedCommandWords(src) {
+// The simple commands of a shell source, in the order the shell reaches them: a
+// substitution's commands come before the command they are part of.
+function locatedCommandWords(src) {
   const out = [];
   const lineAt = (i) => src.slice(0, i).split("\n").length;
 
@@ -380,14 +375,6 @@ export function unwrap(words) {
 /** The line a shell runs with -c, read past its other options (`-euo pipefail -c`). */
 export function shellLine(words) {
   return shellInput(words).line;
-}
-
-/**
- * Whether a shell reads its commands from stdin: no -c and no script, or -s.
- * @internal The repository documentation check reads a heredoc a shell runs.
- */
-export function readsStdin(words) {
-  return Boolean(shellInput(words).stdin);
 }
 
 // Where a POSIX shell (`bash`, `/bin/sh`, `dash`, `zsh`) reads its commands.

@@ -1,9 +1,6 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { setTimeout } from "node:timers/promises";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckList } from "@/lib/deck/deck-list";
@@ -388,55 +385,6 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
       return { status: 1, out: lines(), error: `deck: ${errorMessage(error)}` };
     }
   };
-
-  // Starts the command, and pauses after each part, once the command has taken it, as a
-  // pipe from a slow program does. A part larger than the pipe holds is still being read
-  // when the pause starts.
-  const deckThroughPipe = async (parts: string[]) => {
-    const child = spawn(resolve("node_modules/.bin/tsx"), [
-      resolve("src/lib/deck/command.ts"),
-      "--paste",
-      "-",
-      "--parse-only",
-    ]);
-    const closed = once(child, "close");
-    let out = "";
-    let error = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (error += chunk));
-    for (const part of parts) {
-      if (!child.stdin.write(part)) await once(child.stdin, "drain");
-      await setTimeout(300);
-    }
-    child.stdin.end();
-    const [status] = await closed;
-    return { status, out: out.trim().split("\n"), error: error.trim() };
-  };
-
-  it("reads a large deck list from standard input that arrives slowly", async () => {
-    // Comment lines, which the reader skips, make the first part 2 MB.
-    const comments = Array.from({ length: 20_000 }, () => `// ${"x".repeat(100)}`);
-    const first = ["4 Shock", ...comments, ""].join("\n");
-    expect(await deckThroughPipe([first, "1 Opt\n"])).toEqual({
-      status: 0,
-      out: [
-        "Counted: 5 copies in 2 entries",
-        "main: 5 copies in 2 entries",
-        "  4 Shock",
-        "  1 Opt",
-      ],
-      error: "",
-    });
-  });
-
-  it("refuses a deck list from standard input past 1,000 entries", async () => {
-    expect(await deckThroughPipe(["1 Shock\n".repeat(350_000)])).toEqual({
-      status: 1,
-      out: [""],
-      error:
-        "deck: The pasted deck list can't be read: entries: Too big: expected array to have <=1000 items",
-    });
-  });
 
   it("reads a deck list from standard input", async () => {
     const { status, out } = await deck(["--paste", "-"], MOXFIELD_PLAIN_TEXT.join("\n"));

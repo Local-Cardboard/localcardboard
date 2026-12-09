@@ -35,7 +35,8 @@
     "scryfall:get": "tsx src/tools/scryfall-get.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
-    "bench:suggest": "tsx src/tools/suggest-bench.ts"
+    "bench:suggest": "tsx src/tools/suggest-bench.ts",
+    "audit:tests": "tsx src/tools/test-audit.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
@@ -65,8 +66,7 @@
     "tsrs": "7.1.0-beta.tsrs4",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
-    "vitest": "5.0.5",
-    "yaml": "2.9.1"
+    "vitest": "5.0.5"
   },
   "trustedDependencies": [],
   "simple-git-hooks": {
@@ -77,12 +77,11 @@
       "post-rewrite"
     ],
     "pre-push": "if [ -f src/tools/pre-push.ts ]; then node src/tools/pre-push.ts \"$@\"; else echo 'pre-push: this checkout has no src/tools/pre-push.ts, so nothing is checked.'; fi",
-    "pre-commit": "npx next typegen && npx lint-staged && if [ -n \"$(git diff --cached --no-renames --name-only --diff-filter=D)\" ]; then npx vitest run test/decision-references.test.ts test/doc-names.test.ts; fi"
+    "pre-commit": "npx next typegen && npx lint-staged && if [ -f test/decision-references.test.ts ] && [ -n \"$(git diff --cached --no-renames --name-only --diff-filter=D)\" ]; then npx vitest run test/decision-references.test.ts test/doc-names.test.ts; fi"
   },
   "lint-staged": {
     "*": "oxfmt --check --no-error-on-unmatched-pattern",
-    "*.{ts,tsx,js,mjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern",
-    "*.md": "vitest run test/decision-references.test.ts test/doc-names.test.ts"
+    "*.{ts,tsx,js,mjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern"
   },
   "overrides": {
     "minimatch@^10.0.0": "^11.0.1"

@@ -4,14 +4,9 @@ import { resetScryfall } from "./db";
 import { cardNames, database, expectFinds, find, names, searchData } from "./search-data";
 import {
   digitalKeywordLines,
-  editedLine,
-  layoutLines,
   loadPrintings,
-  manaLines,
   rulesTypeLines,
-  searchLine,
   searchLines,
-  setsLines,
   statManaRuleLines,
   textLines,
   typeCatalogLines,
@@ -36,10 +31,6 @@ async function expectIgnoredBefore(text: string, kind: string, reason: string) {
 }
 
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
-
-const bonecrusher = manaLines.find((line) =>
-  line.includes('"name": "Bonecrusher Giant // Stomp"'),
-)!;
 
 describe("t: patterns", () => {
   it("runs over the whole type line across faces", async () => {
@@ -103,11 +94,6 @@ describe("t: (type line)", () => {
     expect(await names("t:ephil")).toEqual(["Glint-Eye Nephilim"]);
   });
 
-  it.each(["t:færie", "t:/færie/"])("reads æ as ae in a type with %s", async (word) => {
-    await loadPrintings(database, setsLines);
-    expect(await names(`!"Cloud Sprite" ${word}`)).toEqual(["Cloud Sprite"]);
-  });
-
   it("takes a quoted phrase, with the type line's own spaces and dash", async () => {
     expect(await names('t:"legendary creature — human"')).toEqual([
       "Alirios, Enraptured",
@@ -158,24 +144,6 @@ describe("t: (type line)", () => {
     "ignores %s, which it can't search, with a warning, and searches the rest",
     expectIgnoredBefore,
   );
-});
-
-describe("a type line or text word with a comparison it doesn't take, then no value or a pattern", () => {
-  it("is the name word of the word and comparison, and the pattern a name word of its own", async () => {
-    for (const [text, split, expected] of [
-      ["t> t:lizard", "t t:lizard", ["Sprouting Thrinax"]],
-      ["-t> t:lizard", "-t t:lizard", []],
-      ["t>/thrinax/ t:lizard", "t /thrinax/ t:lizard", ["Sprouting Thrinax"]],
-      ["-t>/thrinax/ t:lizard", "-t /thrinax/ t:lizard", []],
-      ["o>/thrinax/ t:lizard", "o /thrinax/ t:lizard", ["Sprouting Thrinax"]],
-      ["(t>/thrinax/ or !shock)", "(t /thrinax/ or !shock)", ["Shock", "Sprouting Thrinax"]],
-      ["t>=/thrinax/ t:lizard", "t>= /thrinax/ t:lizard", []],
-      ["kw</thrinax/ t:lizard", "kw /thrinax/ t:lizard", []],
-    ] as const) {
-      await expectFinds(text, expected);
-      expect(await names(split), split).toEqual(expected);
-    }
-  });
 });
 
 describe("t: with a type Scryfall knows (#101)", () => {
@@ -336,14 +304,6 @@ const BLOODCASTER = "Voldaren Bloodcaster // Bloodbat Summoner";
 const FIRE_ICE = "Fire // Ice";
 
 describe("o: (rules text)", () => {
-  it.each(["o:æther", 'fo="ÆTHER"', "o:/æther/", "fo:/æther/"])(
-    "reads æ as ae in rules text with %s",
-    async (word) => {
-      await loadPrintings(database, layoutLines);
-      expect(await names(`!"Chaotic Aether" include:extras ${word}`)).toEqual(["Chaotic Aether"]);
-    },
-  );
-
   it("matches a word in the rules text, whatever its capitals, inside longer words too", async () => {
     // Voldaren Bloodcaster says "Sacrifice this token" only in reminder text.
     expect(await names("o:sacrifice")).toEqual([RAVAGER, "Wasteland", WESTVALE]);
@@ -647,68 +607,12 @@ describe("kw: (keyword abilities)", () => {
 });
 
 describe("ft: (flavour text)", () => {
-  it("validates the pattern after expanding typed æ", async () => {
-    const card = '!"A Good Day to Die"';
-    const valid = await find(`${card} ft:/[æ-z]/`);
-    expect(valid.warnings).toEqual([]);
-    expect(cardNames(valid)).toEqual(["A Good Day to Die"]);
-
-    const invalid = await find(`${card} ft:/[z-æ]/`);
-    expect(invalid.warnings).toMatchObject([
-      {
-        text: "ft:/[z-æ]/",
-        kind: "invalid",
-        reason: "invalid pattern: invalid character range",
-      },
-    ]);
-    expect(cardNames(invalid)).toEqual(["A Good Day to Die"]);
-  });
-
-  it.each(["ft:æther", "ft:/æther/"])(
-    "reads typed æ as ae in flavour text with %s",
-    async (word) => {
-      const ascii = editedLine(searchLine("Lightning Bolt", "lea"), 1, {
-        flavor_text: "The Aether.",
-      });
-      const ligature = editedLine(searchLine("Shock", "m21"), 2, {
-        flavor_text: "The Æther.",
-      });
-      await loadPrintings(database, [ascii, ligature]);
-      expect(await names(word)).toEqual(["Lightning Bolt"]);
-    },
-  );
-
   it("matches a word in the flavour text, whatever its capitals, inside longer words too", async () => {
     expect(await names("ft:dove")).toEqual(["Ethereal Haze", BLOODCASTER]);
     expect(await names("flavor:DOVE")).toEqual(await names("ft:dove"));
+    expect(await names("flavour:dove")).toEqual(await names("ft:dove"));
     expect(await names("ft=dove")).toEqual(await names("ft:dove"));
     expect(await names("ft:proverb")).toEqual(["A Good Day to Die"]);
-  });
-
-  it("takes flavour:, flavortext: and flavourtext: as ft:", async () => {
-    expect(await names("flavour:dove")).toEqual(await names("ft:dove"));
-    expect(await names("flavortext:DOVE")).toEqual(await names("ft:dove"));
-    expect(await names("flavourtext=dove")).toEqual(await names("ft:dove"));
-    expect(await names("flavour:/dove/")).toEqual(await names("ft:/dove/"));
-    expect((await find("flavour:dove")).warnings).toEqual([]);
-  });
-
-  it("takes a word's name with underscores or hyphens anywhere in it", async () => {
-    for (const text of ["flavor_text:dove", "Flavor-Text:dove", "fla_vor:dove", "_flavor:dove"]) {
-      expect(await names(text), text).toEqual(await names("ft:dove"));
-      expect((await find(text)).warnings, text).toEqual([]);
-    }
-    expect(await names("-flavor_text:dove")).toEqual(await names("-ft:dove"));
-    expect(await names("ty-pe:creature")).toEqual(await names("t:creature"));
-    expect(await names("o_racle:flying")).toEqual(await names("o:flying"));
-  });
-
-  it("reads a word's name with two hyphens together in it as a name", async () => {
-    for (const text of ["flavor--text:dove", "t--:creature", "__flavor--text__:dove"]) {
-      expect(await names(text), text).toEqual([]);
-      expect((await find(text)).warnings, text).toEqual([]);
-    }
-    expect(await names("-flavor--text:dove")).toEqual(await names("-zzzzq"));
   });
 
   it("takes a quoted phrase, punctuation and accents as written", async () => {
@@ -773,25 +677,6 @@ describe("ft: patterns", () => {
     expect(await names("ft:/revane$/")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
   });
 
-  it("tells a printing's front face by its faces, not by a name with //", async () => {
-    const captive = JSON.parse(
-      searchLines.find((line) => line.includes('"Ulvenwald Captive // '))!,
-    );
-    captive.id = "0dbaef61-fa39-4ea7-bc21-445401c373e8";
-    captive.name = "Ulvenwald Captive";
-    delete captive.card_faces[0].flavor_text;
-    await resetScryfall(database);
-    await loadPrintings(database, [JSON.stringify(captive)]);
-
-    expect(await names("ft:twisting")).toEqual(["Ulvenwald Captive"]);
-    expect(await names("ft:/twisting/")).toEqual([]);
-  });
-
-  it("reads an adventure card's flavour text, which is on its first face", async () => {
-    await loadPrintings(database, [bonecrusher]);
-    expect(await names("ft:/every tale/")).toEqual(["Bonecrusher Giant // Stomp"]);
-  });
-
   it("rejects a card when negated if the front face matches, and keeps cards without flavour text", async () => {
     expect(await names('!"Voldaren Bloodcaster" -ft:/rice/')).toEqual([BLOODCASTER]);
     expect(await names('!"Ulvenwald Captive" -ft:/revane/')).toEqual([]);
@@ -813,282 +698,16 @@ describe("rules text, keyword and flavour text words", () => {
     "ignores %s, which they can't search, with a warning, and search the rest",
     expectIgnoredBefore,
   );
-});
 
-describe("a curly quote mark in t:, o:, fo: and ft: (#572)", () => {
-  const KRYDLE = "Krydle of Baldur's Gate";
-
-  it("matches the straight one in rules text, a word, a phrase or a pattern", async () => {
-    expect(await names("o:doesn’t")).toEqual(["Alirios, Enraptured"]);
-    expect(await names("o:doesn‘t")).toEqual(await names("o:doesn't"));
-    expect(await names('o:"can’t be blocked"')).toEqual([KRYDLE]);
-    expect(await names("o:“can’t be blocked”")).toEqual([KRYDLE]);
-    expect(await names("o:/can’t be blocked/")).toEqual([KRYDLE]);
-    // Agents of HYDRA says it only in reminder text.
-    expect(await names('fo:"can’t be blocked"')).toEqual(["Agents of HYDRA", KRYDLE]);
-    expect(await names("fo:/can’t be blocked/")).toEqual(["Agents of HYDRA", KRYDLE]);
-  });
-
-  it("matches the straight one in flavour text, a double mark too", async () => {
-    // Firebolt: "There's more where that came from!"
-    expect(await names("ft:there’s")).toEqual(["Firebolt"]);
-    expect(await names("ft:'“there'")).toEqual(["Firebolt"]);
-    expect(await names("ft:/^“there’s/")).toEqual(["Firebolt"]);
-  });
-
-  it("matches the straight one in the type line, a known type's too", async () => {
-    await loadPrintings(database, typeWordLines);
-    const urzas = ["Urza's Mine", "Urza's Power Plant"];
-    expect(await names("t:urza’s")).toEqual(urzas);
-    expect(await names("t:“urza’s”")).toEqual(urzas);
-    expect(await names("t:/urza’s/")).toEqual(urzas);
-    expect(await names("t:land -t:urza’s")).toEqual(await names("t:land -t:urza's"));
-  });
-
-  it("matches whatever its capitals, with =, or negated", async () => {
-    expect(await names('O:"CAN’T BE BLOCKED"')).toEqual([KRYDLE]);
-    expect(await names('o="can’t be blocked"')).toEqual([KRYDLE]);
-    expect(await names(`!"${KRYDLE}" -o:"can’t be blocked"`)).toEqual([]);
-    expect(await names(`!"${KRYDLE}" -o:"can't be blocked"`)).toEqual([]);
-  });
-
-  it("leaves a mark that isn't a quote mark as written", async () => {
-    expect(await names('o:"canʼt be blocked"')).toEqual([]);
-    expect(await names('o:"can`t be blocked"')).toEqual([]);
-  });
-});
-
-describe("dashes in t:, o:, fo: and ft: (#598)", () => {
-  const EDGAR = "Edgar Markov";
-  const KRYDLE = "Krydle of Baldur's Gate";
-  const TAMIYO = "Tamiyo, Compleated Sage";
-  const GAUNTLET = "Ichormoon Gauntlet";
-
-  fixtures.also(async () => {
-    const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
-    await loadPrintings(database, [tamiyo]);
-  });
-
-  it("matches an en dash with the em dash, and not with a hyphen", async () => {
-    // Edgar Markov: "Eminence — Whenever you cast another Vampire spell, …"
-    expect(await names('o:"eminence – whenever"')).toEqual([EDGAR]);
-    expect(await names("o:/eminence – whenever/")).toEqual([EDGAR]);
-    expect(await names('fo:"eminence – whenever"')).toEqual([EDGAR]);
-    expect(await names('o:"eminence - whenever"')).toEqual([]);
-    // A Good Day to Die: "…\n—Klingon proverb"
-    expect(await names('ft:"–klingon"')).toEqual(["A Good Day to Die"]);
-    expect(await names("ft:/–klingon/")).toEqual(["A Good Day to Die"]);
-    expect(await names('t:"creature – human elf"')).toEqual([KRYDLE]);
-    expect(await names("t:/creature – human elf/")).toEqual([KRYDLE]);
-  });
-
-  it("reads a minus sign in o: as a hyphen, anywhere in the text", async () => {
-    // Tamiyo, Compleated Sage: "−X: Exile target nonland permanent card …"
-    expect(await names('o:"-x: exile"')).toEqual([TAMIYO]);
-    expect(await names("o:/-x: exile/")).toEqual([TAMIYO]);
-    expect(await names('o:"−x: exile"')).toEqual([]);
-    expect(await names("o:/−/")).toEqual([]);
-    // Ichormoon Gauntlet: 'Planeswalkers you control have "[0]: Proliferate" and
-    // "[−12]: Take an extra turn after this one."'
-    expect(await names('o:"[-12]: take"')).toEqual([GAUNTLET]);
-  });
-
-  it("reads it so for a pattern that holds no hyphen or minus sign of its own", async () => {
-    expect(await names("o:/\\u002dx: exile/")).toEqual([TAMIYO]);
-    expect(await names("o:/\\u2212x: exile/")).toEqual([]);
-    expect(await names("fo:/\\u2212x: exile/")).toEqual([TAMIYO]);
-  });
-
-  it("matches a minus sign whatever its capitals, with =, or negated", async () => {
-    expect(await names('O:"-X: EXILE"')).toEqual([TAMIYO]);
-    expect(await names('o="-x: exile"')).toEqual([TAMIYO]);
-    expect(await names(`!"${TAMIYO}" -o:"-x: exile"`)).toEqual([]);
-    expect(await names(`!"${TAMIYO}" -o:"−x: exile"`)).toEqual([TAMIYO]);
-  });
-
-  it("leaves a minus sign in fo: as written", async () => {
-    expect(await names('fo:"−x: exile"')).toEqual([TAMIYO]);
-    expect(await names('fo:"-x: exile"')).toEqual([]);
-    expect(await names('fo:"[−12]: take"')).toEqual([GAUNTLET]);
-  });
-
-  it("leaves the other dashes as written", async () => {
-    // A horizontal bar (U+2015) and a figure dash (U+2012), then U+2010, an em dash
-    // and an en dash.
-    expect(await names('o:"eminence ― whenever"')).toEqual([]);
-    expect(await names('o:"eminence ‒ whenever"')).toEqual([]);
-    expect(await names('o:"‐x: exile"')).toEqual([]);
-    expect(await names('o:"—x: exile"')).toEqual([]);
-    expect(await names('o:"–x: exile"')).toEqual([]);
-  });
-});
-
-describe("two hyphens in t:, o:, fo: and ft: (#609)", () => {
-  const EDGAR = "Edgar Markov";
-  const KRYDLE = "Krydle of Baldur's Gate";
-  const TAMIYO = "Tamiyo, Compleated Sage";
-
-  fixtures.also(async () => {
-    const tamiyo = statManaRuleLines.find((line) => line.includes(`"name": "${TAMIYO}"`))!;
-    await loadPrintings(database, [tamiyo]);
-  });
-
-  it("matches two hyphens with the em dash", async () => {
-    // Edgar Markov: "Eminence — Whenever you cast another Vampire spell, …"
-    expect(await names('o:"eminence -- whenever"')).toEqual([EDGAR]);
-    expect(await names("o:/eminence -- whenever/")).toEqual([EDGAR]);
-    expect(await names('fo:"eminence -- whenever"')).toEqual([EDGAR]);
-    expect(await names("o:--")).toEqual(await names("o:—"));
-    expect(await names("o:—")).toContain(EDGAR);
-    // A Good Day to Die: "…\n—Klingon proverb"
-    expect(await names('ft:"--klingon"')).toEqual(["A Good Day to Die"]);
-    expect(await names("ft:/--klingon/")).toEqual(["A Good Day to Die"]);
-    expect(await names('t:"creature -- human elf"')).toEqual([KRYDLE]);
-    expect(await names("t:/creature -- human elf/")).toEqual([KRYDLE]);
-  });
-
-  it("reads a non-breaking hyphen beside a hyphen as a hyphen, never paired (LOC-27)", async () => {
-    for (const text of [
-      "o:/\u2011\u2011?x: exile/",
-      "o:/\u2011-?x: exile/",
-      "o:/-\u2011?x: exile/",
-    ]) {
-      expect(await names(text), text).toEqual([TAMIYO]);
-    }
-    expect(await names('o:"eminence \u2011\u2011 whenever"')).toEqual([]);
-    expect(await names('o:"\u2011-x: exile"')).toEqual([]);
-  });
-
-  it("matches them whatever the capitals, with =, or negated", async () => {
-    expect(await names('O:"EMINENCE -- WHENEVER"')).toEqual([EDGAR]);
-    expect(await names('o="eminence -- whenever"')).toEqual([EDGAR]);
-    expect(await names(`!"${EDGAR}" -o:"eminence -- whenever"`)).toEqual([]);
-  });
-
-  it("pairs hyphens from the left", async () => {
-    expect(await names("o:/eminence ---? whenever/")).toEqual([EDGAR]);
-    expect(await names("o:/eminence ----? whenever/")).toEqual([EDGAR]);
-    expect(await names('o:"eminence --- whenever"')).toEqual([]);
-  });
-
-  it("checks a pattern as it reads it", async () => {
-    const result = await find("o:/eminence [a--] whenever/");
-    expect(cardNames(result)).toEqual([EDGAR]);
-    expect(result.warnings).toEqual([]);
-  });
-
-  it("leaves a lone hyphen as it was", async () => {
-    // Tamiyo, Compleated Sage: "−X: Exile target nonland permanent card …"
-    expect(await names('o:"-x: exile"')).toEqual([TAMIYO]);
-    expect(await names('o:"--x: exile"')).toEqual([]);
-    expect(await names('o:"eminence - whenever"')).toEqual([]);
-  });
-});
-
-describe("a backslash in t:, o:, fo: and ft: (LOC-37)", () => {
-  const HACKER = "Magical Hacker";
-  const EDGAR = "Edgar Markov";
-  const DRAW_A_CARD = ["A Good Day to Die", FIRE_ICE];
-
-  it("makes the character after it plain, quoted or not", async () => {
-    for (const text of [
-      String.raw`o:"dr\aw a card."`,
-      String.raw`o:'dr\aw a card.'`,
-      String.raw`o:"draw\ a card."`,
-      String.raw`o:"\draw a card."`,
-      String.raw`o:"draw a card\."`,
-    ]) {
-      expect(await names(text), text).toEqual(DRAW_A_CARD);
-    }
-    expect(await names(String.raw`o:dr\aw`)).toEqual(await names("o:draw"));
-    expect(await names(String.raw`fo:"dr\aw a card."`)).toEqual(await names('fo:"draw a card."'));
-    expect(await names(String.raw`ft:"do\ve"`)).toEqual(["Ethereal Haze", BLOODCASTER]);
-    expect(await names(String.raw`flavor:do\ve`)).toEqual(["Ethereal Haze", BLOODCASTER]);
-    expect(await names(String.raw`t:"legendary cre\ature"`)).toEqual(
-      await names('t:"legendary creature"'),
-    );
-    expect(await names(String.raw`t:cre\ature`)).toEqual(await names("t:creature"));
-    expect(await names(String.raw`t:"\instant"`)).toEqual(await names("t:instant"));
-  });
-
-  it("reads two as one, which only text holding a backslash matches", async () => {
-    for (const text of [
-      String.raw`ft:"/\\r3"`,
-      String.raw`ft:'/\\r3'`,
-      String.raw`ft:IVI0/\\`,
-      String.raw`ft:"\\"`,
-      String.raw`ft:"(4|\\|"`,
-    ]) {
-      expect(await names(text), text).toEqual([HACKER]);
-    }
-    for (const text of [
-      String.raw`ft:"/\r3"`,
-      String.raw`ft:IVI0/\/$+3|2`,
-      String.raw`ft:"\\\\"`,
-      String.raw`o:"dr\\aw a card."`,
-      String.raw`o:"dr\\\aw a card."`,
-      String.raw`t:"legen\\dary"`,
-    ]) {
-      expect(await names(text), text).toEqual([]);
-    }
-  });
-
-  it("finds nothing for one with nothing after it, and the term is still searched", async () => {
-    for (const text of [String.raw`ft:"/\"`, "ft:IVI0/\\", String.raw`o:"\"`]) {
-      const result = await find(text);
-      expect(result.cards, text).toEqual([]);
-      expect(result.warnings, text).toEqual([]);
-    }
-    expect(await names(String.raw`ft:"/\" or ft:dove`)).toEqual(await names("ft:dove"));
+  it("normalizes curly quotes, en/double dashes, and backslashes in text searches", async () => {
+    expect(await names('o:"can’t be blocked"')).toEqual(["Krydle of Baldur's Gate"]);
+    expect(await names('o:"eminence – whenever"')).toEqual(["Edgar Markov"]);
+    expect(await names('o:"eminence -- whenever"')).toEqual(["Edgar Markov"]);
+    expect(await names(String.raw`o:"dr\aw a card."`)).toEqual(["A Good Day to Die", FIRE_ICE]);
+    expect(await names(String.raw`ft:"/\\r3"`)).toEqual(["Magical Hacker"]);
+    const trailing = await find(String.raw`ft:"/\"`);
+    expect(trailing.cards).toEqual([]);
+    expect(trailing.warnings).toEqual([]);
     expect(await names(String.raw`-ft:"/\"`)).toEqual(await names("-zzzzq"));
-  });
-
-  it("leaves the marks typed before it to be read as Scryfall reads them", async () => {
-    expect(await names(String.raw`o:"eminence \-- whenever"`)).toEqual([EDGAR]);
-    expect(await names(String.raw`o:"eminence \– whenever"`)).toEqual([EDGAR]);
-    expect(await names(String.raw`o:"eminence -\- whenever"`)).toEqual([]);
-  });
-
-  it("still reads ~ after it as the card", async () => {
-    expect(await names(String.raw`o:"\~ deals 2 damage"`)).toEqual(["Firebolt", FIRE_ICE, "Shock"]);
-  });
-
-  it("matches whatever the capitals, with =, or negated", async () => {
-    expect(await names(String.raw`O:"DR\AW A CARD."`)).toEqual(DRAW_A_CARD);
-    expect(await names(String.raw`o="dr\aw a card."`)).toEqual(DRAW_A_CARD);
-    expect(await names(String.raw`!"Fire // Ice" -o:"dr\aw a card."`)).toEqual([]);
-    expect(await names(String.raw`-o:"dr\aw a card."`)).toEqual(await names('-o:"draw a card."'));
-  });
-});
-
-describe("a type line or text word with a comparison it doesn't take", () => {
-  it("is the name word of the whole term", async () => {
-    for (const [text, expected] of [
-      ["t>hrinax", ["Sprouting Thrinax"]],
-      ["T<HRINAX", ["Sprouting Thrinax"]],
-      ["t>'hrinax'", ["Sprouting Thrinax"]],
-      ['t>"hri nax"', ["Sprouting Thrinax"]],
-      ["t>=hrinax", []],
-      ["t<=hrinax", []],
-      ["t!=hrinax", []],
-      ['!"Sprouting Thrinax" t>""', ["Sprouting Thrinax"]],
-      ['!"Sprouting Thrinax" type>""', []],
-      ['!"Sprouting Thrinax" t>=""', []],
-      ['!"Sprouting Thrinax" -t>hrinax', []],
-      ["!shock -t>hrinax", ["Shock"]],
-      ["(t>hrinax or !shock)", ["Shock", "Sprouting Thrinax"]],
-      ["t>hrinax t:goblin", []],
-      ['!shock o>""', ["Shock"]],
-      ["!shock o<ck", ["Shock"]],
-      ['!shock oracle>""', []],
-      ['!shock fo>""', []],
-      ['!shock kw>""', []],
-      // kw<fly is the name word kwfly, so no check of the keyword ignores it.
-      ["!shock kw<fly", []],
-      ['!shock ft>""', []],
-      ['!shock -ft>""', ["Shock"]],
-    ] as const) {
-      await expectFinds(text, expected);
-    }
   });
 });

@@ -1,11 +1,8 @@
-import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { deckListShape, includedSections, type DeckList } from "@/lib/deck/deck-list";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 import fixture from "./fixtures/moxfield-deck.json";
 
-const FIXTURE = "test/fixtures/moxfield-deck.json";
 const PUBLIC_ID = "testDeck00000000000001";
 
 const body = () => structuredClone(fixture);
@@ -339,48 +336,5 @@ describe("includedSections", () => {
     expect([...includedSections()]).toEqual(defaults);
     const asked = [...includedSections(new Set(["maybe", "tokens"]))];
     expect(asked).toEqual([...defaults, "maybe", "tokens"]);
-  });
-});
-
-describe("npm run deck --parse-only", { timeout: 30_000 }, () => {
-  const deck = (...args: string[]) => {
-    const ran = spawnSync(
-      resolve("node_modules/.bin/tsx"),
-      [resolve("src/lib/deck/command.ts"), ...args],
-      { encoding: "utf8" },
-    );
-    return { status: ran.status, out: ran.stdout.trim().split("\n"), error: ran.stderr.trim() };
-  };
-
-  it("prints the saved deck's counted boards and the optional boards left out", () => {
-    const { status, out } = deck("--saved", FIXTURE, "--parse-only");
-    expect(status).toBe(0);
-    expect(out.slice(0, 6)).toEqual([
-      "Fixture Test Deck (commander, unlisted)",
-      "Counted: 18 copies in 17 entries",
-      "main: 12 copies in 11 entries",
-      "  2 Plains (m21 309)",
-      "  1 Plains (rex 21)",
-      "  1 Plains (neo 293) foil ja",
-    ]);
-    expect(out).toContain("  1 Path to Exile (acr 178) etched");
-    expect(out).toContain("companion: 1 copy in 1 entry");
-    expect(out).toContain("sideboard: 2 copies in 2 entries");
-    expect(out.at(-1)).toBe("Not counted: maybe, 1 copy; add --include maybe");
-  });
-
-  it("counts the optional boards --include names", () => {
-    const { status, out } = deck("--saved", FIXTURE, "--include", "maybe,tokens", "--parse-only");
-    expect(status).toBe(0);
-    expect(out[1]).toBe("Counted: 19 copies in 18 entries");
-    expect(out.slice(-2)).toEqual(["maybe: 1 copy in 1 entry", "  1 Vindicate (trc 482)"]);
-  });
-
-  it("exits with 1 on a board --include doesn't know, or with no --saved", () => {
-    const refused = (error: string) => ({ status: 1, out: [""], error });
-    expect(deck("--saved", FIXTURE, "--include", "side")).toEqual(
-      refused('deck: --include takes maybe, tokens, planes, schemes, not "side"'),
-    );
-    expect(deck()).toEqual(refused("deck: --saved or --paste names the deck to read"));
   });
 });

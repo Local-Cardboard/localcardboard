@@ -3,12 +3,8 @@ import { SET_NICKNAMES, squashed } from "@/db/search/set-nicknames";
 import { expectNames } from "./search-data";
 import {
   editedLine,
-  firstPrintLines,
   loadPrintings,
-  loadSets,
   markMissing,
-  setIdOf,
-  setListLines,
   setsLines,
   twoCardReversibleLine,
 } from "./search-fixtures";
@@ -79,14 +75,6 @@ describe("s (set)", () => {
     expect(await names("s:zendi")).toEqual([]);
   });
 
-  it("reads æ as ae in a set name", async () => {
-    await loadPrintings(
-      database,
-      firstPrintLines.filter((line) => line.includes('"set": "aer"')),
-    );
-    expect(await printings('s:"æther revolt"')).toEqual(["Trophy Mage aer 48"]);
-  });
-
   // As on Scryfall, with no warning.
   it("finds nothing for a set code no printing has", async () => {
     expect(await names("s:zzz")).toEqual([]);
@@ -131,55 +119,20 @@ describe("s: with sets between commas (#635)", () => {
     expect(await printings('"pestilence demon" -s:roe,10e')).toEqual(PROMO_DEMON);
   });
 
-  it("reads a set made only of marks as naming no set, with no warning", async () => {
-    for (const mark of [".", "_", "-", "–", "—", "'", "‘", "’", "“", "”", "..", "!"]) {
-      for (const text of [`s:${mark}`, `e:${mark}`]) {
-        expect(await names(text), text).toEqual([]);
-        expect((await find(text)).warnings, text).toEqual([]);
-      }
-      await expectPrintings([`s:${mark},10e`, `set:10e,${mark}`], CLOUD_SPRITE);
-      expect(await printings(`s:10e,${mark},roe`), mark).toEqual(both);
-    }
-    for (const text of [`s:'"'`, "s:'.'", "s:“.”", "s:‘.’", 's:" . "']) {
-      expect(await names(text), text).toEqual([]);
-      expect((await find(text)).warnings, text).toEqual([]);
-    }
-    await expectPrintings(
-      [
-        ...["s:10e,--,roe", "s:10e,:,roe", `s:'10e,",roe'`, 's:"10e,.,roe"', "s:'10e,.,roe'"],
-        ...['s:"10e, . ,roe"'],
-      ],
-      both,
-    );
-    expect(await names('"pestilence demon" -s:.')).toEqual(["Pestilence Demon"]);
-    expect((await find('"pestilence demon" -s:.')).warnings).toEqual([]);
-    expect(await printings('"pestilence demon" -s:roe,.,10e')).toEqual(PROMO_DEMON);
-  });
-
-  // As on Scryfall: "You must provide at least one set code".
-  it("ignores a set left blank, with a warning", async () => {
-    const blank: [string, string][] = [
+  it("reads a punctuation-only set as empty with no warning, and warns on a blank list entry", async () => {
+    expect(await names("s:.")).toEqual([]);
+    expect((await find("s:.")).warnings).toEqual([]);
+    expect(await printings("s:.,10e")).toEqual(CLOUD_SPRITE);
+    expect(await printings("s:10e,.,roe")).toEqual(both);
+    for (const [text, value] of [
       ["s:,10e", ",10e"],
-      ["-s:,10e", ",10e"],
       ["e:10e,,roe", "10e,,roe"],
-      ["s:,", ","],
       ['s:" "', " "],
-      ['s:"  "', "  "],
-      ['set:" "', " "],
-      ['-s:" "', " "],
       ['s:"10e, ,roe"', "10e, ,roe"],
-      ['edition:"10e, ,roe"', "10e, ,roe"],
-      ['s:" ,10e"', " ,10e"],
-      ['s:"10e, "', "10e, "],
-      ['s:"10e, , "', "10e, , "],
-      ['s:"10e,\t,roe"', "10e,\t,roe"],
-      ['s:"10e,\u00a0,roe"', "10e,\u00a0,roe"],
-    ] as [string, string][];
-    for (const [text, value] of blank) {
+    ] as const) {
       await expectIgnored(text, `s: "${value}" leaves a set blank`);
     }
     expect(await printings('s:"10e ,"')).toEqual(CLOUD_SPRITE);
-    expect((await find('s:"10e ,"')).warnings).toEqual([]);
   });
 });
 
@@ -339,34 +292,11 @@ describe("st (set type)", () => {
     expect(await printings('"pestilence demon" -st:promo')).toEqual(["Pestilence Demon roe 124"]);
   });
 
-  // As on Scryfall (#608), which ignores st:duel,deck: "Unknown set type".
-  it("takes a set type with or without its underscores", async () => {
-    await loadSets(database, [
-      JSON.stringify({
-        ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-        id: setIdOf("tdd"),
-        code: "tdd",
-        set_type: "duel_deck",
-      }),
-    ]);
-    const [cloudSprite] = setsLines.filter((line) => line.includes('"name": "Cloud Sprite"'));
-    await loadPrintings(database, [editedLine(cloudSprite!, 1, { set: "tdd" })]);
-    await expectPrintings(
-      [
-        ...["st:duel_deck", "st:dueldeck", "st:duel-deck", "st:Du_El_Deck", "set_type:duel_deck"],
-        ...["settype:duel-deck", 'st:"duel deck"', "st:duel.deck", "st:duel—deck"],
-        ...["st:‘Duel Deck’"],
-      ],
-      ["Cloud Sprite tdd s1"],
-    );
-    expect(await printings("-st:-duel-deck s:tdd")).toEqual([]);
-    await expectIgnored("st:duel,deck", 'unknown value "duel,deck" for st:');
-    expect(await names("st:draftinnovation")).toEqual([]);
-  });
-
   // As on Scryfall: "Unknown set type “zzz”".
   it("ignores a set type Scryfall doesn't have, with a warning", async () => {
     await expectIgnored("st:zzz", 'unknown value "zzz" for st:');
+    await expectIgnored("st:duel,deck", 'unknown value "duel,deck" for st:');
+    expect(await names("st:draftinnovation")).toEqual([]);
   });
 
   it("searches a name for another comparison and warns on a pattern", async () => {

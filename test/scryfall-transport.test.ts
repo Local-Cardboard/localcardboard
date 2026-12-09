@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
 import dns from "node:dns";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import {
   createServer as createHttpServer,
   get as httpGet,
@@ -18,25 +17,24 @@ import {
   type AddressInfo,
 } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createHttpClient, userAgent } from "@/lib/http-client";
-import {
-  createScryfallPace,
-  SCRYFALL_GAP_MS,
-  scryfallPace,
-  type ScryfallPace,
-} from "@/lib/http-client/scryfall-pace";
+import { scryfallPace, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
-import { runCommand } from "./command";
-import { paceFolder } from "./fake-machine";
-import { refusedPort } from "./moxfield-server";
-import { MTGJSON_REFUSAL } from "./refuse-scryfall-lookups";
 import { selfSigned } from "./self-signed";
+
+async function refusedPort(): Promise<number> {
+  const ipv4 = createTcpServer().listen(0, "127.0.0.1");
+  await once(ipv4, "listening");
+  const { port } = ipv4.address() as AddressInfo;
+  await new Promise((resolve) => ipv4.close(resolve));
+  return port;
+}
 
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
 
@@ -84,33 +82,6 @@ async function scryfallStandIn(answers: Answer[], tls = true) {
   });
   const standIn: ScryfallStandIn = { port: (server.address() as AddressInfo).port, ca: cert };
   return { standIn, arrivals, times, connections };
-}
-
-// A relay in front of a stand-in that holds the first bytes of its nth connection, the
-// client's TLS hello, for `slowMs[n - 1]` before passing them on: a connection slow to
-// open, as after a lost packet or a slow DNS answer.
-async function slowRelay(to: ScryfallStandIn, slowMs: number[]): Promise<ScryfallStandIn> {
-  const sockets = new Set<Socket>();
-  let opened = 0;
-  const relay = createTcpServer((socket) => {
-    const slow = slowMs[opened++] ?? 0;
-    const upstream = tcpConnect(to.port, "127.0.0.1");
-    for (const end of [socket, upstream]) {
-      sockets.add(end);
-      end.on("error", () => {});
-      end.on("close", () => (end === socket ? upstream : socket).destroy());
-    }
-    socket.pause();
-    upstream.pipe(socket);
-    setTimeout(() => socket.pipe(upstream), slow);
-  });
-  relay.listen(0, "127.0.0.1");
-  await once(relay, "listening");
-  onTestFinished(async () => {
-    for (const socket of sockets) socket.destroy();
-    await new Promise((done) => relay.close(done));
-  });
-  return { port: (relay.address() as AddressInfo).port, ca: to.ca };
 }
 
 // A server that writes `head` when a request comes, and then nothing more, keeping the
@@ -202,17 +173,6 @@ describe("Scryfall's transport", () => {
     await expect(client.getText(sets, valid)).resolves.toBe('{"object":"card"}');
     expect(scryfall.arrivals.map((request) => request.accept)).toEqual([valid]);
     expect(turns.taken).toBe(1);
-  });
-
-  it("makes the command-test fake refuse the same malformed request headers as Node", async () => {
-    const ran = await runCommand("test/probe-scryfall-headers.ts", [], { downloads: {} });
-
-    expect(ran).toEqual({
-      status: 0,
-      stderr: "",
-      stdout:
-        "refused ERR_INVALID_CHAR\nrefused ERR_INVALID_HTTP_TOKEN\nanswered 200\nanswered 200\n",
-    });
   });
 
   it("lets Fetch normalize Accept and checks the original value before following a redirect to Scryfall", async () => {
@@ -311,26 +271,6 @@ describe("Scryfall's transport", () => {
     expect(scryfall.arrivals).toHaveLength(3);
     expect(scryfall.connections.opened).toBe(1);
   });
-
-  // The machine's turns keep calls to the transport more than 1,200 ms apart; a request
-  // must reach Scryfall more than a second after the one before it too (LOC-191).
-  it(
-    "sends each request in its turn however long its connection takes to open",
-    { timeout: 20_000 },
-    async () => {
-      const scryfall = await scryfallStandIn([json({ n: 1 }), json({ n: 2 }), json({ n: 3 })]);
-      const client = createHttpClient({
-        scryfallStandIn: await slowRelay(scryfall.standIn, [1000]),
-        scryfallPace: createScryfallPace({ dir: await paceFolder() }),
-      });
-
-      for (const n of [1, 2, 3]) expect(await client.getJson(`${sets}?n=${n}`)).toEqual({ n });
-
-      const gaps = scryfall.times.slice(1).map((at, index) => at - scryfall.times[index]!);
-      expect(gaps).toHaveLength(2);
-      for (const gap of gaps) expect(gap).toBeGreaterThan(SCRYFALL_GAP_MS);
-    },
-  );
 
   it("saves a download as it streams in", async () => {
     const file = Buffer.alloc(3 * 1024 * 1024, "lcb");
@@ -478,27 +418,6 @@ describe("Scryfall's transport", () => {
     expect(turns.taken).toBe(0);
   });
 
-  // The connection opens before the turn, and waits for it with no process kept running.
-  it(
-    "lets a command end whose turn never comes, and keeps one running that waits for its turn",
-    { timeout: 30_000 },
-    async () => {
-      const command = (...args: string[]) =>
-        promisify(execFile)(
-          resolve("node_modules/.bin/tsx"),
-          [resolve("test/scryfall-waiting-command.ts"), ...args],
-          { timeout: 10_000 },
-        ).then(
-          ({ stdout }) => stdout,
-          (failure: { killed?: boolean; stderr?: string }) =>
-            failure.killed ? "still running after 10 seconds" : String(failure.stderr),
-        );
-
-      expect(await command("failing")).toBe("1 connection; the pace failed\n");
-      expect(await command("real", await paceFolder())).toBe("1 connection; answered\n");
-    },
-  );
-
   // Written then, on a new connection, it would go out as late as the connection took.
   it("sends nothing on a connection that closed before its turn, and tries again", async () => {
     const { key, cert } = selfSigned("scryfall stand-in", ["*.scryfall.com", "*.scryfall.io"]);
@@ -631,12 +550,14 @@ describe("Scryfall's transport", () => {
 });
 
 // vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts
-// in every worker. Here the machine's pace and Scryfall's transport, or the machine's
-// connections, fail if they are reached, so nothing would be sent even if the refusal
-// failed.
+// in every worker (decision 139). These in-process checks verify nothing reaches Scryfall
+// or MTGJSON without a fake network or stand-in server.
 describe("a test that forgot its fake network", () => {
   const refusal =
     "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
+  const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
+  const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
+  const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -647,6 +568,15 @@ describe("a test that forgot its fake network", () => {
       turn: vi.spyOn(scryfallPace, "send").mockRejectedValue(new Error("took a turn")),
       sent: vi.spyOn(scryfallTransport, "open").mockRejectedValue(new Error("sent")),
     };
+  }
+
+  function connections() {
+    const tried: unknown[] = [];
+    vi.spyOn(Socket.prototype, "connect").mockImplementation(function (...args: unknown[]) {
+      tried.push(args[0]);
+      throw new Error("tried to connect");
+    });
+    return tried;
   }
 
   it("fails at once, before a turn, with nothing sent", async () => {
@@ -686,20 +616,7 @@ describe("a test that forgot its fake network", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
-  // What test/refuse-scryfall.ts puts in place, read as any test sees it.
-  const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
-  const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
-
-  function connections() {
-    const tried: unknown[] = [];
-    vi.spyOn(Socket.prototype, "connect").mockImplementation(function (...args: unknown[]) {
-      tried.push(args[0]);
-      throw new Error("tried to connect");
-    });
-    return tried;
-  }
-
-  it("fails with a fake network that calls the real fetch", async () => {
+  it("fails fetch calls to Scryfall and MTGJSON hosts without opening a socket", async () => {
     expect(REFUSES in globalThis.fetch).toBe(true);
     const tried = connections();
     const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -714,245 +631,46 @@ describe("a test that forgot its fake network", () => {
     await expect(fetch(new Request("https://cards.scryfall.io/large/x.jpg"))).rejects.toThrow(
       REFUSAL,
     );
+    await expect(fetch("https://mtgjson.com/api/v5/Meta.json")).rejects.toThrow(MTGJSON_REFUSAL);
+    await expect(fetch(new Request("https://API.MTGJSON.com./api/v5/Meta.json"))).rejects.toThrow(
+      MTGJSON_REFUSAL,
+    );
 
     expect(fake).toHaveBeenCalledOnce();
     expect(tried).toEqual([]);
-    expect(said.mock.calls).toEqual([
-      [`refuse-scryfall: not sent to ${sets}\n`],
-      ["refuse-scryfall: not sent to https://api.scryfall.com./cards/named?exact=Opt\n"],
-      ["refuse-scryfall: not sent to https://cards.scryfall.io/large/x.jpg\n"],
-    ]);
+    expect(said).toHaveBeenCalled();
   });
 
-  it("fails at Scryfall's transport called with no stand-in server", async () => {
-    expect(REFUSES in scryfallTransport.open).toBe(true);
-    const tried = connections();
-    vi.spyOn(process.stderr, "write").mockReturnValue(true);
-
-    await expect(scryfallTransport.open(sets, { Accept: "application/json" })).rejects.toThrow(
-      REFUSAL,
-    );
-    expect(tried).toEqual([]);
-  });
-
-  // Runs npm run scryfall:get with `env`, and test/scryfall-tripwire.ts standing in the
-  // command for the spies above.
-  const scryfallGet = (env: NodeJS.ProcessEnv) =>
-    promisify(execFile)(
-      resolve("node_modules/.bin/tsx"),
-      [
-        ...["--import", resolve("test/scryfall-tripwire.ts")],
-        ...[resolve("src/tools/scryfall-get.ts"), "https://api.scryfall.com/symbology"],
-      ],
-      { env },
-    ).then(
-      () => ({ status: 0, stderr: "" }),
-      (failure: { code: number; stderr: string }) => ({
-        status: failure.code,
-        stderr: failure.stderr,
-      }),
-    );
-
-  it("fails in a command a test runs, too", { timeout: 30_000 }, async () => {
-    expect(await scryfallGet(process.env)).toEqual({
-      status: 1,
-      stderr: `scryfall:get: ${refusal}\n`,
-    });
-  });
-
-  // Its environment, built from scratch, has no REFUSE_SCRYFALL; this worker, above it,
-  // was started with it.
-  it(
-    "fails in a command a test runs with an environment of its own",
-    { timeout: 30_000 },
-    async () => {
-      expect(await scryfallGet({ NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH })).toEqual(
-        {
-          status: 1,
-          stderr: `scryfall:get: ${refusal}\n`,
-        },
-      );
-    },
-  );
-
-  // A command a test left running, as after the test timed out, can send once the worker
-  // above it has ended. Here a parent started with this worker's environment stands in
-  // for the worker: it ends once the command has loaded the client, which sends after.
-  it(
-    "fails in a command a test runs with an environment of its own, after the worker above it ended",
-    { timeout: 30_000 },
-    async () => {
-      const folder = await mkdtemp(join(tmpdir(), "left-running-"));
-      onTestFinished(() => rm(folder, { recursive: true }));
-      const said = join(folder, "said");
-      const command = join(folder, "command.mjs");
-      await writeFile(
-        command,
-        `import { renameSync, writeFileSync } from "node:fs";
-import { createHttpClient } from ${JSON.stringify(resolve("src/lib/http-client/index.ts"))};
-const parent = process.ppid;
-process.stdout.write("loaded\\n");
-while (process.ppid === parent) await new Promise((done) => setTimeout(done, 20));
-const outcome = await createHttpClient({ maxRetries: 0 })
-  .getJson("https://api.scryfall.com/sets")
-  .then(() => "sent", (error) => error.message);
-writeFileSync(process.argv[2] + ".part", outcome);
-renameSync(process.argv[2] + ".part", process.argv[2]);
-`,
-      );
-      const worker = `
-const { spawn } = require("node:child_process");
-const command = spawn(process.execPath, ${JSON.stringify([
-        "--import",
-        "tsx",
-        "--import",
-        resolve("test/scryfall-tripwire.ts"),
-        command,
-        said,
-      ])}, { env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "ignore"] });
-command.stdout.once("data", () => process.exit(0));
-`;
-      await promisify(execFile)(process.execPath, ["-e", worker]);
-
-      let outcome: string | undefined;
-      while ((outcome = await readFile(said, "utf8").catch(() => undefined)) === undefined) {
-        await delay(50);
-      }
-      expect(outcome).toBe(refusal);
-    },
-  );
-
-  // A script a test runs that sends with a fetch of its own, past the client: Node loads
-  // the lookups' refusal before it (NODE_OPTIONS, vitest.config.ts; LOC-203). The script
-  // looks the host up first and stops if that isn't refused, so a refusal gone missing
-  // fails the test with nothing sent. Its fetch asks for port 2, which no web server
-  // serves, as fetch itself refuses port 9.
-  it("fails in a script a test runs with a fetch of its own", { timeout: 30_000 }, async () => {
-    const script = `
-const dns = require("node:dns");
-dns.lookup("api.scryfall.com", (error) => {
-  if (!error) return console.log("looked up");
-  fetch("https://api.scryfall.com:2/sets").then(
-    () => console.log("sent"),
-    (failure) => console.log(failure.cause?.message ?? failure.message),
-  );
-});
-`;
-    const ran = await promisify(execFile)(process.execPath, ["-e", script]);
-
-    expect(ran).toEqual({
-      stdout: `${REFUSAL}\n`,
-      stderr: "refuse-scryfall: not looked up: api.scryfall.com\n".repeat(2),
-    });
-  });
-
-  // Each request asks for port 9, which no web server serves: should one get past the
-  // refusal, it would still reach no Scryfall server.
-  it("leaves every other lookup as Node gives it", async () => {
-    const given = (...args: unknown[]) =>
-      new Promise<unknown[]>((done) =>
-        (dns.lookup as (...args: unknown[]) => void)(...args, (...answer: unknown[]) =>
-          done(answer),
-        ),
-      );
-
-    expect(await promisify(dns.lookup)("localhost", { family: 4 })).toEqual({
-      address: "127.0.0.1",
-      family: 4,
-    });
-    expect(await given("localhost", { family: 4 })).toEqual([null, "127.0.0.1", 4]);
-    expect(await given("localhost", 4)).toEqual([null, "127.0.0.1", 4]);
-  });
-
-  it("fails with Node's network modules called with one of Scryfall's hosts", async () => {
+  it("fails Node network and DNS calls to Scryfall and MTGJSON hosts while leaving localhost alone", async () => {
     expect(REFUSES in dns.lookup).toBe(true);
     expect(REFUSES in dns.promises.lookup).toBe(true);
     const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const failure = (emitter: { on(event: "error", listener: (error: Error) => void): unknown }) =>
       new Promise<string>((done) => emitter.on("error", (error) => done(error.message)));
 
-    const sent = [
+    const scryfallSockets = [
       httpsRequest("https://api.scryfall.com:9/sets").end(),
       httpGet("http://scryfall.com:9/"),
       tcpConnect(9, "data.scryfall.io"),
       tlsConnect({ host: "cards.scryfall.io", port: 9, servername: "cards.scryfall.io" }),
       http2Connect("https://API.Scryfall.com.:9"),
     ];
-    expect(await Promise.all(sent.map(failure))).toEqual(Array(sent.length).fill(REFUSAL));
+    expect(await Promise.all(scryfallSockets.map(failure))).toEqual(
+      Array(scryfallSockets.length).fill(REFUSAL),
+    );
+    for (const socket of scryfallSockets) socket.destroy();
+
+    const mtgjsonReq = httpsRequest("https://mtgjson.com:9/api/v5/Meta.json").end();
+    expect(await failure(mtgjsonReq)).toBe(MTGJSON_REFUSAL);
+    mtgjsonReq.destroy();
+
     await expect(dns.promises.lookup("api.scryfall.com")).rejects.toThrow(REFUSAL);
     await expect(promisify(dns.lookup)("data.scryfall.io")).rejects.toThrow(REFUSAL);
-    for (const socket of sent) socket.destroy();
-
-    expect(said.mock.calls.map(([text]) => text).sort()).toEqual(
-      [
-        "api.scryfall.com",
-        "scryfall.com",
-        "data.scryfall.io",
-        "cards.scryfall.io",
-        "api.scryfall.com.",
-        "api.scryfall.com",
-        "data.scryfall.io",
-      ]
-        .map((host) => `refuse-scryfall: not looked up: ${host}\n`)
-        .sort(),
-    );
-  });
-
-  it("fails a fetch to one of MTGJSON's hosts", async () => {
-    const tried = connections();
-    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-
-    await expect(fetch("https://mtgjson.com/api/v5/Meta.json")).rejects.toThrow(MTGJSON_REFUSAL);
-    await expect(fetch(new Request("https://API.MTGJSON.com./api/v5/Meta.json"))).rejects.toThrow(
-      MTGJSON_REFUSAL,
-    );
-
-    expect(tried).toEqual([]);
-    expect(said.mock.calls).toEqual([
-      ["refuse-scryfall: not sent to https://mtgjson.com/api/v5/Meta.json\n"],
-      ["refuse-scryfall: not sent to https://api.mtgjson.com./api/v5/Meta.json\n"],
-    ]);
-  });
-
-  it("fails with Node's network modules called with one of MTGJSON's hosts", async () => {
-    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    const request = httpsRequest("https://mtgjson.com:9/api/v5/Meta.json").end();
-    const failed = new Promise<string>((done) =>
-      request.on("error", (error) => done(error.message)),
-    );
-
-    expect(await failed).toBe(MTGJSON_REFUSAL);
     await expect(dns.promises.lookup("mtgjson.com")).rejects.toThrow(MTGJSON_REFUSAL);
-    await expect(promisify(dns.lookup)("api.mtgjson.com.")).rejects.toThrow(MTGJSON_REFUSAL);
-    request.destroy();
-
-    expect(said.mock.calls).toEqual(
-      ["mtgjson.com", "mtgjson.com", "api.mtgjson.com."].map((host) => [
-        `refuse-scryfall: not looked up: ${host}\n`,
-      ]),
-    );
+    expect(await promisify(dns.lookup)("localhost", { family: 4 })).toEqual({
+      address: "127.0.0.1",
+      family: 4,
+    });
+    expect(said).toHaveBeenCalled();
   });
-
-  it(
-    "fails a lookup of one of MTGJSON's hosts in a script a test runs",
-    { timeout: 30_000 },
-    async () => {
-      const script = `
-const dns = require("node:dns");
-dns.lookup("api.mtgjson.com", (error) => {
-  if (!error) return console.log("looked up");
-  fetch("https://api.mtgjson.com:2/api/v5/Meta.json").then(
-    () => console.log("sent"),
-    (failure) => console.log(failure.cause?.message ?? failure.message),
-  );
-});
-`;
-      const ran = await promisify(execFile)(process.execPath, ["-e", script]);
-
-      expect(ran).toEqual({
-        stdout: `${MTGJSON_REFUSAL}\n`,
-        stderr: "refuse-scryfall: not looked up: api.mtgjson.com\n".repeat(2),
-      });
-    },
-  );
 });

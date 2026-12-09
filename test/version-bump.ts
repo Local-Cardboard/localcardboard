@@ -9,7 +9,7 @@ const TOOLS_EXEMPTION = "no version bump: tools only";
 const TALKS_TO_SCRYFALL_OR_MTGJSON =
   /^(src\/lib\/http-client\/index\.ts$|src\/lib\/scryfall\/|src\/lib\/mtgjson\/|src\/imports\/(?:scryfall|prices|tags)\.ts$)/;
 // Only agent tools run these, never the site or an import (decision 58).
-export const RUN_ONLY_BY_TOOLS: readonly string[] = [
+const RUN_ONLY_BY_TOOLS: readonly string[] = [
   "src/lib/scryfall/saved-answers.ts",
   "src/lib/scryfall/search.ts",
 ];
