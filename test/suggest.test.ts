@@ -229,28 +229,32 @@ describe("the order of names", () => {
     ]);
   });
 
-  // The first name the text gives, and another it lists after or leaves out.
-  const firstBefore = async (text: string, first: string, after: string) => {
+  // The first name the text gives, and whether it lists another name after that one.
+  const firstThen = (listsOther: boolean) => async (text: string, first: string, other: string) => {
     const found = (await names(text)).map(({ name }) => name);
     expect(found[0]).toBe(first);
-    expect(found.indexOf(after)).not.toBe(0);
+    expect(found.includes(other)).toBe(listsOther);
   };
 
+  it.each([["poner", "Ponder", "Weed-Pruner Poplar"]])(
+    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s, and lists %s after it (LOC-108)",
+    firstThen(true),
+  );
+
   it.each([
-    ["poner", "Ponder", "Weed-Pruner Poplar"],
     ["counterpell", "Counterspell", "Spell Counter"],
     ["counterpsell", "Counterspell", "Spell Counter"],
   ])(
-    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s before %s (LOC-108)",
-    firstBefore,
+    "lets popularity decide between typo matches as close to the text, by a word and as a whole: %s gives %s, and leaves out %s (LOC-108)",
+    firstThen(false),
   );
 
   it.each([
     ["scaldng", "Scalding Tarn", "Scald"],
     ["firy intervention", "Fiery Intervention", "Integrity // Intervention"],
   ])(
-    "lets a far more popular typo match before one a little nearer the whole text: %s gives %s before %s (LOC-108)",
-    firstBefore,
+    "lets a far more popular typo match before one a little nearer the whole text: %s gives %s, and leaves out %s (LOC-108)",
+    firstThen(false),
   );
 
   it.each([

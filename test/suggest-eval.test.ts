@@ -162,17 +162,20 @@ describe("scoring a suggest", () => {
   });
 });
 
+// On the test cards alone, suggest is confident on Mikaeus, the Lunarch for this entry.
+// The Monarch is a token there, which suggest never lists, and the test cards lack the
+// other names the full database lists for the text. The floors leave the entry out.
+const WRONG_ON_TEST_CARDS = "the monarch";
+
 // What suggest reaches on the golden list, on the full card database and on its test
 // cards alike (npm run eval:suggest; Dec 9, 2026), as shares of the entries each score
-// applies to. A change that lowers one fails; one that raises one raises its floor. On
-// the test cards alone, "the monarch" is confident on Mikaeus, the Lunarch, as they leave
-// out the names the full database lists for it.
+// applies to. A change that lowers one fails; one that raises one raises its floor.
 const FLOORS: Record<"tuning" | "heldOut", Record<ScoreName, number>> = {
   tuning: {
     top1: 121 / 122,
     recallAt5: 1,
     meanReciprocalRank: 121.5 / 122,
-    confidentPrecision: 107 / 108,
+    confidentPrecision: 1,
     confidentCoverage: 101 / 102,
     mode: 1,
     keptOut: 1,
@@ -194,13 +197,22 @@ describe("the scores npm run eval:suggest gives suggest", { timeout: 30_000 }, (
   searchData({ sets: suggestSetLines, printings: suggestCardLines, control: "Sol Ring" });
 
   it("keeps every floor on the golden list's test cards", async () => {
-    const report = await scoreSuggest(golden, (text) => suggest(database.db, text));
+    const list = golden.filter(({ text }) => text !== WRONG_ON_TEST_CARDS);
+    const report = await scoreSuggest(list, (text) => suggest(database.db, text));
     for (const part of ["tuning", "heldOut"] as const) {
       for (const [score, floor] of Object.entries(FLOORS[part]) as [ScoreName, number][]) {
         const value = report[part][score].value ?? 0;
         expect(value, `${part} ${score}`).toBeGreaterThanOrEqual(floor - 1e-9);
       }
     }
+  });
+
+  it(`is confident on another card for ${JSON.stringify(WRONG_ON_TEST_CARDS)} on the test cards`, async () => {
+    const list = golden.filter(({ text }) => text === WRONG_ON_TEST_CARDS);
+    const { tuning } = await scoreSuggest(list, (text) => suggest(database.db, text));
+    expect(tuning.confidentPrecision).toEqual({ value: 0, of: 1 });
+    const answer = await suggest(database.db, WRONG_ON_TEST_CARDS);
+    expect(answer.mode === "name" && answer.names[0]?.name).toBe("Mikaeus, the Lunarch");
   });
 
   // The command reaches the database through a connection of its own.
