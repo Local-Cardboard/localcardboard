@@ -164,7 +164,7 @@ h20 is:tricycleland
 h21 is:triland
 
 # #156 (15i): the rule nicknames, one search each: the commander roles, the card shapes
-# and the printing nicknames (src/db/search/commander-roles.ts, card-shapes.ts and
+# and the printing nicknames (src/db/search/is-words.ts and
 # printing-nicknames.ts), and is:fwb, which ours ignores. Each was measured in
 # docs/research/scryfall-search.md §2 ("Commander roles", "Card shapes", "Printing
 # nicknames"), and is reused from there.
