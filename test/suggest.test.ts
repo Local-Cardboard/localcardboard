@@ -1,9 +1,17 @@
+import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rows } from "@/db/query";
 import { search } from "@/db/search/engine";
 import { suggest } from "@/db/search/suggest";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { loadGoldenList } from "@/tools/suggest-eval";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "./db";
 import { importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 
 const goldenNames = (await loadGoldenList()).filter(({ mode }) => mode === "name");
@@ -364,6 +372,34 @@ describe("names that fit by more than a typo", () => {
       const found = new Set(result.cards.map(({ cardKey }) => cardKey));
       const missing = fits.filter(({ cardKey }) => !found.has(cardKey)).map(({ name }) => name);
       expect(missing).toEqual([]);
+    },
+  );
+});
+
+// Postgres compiles a statement with LLVM when it guesses the statement costs more than
+// jit_above_cost, 100,000 by default. CI's Postgres has LLVM, and compiling took about a
+// second for each suggestion. On these cards that statement's guess was over 500,000; on
+// the full catalog the guess now stays under 22,000 (Dec 9, 2026). PGlite has no LLVM.
+describe.runIf(hasRealPostgres)("the suggest statement's guessed cost", () => {
+  type Explained = { "QUERY PLAN": [{ Plan: { "Total Cost": number } }] };
+
+  it.each(["lightning", "lightnig bolt", "briansotrm", "not a real magic card", "ol"])(
+    "stays under jit_above_cost for %j",
+    async (text) => {
+      const costs: number[] = [];
+      const explaining = new Proxy(database.db, {
+        get(target, key, receiver) {
+          if (key !== "execute") return Reflect.get(target, key, receiver);
+          return async (query: SQL) => {
+            const [explained] = await rows<Explained>(target, sql`EXPLAIN (FORMAT JSON) ${query}`);
+            costs.push(explained!["QUERY PLAN"][0].Plan["Total Cost"]);
+            return target.execute(query);
+          };
+        },
+      });
+      await suggest(explaining, text);
+      expect(costs).toHaveLength(1);
+      expect(costs[0]).toBeLessThan(100_000);
     },
   );
 });

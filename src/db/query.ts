@@ -15,7 +15,7 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
 
 export type TimedRead = <T>(
   query: (tx: Db) => Promise<T>,
-  options?: { maxMs: number; setting: { name: string; value: string } },
+  options?: { maxMs?: number; setting: { name: string; value: string } },
 ) => Promise<T>;
 
 export class DeadlineExceeded extends Error {}
@@ -40,7 +40,8 @@ export function causeWithCode(error: unknown, code: string): Error | undefined {
 export function readsBefore(db: Db, deadline: number): TimedRead {
   const nested = is(db, PgAsyncTransaction);
   return async (query, options) => {
-    const until = options ? Math.min(deadline, performance.now() + options.maxMs) : deadline;
+    const maxMs = options?.maxMs;
+    const until = maxMs === undefined ? deadline : Math.min(deadline, performance.now() + maxMs);
     if (performance.now() >= until) throw new DeadlineExceeded();
     const run = async (tx: Db) => {
       // SET LOCAL lasts through a successful savepoint. Roll our settings back on

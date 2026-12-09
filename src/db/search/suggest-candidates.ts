@@ -15,6 +15,7 @@ import {
   WHOLE_KEY_BITS,
   WHOLE_WORD_STRENGTH,
   type FuzzyPlan,
+  type NameProbeHow,
   type SuggestPlan,
 } from "@/lib/search/suggest-plan";
 import {
@@ -56,6 +57,8 @@ const after = (start: string) =>
 const lit = (value: number) => sql.raw(String(value));
 const text = (value: string) => sql`${value}::text`;
 // As text first: postgres.js would send a string for a jsonb parameter as a JSON string.
+// Postgres guesses a JSON recordset holds 100 rows, so each read of one here ends in a
+// LIMIT of its true count.
 const json = (value: unknown) => sql`${JSON.stringify(value)}::text::jsonb`;
 
 function startsWith(column: SQL, start: string): SQL {
@@ -72,6 +75,14 @@ const rowById = (rowId: SQL) =>
   sql`CROSS JOIN LATERAL (SELECT * FROM ${cardNameIndex} AS i WHERE i.row_id = ${rowId} LIMIT 1) AS i`;
 const wordWhere = (test: SQL) =>
   sql`CROSS JOIN LATERAL (SELECT * FROM ${cardNameVocab} AS v WHERE ${test} LIMIT 1) AS v`;
+// Postgres can't tell how many keys a probe's hashed range holds, and guesses 0.5% of the
+// table. Summed over the probes, that guess passed jit_above_cost, and each statement then
+// spent a second compiling. No range holds more than 2 keys in the full catalog, so reading
+// at most 8 never drops one.
+const KEYS_IN_RANGE = 8;
+const keysIn = (table: typeof cardNameMwkey | typeof cardNameVkey, probe: SQL) =>
+  sql`(SELECT * FROM ${table} AS k WHERE k.k BETWEEN ${probe}.low AND ${probe}.high
+    LIMIT ${lit(KEYS_IN_RANGE)}) AS k`;
 // Keys go as one text, as a JavaScript number can't hold one.
 const keyList = (keys: string[]) => sql`${`{${keys.join(",")}}`}::text::bigint[]`;
 
@@ -209,7 +220,8 @@ function wordLists(plan: SuggestPlan): SQL[] {
     sql`w_size AS (SELECT t.ord, t.word, t.after,
         (SELECT coalesce(sum(v.doc_freq), 0) FROM ${cardNameVocab} AS v
           WHERE v.word ~>=~ t.word AND v.word ~<~ t.after) AS n
-      FROM jsonb_to_recordset(${json(typed)}) AS t (ord int, word text, after text))`,
+      FROM jsonb_to_recordset(${json(typed)}) AS t (ord int, word text, after text)
+      LIMIT ${lit(typed.length)})`,
     sql`w_rarest AS (SELECT * FROM w_size ORDER BY n, ord LIMIT 1)`,
     sql`w_found AS (SELECT unnest(v.row_ids) AS row_id
         FROM w_rarest AS r JOIN ${cardNameVocab} AS v ON v.word ~>=~ r.word AND v.word ~<~ r.after
@@ -308,8 +320,7 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
   const lastBonus = last === null ? 0 : LAST_WORD_BONUS;
   const lastHeld = last === null ? sql`FALSE` : holdsWordStarting(last);
   const keyHit = (from: SQL) =>
-    sql`${from} CROSS JOIN LATERAL (SELECT k.word_ids FROM ${cardNameVkey} AS k
-        WHERE k.k BETWEEN p.low AND p.high OFFSET 0) AS k
+    sql`${from} CROSS JOIN LATERAL ${keysIn(cardNameVkey, sql`p`)}
       CROSS JOIN unnest(k.word_ids) AS h (word_id)`;
   const prefixHit = (how: number, longer: SQL) =>
     sql`SELECT p.word, p.strength, h.word_id FROM weak_ran AS p CROSS JOIN LATERAL (
@@ -317,13 +328,18 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
       WHERE p.how = ${lit(how)} AND v.word ~>=~ p.text AND v.word ~<~ p.after${longer}
       ORDER BY v.word LIMIT p.most) AS h`;
   const longer = sql` AND length(v.word) > length(p.text)`;
+  // One kind of name probe, with its count, so Postgres knows how many a branch runs.
+  const nameProbesOf = (how: NameProbeHow) => {
+    const count = fuzzy.nameProbes.filter((probe) => probe.how === how).length;
+    return sql`(SELECT * FROM name_probe WHERE how = ${lit(how)} LIMIT ${lit(count)}) AS np`;
+  };
   return [
     sql`f_runs AS (SELECT ${runs} AS runs)`,
     sql`probe AS (SELECT p.* FROM jsonb_to_recordset(${json(probes)}) AS p (i int, word int,
         spelling int, how int, text text, after text, low bigint, high bigint, most int,
         strength int, strong boolean, unless_word boolean, strong_below int, stopword boolean,
         second boolean)
-      WHERE (SELECT runs FROM f_runs))`,
+      WHERE (SELECT runs FROM f_runs) LIMIT ${lit(probes.length)})`,
     sql`whole_word AS (SELECT p.word, p.spelling FROM probe AS p ${wordWhere(sql`v.word = p.text`)}
       WHERE p.how = ${lit(PROBE.word)} AND p.strength = ${lit(WHOLE_WORD_STRENGTH)})`,
     sql`ran AS (SELECT p.* FROM probe AS p
@@ -365,25 +381,22 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
         text text, low bigint, high bigint, most_words int, most_names int, weight bigint)
       WHERE (SELECT runs FROM f_runs))`,
     sql`fold_row AS (SELECT row_id, max(weight) AS weight FROM (
-        SELECT h.row_id, np.weight FROM name_probe AS np CROSS JOIN LATERAL (
-          SELECT i.row_id FROM ${index} WHERE np.how = ${lit(NAME_PROBE.folded)}
-            AND i.folded = np.text OFFSET 0) AS h
+        SELECT h.row_id, np.weight FROM ${nameProbesOf(NAME_PROBE.folded)} CROSS JOIN LATERAL (
+          SELECT i.row_id FROM ${index} WHERE i.folded = np.text OFFSET 0) AS h
         UNION ALL
-        SELECT h.row_id, np.weight FROM name_probe AS np CROSS JOIN LATERAL (
-          SELECT i.row_id FROM (SELECT DISTINCT unnest(k.row_ids) AS row_id FROM ${cardNameMwkey} AS k
-            WHERE np.how = ${lit(NAME_PROBE.nameKey)} AND k.k BETWEEN np.low AND np.high) AS f
+        SELECT h.row_id, np.weight FROM ${nameProbesOf(NAME_PROBE.nameKey)} CROSS JOIN LATERAL (
+          SELECT i.row_id FROM (SELECT DISTINCT unnest(k.row_ids) AS row_id
+            FROM ${keysIn(cardNameMwkey, sql`np`)}) AS f
           ${rowById(sql`f.row_id`)}
           ORDER BY i.named_rank LIMIT np.most_names) AS h
         UNION ALL
-        SELECT r.row_id, np.weight FROM name_probe AS np CROSS JOIN LATERAL (
-          SELECT v.row_ids FROM ${cardNameVocab} AS v
-          WHERE np.how = ${lit(NAME_PROBE.word)} AND v.word = np.text LIMIT 1) AS v
+        SELECT r.row_id, np.weight FROM ${nameProbesOf(NAME_PROBE.word)} CROSS JOIN LATERAL (
+          SELECT v.row_ids FROM ${cardNameVocab} AS v WHERE v.word = np.text LIMIT 1) AS v
           CROSS JOIN unnest(v.row_ids[1:np.most_names]) AS r (row_id)
         UNION ALL
-        SELECT r.row_id, np.weight FROM name_probe AS np CROSS JOIN LATERAL (
-          SELECT DISTINCT h.word_id FROM ${cardNameVkey} AS k
+        SELECT r.row_id, np.weight FROM ${nameProbesOf(NAME_PROBE.wordKey)} CROSS JOIN LATERAL (
+          SELECT DISTINCT h.word_id FROM ${keysIn(cardNameVkey, sql`np`)}
             CROSS JOIN unnest(k.word_ids) AS h (word_id)
-          WHERE np.how = ${lit(NAME_PROBE.wordKey)} AND k.k BETWEEN np.low AND np.high
           ORDER BY h.word_id LIMIT np.most_words) AS h
           ${wordWhere(sql`v.word_id = h.word_id`)}
           CROSS JOIN unnest(v.row_ids[1:np.most_names]) AS r (row_id)) AS f
