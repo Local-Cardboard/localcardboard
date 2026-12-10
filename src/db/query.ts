@@ -54,7 +54,10 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
       const limit = sql`LEAST(${remainingMs}::int, ${callerMs})::text`;
       const setting = options?.setting;
       const extra = setting ? sql`, set_config(${setting.name}, ${setting.value}, true)` : sql``;
-      await tx.execute(sql`SELECT set_config('statement_timeout', ${limit}, true)${extra}`);
+      // A read takes milliseconds, and compiling its statement with LLVM can take seconds.
+      await tx.execute(
+        sql`SELECT set_config('statement_timeout', ${limit}, true), set_config('jit', 'off', true)${extra}`,
+      );
       const value = await query(tx);
       if (nested) {
         await tx.execute(sql`ROLLBACK TO SAVEPOINT timed_read_settings`);
