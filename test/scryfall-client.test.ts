@@ -332,9 +332,15 @@ describe("Scryfall client", () => {
   it("stops a download that sends more than its listed size, and never writes past it", async () => {
     const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
     // A body that never ends: each read hands over 4 more bytes.
+    let sent = 0;
     const endless = () =>
       new Response(
-        new ReadableStream({ pull: (body) => body.enqueue(new TextEncoder().encode("abcd")) }),
+        new ReadableStream({
+          pull: (body) => {
+            sent += 4;
+            body.enqueue(new TextEncoder().encode("abcd"));
+          },
+        }),
       );
     const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
     try {
@@ -344,6 +350,8 @@ describe("Scryfall client", () => {
         `${file}: gave up after 4 tries (sent more than the 10 bytes the file may hold)`,
       );
       expect(flood.calls).toHaveLength(4);
+      // Each try stops reading a few chunks past the cap, so a loose cap fails here too.
+      expect(sent).toBeLessThanOrEqual(4 * 64);
       expect((await stat(join(dir, "a"))).size).toBeLessThanOrEqual(10);
     } finally {
       await rm(dir, { recursive: true, force: true });
