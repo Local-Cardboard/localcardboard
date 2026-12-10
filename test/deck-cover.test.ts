@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type Copies, coverDeck, type Need, type PrintingMode } from "@/lib/deck/cover";
+import type { CopiesAtShop } from "@/db/stock";
+import { coverDeck, type Need, type PrintingMode, type TakenLine } from "@/lib/deck/cover";
 
 const BOLT = "bolt-card";
 const SHOCK = "shock-card";
@@ -13,23 +14,49 @@ const need = (cardKey: string, quantity: number, printing: string | null = null)
   printing,
 });
 
+// A stock line of the printing, Near Mint English nonfoil unless `line` says otherwise.
 const copies = (
   shop: string,
   scryfallId: string,
   quantity: number | null,
   shopPriceCents: number | null,
-): Copies => ({
+  line: Partial<CopiesAtShop> = {},
+): CopiesAtShop => ({
   shop,
   cardKey: scryfallId.startsWith("bolt") ? BOLT : SHOCK,
   scryfallId,
+  setCode: scryfallId.split("-")[1]!,
+  collectorNumber: "7",
+  finish: "nonfoil",
+  condition: "near_mint",
+  lang: "en",
   quantity,
   shopPriceCents,
+  ...line,
+});
+
+// That stock line as a shop's cover lists it, with the copies it took.
+const taken = (
+  scryfallId: string,
+  takenCopies: number,
+  shopPriceCents: number | null,
+  line: Partial<TakenLine> = {},
+): TakenLine => ({
+  scryfallId,
+  setCode: scryfallId.split("-")[1]!,
+  collectorNumber: "7",
+  finish: "nonfoil",
+  condition: "near_mint",
+  lang: "en",
+  shopPriceCents,
+  copies: takenCopies,
+  ...line,
 });
 
 const downtown = { slug: "downtown", distanceMiles: 0.7 };
 const midtown = { slug: "midtown", distanceMiles: 5.6 };
 
-function coverAt(needs: Need[], lines: Copies[], mode: PrintingMode = "any") {
+function coverAt(needs: Need[], lines: CopiesAtShop[], mode: PrintingMode = "any") {
   const [cover] = coverDeck(needs, lines, [downtown], mode).shops;
   const { covered, mayHaveMore, pricedSubtotalCents, unpricedCopies } = cover!;
   const needCovers = cover!.needs.map(({ covered, mayHaveMore, hasExactPrinting }) => ({
@@ -124,6 +151,83 @@ describe("a shop's cover of a deck list's copies", () => {
       unpricedCopies: 0,
       needs: [{ covered: 0, mayHaveMore: false, hasExactPrinting: false }],
     });
+  });
+});
+
+describe("the stock lines a shop's cover takes", () => {
+  // The lines each need takes at downtown, in the needs' order.
+  const linesAt = (needs: Need[], lines: CopiesAtShop[], mode: PrintingMode = "any") =>
+    coverDeck(needs, lines, [downtown], mode).shops[0]!.needs.map((cover) => cover.lines);
+  const copiesIn = (lines: TakenLine[]) => lines.reduce((sum, line) => sum + line.copies, 0);
+
+  it("are listed for each entry, cheapest first, their copies summing to the copies covered", () => {
+    const lines = [
+      copies("downtown", LEA, 2, 50_000),
+      copies("downtown", M11, 1, 300, { finish: "foil", lang: "ja" }),
+      copies("downtown", M11, 2, 125, { condition: "lightly_played", collectorNumber: "149" }),
+    ];
+    const [cover] = coverDeck([need(BOLT, 4), need(SHOCK, 1)], lines, [downtown], "any").shops;
+    const [bolt, shock] = cover!.needs;
+    expect(bolt!.lines).toEqual([
+      taken(M11, 2, 125, { condition: "lightly_played", collectorNumber: "149" }),
+      taken(M11, 1, 300, { finish: "foil", lang: "ja" }),
+      taken(LEA, 1, 50_000),
+    ]);
+    expect(copiesIn(bolt!.lines)).toBe(bolt!.covered);
+    expect(bolt!.covered).toBe(4);
+    expect(shock!.lines).toEqual([]);
+  });
+
+  it("each list the copies they took of a line two entries share", () => {
+    const lines = [copies("downtown", M11, 3, 100)];
+    expect(linesAt([need(BOLT, 2), need(BOLT, 2)], lines)).toEqual([
+      [taken(M11, 2, 100)],
+      [taken(M11, 1, 100)],
+    ]);
+  });
+
+  it("price their copies to the shop's subtotal, and count the unpriced ones apart", () => {
+    const lines = [
+      copies("downtown", M11, 2, 125),
+      copies("downtown", LEA, 5, null),
+      copies("downtown", M21, 4, 40),
+      copies("downtown", M21, 1, 35, { condition: "damaged" }),
+    ];
+    const [cover] = coverDeck([need(BOLT, 3), need(SHOCK, 3)], lines, [downtown], "any").shops;
+    const takenLines = cover!.needs.flatMap((need) => need.lines);
+    const priced = takenLines.filter((line) => line.shopPriceCents !== null);
+    const pricedCents = priced.reduce(
+      (sum, line) => sum + BigInt(line.copies) * BigInt(line.shopPriceCents!),
+      0n,
+    );
+    expect(pricedCents).toBe(cover!.pricedSubtotalCents);
+    expect(cover!.pricedSubtotalCents).toBe(2n * 125n + 35n + 2n * 40n);
+    expect(copiesIn(takenLines.filter((line) => line.shopPriceCents === null))).toBe(
+      cover!.unpricedCopies,
+    );
+    expect(cover!.unpricedCopies).toBe(1);
+  });
+
+  it("say when a line has no shop price, listing it after every priced line", () => {
+    const lines = [copies("downtown", LEA, 5, null), copies("downtown", M11, 1, 9_999)];
+    expect(linesAt([need(BOLT, 3)], lines)).toEqual([[taken(M11, 1, 9_999), taken(LEA, 2, null)]]);
+  });
+
+  it("with exact printings, are only of the printing the entry names", () => {
+    const lines = [
+      copies("downtown", LEA, 4, 100),
+      copies("downtown", M11, 1, 500),
+      copies("downtown", M11, 2, 700, { finish: "foil" }),
+    ];
+    expect(linesAt([need(BOLT, 3, M11)], lines, "exact")).toEqual([
+      [taken(M11, 1, 500), taken(M11, 2, 700, { finish: "foil" })],
+    ]);
+    expect(linesAt([need(BOLT, 3, M11)], lines, "any")).toEqual([[taken(LEA, 3, 100)]]);
+  });
+
+  it("give one copy from a line with no count", () => {
+    const lines = [copies("downtown", M11, null, 100), copies("downtown", LEA, null, 200)];
+    expect(linesAt([need(BOLT, 4)], lines)).toEqual([[taken(M11, 1, 100), taken(LEA, 1, 200)]]);
   });
 });
 
