@@ -28,8 +28,9 @@ afterAll(async () => {
 
 async function get(search: string, db: Db = database.db) {
   const request = new Request(`http://127.0.0.1/api/suggest${search}`);
-  const response = await answerSuggest(db, request);
+  const { response, late } = await answerSuggest(db, request);
   return {
+    late,
     status: response.status,
     type: response.headers.get("Content-Type"),
     caching: response.headers.get("Cache-Control"),
@@ -53,7 +54,12 @@ const CACHED = "public, max-age=3600";
 describe("GET /api/suggest", () => {
   it("answers a typed name with the names it could be, best first, the first confident", async () => {
     const { body, ...response } = await get(typed("lightnig bolt"));
-    expect(response).toEqual({ status: 200, type: "application/json", caching: CACHED });
+    expect(response).toEqual({
+      late: false,
+      status: 200,
+      type: "application/json",
+      caching: CACHED,
+    });
     expect(body).toMatchObject({ mode: "name", query: "lightnig bolt", confident: true });
     expect(first(body)).toMatchObject({
       name: "Lightning Bolt",
@@ -70,6 +76,7 @@ describe("GET /api/suggest", () => {
 
   it("answers search syntax with no names, and the text it answers (LOC-120)", async () => {
     expect(await get(typed("t:goblin"))).toEqual({
+      late: false,
       status: 200,
       type: "application/json",
       caching: CACHED,
@@ -126,7 +133,7 @@ describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
   }
 
   // The suggester reads the card name index, so a lock on it holds every suggestion.
-  it("answers with no names, and asks that the answer not be kept, after 200 ms", async () => {
+  it("answers late with no names, and asks that the answer not be kept, after 200 ms", async () => {
     const lock = "LOCK TABLE card_name_index IN ACCESS EXCLUSIVE MODE";
     const { answer, elapsed } = await whileHeld(lock, async () => {
       const start = performance.now();
@@ -134,6 +141,7 @@ describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
       return { answer, elapsed: performance.now() - start };
     });
     expect(answer).toEqual({
+      late: true,
       status: 200,
       type: "application/json",
       caching: "no-store",
