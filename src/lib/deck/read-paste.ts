@@ -39,22 +39,15 @@ const CATEGORY_BOARDS: ReadonlySet<DeckSection> = new Set([
   "maybe",
 ]);
 
-// "Sideboard", "SIDEBOARD:", "Sideboard (15)".
-const HEADER = /^([A-Za-z ]+?)\s*:?\s*(?:\(\d+\))?\s*:?$/;
-
 // "4 Shock", "4x Shock", "SB: 2 Shock", and Archidekt's
-// "1x Shock (m21) 159 *F* [Burn,Sideboard{noDeck}] ^Have,#37d67a^". A set code is in one
-// case and holds a letter, as exports write them, so Hazmat Suit (Used) and Janosch Kühn
-// Bio (2000) are names.
-const CARD_LINE = new RegExp(
-  [
-    String.raw`^(?<sideboard>[Ss][Bb]:\s*)?(?<quantity>[1-9]\d*)[xX]?\s+(?<name>.+?)`,
-    String.raw`(?:\s+\((?=[^)]*[A-Za-z])(?<set>[a-z0-9]{2,6}|[A-Z0-9]{2,6})\)(?:\s+(?<number>[^\s*[\]^]+))?)?`,
-    String.raw`(?:\s+\*(?<finish>[FfEe])\*)?`,
-    String.raw`(?:\s*\[(?<category>[^\]]*)\])?`,
-    String.raw`(?:\s*\^[^^]*\^)*$`,
-  ].join(""),
-);
+// "1x Shock (m21) 159 *F* [Burn,Sideboard{noDeck}] ^Have,#37d67a^".
+const CARD_START = /^(?<sideboard>[Ss][Bb]:\s*)?(?<quantity>[1-9]\d*)[xX]?\s+/;
+// A set code is in one case and holds a letter, as exports write them, so Hazmat Suit
+// (Used) and Janosch Kühn Bio (2000) are names.
+const SET_CODE = /^(?=.*[A-Za-z])(?:[a-z0-9]{2,6}|[A-Z0-9]{2,6})$/;
+const SPACE = /\s/;
+const NUMBER_CHARACTER = /[^\s*[\]^]/;
+const FINISH_LETTER = /[FfEe]/;
 
 const FINISHES: Record<string, Finish> = { f: "foil", e: "etched" };
 
@@ -81,6 +74,11 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
   let section: DeckSection = "main";
   let headed = false;
   let placedInSection = 0;
+  let hasCommander = false;
+  const place = (entry: DeckEntry) => {
+    entries.push(entry);
+    if (entry.section === "commander") hasCommander = true;
+  };
   for (const block of blocksOf(text)) {
     let opened = false;
     for (const { number, written, line } of block) {
@@ -101,17 +99,16 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
         continue;
       }
       if (line.ownBoard) {
-        entries.push({ section: line.ownBoard, ...line.entry });
+        place({ section: line.ownBoard, ...line.entry });
         continue;
       }
       if (!opened && placedInSection > 0) {
-        const hasCommander = entries.some((entry) => entry.section === "commander");
         section = unheadedSection(section, headed, hasCommander, block);
         headed = false;
         placedInSection = 0;
       }
       opened = true;
-      entries.push({ section, ...line.entry });
+      place({ section, ...line.entry });
       placedInSection += 1;
     }
   }
@@ -153,17 +150,103 @@ const skipped: Line = { kind: "skipped" };
 
 function readLine(written: string): Line {
   if (/^(\/\/|#)/.test(written) || /^About$/i.test(written)) return skipped;
-  const header = boardNamed(HEADER.exec(written)?.[1] ?? "");
+  const header = boardNamed(headerName(written));
   if (header) return { kind: "header", section: header };
-  const card = CARD_LINE.exec(written)?.groups;
+  const card = readCardLine(written);
   if (!card) return { kind: "unparsed" };
   const { sideboard, quantity, name, set, number, finish, category } = card;
-  const entry: Omit<DeckEntry, "section"> = { quantity: Number(quantity), name: name! };
+  const entry: Omit<DeckEntry, "section"> = { quantity, name };
   if (set) entry.setCode = set;
   if (number) entry.collectorNumber = number;
   if (finish) entry.finish = FINISHES[finish.toLowerCase()];
   const ownBoard = sideboard ? "sideboard" : categoryBoard(category);
   return { kind: "card", entry, ownBoard };
+}
+
+// "Sideboard", "SIDEBOARD:", "Sideboard (15)", read from the end. The empty name when the
+// line names no board.
+function headerName(written: string): string {
+  const name = written
+    .replace(/:$/, "")
+    .trimEnd()
+    .replace(/\(\d+\)$/, "")
+    .trimEnd()
+    .replace(/:$/, "")
+    .trimEnd();
+  return /^[A-Za-z ]+$/.test(name) ? name : "";
+}
+
+interface CardLine {
+  sideboard: boolean;
+  quantity: number;
+  name: string;
+  set?: string;
+  number?: string;
+  finish?: string;
+  category?: string;
+}
+
+// The parts after the name are read from the line's end, each once: the ^tags^, the
+// [category], the *F* finish, then the (set) and number. The name is what is left, so a
+// line takes time in step with its length.
+function readCardLine(written: string): CardLine | undefined {
+  const start = CARD_START.exec(written);
+  if (!start) return undefined;
+  const { sideboard, quantity } = start.groups!;
+  const card: CardLine = {
+    sideboard: sideboard !== undefined,
+    quantity: Number(quantity),
+    name: "",
+  };
+  const rest = written.slice(start[0].length);
+  const isSpace = (at: number) => at >= 0 && SPACE.test(rest[at]!);
+  const startOfSpaceBefore = (at: number) => {
+    while (isSpace(at - 1)) at--;
+    return at;
+  };
+  // The name keeps at least its first character, which is never a space.
+  let end = rest.length;
+  while (end >= 2 && rest[end - 1] === "^") {
+    const open = rest.lastIndexOf("^", end - 2);
+    if (open < 1) break;
+    end = startOfSpaceBefore(open);
+  }
+  if (end >= 2 && rest[end - 1] === "]") {
+    const open = rest.indexOf("[", Math.max(1, rest.lastIndexOf("]", end - 2) + 1));
+    if (open >= 0 && open < end - 1) {
+      card.category = rest.slice(open + 1, end - 1);
+      end = startOfSpaceBefore(open);
+    }
+  }
+  if (rest[end - 1] === "*" && rest[end - 3] === "*" && isSpace(end - 4)) {
+    const letter = rest[end - 2]!;
+    if (FINISH_LETTER.test(letter)) {
+      card.finish = letter;
+      end = startOfSpaceBefore(end - 3);
+    }
+  }
+  // The set's opening bracket, given its closing one, or -1.
+  const setOpen = (close: number) => {
+    if (rest[close] !== ")") return -1;
+    const open = rest.lastIndexOf("(", close - 1);
+    const fits = open >= 0 && isSpace(open - 1) && SET_CODE.test(rest.slice(open + 1, close));
+    return fits ? open : -1;
+  };
+  let numberStart = end;
+  while (numberStart > 0 && NUMBER_CHARACTER.test(rest[numberStart - 1]!)) numberStart--;
+  const numberedClose =
+    numberStart < end && isSpace(numberStart - 1) ? startOfSpaceBefore(numberStart) - 1 : -1;
+  const numbered = setOpen(numberedClose) >= 0;
+  const close = numbered ? numberedClose : end - 1;
+  const open = setOpen(close);
+  if (open >= 0) {
+    card.set = rest.slice(open + 1, close);
+    if (numbered) card.number = rest.slice(numberStart, end);
+    end = startOfSpaceBefore(open);
+  }
+  card.name = rest.slice(0, end);
+  // A name never holds a Unicode line or paragraph separator.
+  return /[\u2028\u2029]/.test(card.name) ? undefined : card;
 }
 
 function boardNamed(name: string): DeckSection | undefined {
@@ -173,8 +256,22 @@ function boardNamed(name: string): DeckSection | undefined {
 // Archidekt's categories, each with its {flags}: "Commander{top}", "Ramp,Removal".
 function categoryBoard(category: string | undefined): DeckSection | undefined {
   const names = category?.split(",") ?? [];
-  const boards = names.map((name) => boardNamed(name.replace(/\{[^}]*\}/g, "")));
+  const boards = names.map((name) => boardNamed(withoutFlags(name)));
   return boards.find((board) => board !== undefined && CATEGORY_BOARDS.has(board));
+}
+
+// Each "{...}" taken out, as the flags in "Commander{top}" are. A "{" with no "}" after it
+// stays.
+function withoutFlags(name: string): string {
+  let kept = "";
+  let from = 0;
+  for (;;) {
+    const open = name.indexOf("{", from);
+    const close = open < 0 ? -1 : name.indexOf("}", open);
+    if (close < 0) return kept + name.slice(from);
+    kept += name.slice(from, open);
+    from = close + 1;
+  }
 }
 
 // The board of a block after a blank line that starts with no header: after the main deck
@@ -203,11 +300,18 @@ function byBoard(a: DeckEntry, b: DeckEntry): number {
 
 // MTG Arena writes its companion under Companion and again under Sideboard.
 function withoutRepeatedCompanions(entries: DeckEntry[]): DeckEntry[] {
-  const repeats = entries.filter(({ section }) => section === "companion").map(asWritten);
+  const repeats = new Map<string, number>();
+  for (const entry of entries.filter(({ section }) => section === "companion")) {
+    const written = asWritten(entry);
+    repeats.set(written, (repeats.get(written) ?? 0) + 1);
+  }
+  if (repeats.size === 0) return entries;
   return entries.filter((entry) => {
-    const repeat = entry.section === "sideboard" ? repeats.indexOf(asWritten(entry)) : -1;
-    if (repeat >= 0) repeats.splice(repeat, 1);
-    return repeat < 0;
+    if (entry.section !== "sideboard") return true;
+    const written = asWritten(entry);
+    const left = repeats.get(written) ?? 0;
+    if (left > 0) repeats.set(written, left - 1);
+    return left === 0;
   });
 }
 

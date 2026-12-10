@@ -254,7 +254,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/app/api/**", "src/db/**/*-endpoint.ts"],
+      files: ["src/app/api/**", "src/db/**/*-endpoint.ts", "src/lib/**/*-endpoint.ts"],
       rules: { "local/api-response-cache-control": "error" },
     },
     {
