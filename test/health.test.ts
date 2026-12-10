@@ -54,10 +54,16 @@ const daemonSocket = (() => {
 })();
 
 // A stand-in daemon inside the test. It answers stats when `answers` is true, and
-// otherwise takes each request and never answers. No binary is started.
-async function withStandInDaemon(answers: boolean, work: (socket: string) => Promise<void>) {
+// otherwise takes each request and never answers. `taken` settles once it has taken a
+// request. No binary is started.
+async function withStandInDaemon(
+  answers: boolean,
+  work: (socket: string, taken: Promise<void>) => Promise<void>,
+) {
   const socket = daemonSocket();
   const connections = new Set<Socket>();
+  let take!: () => void;
+  const taken = new Promise<void>((resolve) => (take = resolve));
   const server = createServer((connection) => {
     connections.add(connection);
     let held = Buffer.alloc(0);
@@ -67,6 +73,7 @@ async function withStandInDaemon(answers: boolean, work: (socket: string) => Pro
         const end = 4 + held.readUInt32LE(0);
         const { id, op } = JSON.parse(held.toString("utf8", 4, end)) as { id: number; op: string };
         held = held.subarray(end);
+        take();
         if (!answers || op !== "stats") continue;
         const stats = { id, ok: true, pid: 4242, threads: 2, generation: "ab".repeat(32) };
         const reply = Buffer.from(JSON.stringify(stats));
@@ -79,7 +86,7 @@ async function withStandInDaemon(answers: boolean, work: (socket: string) => Pro
   await new Promise<void>((resolve) => server.listen(`\0${socket.slice(1)}`, resolve));
   vi.stubEnv("LCB_SEARCH_SOCKET", socket);
   try {
-    await work(socket);
+    await work(socket, taken);
   } finally {
     closeSearchDaemons();
     for (const connection of connections) connection.destroy();
@@ -223,10 +230,13 @@ describe("GET /api/health", () => {
   });
 
   it("answers 200 with the daemon failed and searches on Postgres when the daemon is silent", async () => {
-    await withStandInDaemon(false, async () => {
+    await withStandInDaemon(false, async (_, taken) => {
       const limit = heldLimit();
       const health = createHealth({ checks: [postgresOk, daemonCheck()], wait: limit.wait });
       const answering = read(health);
+      // Reach the limit only once the stand-in holds the request, so the check is
+      // waiting on the daemon's reply, not on the connection.
+      await taken;
       limit.reach();
       expect(await answering).toEqual({
         status: 200,
@@ -241,6 +251,30 @@ describe("GET /api/health", () => {
         },
         late: true,
       });
+    });
+  });
+
+  it("counts a check that throws before it returns as failed, and still answers", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const throws: HealthCheck = {
+      name: "disk",
+      readsPostgres: false,
+      run: () => {
+        throw new Error("LCB_HEALTH_DISKS is malformed");
+      },
+    };
+    const health = createHealth({ checks: [postgresOk, throws, daemonCheck()], wait: never });
+    expect(await read(health)).toMatchObject({
+      status: 200,
+      caching: "no-store",
+      body: {
+        ok: false,
+        checks: [
+          { name: "postgres", status: "ok" },
+          { name: "disk", status: "failed" },
+          { name: "daemon", status: "unused" },
+        ],
+      },
     });
   });
 

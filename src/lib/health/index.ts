@@ -68,7 +68,8 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
   const results = await Promise.all(
     checks.map(async (check) => {
       const failed: HealthEntry[] = [{ name: check.name, status: "failed" }];
-      const ran = check.run().catch(() => failed);
+      // A check that throws before it returns a promise fails alone, not the whole answer.
+      const ran = new Promise<HealthEntry[]>((resolve) => resolve(check.run())).catch(() => failed);
       return Promise.race([ran, limit.then(() => failed)]);
     }),
   );
