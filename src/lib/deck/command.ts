@@ -8,7 +8,7 @@ import type { FoundShop } from "@/db/shops";
 import type { WrittenCard } from "@/db/written-cards";
 import { readArea } from "@/lib/command-args";
 import { checkDeck } from "@/lib/deck/check";
-import { PRINTING_MODES, type NeedCover, type ShopCover } from "@/lib/deck/cover";
+import { PRINTING_MODES, type NeedCover, type ShopCover, type TakenLine } from "@/lib/deck/cover";
 import {
   includedSections,
   OPTIONAL_SECTIONS,
@@ -141,7 +141,7 @@ function describeFound(card: WrittenCard, entry: DeckEntry): string {
   }
 }
 
-function describeShop(cover: ShopCover<FoundShop>, counted: number): string[] {
+function describeShop(cover: ShopCover<FoundShop>, counted: number, withLines: boolean): string[] {
   const { shop, covered, pricedSubtotalCents, unpricedCopies, mayHaveMore } = cover;
   const notes = [
     `${covered} of ${copyCount(counted)}`,
@@ -155,7 +155,19 @@ function describeShop(cover: ShopCover<FoundShop>, counted: number): string[] {
   const short = cover.needs.filter(({ need, covered }) => covered < need.entry.quantity);
   const shortNotes = short.map(describeShort);
   if (short.length > 0) lines.push(`    short: ${shortNotes.join("; ")}`);
+  if (!withLines) return lines;
+  for (const { need, lines: taken } of cover.needs) {
+    if (taken.length === 0) continue;
+    lines.push(`    ${describeEntry(need.entry)}`, ...taken.map(describeTaken));
+  }
   return lines;
+}
+
+function describeTaken(line: TakenLine): string {
+  const { copies, setCode, collectorNumber, finish, condition, lang, shopPriceCents } = line;
+  const price =
+    shopPriceCents === null ? "no shop price" : `${dollars(BigInt(shopPriceCents))} each`;
+  return `      ${copies} of ${setCode} ${collectorNumber}, ${finish}, ${condition}, ${lang}, ${price}`;
 }
 
 function describeShort({ need, covered, mayHaveMore }: NeedCover): string {
@@ -184,6 +196,7 @@ export async function runDeckCommand(args: string[], { withDb, readStdin, print 
       place: { type: "string" },
       miles: { type: "string" },
       "parse-only": { type: "boolean", default: false },
+      lines: { type: "boolean", default: false },
     },
   });
   const include = readIncluded(values.include);
@@ -211,7 +224,7 @@ export async function runDeckCommand(args: string[], { withDb, readStdin, print 
     );
     const covering = check.cover.shops.filter(({ covered }) => covered > 0);
     lines.push(`Shops, most copies covered first:`);
-    for (const cover of covering) lines.push(...describeShop(cover, counted));
+    for (const cover of covering) lines.push(...describeShop(cover, counted, values.lines));
     const none = check.cover.shops.length - covering.length;
     if (none === 1) lines.push("  1 more counted shop covers none");
     if (none > 1) lines.push(`  ${none} more counted shops cover none`);

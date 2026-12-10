@@ -101,6 +101,38 @@ describe("checking a deck", () => {
     expect(check.shopsLeftOut).toBe(0);
   });
 
+  it("lists the stock lines it took with the set code and collector number stored for each printing", async () => {
+    const check = await checked();
+    const downtown = check.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    const nearMint = { finish: "nonfoil", condition: "near_mint", lang: "en", shopPriceCents: 100 };
+    expect(downtown.needs.map(({ need, lines }) => [need.entry.name, lines])).toEqual([
+      [
+        "Shock",
+        [
+          {
+            scryfallId: printingId("Shock"),
+            setCode: "m21",
+            collectorNumber: "159",
+            ...nearMint,
+            copies: 1,
+          },
+        ],
+      ],
+      [
+        "Lightning Bolt",
+        [
+          {
+            scryfallId: printingId("Lightning Bolt", "m11"),
+            setCode: "m11",
+            collectorNumber: "149",
+            ...nearMint,
+            copies: 1,
+          },
+        ],
+      ],
+    ]);
+  });
+
   it("counts the optional boards only when the player includes them", async () => {
     expect(await shopsCovering({ include: new Set(["maybe"]) })).toEqual([
       "test-oklahoma-city 3",
@@ -365,6 +397,53 @@ describe("npm run deck", { timeout: 30_000 }, () => {
       "  test-oklahoma-city: 5 of 902097 copies, $4.05, 2 copies with no shop price",
       "  test-midtown: 1 of 902097 copies, 1 copy with no shop price",
     ]);
+  });
+});
+
+describe("npm run deck --lines", () => {
+  it("lists under each shop the stock lines it took for each entry, cheapest first", async () => {
+    await loadStock(database, [
+      {
+        shop: "test-downtown",
+        scryfallId: printingId("Lightning Bolt", "lea"),
+        quantity: 3,
+        shopPrice: null,
+        condition: "lightly_played",
+      },
+      {
+        shop: "test-downtown",
+        scryfallId: printingId("Lightning Bolt", "m11"),
+        quantity: 2,
+        shopPrice: "0.50",
+      },
+      {
+        shop: "test-downtown",
+        scryfallId: printingId("Lightning Bolt", "m11"),
+        finish: "foil",
+        lang: "ja",
+        shopPrice: "2.25",
+      },
+    ]);
+    const print = async (args: string[]) => {
+      let out = "";
+      await runDeckCommand(["--paste", "-", ...args], {
+        withDb: (work) => work(database.db),
+        readStdin: async () => "4 Lightning Bolt\n",
+        print: (text) => (out += text),
+      });
+      return out.split("\n");
+    };
+    const printed = await print(["--lines"]);
+    expect(printed.slice(printed.indexOf("Shops, most copies covered first:") + 1)).toEqual([
+      "  test-downtown: 4 of 4 copies, $3.25, 1 copy with no shop price",
+      "    4 Lightning Bolt",
+      "      2 of m11 149, nonfoil, near_mint, en, $0.50 each",
+      "      1 of m11 149, foil, near_mint, ja, $2.25 each",
+      "      1 of lea 161, nonfoil, lightly_played, en, no shop price",
+      "  2 more counted shops cover none",
+    ]);
+    const listed = (line: string) => line.startsWith("    4 ") || line.startsWith("      ");
+    expect(await print([])).toEqual(printed.filter((line) => !listed(line)));
   });
 });
 
