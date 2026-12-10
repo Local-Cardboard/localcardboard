@@ -79,7 +79,11 @@ function problemOf(answer: Exclude<GateAnswer, { kind: "deck" }>): MoxfieldDeckR
       return failed("too-large", "The deck is too large to read: paste its deck list instead");
     case "limited":
     case "refused":
-      return failed("paused", "Moxfield asked us to stop for a while: paste the deck list instead");
+      return failed(
+        "paused",
+        "Moxfield asked us to stop for a while: paste the deck list instead",
+        answer.waitMs,
+      );
     case "paused":
       return failed(
         "paused",

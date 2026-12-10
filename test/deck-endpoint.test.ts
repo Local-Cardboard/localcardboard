@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +40,7 @@ let stockArrived: Date;
 let standIn: MoxfieldStandIn;
 
 const load = async () => {
+  await database.rows(sql`TRUNCATE moxfield_pace`);
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
@@ -71,6 +73,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await standIn.close();
+  await database.rows(sql`TRUNCATE moxfield_pace`);
   await database.close();
 });
 
@@ -527,6 +530,37 @@ describe("POST /api/deck with a Moxfield link", () => {
     });
     expect(standIn.asked).toEqual([ASKED_DECK]);
   });
+
+  it.each([
+    {
+      moxfield: "429 with Retry-After: 1200",
+      answers: 429,
+      sent: { "Retry-After": "1200" },
+      retryAfter: "1200",
+    },
+    {
+      moxfield: "403 with Retry-After: 60",
+      answers: 403,
+      sent: { "Retry-After": "60" },
+      retryAfter: "900",
+    },
+  ])(
+    "when Moxfield answers $moxfield, answers that first link 503 with Retry-After $retryAfter",
+    async ({ answers, sent, retryAfter }) => {
+      standIn.answer(answers, {}, sent);
+      const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("Retry-After")).toBe(retryAfter);
+      expect(await response.json()).toEqual({
+        refusal: "paused",
+        message: "Moxfield asked us to stop for a while: paste the deck list instead",
+      });
+      expect(standIn.asked).toEqual([ASKED_DECK]);
+    },
+  );
 });
 
 describe("POST /api/deck through the request log", () => {

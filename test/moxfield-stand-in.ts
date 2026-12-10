@@ -29,7 +29,7 @@ export function moxfieldDeck(main: { quantity: number; name: string; scryfallId:
 export interface MoxfieldStandIn {
   endpoint: LoopbackEndpoint;
   asked: string[];
-  answer(status: number, body: unknown): void;
+  answer(status: number, body: unknown, headers?: Record<string, string>): void;
   hold(): { reached: Promise<void>; release(): void };
   close(): Promise<void>;
 }
@@ -37,12 +37,15 @@ export interface MoxfieldStandIn {
 export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
   const { key, cert } = selfSigned("moxfield stand-in", ["*.moxfield.com"]);
   const asked: string[] = [];
-  let answer = { status: 500, body: {} as unknown };
+  let answer = { status: 500, body: {} as unknown, headers: {} as Record<string, string> };
   let held: { arrived(): void; released: Promise<void> } | undefined;
   const server = createServer({ key, cert }, (request, response) => {
     asked.push(request.url ?? "");
     const reply = () => {
-      response.writeHead(answer.status, { "content-type": "application/json; charset=utf-8" });
+      response.writeHead(answer.status, {
+        "content-type": "application/json; charset=utf-8",
+        ...answer.headers,
+      });
       response.end(JSON.stringify(answer.body));
     };
     if (!held) return reply();
@@ -55,8 +58,8 @@ export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
   return {
     endpoint: { addresses: ["127.0.0.1"], port, ca: cert },
     asked,
-    answer(status, body) {
-      answer = { status, body };
+    answer(status, body, headers = {}) {
+      answer = { status, body, headers };
     },
     hold() {
       let arrived = () => {};

@@ -46,6 +46,7 @@ let writes: WatchedDatabase;
 let stockArrived: Date;
 
 const load = async () => {
+  await database.rows(sql`TRUNCATE moxfield_pace`);
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
@@ -68,6 +69,7 @@ beforeAll(async () => {
 beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
+  await database.rows(sql`TRUNCATE moxfield_pace`);
   await database.close();
 });
 

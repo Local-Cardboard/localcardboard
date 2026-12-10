@@ -15,8 +15,11 @@ const TROUBLE_MS = 30_000;
 const REFUSED_MS = 900_000;
 const LEASE_POLL_MS = 100;
 
+type StopAnswer = Extract<MoxfieldAnswer, { kind: "limited" | "refused" }>;
+
 export type GateAnswer =
-  | MoxfieldAnswer
+  | Exclude<MoxfieldAnswer, StopAnswer>
+  | (StopAnswer & { waitMs: number })
   | { kind: "paused"; waitMs: number }
   | { kind: "busy" }
   | { kind: "aborted" };
@@ -144,7 +147,9 @@ async function run(
     if (pauseMs > 0) gate.pausedUntil = Math.max(gate.pausedUntil, gate.lastEndedAt + pauseMs);
     const reason = answer.kind === "trouble" ? `trouble: ${answer.problem}` : answer.kind;
     await finishMoxfieldSlot(db, lease, { gapMs: GAP_MS, pauseMs, reason });
-    return answer;
+    return answer.kind === "limited" || answer.kind === "refused"
+      ? { ...answer, waitMs: pauseMs }
+      : answer;
   } finally {
     gate.running = false;
     letNextIn(gate);
