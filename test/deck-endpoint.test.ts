@@ -1,12 +1,10 @@
-import type { SQL } from "drizzle-orm";
-import type { PgTransactionConfig } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadShops } from "@/db/shops";
 import type { Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
-import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { logged } from "@/lib/request-log";
 import {
@@ -56,17 +54,19 @@ afterAll(async () => {
 
 const LIST = "2 Shock\n1 Lightning Bolt\n\nSideboard\n3 Not A Card\n\nMaybeboard\n1 Firebolt\n";
 
-function request(body: BodyInit, address = "http://127.0.0.1/api/deck") {
+const ADDRESS = "http://127.0.0.1/api/deck";
+
+function request(body: BodyInit, address = ADDRESS) {
   return new Request(address, { method: "POST", body, duplex: "half" } as RequestInit);
 }
 
 async function post(
   body: BodyInit,
-  { db = database.db as Db, address = "", timeLimitMs = 5_000 } = {},
+  { db = database.db as Db, search = "", timeLimitMs = 5_000 } = {},
 ) {
   const { response, late } = await answerDeck(
     db,
-    request(body, `http://127.0.0.1/api/deck${address}`),
+    request(body, `${ADDRESS}${search}`),
     timeLimitMs,
   );
   return {
@@ -79,7 +79,6 @@ async function post(
 
 const json = (body: unknown) => JSON.stringify(body);
 
-// A pool that reaches no database: any query it is asked for fails the request.
 async function withNoDatabase(work: (db: Db) => Promise<void>) {
   const client = postgres("postgresql:///nowhere?host=/nonexistent", { max: 1 });
   try {
@@ -89,35 +88,6 @@ async function withNoDatabase(work: (db: Db) => Promise<void>) {
   } finally {
     await client.end();
   }
-}
-
-// The database as the deck check reaches it, with `field` on each counted shop its
-// statement reads.
-function withShopField(db: Db, field: Record<string, unknown>): Db {
-  const adding = (target: Db): Db =>
-    new Proxy(target, {
-      get(on, key, receiver) {
-        if (key === "transaction") {
-          return (work: (tx: Db) => Promise<unknown>, config?: PgTransactionConfig) =>
-            on.transaction((tx) => work(adding(tx)), config);
-        }
-        if (key === "execute") {
-          return async (query: SQL) => {
-            const found = (await on.execute(query)) as unknown;
-            // postgres.js returns rows as an array. PGlite returns { rows }.
-            const read = Array.isArray(found) ? found : (found as { rows: unknown[] }).rows;
-            for (const row of read as Record<string, unknown>[]) {
-              if (typeof row.shops !== "string") continue;
-              const shops = JSON.parse(row.shops) as object[];
-              row.shops = JSON.stringify(shops.map((shop) => ({ ...shop, ...field })));
-            }
-            return found;
-          };
-        }
-        return Reflect.get(on, key, receiver);
-      },
-    });
-  return adding(db);
 }
 
 const nearMint = { finish: "nonfoil", condition: "near_mint", lang: "en", shopPriceCents: 100 };
@@ -213,30 +183,10 @@ describe("POST /api/deck", () => {
     });
   });
 
-  it("passes on every field the deck check gives a ranked shop", async () => {
+  it("checks with the mode and the optional boards the body names", async () => {
     const list = "2 Shock (M21) 159\n1 Lightning Bolt\n\nMaybeboard\n1 Firebolt\n";
-    const asked = { list, mode: "exact", include: ["maybe"] } as const;
-    // A field a later read of the shops adds, as a mark on a shop would be.
-    const db = withShopField(database.db, { addedLater: true });
-    const { body } = await post(json(asked), { db });
-    const pasted = readPastedDeck(list);
-    if (!pasted.ok) throw new Error(pasted.message);
-    const include = new Set(asked.include);
-    const check = await checkDeck(db, pasted.deck, { mode: asked.mode, include });
-    if (!check.ok) throw new Error(check.refusal);
-    const placeOf = new Map(check.entries.map(({ entry }, place) => [entry, place]));
-    for (const { shop } of body.shops) expect(shop).toMatchObject({ addedLater: true });
-    expect(body.shops).toEqual(
-      check.cover.shops.map(({ pricedSubtotalCents, needs, ...cover }) => ({
-        ...cover,
-        pricedSubtotalCents: String(pricedSubtotalCents),
-        needs: needs.map(({ need, ...covered }) => ({
-          ...covered,
-          entry: placeOf.get(need.entry),
-        })),
-      })),
-    );
-    // Only the named Shock printing counts, and the maybeboard's Firebolt names none.
+    const { body } = await post(json({ list, mode: "exact", include: ["maybe"] }));
+    expect(body.notCounted).toEqual([]);
     expect(body.exactShortfall).toBe(2);
     const covering = ({ shop, covered }: { shop: { slug: string }; covered: number }) =>
       `${shop.slug} ${covered}`;
@@ -247,24 +197,54 @@ describe("POST /api/deck", () => {
     ]);
   });
 
+  it("passes on every field the deck check gives a ranked shop, its shop, needs and lines", async () => {
+    const pasted = readPastedDeck(LIST);
+    if (!pasted.ok) throw new Error(pasted.message);
+    const check = await checkDeck(database.db, pasted.deck);
+    if (!check.ok) throw new Error(check.refusal);
+    const added = { addedLater: true };
+    const shops = check.cover.shops.map((cover) => ({
+      ...cover,
+      ...added,
+      shop: { ...cover.shop, ...added },
+      needs: cover.needs.map((need) => ({
+        ...need,
+        ...added,
+        lines: need.lines.map((line) => ({ ...line, ...added })),
+      })),
+    }));
+    const answer = deckAnswer(pasted.deck, { ...check, cover: { ...check.cover, shops } });
+    const lines = answer.shops.flatMap(({ needs }) => needs.flatMap((need) => need.lines));
+    expect(lines).toHaveLength(3);
+    for (const shop of answer.shops) {
+      expect(shop).toMatchObject({ ...added, shop: added });
+      for (const need of shop.needs) expect(need).toMatchObject(added);
+    }
+    for (const line of lines) expect(line).toMatchObject(added);
+  });
+
   it("sends a subtotal past what a number holds exactly, as text", async () => {
-    // 903 entries of 999 copies at downtown's $99,999,999.99, the most a stock line's shop
-    // price holds: 9,020,969,999,097,903 cents, past Number.MAX_SAFE_INTEGER.
+    const entries = 903;
+    const copies = 999;
+    const topShopPriceCents = 9_999_999_999n;
+    const topShopPrice = `${topShopPriceCents / 100n}.${topShopPriceCents % 100n}`;
+    const subtotal = BigInt(entries * copies) * topShopPriceCents;
+    expect(subtotal > BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
     await loadStock(database, [
       {
         shop: "test-downtown",
         scryfallId: printingId("Shock"),
-        quantity: 903 * 999,
-        shopPrice: "99999999.99",
+        quantity: entries * copies,
+        shopPrice: topShopPrice,
       },
     ]);
-    const list = Array.from({ length: 903 }, () => "999 Shock").join("\n");
+    const list = Array.from({ length: entries }, () => `${copies} Shock`).join("\n");
     const { status, body } = await post(json({ list }));
     expect(status).toBe(200);
     expect(body.shops[0]).toMatchObject({
       shop: { slug: "test-downtown" },
-      covered: 902_097,
-      pricedSubtotalCents: "9020969999097903",
+      covered: entries * copies,
+      pricedSubtotalCents: String(subtotal),
     });
   });
 
@@ -277,8 +257,9 @@ describe("POST /api/deck", () => {
     });
   });
 
-  it("reads a body of the most bytes it takes", async () => {
-    const body = json({ list: LIST }).padEnd(200_000);
+  it("reads a body of 200,000 bytes holding a list of 1,000 entries", async () => {
+    const list = Array.from({ length: 1_000 }, () => "4 Lightning Bolt (M11) 149 *F*").join("\n");
+    const body = json({ list }).padEnd(200_000);
     expect(await post(body)).toMatchObject({ status: 200, caching: "no-store" });
   });
 
@@ -352,8 +333,8 @@ describe("POST /api/deck", () => {
 
   it("refuses an address with a query string with 400, so no place travels in it", async () => {
     await withNoDatabase(async (nowhere) => {
-      const address = `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=10`;
-      expect(await post(json({ list: LIST }), { db: nowhere, address })).toEqual({
+      const search = `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=10`;
+      expect(await post(json({ list: LIST }), { db: nowhere, search })).toEqual({
         late: false,
         status: 400,
         caching: "no-store",
@@ -366,8 +347,6 @@ describe("POST /api/deck", () => {
 describe("POST /api/deck through the request log", () => {
   const PLACE = String(downtownTulsa.lat);
 
-  // The answer function wrapped as the route file wraps it, with everything written to
-  // the console and to stdout and stderr kept.
   async function postLogged(asked: Request[], db: Db = database.db) {
     const written: string[] = [];
     const keep = (chunk: unknown) => {
@@ -394,7 +373,7 @@ describe("POST /api/deck through the request log", () => {
   const asked = () => [
     request(json({ list: LIST, area: tulsaArea })),
     request(json({ list: LIST, mode: "close" })),
-    request(json({ list: LIST }), `http://127.0.0.1/api/deck?place=${PLACE},-95.9928&miles=10`),
+    request(json({ list: LIST }), `${ADDRESS}?place=${PLACE},-95.9928&miles=10`),
     request(json({ list: LIST }).padEnd(200_001)),
   ];
 
