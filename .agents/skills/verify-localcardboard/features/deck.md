@@ -1,11 +1,12 @@
 # Deck check
 
-A player brings a deck list, pasted as text or read from a saved Moxfield deck, and checks it. Local Cardboard lists the entries it counted and how it found each card, then ranks the counted shops by how many of the deck's copies each has in stock, with the total shop price. Under each shop it can list the stock lines it took for each entry, each with its last updated time. A search area limits the counted shops and adds their distance. The site answers the same check as JSON at `POST /api/deck`.
+A player brings a deck list, pasted as text, read from a saved Moxfield deck or read from its Moxfield link, and checks it. Local Cardboard lists the entries it counted and how it found each card, then ranks the counted shops by how many of the deck's copies each has in stock, with the total shop price. Under each shop it can list the stock lines it took for each entry, each with its last updated time. A search area limits the counted shops and adds their distance. The site answers the same check as JSON at `POST /api/deck`.
 
 ## Sub-features
 
 - `deck-paste` reads a pasted deck list, by name or by set code and collector number, with a sideboard.
 - `deck-saved` reads a saved Moxfield deck file and leaves the maybeboard out unless asked.
+- `deck-link` reads a public or unlisted deck from its Moxfield link, with `--link` or as `link` in the body of `/api/deck`, and checks it as its deck list.
 - `deck-include` counts optional boards with `--include`.
 - `deck-exact` counts only the exact printings a list names, with `--mode exact`.
 - `deck-area` limits the counted shops to a search area and shows their distance.
@@ -16,13 +17,15 @@ A player brings a deck list, pasted as text or read from a saved Moxfield deck, 
 - `deck-route` answers a pasted deck list posted as JSON to `/api/deck`, with the search area in the body, never kept.
 - `deck-route-refused` refuses a body over 200,000 bytes with 413, and a wrong body or any query string with 400.
 - `deck-route-busy` answers `busy` with 503 at once while 40 deck checks run or wait, with `Retry-After: 1` and `no-store`.
+- `deck-route-link-refused` answers a body with both `list` and `link`, or neither, or a link that is not a Moxfield deck's, with 400. A private or missing deck gets 404. Moxfield busy, paused or no `MOXFIELD_USER_AGENT` gets 503, with `Retry-After` when the pause has an end. Any other Moxfield trouble gets 502. Each holds the plain reason and `no-store`.
 
 ## How to get to it (user POV)
 
 - Run `npm run deck -- --paste <file>`, or `--paste -` to read the list from stdin.
 - Run `npm run deck -- --saved <Moxfield deck JSON file>`.
+- Run `npm run deck -- --link <Moxfield deck link>`. It needs `MOXFIELD_USER_AGENT` and calls Moxfield.
 - Add `--include maybe,tokens,planes,schemes`, `--mode exact`, `--place <latitude>,<longitude> --miles <n>`, or `--lines`.
-- Post `{"list": "<pasted deck list>"}` to `/api/deck` on the production site, with the optional `"mode": "exact"`, `"include": ["maybe"]` and `"area": {"place": {"lat": 36.154, "lng": -95.9928}, "miles": 10}`.
+- Post `{"list": "<pasted deck list>"}` to `/api/deck` on the production site, with the optional `"mode": "exact"`, `"include": ["maybe"]` and `"area": {"place": {"lat": 36.154, "lng": -95.9928}, "miles": 10}`. Post `{"link": "<Moxfield deck link>"}` in place of `list` to check a deck from its link.
 
 ## Driving it with lcb-verify
 
@@ -49,12 +52,15 @@ Preconditions:
   ```
 
   Run 50 at once: `$V run deck-flood -- sh -c 'seq 50 | xargs -P 50 -n 1 sh <run folder>/flood.sh'`. Beside it, send one post a second for 20 s with the same `curl` line. Expect every line to start with `200` or `503` and none to take 5 s or more. Expect each single post to get `200` within 1 s or `503` within 50 ms. In `web.log` a busy answer has `"status":503`, `"late":false` and an `"ms"` of 0 or 1. A check past its time limit has `"late":true`. During the flood, post the body with `curl -s -i` until one gets `HTTP/1.1 503 Service Unavailable`. Expect `cache-control: no-store`, `retry-after: 1` and `"refusal":"busy"`.
-- **Wrong flags.** Run `$V run deck-include-wrong -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include nope`. Expect exit 1 and `deck: --include takes maybe, tokens, planes, schemes, not "nope"`. Run `$V run deck-no-deck -- npm run -s deck`. Expect exit 1 and `deck: --saved or --paste names the deck to read`.
+- **Link with no user-agent.** Needs `$V launch --web`, then `$V web prod`, with `MOXFIELD_USER_AGENT` unset. Run `$V run deck-link-unset -- curl -s -i --data-binary '{"link":"https://moxfield.com/decks/abc123abc123"}' -H 'content-type: application/json' 'http://127.0.0.1:<port>/api/deck'`. Expect `HTTP/1.1 503 Service Unavailable`, `cache-control: no-store` and `"refusal":"unconfigured"`. Nothing is sent to Moxfield: on a fresh run `$V sql pace "SELECT count(*) FROM moxfield_pace"` prints 0. `grep -c '"route":"/api/deck"' <run folder>/web.log` counts the post, and `grep -ci moxfield <run folder>/web.log` and `grep -c abc123 <run folder>/web.log` print 0. A deck ID is 10 to 40 letters, digits, `-` or `_`, so `moxfield.com/decks/abc123` gets 400 with `"refusal":"bad-request"` before the user-agent is read.
+- **Moxfield link.** Sends three real calls to Moxfield, so it runs once and only with Ronny's go. A 429 or 403 pauses every link for 15 minutes. Export `MOXFIELD_USER_AGENT` and a public deck's link as `LINK` in the shell first, so no file holds either. Run `$V launch --web`, `$V web prod`, then `$V web start prod MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT"`, which keeps the value out of its output. Send links from the shell, never through `$V run`: its evidence file keeps each command and its output. Run `jq -n --arg link "$LINK" '{link: $link}' | curl -s -w '\n%{http_code}\n' --data-binary @- -H 'content-type: application/json' 'http://127.0.0.1:<port>/api/deck'`. Expect `200` with shops, and the same shops, copies covered and totals as that deck's list posted as `list`. Send the link of a deck that does not exist the same way. Expect `404` with `"refusal":"not-found-or-private"` and a plain reason. Run `eval "$($V env)"`, then `./node_modules/.bin/tsx src/lib/deck/command.ts --link "$LINK"` in the same shell, not `npm` or `npx`: they keep each command's arguments in `~/.npm/_logs`. Expect the same shops. `$V sql pace "SELECT blocked_until, last_reason FROM moxfield_pace"` shows no pause. From the shell, `grep -rl "${LINK##*/}" <run folder>` lists no file: neither `web.log` nor the evidence holds the deck ID. Write down only the statuses and whether the shops match.
+- **Wrong flags.** Run `$V run deck-include-wrong -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include nope`. Expect exit 1 and `deck: --include takes maybe, tokens, planes, schemes, not "nope"`. Run `$V run deck-no-deck -- npm run -s deck`. Expect exit 1 and `deck: --saved, --paste or --link names the deck to read`.
 
 ## Gotchas
 
 - A pasted printing is written `(DMR) 45`, with the collector number after the bracket. `(dmr 45)` reads as part of the name and gives `not found`.
-- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. Reading a deck from a Moxfield link needs the issued user-agent, and nothing but the tests calls it yet ([data sources](../../../../docs/agents/data-sources.md)).
+- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. `--link` and `link` call Moxfield with the issued user-agent, at most one call a second for the whole site ([data sources](../../../../docs/agents/data-sources.md)). A link waits for Moxfield before it takes one of the 40 deck check places.
+- No link, deck ID or deck is logged or kept. The request log holds only the route, the status, the time taken and whether it was late.
 - `--parse-only` prints the counted entries without checking stock or opening the database.
 - Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
 - Check `/api/deck` on the production site only. The dev site's own request log prints each address.
