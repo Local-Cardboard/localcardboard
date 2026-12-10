@@ -9,6 +9,7 @@ import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { daemonServed, describeSearchConfig, nearestRankPercentile } from "./suggest-bench";
 
+const STATS_REPLY = 1;
 export const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const BROAD = [
   "t:creature",
@@ -93,9 +94,8 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
   const medians = perText
     .filter((times) => times.length > 0)
     .map((times) => nearestRankPercentile({ times }, 50));
-  // The first stats call is itself one of the daemon's replies.
   const replies =
-    servedBefore === null || servedAfter === null ? null : servedAfter - servedBefore - 1;
+    servedBefore === null || servedAfter === null ? null : servedAfter - servedBefore - STATS_REPLY;
   return { medians, errors, timedOut, refused, noCards, replies };
 }
 

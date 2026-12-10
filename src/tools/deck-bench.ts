@@ -10,7 +10,6 @@ import { ms, percentiles, readJit, TULSA, wholeNumber } from "./search-bench";
 
 const DECKS = ["deck-16.txt", "deck-65.txt", "deck-300.txt"];
 
-// One at a time for a number of checks, or many at once until a deadline.
 type Pace = { atOnce: 1; runs: number } | { atOnce: number; seconds: number };
 
 interface Timed {
