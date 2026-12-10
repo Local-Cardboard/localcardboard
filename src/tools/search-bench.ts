@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { rows, type Db } from "@/db/query";
+import { readsBefore, rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
 import { readSearchList, type ListedSearch } from "@/db/search/side-by-side";
 import { getSearchDaemon } from "@/lib/env";
@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/error-message";
 import { daemonServed, describeSearchConfig, nearestRankPercentile } from "./suggest-bench";
 
 const STATS_REPLY = 1;
+const JIT_READ_MS = 10_000;
 export const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const BROAD = [
   "t:creature",
@@ -57,8 +58,11 @@ async function readLists(): Promise<List[]> {
   ];
 }
 
+// readsBefore sets jit for each timed read, whatever the database says. So read jit
+// through readsBefore too, and the label says what the timed reads ran with.
 export async function readJit(db: Db): Promise<string> {
-  const [setting] = await rows<{ jit: string }>(db, sql`SHOW jit`);
+  const read = readsBefore(db, performance.now() + JIT_READ_MS);
+  const [setting] = await read((tx) => rows<{ jit: string }>(tx, sql`SHOW jit`));
   return setting!.jit;
 }
 
@@ -152,7 +156,7 @@ async function main(): Promise<number> {
         `${timed.timedOut} timed out`,
         `${timed.refused} refused`,
         `${timed.noCards} with no cards`,
-        `jit ${jit}`,
+        `jit ${jit} in Postgres reads`,
         answeredBy(timed),
       ];
       console.log(cells.join(", "));

@@ -81,6 +81,7 @@ pub fn build(options: &Options) -> Result<Report> {
     let _lock = format::lock(&options.out)?;
     let mut client = db::connect(&options.db)?;
     let mut transaction = db::read_only(&mut client)?;
+    let built = db::read_time(&mut transaction)?;
     let time_zone: String = transaction
         .query_one("SELECT current_setting('TimeZone')", &[])?
         .get(0);
@@ -174,7 +175,6 @@ pub fn build(options: &Options) -> Result<Report> {
     drop(client);
     lap(&mut phases, "taggings_and_names");
 
-    let built = format::now_ms();
     let stock = *gathered
         .stock
         .take()

@@ -1,0 +1,14 @@
+# The rehearsal box: Ubuntu 26.04 with systemd as PID 1, the way a Vultr server boots.
+# box.sh builds it on `up`. See docs/agents/server.md.
+FROM docker.io/library/ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    systemd systemd-sysv dbus ca-certificates nftables procps iproute2 curl openssh-server \
+  && apt-get clean \
+  && rm -rf /var/lib/apt/lists/*
+# The base image keeps a package from starting its service at install. A real server
+# starts it, so the box does too.
+RUN rm -f /usr/sbin/policy-rc.d
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

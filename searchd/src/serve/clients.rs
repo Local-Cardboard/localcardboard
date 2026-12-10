@@ -422,9 +422,11 @@ impl Clients {
                 json_out::str(&mut out, loaded.generation().as_str().as_bytes());
                 write!(
                     out,
-                    ",\"queueLen\":{},\"maxQueue\":{}",
+                    ",\"queueLen\":{},\"maxQueue\":{},\"builtAtMs\":{},\"stockAtMs\":{}",
                     self.pool.queued(),
-                    self.state.max_queue
+                    self.state.max_queue,
+                    json_ms(loaded.built_at_ms),
+                    json_ms(loaded.stock_at_ms),
                 )
                 .unwrap();
             }
@@ -506,4 +508,9 @@ impl Clients {
             Err(_) => client.broken = true,
         }
     }
+}
+
+/// A time in ms as JSON, or null when the snapshot doesn't have it.
+fn json_ms(ms: Option<i64>) -> String {
+    ms.map_or_else(|| "null".to_owned(), |ms| ms.to_string())
 }
