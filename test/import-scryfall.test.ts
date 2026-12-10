@@ -885,7 +885,7 @@ describe("failures", () => {
   const [front] = reversible.card_faces;
   const tooBig = 2_147_483_648;
 
-  it("skips printings with invalid IDs, sides, dates, or missing picture links as odd records, and loads the rest", async () => {
+  it("skips printings with invalid IDs, sides, dates, lists, or missing picture links as odd records, and loads the rest", async () => {
     const odd = [
       syntheticPrinting(1, { tcgplayer_id: tooBig }),
       syntheticPrinting(2, { tcgplayer_etched_id: tooBig }),
@@ -904,6 +904,10 @@ describe("failures", () => {
           },
         ],
       }),
+      // A null list the lookup columns can't read: counting null artists would fail every
+      // printing's insert, and null faces would empty the rules text.
+      syntheticPrinting(7, { artist_ids: null }),
+      syntheticPrinting(8, { card_faces: null }),
     ];
     const problems = [
       /^tcgplayer_id: /,
@@ -912,6 +916,8 @@ describe("failures", () => {
       /^released_at: /,
       /^image_uris\.grid: /,
       /^card_faces\.1\.image_uris\.display: /,
+      /^artist_ids: /,
+      /^card_faces: /,
     ];
     const result = await load(fakeScryfall({ lines: [...fixtureLines, ...odd] }));
     expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
