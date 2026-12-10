@@ -20,13 +20,12 @@ export async function answerSearch(
   timeLimitMs = TIME_LIMIT_MS,
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
-  if (typeof asked === "string") return answer(400, { error: asked }, false);
+  if ("error" in asked) return answer(400, asked, false);
   const found = await searchWithTimeLimit(db, asked, timeLimitMs);
   return answer(200, found, !found.ok && found.refusal === "timed-out");
 }
 
-// The search the address asks for, or what is wrong with the address.
-function readRequest(params: URLSearchParams): SearchRequest | string {
+function readRequest(params: URLSearchParams): SearchRequest | { error: string } {
   const given = (name: string) => params.get(name) ?? undefined;
   try {
     return {
@@ -36,7 +35,7 @@ function readRequest(params: URLSearchParams): SearchRequest | string {
       area: readArea(given("place"), given("miles"), ""),
     };
   } catch (error) {
-    return errorMessage(error);
+    return { error: errorMessage(error) };
   }
 }
 
