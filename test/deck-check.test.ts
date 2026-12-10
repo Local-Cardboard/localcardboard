@@ -10,9 +10,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
+import { writtenCards } from "@/db/written-cards";
 import { checkDeck, type DeckCheck, type DeckCheckOptions } from "@/lib/deck/check";
 import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
+import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import {
@@ -96,6 +98,44 @@ async function checked(options: DeckCheckOptions = {}, db: Db = database.db, lis
   if (!check.ok) throw new Error(check.refusal);
   return check;
 }
+
+function pasted(text: string): DeckList {
+  const read = readPastedDeck(text);
+  if (!read.ok) throw new Error(read.message);
+  return read.deck;
+}
+
+interface PlanNode {
+  "Relation Name"?: string;
+  "Function Name"?: string;
+  "Actual Rows": number;
+  "Actual Loops": number;
+  Plans?: PlanNode[];
+}
+
+// How many entries a deck's cards are looked up for, and how many times the lookups read
+// card printings, as Postgres counts them while it runs the statement.
+async function lookupWork({ entries }: DeckList) {
+  const [explained] = await database.rows<{ "QUERY PLAN": unknown }>(
+    sql`EXPLAIN (ANALYZE, FORMAT JSON) ${writtenCards(entries)}`,
+  );
+  const plan = explained!["QUERY PLAN"];
+  const [{ Plan }] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [{ Plan: PlanNode }];
+  const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
+  const sum = (of: (node: PlanNode) => number) =>
+    nodes(Plan).reduce((total, node) => total + of(node), 0);
+  return {
+    lookups: sum((node) =>
+      node["Function Name"] === "jsonb_to_recordset"
+        ? node["Actual Rows"] * node["Actual Loops"]
+        : 0,
+    ),
+    printingReads: sum((node) =>
+      node["Relation Name"] === "card_printing" ? node["Actual Loops"] : 0,
+    ),
+  };
+}
+
 const covering = ({ cover }: Awaited<ReturnType<typeof checked>>) =>
   cover.shops.map(({ shop, covered }) => `${shop.slug} ${covered}`);
 const shopsCovering = async (options: DeckCheckOptions = {}) => covering(await checked(options));
@@ -273,6 +313,34 @@ describe("checking a deck", () => {
       ok: false,
       refusal: "timed-out",
     });
+  });
+
+  it("looks each different line up once, however often a paste repeats it", async () => {
+    const repeated = pasted(
+      Array.from({ length: 500 }, () => "1 Shock\n1 Lightning Bolt").join("\n"),
+    );
+    const merged = pasted("500 Shock\n500 Lightning Bolt");
+    expect(repeated.entries).toHaveLength(1_000);
+
+    const one = await checked({}, database.db, merged);
+    const many = await checked({}, database.db, repeated);
+    expect(many.entries.map(({ card }) => card)).toEqual(
+      Array.from({ length: 500 }, () => one.entries.map(({ card }) => card)).flat(),
+    );
+    const copiesCovered = ({ cover }: typeof one) =>
+      cover.shops.map(({ shop, covered, needs }) => [
+        shop.slug,
+        covered,
+        needs.flatMap(({ lines }) => lines).reduce((sum, { copies }) => sum + copies, 0),
+      ]);
+    expect(copiesCovered(many)).toEqual(copiesCovered(one));
+    expect(many.cover.exactShortfall).toBe(one.cover.exactShortfall);
+    expect(many.shopsLeftOut).toBe(one.shopsLeftOut);
+
+    // The 1,000 lines are 2 lookups, each reading card printings as often as the 2 lines do.
+    const manyWork = await lookupWork(repeated);
+    expect(manyWork.lookups).toBe(2);
+    expect(manyWork).toEqual(await lookupWork(merged));
   });
 });
 

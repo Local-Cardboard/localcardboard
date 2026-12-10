@@ -259,6 +259,20 @@ describe("importPrices", () => {
       expect(await storedPrices()).toEqual(before);
     });
 
+    it("fails when a download sends more than its file may hold", async () => {
+      const { fake, before } = await loaded();
+      nextBuild(fake, "2026-10-29");
+      // Meta.json is the smallest file, so a long version oversizes it cheaply.
+      fake.state.version = "5.3.0+".padEnd(64 * 1024, "0");
+      expect(await fail(fake)).toContain(
+        "https://mtgjson.com/api/v5/Meta.json: gave up after 4 tries " +
+          "(sent more than the 65536 bytes the file may hold)",
+      );
+      const [, failed] = await runs();
+      expect(failed?.status).toBe("failed");
+      expect(await storedPrices()).toEqual(before);
+    });
+
     it("fails when the file has no TCGplayer prices at all, even on the first run", async () => {
       const fake = fakeMtgjson({
         prices: priceLines.filter((line) => !line.includes("tcgplayer")),

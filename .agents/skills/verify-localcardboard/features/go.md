@@ -8,8 +8,8 @@ A player who follows a shop link goes through `/api/go?shop=<slug>`. The site an
 - `go-count` adds one `shop_click` row per player click, with `from` as its page and `printing` as its printing.
 - `go-page-none` stores a `from` outside `search`, `card`, `deck` and `shop` as no page.
 - `go-printing-none` stores a `printing` that is not a stored printing as no printing, and still counts the click.
-- `go-not-counted` forwards a crawler, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`) and a `HEAD` request, and counts none of them.
-- `go-unknown` answers an unknown or unlisted slug with `404` and `cache-control: no-store`, and counts nothing.
+- `go-not-counted` forwards a crawler, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`), a Next.js router fetch (`RSC: 1`) and a `HEAD` request, and counts none of them.
+- `go-unknown` answers an unknown or unlisted slug, or one with a NUL byte (`%00`), with `404` and `cache-control: no-store`, and counts nothing.
 - `go-path` gives each shop in `/api/shops` a `goPath`, `/api/go?shop=<slug>`.
 
 ## How to get to it (user POV)

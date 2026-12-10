@@ -9,6 +9,7 @@ import {
   nameWordAsMatched,
   phraseAsMatched,
   phraseCaseFolded,
+  phraseValueCaseFolded,
 } from "@/db/fold";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, flavorNameOf } from "@/db/schema";
@@ -74,7 +75,7 @@ function phraseCondition(read: string, matched: string): SQL {
   if (phrase === null) return sql`FALSE`;
   if (phrase.trim() === "") return sql`TRUE`;
   const folded = foldName(sql`${read}::text`);
-  const typed = phraseCaseFolded(sql`${phrase}::text`);
+  const typed = sql`${phraseValueCaseFolded(phrase)}::text`;
   const holds = (text: SQL) => sql`strpos(${phraseCaseFolded(text)}, ${typed}) > 0`;
   const inName = sql`(${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'
     AND ${holds(sql`${cardPrinting.name}`)})`;

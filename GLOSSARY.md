@@ -86,6 +86,9 @@ _Avoid_: stock item, listing (whether a shop is listed), inventory item
 A shop has a card, or one printing of it, in stock when it has a stock line for it with at least one copy, according to the latest stock the shop gave us.
 _Avoid_: available
 
+**Stock arrival**:
+One whole list of a shop's stock lines as it reached us, with the time it reached us. A newer arrival replaces the older one, and a stock line it leaves out is gone.
+
 **Last updated**:
 When the latest stock a shop gave us that holds a stock line reached us. Every line in it shares that time, whether or not it changed.
 _Avoid_: last changed

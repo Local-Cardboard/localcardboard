@@ -4,7 +4,7 @@ import type { Db } from "@/db/query";
 import { commandArgs, readArea } from "@/lib/command-args";
 import { tagId } from "@/lib/hidden-tag-file";
 import { idLine } from "@/lib/scryfall/search";
-import { everyBuiltListedValue } from "@/lib/search/words";
+import { everyWordSearch } from "@/lib/search/words";
 import {
   isKeptWarning,
   search,
@@ -145,9 +145,10 @@ export async function runSearchCommand(args: string[], { withDb, print }: Search
   const page = allPages ? 1 : Number(values.page);
   return withDb(async (db) => {
     if (values.each || values["every-word"]) {
-      const searches = values["every-word"] ? everyBuiltListedValue() : texts;
+      const searches = values["every-word"] ? everyWordSearch() : texts;
       let slow = 0;
       let refused = 0;
+      let noCards = 0;
       for (const text of searches) {
         const started = performance.now();
         const result = await search(db, { text, area, page, hiddenTags });
@@ -155,10 +156,15 @@ export async function runSearchCommand(args: string[], { withDb, print }: Search
         print(describeBriefly(text, result, ms));
         if (isSlow(result, ms)) slow += 1;
         if (!result.ok) refused += 1;
+        if (result.ok && result.total === 0) noCards += 1;
       }
       let unmatched = 0;
       if (values["every-word"]) {
-        print(`${searches.length} searches: ${slow} slow, ${refused} refused`);
+        // 0 cards doesn't fail the check, but a word that finds no card on the full card
+        // database is worth a look, so the count is printed (LCB-269).
+        print(
+          `${searches.length} searches: ${slow} slow, ${refused} refused, ${noCards} found 0 cards`,
+        );
         const missing = await landNamesMatchingNoCard(db);
         for (const { nickname, name } of missing) {
           print(`is:${nickname} lists "${name}", which matches no card`);
