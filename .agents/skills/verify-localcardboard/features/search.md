@@ -1,6 +1,6 @@
 # Card search
 
-A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards no shop has. Until a page runs full searches, the search command is the only entry point.
+A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards no shop has. The search command and the site's `/api/search` give the same answer.
 
 ## Sub-features
 
@@ -15,6 +15,7 @@ A player types a search in Scryfall's search syntax. Each card gets one line wit
 - `search-stock` lists the shops that have each card, and `include:unstocked` adds the cards no shop has.
 - `search-area` keeps only shops inside a search area, shows their distance, and lists them nearest first.
 - `search-shop` narrows to one shop with `shop:`, and says when that shop is outside the search area.
+- `search-endpoint` serves the same answer as JSON at `/api/search`, at most 175 cards a page, and never lets it be kept.
 
 ## How to get to it (user POV)
 
@@ -22,6 +23,7 @@ A player types a search in Scryfall's search syntax. Each card gets one line wit
 - Add `--page <n>` or `--page all` for other pages, and `--ids` for Scryfall IDs.
 - Run `npm run search -- --each '<search>' '<search>'` for one line per search.
 - Run `npm run search -- --place <latitude>,<longitude> --miles <n> '<search>'` for a search area.
+- Open `/api/search?q=<search>` on the site. Add `page`, `pageSize`, `place` and `miles` as the command's flags.
 
 ## Driving it with lcb-verify
 
@@ -29,6 +31,7 @@ Preconditions:
 
 - `$V doctor` exits 0, with printings above 100,000 and stock lines above 0.
 - Every step works the same with or without the daemon. Cite each evidence file's `search daemon:` line for the path that answered.
+- The endpoint steps need the production site from `$V web prod`. Read `<port>` from doctor's `prod site` line and `<run folder>` from its `run folder` line.
 
 - **Name word.** Run `$V search bolt`, then `$V search BOLT`. Both first lines give the same total and page count, such as `31 cards, page 1 of 1`. Run `$V search 'limdulsvault include:unstocked'`. Expect `1 card, page 1 of 1` and a `Lim-Dûl's Vault` line.
 - **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and one Lightning Bolt line. Exact names also match card faces, so the set restriction keeps this example to one card.
@@ -47,6 +50,9 @@ Preconditions:
 - **Area out of range.** Run `$V search --place 999,999 --miles 10 bolt`. Expect exit 1 and an error that starts `search: --place takes a latitude from -90 to 90 and a longitude from -180 to 180`. Run `$V search --place 36.154,-95.9928 --miles 0 bolt`. Expect exit 1 and `search: --miles takes a distance above 0, not 0`.
 - **One shop.** Run `$V search 'shop:dragonslayer-games-tulsa !"Sol Ring"'`. Expect at least one card line, and every line lists only `dragonslayer-games-tulsa`.
 - **Shop outside the area.** Run `$V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'`. Expect `0 cards` and `  shop:"board wipe": Board Wipe is 12.5 miles away, outside the 1-mile search area` under `Matches nothing:`.
+- **Endpoint.** Run `$V run endpoint-search -- curl -s -i 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&place=36.154,-95.9928&miles=30'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, `content-type: application/json`, and a body that starts `{"ok":true,"cards":[`. Its `"total"` is the total that `$V search --place 36.154,-95.9928 --miles 30 'lightning bolt'` prints.
+- **Endpoint page cap.** Run the same address with `&pageSize=5000` added. Expect `HTTP/1.1 400 Bad Request`, `cache-control: no-store`, and `{"error":"pageSize takes a whole number from 1 to 175, not 5000"}`.
+- **Endpoint log.** Run `$V run endpoint-log -- grep -c '"route":"/api/search"' <run folder>/web.log`. Expect one line per request. Run `$V run endpoint-log-text -- grep -c lightning <run folder>/web.log`. Expect `0`, as the log holds no typed text and no place.
 
 ## Gotchas
 
@@ -57,3 +63,4 @@ Preconditions:
 - Searches and their warnings share a five-second limit. Run a timed-out search again on its own before you report it.
 - A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
 - A count can differ from Scryfall's because the run's database holds an older day's cards. Compare on data loaded the same day before you call a difference a search bug.
+- `/api/search` answers a refusal, and a search that ran out of time, with `200` and `"ok":false`. Read `refusal`, not the status. Only a bad `page`, `pageSize`, `place` or `miles` gets `400`.
