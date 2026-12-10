@@ -23,6 +23,7 @@
     "import:prices": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/prices.ts",
     "import:tags": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/tags.ts",
     "import:shops": "tsx src/imports/shops.ts",
+    "import:stock": "tsx src/imports/stock.ts",
     "search": "tsx src/db/search/command.ts",
     "suggest": "tsx src/db/search/suggest-command.ts",
     "deck": "tsx src/lib/deck/command.ts",

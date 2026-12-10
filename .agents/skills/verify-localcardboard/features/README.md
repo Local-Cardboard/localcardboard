@@ -46,3 +46,4 @@ Keep implementation detail out of the map. Name only player paths, stable handle
 - [Shops](./shops.md): the counted shops at `/api/shops`, with address, hours, phone and website, the search area, and the 400 for a bad one.
 - [Shop links](./go.md): `/api/go`, which forwards a player to a listed shop's website and counts the click, and what it forwards without counting.
 - [Health](./health.md): `/api/health`, which says whether Postgres and the search daemon answer and which path answers searches, and answers 503 when Postgres can't be read.
+- [Stock import](./stock-import.md): `npm run import:stock`, which loads one shop's stock arrival from a file, dated by the file's modified time, and records one import run.
