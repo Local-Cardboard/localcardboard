@@ -62,9 +62,10 @@ async function get(search: string, db: Db = database.db) {
 
 const area = (miles: number) => `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=${miles}`;
 
-function asAnswered(entry: ShopEntry): ShopDetails & NoStockYet {
+function asAnswered(entry: ShopEntry): ShopDetails & NoStockYet & { goPath: string } {
   return {
     slug: entry.slug,
+    goPath: `/api/go?shop=${entry.slug}`,
     name: entry.name,
     street: entry.street,
     city: entry.city,
