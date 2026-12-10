@@ -397,6 +397,8 @@ const finishOrder = inListOrder(finishes, sql`line.finish`);
 const conditionOrder = inListOrder(conditions, sql`line.condition`);
 const cardStockOrder = sql`${countedShopOrder}, line.set_code, line.collector_number,
   ${finishOrder}, ${conditionOrder}, line.lang`;
+const lastUpdatedText = sql`to_char(line.updated_at AT TIME ZONE 'UTC',
+  'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 // @internal Only tests read one card's stock with it, since the pages moved to their own repo.
 export async function cardStock(
@@ -406,8 +408,7 @@ export async function cardStock(
 ): Promise<CardStockLine[]> {
   const columns = sql`line.scryfall_id::text AS scryfall_id, line.finish, line.condition,
     line.lang, line.quantity, line.shop_price::text AS shop_price,
-    to_char(line.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_updated,
-    counted.found::text AS shop`;
+    ${lastUpdatedText} AS last_updated, counted.found::text AS shop`;
   const lines = countingLines(isOfCard(cardKey), area, columns);
   const found = await rows<{
     scryfall_id: string;
@@ -444,6 +445,7 @@ export interface CopiesAtShop {
   // Null when the shop gives no price. A whole number, read as float8: the column takes
   // shop prices past an integer's range in cents.
   shopPriceCents: number | null;
+  lastUpdated: Date;
 }
 
 const MOST_CARDS_STOCK_LINES = 20_000;
@@ -473,7 +475,7 @@ export function cardsStockJson(
   const columns = sql`counted.slug AS shop, line.card_key::text AS card_key,
     line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
     line.condition, line.lang, line.quantity,
-    (line.shop_price * 100)::float8 AS shop_price_cents,
+    (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
     row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
   const lines = countingLines(isOfCards(cardKeys), area, columns);
   const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
@@ -490,6 +492,7 @@ export function cardsStockJson(
       lang: string;
       quantity: number | null;
       shop_price_cents: number | null;
+      last_updated: string;
     }[];
     const cut = found[most]?.shop;
     const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
@@ -504,6 +507,7 @@ export function cardsStockJson(
       lang: line.lang,
       quantity: line.quantity,
       shopPriceCents: line.shop_price_cents,
+      lastUpdated: new Date(line.last_updated),
     }));
     return { copies, firstShopLeftOut: cut ?? null };
   };

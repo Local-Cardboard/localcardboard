@@ -116,6 +116,7 @@ function coverAtShop<S extends Shop>(
         condition,
         lang,
         shopPriceCents,
+        lastUpdated: copies.line.lastUpdated,
         copies: taken,
       });
       if (shopPriceCents === null) unpricedCopies += taken;

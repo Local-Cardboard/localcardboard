@@ -623,11 +623,20 @@ describe("last updated (decision 80)", () => {
         line.shop.slug,
         line.lastUpdated.toISOString(),
       ]);
-    expect(await lastUpdated("Firebolt")).toEqual([
+    const lastUpdatedForDeck = async (name: string) =>
+      (await cardsStock(database.db, [cardKey(name)])).copies.map((line) => [
+        line.shop,
+        line.lastUpdated.toISOString(),
+      ]);
+    const fireboltTimes = [
       ["test-downtown", "2026-11-03T08:00:00.000Z"],
       ["test-midtown", "2026-11-01T09:30:00.000Z"],
-    ]);
-    expect(await lastUpdated("Shock")).toEqual([["test-downtown", "2026-11-03T08:00:00.000Z"]]);
+    ];
+    const shockTimes = [["test-downtown", "2026-11-03T08:00:00.000Z"]];
+    expect(await lastUpdated("Firebolt")).toEqual(fireboltTimes);
+    expect(await lastUpdated("Shock")).toEqual(shockTimes);
+    expect(await lastUpdatedForDeck("Firebolt")).toEqual(fireboltTimes);
+    expect(await lastUpdatedForDeck("Shock")).toEqual(shockTimes);
   });
 });
 
@@ -845,6 +854,7 @@ describe("a set of cards' stock, for checking a deck", () => {
       condition: string,
       quantity: number | null,
       shopPriceCents: number | null,
+      lastUpdated: string,
     ) => ({
       shop,
       cardKey: cardKey("Shock"),
@@ -856,12 +866,15 @@ describe("a set of cards' stock, for checking a deck", () => {
       condition,
       quantity,
       shopPriceCents,
+      lastUpdated: new Date(lastUpdated),
     });
+    const downtownArrived = "2026-11-03T08:00:00Z";
+    const midtownArrived = "2026-11-03T08:01:00Z";
     expect(await cardsStock(database.db, keys)).toEqual({
       copies: [
-        shockLine("test-downtown", "nonfoil", "lightly_played", 3, 80),
-        shockLine("test-downtown", "foil", "near_mint", null, null),
-        shockLine("test-midtown", "nonfoil", "near_mint", 1, 9_999_999_999),
+        shockLine("test-downtown", "nonfoil", "lightly_played", 3, 80, downtownArrived),
+        shockLine("test-downtown", "foil", "near_mint", null, null, downtownArrived),
+        shockLine("test-midtown", "nonfoil", "near_mint", 1, 9_999_999_999, midtownArrived),
       ],
       firstShopLeftOut: null,
     });
