@@ -22,8 +22,7 @@ afterEach(() => {
 
 const request = (path: string) => new Request(`http://127.0.0.1${path}`);
 
-// A stand-in handler that takes `ms` of the fake clock before it answers.
-const taking = (ms: number, answer: () => Answer) => async (): Promise<Answer> => {
+const answerAfter = (ms: number, answer: () => Answer) => async (): Promise<Answer> => {
   vi.advanceTimersByTime(ms);
   return answer();
 };
@@ -40,7 +39,7 @@ describe("logged", () => {
     const response = Response.json({}, { status: 404, headers: { "Cache-Control": "no-store" } });
     const handle = logged(
       "/api/suggest",
-      taking(7.4, () => ({ response, late: false })),
+      answerAfter(7.4, () => ({ response, late: false })),
     );
 
     expect(await handle(request(`/api/suggest?q=${encodeURIComponent(TYPED)}`))).toBe(response);
@@ -55,7 +54,7 @@ describe("logged", () => {
   it.each([true, false])("logs late %j as the handler marks its answer", async (late) => {
     const handle = logged(
       "/api/suggest",
-      taking(0, () => ({ response: new Response(), late })),
+      answerAfter(0, () => ({ response: new Response(), late })),
     );
 
     await handle(request("/api/suggest"));
@@ -67,7 +66,7 @@ describe("logged", () => {
     const broke = new Error("the database went away");
     const handle = logged(
       "/api/suggest",
-      taking(3, () => {
+      answerAfter(3, () => {
         throw broke;
       }),
     );
@@ -83,7 +82,7 @@ describe("logged", () => {
     const response = new Response();
     const handle = logged(
       "/api/suggest",
-      taking(1, () => ({ response, late: false })),
+      answerAfter(1, () => ({ response, late: false })),
     );
 
     await handle(request(`/api/elsewhere/?q=${encodeURIComponent(TYPED)}&deck=4%20Opt`));

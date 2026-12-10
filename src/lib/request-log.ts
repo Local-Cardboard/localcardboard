@@ -1,10 +1,5 @@
-// Every API route answers through `logged`, which writes one JSON line to stdout per
-// request. The line never holds the request's address, as its query string holds what
-// the player typed.
-
 export interface Answer {
   response: Response;
-  // True when the handler cut its answer short at its time limit.
   late: boolean;
 }
 
