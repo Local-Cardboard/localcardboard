@@ -10,7 +10,6 @@ import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
 const SLOTS = 32;
-const RETRY_AFTER_SECONDS = 1;
 
 // On globalThis, so Next's bundles share one count.
 const KEY = Symbol.for("localcardboard.deckSlots");
@@ -119,7 +118,7 @@ export async function answerDeck(db: Db, request: Request, timeLimitMs?: number)
   if (check === "busy") {
     const message = "Too many deck checks are waiting: try again in a second";
     const busy = answer(503, { refusal: "busy", message });
-    busy.response.headers.set("Retry-After", String(RETRY_AFTER_SECONDS));
+    busy.response.headers.set("Retry-After", "1");
     return busy;
   }
   if (!check.ok) {
