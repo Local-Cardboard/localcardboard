@@ -7,8 +7,8 @@ import {
   type StoredSchedule,
   type StoredWeeklyEvent,
 } from "@/lib/schedule";
-import type { ShopEntry } from "@/lib/shop-file";
-import { inArea, milesBetween, type Area } from "./geography";
+import { weekdays, type Hours, type ShopEntry, type WeeklyEventEntry } from "@/lib/shop-file";
+import { inArea, milesBetween, type Area, type LatLng } from "./geography";
 import { jsonObject, rows, type Db } from "./query";
 import { shop, shopWeeklyEvent } from "./schema";
 
@@ -114,6 +114,65 @@ export async function shopSchedule(db: Db, slug: string): Promise<Schedule | und
     .where(eq(shopWeeklyEvent.shopId, found.id))
     .orderBy(asc(shopWeeklyEvent.id));
   return fromStoredSchedule({ timeZone: found.timeZone, hours: found.hours, weeklyEvents });
+}
+
+export type ShopDetails = Pick<
+  ShopEntry,
+  "slug" | "name" | "street" | "city" | "state" | "postalCode" | "website" | "timeZone"
+> & {
+  phone: string | null;
+  location: LatLng;
+  scheduleCheckedOn: string | null;
+  hours: Hours | null;
+  weeklyEvents: WeeklyEventEntry[];
+  distanceMiles?: number;
+};
+
+type ShopDetailsJson = Omit<ShopDetails, keyof Schedule | "distanceMiles"> &
+  StoredSchedule & { distanceMiles: number | null };
+
+export function countedShopDetailsJson(filter: CountedShopFilter = {}): SQL {
+  const eventFields = Object.fromEntries(
+    Object.entries(storedEventFields).map(([key, column]) => [key, sql`${column}`]),
+  );
+  const weeklyEvents = sql`(SELECT COALESCE(json_agg(${jsonObject(eventFields)} ORDER BY ${shopWeeklyEvent.id}), '[]')
+    FROM ${shopWeeklyEvent} WHERE ${shopWeeklyEvent.shopId} = ${shop.id})`;
+  const details: Record<keyof ShopDetailsJson, SQL | Record<keyof LatLng, SQL>> = {
+    slug: sql`${shop.slug}`,
+    name: sql`${shop.name}`,
+    street: sql`${shop.street}`,
+    city: sql`${shop.city}`,
+    state: sql`${shop.state}`,
+    postalCode: sql`${shop.postalCode}`,
+    phone: sql`${shop.phone}`,
+    website: sql`${shop.website}`,
+    location: {
+      lat: sql`ST_Y(${shop.location}::geometry)`,
+      lng: sql`ST_X(${shop.location}::geometry)`,
+    },
+    scheduleCheckedOn: sql`${shop.scheduleCheckedOn}`,
+    timeZone: sql`${shop.timeZone}`,
+    hours: sql`${shop.hours}`,
+    weeklyEvents,
+    distanceMiles: sql`listed.distance_miles`,
+  };
+  return sql`(SELECT COALESCE(json_agg(${jsonObject(details)} ORDER BY listed.distance_miles, listed.slug), '[]')::text
+    FROM ${countedShops(filter)} AS listed JOIN ${shop} ON ${shop.id} = listed.id)`;
+}
+
+export function readShopDetails(json: string): ShopDetails[] {
+  return (JSON.parse(json) as ShopDetailsJson[]).map(
+    ({ timeZone, hours, weeklyEvents, distanceMiles, ...found }) => {
+      const schedule = fromStoredSchedule({ timeZone, hours, weeklyEvents });
+      const details = {
+        ...found,
+        timeZone,
+        hours: hours && (Object.fromEntries(weekdays.map((day) => [day, hours[day]])) as Hours),
+        weeklyEvents: schedule.weeklyEvents ?? [],
+      };
+      return distanceMiles === null ? details : { ...details, distanceMiles };
+    },
+  );
 }
 
 export type ShopLosses = {

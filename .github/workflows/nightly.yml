@@ -83,11 +83,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # JIT adds about 2 s to every search, which would outlast the timeout.
-      # The container's own psql matches its Postgres.
-      - name: Turn off JIT
-        run: docker exec "${{ job.services.postgres.id }}" psql -U ci -d ci -c "ALTER DATABASE ci SET jit = off"
-
       - name: Migrate database
         run: npm run db:migrate
 

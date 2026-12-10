@@ -158,6 +158,7 @@ describe("checking a deck", () => {
       slug: "test-midtown",
       name: "Test Midtown Cards",
       distanceMiles: expect.closeTo(5.5, 0),
+      noStockYet: false,
     });
   });
 
@@ -178,6 +179,33 @@ describe("checking a deck", () => {
       transaction.mockRestore();
       execute.mockRestore();
     }
+  });
+
+  it("ranks and marks a listed shop with no stock arrival, changing no order or count", async () => {
+    await loadShops(database.db, [
+      testShop("test-broken-arrow"),
+      testShop("test-hidden", { listed: false }),
+    ]);
+    const ranked = async () => {
+      const check = await checked();
+      const shops = check.cover.shops.map(({ shop, covered }) => [shop.slug, covered]);
+      const marked = check.cover.shops.filter(({ shop }) => shop.noStockYet);
+      return {
+        shops,
+        shopsLeftOut: check.shopsLeftOut,
+        marked: marked.map(({ shop }) => shop.slug),
+      };
+    };
+    const shops = [
+      ["test-downtown", 2],
+      ["test-oklahoma-city", 2],
+      ["test-broken-arrow", 0],
+      ["test-midtown", 0],
+    ];
+    expect(await ranked()).toEqual({ shops, shopsLeftOut: 0, marked: ["test-broken-arrow"] });
+    const arrival = { shop: "test-broken-arrow", source: "test", arrivedAt: new Date(), lines: [] };
+    await writeShopStock(database.db, arrival);
+    expect(await ranked()).toEqual({ shops, shopsLeftOut: 0, marked: [] });
   });
 
   it("ranks only the shops its stock read reached, and counts those left out", async () => {
@@ -372,6 +400,28 @@ describe("npm run deck", { timeout: 30_000 }, () => {
     });
     return out.trim().split("\n");
   };
+
+  it("says of a shop with no stock arrival that we do not have its stock yet, not that it covers none", async () => {
+    await loadShops(database.db, [testShop("test-broken-arrow")]);
+    const shopLines = async () => {
+      const printed = await deckPrints(["--paste", "-"], "2 Shock\n1 Lightning Bolt\n");
+      return printed.slice(printed.indexOf("Shops, most copies covered first:") + 1);
+    };
+    const covering = [
+      "  test-downtown: 2 of 3 copies, $2.00",
+      "    short: 1 of 2 Shock",
+      "  test-oklahoma-city: 2 of 3 copies, $2.00",
+      "    short: 1 Lightning Bolt",
+    ];
+    expect(await shopLines()).toEqual([
+      ...covering,
+      "  test-broken-arrow: we do not have its stock yet",
+      "  1 more counted shop covers none",
+    ]);
+    const arrival = { shop: "test-broken-arrow", source: "test", arrivedAt: new Date(), lines: [] };
+    await writeShopStock(database.db, arrival);
+    expect(await shopLines()).toEqual([...covering, "  2 more counted shops cover none"]);
+  });
 
   it("prints each shop's subtotal to the cent, past what a number holds", async () => {
     // 903 entries of 999 copies, all at downtown's $99,999,999.99, the most a stock
