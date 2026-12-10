@@ -99,7 +99,7 @@ export function describeSearchConfig(daemon: SearchDaemon | undefined = getSearc
   return `the search daemon at ${daemon.socket}, with ${fallback}`;
 }
 
-async function daemonServed(socket: string): Promise<number | null> {
+export async function daemonServed(socket: string): Promise<number | null> {
   const connection = new DaemonConnection(socket, () => undefined);
   try {
     const reply = await connection.call({ op: "stats" }, 1_000);
@@ -361,7 +361,7 @@ const lateAnswers = (run: Run) => run.outcomes.filter((outcome) => "late" in out
 const errorsOf = (run: Pick<Run, "outcomes">) =>
   run.outcomes.flatMap((outcome) => ("error" in outcome ? [outcome.error] : []));
 
-function nearestRankPercentile({ times }: Pick<Run, "times">, p: number): number {
+export function nearestRankPercentile({ times }: Pick<Run, "times">, p: number): number {
   const sorted = [...times].sort((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
 }
