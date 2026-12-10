@@ -11,7 +11,7 @@
 // That filing step is fileOnce. Another script can import it and file with its own labels.
 // It lives beside its workflow, not in src: it never runs in the app, and code in src/
 // may not call fetch directly (oxlint.config.ts), while the app's HTTP client only reads.
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
 
@@ -69,7 +69,7 @@ export function nameFailure(run: Run, jobs: Job[], read: Reader, only?: string):
   }
   const timedOut =
     job.conclusion === "timed_out" ||
-    (job.conclusion === "cancelled" && read.annotations(job.id).some((note) => TIMEOUT.test(note)));
+    (job.conclusion === "cancelled" && timeoutNoted(read, job.id));
   if (job.conclusion === "cancelled" && !timedOut) {
     return { file: false, reason: `${job.name} was cancelled before its timeout: ${job.html_url}` };
   }
@@ -95,6 +95,17 @@ export function nameFailure(run: Run, jobs: Job[], read: Reader, only?: string):
       sha: run.head_sha,
     },
   };
+}
+
+// Annotations GitHub won't hand over can't show that a newer run cancelled the job. The
+// callers skip a run cancelled as a whole, so a job cancelled on its own most likely hit
+// its timeout, and it's filed as one.
+function timeoutNoted(read: Reader, jobId: number): boolean {
+  try {
+    return read.annotations(jobId).some((note) => TIMEOUT.test(note));
+  } catch {
+    return true;
+  }
 }
 
 // A log GitHub won't hand over names no test, so the failure is filed by its step.
@@ -280,34 +291,76 @@ export const dryRun: Send = async (query, variables) => {
     : { issueCreate: { success: true, issue: { id: "", identifier: "LCB-?", url: "(dry run)" } } };
 };
 
-function gh(path: string, ...flags: string[]): string {
-  return execFileSync("gh", ["api", ...flags, path], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-    // A job's log can run to tens of megabytes.
-    maxBuffer: 256 * 1024 * 1024,
-  });
+// Each read of GitHub's records gets 30 s. The name job reads at most three times: the run,
+// its jobs, then one job's annotations or its log. So three stalled reads end in 90 s, well
+// inside the job's 3 minutes, and the file job still files. A read that runs out of time
+// fails like any other failed read, and the failure is named with what was read.
+const READ_MS = 30_000;
+
+type Exec = (
+  file: string,
+  args: string[],
+  options: ExecFileSyncOptionsWithStringEncoding,
+) => string;
+
+function gh(exec: Exec, path: string, ...flags: string[]): string {
+  try {
+    return exec("gh", ["api", ...flags, path], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      // A job's log can run to tens of megabytes.
+      maxBuffer: 256 * 1024 * 1024,
+      timeout: READ_MS,
+      // A stalled gh can't ignore SIGKILL, so the read ends on time.
+      killSignal: "SIGKILL",
+    });
+  } catch (error) {
+    console.log(
+      `::warning::Couldn't read ${path} from GitHub, so the failure is named with less detail: ${(error as Error).message}`,
+    );
+    throw error;
+  }
 }
 
-function name(env: NodeJS.ProcessEnv): void {
+function readJson<T>(exec: Exec, path: string): T | null {
+  try {
+    return JSON.parse(gh(exec, path)) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Names the failure in this run from GitHub's records, and hands it to the file job. */
+export function name(env: NodeJS.ProcessEnv, exec: Exec = execFileSync): Verdict {
   const runs = `repos/${env.GITHUB_REPOSITORY}/actions`;
-  const run = JSON.parse(gh(`${runs}/runs/${env.GITHUB_RUN_ID}`)) as Run;
-  const { jobs } = JSON.parse(
-    gh(
-      `${runs}/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT ?? 1}/jobs?per_page=100`,
-    ),
-  ) as { jobs: Job[] };
+  // Without GitHub's record of the run, the runner's variables name it. A called workflow
+  // gets its caller's, so GITHUB_WORKFLOW is the run's name and the title stays the same.
+  const run = readJson<Run>(exec, `${runs}/runs/${env.GITHUB_RUN_ID}`) ?? {
+    name: env.GITHUB_WORKFLOW ?? "",
+    html_url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
+    event: env.GITHUB_EVENT_NAME ?? "",
+    head_branch: env.GITHUB_REF_NAME ?? "",
+    head_sha: env.GITHUB_SHA ?? "",
+  };
+  // Without the run's jobs, the job the caller asked about is filed as failed, with no step.
+  const listed = readJson<{ jobs: Job[] }>(
+    exec,
+    `${runs}/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT ?? 1}/jobs?per_page=100`,
+  );
+  const jobs = listed?.jobs ?? [
+    { id: 0, name: env.JOB || "Unknown job", html_url: run.html_url, conclusion: "failure" },
+  ];
   const reader: Reader = {
     annotations: (id) =>
       (
         JSON.parse(
-          gh(`repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations?per_page=100`),
+          gh(exec, `repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations?per_page=100`),
         ) as {
           message: string;
         }[]
       ).map((annotation) => annotation.message),
     // Vitest colours its output, and gh refuses to print colour codes unless told to.
-    log: (id) => gh(`${runs}/jobs/${id}/logs`, "--allow-escape-sequences"),
+    log: (id) => gh(exec, `${runs}/jobs/${id}/logs`, "--allow-escape-sequences"),
   };
   const verdict = nameFailure(run, jobs, reader, env.JOB || undefined);
   const failure = verdict.file ? JSON.stringify(verdict.failure) : "";
@@ -321,6 +374,7 @@ function name(env: NodeJS.ProcessEnv): void {
       ? `Failure: ${verdict.failure.title}\n${failure}`
       : `Nothing to file. ${verdict.reason}`,
   );
+  return verdict;
 }
 
 async function file(env: NodeJS.ProcessEnv, dry: boolean): Promise<number> {
