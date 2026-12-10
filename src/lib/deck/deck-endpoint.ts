@@ -76,7 +76,9 @@ async function readJsonBody(request: Request): Promise<Body> {
       if (read.done) break;
       bytes += read.value.byteLength;
       if (bytes > MOST_BODY_BYTES) {
-        await reader.cancel();
+        // The cancel fails if the player left just now. The body is too large
+        // either way.
+        await reader.cancel().catch(() => {});
         return { kind: "too-large" };
       }
       chunks.push(read.value);

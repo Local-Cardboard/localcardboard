@@ -356,6 +356,21 @@ describe("POST /api/deck", () => {
     });
   });
 
+  it("answers 413 when the body stops just after it passes the cap", async () => {
+    const pastTheCap = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(200_001).fill(0x61));
+        controller.error(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+      },
+    });
+    expect(await post(pastTheCap)).toEqual({
+      late: false,
+      status: 413,
+      caching: "no-store",
+      body: { refusal: "too-large", message: "The deck check's body holds at most 200000 bytes" },
+    });
+  });
+
   it.each([
     ["not JSON", "4 Lightning Bolt"],
     ["Latin-1 text, not UTF-8", Buffer.from(json({ list: "1 Café" }), "latin1")],
