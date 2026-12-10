@@ -225,7 +225,11 @@ export async function runDeckCommand(args: string[], { withDb, readStdin, print 
     const covering = check.cover.shops.filter(({ covered }) => covered > 0);
     lines.push(`Shops, most copies covered first:`);
     for (const cover of covering) lines.push(...describeShop(cover, counted, values.lines));
-    const none = check.cover.shops.length - covering.length;
+    const notYet = check.cover.shops.filter(
+      ({ shop, covered }) => covered === 0 && shop.noStockYet,
+    );
+    for (const { shop } of notYet) lines.push(`  ${shop.slug}: we do not have its stock yet`);
+    const none = check.cover.shops.length - covering.length - notYet.length;
     if (none === 1) lines.push("  1 more counted shop covers none");
     if (none > 1) lines.push(`  ${none} more counted shops cover none`);
     if (check.shopsLeftOut > 0) {

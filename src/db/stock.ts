@@ -509,3 +509,15 @@ export function cardsStockJson(
   };
   return { json, read };
 }
+
+export type NoStockYet = { noStockYet: boolean };
+
+// The mark reads only stock arrivals, never the inventory route (decision 162).
+export const stockArrivals = {
+  json: sql`(SELECT COALESCE(json_agg(DISTINCT ${shop.slug}), '[]')::text
+    FROM ${stockArrival} JOIN ${shop} ON ${shop.id} = ${stockArrival.shopId})`,
+  mark<S extends { slug: string }>(json: string, shops: readonly S[]): (S & NoStockYet)[] {
+    const arrived = new Set(JSON.parse(json) as string[]);
+    return shops.map((found) => ({ ...found, noStockYet: !arrived.has(found.slug) }));
+  },
+};
