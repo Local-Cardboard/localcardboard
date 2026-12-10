@@ -30,7 +30,7 @@ jobs:
   # On a push to main it looks for a CI job on the merged PR's head that passed
   # on the exact tree that landed, against the main it landed on. On a hit the
   # ci job below is skipped: the same checks already passed on the same change.
-  # The same files on another main are a miss, as the change picks the audit
+  # The same files on another main are a miss, as the change picks the audits
   # and the search daemon's checks. It trusts only the Tested tree notice the ci
   # job writes last, which names the tree that job checked out and the main it
   # compared with, so a retargeted base, a rerun or the merge method can't make a hit.
@@ -161,7 +161,7 @@ jobs:
           fetch-depth: 0
 
       # No path filter on the workflow. Every change runs every step but the
-      # audit and the search daemon's checks, so a PR, docs-only included, runs the full
+      # audits and the search daemon's checks, so a PR, docs-only included, runs the full
       # suite before it reaches main. With no merge queue, a PR's own run is the only
       # one before it merges (decision 152). Main requires this check, so a
       # filter would stop it reporting on a PR the filter skips, and that PR
@@ -316,9 +316,10 @@ jobs:
       # workflow. Every push to main and every nightly run does. A new check
       # warns first (decision 152), so continue-on-error shows a finding as an
       # annotation and leaves the job green. Added Dec 10, 2026. It blocks after
-      # two clean weeks.
+      # two clean weeks. !cancelled() runs it even when a step before it failed,
+      # so a red nightly or push to main still shows what it found.
       - name: Rust advisories (warning)
-        if: github.event_name != 'pull_request' || steps.changes.outputs.rust_dependencies == 'true'
+        if: "!cancelled() && (github.event_name != 'pull_request' || steps.changes.outputs.rust_dependencies == 'true')"
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -374,8 +375,10 @@ jobs:
 
       # A copy of the ci job's step of the same name; change both together.
       # Without continue-on-error, a finding would turn main red and file a
-      # Linear issue on every hit while the check only warns.
+      # Linear issue on every hit while the check only warns. !cancelled() runs
+      # it even when bun audit failed.
       - name: Rust advisories (warning)
+        if: "!cancelled()"
         continue-on-error: true
         timeout-minutes: 2
         env:
