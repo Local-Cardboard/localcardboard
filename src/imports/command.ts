@@ -35,6 +35,17 @@ interface FileSteps<O extends Outcome> extends Printed<O> {
   run: (db: ImportDb, path: string) => Promise<Runs<O>>;
 }
 
+interface ShopFile {
+  shop: string;
+  path: string;
+  force: boolean;
+}
+
+// An import of one shop's file: a slug and a file, both required, with no default.
+interface ShopFileSteps<O extends Outcome> extends Printed<O> {
+  runForShop: (db: ImportDb, file: ShopFile) => Promise<Runs<O>>;
+}
+
 export async function runImportCommand<O extends Outcome>(
   name: string,
   steps: NightlySteps<O>,
@@ -45,10 +56,19 @@ export async function runImportCommand<O extends Outcome>(
 ): Promise<void>;
 export async function runImportCommand<O extends Outcome>(
   name: string,
-  steps: NightlySteps<O> | FileSteps<O>,
+  steps: ShopFileSteps<O>,
+): Promise<void>;
+export async function runImportCommand<O extends Outcome>(
+  name: string,
+  steps: NightlySteps<O> | FileSteps<O> | ShopFileSteps<O>,
 ): Promise<void> {
   try {
-    const runs = "defaultFile" in steps ? await runFile(steps) : await runNightly(steps);
+    const runs =
+      "runForShop" in steps
+        ? await runShopFile(steps)
+        : "defaultFile" in steps
+          ? await runFile(steps)
+          : await runNightly(steps);
     if (runs) report(name, runs, steps.print);
   } catch (error) {
     console.error(`${name}: ${errorMessage(error)}`);
@@ -90,6 +110,21 @@ async function runNightly<O extends Outcome>(steps: NightlySteps<O>) {
   }
   const flags = { force: values.force, allowMissing: values["allow-missing"] };
   return steps.run(connectForImport(), flags);
+}
+
+// A shop's file has a date, so it takes --force. It has no brake and no check yet.
+export const SHOP_FILE_FLAGS = {
+  force: { type: "boolean", default: false },
+} as const;
+
+async function runShopFile<O extends Outcome>(steps: ShopFileSteps<O>) {
+  const { values, positionals } = parseArgs({ options: SHOP_FILE_FLAGS, allowPositionals: true });
+  const [shop, path] = positionals;
+  if (positionals.length !== 2 || !shop || !path) {
+    const given = positionals.length === 0 ? "nothing" : positionals.join(" ");
+    throw new Error(`takes a shop's slug and one file, not: ${given}`);
+  }
+  return steps.runForShop(connectForImport(), { shop, path, force: values.force });
 }
 
 async function runFile<O extends Outcome>(steps: FileSteps<O>) {

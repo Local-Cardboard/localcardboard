@@ -46,6 +46,9 @@ jobs:
     name: Every word
     runs-on: blacksmith-2vcpu-ubuntu-2404
     # 146 s on this runner in the planted run (Nov 30, 2026), most of it the card file.
+    # Each word on include:unstocked (LCB-269) left the check's time about the same: 42 s
+    # before and 41 s after, run back to back on a dev machine's copy with no stock
+    # (Dec 10, 2026).
     timeout-minutes: 5
     env:
       # Throwaway credentials for the service container below; nothing real.

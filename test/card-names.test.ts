@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { CARD_NAME_INDEX_VERSION, cardName } from "@/db/card-names";
+import { CARD_NAME_INDEX_VERSION, cardName, refreshCardNames } from "@/db/card-names";
 import {
   cardNameIndex,
   cardNameMwkey,
@@ -57,7 +57,6 @@ const japaneseRing = editedLine(lineNamed("Sol Ring"), 10, {
 });
 
 const boltReprint = editedLine(lineNamed("Lightning Bolt"), 11, { set: "2xm" });
-const nullFacesBolt = editedLine(lineNamed("Lightning Bolt"), 17, { card_faces: null });
 const gameChanger = editedLine(lineNamed("Dockside Extortionist"), 12, { game_changer: true });
 
 // EDHREC ranks no basic land.
@@ -386,8 +385,14 @@ describe("card_name_index", () => {
     expect(await keyed(cardNameMwkey, KEY_KIND.nameDelete, "slring")).toEqual([[solRing]]);
   });
 
-  it("ignores a printing whose card_faces field is JSON null", async () => {
-    await load([nullFacesBolt]);
+  // The shape check now turns null faces away, but a printing stored before it did may
+  // still hold them.
+  it("ignores a stored printing whose card_faces field is JSON null", async () => {
+    await load([lineNamed("Lightning Bolt")]);
+    await database.rows(
+      sql`UPDATE ${cardPrinting} SET data = jsonb_set(data, '{card_faces}', 'null'::jsonb)`,
+    );
+    await refreshCardNames(database.db);
     expect((await indexed()).map(({ face }) => face)).toEqual(["Lightning Bolt"]);
   });
 
