@@ -331,28 +331,42 @@ describe("Scryfall client", () => {
 
   it("stops a download that sends more than its listed size, and never writes past it", async () => {
     const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
-    // A body that never ends: each read hands over 4 more bytes.
+    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    const path = join(dir, "a");
+    const onDisk = async () => (await stat(path).catch(() => undefined))?.size ?? 0;
+    // A body that never ends: each read hands over 4 more bytes. It waits until the bytes
+    // it sent before are on disk, so a chunk that passes the cap would land there too.
     let sent = 0;
-    const endless = () =>
-      new Response(
+    const endless = () => {
+      let given = 0;
+      let stopped = false;
+      return new Response(
         new ReadableStream({
-          pull: (body) => {
+          pull: async (body) => {
+            while (given > 0 && !stopped && (await onDisk()) !== given) {
+              await new Promise((done) => setImmediate(done));
+            }
+            if (stopped) return;
+            given += 4;
             sent += 4;
             body.enqueue(new TextEncoder().encode("abcd"));
           },
+          cancel: () => {
+            stopped = true;
+          },
         }),
       );
-    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    };
     try {
       const flood = scripted(Array.from({ length: 4 }, () => endless));
       const client = createHttpClient({ fetch: flood.fetch, sleep: async () => {} });
-      await expect(client.download(file, join(dir, "a"), { bytes: 10 })).rejects.toThrow(
+      await expect(client.download(file, path, { bytes: 10 })).rejects.toThrow(
         `${file}: gave up after 4 tries (sent more than the 10 bytes the file may hold)`,
       );
       expect(flood.calls).toHaveLength(4);
       // Each try stops reading a few chunks past the cap, so a loose cap fails here too.
       expect(sent).toBeLessThanOrEqual(4 * 64);
-      expect((await stat(join(dir, "a"))).size).toBeLessThanOrEqual(10);
+      expect(await onDisk()).toBe(8);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
