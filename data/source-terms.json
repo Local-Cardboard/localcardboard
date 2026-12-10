@@ -1,5 +1,5 @@
 {
-  "about": "Each data source's terms, with the date they were last read. Re-read them each quarter and change this file through a PR. A null lastRead waits for Ronny: only he can open that approval thread.",
+  "about": "Each data source's terms, with the date they were last read. Re-read them each quarter and change this file through a PR. A null lastRead waits for Ronny: the agent could not read that source's terms.",
   "sources": [
     {
       "source": "Scryfall",
@@ -15,13 +15,12 @@
     {
       "source": "MTGJSON",
       "terms": ["https://mtgjson.com/license/", "https://mtgjson.com/brand-assets/"],
-      "lastRead": null,
-      "whatChanged": "Public pages, read Dec 10, 2026: nothing changed. The license is still MIT. The brand assets page still asks that the assets stay unaltered and imply no endorsement. It calls a credit \"greatly appreciated, though it is not required\". Our credit stays, because the approval made it a condition.",
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing. Public pages, read Dec 10, 2026: the license is still MIT. The brand assets page still asks that the assets stay unaltered and imply no endorsement. It calls a credit \"greatly appreciated, though it is not required\". Approval thread, read Dec 10, 2026: MTGJSON's developer replied on Oct 19, 2026 and nothing has come since. The reply still asks for a credit to MTGJSON and TCGplayer, points to the brand assets page, and sees no limit on charging fees. Our credit stays, because the approval made it a condition.",
       "approval": {
         "approver": "MTGJSON's developer",
-        "date": "2026-10-27"
-      },
-      "needsRonny": "Open the approval thread, then set lastRead and add what changed in it, or 'nothing'."
+        "date": "2026-10-19"
+      }
     },
     {
       "source": "TCGplayer, through MTGJSON",
@@ -33,12 +32,12 @@
       "source": "Moxfield",
       "terms": ["https://moxfield.com/terms-of-service"],
       "lastRead": null,
-      "whatChanged": null,
+      "whatChanged": "Approval thread, read Dec 10, 2026: nothing changed. Moxfield's Director of Community approved on Nov 6, 2026 on four terms. We ask Moxfield for no help with the API. Moxfield data stays free for every player. We send at most one request a second. The user-agent stays a server secret. The terms page is still unread.",
       "approval": {
         "approver": "Moxfield's Director of Community",
         "date": "2026-11-06"
       },
-      "needsRonny": "Open the approval thread and the terms page, then set lastRead and whatChanged. The agent could not read the terms page: the web fetch got HTTP 403, and agents send Moxfield no requests."
+      "needsRonny": "Open the terms page, then set lastRead and add what changed on it. The agent could not read it: the web fetch got HTTP 403, and agents send Moxfield no requests."
     },
     {
       "source": "Wizards of the Coast Fan Content Policy",

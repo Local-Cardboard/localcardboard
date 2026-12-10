@@ -26,6 +26,7 @@ Moxfield allows at most one call a second and bans our IP for more. The user-age
 
 - Re-read each source's terms each quarter and record it in `data/source-terms.json` through a PR.
 - An agent reads the public pages, sets `lastRead` and writes `whatChanged`, or "Nothing".
-- The MTGJSON and Moxfield approvals are messages to Ronny. An agent cannot read them, so it leaves their `lastRead` as null for Ronny to set in review.
+- The MTGJSON and Moxfield approvals are emails to Ronny. An agent reads them only through Ronny's own mail connector. Without it, it leaves that `lastRead` as null for Ronny to set in review.
+- Never copy anything from the Moxfield thread beyond its four terms. It also holds the user-agent, which is a server secret.
 - Name each approver by role, never by name. Keep their contact out of the repository.
 - If review takes more than 7 days, re-read the public pages before Ronny approves.
