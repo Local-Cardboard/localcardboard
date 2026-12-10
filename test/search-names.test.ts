@@ -24,6 +24,7 @@ import {
   printingId,
   searchLine,
   searchLines,
+  suggestCardLines,
   tulsaArea,
 } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
@@ -227,6 +228,27 @@ describe("did you mean", () => {
   it("suggests nothing when the search finds cards, or nothing is close", async () => {
     expect(await suggestion("lightning bolt include:unstocked")).toBeUndefined();
     expect(await suggestion("xqzvw")).toBeUndefined();
+  });
+
+  // The bar is SUGGESTION_SIMILARITY, 0.5. `bonecrusher gaint` is 0.64 alike to
+  // Bonecrusher Giant. `brainstrom` is 0.47 alike to both Brainstorm and Brainstone, and
+  // `thrax` is 0.44 alike to Thrash, so a lower bar would suggest Brainstone and Thrash.
+  describe("the bar", () => {
+    const cards = ["Bonecrusher Giant // Stomp", "Brainstone", "Brainstorm", "Thrash // Threat"];
+    fixtures.also(async () => {
+      await loadPrintings(
+        database,
+        cards.map((name) => suggestCardLines.find((line) => JSON.parse(line).name === name)!),
+      );
+    });
+
+    it.each([
+      ["bonecrusher gaint", "Bonecrusher Giant"],
+      ["brainstrom", undefined],
+      ["thrax", undefined],
+    ])("suggests a name only when it is at least half alike: %j gives %j", async (text, name) => {
+      expect(await suggestion(text)).toBe(name);
+    });
   });
 
   // As on Scryfall.
