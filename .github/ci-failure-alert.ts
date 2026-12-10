@@ -8,6 +8,7 @@
 //   node .github/ci-failure-alert.ts file --dry-run prints the GraphQL, sends nothing
 // The name is the issue's title. While an issue with that title is open, the same failure
 // adds nothing: an issue is never a log that comments keep adding to (docs/agents/linear.md).
+// That filing step is fileOnce. Another script can import it and file with its own labels.
 // It lives beside its workflow, not in src: it never runs in the app, and code in src/
 // may not call fetch directly (oxlint.config.ts), while the app's HTTP client only reads.
 import { execFileSync } from "node:child_process";
@@ -122,6 +123,7 @@ function firstFailingTest(log: string, since: string | null): string | null {
 const LINEAR = "https://api.linear.app/graphql";
 const TEAM = "84f7db38-ff6d-42a0-a87a-40090dc41845"; // LCB
 const TRIAGE = "b909cdf1-b30b-47aa-ad31-e1c764eebe35"; // Triage
+// The CI alert's labels. Another script that files through fileOnce passes its own.
 const LABELS = [
   "6de5a7a3-fb5a-4334-82e4-b02f08a741b5", // Bug (Type)
   "10f0f46f-a69b-4044-989b-62e977d0765b", // tooling (Area)
@@ -141,23 +143,37 @@ const RELATE = `mutation Relate($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) { success }
 }`;
 
-type Issue = {
+export type Issue = {
   id: string;
   identifier: string;
   url: string;
   createdAt: string;
   state: { type: string };
 };
-type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
+export type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
 /** Files `failure` unless an open issue has its name, and says what it did. */
 export async function fileFailure(failure: Failure, send: Send): Promise<string> {
-  const issues = await search(failure.title, send);
+  return fileOnce(failure.title, LABELS, (before) => describe(failure, before), send);
+}
+
+/**
+ * Files one issue in LCB's Triage with `title` and `labels`, unless an open issue has that
+ * title, and says what it did. When closed issues have the title, the new one links to the
+ * newest of them. `writeDescription` writes the text from that closed issue, or from none.
+ */
+export async function fileOnce(
+  title: string,
+  labels: string[],
+  writeDescription: (before: Issue | undefined) => string,
+  send: Send,
+): Promise<string> {
+  const issues = await search(title, send);
   const open = issues.find((issue) => !CLOSED.includes(issue.state.type));
   if (open)
     return `${open.identifier} is open for this failure, so this run adds nothing: ${open.url}`;
   const [before] = issues.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return fileIssue(failure.title, describe(failure, before), before, send);
+  return fileIssue(title, labels, writeDescription(before), before, send);
 }
 
 async function search(title: string, send: Send): Promise<Issue[]> {
@@ -169,6 +185,7 @@ async function search(title: string, send: Send): Promise<Issue[]> {
 
 async function fileIssue(
   title: string,
+  labels: string[],
   description: string,
   before: Issue | undefined,
   send: Send,
@@ -176,7 +193,7 @@ async function fileIssue(
   const input = {
     teamId: TEAM,
     stateId: TRIAGE,
-    labelIds: LABELS,
+    labelIds: labels,
     title,
     description,
   };
@@ -256,7 +273,7 @@ export function linear(key: string, post: typeof fetch = fetch): Send {
 }
 
 // Prints each request instead of sending it, as if LCB had no issue by that name.
-const dryRun: Send = async (query, variables) => {
+export const dryRun: Send = async (query, variables) => {
   console.log(JSON.stringify({ query, variables }, null, 2));
   return query === SEARCH
     ? { issues: { nodes: [] } }
