@@ -6,7 +6,7 @@ import { checkDeck } from "@/lib/deck/check";
 import type { DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
-import { ms, percentiles, readJit, TULSA, wholeNumber } from "./search-bench";
+import { readJit, timesSummary, TULSA, wholeNumber } from "./search-bench";
 
 const DECKS = ["deck-16.txt", "deck-65.txt", "deck-300.txt"];
 
@@ -96,8 +96,7 @@ async function main(): Promise<number> {
       const answered = timed.times.length;
       const cells = [
         `${deck.entries.length} entries: ${answered} checks`,
-        answered > 0 ? percentiles(timed.times) : "no times",
-        answered > 0 ? `max ${ms(Math.max(...timed.times))}` : undefined,
+        timesSummary(timed.times),
         `${(answered / timed.seconds).toFixed(1)} checks a second`,
         `${timed.errors.length} errors`,
         `${timed.timedOut} timed out`,
@@ -105,7 +104,7 @@ async function main(): Promise<number> {
         `jit ${jit}`,
         "answered by Postgres (the deck check never asks the daemon)",
       ];
-      console.log(cells.filter((cell) => cell !== undefined).join(", "));
+      console.log(cells.join(", "));
       for (const error of timed.errors.slice(0, 3)) console.error(`  ${error}`);
     }
     return errors === 0 ? 0 : 1;

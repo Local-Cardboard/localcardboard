@@ -4,8 +4,9 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
-import { readSearchList } from "@/db/search/side-by-side";
+import { readSearchList, type ListedSearch } from "@/db/search/side-by-side";
 import { getSearchDaemon } from "@/lib/env";
+import { unclosedOf } from "@/lib/search/reader";
 import { errorMessage } from "@/lib/error-message";
 import { daemonServed, describeSearchConfig, nearestRankPercentile } from "./suggest-bench";
 
@@ -38,13 +39,20 @@ interface Timed {
   replies: number | null;
 }
 
+function searchText({ query, unique, includeExtras }: ListedSearch): string {
+  const words = [includeExtras ? "include:extras" : "", unique ? `unique:${unique}` : ""];
+  const options = words.filter(Boolean).join(" ");
+  if (options === "") return query;
+  return unclosedOf(query) ? `${options} ${query}` : `${query} ${options}`;
+}
+
 async function readLists(): Promise<List[]> {
   const read = (name: string) => readFile(new URL(name, import.meta.url), "utf8");
   const names = (await read("./bench/card-names.txt")).split("\n").filter(Boolean);
   const syntax = readSearchList(await read("./side-by-side.txt"));
   return [
     { label: "card names", texts: names.map((name) => name.toLowerCase()) },
-    { label: "syntax", texts: syntax.map(({ query }) => query) },
+    { label: "syntax", texts: syntax.map(searchText) },
     { label: "broad", texts: BROAD },
   ];
 }
@@ -62,10 +70,13 @@ export function wholeNumber(flag: string, text: string): number {
   return number;
 }
 
-export const ms = (value: number) => `${value.toFixed(1)} ms`;
+const ms = (value: number) => `${value.toFixed(1)} ms`;
 
-export const percentiles = (times: number[]) =>
-  [50, 95, 99].map((p) => `p${p} ${ms(nearestRankPercentile({ times }, p))}`).join(", ");
+export function timesSummary(times: number[]): string {
+  if (times.length === 0) return "no times";
+  const at = (p: number) => ms(nearestRankPercentile({ times }, p));
+  return `p50 ${at(50)}, p95 ${at(95)}, p99 ${at(99)}, max ${at(100)}`;
+}
 
 async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
   const socket = getSearchDaemon()?.socket;
@@ -81,10 +92,9 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
       try {
         const result = await search(db, { text, area: TULSA, page: 1 });
         perText[place]!.push(performance.now() - started);
-        if (run > 0) continue;
         if (!result.ok && result.refusal === "timed-out") timedOut++;
-        else if (!result.ok) refused++;
-        else if (result.total === 0) noCards++;
+        else if (run === 0 && !result.ok) refused++;
+        else if (run === 0 && result.ok && result.total === 0) noCards++;
       } catch (error) {
         errors.push(`${JSON.stringify(text)}: ${errorMessage(error)}`);
       }
@@ -99,11 +109,13 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
   return { medians, errors, timedOut, refused, noCards, replies };
 }
 
-function answeredBy(timed: Timed): string {
-  if (!getSearchDaemon()) return "Postgres";
-  if (timed.replies === null) return "Postgres, the daemon was unreachable";
-  if (timed.replies === 0) return "Postgres, the daemon sent 0 replies";
-  return `the daemon, ${timed.replies} replies`;
+function answeredBy({ replies }: Timed): string {
+  const daemon = getSearchDaemon();
+  if (!daemon) return "answered by Postgres";
+  if (replies === null) return "the daemon was unreachable, so Postgres answered";
+  if (replies === 0) return "the daemon sent 0 replies, so Postgres answered";
+  if (daemon.fallback === "off") return `answered by the daemon, ${replies} replies`;
+  return `the daemon sent ${replies} replies`;
 }
 
 async function main(): Promise<number> {
@@ -114,6 +126,11 @@ async function main(): Promise<number> {
   try {
     const jit = await readJit(db);
     console.log(`search configured: ${describeSearchConfig()}`);
+    if (getSearchDaemon()?.fallback === "postgres") {
+      console.log(
+        "the daemon's replies count busy and error replies too; a fallback to Postgres warns on stderr",
+      );
+    }
     console.log(
       `times are each search's median over ${runs === 1 ? "1 run" : `${runs} runs`}, in the search area around Tulsa`,
     );
@@ -124,14 +141,13 @@ async function main(): Promise<number> {
       errors += timed.errors.length;
       const cells = [
         `${label}: ${texts.length} searches`,
-        percentiles(timed.medians),
-        `max ${ms(Math.max(...timed.medians))}`,
+        timesSummary(timed.medians),
         `${timed.errors.length} errors`,
         `${timed.timedOut} timed out`,
         `${timed.refused} refused`,
         `${timed.noCards} with no cards`,
         `jit ${jit}`,
-        `answered by ${answeredBy(timed)}`,
+        answeredBy(timed),
       ];
       console.log(cells.join(", "));
       for (const error of timed.errors.slice(0, 3)) console.error(`  ${error}`);
