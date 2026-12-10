@@ -29,6 +29,23 @@ describe("isCrawler", () => {
     ["Mastodon's link preview", "Mastodon/4.3.0 (http.rb/5.2.0; +https://mastodon.social/)"],
     ["Embedly's link preview", "Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)"],
     ["Iframely's link preview", "Iframely/1.3.1 (+https://iframely.com/docs/about)"],
+    [
+      "GoogleOther",
+      "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36 (compatible; GoogleOther)",
+    ],
+    ["Google's inspection tool", "Mozilla/5.0 (compatible; Google-InspectionTool/1.0;)"],
+    ["Google's AdSense crawler", "Mediapartners-Google"],
+    [
+      "Perplexity's fetcher",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)",
+    ],
+    ["curl", "curl/8.11.1"],
+    ["python-requests", "python-requests/2.32.3"],
+    [
+      "headless Chrome",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36",
+    ],
+    ["a robots.txt reader", "Mozilla/5.0 (+https://example.com/robots)"],
     ["an empty User-Agent", ""],
     ["a blank User-Agent", "   "],
     ["no User-Agent", null],
@@ -69,6 +86,18 @@ describe("isCrawler", () => {
     [
       "Instagram's in-app browser",
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 390.0.0.28.85 (iPhone15,2; iOS 18_6; en_US; en; scale=3.00; 1179x2556; 1)",
+    ],
+    [
+      "Facebook's in-app browser on a Cubot phone",
+      "Mozilla/5.0 (Linux; Android 11; CUBOT X30 Build/RP1A.200720.011; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/494.0.0.55.73;]",
+    ],
+    [
+      "an Android WebView on a Cubot KingKong",
+      "Mozilla/5.0 (Linux; Android 13; Cubot KingKong 7 Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36",
+    ],
+    [
+      "Instagram's in-app browser on a Cubot phone",
+      "Mozilla/5.0 (Linux; Android 11; CUBOT X30 Build/RP1A.200720.011; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36 Instagram 390.0.0.43.81 Android (30/11; 480dpi; 1080x2340; CUBOT; X30; X30; mt6771; en_US; 765432101)",
     ],
   ])("does not count %s as a crawler", (_, userAgent) => {
     expect(isCrawler(userAgent)).toBe(false);

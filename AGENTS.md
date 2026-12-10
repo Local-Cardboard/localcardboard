@@ -19,3 +19,4 @@ Task guides live in `docs/agents/`:
 - Imports: [database](docs/agents/database.md). Search syntax: [search words](docs/agents/search-words.md).
 - Tests: [testing](docs/agents/testing.md). Proving a change in the real app: the `verify-localcardboard` skill. Changing the search daemon's snapshots or fallback: the `verify-search-fallback` skill.
 - Pushing, reviewing or merging: [Git and CI](docs/agents/git.md).
+- The server, or proving server work on this machine: [server](docs/agents/server.md).

@@ -110,6 +110,19 @@ async function post(
 
 const json = (body: unknown) => JSON.stringify(body);
 
+// A body whose connection breaks after its first 50,000 bytes, as Next's body
+// stream does when the player closes the tab mid-upload.
+function cutOffBody() {
+  const start = new TextEncoder().encode(`{"list":"${"a".repeat(50_000 - 9)}`);
+  let pulls = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (pulls++ === 0) controller.enqueue(start);
+      else controller.error(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+    },
+  });
+}
+
 async function withNoDatabase(work: (db: Db) => Promise<void>) {
   const client = postgres("postgresql:///nowhere?host=/nonexistent", { max: 1 });
   try {
@@ -330,6 +343,32 @@ describe("POST /api/deck", () => {
     expect(await post(endless)).toMatchObject({ status: 413, caching: "no-store" });
     expect(cancelled).toBe(true);
     expect(sent).toBeLessThanOrEqual(200_000 + 2 * chunk.byteLength);
+  });
+
+  it("answers 499 no-store, asking the database nothing, when the body stops before its end", async () => {
+    await withNoDatabase(async (nowhere) => {
+      expect(await post(cutOffBody(), { db: nowhere })).toEqual({
+        late: false,
+        status: 499,
+        caching: "no-store",
+        body: { refusal: "left", message: "The body stopped before its end" },
+      });
+    });
+  });
+
+  it("answers 413 when the body stops just after it passes the cap", async () => {
+    const pastTheCap = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(200_001).fill(0x61));
+        controller.error(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+      },
+    });
+    expect(await post(pastTheCap)).toEqual({
+      late: false,
+      status: 413,
+      caching: "no-store",
+      body: { refusal: "too-large", message: "The deck check's body holds at most 200000 bytes" },
+    });
   });
 
   it.each([
@@ -622,6 +661,20 @@ describe("POST /api/deck through the request log", () => {
       expect(written).not.toContain(part);
     for (const part of [DECK_ID, "moxfield", "decks", "Fixture Test Deck", "link"])
       expect(written.toLowerCase()).not.toContain(part.toLowerCase());
+  });
+
+  it("logs a player who leaves while sending the body as 499, not 500, and prints no error", async () => {
+    await withNoDatabase(async (nowhere) => {
+      const { statuses, written } = await postLogged([request(cutOffBody())], nowhere);
+      expect(statuses).toEqual([499]);
+      expect(JSON.parse(written)).toEqual({
+        time: expect.any(String),
+        route: "/api/deck",
+        status: 499,
+        ms: expect.any(Number),
+        late: false,
+      });
+    });
   });
 
   it("writes nothing of the paste to the console", async () => {

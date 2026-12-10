@@ -21,3 +21,13 @@ Load TCGplayer's market price from MTGJSON only. Load no other price provider, b
 ## Moxfield
 
 Moxfield allows at most one call a second and bans our IP for more. The user-agent it issued is a server secret.
+
+## Terms re-reads
+
+- Re-read each source's terms each quarter and record it in `data/source-terms.json` through a PR.
+- An agent reads the public pages, sets `lastRead` and writes `whatChanged`, or "Nothing".
+- The MTGJSON and Moxfield approvals are emails to Ronny. An agent reads them only through Ronny's own mail connector. Without it, it leaves that `lastRead` as null for Ronny to set in review.
+- Never copy anything from the Moxfield thread beyond its four terms. It also holds the user-agent, which is a server secret.
+- Name each approver by role, never by name. Keep their contact out of the repository.
+- Moxfield's terms page answers agents with HTTP 403, and agents send Moxfield no requests. Ask Ronny to paste the page's text into the thread.
+- If review takes more than 7 days, re-read the public pages before Ronny approves.

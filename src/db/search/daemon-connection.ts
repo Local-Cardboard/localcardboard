@@ -2,6 +2,9 @@ import { connect, type Socket } from "node:net";
 
 const MAX_FRAME = 16 << 20;
 
+// The daemon reads each request with serde_json, which refuses JSON nested 128 levels deep.
+const MOST_NESTING = 127;
+
 export type Reply = Record<string, unknown> & {
   id: number;
   ok: boolean;
@@ -29,6 +32,10 @@ export class DaemonConnection {
   ) {}
 
   async call(body: Record<string, unknown>, waitMs: number): Promise<Reply> {
+    // The daemon's reply to a request it can't read carries no id, so it is refused here.
+    if (nestedDeeper(body, MOST_NESTING)) {
+      throw new Error(`the search daemon can't read a request nested over ${MOST_NESTING} levels`);
+    }
     const until = performance.now() + waitMs;
     const late = () => new Error(`the search daemon didn't answer in ${Math.round(waitMs)} ms`);
     const socket = await within((this.opening ??= this.open()), waitMs, late);
@@ -99,12 +106,15 @@ export class DaemonConnection {
         const cause = new Error("the search daemon sent a reply that isn't JSON", { cause: error });
         return this.end(socket, cause);
       }
-      if (!isReply(reply)) {
-        return this.end(socket, new Error("the search daemon sent a malformed reply"));
-      }
       const rest = buffer.subarray(4 + length);
       this.parts = rest.length > 0 ? [rest] : [];
       this.bytes = rest.length;
+      // The daemon answers a request it couldn't read with no id, as it can't tell which one
+      // it was. That call waits out its time, and the others on this socket carry on.
+      if (isUnmatched(reply)) continue;
+      if (!isReply(reply)) {
+        return this.end(socket, new Error("the search daemon sent a malformed reply"));
+      }
       this.settle(reply.id)?.resolve(reply);
     }
   }
@@ -145,6 +155,21 @@ export function within<T>(promise: Promise<T>, waitMs: number, late: () => Error
       },
     );
   });
+}
+
+function nestedDeeper(value: unknown, levels: number): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (levels === 0) return true;
+  return Object.values(value).some((item) => nestedDeeper(item, levels - 1));
+}
+
+function isUnmatched(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { id?: unknown }).id === null &&
+    (value as { ok?: unknown }).ok === false
+  );
 }
 
 function isReply(value: unknown): value is Reply {

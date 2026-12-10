@@ -108,7 +108,9 @@ export const printingShape = z
     legalities: z.record(z.string(), z.string()),
     games: z.array(z.string()),
     artist: z.string().nullish(),
-    artist_ids: z.array(scryfallId).nullish(),
+    // The artist count column counts the list, which fails on a null one and with it the
+    // whole night's insert. So it may be left out but not null.
+    artist_ids: z.array(scryfallId).optional(),
     watermark: z.string().nullish(),
     border_color: z.string().min(1),
     security_stamp: z.string().nullish(),
@@ -123,7 +125,9 @@ export const printingShape = z
     promo: z.boolean().nullish(),
     story_spotlight: z.boolean().nullish(),
     reprint: z.boolean().nullish(),
-    promo_types: z.array(z.string()).nullish(),
+    // The ff nickname word reads the list's entries, which fails on a null one and with it
+    // every is:ff search. So it may be left out but not null.
+    promo_types: z.array(z.string()).optional(),
     full_art: z.boolean().nullish(),
     highres_image: z.boolean().nullish(),
     textless: z.boolean().nullish(),
@@ -163,7 +167,9 @@ export const printingShape = z
     oracle_text: z.string().nullish(),
     flavor_text: z.string().nullish(),
     keywords: z.array(keyword),
-    // A reversible card has its oracle ID on each side instead (decision 47).
+    // A reversible card has its oracle ID on each side instead (decision 47). The rules
+    // text, flavour text and mana cost columns read the faces whenever the field is
+    // there, so it may be left out but not null or empty.
     card_faces: z
       .array(
         z.looseObject({
@@ -188,8 +194,9 @@ export const printingShape = z
           ...stats,
         }),
       )
+      .min(1)
       .max(MOST_FACES)
-      .nullish(),
+      .optional(),
   })
   .refine(
     (printing) =>

@@ -15,6 +15,7 @@ import { OPTIONAL_SECTIONS, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
+const CLIENT_LEFT = 499;
 const SLOTS = 40;
 
 const KEY = Symbol.for("localcardboard.deckSlots");
@@ -52,17 +53,32 @@ const deckRequest = z.strictObject({
     .optional(),
 });
 
-type Body = { kind: "json"; value: unknown } | { kind: "too-large" } | { kind: "not-json" };
+type Body =
+  | { kind: "json"; value: unknown }
+  | { kind: "too-large" }
+  | { kind: "not-json" }
+  | { kind: "left" };
 
+// The body comes over the player's connection, so a read fails only when that
+// connection breaks: the player left before sending all of it.
 async function readJsonBody(request: Request): Promise<Body> {
   const chunks: Uint8Array[] = [];
   if (request.body) {
     const reader = request.body.getReader();
     let bytes = 0;
-    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    for (;;) {
+      let read: ReadableStreamReadResult<Uint8Array>;
+      try {
+        read = await reader.read();
+      } catch {
+        return { kind: "left" };
+      }
+      if (read.done) break;
       bytes += read.value.byteLength;
       if (bytes > MOST_BODY_BYTES) {
-        await reader.cancel();
+        // The cancel fails if the player left just now. The body is too large
+        // either way.
+        await reader.cancel().catch(() => {});
         return { kind: "too-large" };
       }
       chunks.push(read.value);
@@ -133,6 +149,12 @@ export async function answerDeck(
     return badRequest("The deck check takes nothing in its address: send the area in the body");
   }
   const body = await readJsonBody(request);
+  if (body.kind === "left") {
+    // 499 is the status nginx logs for a client that closed its request. It is
+    // not a 5xx, so the request log does not count it as our failure. No one
+    // gets this answer, since the connection is gone.
+    return answer(CLIENT_LEFT, { refusal: "left", message: "The body stopped before its end" });
+  }
   if (body.kind === "too-large") {
     const message = `The deck check's body holds at most ${MOST_BODY_BYTES} bytes`;
     return answer(413, { refusal: "too-large", message });
