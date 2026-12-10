@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { type Db, jsonObject, rows } from "./query";
+import { jsonObject } from "./query";
 import { cardPrinting } from "./schema";
 
 export const isShown = sql`NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL`;
@@ -55,23 +55,4 @@ export function shownPrintingJson(printingId: SQL): SQL {
 
 export function readShownPrinting(json: string): ShownPrinting {
   return JSON.parse(json) as ShownPrinting;
-}
-
-// @internal
-export async function shownPrintings(
-  db: Db,
-  printingIds: readonly string[],
-): Promise<ShownPrinting[]> {
-  if (printingIds.length === 0) return [];
-  const ids = sql.join(
-    printingIds.map((id, place) => sql`(${id}::uuid, ${place}::integer)`),
-    sql`, `,
-  );
-  const shown = shownPrintingJson(sql`given.id`);
-  const found = await rows<{ shown: string | null }>(
-    db,
-    sql`SELECT ${shown} AS shown
-      FROM (VALUES ${ids}) AS given(id, place) ORDER BY given.place`,
-  );
-  return found.flatMap(({ shown }) => (shown === null ? [] : [readShownPrinting(shown)]));
 }
