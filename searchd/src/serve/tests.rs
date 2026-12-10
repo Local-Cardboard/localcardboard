@@ -16,18 +16,26 @@ fn empty_snapshot(path: &Path, n: u64) {
 }
 
 fn padded_snapshot(path: &Path, generation: Generation, pad: usize) {
+    snapshot_with(path, generation, json!({ "pad": "x".repeat(pad) }));
+}
+
+/// Writes an empty snapshot whose meta also holds each field of `more`.
+fn snapshot_with(path: &Path, generation: Generation, more: Value) {
     format::write_atomically(path, |writer| {
         let (card, stock) = empty_sections();
         card.write(writer)?;
         writer.end_card_part()?;
         stock.write(writer)?;
-        let meta = serde_json::to_vec(&json!({
+        let mut meta = json!({
             "generation": generation,
             "hiddenTags": [],
             "closedKeys": [],
             "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [] },
-            "pad": "x".repeat(pad),
-        }))?;
+        });
+        for (key, value) in more.as_object().into_iter().flatten() {
+            meta[key] = value.clone();
+        }
+        let meta = serde_json::to_vec(&meta)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
         Ok((generation, Counts::default()))
     })
@@ -156,6 +164,37 @@ fn pings(stream: &mut UnixStream, id: u64) -> bool {
 
 fn ping(stream: &mut UnixStream) -> Value {
     call(stream, json!({ "id": 1, "op": "ping" }))["generation"].clone()
+}
+
+#[test]
+fn stats_carry_the_snapshot_times_and_follow_a_reload() {
+    let dir = TempDir::new();
+    let (built, restocked, old) = (dir.join("a.bin"), dir.join("b.bin"), dir.join("c.bin"));
+    let times = |built: i64, stock: i64| json!({ "builtAtMs": built, "stockAtMs": stock });
+    snapshot_with(&built, Generation::named(1), times(1_000, 1_000));
+    snapshot_with(&restocked, Generation::named(2), times(1_000, 9_000));
+    empty_snapshot(&old, 3);
+    let server = start(options(&built, abstract_socket()));
+    let mut stream = connect(&server);
+    let stats = call(&mut stream, json!({ "id": 1, "op": "stats" }));
+    assert_eq!(
+        (&stats["builtAtMs"], &stats["stockAtMs"]),
+        (&json!(1_000), &json!(1_000))
+    );
+    crate::protocol::reload(Path::new(&server.socket), &restocked).unwrap();
+    let stats = call(&mut stream, json!({ "id": 2, "op": "stats" }));
+    assert_eq!(
+        (&stats["builtAtMs"], &stats["stockAtMs"]),
+        (&json!(1_000), &json!(9_000))
+    );
+    crate::protocol::reload(Path::new(&server.socket), &old).unwrap();
+    let stats = call(&mut stream, json!({ "id": 3, "op": "stats" }));
+    assert_eq!(stats["ok"], true, "{stats}");
+    assert_eq!(
+        (&stats["builtAtMs"], &stats["stockAtMs"]),
+        (&Value::Null, &Value::Null)
+    );
+    stop(server);
 }
 
 #[test]
