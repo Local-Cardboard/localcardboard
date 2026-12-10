@@ -410,7 +410,7 @@ describe("POST /api/deck through the request log", () => {
 });
 
 describe("POST /api/deck with every slot taken", () => {
-  const SLOTS = 24;
+  const SLOTS = 32;
 
   // A stand-in pool that counts the transactions it is asked to start and holds each one
   // until the test releases it. A released check then reads no rows and throws.

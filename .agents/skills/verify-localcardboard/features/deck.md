@@ -15,6 +15,7 @@ A player brings a deck list, pasted as text or read from a saved Moxfield deck, 
 - `deck-refused` refuses a wrong flag, with one `deck:` line and exit 1.
 - `deck-route` answers a pasted deck list posted as JSON to `/api/deck`, with the search area in the body, never kept.
 - `deck-route-refused` refuses a body over 200,000 bytes with 413, and a wrong body or any query string with 400.
+- `deck-route-busy` answers `busy` with 503 at once while 32 deck checks run or wait, with `Retry-After: 1` and `no-store`.
 
 ## How to get to it (user POV)
 
@@ -41,6 +42,13 @@ Preconditions:
 - **Deck route.** Needs `$V launch --web`, then `$V web prod`. Save the pasted list as `<run folder>/deck.txt` and build the body: `jq -Rs '{list: ., area: {place: {lat: 36.154, lng: -95.9928}, miles: 10}}' <run folder>/deck.txt > <run folder>/deck-body.json`. Run `$V run deck-route -- curl -s -i --data-binary @<run folder>/deck-body.json -H 'content-type: application/json' 'http://127.0.0.1:<port>/api/deck'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, and a body with `entries` (each `entry` and its `card`), `notCounted`, `leftOut`, `exactShortfall`, `shops` and `shopsLeftOut`. Each shop has its `shop` with `noStockYet`, `covered`, `pricedSubtotalCents` as text, and `needs`, each pointing at its entry by place in `entries`, with the `lines` taken. Compare with `$V run deck-route-command -- npm run -s deck -- --paste <run folder>/deck.txt --place 36.154,-95.9928 --miles 10`: the same shops, copies covered and totals.
 - **Deck route refusals.** Build a 3.9 MB body: `head -c 3900000 /dev/zero | tr '\0' 'a' | jq -Rs '{list: .}' > <run folder>/big.json`, and post it the same way. Expect `HTTP/1.1 413 Payload Too Large` and `cache-control: no-store`. Post the deck body to `/api/deck?miles=10`. Expect `HTTP/1.1 400 Bad Request`.
 - **Nothing of the deck in the log.** `grep -c '"route":"/api/deck"' <run folder>/web.log` counts one line per post. `grep -c '<a card name from the list>' <run folder>/web.log` and `grep -c 36.154 <run folder>/web.log` print 0.
+- **Deck route flood.** Build the body from the 65-entry list: `jq -Rs '{list: ., area: {place: {lat: 36.154, lng: -95.9928}, miles: 10}}' src/tools/bench/deck-65.txt > <run folder>/deck-65-body.json`. Save this loop as `<run folder>/flood.sh`. It posts for 20 s, and after a 503 it sleeps 1 s, as a client that reads Retry-After does:
+
+  ```sh
+  end=$(( $(date +%s) + 20 )); while [ "$(date +%s)" -lt "$end" ]; do line=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --data-binary @<run folder>/deck-65-body.json -H 'content-type: application/json' http://127.0.0.1:<port>/api/deck); echo "$line"; case "$line" in 503*) sleep 1 ;; esac; done
+  ```
+
+  Run 50 at once: `$V run deck-flood -- sh -c 'seq 50 | xargs -P 50 -n 1 sh <run folder>/flood.sh'`. Beside it, send one post a second for 20 s with the same `curl` line. Expect every line to start with `200` or `503` and none to take 5 s or more. Expect each single post to get `200` within 1 s or `503` within 50 ms. In `web.log` a busy answer has `"status":503`, `"late":false` and an `"ms"` of 0 or 1. A check past its time limit has `"late":true`. During the flood, post the body with `curl -s -i` until one gets `HTTP/1.1 503 Service Unavailable`. Expect `cache-control: no-store`, `retry-after: 1` and `"refusal":"busy"`.
 - **Wrong flags.** Run `$V run deck-include-wrong -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include nope`. Expect exit 1 and `deck: --include takes maybe, tokens, planes, schemes, not "nope"`. Run `$V run deck-no-deck -- npm run -s deck`. Expect exit 1 and `deck: --saved or --paste names the deck to read`.
 
 ## Gotchas
@@ -50,5 +58,6 @@ Preconditions:
 - `--parse-only` prints the counted entries without checking stock or opening the database.
 - Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
 - Check `/api/deck` on the production site only. The dev site's own request log prints each address.
+- Time the deck route flood on a quiet machine. The site serves every request on one Node thread, which the flood keeps busy, so a busy answer waits behind the checks the site is finishing. Workers told busy all sleep 1 s and come back together, so fewer slots means more of them at once. On Dec 10, 2026, with 32 slots, busy answers took 38 to 43 ms at p95, and over 100 ms while another agent's tests ran on the machine.
 - `/api/deck` takes only POST, and only its body. Clients send the place in the body, and the app's request log leaves it out. A place in the address gets 400, but by then a proxy log or browser history may already hold it.
 - `npm run dev-stock` makes up the stock. Shop prices and copies change when the run's database is rebuilt from a newer development database.

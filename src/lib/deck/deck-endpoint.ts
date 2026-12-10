@@ -9,7 +9,7 @@ import { OPTIONAL_SECTIONS, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
-const SLOTS = 24;
+const SLOTS = 32;
 const RETRY_AFTER_SECONDS = 1;
 
 // On globalThis, so Next's bundles share one count.
