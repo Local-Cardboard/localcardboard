@@ -112,9 +112,15 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
 function answeredBy({ replies }: Timed): string {
   const daemon = getSearchDaemon();
   if (!daemon) return "answered by Postgres";
-  if (replies === null) return "the daemon was unreachable, so Postgres answered";
-  if (replies === 0) return "the daemon sent 0 replies, so Postgres answered";
-  if (daemon.fallback === "off") return `answered by the daemon, ${replies} replies`;
+  const off = daemon.fallback === "off";
+  if (replies === null) {
+    return off
+      ? "daemon stats unavailable (LCB_SEARCH_FALLBACK=off)"
+      : "daemon stats unavailable (stderr shows any fallback)";
+  }
+  if (replies === 0)
+    return off ? "the daemon sent 0 replies" : "the daemon sent 0 replies, so Postgres answered";
+  if (off) return `answered by the daemon, ${replies} replies`;
   return `the daemon sent ${replies} replies`;
 }
 
