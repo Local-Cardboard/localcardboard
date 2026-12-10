@@ -175,6 +175,16 @@ describe("processPrintingLine", () => {
       odd({ card_faces: [...fullTransform.card_faces, ...faces({ power: "3" })] }, ids.transform),
     ).toMatch(/^card_faces: only the first two faces may have stats/);
 
+    // The artist count column can't count a null list, and the rules text columns read
+    // faces whenever the field is there, so each may be left out but not null. An
+    // empty face list would leave no rules text, and is:ff can't read null promo types.
+    expect(odd({ artist_ids: null })).toMatch(/^artist_ids: /);
+    expect(odd({ artist_ids: undefined })).toBe("printing");
+    expect(odd({ card_faces: null })).toMatch(/^card_faces: /);
+    expect(odd({ card_faces: [] })).toMatch(/^card_faces: /);
+    expect(odd({ promo_types: null })).toMatch(/^promo_types: /);
+    expect(odd({ promo_types: undefined })).toBe("printing");
+
     expect(odd({ mana_cost: "{1}{R} // {1}{U}" })).toBe("printing");
     expect(odd({ mana_cost: "R" })).toMatch(/^mana_cost: /);
     expect(odd({ type_line: undefined })).toMatch(/^type_line: missing/);

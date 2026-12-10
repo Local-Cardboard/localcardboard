@@ -1,6 +1,7 @@
 import type { Finish } from "@/db/schema";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList } from "@/lib/odd-records";
+import { isStorableText } from "@/lib/parse";
 
 export const PROVIDER = "tcgplayer";
 export const CURRENCY = "USD";
@@ -113,11 +114,11 @@ export async function* readIdentifiers(
     }
     const { uuid, scryfallId } = result.row;
     if (!UUID.test(uuid)) {
-      tally.odd.add({ file, line, problem: `uuid '${uuid}' isn't an ID` });
+      tally.odd.add({ file, line, problem: `uuid ${quoted(uuid)} isn't an ID` });
     } else if (scryfallId === "") {
       tally.withoutScryfallId += 1;
     } else if (!UUID.test(scryfallId)) {
-      tally.odd.add({ file, line, problem: `scryfallId '${scryfallId}' isn't an ID` });
+      tally.odd.add({ file, line, problem: `scryfallId ${quoted(scryfallId)} isn't an ID` });
     } else {
       yield { uuid, scryfallId };
     }
@@ -127,15 +128,22 @@ export async function* readIdentifiers(
 function checkPrice(
   row: Record<(typeof PRICE_COLUMNS)[number], string>,
 ): Omit<StagedPrice, "line"> | string {
-  if (!UUID.test(row.uuid)) return `uuid '${row.uuid}' isn't an ID`;
+  if (!UUID.test(row.uuid)) return `uuid ${quoted(row.uuid)} isn't an ID`;
   const finish = FINISHES[row.cardFinish];
-  if (!finish) return `unknown finish '${row.cardFinish}'`;
-  if (row.currency !== CURRENCY) return `currency '${row.currency}', expected ${CURRENCY}`;
+  if (!finish) return `unknown finish ${quoted(row.cardFinish)}`;
+  if (row.currency !== CURRENCY) return `currency ${quoted(row.currency)}, expected ${CURRENCY}`;
   const cents = toCents(row.price);
-  if (cents === undefined) return `price '${row.price}' isn't a number`;
-  if (cents < 1) return `price '${row.price}' is under a cent`;
-  if (cents > MAX_PRICE_CENTS) return `price '${row.price}' is over $100,000`;
+  if (cents === undefined) return `price ${quoted(row.price)} isn't a number`;
+  if (cents < 1) return `price ${quoted(row.price)} is under a cent`;
+  if (cents > MAX_PRICE_CENTS) return `price ${quoted(row.price)} is over $100,000`;
   return { uuid: row.uuid, finish, price: formatCents(cents) };
+}
+
+// How an odd record quotes a field. The record goes into the run's counts, which
+// Postgres can't store with a U+0000 in them. So a field that holds one is quoted as
+// JSON, which writes it as \u0000.
+function quoted(text: string): string {
+  return isStorableText(text) ? `'${text}'` : JSON.stringify(text);
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

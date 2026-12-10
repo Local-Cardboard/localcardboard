@@ -70,6 +70,12 @@ export class SearchDaemon {
     this.connection.close();
   }
 
+  // Whether the daemon answers a stats call. It reads no tables and sends no generation.
+  async answers(waitMs: number): Promise<boolean> {
+    const reply = await this.connection.call({ op: "stats" }, waitMs);
+    return reply.ok;
+  }
+
   ranker(deadline: number, reserveFallback: boolean): Ranker {
     return async (query, every) => {
       const reply = await this.send({ op: "suggest", ...query, every }, deadline, reserveFallback);
@@ -170,8 +176,7 @@ export async function throughDaemon<T extends object>(
 ): Promise<T | undefined> {
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
-  let daemon = daemons.get(settings.socket);
-  if (!daemon) daemons.set(settings.socket, (daemon = new SearchDaemon(settings.socket)));
+  const daemon = daemonAt(settings.socket);
   try {
     return await ask(daemon, settings.fallback === "postgres");
   } catch (error) {
@@ -182,6 +187,20 @@ export async function throughDaemon<T extends object>(
     }
     return undefined;
   }
+}
+
+function daemonAt(socket: string): SearchDaemon {
+  let daemon = daemons.get(socket);
+  if (!daemon) daemons.set(socket, (daemon = new SearchDaemon(socket)));
+  return daemon;
+}
+
+// For the health route: whether the daemon answers in the time given, or undefined when no
+// socket is set. It shares the searches' connection, and unlike throughDaemon hides no error.
+export async function daemonAnswers(waitMs: number): Promise<boolean | undefined> {
+  const settings = getSearchDaemon();
+  if (!settings) return undefined;
+  return daemonAt(settings.socket).answers(waitMs);
 }
 
 // @internal

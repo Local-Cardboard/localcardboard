@@ -366,6 +366,8 @@ const SEARCHES: SearchRequest[] = [
     ...["devotion:{u/b}", "-devotion:r", "edhrec<100", "edhrec>=1000", "-edhrec<1", "edhrec>pow"],
     ...["mv=1.00000000000000001", "mv>1.00000000000000001", "mv<1.00000000000000001"],
     ...["mv!=1.00000000000000001", "mv=0.99999999999999999", "mv=1.00000000000000000"],
+    // A quoted phrase's capitals fold one letter at a time on both sides: İ is i (LCB-159).
+    ...['"LIGHTNING BOLT"', '"İ"', 'name:"İ" t:instant'],
   ].map((text) => ({ text })),
   ...[
     ...["sol ring", "is:foil", "shop:downtown", "shop:okc", "shopprice<3 lang:en"],
