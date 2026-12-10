@@ -6,6 +6,7 @@ import {
   nameLettersAsRead,
   nameWordAsMatched,
   phraseAsMatched,
+  phraseValueCaseFolded,
 } from "@/db/fold";
 import type { Area } from "@/db/geography";
 import { isTimedOut } from "@/db/query";
@@ -333,7 +334,7 @@ class Query {
       return {
         op: "nameQuoted",
         folded: foldName(read),
-        typed: phrase.toLowerCase().replaceAll("æ", "ae"),
+        typed: phraseValueCaseFolded(phrase),
         trigram: hasTrigram(matched),
       };
     }
