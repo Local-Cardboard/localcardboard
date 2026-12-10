@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Draft. Milestones 0–3 (scaffold, shops, card data, prices), M8 (search) and M10 (deepening) are merged. Linear team LCB tracks what comes next. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 8, 2026 |
+| **Last updated** | Dec 9, 2026 |
 | **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
@@ -92,7 +92,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 **Security**, set up before launch: SSH keys only, a firewall, automatic updates, and Postgres closed to the internet. Shop API credentials live only on the server.
 
-**Privacy.** No player accounts, so no player data at rest. "Near me" uses location only for the query. Shop locations are public business addresses.
+**Privacy.** No player accounts, so no player data at rest. "Near me" uses location only for the query. Shop locations are public business addresses. A click on a shop link keeps the shop, the time, the printing and the page, never an address or a user agent ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
 
 **Recovery.** Vultr automatic backups plus a nightly database export copied off the server. Test the restore once before launch.
 
@@ -127,7 +127,6 @@ Nationwide coverage doesn't change the design. Dallas with Cloudflare serves the
 | --- | --- | --- | --- |
 | Which inventory route each pilot shop will use | First importer; milestone order | After the outreach replies | Ronny |
 | How the business makes money (maybe a small shop fee that keeps card data free), and whether to support MTGJSON on Patreon | Nothing in the pilot | After the pilot | Ronny |
-| Analytics: whether to run any, and which tool | Privacy; Cloudflare setup | Before launch | Ronny |
 | Uptime monitoring and import-failure alerts (M7) | Recovery | Before launch | Ronny |
 | Move to TypeScript 7 (decision 95) and Drizzle 1.0 final ([decision 52](adr/0052-generated-lookup-columns.md)) | Nothing | Once each is released | Agents |
 | How shop details stay current at scale | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny |

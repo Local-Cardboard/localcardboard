@@ -95,13 +95,13 @@ export const hasRealPostgres = Boolean(process.env.DATABASE_URL);
 
 export async function resetShops(database: TestDatabase): Promise<void> {
   await database.rows(
-    sql`TRUNCATE stock_line, dropped_stock_line, stock_arrival, shop_weekly_event, shop RESTART IDENTITY`,
+    sql`TRUNCATE shop_click, stock_line, dropped_stock_line, stock_arrival, shop_weekly_event, shop RESTART IDENTITY`,
   );
 }
 
 export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
-    sql`TRUNCATE stock_line, dropped_stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, digital_printing, card_type, import_run, card_name_index, card_name_vocab, card_name_vkey, card_name_mwkey RESTART IDENTITY`,
+    sql`TRUNCATE shop_click, stock_line, dropped_stock_line, card_price, card_printing, card_set, card_symbol, card_keyword, digital_printing, card_type, import_run, card_name_index, card_name_vocab, card_name_vkey, card_name_mwkey RESTART IDENTITY`,
   );
 }
 
