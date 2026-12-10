@@ -29,10 +29,11 @@ Launch needs Postgres on `/var/run/postgresql` with the `localcardboard` develop
 $V launch --daemon --web
 ```
 
-This copies `localcardboard` (about 4 s) and migrates the copy. It builds the daemon (24 s the first time, about 1 s after that), writes the daemon's snapshot of the copy (about 5 s), and starts the daemon. Then it starts the dev site and runs `doctor`. The run is ready when the command exits 0 and doctor prints both of these lines:
+This copies `localcardboard` (about 4 s) and migrates the copy. It builds the daemon (24 s the first time, about 1 s after that), writes the daemon's snapshot of the copy (about 5 s), and starts the daemon. Then it starts the dev site and runs `doctor`. The run is ready when the command exits 0 and doctor prints these lines:
 
 ```
 search     daemon pid <pid> on <run folder>/search.sock, snapshot generation <generation> (<size> MiB), <n> requests served
+           stock read from Postgres at <UTC time>, full build read at <UTC time>
 dev site   http://127.0.0.1:<port> (pid <pid>, this checkout's), searching on daemon
 ```
 
@@ -55,7 +56,7 @@ Running `launch` again keeps the database and only migrates it. Run `cleanup` fi
 - `rows`: printings, shops and stock lines. A copy has all three above 0.
 - `card file`: the date of the Scryfall card file the printings came from.
 - `commit`: shown only when the checkout's commit moved after launch.
-- `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built. Run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
+- `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. The next line says when the loaded snapshot read its stock from Postgres, and when its last full build read Postgres. Each time is taken just before the read, so it never makes the stock look newer than it is. `$V daemon snapshot --stock-only` moves only the stock time. `$V daemon snapshot` moves both, to the same time. A daemon built before these times existed shows `unknown`. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built. Run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
 - `dev site` or `prod site`: its URL, its pid, the search path it uses, and the names of any settings `web start` gave it. On `DOWN`, read `web.log` in the run folder. `site not running` means no site was started, or `web stop` stopped it.
 
 ## Drive
