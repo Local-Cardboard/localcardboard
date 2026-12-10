@@ -17,7 +17,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
-import { snapshotPlan } from "@/db/search/closed-sql";
+import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import {
   closeSearchDaemons,
   SearchDaemon,
@@ -59,9 +59,16 @@ const binary = ["release", "debug"]
 
 const missingBinary =
   "No lcb-search binary in searchd/target/release or searchd/target/debug. Run `npm run searchd:build`.";
+// Why the daemon tests cannot run here, or undefined when they can.
+// The snapshot builder reads DATABASE_URL, so PGlite cannot serve them.
+const cannotRun = !hasRealPostgres
+  ? "They need local Postgres, and this run uses PGlite."
+  : binary === undefined
+    ? missingBinary
+    : undefined;
 const daemonRequired = process.env.LCB_SEARCH_DAEMON_TESTS === "required";
-if (hasRealPostgres && binary === undefined && !daemonRequired) {
-  process.stderr.write(`test/search-daemon.test.ts skips its daemon tests. ${missingBinary}\n`);
+if (cannotRun !== undefined && !daemonRequired) {
+  process.stderr.write(`test/search-daemon.test.ts skips its daemon tests. ${cannotRun}\n`);
 }
 
 const unreachable = postgres("postgresql:///lcb_unreachable", {
@@ -387,7 +394,7 @@ const SUGGESTIONS = [
   ...["battle bus", "darksteel monolith", "jace beleren", "not a real magic card"],
 ];
 
-describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
+describe.skipIf(cannotRun !== undefined && !daemonRequired)(
   "with a daemon serving a snapshot of the test database",
   () => {
     const socket = `@lcb-search-test-${process.pid}`;
@@ -396,7 +403,12 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
     let daemon: ChildProcess | undefined;
 
     beforeAll(async () => {
-      if (binary === undefined) throw new Error(missingBinary);
+      if (cannotRun !== undefined || binary === undefined) {
+        const reason = cannotRun ?? missingBinary;
+        throw new Error(
+          `LCB_SEARCH_DAEMON_TESTS=required, but the daemon tests cannot run. ${reason}`,
+        );
+      }
       folder = mkdtempSync(join(tmpdir(), "lcb-search-daemon-"));
       snapshot = join(folder, "search.lcb-snap.bin");
       expect(runSnapshot(["--binary", binary, "--out", snapshot])).toBe(0);
@@ -444,6 +456,16 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
 
     it.each(SUGGESTIONS)("suggests for %j as Postgres does", expectSuggestsAsPostgres);
 
+    // The did-you-mean bar, as on Postgres (test/search-names.test.ts). Not `thrax`, as
+    // Thraximundar has it in its name here.
+    it.each([
+      ["bonecrusher gaint", "Bonecrusher Giant"],
+      ["brainstrom", undefined],
+    ])("did you mean for %j gives %j", async (text, name) => {
+      const result = await search(noPostgres, { text });
+      expect(result.ok && result.didYouMean?.name).toBe(name);
+    });
+
     it("answers /api/search as Postgres does", async () => {
       const address =
         "http://127.0.0.1/api/search?q=counterspell+or+sol+ring&place=36.154,-95.9928&miles=10&page=2&pageSize=1";
@@ -482,6 +504,44 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
       } finally {
         await loadStock(database, [{ shop: "test-downtown", ...SOL_RING_STOCK }]);
         runSnapshot(update);
+      }
+    });
+
+    it("takes the stock read time before update-stock reads, and keeps the build time", async () => {
+      const before = await ask(socket, { op: "stats" });
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      let updating: Promise<number | null> | undefined;
+      let [started, noted] = [0, 0];
+      try {
+        await other.begin(async (tx) => {
+          await tx.unsafe("LOCK TABLE stock_line IN ACCESS EXCLUSIVE MODE");
+          started = await postgresClock(tx);
+          updating = updateStock(binary!, snapshot, socket);
+          await waitingOnStockLine(tx, updating);
+          noted = await postgresClock(tx);
+        });
+      } finally {
+        await other.end();
+      }
+      expect(await updating).toBe(0);
+      const after = await ask(socket, { op: "stats" });
+      expect(after.stockAtMs).toBeGreaterThanOrEqual(started);
+      expect(after.stockAtMs).toBeLessThan(noted);
+      expect(after.builtAtMs).toBe(before.builtAtMs);
+    });
+
+    it("writes one read time as both times after a full build", async () => {
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        const started = await postgresClock(other);
+        expect(runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket])).toBe(0);
+        const ended = await postgresClock(other);
+        const stats = await ask(socket, { op: "stats" });
+        expect(stats.builtAtMs).toBe(stats.stockAtMs);
+        expect(stats.builtAtMs).toBeGreaterThanOrEqual(started);
+        expect(stats.builtAtMs).toBeLessThanOrEqual(ended);
+      } finally {
+        await other.end();
       }
     });
 
@@ -694,4 +754,49 @@ async function stop(daemon: ChildProcess, socket: string): Promise<void> {
   const timer = setTimeout(() => daemon.kill("SIGKILL"), 5_000);
   await exited;
   clearTimeout(timer);
+}
+
+// Postgres's clock now, in ms, as the daemon's read times are taken.
+async function postgresClock(session: Session): Promise<number> {
+  const [row] = await session.unsafe<{ ms: string }[]>(
+    "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::int8 AS ms",
+  );
+  return Number(row!.ms);
+}
+
+// A second Postgres session, or a transaction on one.
+type Session = Pick<postgres.Sql, "unsafe">;
+
+// Starts update-stock without waiting for it, so the test can hold its read.
+function updateStock(binary: string, snapshot: string, socket: string): Promise<number | null> {
+  const folder = mkdtempSync(join(tmpdir(), "lcb-stock-plan-"));
+  const plan = join(folder, "plan.json");
+  writeFileSync(plan, JSON.stringify(stockPlan()));
+  const args = ["update-stock", "--stock-sql", plan, "--snapshot", snapshot, "--socket", socket];
+  const child = spawn(binary, args, { stdio: ["ignore", "ignore", "inherit"] });
+  return new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code));
+  }).finally(() => rmSync(folder, { recursive: true, force: true }));
+}
+
+// Waits, from the session that holds the lock, until a read of stock_line waits on it.
+async function waitingOnStockLine(session: Session, updating: Promise<number | null>) {
+  let ended = false;
+  void updating.then(
+    () => (ended = true),
+    () => (ended = true),
+  );
+  for (;;) {
+    const [lock] = await session.unsafe<{ waiting: boolean }[]>(
+      `SELECT EXISTS (
+        SELECT FROM pg_locks
+        WHERE locktype = 'relation' AND NOT granted AND relation = 'stock_line'::regclass
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      ) AS waiting`,
+    );
+    if (lock!.waiting) return;
+    if (ended) throw new Error(`update-stock ended before its read waited: ${await updating}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }

@@ -25,6 +25,10 @@ pub struct LoadedSnapshot {
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
     pub suggest_prefixes: Prefixes,
+    /// When the build's read of Postgres began, in ms. None for a snapshot without it.
+    pub built_at_ms: Option<i64>,
+    /// When the stock was last read from Postgres, in ms. None for a snapshot without it.
+    pub stock_at_ms: Option<i64>,
     card_places: Vec<Place>,
 }
 
@@ -76,6 +80,8 @@ impl LoadedSnapshot {
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
             suggest_prefixes: Prefixes::of(&card),
+            built_at_ms: meta["builtAtMs"].as_i64(),
+            stock_at_ms: meta["stockAtMs"].as_i64(),
             card_places,
             snapshot,
         })
