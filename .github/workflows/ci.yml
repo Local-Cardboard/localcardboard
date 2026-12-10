@@ -30,7 +30,7 @@ jobs:
   # On a push to main it looks for a CI job on the merged PR's head that passed
   # on the exact tree that landed, against the main it landed on. On a hit the
   # ci job below is skipped: the same checks already passed on the same change.
-  # The same files on another main are a miss, as the change picks the audit
+  # The same files on another main are a miss, as the change picks the audits
   # and the search daemon's checks. It trusts only the Tested tree notice the ci
   # job writes last, which names the tree that job checked out and the main it
   # compared with, so a retargeted base, a rerun or the merge method can't make a hit.
@@ -161,14 +161,15 @@ jobs:
           fetch-depth: 0
 
       # No path filter on the workflow. Every change runs every step but the
-      # audit and the search daemon's checks, so a PR, docs-only included, runs the full
+      # audits and the search daemon's checks, so a PR, docs-only included, runs the full
       # suite before it reaches main. With no merge queue, a PR's own run is the only
       # one before it merges (decision 152). Main requires this check, so a
       # filter would stop it reporting on a PR the filter skips, and that PR
       # could not merge. The audit runs on a PR when the change touches bun.lock,
-      # bunfig.toml or this workflow. The search daemon's checks run when it touches
-      # searchd/, the search and suggest code or this workflow. Both run when there is
-      # no base to compare with.
+      # bunfig.toml or this workflow. The Rust advisory check runs on a PR when it
+      # touches searchd/Cargo.lock, searchd/Cargo.toml or this workflow. The search
+      # daemon's checks run when it touches searchd/, the search and suggest code or
+      # this workflow. All three run when there is no base to compare with.
       - name: Detect what changed
         id: changes
         env:
@@ -180,9 +181,12 @@ jobs:
           # A new branch has an all-zero base; after a force-push the old head
           # may not be in the clone.
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "No base to compare with; running the audit and the search daemon's checks."
-            echo "dependencies=true" >> "$GITHUB_OUTPUT"
-            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "No base to compare with; running the audits and the search daemon's checks."
+            {
+              echo "dependencies=true"
+              echo "rust_dependencies=true"
+              echo "rust=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$RUNNER_TEMP/changed"
@@ -195,6 +199,13 @@ jobs:
             echo "dependencies=true" >> "$GITHUB_OUTPUT"
           else
             echo "dependencies=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Cargo.lock lists every crate the search daemon builds with, and
+          # Cargo.toml decides what goes in it.
+          if grep -qE '^(searchd/Cargo\.(lock|toml)$|\.github/workflows/ci\.yml$)' "$changed"; then
+            echo "rust_dependencies=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust_dependencies=false" >> "$GITHUB_OUTPUT"
           fi
           if grep -qE '^(searchd/|drizzle/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names|schema|stock|geography|query)\.ts$|src/lib/(env|hidden-tag-file)\.ts$|src/lib/scryfall/languages\.ts$|data/hidden-tags\.json$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
@@ -297,10 +308,35 @@ jobs:
         if: github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'
         run: bun audit
 
+      # The same check for the search daemon's crates: cargo-audit reads
+      # searchd/Cargo.lock against the RustSec advisory list, fetched live. A
+      # prebuilt binary, pinned by version and checksum, as building it takes
+      # minutes. The Audit job below has a copy; change both together. A PR runs
+      # it only when it changes searchd/Cargo.lock, searchd/Cargo.toml or this
+      # workflow. Every push to main and every nightly run does. A new check
+      # warns first (decision 152), so continue-on-error shows a finding as an
+      # annotation and leaves the job green. Added Dec 10, 2026. It blocks after
+      # two clean weeks. !cancelled() runs it even when a step before it failed,
+      # so a red nightly or push to main still shows what it found.
+      - name: Rust advisories (warning)
+        if: "!cancelled() && (github.event_name != 'pull_request' || steps.changes.outputs.rust_dependencies == 'true')"
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          VERSION: 0.23.0
+          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
+          echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/cargo-audit" audit --file searchd/Cargo.lock
+
       # Main's Tree check reads this notice: the tree this job checked out and
       # the main it compared the change with, written only once every step before
-      # it passed. A failed Search daemon step doesn't stop it, as that step only
-      # warns. On a PR, the event's commit is the PR merged into main, and its
+      # it passed. A failed Search daemon or Rust advisories step doesn't stop it,
+      # as those steps only warn. On a PR, the event's commit is the PR merged into main, and its
       # first parent is that main. It reads the event's commit, not HEAD: a step
       # before this one could move HEAD, and none can change the event.
       - name: Record the tested tree
@@ -312,10 +348,11 @@ jobs:
           base=$(git -c core.useReplaceRefs=false rev-parse "$SHA^1")
           echo "::notice title=Tested tree::$tree $base"
 
-  # A hit skips the ci job and its audit with it. The list of advisories changes
-  # with no push, so main's lockfile is still audited on every hit. bun audit
-  # reads bun.lock alone, so nothing is installed. GitHub's runner: Blacksmith
-  # bills every job at least a minute.
+  # A hit skips the ci job and its audits with it. The lists of advisories change
+  # with no push, so main's lockfiles are still audited on every hit. bun audit
+  # reads bun.lock alone, so nothing is installed for it. cargo-audit reads
+  # searchd/Cargo.lock alone, so only its binary is fetched. GitHub's runner:
+  # Blacksmith bills every job at least a minute.
   audit:
     name: Audit
     needs: tree-check
@@ -335,6 +372,25 @@ jobs:
 
       - name: Audit dependencies
         run: bun audit
+
+      # A copy of the ci job's step of the same name; change both together.
+      # Without continue-on-error, a finding would turn main red and file a
+      # Linear issue on every hit while the check only warns. !cancelled() runs
+      # it even when bun audit failed.
+      - name: Rust advisories (warning)
+        if: "!cancelled()"
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          VERSION: 0.23.0
+          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
+          echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/cargo-audit" audit --file searchd/Cargo.lock
 
   # A failure on a push to main files a Linear issue in LCB's Triage (ci-failure-alert.yml).
   # A run a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job
