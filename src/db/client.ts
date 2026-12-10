@@ -10,12 +10,16 @@ type Db = PostgresJsDatabase & { $client: Sql };
 
 let db: Db | undefined;
 let suggestDb: Db | undefined;
+let healthDb: Db | undefined;
 
 const IDLE_TIMEOUT_SECONDS = 20;
 // Fail a read that can't get a new connection in this time, instead of waiting 30 s.
 const CONNECT_TIMEOUT_SECONDS = 5;
 // Suggest gets a small pool of its own, so typing never waits behind slow searches.
 const SUGGEST_POOL_MAX = 2;
+// The health route runs one set of checks at a time, so one connection is enough. Its own
+// pool keeps a busy site from reading as down.
+const HEALTH_POOL_MAX = 1;
 
 function openPool(max: number): Db {
   const client = postgres(getDatabaseUrl(), {
@@ -34,6 +38,11 @@ export function getDb(): Db {
 export function getSuggestDb(): Db {
   suggestDb ??= openPool(SUGGEST_POOL_MAX);
   return suggestDb;
+}
+
+export function getHealthDb(): Db {
+  healthDb ??= openPool(HEALTH_POOL_MAX);
+  return healthDb;
 }
 
 export function connectForImport(): ImportDb {

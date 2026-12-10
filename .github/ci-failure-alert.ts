@@ -8,9 +8,10 @@
 //   node .github/ci-failure-alert.ts file --dry-run prints the GraphQL, sends nothing
 // The name is the issue's title. While an issue with that title is open, the same failure
 // adds nothing: an issue is never a log that comments keep adding to (docs/agents/linear.md).
+// That filing step is fileOnce. Another script can import it and file with its own labels.
 // It lives beside its workflow, not in src: it never runs in the app, and code in src/
 // may not call fetch directly (oxlint.config.ts), while the app's HTTP client only reads.
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
 
@@ -68,7 +69,7 @@ export function nameFailure(run: Run, jobs: Job[], read: Reader, only?: string):
   }
   const timedOut =
     job.conclusion === "timed_out" ||
-    (job.conclusion === "cancelled" && read.annotations(job.id).some((note) => TIMEOUT.test(note)));
+    (job.conclusion === "cancelled" && timeoutNoted(read, job.id));
   if (job.conclusion === "cancelled" && !timedOut) {
     return { file: false, reason: `${job.name} was cancelled before its timeout: ${job.html_url}` };
   }
@@ -94,6 +95,17 @@ export function nameFailure(run: Run, jobs: Job[], read: Reader, only?: string):
       sha: run.head_sha,
     },
   };
+}
+
+// Annotations GitHub won't hand over can't show that a newer run cancelled the job. The
+// callers skip a run cancelled as a whole, so a job cancelled on its own most likely hit
+// its timeout, and it's filed as one.
+function timeoutNoted(read: Reader, jobId: number): boolean {
+  try {
+    return read.annotations(jobId).some((note) => TIMEOUT.test(note));
+  } catch {
+    return true;
+  }
 }
 
 // A log GitHub won't hand over names no test, so the failure is filed by its step.
@@ -122,6 +134,7 @@ function firstFailingTest(log: string, since: string | null): string | null {
 const LINEAR = "https://api.linear.app/graphql";
 const TEAM = "84f7db38-ff6d-42a0-a87a-40090dc41845"; // LCB
 const TRIAGE = "b909cdf1-b30b-47aa-ad31-e1c764eebe35"; // Triage
+// The CI alert's labels. Another script that files through fileOnce passes its own.
 const LABELS = [
   "6de5a7a3-fb5a-4334-82e4-b02f08a741b5", // Bug (Type)
   "10f0f46f-a69b-4044-989b-62e977d0765b", // tooling (Area)
@@ -141,23 +154,37 @@ const RELATE = `mutation Relate($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) { success }
 }`;
 
-type Issue = {
+export type Issue = {
   id: string;
   identifier: string;
   url: string;
   createdAt: string;
   state: { type: string };
 };
-type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
+export type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
 /** Files `failure` unless an open issue has its name, and says what it did. */
 export async function fileFailure(failure: Failure, send: Send): Promise<string> {
-  const issues = await search(failure.title, send);
+  return fileOnce(failure.title, LABELS, (before) => describe(failure, before), send);
+}
+
+/**
+ * Files one issue in LCB's Triage with `title` and `labels`, unless an open issue has that
+ * title, and says what it did. When closed issues have the title, the new one links to the
+ * newest of them. `writeDescription` writes the text from that closed issue, or from none.
+ */
+export async function fileOnce(
+  title: string,
+  labels: string[],
+  writeDescription: (before: Issue | undefined) => string,
+  send: Send,
+): Promise<string> {
+  const issues = await search(title, send);
   const open = issues.find((issue) => !CLOSED.includes(issue.state.type));
   if (open)
     return `${open.identifier} is open for this failure, so this run adds nothing: ${open.url}`;
   const [before] = issues.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return fileIssue(failure.title, describe(failure, before), before, send);
+  return fileIssue(title, labels, writeDescription(before), before, send);
 }
 
 async function search(title: string, send: Send): Promise<Issue[]> {
@@ -169,6 +196,7 @@ async function search(title: string, send: Send): Promise<Issue[]> {
 
 async function fileIssue(
   title: string,
+  labels: string[],
   description: string,
   before: Issue | undefined,
   send: Send,
@@ -176,7 +204,7 @@ async function fileIssue(
   const input = {
     teamId: TEAM,
     stateId: TRIAGE,
-    labelIds: LABELS,
+    labelIds: labels,
     title,
     description,
   };
@@ -256,41 +284,83 @@ export function linear(key: string, post: typeof fetch = fetch): Send {
 }
 
 // Prints each request instead of sending it, as if LCB had no issue by that name.
-const dryRun: Send = async (query, variables) => {
+export const dryRun: Send = async (query, variables) => {
   console.log(JSON.stringify({ query, variables }, null, 2));
   return query === SEARCH
     ? { issues: { nodes: [] } }
     : { issueCreate: { success: true, issue: { id: "", identifier: "LCB-?", url: "(dry run)" } } };
 };
 
-function gh(path: string, ...flags: string[]): string {
-  return execFileSync("gh", ["api", ...flags, path], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-    // A job's log can run to tens of megabytes.
-    maxBuffer: 256 * 1024 * 1024,
-  });
+// Each read of GitHub's records gets 30 s. The name job reads at most three times: the run,
+// its jobs, then one job's annotations or its log. So three stalled reads end in 90 s, well
+// inside the job's 3 minutes, and the file job still files. A read that runs out of time
+// fails like any other failed read, and the failure is named with what was read.
+const READ_MS = 30_000;
+
+type Exec = (
+  file: string,
+  args: string[],
+  options: ExecFileSyncOptionsWithStringEncoding,
+) => string;
+
+function gh(exec: Exec, path: string, ...flags: string[]): string {
+  try {
+    return exec("gh", ["api", ...flags, path], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      // A job's log can run to tens of megabytes.
+      maxBuffer: 256 * 1024 * 1024,
+      timeout: READ_MS,
+      // A stalled gh can't ignore SIGKILL, so the read ends on time.
+      killSignal: "SIGKILL",
+    });
+  } catch (error) {
+    console.log(
+      `::warning::Couldn't read ${path} from GitHub, so the failure is named with less detail: ${(error as Error).message}`,
+    );
+    throw error;
+  }
 }
 
-function name(env: NodeJS.ProcessEnv): void {
+function readJson<T>(exec: Exec, path: string): T | null {
+  try {
+    return JSON.parse(gh(exec, path)) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Names the failure in this run from GitHub's records, and hands it to the file job. */
+export function name(env: NodeJS.ProcessEnv, exec: Exec = execFileSync): Verdict {
   const runs = `repos/${env.GITHUB_REPOSITORY}/actions`;
-  const run = JSON.parse(gh(`${runs}/runs/${env.GITHUB_RUN_ID}`)) as Run;
-  const { jobs } = JSON.parse(
-    gh(
-      `${runs}/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT ?? 1}/jobs?per_page=100`,
-    ),
-  ) as { jobs: Job[] };
+  // Without GitHub's record of the run, the runner's variables name it. A called workflow
+  // gets its caller's, so GITHUB_WORKFLOW is the run's name and the title stays the same.
+  const run = readJson<Run>(exec, `${runs}/runs/${env.GITHUB_RUN_ID}`) ?? {
+    name: env.GITHUB_WORKFLOW ?? "",
+    html_url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
+    event: env.GITHUB_EVENT_NAME ?? "",
+    head_branch: env.GITHUB_REF_NAME ?? "",
+    head_sha: env.GITHUB_SHA ?? "",
+  };
+  // Without the run's jobs, the job the caller asked about is filed as failed, with no step.
+  const listed = readJson<{ jobs: Job[] }>(
+    exec,
+    `${runs}/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT ?? 1}/jobs?per_page=100`,
+  );
+  const jobs = listed?.jobs ?? [
+    { id: 0, name: env.JOB || "Unknown job", html_url: run.html_url, conclusion: "failure" },
+  ];
   const reader: Reader = {
     annotations: (id) =>
       (
         JSON.parse(
-          gh(`repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations?per_page=100`),
+          gh(exec, `repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations?per_page=100`),
         ) as {
           message: string;
         }[]
       ).map((annotation) => annotation.message),
     // Vitest colours its output, and gh refuses to print colour codes unless told to.
-    log: (id) => gh(`${runs}/jobs/${id}/logs`, "--allow-escape-sequences"),
+    log: (id) => gh(exec, `${runs}/jobs/${id}/logs`, "--allow-escape-sequences"),
   };
   const verdict = nameFailure(run, jobs, reader, env.JOB || undefined);
   const failure = verdict.file ? JSON.stringify(verdict.failure) : "";
@@ -304,6 +374,7 @@ function name(env: NodeJS.ProcessEnv): void {
       ? `Failure: ${verdict.failure.title}\n${failure}`
       : `Nothing to file. ${verdict.reason}`,
   );
+  return verdict;
 }
 
 async function file(env: NodeJS.ProcessEnv, dry: boolean): Promise<number> {

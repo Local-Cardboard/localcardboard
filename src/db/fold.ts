@@ -164,10 +164,23 @@ export function phraseAsMatched(value: string): string | null {
   return plain === null ? null : plain.replace(/[\s\u0085\u200b]+/gu, " ");
 }
 
-// A name, or a typed phrase, with its capitals and Æ folded, as Scryfall folds them for a
-// quoted phrase: "ÆTHER VIAL" finds Aether Vial, and "lim-dul" finds no Lim-Dûl (#617).
+// A name with its capitals and Æ folded, as Scryfall folds them for a quoted phrase:
+// "ÆTHER VIAL" finds Aether Vial, and "lim-dul" finds no Lim-Dûl (#617). pg_c_utf8 lowers
+// every alphabet's capitals, one letter at a time, whatever the database's locale. Plain
+// lower() in a database whose locale is C leaves Û and Æ alone (LCB-159). The search
+// daemon's snapshot folds names with this too.
 export function phraseCaseFolded(text: SQL): SQL {
-  return sql`replace(lower(${text}), 'æ', 'ae')`;
+  return sql`replace(lower(${text} COLLATE pg_c_utf8), 'æ', 'ae')`;
+}
+
+// A typed quoted phrase folded as phraseCaseFolded folds a name. Postgres and the search
+// daemon both match this value, so they agree. Each letter is lowered on its own, as
+// pg_c_utf8 lowers it: Σ is σ at a word's end too, and İ is i, not i and a dot.
+export function phraseValueCaseFolded(value: string): string {
+  return [...value]
+    .map((letter) => (letter === "İ" ? "i" : letter.toLowerCase()))
+    .join("")
+    .replaceAll("æ", "ae");
 }
 
 // Whether a typed value holds a control character Scryfall keeps in the word it touches,
