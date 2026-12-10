@@ -4,8 +4,8 @@ import { loadShops } from "@/db/shops";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
 
-// --every-word runs these three, not its 433 searches, which take half a minute on the
-// test cards. search-word-list.test.ts tests the real list.
+// --every-word runs these three, not its 433 searches, so the test knows what each one finds:
+// 0 cards, 1 card, and refused. search-word-list.test.ts tests the real list.
 vi.mock(import("@/lib/search/words"), async (load) => ({
   ...(await load()),
   everyWordSearch: () => ["boltwing", "boltwing include:unstocked", "is:online"],
