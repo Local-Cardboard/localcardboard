@@ -9,7 +9,7 @@ import { OPTIONAL_SECTIONS, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
-const SLOTS = 32;
+const SLOTS = 40;
 
 const KEY = Symbol.for("localcardboard.deckSlots");
 type WithSlots = typeof globalThis & { [KEY]?: { taken: number } };

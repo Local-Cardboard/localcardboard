@@ -15,7 +15,7 @@ A player brings a deck list, pasted as text or read from a saved Moxfield deck, 
 - `deck-refused` refuses a wrong flag, with one `deck:` line and exit 1.
 - `deck-route` answers a pasted deck list posted as JSON to `/api/deck`, with the search area in the body, never kept.
 - `deck-route-refused` refuses a body over 200,000 bytes with 413, and a wrong body or any query string with 400.
-- `deck-route-busy` answers `busy` with 503 at once while 32 deck checks run or wait, with `Retry-After: 1` and `no-store`.
+- `deck-route-busy` answers `busy` with 503 at once while 40 deck checks run or wait, with `Retry-After: 1` and `no-store`.
 
 ## How to get to it (user POV)
 
