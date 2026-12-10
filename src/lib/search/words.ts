@@ -848,6 +848,8 @@ export function treatTerm(
   return { kind: "unknown", reason: `unknown value "${value}" for ${word}:` };
 }
 
+// Each built listed value as a search of its own. A display option finds nothing alone, so
+// it comes after every paper card.
 export function everyBuiltListedValue(): string[] {
   const searches = Object.entries(searchWords).flatMap(([word, spec]) =>
     Object.entries(spec.values ?? {})
@@ -859,4 +861,14 @@ export function everyBuiltListedValue(): string[] {
   return [...new Set(searches)];
 }
 
-const BROADEST = "game:paper include:unstocked";
+// The searches `npm run search -- --every-word` times: each built listed value on
+// include:unstocked. Without it, a search on a database with no shop stock, such as CI's,
+// finds 0 cards, and the check would time the word on no cards at all (LCB-269).
+export function everyWordSearch(): string[] {
+  return everyBuiltListedValue().map((text) =>
+    text.includes(UNSTOCKED) ? text : `${text} ${UNSTOCKED}`,
+  );
+}
+
+const UNSTOCKED = "include:unstocked";
+const BROADEST = `game:paper ${UNSTOCKED}`;

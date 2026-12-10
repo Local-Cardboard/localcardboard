@@ -1,8 +1,15 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { runSearchCommand } from "@/db/search/command";
 import { loadShops } from "@/db/shops";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
+
+// --every-word runs these three, not its 433 searches, which take half a minute on the
+// test cards. search-word-list.test.ts tests the real list.
+vi.mock(import("@/lib/search/words"), async (load) => ({
+  ...(await load()),
+  everyWordSearch: () => ["boltwing", "boltwing include:unstocked", "is:online"],
+}));
 
 type Ran = { status: number; stdout: string; stderr: string };
 import {
@@ -250,5 +257,18 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       "0 cards (did you mean Lightning Bolt? lightning bolt)  Lightnin Bolte",
       "refused (all-ignored), 1 ignored  is:online",
     ]);
+  });
+
+  // Boltwing Marauder is in no shop's stock, so it is found only on include:unstocked
+  // (LCB-269). A refused search is counted as refused, not as finding 0 cards.
+  it("with --every-word, prints a line for each search, then counts the slow, refused and 0-card ones", async () => {
+    const { stdout } = await search("--every-word");
+    const [first, second, third, count] = stdout.split("\n");
+    expect(eachLines([first, second, third].join("\n"))).toEqual([
+      "0 cards  boltwing",
+      "1 card  boltwing include:unstocked",
+      "refused (all-ignored), 1 ignored  is:online",
+    ]);
+    expect(count).toBe("3 searches: 0 slow, 1 refused, 1 found 0 cards");
   });
 });
