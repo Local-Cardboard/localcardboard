@@ -1,0 +1,106 @@
+# Rules for the secret scan: `npm run scan:secrets` and CI's 'Secret scan (warning)' step.
+#
+# The command passes --redact and --no-color. With colors on, gitleaks also prints up to 20
+# characters on each side of what it found, which can show part of a second key on that line.
+#
+# gitleaks' own rules come first (useDefault). They already know five shapes we will hold:
+# a Linear key (linear-api-key), a Shopify token (shopify-access-token and its kin), a Square
+# token (square-access-token), a private-key block (private-key) and an AWS-shaped access key
+# (aws-access-token). The rules below add the ones that have no rule of their own.
+#
+# Every allowlist entry says why its value is not a secret. It names the value by path and by
+# its made-up text, never by line number, since lines move. gitleaks never scans this file.
+title = "Local Cardboard secret scan"
+
+[extend]
+useDefault = true
+
+# A Postgres address with a password in it, like DATABASE_URL on the server. The user may be
+# blank, as in postgres://:password@host.
+[[rules]]
+id = "database-address-password"
+description = "A database address with a password in it."
+regex = '''postgres(?:ql)?://[^:/@\s]*:([^@\s]+)@'''
+secretGroup = 1
+keywords = ["postgres"]
+
+[[rules.allowlists]]
+description = "The throwaway password of CI's Postgres service container, user ci and password ci. Nothing real listens there."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://ci:ci@$''']
+paths = [
+  '''^\.github/workflows/ci\.yml$''',
+  '''^\.github/workflows/nightly\.yml$''',
+  '''^test/test-database\.test\.ts$''',
+  # History only: every-word.yml held it until 0578bfa deleted the file.
+  '''^\.github/workflows/every-word\.yml$''',
+  # History only: local-postgres-lock.test.ts held it until 4760ef0 deleted the file.
+  '''^test/local-postgres-lock\.test\.ts$''',
+]
+
+[[rules.allowlists]]
+description = "The template's placeholder. Real settings go in .env, which is never committed."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://localcardboard:change-me@$''']
+paths = ['''^\.env\.example$''']
+
+[[rules.allowlists]]
+description = "A made-up address that a search daemon test parses. db.example is a name nobody can own."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://user:secret@$''']
+paths = ['''^searchd/src/db\.rs$''']
+
+[[rules.allowlists]]
+description = "An example address in the search daemon's help text."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://user:pass@$''']
+paths = ['''^searchd/src/main\.rs$''']
+
+[[rules.allowlists]]
+description = "A made-up address that a test reads back from DATABASE_URL."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://user:pass@$''']
+paths = ['''^test/env\.test\.ts$''']
+
+[[rules.allowlists]]
+description = "A made-up address that a test checks stays out of an error message. db.example.com is a name nobody can own."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgresql://shop:hunter2@$''']
+paths = ['''^test/error-message\.test\.ts$''']
+
+# No entry for postgres://localcardboard:x@, which test/search-stock.test.ts held until b5ecacf:
+# gitleaks' own allowlist already passes a password that is one letter, or one letter repeated.
+
+# The key that copies the nightly dump off the server. It may have no fixed prefix, so the rule
+# keys on the two names it will have on the server. A blank value, or one that starts with $, < or {,
+# names no key and is let through. So does a backtick, as in a doc that names `LCB_BACKUP_KEY_ID=`.
+[[rules]]
+id = "backup-key"
+description = "A filled LCB_BACKUP_KEY_ID= or LCB_BACKUP_KEY_SECRET= line."
+regex = '''\bLCB_BACKUP_KEY_(?:ID|SECRET)=["']?([^\s"'`#$<>{}]+)'''
+secretGroup = 1
+keywords = ["lcb_backup_key_"]
+
+# The user-agent Moxfield issued us has no shape of its own, so only a line that names it is
+# caught. A blank value, or one that starts with $, < or {, names none and is let through. So does
+# a backtick, as in a doc that names `MOXFIELD_USER_AGENT=`.
+[[rules]]
+id = "moxfield-user-agent"
+description = "A filled MOXFIELD_USER_AGENT= line."
+regex = '''\bMOXFIELD_USER_AGENT=["']?([^\s"'`#$<>{}][^"'`\r\n]*)'''
+secretGroup = 1
+keywords = ["moxfield_user_agent="]
+
+# gitleaks' generic-api-key rule reads a long ID after a word like "token" as a key.
+[[allowlists]]
+description = "A Scryfall ID, not a key: the token printing that the Scryfall test fixtures name token."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^076f934b-a244-45f1-bcb3-7c5e882e9911$''']
+paths = ['''^test/scryfall-fixtures\.ts$''']
