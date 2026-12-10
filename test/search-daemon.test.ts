@@ -59,9 +59,16 @@ const binary = ["release", "debug"]
 
 const missingBinary =
   "No lcb-search binary in searchd/target/release or searchd/target/debug. Run `npm run searchd:build`.";
+// Why the daemon tests cannot run here, or undefined when they can.
+// The snapshot builder reads DATABASE_URL, so PGlite cannot serve them.
+const cannotRun = !hasRealPostgres
+  ? "They need local Postgres, and this run uses PGlite."
+  : binary === undefined
+    ? missingBinary
+    : undefined;
 const daemonRequired = process.env.LCB_SEARCH_DAEMON_TESTS === "required";
-if (hasRealPostgres && binary === undefined && !daemonRequired) {
-  process.stderr.write(`test/search-daemon.test.ts skips its daemon tests. ${missingBinary}\n`);
+if (cannotRun !== undefined && !daemonRequired) {
+  process.stderr.write(`test/search-daemon.test.ts skips its daemon tests. ${cannotRun}\n`);
 }
 
 const unreachable = postgres("postgresql:///lcb_unreachable", {
@@ -385,7 +392,7 @@ const SUGGESTIONS = [
   ...["battle bus", "darksteel monolith", "jace beleren", "not a real magic card"],
 ];
 
-describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
+describe.skipIf(cannotRun !== undefined && !daemonRequired)(
   "with a daemon serving a snapshot of the test database",
   () => {
     const socket = `@lcb-search-test-${process.pid}`;
@@ -394,7 +401,12 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
     let daemon: ChildProcess | undefined;
 
     beforeAll(async () => {
-      if (binary === undefined) throw new Error(missingBinary);
+      if (cannotRun !== undefined || binary === undefined) {
+        const reason = cannotRun ?? missingBinary;
+        throw new Error(
+          `LCB_SEARCH_DAEMON_TESTS=required, but the daemon tests cannot run. ${reason}`,
+        );
+      }
       folder = mkdtempSync(join(tmpdir(), "lcb-search-daemon-"));
       snapshot = join(folder, "search.lcb-snap.bin");
       expect(runSnapshot(["--binary", binary, "--out", snapshot])).toBe(0);
