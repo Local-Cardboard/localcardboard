@@ -3,6 +3,7 @@ import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { goPath } from "@/db/go-endpoint";
 import { rows, type Db } from "@/db/query";
 import { countedShopDetailsJson, readShopDetails, type ShopDetails } from "@/db/shops";
+import { stockArrivals, type NoStockYet } from "@/db/stock";
 import type { Answer } from "@/lib/request-log";
 
 const NOT_KEPT = { "Cache-Control": "no-store" };
@@ -11,7 +12,9 @@ const BAD_PLACE =
   "place takes a latitude from -90 to 90 and a longitude from -180 to 180, such as 36.154,-95.9928";
 const BAD_MILES = "miles takes a distance above 0, such as 8";
 
-type ShopsResponse = { shops: (ShopDetails & { goPath: string })[] } | { error: string };
+type ShopsResponse =
+  | { shops: (ShopDetails & NoStockYet & { goPath: string })[] }
+  | { error: string };
 
 const answer = (body: ShopsResponse, status = 200): Answer => ({
   response: Response.json(body, { status, headers: NOT_KEPT }),
@@ -21,11 +24,11 @@ const answer = (body: ShopsResponse, status = 200): Answer => ({
 export async function answerShops(db: Db, request: Request): Promise<Answer> {
   const asked = askedArea(new URL(request.url).searchParams);
   if ("error" in asked) return answer(asked, 400);
-  const [found] = await rows<{ shops: string }>(
+  const [found] = await rows<{ shops: string; arrivals: string }>(
     db,
-    sql`SELECT ${countedShopDetailsJson(asked)} AS shops`,
+    sql`SELECT ${countedShopDetailsJson(asked)} AS shops, ${stockArrivals.json} AS arrivals`,
   );
-  const shops = readShopDetails(found!.shops);
+  const shops = stockArrivals.mark(found!.arrivals, readShopDetails(found!.shops));
   return answer({ shops: shops.map((details) => ({ ...details, goPath: goPath(details.slug) })) });
 }
 

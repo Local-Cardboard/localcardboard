@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { Db } from "@/db/query";
 import { answerShops } from "@/db/shops-endpoint";
 import { loadShops, type ShopDetails } from "@/db/shops";
+import { writeShopStock, type NoStockYet } from "@/db/stock";
 import { logged } from "@/lib/request-log";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
@@ -16,9 +17,17 @@ const popUp = testShop("test-pop-up", {
   name: "Test Pop-up Cards",
   phone: undefined,
   location: { lat: downtownTulsa.lat + 0.005, lng: downtownTulsa.lng, source: "manual" },
+  inventoryRoute: "spreadsheet_export",
 });
 
-const allShops = [...fileShops, ...testShops, popUp];
+const routed = testShop("test-routed", {
+  location: { lat: 35.4676, lng: -97.5164, source: "manual" },
+  inventoryRoute: "store_access",
+});
+
+const allShops = [...fileShops, ...testShops, popUp, routed];
+
+const arrived = new Set(["board-wipe-owasso", "test-pop-up", "test-unlisted"]);
 
 let database: TestDatabase;
 
@@ -26,6 +35,9 @@ beforeAll(async () => {
   database = await openTestDatabase();
   await resetShops(database);
   await loadShops(database.db, allShops);
+  for (const shop of arrived) {
+    await writeShopStock(database.db, { shop, source: "test", arrivedAt: new Date(), lines: [] });
+  }
 });
 
 afterAll(async () => {
@@ -44,13 +56,13 @@ async function get(search: string, db: Db = database.db) {
     late,
     status: response.status,
     caching: response.headers.get("Cache-Control"),
-    body: (await response.json()) as { shops?: ShopDetails[]; error?: string },
+    body: (await response.json()) as { shops?: (ShopDetails & NoStockYet)[]; error?: string },
   };
 }
 
 const area = (miles: number) => `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=${miles}`;
 
-function asAnswered(entry: ShopEntry): ShopDetails & { goPath: string } {
+function asAnswered(entry: ShopEntry): ShopDetails & NoStockYet & { goPath: string } {
   return {
     slug: entry.slug,
     goPath: `/api/go?shop=${entry.slug}`,
@@ -66,6 +78,7 @@ function asAnswered(entry: ShopEntry): ShopDetails & { goPath: string } {
     timeZone: entry.timeZone,
     hours: entry.hours ?? null,
     weeklyEvents: entry.weeklyEvents ?? [],
+    noStockYet: !arrived.has(entry.slug),
   };
 }
 
@@ -80,6 +93,15 @@ describe("GET /api/shops", () => {
       caching: "no-store",
       body: { shops: expected },
     });
+  });
+
+  it("marks a listed shop with no stock arrival on record, whatever its inventory route", async () => {
+    const shops = (await get("")).body.shops!;
+    const marks = (slugs: string[]) =>
+      slugs.map((slug) => shops.find((shop) => shop.slug === slug)!.noStockYet);
+    const routeNone = marks(["board-wipe-owasso", "dice-addiction-tulsa"]);
+    const routeSet = marks(["test-pop-up", "test-routed"]);
+    expect({ routeNone, routeSet }).toEqual({ routeNone: [false, true], routeSet: [false, true] });
   });
 
   it("gives each shop's hours from Monday to Sunday", async () => {

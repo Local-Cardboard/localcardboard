@@ -11,6 +11,7 @@ import {
   cardStock,
   type ShopStock,
   type ShopStockLine,
+  stockArrivals,
   stockSummaryOfShown,
   writeShopStock,
 } from "@/db/stock";
@@ -918,6 +919,36 @@ describe("a set of cards' stock, for checking a deck", () => {
     expect(copies.map((line) => [line.cardKey, line.scryfallId])).toEqual([
       [TWO_CARD_REVERSIBLE_ID, TWO_CARD_REVERSIBLE_ID],
     ]);
+  });
+});
+
+describe("a shop with no stock arrival on record (decision 162)", () => {
+  const marked = async () => {
+    const [found] = await database.rows<{ arrivals: string }>(
+      sql`SELECT ${stockArrivals.json} AS arrivals`,
+    );
+    const shops = stockArrivals.mark(found!.arrivals, testShops);
+    return shops.filter(({ noStockYet }) => noStockYet).map(({ slug }) => slug);
+  };
+
+  const all = ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"];
+
+  it("is marked until it has a stock arrival, from any stock source", async () => {
+    expect(await marked()).toEqual(all);
+    await write([shock()]);
+    await write([firebolt()], { shop: "test-midtown", source: "a-file" });
+    expect(await marked()).toEqual(["test-oklahoma-city", "test-unlisted"]);
+  });
+
+  it("keeps the mark when its first arrival is refused", async () => {
+    const unstored = shock({ scryfallId: "00000000-0000-4000-8000-000000000000" });
+    await expect(write([shock(), unstored])).rejects.toThrow("printing isn't stored");
+    expect(await marked()).toEqual(all);
+  });
+
+  it("loses the mark with an arrival that held no stock lines", async () => {
+    expect(await write([])).toEqual(written(0));
+    expect(await marked()).toEqual(all.slice(1));
   });
 });
 
