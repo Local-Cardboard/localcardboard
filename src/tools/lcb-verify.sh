@@ -247,8 +247,8 @@ free_port() {
     tryNext();' "$(state WEB_PORT)"
 }
 
-# Starts the site in dev or prod mode. Extra NAME=value pairs hold for this start only,
-# and only their names are kept or shown, since a value can be a secret.
+# Extra NAME=value pairs hold for this start only. A value can be a secret, so only
+# the names are kept or shown.
 start_site() {
   local mode=$1 pair names=()
   shift
