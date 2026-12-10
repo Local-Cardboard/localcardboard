@@ -24,4 +24,5 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 - The 'Secret scan (warning)' step looks for key-shaped strings with gitleaks and the rules in `.gitleaks.toml`. It scans a PR's commits, and every commit on `main` at night. It only warns until it has two clean weeks. `npm run scan:secrets` scans every commit `HEAD` holds. It needs gitleaks: `sudo agent-pkg-install gitleaks`. CI pins gitleaks by version and checksum in `ci.yml`. A string that is not a key gets an allowlist entry in `.gitleaks.toml` that says why.
 - Keep lint, typecheck, tests and the build in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.
 - When `bun audit` fails on `main` or in the nightly run, run `bun audit fix` in a PR of its own.
+- The 'Rust advisories (warning)' step checks `searchd/Cargo.lock` with `cargo audit`. It only warns until it has two clean weeks. When it finds an advisory, bump that crate in `searchd/` in a PR of its own. Its `cargo-audit` is a prebuilt binary pinned by version and checksum, in two copies in `ci.yml`. Change both together.
 - When choosing checks for a renamed file, consider both its old and new paths.

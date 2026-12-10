@@ -32,6 +32,17 @@ pub fn read_only(client: &mut Client) -> Result<Transaction<'_>> {
         .start()?)
 }
 
+/// Postgres's clock when the read began, in ms since the epoch. It is the start of the
+/// transaction, so it is never later than the data the read sees.
+pub fn read_time(transaction: &mut Transaction<'_>) -> Result<i64> {
+    Ok(transaction
+        .query_one(
+            "SELECT floor(extract(epoch FROM transaction_timestamp()) * 1000)::int8",
+            &[],
+        )?
+        .get(0))
+}
+
 pub fn share_snapshot(transaction: &mut Transaction<'_>, id: &str) -> Result<()> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         bail!("{id:?} isn't a snapshot id");

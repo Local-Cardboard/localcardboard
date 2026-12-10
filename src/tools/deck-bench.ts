@@ -101,7 +101,7 @@ async function main(): Promise<number> {
         `${timed.errors.length} errors`,
         `${timed.timedOut} timed out`,
         `found ${timed.found}`,
-        `jit ${jit}`,
+        `jit ${jit} in Postgres reads`,
         "answered by Postgres (the deck check never asks the daemon)",
       ];
       console.log(cells.join(", "));
