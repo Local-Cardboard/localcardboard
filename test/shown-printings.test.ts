@@ -1,5 +1,6 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { shownPrintings } from "@/db/shown-printings";
+import { readShownPrinting, shownPrintingJson, type ShownPrinting } from "@/db/shown-printings";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   loadPrintings,
@@ -12,6 +13,8 @@ import {
 
 // The shown printings module (spec #187, "The shown printings module"): which printings
 // search and screens may show (decisions 49 and 33), and each card's key (decision 47).
+// Each check reads a printing the way the search engine does: through shownPrintingJson
+// and readShownPrinting.
 
 let database: TestDatabase;
 
@@ -26,23 +29,31 @@ const BOLT_ORACLE_ID = "4457ed35-7c10-48c8-9776-456485fdf070";
 const BOLT_LEA = "d573ef03-4730-45aa-93dd-e45ac1dbaf4a";
 const BOLT_M11 = "e768c957-3a1f-42f5-853a-96942f645df5";
 
+// A printing that is not a shown printing comes back as null.
+async function shown(id: string): Promise<ShownPrinting | null> {
+  const [found] = await database.rows<{ shown: string | null }>(
+    sql`SELECT ${shownPrintingJson(sql`${id}::uuid`)} AS shown`,
+  );
+  return found!.shown === null ? null : readShownPrinting(found!.shown);
+}
+
 const ids = async (printingIds: string[]) =>
-  (await shownPrintings(database.db, printingIds)).map(({ printing }) => printing.scryfallId);
+  (await Promise.all(printingIds.map(shown))).map((found) => found?.printing.scryfallId ?? null);
 
 describe("shown printings", () => {
   it("never show a printing with a content warning (decision 49)", async () => {
     // Invoke Prejudice's one printing has a content warning.
-    expect(await ids([printingId("Invoke Prejudice"), BOLT_LEA])).toEqual([BOLT_LEA]);
+    expect(await ids([printingId("Invoke Prejudice"), BOLT_LEA])).toEqual([null, BOLT_LEA]);
   });
 
   it("never show a missing printing (decision 33)", async () => {
     await markMissing(database, [BOLT_LEA]);
-    expect(await ids([BOLT_LEA, BOLT_M11])).toEqual([BOLT_M11]);
+    expect(await ids([BOLT_LEA, BOLT_M11])).toEqual([null, BOLT_M11]);
   });
 
   it("carry the printing's display fields, and its card's key: its oracle ID", async () => {
     const bolt = { cardKey: BOLT_ORACLE_ID, oracleId: BOLT_ORACLE_ID, name: "Lightning Bolt" };
-    expect(await shownPrintings(database.db, [BOLT_M11, BOLT_LEA])).toEqual([
+    expect(await Promise.all([BOLT_M11, BOLT_LEA].map(shown))).toEqual([
       {
         ...bolt,
         printing: {
@@ -65,7 +76,9 @@ describe("shown printings", () => {
   });
 
   it("key a reversible card whose sides are different cards by its printing (decision 47)", async () => {
-    const [reversible] = await shownPrintings(database.db, [TWO_CARD_REVERSIBLE_ID]);
-    expect(reversible).toMatchObject({ cardKey: TWO_CARD_REVERSIBLE_ID, oracleId: null });
+    expect(await shown(TWO_CARD_REVERSIBLE_ID)).toMatchObject({
+      cardKey: TWO_CARD_REVERSIBLE_ID,
+      oracleId: null,
+    });
   });
 });

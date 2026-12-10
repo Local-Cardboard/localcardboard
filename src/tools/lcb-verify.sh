@@ -428,22 +428,32 @@ daemon() {
   esac
 }
 
+# A snapshot time in ms as UTC, or unknown when the daemon or its snapshot gives none.
+read_time() {
+  if [[ "$1" =~ ^[0-9]+$ ]]; then
+    date -u -d "@$(($1 / 1000)).$(printf %03d $(($1 % 1000)))" +%FT%T.%3NZ
+  else
+    echo unknown
+  fi
+}
+
 daemon_status() {
   if ! uses_daemon; then
     say "search     Postgres only ('launch --daemon' adds the search daemon)"
     return 0
   fi
-  local stats pid generation bytes served
-  if ! daemon_alive || ! stats=$(daemon_ask stats pid generation snapshotBytes served 2>/dev/null); then
+  local stats pid generation bytes served built stock
+  if ! daemon_alive || ! stats=$(daemon_ask stats pid generation snapshotBytes served builtAtMs stockAtMs 2>/dev/null); then
     say "search     daemon DOWN: nothing answers on $SOCKET, so Postgres answers with a warning ('daemon start' starts it)"
     return 1
   fi
-  read -r pid generation bytes served <<<"$stats"
+  read -r pid generation bytes served built stock <<<"$stats"
   if [ "$pid" != "$(state DAEMON_PID)" ]; then
     say "search     NOT OURS: pid $pid answers on $SOCKET, but this run started pid $(state DAEMON_PID)"
     return 1
   fi
   say "search     daemon pid $pid on $SOCKET, snapshot generation $generation ($((bytes / 1048576)) MiB), $served requests served"
+  say "           stock read from Postgres at $(read_time "$stock"), full build read at $(read_time "$built")"
   local changed
   changed=$(find "$ROOT/searchd/src" "$ROOT/searchd/Cargo.toml" "$ROOT/searchd/Cargo.lock" \
     "$ROOT/src/db/search" -type f -newermt "@$(state DAEMON_SINCE)" -print -quit)
