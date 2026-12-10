@@ -670,6 +670,30 @@ describe("POST /api/deck with every slot taken", () => {
     }
   });
 
+  it("lets a list take the last free slot while a link waits for Moxfield", async () => {
+    standIn.answer(200, linkedDeck);
+    const moxfield = standIn.hold();
+    const { free } = await holdSlots(SLOTS - 1);
+    try {
+      const linked = answerDeck(database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+      await moxfield.reached;
+      const listed = await post(json({ list: LIST }));
+      expect(listed).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+      moxfield.release();
+      const { response } = await linked;
+      expect(response.status).toBe(200);
+      expect((await response.json()).shops[0]).toMatchObject({
+        shop: { slug: "test-downtown" },
+        covered: 2,
+      });
+    } finally {
+      moxfield.release();
+      await free();
+    }
+  });
+
   it("gives the slot back when a check ends, is refused at a time limit of 0, or throws", async () => {
     const failing = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
     const { free } = await holdSlots(SLOTS - 1);

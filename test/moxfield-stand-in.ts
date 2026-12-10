@@ -30,6 +30,7 @@ export interface MoxfieldStandIn {
   endpoint: LoopbackEndpoint;
   asked: string[];
   answer(status: number, body: unknown): void;
+  hold(): { reached: Promise<void>; release(): void };
   close(): Promise<void>;
 }
 
@@ -37,10 +38,16 @@ export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
   const { key, cert } = selfSigned("moxfield stand-in", ["*.moxfield.com"]);
   const asked: string[] = [];
   let answer = { status: 500, body: {} as unknown };
+  let held: { arrived(): void; released: Promise<void> } | undefined;
   const server = createServer({ key, cert }, (request, response) => {
     asked.push(request.url ?? "");
-    response.writeHead(answer.status, { "content-type": "application/json; charset=utf-8" });
-    response.end(JSON.stringify(answer.body));
+    const reply = () => {
+      response.writeHead(answer.status, { "content-type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify(answer.body));
+    };
+    if (!held) return reply();
+    held.arrived();
+    held.released.then(reply, reply);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -50,6 +57,20 @@ export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
     asked,
     answer(status, body) {
       answer = { status, body };
+    },
+    hold() {
+      let arrived = () => {};
+      let release = () => {};
+      const reached = new Promise<void>((resolve) => (arrived = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      held = { arrived, released };
+      return {
+        reached,
+        release() {
+          held = undefined;
+          release();
+        },
+      };
     },
     async close() {
       server.closeAllConnections();
