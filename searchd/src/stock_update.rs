@@ -47,6 +47,7 @@ pub fn update(
 
     let mut client = db::connect(url)?;
     let mut transaction = db::read_only(&mut client)?;
+    let now = db::read_time(&mut transaction)?;
     let stock = stock::read(
         &mut transaction,
         &queries,
@@ -56,7 +57,6 @@ pub fn update(
     transaction.commit()?;
     drop(client);
 
-    let now = format::now_ms();
     let generation = Generation::mint()?;
     meta["shops"] = stock.shops_json;
     meta["stockQueries"] = json!(queries);
