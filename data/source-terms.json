@@ -31,13 +31,12 @@
     {
       "source": "Moxfield",
       "terms": ["https://moxfield.com/terms-of-service"],
-      "lastRead": null,
-      "whatChanged": "Approval thread, read Dec 10, 2026: nothing changed. Moxfield's Director of Community approved on Nov 6, 2026 on four terms. We ask Moxfield for no help with the API. Moxfield data stays free for every player. We send at most one request a second. The user-agent stays a server secret. The terms page is still unread.",
+      "lastRead": "2026-12-10",
+      "whatChanged": "First dated read, from the page text Ronny pasted on Dec 10, 2026. The terms say \"Effective Date: July 9, 2026\", before the Nov 6, 2026 approval, so nothing changed since Moxfield approved us. They allow only non-commercial personal use. They forbid any robot or other automatic means of access \"except as expressly approved by Moxfield\". They forbid systematic retrieval of data to compile a collection or database \"without written permission from Moxfield\". A competitor needs Moxfield's prior, written consent. The approval is that written permission. We read one deck only when a player gives its link, and we keep none of it after the call. Approval thread, read Dec 10, 2026: nothing changed. Moxfield's Director of Community approved on Nov 6, 2026 on four terms. We ask Moxfield for no help with the API. Moxfield data stays free for every player. We send at most one request a second. The user-agent stays a server secret.",
       "approval": {
         "approver": "Moxfield's Director of Community",
         "date": "2026-11-06"
-      },
-      "needsRonny": "Open the terms page, then set lastRead and add what changed on it. The agent could not read it: the web fetch got HTTP 403, and agents send Moxfield no requests."
+      }
     },
     {
       "source": "Wizards of the Coast Fan Content Policy",
