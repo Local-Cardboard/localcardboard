@@ -9,6 +9,27 @@ import { OPTIONAL_SECTIONS, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
+const SLOTS = 40;
+
+const KEY = Symbol.for("localcardboard.deckSlots");
+type WithSlots = typeof globalThis & { [KEY]?: { taken: number } };
+
+function processWideSlots(): { taken: number } {
+  const holder = globalThis as WithSlots;
+  holder[KEY] ??= { taken: 0 };
+  return holder[KEY];
+}
+
+async function checkInSlot(...asked: Parameters<typeof checkDeck>): Promise<DeckCheck | "busy"> {
+  const slots = processWideSlots();
+  if (slots.taken >= SLOTS) return "busy";
+  slots.taken++;
+  try {
+    return await checkDeck(...asked);
+  } finally {
+    slots.taken--;
+  }
+}
 
 const deckRequest = z.strictObject({
   list: z.string(),
@@ -92,7 +113,13 @@ export async function answerDeck(db: Db, request: Request, timeLimitMs?: number)
   const pasted = readPastedDeck(list);
   if (!pasted.ok) return badRequest(pasted.message);
   const include = new Set(asked.data.include);
-  const check = await checkDeck(db, pasted.deck, { include, mode, area, timeLimitMs });
+  const check = await checkInSlot(db, pasted.deck, { include, mode, area, timeLimitMs });
+  if (check === "busy") {
+    const message = "Too many deck checks are waiting: try again in a second";
+    const busy = answer(503, { refusal: "busy", message });
+    busy.response.headers.set("Retry-After", "1");
+    return busy;
+  }
   if (!check.ok) {
     const message = "The deck check took longer than its time limit";
     return answer(503, { refusal: check.refusal, message }, true);
