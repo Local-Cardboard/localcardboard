@@ -201,6 +201,14 @@ A game night that repeats every week at the same time, e.g. Commander on Thursda
 A shop's opening hours and weekly events together.
 _Avoid_: calendar
 
+**Open now**:
+Whether a shop is open at the moment a player asks, by its opening hours in its own time zone: open, closed, or unknown when we have no hours for it. Hours that close after midnight run on into the next morning.
+_Avoid_: open status
+
+**Events this week**:
+A shop's weekly events, each with its date, over the seven days from today in the shop's time zone, soonest first. An event earlier today still counts.
+_Avoid_: upcoming events (an event earlier today counts too)
+
 ### Imports
 
 **Odd record**:

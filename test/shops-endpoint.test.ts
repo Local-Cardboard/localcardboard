@@ -6,6 +6,7 @@ import { answerShops } from "@/db/shops-endpoint";
 import { loadShops, type ShopDetails } from "@/db/shops";
 import { writeShopStock, type NoStockYet } from "@/db/stock";
 import { logged } from "@/lib/request-log";
+import { eventsThisWeek, openAt, type DatedEvent } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
@@ -25,7 +26,39 @@ const routed = testShop("test-routed", {
   inventoryRoute: "store_access",
 });
 
-const allShops = [...fileShops, ...testShops, popUp, routed];
+// Open Friday noon to 1 am, and Saturday 11 am to 11 pm, in Tulsa time. Its weekly
+// events are out of order on purpose. In Oklahoma City, outside every test search area.
+const lateNight = testShop("test-late-night", {
+  location: { lat: 35.4676, lng: -97.5164, source: "manual" },
+  scheduleCheckedOn: "2026-10-28",
+  hours: {
+    mon: [],
+    tue: [],
+    wed: [],
+    thu: [],
+    fri: [["12:00", "01:00"]],
+    sat: [["11:00", "23:00"]],
+    sun: [],
+  },
+  weeklyEvents: [
+    { day: "fri", startsAt: "19:00", format: "modern" },
+    { day: "sun", startsAt: "13:00", format: "commander", name: "Sunday Commander" },
+    { day: "mon", startsAt: "18:30", format: "pauper" },
+    { day: "sat", startsAt: "14:00", format: "draft", feeCents: 1500 },
+    { day: "fri", startsAt: "18:00", format: "pauper" },
+  ],
+});
+
+// Open Wednesday noon to 6 pm in Phoenix time, with a Wednesday 7 pm event. In November
+// Phoenix is an hour behind Tulsa. Far outside every test search area.
+const phoenix = testShop("test-phoenix", {
+  location: { lat: 33.4484, lng: -112.074, source: "manual" },
+  timeZone: "America/Phoenix",
+  hours: { mon: [], tue: [], wed: [["12:00", "18:00"]], thu: [], fri: [], sat: [], sun: [] },
+  weeklyEvents: [{ day: "wed", startsAt: "19:00", format: "commander" }],
+});
+
+const allShops = [...fileShops, ...testShops, popUp, routed, lateNight, phoenix];
 
 const arrived = new Set(["board-wipe-owasso", "test-pop-up", "test-unlisted"]);
 
@@ -50,19 +83,35 @@ afterEach(() => {
 
 const request = (search: string) => new Request(`http://127.0.0.1/api/shops${search}`);
 
-async function get(search: string, db: Db = database.db) {
-  const { response, late } = await answerShops(db, request(search));
+// Wednesday Nov 4, 2026, 15:00 in Tulsa: the moment each request is asked at, unless a
+// test gives another.
+const wednesdayAfternoon = new Date("2026-11-04T21:00:00Z");
+
+type AnsweredShop = ShopDetails &
+  NoStockYet & { goPath: string; openNow: string; eventsThisWeek: DatedEvent[] };
+
+async function get(search: string, db: Db = database.db, now = wednesdayAfternoon) {
+  const { response, late } = await answerShops(db, request(search), now);
   return {
     late,
     status: response.status,
     caching: response.headers.get("Cache-Control"),
-    body: (await response.json()) as { shops?: (ShopDetails & NoStockYet)[]; error?: string },
+    body: (await response.json()) as { shops?: AnsweredShop[]; error?: string },
   };
+}
+
+// One shop from the answer to a request asked at a moment, given in UTC.
+async function shopAt(slug: string, moment: string): Promise<AnsweredShop> {
+  const { status, caching, body } = await get("", database.db, new Date(moment));
+  expect({ status, caching }).toEqual({ status: 200, caching: "no-store" });
+  return body.shops!.find((shop) => shop.slug === slug)!;
 }
 
 const area = (miles: number) => `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=${miles}`;
 
-function asAnswered(entry: ShopEntry): ShopDetails & NoStockYet & { goPath: string } {
+// A shop as the answer gives it at wednesdayAfternoon. Open now and events this week
+// follow the schedule module's rules, which test/schedule.test.ts checks.
+function asAnswered(entry: ShopEntry): AnsweredShop {
   return {
     slug: entry.slug,
     goPath: `/api/go?shop=${entry.slug}`,
@@ -79,11 +128,14 @@ function asAnswered(entry: ShopEntry): ShopDetails & NoStockYet & { goPath: stri
     hours: entry.hours ?? null,
     weeklyEvents: entry.weeklyEvents ?? [],
     noStockYet: !arrived.has(entry.slug),
+    openNow: openAt(entry, wednesdayAfternoon),
+    eventsThisWeek: eventsThisWeek(entry, wednesdayAfternoon),
   };
 }
 
 describe("GET /api/shops", () => {
   it("lists every listed shop by slug, with each field as the shop file gave it, never kept", async () => {
+    // Every shop is judged at the one moment the request gives.
     const listed = allShops.filter((entry) => entry.listed);
     const expected = listed.map(asAnswered).sort((a, b) => a.slug.localeCompare(b.slug));
 
@@ -146,6 +198,68 @@ describe("GET /api/shops", () => {
     expect(chronoforge?.hours).not.toBeNull();
   });
 
+  it("says a shop is open or closed at the moment asked, by its hours in its time zone", async () => {
+    // Saturday Nov 7, 2026 in Tulsa: open 11:00 to 23:00.
+    expect((await shopAt("test-late-night", "2026-11-07T21:00:00Z")).openNow).toBe("open"); // 15:00
+    expect((await shopAt("test-late-night", "2026-11-07T15:00:00Z")).openNow).toBe("closed"); // 09:00
+    // Sunday Nov 8 in UTC, but still Saturday 22:30 in Tulsa.
+    expect((await shopAt("test-late-night", "2026-11-08T04:30:00Z")).openNow).toBe("open");
+    // Sunday Nov 8, 15:00 in Tulsa: closed all day.
+    expect((await shopAt("test-late-night", "2026-11-08T21:00:00Z")).openNow).toBe("closed");
+  });
+
+  it("runs hours that close after midnight on into the next morning", async () => {
+    // Friday Nov 6, 12:00 to Saturday Nov 7, 01:00 in Tulsa.
+    expect((await shopAt("test-late-night", "2026-11-07T05:00:00Z")).openNow).toBe("open"); // Fri 23:00
+    expect((await shopAt("test-late-night", "2026-11-07T06:30:00Z")).openNow).toBe("open"); // Sat 00:30
+    expect((await shopAt("test-late-night", "2026-11-07T07:00:00Z")).openNow).toBe("closed"); // Sat 01:00
+  });
+
+  it("judges each shop by the clock in its own time zone, not Tulsa's", async () => {
+    // Wednesday Nov 4, 17:30 in Phoenix, but 18:30 in Tulsa, after the shop closes.
+    expect((await shopAt("test-phoenix", "2026-11-05T00:30:00Z")).openNow).toBe("open");
+    // Still Wednesday Nov 4, 23:30 in Phoenix, but Thursday in Tulsa.
+    expect((await shopAt("test-phoenix", "2026-11-05T06:30:00Z")).eventsThisWeek).toEqual([
+      { date: "2026-11-04", day: "wed", startsAt: "19:00", format: "commander" },
+    ]);
+  });
+
+  it("says open now is unknown for a shop with no hours", async () => {
+    expect(await shopAt("test-pop-up", "2026-11-07T21:00:00Z")).toMatchObject({
+      hours: null,
+      openNow: "unknown",
+    });
+  });
+
+  it("dates events this week from today in the shop's time zone, soonest first", async () => {
+    // Sunday Nov 1 in UTC, but still Saturday Oct 31, 20:00 in Tulsa. The seven days run
+    // to Friday Nov 6, over a new week and a new month. Saturday's event has started and
+    // still counts.
+    const shop = await shopAt("test-late-night", "2026-11-01T01:00:00Z");
+    expect(shop.eventsThisWeek).toEqual([
+      { date: "2026-10-31", day: "sat", startsAt: "14:00", format: "draft", feeCents: 1500 },
+      {
+        date: "2026-11-01",
+        day: "sun",
+        startsAt: "13:00",
+        format: "commander",
+        name: "Sunday Commander",
+      },
+      { date: "2026-11-02", day: "mon", startsAt: "18:30", format: "pauper" },
+      { date: "2026-11-06", day: "fri", startsAt: "18:00", format: "pauper" },
+      { date: "2026-11-06", day: "fri", startsAt: "19:00", format: "modern" },
+    ]);
+    // The weekly events stay as the shop file gave them.
+    expect(shop.weeklyEvents).toEqual(lateNight.weeklyEvents);
+  });
+
+  it("gives no events this week for a shop with no weekly events", async () => {
+    expect(await shopAt("test-pop-up", "2026-11-07T21:00:00Z")).toMatchObject({
+      weeklyEvents: [],
+      eventsThisWeek: [],
+    });
+  });
+
   it.each([
     ["a place that isn't a point", "?place=nope&miles=8"],
     ["a place with one number", "?place=36.154&miles=8"],
@@ -189,7 +303,9 @@ describe("GET /api/shops", () => {
       written.push(String(chunk));
       return true;
     });
-    const handle = logged("/api/shops", (asked) => answerShops(database.db, asked));
+    const handle = logged("/api/shops", (asked) =>
+      answerShops(database.db, asked, wednesdayAfternoon),
+    );
 
     for (const search of ["", area(8), "?place=nope&miles=8"]) {
       expect((await handle(request(search))).headers.get("Cache-Control")).toBe("no-store");

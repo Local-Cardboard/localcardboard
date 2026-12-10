@@ -43,7 +43,7 @@ Keep implementation detail out of the map. Name only player paths, stable handle
 - [Search daemon and fallback](./search-daemon.md): searches and suggestions answered by the daemon, the same answers from Postgres, the fallback when the daemon is down, `LCB_SEARCH_FALLBACK=off`, and a snapshot reload after a write.
 - [Name suggestions](./suggest.md): the names suggested for typed text, from the suggest command and from `/api/suggest`.
 - [Deck check](./deck.md): a pasted deck list, a saved Moxfield deck or a Moxfield link, the cards found, and the counted shops ranked by the copies they cover.
-- [Shops](./shops.md): the counted shops at `/api/shops`, with address, hours, phone and website, the search area, and the 400 for a bad one.
+- [Shops](./shops.md): the counted shops at `/api/shops`, with address, hours, phone and website, open now and events this week, the search area, and the 400 for a bad one.
 - [Shop links](./go.md): `/api/go`, which forwards a player to a listed shop's website and counts the click, and what it forwards without counting.
 - [Health](./health.md): `/api/health`, which says whether Postgres and the search daemon answer and which path answers searches, and answers 503 when Postgres can't be read.
 - [Stock import](./stock-import.md): `npm run import:stock`, which loads one shop's stock arrival from a file, dated by the file's modified time, and records one import run.
