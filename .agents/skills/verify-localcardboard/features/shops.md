@@ -5,6 +5,7 @@ The site lists the counted shops at `/api/shops` as JSON: each shop's name, stre
 ## Sub-features
 
 - `shops-list` lists every listed shop by slug, with each field as the shop file gave it.
+- `shops-go-path` gives each shop a `goPath`, `/api/go?shop=<slug>`, the link that counts a click ([Shop links](./go.md)).
 - `shops-area` lists only the shops inside `place` and `miles`, nearest first, each with `distanceMiles`.
 - `shops-missing` gives `null` for a shop with no phone, no hours or no checked date, and `[]` for no weekly events.
 - `shops-bad-area` answers 400 with an `error` for a place or miles it can't read, and sends no query.

@@ -44,3 +44,4 @@ Keep implementation detail out of the map. Name only player paths, stable handle
 - [Name suggestions](./suggest.md): the names suggested for typed text, from the suggest command and from `/api/suggest`.
 - [Deck check](./deck.md): a pasted deck list or a saved Moxfield deck, the cards found, and the counted shops ranked by the copies they cover.
 - [Shops](./shops.md): the counted shops at `/api/shops`, with address, hours, phone and website, the search area, and the 400 for a bad one.
+- [Shop links](./go.md): `/api/go`, which forwards a player to a listed shop's website and counts the click, and what it forwards without counting.

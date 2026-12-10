@@ -49,8 +49,6 @@
     // Reading a deck from a Moxfield link: unshipped feature kept for future wiring (LOC-58).
     "src/lib/http-client/moxfield.ts": ["files"],
     "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
-    // Only tests record a shop click until the redirect that counts clicks ships.
-    "src/db/clicks.ts": ["files"],
     // Kept for future callers; only the local Postgres test lock (test/local-postgres-lock.ts)
     // takes machine-lock.
     "src/lib/search/writer.ts": ["files"],
