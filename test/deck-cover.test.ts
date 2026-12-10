@@ -14,7 +14,6 @@ const need = (cardKey: string, quantity: number, printing: string | null = null)
   printing,
 });
 
-// A stock line of the printing, Near Mint English nonfoil unless `line` says otherwise.
 const copies = (
   shop: string,
   scryfallId: string,
@@ -35,7 +34,6 @@ const copies = (
   ...line,
 });
 
-// That stock line as a shop's cover lists it, with the copies it took.
 const taken = (
   scryfallId: string,
   takenCopies: number,
@@ -155,7 +153,6 @@ describe("a shop's cover of a deck list's copies", () => {
 });
 
 describe("the stock lines a shop's cover takes", () => {
-  // The lines each need takes at downtown, in the needs' order.
   const linesAt = (needs: Need[], lines: CopiesAtShop[], mode: PrintingMode = "any") =>
     coverDeck(needs, lines, [downtown], mode).shops[0]!.needs.map((cover) => cover.lines);
   const copiesIn = (lines: TakenLine[]) => lines.reduce((sum, line) => sum + line.copies, 0);

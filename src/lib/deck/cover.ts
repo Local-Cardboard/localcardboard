@@ -15,8 +15,7 @@ export interface Need {
   printing: string | null;
 }
 
-// A stock line a shop's cover took copies from for one entry, and how many. The shop and
-// the card are the cover's own, so the line leaves them out.
+// A stock line a shop's cover took copies from for one entry, and how many.
 export interface TakenLine extends Omit<CopiesAtShop, "shop" | "cardKey" | "quantity"> {
   copies: number;
 }
