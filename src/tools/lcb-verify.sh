@@ -524,7 +524,16 @@ run() {
   fi
   {
     printf '$'
-    printf ' %q' "$@"
+    local arg prev="" withhold=0
+    for arg in "$@"; do
+      if [ "$withhold" = 1 ] && [[ "$arg" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+        printf ' %s=<withheld>' "${arg%%=*}"
+      else
+        printf ' %q' "$arg"
+      fi
+      [ "$prev $arg" != "web start" ] || withhold=1
+      prev=$arg
+    done
     printf '\n'
     stamp
     printf 'search daemon: %s\nexit code: %s\n--- stdout ---\n' "$answered_by" "$code"
