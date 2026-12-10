@@ -4,7 +4,7 @@
 
 - `TEST_DATABASE=pglite` runs on PGlite instead of local Postgres, needs about 10.5 GB of RAM for a full run, and takes about four times as long.
 - Two runs at once in one checkout need a throwaway `DATABASE_URL` each.
-- The search daemon tests need `lcb-search` and local Postgres. Without either they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
+- The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
 
 ## Writing and debugging tests
 
