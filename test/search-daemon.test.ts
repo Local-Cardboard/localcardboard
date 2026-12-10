@@ -487,10 +487,11 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
       const before = await ask(socket, { op: "stats" });
       const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       let updating: Promise<number | null> | undefined;
-      let noted = 0;
+      let [started, noted] = [0, 0];
       try {
         await other.begin(async (tx) => {
           await tx.unsafe("LOCK TABLE stock_line IN ACCESS EXCLUSIVE MODE");
+          started = await postgresClock(tx);
           updating = updateStock(binary!, snapshot, socket);
           await waitingOnStockLine(tx, updating);
           noted = await postgresClock(tx);
@@ -500,8 +501,8 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
       }
       expect(await updating).toBe(0);
       const after = await ask(socket, { op: "stats" });
+      expect(after.stockAtMs).toBeGreaterThanOrEqual(started);
       expect(after.stockAtMs).toBeLessThan(noted);
-      expect(after.stockAtMs).toBeGreaterThanOrEqual(before.stockAtMs as number);
       expect(after.builtAtMs).toBe(before.builtAtMs);
     });
 
@@ -767,6 +768,7 @@ async function waitingOnStockLine(session: Session, updating: Promise<number | n
       `SELECT EXISTS (
         SELECT FROM pg_locks
         WHERE locktype = 'relation' AND NOT granted AND relation = 'stock_line'::regclass
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
       ) AS waiting`,
     );
     if (lock!.waiting) return;
