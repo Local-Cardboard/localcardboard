@@ -1,5 +1,8 @@
 # Rules for the secret scan: `npm run scan:secrets` and CI's 'Secret scan (warning)' step.
 #
+# The command passes --redact and --no-color. With colors on, gitleaks also prints up to 20
+# characters on each side of what it found, which can show part of a second key on that line.
+#
 # gitleaks' own rules come first (useDefault). They already know five shapes we will hold:
 # a Linear key (linear-api-key), a Shopify token (shopify-access-token and its kin), a Square
 # token (square-access-token), a private-key block (private-key) and an AWS-shaped access key
@@ -12,11 +15,12 @@ title = "Local Cardboard secret scan"
 [extend]
 useDefault = true
 
-# A Postgres address with a password in it, like DATABASE_URL on the server.
+# A Postgres address with a password in it, like DATABASE_URL on the server. The user may be
+# blank, as in postgres://:password@host.
 [[rules]]
 id = "database-address-password"
 description = "A database address with a password in it."
-regex = '''postgres(?:ql)?://[^:/@\s]+:([^@\s]+)@'''
+regex = '''postgres(?:ql)?://[^:/@\s]*:([^@\s]+)@'''
 secretGroup = 1
 keywords = ["postgres"]
 
@@ -75,20 +79,21 @@ paths = ['''^test/error-message\.test\.ts$''']
 
 # The key that copies the nightly dump off the server. It may have no fixed prefix, so the rule
 # keys on the two names it will have on the server. A blank value, or one that starts with $, < or {,
-# names no key and is let through.
+# names no key and is let through. So does a backtick, as in a doc that names `LCB_BACKUP_KEY_ID=`.
 [[rules]]
 id = "backup-key"
 description = "A filled LCB_BACKUP_KEY_ID= or LCB_BACKUP_KEY_SECRET= line."
-regex = '''\bLCB_BACKUP_KEY_(?:ID|SECRET)=["']?([^\s"'#$<>{}]+)'''
+regex = '''\bLCB_BACKUP_KEY_(?:ID|SECRET)=["']?([^\s"'`#$<>{}]+)'''
 secretGroup = 1
 keywords = ["lcb_backup_key_"]
 
 # The user-agent Moxfield issued us has no shape of its own, so only a line that names it is
-# caught. A blank value, or one that starts with $, < or {, names none and is let through.
+# caught. A blank value, or one that starts with $, < or {, names none and is let through. So does
+# a backtick, as in a doc that names `MOXFIELD_USER_AGENT=`.
 [[rules]]
 id = "moxfield-user-agent"
 description = "A filled MOXFIELD_USER_AGENT= line."
-regex = '''\bMOXFIELD_USER_AGENT=["']?([^\s"'#$<>{}][^"'\r\n]*)'''
+regex = '''\bMOXFIELD_USER_AGENT=["']?([^\s"'`#$<>{}][^"'`\r\n]*)'''
 secretGroup = 1
 keywords = ["moxfield_user_agent="]
 
