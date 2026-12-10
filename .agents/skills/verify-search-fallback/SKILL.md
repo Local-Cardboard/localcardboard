@@ -170,7 +170,7 @@ Two of the new mutants are caught only because of what `Mint.cfg` adds. "build c
 ## Coverage record
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 9, 2026 (suggest falls back to Postgres on a daemon reply it can't read). The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
+- Synced: Dec 10, 2026 (the health route asks the daemon for its stats on the searches' connection, with no tables and no generation). The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
 - Proven able to fail: `check.sh --mutants` catches all nine mutants, each in a few seconds. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

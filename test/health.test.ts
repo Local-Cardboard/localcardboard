@@ -1,0 +1,332 @@
+import { createServer, type Socket } from "node:net";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { GET } from "@/app/api/health/route";
+import type { Db } from "@/db/query";
+import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { daemonCheck } from "@/lib/health/daemon";
+import { answerHealth } from "@/lib/health/health-endpoint";
+import { createHealth, type HealthCheck, type Wait } from "@/lib/health/index";
+import { postgresCheck } from "@/lib/health/postgres";
+import { openTestDatabase, type TestDatabase } from "./db";
+
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+afterEach(() => {
+  closeSearchDaemons();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+// A time limit that never comes, so a test never waits on a clock.
+const never: Wait = () => new Promise(() => {});
+
+// A time limit the test reaches by hand.
+function heldLimit() {
+  let reach!: () => void;
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const wait: Wait = () => reached;
+  return { wait, reach };
+}
+
+async function read(health: Parameters<typeof answerHealth>[0]) {
+  const { response, late } = await answerHealth(health);
+  return {
+    status: response.status,
+    caching: response.headers.get("Cache-Control"),
+    body: (await response.json()) as unknown,
+    late,
+  };
+}
+
+const daemonSocket = (() => {
+  let made = 0;
+  return () => `@lcb-health-test-${process.pid}-${(made += 1)}`;
+})();
+
+// A stand-in daemon inside the test. It answers stats when `answers` is true, and
+// otherwise takes each request and never answers. No binary is started.
+async function withStandInDaemon(answers: boolean, work: (socket: string) => Promise<void>) {
+  const socket = daemonSocket();
+  const connections = new Set<Socket>();
+  const server = createServer((connection) => {
+    connections.add(connection);
+    let held = Buffer.alloc(0);
+    connection.on("data", (chunk: Buffer) => {
+      held = Buffer.concat([held, chunk]);
+      while (held.length >= 4 && held.length >= 4 + held.readUInt32LE(0)) {
+        const end = 4 + held.readUInt32LE(0);
+        const { id, op } = JSON.parse(held.toString("utf8", 4, end)) as { id: number; op: string };
+        held = held.subarray(end);
+        if (!answers || op !== "stats") continue;
+        const stats = { id, ok: true, pid: 4242, threads: 2, generation: "ab".repeat(32) };
+        const reply = Buffer.from(JSON.stringify(stats));
+        const head = Buffer.alloc(4);
+        head.writeUInt32LE(reply.length, 0);
+        connection.write(Buffer.concat([head, reply]));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(`\0${socket.slice(1)}`, resolve));
+  vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+  try {
+    await work(socket);
+  } finally {
+    closeSearchDaemons();
+    for (const connection of connections) connection.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+// A pool that points at no server.
+function withNowherePool() {
+  const client = postgres("postgresql:///nowhere?host=/nonexistent", { max: 1 });
+  return { db: drizzle({ client }) as unknown as Db, close: () => client.end() };
+}
+
+// A stand-in for a 1-connection pool that holds every read until released.
+function heldPool() {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const tx = { execute: () => Promise.resolve([]) };
+  const db = {
+    $client: { options: { max: 1 } },
+    async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
+      await held;
+      return work(tx);
+    },
+  };
+  return { db: db as unknown as Db, release };
+}
+
+const postgresOk: HealthCheck = {
+  name: "postgres",
+  readsPostgres: false,
+  run: async () => [{ name: "postgres", status: "ok" }],
+};
+
+describe("GET /api/health", () => {
+  it("answers 200, no-store and every check ok when Postgres and the daemon answer", async () => {
+    await withStandInDaemon(true, async () => {
+      const health = createHealth({
+        checks: [postgresCheck(() => database.db), daemonCheck()],
+        wait: never,
+      });
+      expect(await read(health)).toEqual({
+        status: 200,
+        caching: "no-store",
+        body: {
+          ok: true,
+          searches: "daemon",
+          checks: [
+            { name: "postgres", status: "ok" },
+            { name: "daemon", status: "ok" },
+          ],
+        },
+        late: false,
+      });
+    });
+  });
+
+  it("answers 503 when Postgres can't be reached", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const nowhere = withNowherePool();
+    try {
+      const health = createHealth({
+        checks: [postgresCheck(() => nowhere.db), daemonCheck()],
+        wait: never,
+      });
+      expect(await read(health)).toEqual({
+        status: 503,
+        caching: "no-store",
+        body: {
+          ok: false,
+          searches: "postgres",
+          checks: [
+            { name: "postgres", status: "failed" },
+            { name: "daemon", status: "unused" },
+          ],
+        },
+        late: false,
+      });
+    } finally {
+      await nowhere.close();
+    }
+  });
+
+  it("answers 503 when a Postgres read is still waiting at the 2 s limit", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const pool = heldPool();
+    const limit = heldLimit();
+    const health = createHealth({
+      checks: [postgresCheck(() => pool.db), daemonCheck()],
+      wait: limit.wait,
+    });
+    const answering = read(health);
+    limit.reach();
+    expect(await answering).toMatchObject({
+      status: 503,
+      body: { checks: [{ name: "postgres", status: "failed" }, { name: "daemon" }] },
+      late: true,
+    });
+    pool.release();
+  });
+
+  it.each([
+    ["unset", undefined],
+    ["empty", ""],
+  ])("answers 503, not 500, when DATABASE_URL is %s", async (_, url) => {
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const health = createHealth({ checks: [postgresCheck(), daemonCheck()], wait: never });
+    expect(await read(health)).toMatchObject({
+      status: 503,
+      caching: "no-store",
+      body: { ok: false, checks: [{ name: "postgres", status: "failed" }, { name: "daemon" }] },
+    });
+  });
+
+  it("answers 50 requests at once with 200, and reads Postgres once for them", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    let reads = 0;
+    const counted = () => {
+      reads++;
+      return database.db;
+    };
+    const health = createHealth({ checks: [postgresCheck(counted), daemonCheck()], wait: never });
+    const answers = await Promise.all(Array.from({ length: 50 }, () => read(health)));
+    expect(answers.map((answer) => answer.status)).toEqual(Array(50).fill(200));
+    expect(reads).toBe(1);
+  });
+
+  it("keeps an answer for 5 s and works it out again after", async () => {
+    let time = 1_000;
+    let runs = 0;
+    const counting: HealthCheck = { ...postgresOk, run: () => (runs++, postgresOk.run()) };
+    const health = createHealth({ checks: [counting], wait: never, now: () => time });
+    await health();
+    time += 4_999;
+    await health();
+    expect(runs).toBe(1);
+    time += 1;
+    await health();
+    expect(runs).toBe(2);
+  });
+
+  it("answers 200 with the daemon failed and searches on Postgres when the daemon is silent", async () => {
+    await withStandInDaemon(false, async () => {
+      const limit = heldLimit();
+      const health = createHealth({ checks: [postgresOk, daemonCheck()], wait: limit.wait });
+      const answering = read(health);
+      limit.reach();
+      expect(await answering).toEqual({
+        status: 200,
+        caching: "no-store",
+        body: {
+          ok: false,
+          searches: "postgres",
+          checks: [
+            { name: "postgres", status: "ok" },
+            { name: "daemon", status: "failed" },
+          ],
+        },
+        late: true,
+      });
+    });
+  });
+
+  it("says the daemon is unused when no socket is set", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const health = createHealth({ checks: [postgresOk, daemonCheck()], wait: never });
+    expect((await read(health)).body).toEqual({
+      ok: true,
+      searches: "postgres",
+      checks: [
+        { name: "postgres", status: "ok" },
+        { name: "daemon", status: "unused" },
+      ],
+    });
+  });
+
+  it("holds no path, pid or error text in its body", async () => {
+    const nowhere = withNowherePool();
+    try {
+      await withStandInDaemon(true, async (socket) => {
+        const health = createHealth({
+          checks: [postgresCheck(() => nowhere.db), daemonCheck()],
+          wait: never,
+        });
+        const text = JSON.stringify((await read(health)).body);
+        for (const kept of [socket, "nowhere", "nonexistent", "pid", "4242", "error", "ENOENT"]) {
+          expect(text).not.toContain(kept);
+        }
+        expect(text).toBe(
+          '{"ok":false,"searches":"daemon","checks":[{"name":"postgres","status":"failed"},{"name":"daemon","status":"ok"}]}',
+        );
+      });
+    } finally {
+      await nowhere.close();
+    }
+  });
+
+  it("answers through the log wrapper, with one log line and no query string in it", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const written: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    const response = await GET(new Request("http://127.0.0.1/api/health?who=secret-caller"));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const lines = written.join("").split("\n").filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain("secret-caller");
+    expect(JSON.parse(lines[0]!)).toMatchObject({ route: "/api/health", status: 503 });
+  });
+
+  it.each([
+    ["fails its own read", () => Promise.reject(new Error("relation does not exist"))],
+    [
+      "gives entries of its own",
+      async () => [
+        { name: "stock-age", subject: "test-downtown", status: "failed" as const, ageSeconds: 9 },
+        { name: "stock-age", subject: "test-uptown", status: "ok" as const, ageSeconds: 1 },
+      ],
+    ],
+  ])(
+    "gives one unused entry for a check that reads Postgres while Postgres is down, when it %s",
+    async (_, run) => {
+      vi.stubEnv("LCB_SEARCH_SOCKET", "");
+      const nowhere = withNowherePool();
+      try {
+        const readsPostgres: HealthCheck = { name: "stock-age", readsPostgres: true, run };
+        const health = createHealth({
+          checks: [postgresCheck(() => nowhere.db), readsPostgres, daemonCheck()],
+          wait: never,
+        });
+        expect((await read(health)).body).toEqual({
+          ok: false,
+          searches: "postgres",
+          checks: [
+            { name: "postgres", status: "failed" },
+            { name: "stock-age", status: "unused" },
+            { name: "daemon", status: "unused" },
+          ],
+        });
+      } finally {
+        await nowhere.close();
+      }
+    },
+  );
+});
