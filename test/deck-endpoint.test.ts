@@ -1,11 +1,13 @@
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadShops } from "@/db/shops";
 import type { Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import { readPastedDeck } from "@/lib/deck/read-paste";
+import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { logged } from "@/lib/request-log";
 import {
   openTestDatabase,
@@ -15,6 +17,13 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import {
+  DECK_ID,
+  DECK_LINK,
+  moxfieldDeck,
+  startMoxfieldStandIn,
+  type MoxfieldStandIn,
+} from "./moxfield-stand-in";
 import {
   downtownTulsa,
   loadPrintings,
@@ -28,8 +37,10 @@ import {
 let database: TestDatabase;
 let writes: WatchedDatabase;
 let stockArrived: Date;
+let standIn: MoxfieldStandIn;
 
 const load = async () => {
+  await database.rows(sql`TRUNCATE moxfield_pace`);
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
@@ -44,16 +55,36 @@ const load = async () => {
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database);
+  writes = await watchDatabaseWrites(database, { leftEmpty: ["moxfield_pace"] });
+  standIn = await startMoxfieldStandIn();
 });
 
-beforeEach(() => writes.loadUnlessHeld(load));
+beforeEach(async () => {
+  resetMoxfieldGate();
+  vi.stubEnv("MOXFIELD_USER_AGENT", "LocalCardboardTest/1.0");
+  standIn.asked.length = 0;
+  await writes.loadUnlessHeld(load);
+});
+
+afterEach(() => {
+  resetMoxfieldGate();
+  vi.unstubAllEnvs();
+});
 
 afterAll(async () => {
+  await standIn.close();
+  await database.rows(sql`TRUNCATE moxfield_pace`);
   await database.close();
 });
 
 const LIST = "2 Shock\n1 Lightning Bolt\n\nSideboard\n3 Not A Card\n\nMaybeboard\n1 Firebolt\n";
+
+const LINKED_LIST = "2 Shock\n1 Lightning Bolt\n";
+const linkedDeck = moxfieldDeck([
+  { quantity: 2, name: "Shock", scryfallId: printingId("Shock") },
+  { quantity: 1, name: "Lightning Bolt", scryfallId: printingId("Lightning Bolt", "m11") },
+]);
+const ASKED_DECK = `/v3/decks/all/${DECK_ID}`;
 
 const ADDRESS = "http://127.0.0.1/api/deck";
 
@@ -65,11 +96,10 @@ async function post(
   body: BodyInit,
   { db = database.db as Db, search = "", timeLimitMs = 5_000 } = {},
 ) {
-  const { response, late } = await answerDeck(
-    db,
-    request(body, `${ADDRESS}${search}`),
+  const { response, late } = await answerDeck(db, request(body, `${ADDRESS}${search}`), {
     timeLimitMs,
-  );
+    endpoint: standIn.endpoint,
+  });
   return {
     late,
     status: response.status,
@@ -308,9 +338,8 @@ describe("POST /api/deck", () => {
     ["a JSON array", json([LIST])],
     ["a JSON text", json(LIST)],
     ["null", "null"],
-    ["no list", json({ area: tulsaArea })],
     ["a list that isn't text", json({ list: ["4 Lightning Bolt"] })],
-    ["a field it doesn't take", json({ list: LIST, link: "https://moxfield.com/decks/x" })],
+    ["a field it doesn't take", json({ list: LIST, name: "Burn" })],
     ["a wrong mode", json({ list: LIST, mode: "close" })],
     ["a board include can't add", json({ list: LIST, include: ["sideboard"] })],
     ["include as text", json({ list: LIST, include: "maybe" })],
@@ -353,6 +382,187 @@ describe("POST /api/deck", () => {
   });
 });
 
+describe("POST /api/deck with a Moxfield link", () => {
+  const coverOf = ({ body }: Awaited<ReturnType<typeof post>>) =>
+    body.shops.map(
+      ({ shop, covered, pricedSubtotalCents, unpricedCopies }: Record<string, unknown>) => ({
+        shop: (shop as { slug: string }).slug,
+        covered,
+        pricedSubtotalCents,
+        unpricedCopies,
+      }),
+    );
+
+  it("answers a link with the shops and totals of that deck's list, asking Moxfield once", async () => {
+    standIn.answer(200, linkedDeck);
+    const linked = await post(json({ link: DECK_LINK, area: tulsaArea }));
+    expect(linked).toMatchObject({ late: false, status: 200, caching: "no-store" });
+    expect(standIn.asked).toEqual([ASKED_DECK]);
+    const listed = await post(json({ list: LINKED_LIST, area: tulsaArea }));
+    expect(coverOf(linked)).toEqual(coverOf(listed));
+    expect(coverOf(linked)[0]).toEqual({
+      shop: "test-downtown",
+      covered: 2,
+      pricedSubtotalCents: "200",
+      unpricedCopies: 0,
+    });
+  });
+
+  const oneDeck = "The deck check's body holds either a list or a link";
+  it.each([
+    ["a list and a link", { list: LINKED_LIST, link: DECK_LINK }, oneDeck],
+    ["neither a list nor a link", { area: tulsaArea }, oneDeck],
+    [
+      "a link that is not a Moxfield deck's",
+      { link: `https://example.com/decks/${DECK_ID}` },
+      "That is not a Moxfield deck's address, such as moxfield.com/decks/…",
+    ],
+  ])(
+    "refuses a body with %s with 400, asking Moxfield and the database nothing",
+    async (_, body, message) => {
+      standIn.answer(200, linkedDeck);
+      await withNoDatabase(async (nowhere) => {
+        expect(await post(json(body), { db: nowhere })).toEqual({
+          late: false,
+          status: 400,
+          caching: "no-store",
+          body: { refusal: "bad-request", message },
+        });
+      });
+      expect(standIn.asked).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      moxfield: "has no such deck",
+      answers: 404,
+      sent: { status: 404, title: "Not Found" },
+      status: 404,
+      refusal: "not-found-or-private",
+      message:
+        "Moxfield has no public or unlisted deck at that address. If the deck is private, paste its deck list instead",
+    },
+    {
+      moxfield: "sends a private deck",
+      answers: 200,
+      sent: { ...linkedDeck, visibility: "private" },
+      status: 404,
+      refusal: "private",
+      message: "The deck is private: paste its deck list instead",
+    },
+    {
+      moxfield: "sends another deck",
+      answers: 200,
+      sent: { ...linkedDeck, publicId: "otherDeck0000000000001" },
+      status: 502,
+      refusal: "mismatch",
+      message: "Moxfield sent another deck than the one asked for",
+    },
+    {
+      moxfield: "answers 500",
+      answers: 500,
+      sent: {},
+      status: 502,
+      refusal: "trouble",
+      message:
+        "Moxfield didn't answer properly (HTTP 500): try again in a minute, or paste the deck list",
+    },
+  ])(
+    "when Moxfield $moxfield, answers $status with its reason",
+    async ({ answers, sent, status, refusal, message }) => {
+      standIn.answer(answers, sent);
+      expect(await post(json({ link: DECK_LINK }))).toEqual({
+        late: false,
+        status,
+        caching: "no-store",
+        body: { refusal, message },
+      });
+      expect(standIn.asked).toEqual([ASKED_DECK]);
+    },
+  );
+
+  it("sends Moxfield nothing for a link whose request was aborted", async () => {
+    standIn.answer(200, linkedDeck);
+    const leaving = new AbortController();
+    leaving.abort();
+    const aborted = new Request(ADDRESS, {
+      method: "POST",
+      body: json({ link: DECK_LINK }),
+      signal: leaving.signal,
+    });
+    const { response } = await answerDeck(database.db, aborted, { endpoint: standIn.endpoint });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      refusal: "aborted",
+      message: "The check was stopped",
+    });
+    expect(standIn.asked).toEqual([]);
+  });
+
+  it("with MOXFIELD_USER_AGENT unset, answers 503 and sends Moxfield nothing", async () => {
+    vi.stubEnv("MOXFIELD_USER_AGENT", undefined);
+    standIn.answer(200, linkedDeck);
+    expect(await post(json({ link: DECK_LINK }))).toEqual({
+      late: false,
+      status: 503,
+      caching: "no-store",
+      body: {
+        refusal: "unconfigured",
+        message: "MOXFIELD_USER_AGENT is not set, so nothing was sent to Moxfield",
+      },
+    });
+    expect(standIn.asked).toEqual([]);
+  });
+
+  it("after Moxfield's trouble, answers a link 503 with Retry-After in seconds, asking Moxfield nothing", async () => {
+    standIn.answer(500, {});
+    expect((await post(json({ link: DECK_LINK }))).status).toBe(502);
+    const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+      endpoint: standIn.endpoint,
+    });
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(Number(response.headers.get("Retry-After"))).toBeOneOf([29, 30]);
+    expect(await response.json()).toEqual({
+      refusal: "paused",
+      message: "Moxfield links are paused for about a minute: paste the deck list instead",
+    });
+    expect(standIn.asked).toEqual([ASKED_DECK]);
+  });
+
+  it.each([
+    {
+      moxfield: "429 with Retry-After: 1200",
+      answers: 429,
+      sent: { "Retry-After": "1200" },
+      retryAfter: "1200",
+    },
+    {
+      moxfield: "403 with Retry-After: 60",
+      answers: 403,
+      sent: { "Retry-After": "60" },
+      retryAfter: "900",
+    },
+  ])(
+    "when Moxfield answers $moxfield, answers that first link 503 with Retry-After $retryAfter",
+    async ({ answers, sent, retryAfter }) => {
+      standIn.answer(answers, {}, sent);
+      const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("Retry-After")).toBe(retryAfter);
+      expect(await response.json()).toEqual({
+        refusal: "paused",
+        message: "Moxfield asked us to stop for a while: paste the deck list instead",
+      });
+      expect(standIn.asked).toEqual([ASKED_DECK]);
+    },
+  );
+});
+
 describe("POST /api/deck through the request log", () => {
   const PLACE = String(downtownTulsa.lat);
 
@@ -370,7 +580,9 @@ describe("POST /api/deck through the request log", () => {
       ),
     ];
     try {
-      const handle = logged("/api/deck", (each) => answerDeck(db, each));
+      const handle = logged("/api/deck", (each) =>
+        answerDeck(db, each, { endpoint: standIn.endpoint }),
+      );
       const statuses = [];
       for (const each of asked) statuses.push((await handle(each)).status);
       return { statuses, written: written.join("") };
@@ -381,14 +593,18 @@ describe("POST /api/deck through the request log", () => {
 
   const asked = () => [
     request(json({ list: LIST, area: tulsaArea })),
+    request(json({ link: DECK_LINK, area: tulsaArea })),
     request(json({ list: LIST, mode: "close" })),
     request(json({ list: LIST }), `${ADDRESS}?place=${PLACE},-95.9928&miles=10`),
     request(json({ list: LIST }).padEnd(200_001)),
   ];
 
-  it("writes one line per request, holding no deck text, no place and no query string", async () => {
+  beforeEach(() => standIn.answer(200, linkedDeck));
+
+  it("writes one line per request, holding no deck text, no link, no place and no query string", async () => {
     const { statuses, written } = await postLogged(asked());
-    expect(statuses).toEqual([200, 400, 400, 413]);
+    expect(statuses).toEqual([200, 200, 400, 400, 413]);
+    expect(standIn.asked).toEqual([ASKED_DECK]);
     const lines = written
       .trim()
       .split("\n")
@@ -404,6 +620,8 @@ describe("POST /api/deck through the request log", () => {
     );
     for (const part of [PLACE, "place", "miles", "?", "Shock", "Bolt", "Firebolt", "Sideboard"])
       expect(written).not.toContain(part);
+    for (const part of [DECK_ID, "moxfield", "decks", "Fixture Test Deck", "link"])
+      expect(written.toLowerCase()).not.toContain(part.toLowerCase());
   });
 
   it("writes nothing of the paste to the console", async () => {
@@ -467,6 +685,47 @@ describe("POST /api/deck with every slot taken", () => {
       await free();
     }
     expect((await post(json({ list: LIST }))).status).toBe(200);
+  });
+
+  it("lets a link wait for Moxfield holding no slot, and tells it busy only at the check", async () => {
+    standIn.answer(200, linkedDeck);
+    const { free } = await holdSlots(SLOTS);
+    try {
+      const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+      expect(standIn.asked).toEqual([ASKED_DECK]);
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("Retry-After")).toBe("1");
+      expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+    } finally {
+      await free();
+    }
+  });
+
+  it("lets a list take the last free slot while a link waits for Moxfield", async () => {
+    standIn.answer(200, linkedDeck);
+    const moxfield = standIn.hold();
+    const { free } = await holdSlots(SLOTS - 1);
+    try {
+      const linked = answerDeck(database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+      await moxfield.reached;
+      const listed = await post(json({ list: LIST }));
+      expect(listed).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+      moxfield.release();
+      const { response } = await linked;
+      expect(response.status).toBe(200);
+      expect((await response.json()).shops[0]).toMatchObject({
+        shop: { slug: "test-downtown" },
+        covered: 2,
+      });
+    } finally {
+      moxfield.release();
+      await free();
+    }
   });
 
   it("gives the slot back when a check ends, is refused at a time limit of 0, or throws", async () => {

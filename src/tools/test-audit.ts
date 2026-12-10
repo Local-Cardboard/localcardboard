@@ -104,14 +104,7 @@ const REPO_SCAN_CALLEES = new Set([
   "readRepoFile",
 ]);
 
-const UNSHIPPED_IMPORTS = new Set([
-  "@/lib/http-client/moxfield",
-  "@/lib/moxfield/deck",
-  "@/lib/moxfield/gate",
-  "@/lib/moxfield/pace",
-  "@/lib/search/writer",
-  "@/tools/machine-lock",
-]);
+const UNSHIPPED_IMPORTS = new Set(["@/lib/search/writer", "@/tools/machine-lock"]);
 
 const DB_HELPERS = new Set(["./db", "./search-data", "./search-set-data", "./import-helpers"]);
 

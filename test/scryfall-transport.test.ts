@@ -558,6 +558,7 @@ describe("a test that forgot its fake network", () => {
   const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
   const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
   const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
+  const MOXFIELD_REFUSAL = "Not sent: no test sends to Moxfield (test/refuse-scryfall.ts)";
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -641,7 +642,7 @@ describe("a test that forgot its fake network", () => {
     expect(said).toHaveBeenCalled();
   });
 
-  it("fails Node network and DNS calls to Scryfall and MTGJSON hosts while leaving localhost alone", async () => {
+  it("fails Node network and DNS calls to Scryfall, MTGJSON and Moxfield hosts while leaving localhost alone", async () => {
     expect(REFUSES in dns.lookup).toBe(true);
     expect(REFUSES in dns.promises.lookup).toBe(true);
     const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -663,10 +664,14 @@ describe("a test that forgot its fake network", () => {
     const mtgjsonReq = httpsRequest("https://mtgjson.com:9/api/v5/Meta.json").end();
     expect(await failure(mtgjsonReq)).toBe(MTGJSON_REFUSAL);
     mtgjsonReq.destroy();
+    const moxfieldReq = httpsRequest("https://API2.Moxfield.com.:9/v3/decks/all/x").end();
+    expect(await failure(moxfieldReq)).toBe(MOXFIELD_REFUSAL);
+    moxfieldReq.destroy();
 
     await expect(dns.promises.lookup("api.scryfall.com")).rejects.toThrow(REFUSAL);
     await expect(promisify(dns.lookup)("data.scryfall.io")).rejects.toThrow(REFUSAL);
     await expect(dns.promises.lookup("mtgjson.com")).rejects.toThrow(MTGJSON_REFUSAL);
+    await expect(promisify(dns.lookup)("moxfield.com")).rejects.toThrow(MOXFIELD_REFUSAL);
     expect(await promisify(dns.lookup)("localhost", { family: 4 })).toEqual({
       address: "127.0.0.1",
       family: 4,

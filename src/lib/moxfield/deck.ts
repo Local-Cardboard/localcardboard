@@ -25,7 +25,7 @@ export function parseMoxfieldDeckUrl(input: string): MoxfieldDeckId | undefined 
   return inPath === undefined ? undefined : moxfieldDeckId(inPath);
 }
 
-type DeckProblem =
+export type MoxfieldDeckProblem =
   | "link"
   | "unconfigured"
   | "not-found-or-private"
@@ -38,9 +38,14 @@ type DeckProblem =
   | "aborted"
   | "trouble";
 
-type MoxfieldDeckResult =
-  | { ok: true; deck: DeckList }
-  | { ok: false; why: DeckProblem; message: string };
+export type MoxfieldDeckFailure = {
+  ok: false;
+  why: MoxfieldDeckProblem;
+  message: string;
+  waitMs?: number;
+};
+
+type MoxfieldDeckResult = { ok: true; deck: DeckList } | MoxfieldDeckFailure;
 
 export async function getMoxfieldDeck(
   db: Db,
@@ -74,11 +79,16 @@ function problemOf(answer: Exclude<GateAnswer, { kind: "deck" }>): MoxfieldDeckR
       return failed("too-large", "The deck is too large to read: paste its deck list instead");
     case "limited":
     case "refused":
-      return failed("paused", "Moxfield asked us to stop for a while: paste the deck list instead");
+      return failed(
+        "paused",
+        "Moxfield asked us to stop for a while: paste the deck list instead",
+        answer.waitMs,
+      );
     case "paused":
       return failed(
         "paused",
         `Moxfield links are paused for ${minutes(answer.waitMs)}: paste the deck list instead`,
+        answer.waitMs,
       );
     case "busy":
       return failed(
@@ -100,6 +110,6 @@ function minutes(ms: number): string {
   return count === 1 ? "about a minute" : `about ${count} minutes`;
 }
 
-function failed(why: DeckProblem, message: string): MoxfieldDeckResult {
-  return { ok: false, why, message };
+function failed(why: MoxfieldDeckProblem, message: string, waitMs?: number): MoxfieldDeckFailure {
+  return { ok: false, why, message, waitMs };
 }
