@@ -1,4 +1,4 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import { asc, eq, sql, type SQL } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import {
   fromStoredSchedule,
@@ -109,21 +109,6 @@ const storedEventFields = {
   feeCents: shopWeeklyEvent.feeCents,
   note: shopWeeklyEvent.note,
 };
-
-// @internal
-export async function shopSchedule(db: Db, slug: string): Promise<Schedule | undefined> {
-  const [found] = await db
-    .select({ id: shop.id, timeZone: shop.timeZone, hours: shop.hours })
-    .from(shop)
-    .where(and(eq(shop.slug, slug), eq(shop.listed, true)));
-  if (!found) return undefined;
-  const weeklyEvents = await db
-    .select(storedEventFields)
-    .from(shopWeeklyEvent)
-    .where(eq(shopWeeklyEvent.shopId, found.id))
-    .orderBy(asc(shopWeeklyEvent.id));
-  return fromStoredSchedule({ timeZone: found.timeZone, hours: found.hours, weeklyEvents });
-}
 
 export type ShopDetails = Pick<
   ShopEntry,

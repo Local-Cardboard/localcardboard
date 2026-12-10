@@ -1,0 +1,48 @@
+{
+  "about": "Each data source's terms, with the date they were last read. Re-read them each quarter and change this file through a PR. A null lastRead waits for Ronny: the agent could not read that source's terms.",
+  "sources": [
+    {
+      "source": "Scryfall",
+      "terms": [
+        "https://scryfall.com/docs/terms",
+        "https://scryfall.com/docs/api",
+        "https://scryfall.com/docs/api/rate-limits",
+        "https://scryfall.com/docs/api/images"
+      ],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing that changes our rules. The terms page shows no date. It still says \"You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards\". The API page still forbids a paywall and asks for added value. It still forbids covering or cropping off the artist and copyright line, and forbids altering card images. It asks for an accurate User-Agent and an Accept header on every request to api.scryfall.com. The rate limits page lists 2 a second for card search, named, random and collection, 10 a minute for manifest, and 10 a second for the rest. Scryfall sets no limit on files from *.scryfall.io, but our own limit of one request a second from the machine covers them too (decision 139). A 429 locks a client out for 30 seconds. The Card Imagery page lists the JPG and PNG sizes and, beside them, the WebP thumb, grid, display, crop and art images, each marked as replacing a JPG size. It gives no date for the switch."
+    },
+    {
+      "source": "MTGJSON",
+      "terms": ["https://mtgjson.com/license/", "https://mtgjson.com/brand-assets/"],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing. Public pages, read Dec 10, 2026: the license is still MIT. The brand assets page still asks that the assets stay unaltered and imply no endorsement. It calls a credit \"greatly appreciated, though it is not required\". Approval thread, read Dec 10, 2026: MTGJSON's developer replied on Oct 19, 2026 and nothing has come since. The reply still asks for a credit to MTGJSON and TCGplayer, points to the brand assets page, and sees no limit on charging fees. Our credit stays, because the approval made it a condition.",
+      "approval": {
+        "approver": "MTGJSON's developer",
+        "date": "2026-10-19"
+      }
+    },
+    {
+      "source": "TCGplayer, through MTGJSON",
+      "terms": ["https://help.tcgplayer.com/hc/en-us/articles/205004918"],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing. The terms still say \"Updated: September 27, 2023\". The help center stamps the article Dec 10, 2026, but the terms keep that date. They still forbid crawling or scraping TCGplayer's websites without permission. We take TCGplayer's market price only from MTGJSON's files, so we send TCGplayer no requests."
+    },
+    {
+      "source": "Moxfield",
+      "terms": ["https://moxfield.com/terms-of-service"],
+      "lastRead": "2026-12-10",
+      "whatChanged": "First dated read, from the page text Ronny pasted on Dec 10, 2026. The terms say \"Effective Date: July 9, 2026\", before the Nov 6, 2026 approval, so nothing changed since Moxfield approved us. They allow only non-commercial personal use. They forbid any robot or other automatic means of access \"except as expressly approved by Moxfield\". They forbid systematic retrieval of data to compile a collection or database \"without written permission from Moxfield\". A competitor needs Moxfield's prior, written consent. The approval is that written permission. We read one deck only when a player gives its link, and we keep none of it after the call. Approval thread, read Dec 10, 2026: nothing changed. Moxfield's Director of Community approved on Nov 6, 2026 on four terms. We ask Moxfield for no help with the API. Moxfield data stays free for every player. We send at most one request a second. The user-agent stays a server secret.",
+      "approval": {
+        "approver": "Moxfield's Director of Community",
+        "date": "2026-11-06"
+      }
+    },
+    {
+      "source": "Wizards of the Coast Fan Content Policy",
+      "terms": ["https://company.wizards.com/en/legal/fancontentpolicy"],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing. The policy still says \"Last Updated: November 15, 2017\". The footer notice in docs/architecture.md still matches its words. Fan Content must stay free to access. Sponsorships, ads and donations are allowed when they do not block access."
+    }
+  ]
+}
