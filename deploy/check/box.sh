@@ -64,8 +64,9 @@ start_report() {
     "$BOX" "$(git -C "$ROOT" rev-parse --short HEAD)" "$(date '+%Y-%m-%d %H:%M:%S %Z')" >"$REPORT"
 }
 
+# The 60 s limit counts from here, so a slow first image build does not use it up.
 wait_running() {
-  local from=$1 state
+  local from=$1 waited=$EPOCHREALTIME state
   while :; do
     state=$(podman exec "$BOX" systemctl is-system-running 2>/dev/null) || true
     case $state in
@@ -75,7 +76,7 @@ wait_running() {
         die "the box booted degraded: the units above failed"
         ;;
     esac
-    [ "$(seconds_since "$from" | cut -d. -f1)" -lt 60 ] ||
+    [ "$(seconds_since "$waited" | cut -d. -f1)" -lt 60 ] ||
       die "the box is not running after 60 s: systemd says ${state:-nothing}"
     sleep 0.2
   done
@@ -110,7 +111,7 @@ up() {
   podman build -q -t "$IMAGE" "$ROOT/deploy/check" >/dev/null
   podman network exists "$NET" || podman network create --label "$LABEL" "$NET" >/dev/null
   # The checkout is a throwaway overlay (:O): the box may write to it, and the writes stay
-  # out of the checkout and go when the box does.
+  # out of the checkout and go at the next reboot or down.
   podman run -d --name "$BOX" --label "$LABEL" --hostname box --network "$NET" \
     --systemd=always --cpus="$CPUS" --memory="$MEMORY" --memory-swap="$MEMORY" \
     --cap-add=NET_ADMIN -v "$ROOT:/checkout:O" "$IMAGE" >/dev/null

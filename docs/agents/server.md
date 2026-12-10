@@ -15,7 +15,7 @@ $B exec 'systemctl is-system-running'
 $B down
 ```
 
-- `up` builds the image from `deploy/check/Containerfile`, starts the box and waits until systemd says `running`. It prints how many seconds that took. It exits 1 when the box boots degraded, or is not running after 60 s.
+- `up` builds the image from `deploy/check/Containerfile`, starts the box and waits until systemd says `running`. It prints how many seconds that took. It exits 1 when the box boots degraded, or is not running 60 s after it starts. A slow first image build does not count against the 60 s.
 - `exec <command...>` runs the words as one command line with bash in the box, the way `ssh` does. It exits with the command's exit code.
 - `put <file> <path in box>` and `get <path in box> <file>` copy one file in or out.
 - `reboot` restarts the box and waits until systemd says `running` again.
@@ -25,7 +25,7 @@ $B down
 
 Each checkout gets its own box, `lcb-box-<checkout>`, on a podman network of its own. `up` and `reboot` keep their report as a numbered file in `~/lcb-box/<checkout>/evidence/`.
 
-Inside the box, the checkout is at `/checkout`. It is a throwaway overlay: the box may write to it, and the writes stay out of the checkout and go when the box does. `probe` and `outside` see the checkout read-only at `/checkout` and start there, so a path means the same thing on both sides. They run the official `node:24` image, which podman pulls on first use.
+Inside the box, the checkout is at `/checkout`. It is a throwaway overlay: the box may write to it, and the writes stay out of the checkout. They go at the next `reboot`, not only at `down`, so a file the box must keep across a reboot lives outside `/checkout`, for example under `/srv`. `probe` and `outside` see the checkout read-only at `/checkout` and start there, so a path means the same thing on both sides. They run the official `node:24` image, which podman pulls on first use. It carries bash, curl, openssl and an ssh client.
 
 The image holds `openssh-server`, and a package starts its service at install, as on a real server.
 
