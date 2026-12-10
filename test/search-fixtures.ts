@@ -312,9 +312,10 @@ export interface TestStockLine {
 // Writes made-up stock lines through the stock module, from the source "test", one
 // shop's whole stock at a time (only tests and the dev seeder write made-up stock). Each shop is named by slug; by default a line is one Near Mint English
 // nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock: it
-// arrives after the last call's, even in the same millisecond (decision 142).
+// arrives after the last call's, even in the same millisecond (decision 142). Gives the
+// time it arrived.
 let lastArrival = 0;
-export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<void> {
+export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<Date> {
   lastArrival = Math.max(Date.now(), lastArrival + 1);
   const arrivedAt = new Date(lastArrival);
   for (const shop of new Set(lines.map((line) => line.shop))) {
@@ -336,6 +337,7 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
       }),
     });
   }
+  return arrivedAt;
 }
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing

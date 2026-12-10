@@ -167,7 +167,8 @@ function describeTaken(line: TakenLine): string {
   const { copies, setCode, collectorNumber, finish, condition, lang, shopPriceCents } = line;
   const price =
     shopPriceCents === null ? "no shop price" : `${dollars(BigInt(shopPriceCents))} each`;
-  return `      ${copies} of ${setCode} ${collectorNumber}, ${finish}, ${condition}, ${lang}, ${price}`;
+  const updated = `last updated ${line.lastUpdated.toISOString()}`;
+  return `      ${copies} of ${setCode} ${collectorNumber}, ${finish}, ${condition}, ${lang}, ${price}, ${updated}`;
 }
 
 function describeShort({ need, covered, mayHaveMore }: NeedCover): string {

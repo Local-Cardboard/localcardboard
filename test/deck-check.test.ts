@@ -35,13 +35,14 @@ import {
 
 let database: TestDatabase;
 let writes: WatchedDatabase;
+let stockArrived: Date;
 
 const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
   await loadPrintings(database, searchLines);
-  await loadStock(database, [
+  stockArrived = await loadStock(database, [
     { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 1 },
     { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "m11") },
     { shop: "test-midtown", scryfallId: printingId("Emeritus of Conflict // Lightning Bolt") },
@@ -104,7 +105,13 @@ describe("checking a deck", () => {
   it("lists the stock lines it took with the set code and collector number stored for each printing", async () => {
     const check = await checked();
     const downtown = check.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
-    const nearMint = { finish: "nonfoil", condition: "near_mint", lang: "en", shopPriceCents: 100 };
+    const nearMint = {
+      finish: "nonfoil",
+      condition: "near_mint",
+      lang: "en",
+      shopPriceCents: 100,
+      lastUpdated: stockArrived,
+    };
     expect(downtown.needs.map(({ need, lines }) => [need.entry.name, lines])).toEqual([
       [
         "Shock",
@@ -130,6 +137,21 @@ describe("checking a deck", () => {
           },
         ],
       ],
+    ]);
+  });
+
+  it("gives each stock line it took the time its shop's stock reached us", async () => {
+    const laterArrived = await loadStock(database, [
+      { shop: "test-oklahoma-city", scryfallId: printingId("Shock"), quantity: 4 },
+    ]);
+    const check = await checked();
+    const times = check.cover.shops.flatMap(({ shop, needs }) =>
+      needs.flatMap(({ lines }) => lines.map(({ lastUpdated }) => [shop.slug, lastUpdated])),
+    );
+    expect(times).toEqual([
+      ["test-downtown", stockArrived],
+      ["test-downtown", stockArrived],
+      ["test-oklahoma-city", laterArrived],
     ]);
   });
 
@@ -452,7 +474,7 @@ describe("npm run deck", { timeout: 30_000 }, () => {
 
 describe("npm run deck --lines", () => {
   it("lists under each shop the stock lines it took for each entry, cheapest first", async () => {
-    await loadStock(database, [
+    const arrived = await loadStock(database, [
       {
         shop: "test-downtown",
         scryfallId: printingId("Lightning Bolt", "lea"),
@@ -484,12 +506,13 @@ describe("npm run deck --lines", () => {
       return out.split("\n");
     };
     const printed = await print(["--lines"]);
+    const updated = `last updated ${arrived.toISOString()}`;
     expect(printed.slice(printed.indexOf("Shops, most copies covered first:") + 1)).toEqual([
       "  test-downtown: 4 of 4 copies, $3.25, 1 copy with no shop price",
       "    4 Lightning Bolt",
-      "      2 of m11 149, nonfoil, near_mint, en, $0.50 each",
-      "      1 of m11 149, foil, near_mint, ja, $2.25 each",
-      "      1 of lea 161, nonfoil, lightly_played, en, no shop price",
+      `      2 of m11 149, nonfoil, near_mint, en, $0.50 each, ${updated}`,
+      `      1 of m11 149, foil, near_mint, ja, $2.25 each, ${updated}`,
+      `      1 of lea 161, nonfoil, lightly_played, en, no shop price, ${updated}`,
       "  2 more counted shops cover none",
     ]);
     const listed = (line: string) => line.startsWith("    4 ") || line.startsWith("      ");
