@@ -75,26 +75,47 @@ type WrittenCardRow = { place: number; card_key: string | null } & {
   [K in keyof Answers]: string | null;
 };
 
-export function writtenCards(entries: readonly WrittenEntry[]): SQL {
-  const written = JSON.stringify(
-    entries.map((entry, place) => ({
-      place,
+interface Lookup {
+  scryfall_id: string | null;
+  set_code: string | null;
+  collector_number: string | null;
+  name: string | null;
+  unrebalanced: string | null;
+  extras: boolean;
+}
+
+// A paste can repeat a line, as "1 Forest" a thousand times, and Forest has hundreds of
+// printings to match by name. So each different entry is looked up once, and its answer
+// is given at every place it was written.
+function lookupsOf(entries: readonly WrittenEntry[]): (Lookup & { places: number[] })[] {
+  const lookups = new Map<string, Lookup & { places: number[] }>();
+  entries.forEach((entry, place) => {
+    const lookup: Lookup = {
       scryfall_id: entry.scryfallId ?? null,
       set_code: entry.setCode ?? null,
       collector_number: entry.collectorNumber ?? null,
       name: asMatched(entry.name),
       unrebalanced: REBALANCED.test(entry.name) ? asMatched(entry.name.slice(2)) : null,
       extras: SECTIONS_WITH_EXTRAS.has(entry.section),
-    })),
-  );
-  return sql`WITH set_alias AS MATERIALIZED (${setAliases})
-    SELECT entry.place, ${countedCardKey} AS card_key, to_jsonb(by_id)::text AS by_id,
-      to_jsonb(by_digital)::text AS by_digital, shown_card.name AS shown_name,
-      to_jsonb(by_number)::text AS by_number, by_name.cards::text AS by_name,
-      by_flavor_name.cards::text AS by_flavor_name,
+    };
+    const key = JSON.stringify(lookup);
+    const seen = lookups.get(key);
+    if (seen) seen.places.push(place);
+    else lookups.set(key, { ...lookup, places: [place] });
+  });
+  return [...lookups.values()];
+}
+
+export function writtenCards(entries: readonly WrittenEntry[]): SQL {
+  const written = JSON.stringify(lookupsOf(entries));
+  return sql`WITH set_alias AS MATERIALIZED (${setAliases}),
+    looked_up AS MATERIALIZED (SELECT entry.places, ${countedCardKey} AS card_key,
+      to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
+      shown_card.name AS shown_name, to_jsonb(by_number)::text AS by_number,
+      by_name.cards::text AS by_name, by_flavor_name.cards::text AS by_flavor_name,
       by_rebalanced_name.cards::text AS by_rebalanced_name
     FROM jsonb_to_recordset(${written}::text::jsonb) AS entry (
-      place integer, scryfall_id uuid, set_code text, collector_number text, name text,
+      places integer[], scryfall_id uuid, set_code text, collector_number text, name text,
       unrebalanced text, extras boolean
     )
     LEFT JOIN LATERAL (${byId}) AS by_id ON true
@@ -104,8 +125,11 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
     LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
     LEFT JOIN LATERAL (${byName}) AS by_name ON true
     LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
-    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true
-    ORDER BY entry.place`;
+    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true)
+    SELECT place, card_key, by_id, by_digital, shown_name, by_number, by_name,
+      by_flavor_name, by_rebalanced_name
+    FROM looked_up CROSS JOIN LATERAL unnest(looked_up.places) AS place
+    ORDER BY place`;
 }
 
 export function readWrittenCards(json: string): WrittenCard[] {
