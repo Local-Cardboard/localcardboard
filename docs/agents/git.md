@@ -23,4 +23,5 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Keep lint, typecheck, tests and the build in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.
 - When `bun audit` fails on `main` or in the nightly run, run `bun audit fix` in a PR of its own.
+- The 'Rust advisories (warning)' step checks `searchd/Cargo.lock` with `cargo audit`. It only warns until it has two clean weeks. When it finds an advisory, bump that crate in `searchd/` in a PR of its own. Its `cargo-audit` is a prebuilt binary pinned by version and checksum, in two copies in `ci.yml`. Change both together.
 - When choosing checks for a renamed file, consider both its old and new paths.
