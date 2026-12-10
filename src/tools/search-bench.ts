@@ -9,7 +9,7 @@ import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { daemonServed, describeSearchConfig, nearestRankPercentile } from "./suggest-bench";
 
-const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
+export const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const BROAD = [
   "t:creature",
   "c:r",
@@ -70,14 +70,10 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
   const socket = getSearchDaemon()?.socket;
   const servedBefore = socket ? await daemonServed(socket) : null;
   const perText: number[][] = texts.map(() => []);
-  const timed: Timed = {
-    medians: [],
-    errors: [],
-    timedOut: 0,
-    refused: 0,
-    noCards: 0,
-    replies: null,
-  };
+  const errors: string[] = [];
+  let timedOut = 0;
+  let refused = 0;
+  let noCards = 0;
   for (let run = 0; run < runs; run++) {
     for (const [place, text] of texts.entries()) {
       const started = performance.now();
@@ -85,21 +81,22 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
         const result = await search(db, { text, area: TULSA, page: 1 });
         perText[place]!.push(performance.now() - started);
         if (run > 0) continue;
-        if (!result.ok && result.refusal === "timed-out") timed.timedOut++;
-        else if (!result.ok) timed.refused++;
-        else if (result.total === 0) timed.noCards++;
+        if (!result.ok && result.refusal === "timed-out") timedOut++;
+        else if (!result.ok) refused++;
+        else if (result.total === 0) noCards++;
       } catch (error) {
-        timed.errors.push(`${JSON.stringify(text)}: ${errorMessage(error)}`);
+        errors.push(`${JSON.stringify(text)}: ${errorMessage(error)}`);
       }
     }
   }
   const servedAfter = socket ? await daemonServed(socket) : null;
-  // The first stats call is itself one of the daemon's replies.
-  if (servedBefore !== null && servedAfter !== null) timed.replies = servedAfter - servedBefore - 1;
-  timed.medians = perText
+  const medians = perText
     .filter((times) => times.length > 0)
     .map((times) => nearestRankPercentile({ times }, 50));
-  return timed;
+  // The first stats call is itself one of the daemon's replies.
+  const replies =
+    servedBefore === null || servedAfter === null ? null : servedAfter - servedBefore - 1;
+  return { medians, errors, timedOut, refused, noCards, replies };
 }
 
 function answeredBy(timed: Timed): string {
@@ -118,7 +115,7 @@ async function main(): Promise<number> {
     const jit = await readJit(db);
     console.log(`search configured: ${describeSearchConfig()}`);
     console.log(
-      `times are each search's median over ${runs} runs, in the search area around Tulsa`,
+      `times are each search's median over ${runs === 1 ? "1 run" : `${runs} runs`}, in the search area around Tulsa`,
     );
     await search(db, { text: "lightning bolt", area: TULSA });
     let errors = 0;

@@ -6,9 +6,8 @@ import { checkDeck } from "@/lib/deck/check";
 import type { DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
-import { ms, percentiles, readJit, wholeNumber } from "./search-bench";
+import { ms, percentiles, readJit, TULSA, wholeNumber } from "./search-bench";
 
-const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const DECKS = ["deck-16.txt", "deck-65.txt", "deck-300.txt"];
 
 // One at a time for a number of checks, or many at once until a deadline.
