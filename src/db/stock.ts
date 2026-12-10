@@ -512,8 +512,7 @@ export function cardsStockJson(
 
 export type NoStockYet = { noStockYet: boolean };
 
-// A shop with no stock arrival on record, from any stock source, is marked: we don't have
-// its stock yet (decision 162).
+// The mark reads only stock arrivals, never the inventory route (decision 162).
 export const stockArrivals = {
   json: sql`(SELECT COALESCE(json_agg(DISTINCT ${shop.slug}), '[]')::text
     FROM ${stockArrival} JOIN ${shop} ON ${shop.id} = ${stockArrival.shopId})`,

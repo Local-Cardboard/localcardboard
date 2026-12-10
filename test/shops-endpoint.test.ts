@@ -27,7 +27,6 @@ const routed = testShop("test-routed", {
 
 const allShops = [...fileShops, ...testShops, popUp, routed];
 
-// The shops with a stock arrival, each with no stock lines. Every other shop has none.
 const arrived = new Set(["board-wipe-owasso", "test-pop-up", "test-unlisted"]);
 
 let database: TestDatabase;
@@ -99,10 +98,9 @@ describe("GET /api/shops", () => {
     const shops = (await get("")).body.shops!;
     const marks = (slugs: string[]) =>
       slugs.map((slug) => shops.find((shop) => shop.slug === slug)!.noStockYet);
-    // The inventory route none.
-    expect(marks(["board-wipe-owasso", "dice-addiction-tulsa"])).toEqual([false, true]);
-    // An inventory route set.
-    expect(marks(["test-pop-up", "test-routed"])).toEqual([false, true]);
+    const routeNone = marks(["board-wipe-owasso", "dice-addiction-tulsa"]);
+    const routeSet = marks(["test-pop-up", "test-routed"]);
+    expect({ routeNone, routeSet }).toEqual({ routeNone: [false, true], routeSet: [false, true] });
   });
 
   it("gives each shop's hours from Monday to Sunday", async () => {
