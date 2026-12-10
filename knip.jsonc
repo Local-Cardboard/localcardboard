@@ -14,7 +14,7 @@
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{pre-push,scryfall-get,scryfall-search,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+    "src/tools/{deck-bench,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
   ],
   // Knip's own project, and in production mode none of the tests' helpers.
   "project": [
@@ -49,6 +49,8 @@
     // Reading a deck from a Moxfield link: unshipped feature kept for future wiring (LOC-58).
     "src/lib/http-client/moxfield.ts": ["files"],
     "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
+    // Only tests record a shop click until the redirect that counts clicks ships.
+    "src/db/clicks.ts": ["files"],
     // Kept for future callers; only the local Postgres test lock (test/local-postgres-lock.ts)
     // takes machine-lock.
     "src/lib/search/writer.ts": ["files"],

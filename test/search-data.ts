@@ -62,7 +62,14 @@ export function searchData(fixtures: {
   beforeAll(async () => {
     database = await openTestDatabase();
     writes = await watchDatabaseWrites(database, {
-      leftEmpty: ["shop", "shop_weekly_event", "stock_line", "dropped_stock_line", "stock_arrival"],
+      leftEmpty: [
+        "shop",
+        "shop_weekly_event",
+        "shop_click",
+        "stock_line",
+        "dropped_stock_line",
+        "stock_arrival",
+      ],
     });
   });
 

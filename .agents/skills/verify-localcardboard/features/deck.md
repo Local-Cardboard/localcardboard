@@ -1,6 +1,6 @@
 # Deck check
 
-A player brings a deck list, pasted as text or read from a saved Moxfield deck, and checks it. Local Cardboard lists the entries it counted and how it found each card, then ranks the counted shops by how many of the deck's copies each has in stock, with the total shop price. A search area limits the counted shops and adds their distance.
+A player brings a deck list, pasted as text or read from a saved Moxfield deck, and checks it. Local Cardboard lists the entries it counted and how it found each card, then ranks the counted shops by how many of the deck's copies each has in stock, with the total shop price. Under each shop it can list the stock lines it took for each entry. A search area limits the counted shops and adds their distance.
 
 ## Sub-features
 
@@ -9,6 +9,7 @@ A player brings a deck list, pasted as text or read from a saved Moxfield deck, 
 - `deck-include` counts optional boards with `--include`.
 - `deck-exact` counts only the exact printings a list names, with `--mode exact`.
 - `deck-area` limits the counted shops to a search area and shows their distance.
+- `deck-lines` lists, under each shop, the stock lines it took for each entry, with `--lines`.
 - `deck-not-found` lists an entry it can't find, and still checks the rest.
 - `deck-refused` refuses a wrong flag, with one `deck:` line and exit 1.
 
@@ -16,7 +17,7 @@ A player brings a deck list, pasted as text or read from a saved Moxfield deck, 
 
 - Run `npm run deck -- --paste <file>`, or `--paste -` to read the list from stdin.
 - Run `npm run deck -- --saved <Moxfield deck JSON file>`.
-- Add `--include maybe,tokens,planes,schemes`, `--mode exact`, or `--place <latitude>,<longitude> --miles <n>`.
+- Add `--include maybe,tokens,planes,schemes`, `--mode exact`, `--place <latitude>,<longitude> --miles <n>`, or `--lines`.
 
 ## Driving it with lcb-verify
 
@@ -31,6 +32,7 @@ Preconditions:
 - **Optional board.** Run `$V run deck-maybe -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include maybe`. Expect `Counted: 19 copies in 18 entries`, `maybe: 1 copy in 1 entry` and `Found: 19 of 19 copies`.
 - **Exact printings.** Run `$V run deck-exact -- sh -c 'printf "2 Counterspell (DMR) 45\n4 Lightning Bolt\n" | npm run -s deck -- --paste - --mode exact'`. Expect `Exact printings only: 4 copies name no printing we hold.`, because the Lightning Bolt entry names no printing.
 - **Search area.** Run `$V run deck-area -- sh -c 'printf "4 Lightning Bolt\n1 Sol Ring\n" | npm run -s deck -- --paste - --place 36.154,-95.9928 --miles 10'`. Expect each shop line to end with a distance such as `3.8 mi`, at most `10.0 mi`, nearest first among shops that cover the same number of copies.
+- **Stock lines taken.** Run `$V run deck-lines -- sh -c 'printf "4 Lightning Bolt\n" | npm run -s deck -- --paste - --lines'`. Expect under each shop line a `    4 Lightning Bolt` line, then one line per stock line taken, cheapest first, such as `      2 of m11 149, nonfoil, near_mint, en, $1.25 each`, or `no shop price` in place of the price. The copies under a shop add up to the copies it covers. Check one shop's lines against `$V sql bolt-lines "SELECT p.set_code, p.collector_number, l.finish, l.condition, l.lang, l.quantity, l.shop_price FROM stock_line l JOIN card_printing p USING (scryfall_id) JOIN shop s ON s.id = l.shop_id WHERE s.slug = '<shop>' AND p.name = 'Lightning Bolt' AND l.in_stock ORDER BY l.shop_price NULLS LAST"`.
 - **Wrong flags.** Run `$V run deck-include-wrong -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include nope`. Expect exit 1 and `deck: --include takes maybe, tokens, planes, schemes, not "nope"`. Run `$V run deck-no-deck -- npm run -s deck`. Expect exit 1 and `deck: --saved or --paste names the deck to read`.
 
 ## Gotchas
