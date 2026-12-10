@@ -17,19 +17,18 @@ const deck: DeckList = {
   leftOut: [],
 };
 
+const onlyExactWords = sql`SET LOCAL pg_trgm.word_similarity_threshold = '1'`;
 const dialect = new PgDialect();
 const readsPrintings = `"${getTableName(cardPrinting)}"`;
 const jitOf = async (db: Db) =>
   (await rows<{ jit: string }>(db, sql`SELECT current_setting('jit') AS jit`))[0]!.jit;
 
-// db, and each transaction opened on it, with every statement that reads printings
-// first noting the jit it runs with.
-function watched(db: Db, jits: string[]): Db {
+function notingJitOfPrintingReads(db: Db, jits: string[]): Db {
   return new Proxy(db, {
     get(target, key, receiver) {
       if (key === "transaction") {
         return (work: (tx: Db) => Promise<unknown>) =>
-          target.transaction((tx) => work(watched(tx, jits)));
+          target.transaction((tx) => work(notingJitOfPrintingReads(tx, jits)));
       }
       if (key !== "execute") return Reflect.get(target, key, receiver);
       return async (query: SQL) => {
@@ -42,7 +41,7 @@ function watched(db: Db, jits: string[]): Db {
 
 async function jitsDuring(db: Db, work: (db: Db) => Promise<unknown>): Promise<Set<string>> {
   const jits: string[] = [];
-  await work(watched(db, jits));
+  await work(notingJitOfPrintingReads(db, jits));
   return new Set(jits);
 }
 
@@ -80,8 +79,7 @@ describe("a timed read's settings", () => {
 
   it("keep a read's own trigram threshold alongside jit off", async () => {
     await database.db.transaction(async (tx) => {
-      // At 1, only an exact word passes, so a suggestion needs the read's own threshold.
-      await tx.execute(sql`SET LOCAL pg_trgm.word_similarity_threshold = '1'`);
+      await tx.execute(onlyExactWords);
       const suggested = async (db: Db) => {
         const result = await search(db, { text: "lightening bolt" });
         expect(result).toMatchObject({ ok: true, didYouMean: { name: "Lightning Bolt" } });
