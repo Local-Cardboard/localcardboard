@@ -1,0 +1,60 @@
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
+import { selfSigned } from "./self-signed";
+
+export const DECK_ID = "testDeck00000000000001";
+export const DECK_LINK = `https://moxfield.com/decks/${DECK_ID}`;
+
+const FIXTURE = JSON.parse(readFileSync("test/fixtures/moxfield-deck.json", "utf8"));
+
+export function moxfieldDeck(main: { quantity: number; name: string; scryfallId: string }[]) {
+  const empty = { count: 0, cards: {} };
+  const boards = Object.fromEntries(Object.keys(FIXTURE.boards).map((key) => [key, empty]));
+  const cards = main.map(({ quantity, name, scryfallId }) => ({
+    quantity,
+    boardType: "mainboard",
+    finish: "nonFoil",
+    card: { scryfall_id: scryfallId, name },
+  }));
+  boards.mainboard = {
+    count: main.reduce((sum, { quantity }) => sum + quantity, 0),
+    cards: Object.fromEntries(cards.map((card, index) => [`card${index}`, card])),
+  };
+  return { ...FIXTURE, boards };
+}
+
+export interface MoxfieldStandIn {
+  endpoint: LoopbackEndpoint;
+  asked: string[];
+  answer(status: number, body: unknown): void;
+  close(): Promise<void>;
+}
+
+export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
+  const { key, cert } = selfSigned("moxfield stand-in", ["*.moxfield.com"]);
+  const asked: string[] = [];
+  let answer = { status: 500, body: {} as unknown };
+  const server = createServer({ key, cert }, (request, response) => {
+    asked.push(request.url ?? "");
+    response.writeHead(answer.status, { "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify(answer.body));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  return {
+    endpoint: { addresses: ["127.0.0.1"], port, ca: cert },
+    asked,
+    answer(status, body) {
+      answer = { status, body };
+    },
+    async close() {
+      server.closeAllConnections();
+      server.close();
+      await once(server, "close");
+    },
+  };
+}

@@ -478,7 +478,7 @@ describe("npm run deck --paste --parse-only", { timeout: 30_000 }, () => {
     expect(await deck(["--saved", "deck.json", "--paste", "-"], "4 Shock")).toEqual({
       status: 1,
       out: [""],
-      error: "deck: --saved and --paste each name a deck to read: give one",
+      error: "deck: --saved, --paste and --link each name a deck to read: give one",
     });
   });
 });

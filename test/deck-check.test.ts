@@ -6,7 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres, { type Sql } from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
@@ -14,6 +14,7 @@ import { checkDeck, type DeckCheck, type DeckCheckOptions } from "@/lib/deck/che
 import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
 import { errorMessage } from "@/lib/error-message";
+import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -24,6 +25,13 @@ import {
   type WatchedDatabase,
 } from "./db";
 import { testShop } from "./fixtures";
+import {
+  DECK_ID,
+  DECK_LINK,
+  moxfieldDeck,
+  startMoxfieldStandIn,
+  type MoxfieldStandIn,
+} from "./moxfield-stand-in";
 import {
   loadPrintings,
   loadStock,
@@ -54,7 +62,7 @@ const load = async () => {
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database);
+  writes = await watchDatabaseWrites(database, { leftEmpty: ["moxfield_pace"] });
 });
 
 beforeEach(() => writes.loadUnlessHeld(load));
@@ -469,6 +477,111 @@ describe("npm run deck", { timeout: 30_000 }, () => {
       "  test-oklahoma-city: 5 of 902097 copies, $4.05, 2 copies with no shop price",
       "  test-midtown: 1 of 902097 copies, 1 copy with no shop price",
     ]);
+  });
+});
+
+describe("npm run deck --link", () => {
+  let standIn: MoxfieldStandIn;
+  beforeAll(async () => {
+    standIn = await startMoxfieldStandIn();
+  });
+  afterAll(() => standIn.close());
+  beforeEach(() => {
+    resetMoxfieldGate();
+    vi.stubEnv("MOXFIELD_USER_AGENT", "LocalCardboardTest/1.0");
+    standIn.asked.length = 0;
+    standIn.answer(
+      200,
+      moxfieldDeck([
+        { quantity: 2, name: "Shock", scryfallId: printingId("Shock") },
+        { quantity: 1, name: "Lightning Bolt", scryfallId: printingId("Lightning Bolt", "m11") },
+      ]),
+    );
+  });
+  afterEach(() => {
+    resetMoxfieldGate();
+    vi.unstubAllEnvs();
+  });
+
+  const deck = async (args: string[], input = "") => {
+    let connects = 0;
+    let out = "";
+    const lines = () => out.trim().split("\n");
+    try {
+      await runDeckCommand(args, {
+        withDb: <T>(work: (db: Db) => Promise<T>) => {
+          connects += 1;
+          return work(database.db);
+        },
+        readStdin: async () => input,
+        print: (text) => (out += `${text}\n`),
+        endpoint: standIn.endpoint,
+      });
+      return { connects, out: lines(), error: "" };
+    } catch (error) {
+      return { connects, out: lines(), error: errorMessage(error) };
+    }
+  };
+  const shopsOf = (out: string[]) => out.slice(out.indexOf("Shops, most copies covered first:"));
+
+  it("checks the deck its Moxfield link names, with the shops its list gets", async () => {
+    const linked = await deck(["--link", DECK_LINK]);
+    expect(standIn.asked).toEqual([`/v3/decks/all/${DECK_ID}`]);
+    expect(linked).toMatchObject({ connects: 1, error: "" });
+    expect(linked.out[0]).toBe("Fixture Test Deck (commander, unlisted)");
+    expect(linked.out).toContain("Found: 3 of 3 copies");
+    const listed = await deck(["--paste", "-"], "2 Shock\n1 Lightning Bolt\n");
+    expect(shopsOf(linked.out)).toEqual(shopsOf(listed.out));
+    expect(shopsOf(linked.out)).toContain("  test-downtown: 2 of 3 copies, $2.00");
+  });
+
+  it("with --parse-only, prints the deck it read from the link", async () => {
+    expect(await deck(["--link", DECK_LINK, "--parse-only"])).toEqual({
+      connects: 1,
+      out: [
+        "Fixture Test Deck (commander, unlisted)",
+        "Counted: 3 copies in 2 entries",
+        "main: 3 copies in 2 entries",
+        "  2 Shock",
+        "  1 Lightning Bolt",
+      ],
+      error: "",
+    });
+  });
+
+  it("refuses --link beside --saved or --paste, and no deck at all, before connecting", async () => {
+    const twoDecks = "--saved, --paste and --link each name a deck to read: give one";
+    for (const other of [
+      ["--saved", "deck.json"],
+      ["--paste", "-"],
+    ]) {
+      expect(await deck(["--link", DECK_LINK, ...other])).toEqual({
+        connects: 0,
+        out: [""],
+        error: twoDecks,
+      });
+    }
+    expect(await deck([])).toEqual({
+      connects: 0,
+      out: [""],
+      error: "--saved, --paste or --link names the deck to read",
+    });
+    expect(standIn.asked).toEqual([]);
+  });
+
+  it("prints getMoxfieldDeck's reason for a link it can't read", async () => {
+    expect(await deck(["--link", "https://example.com/decks/x"])).toMatchObject({
+      out: [""],
+      error: "That is not a Moxfield deck's address, such as moxfield.com/decks/…",
+    });
+    expect(standIn.asked).toEqual([]);
+    standIn.answer(404, { status: 404, title: "Not Found" });
+    expect(await deck(["--link", DECK_LINK])).toMatchObject({
+      out: [""],
+      error:
+        "Moxfield has no public or unlisted deck at that address. If the deck is private, paste its deck list instead",
+    });
+    expect(standIn.asked).toEqual([`/v3/decks/all/${DECK_ID}`]);
   });
 });
 

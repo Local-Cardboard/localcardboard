@@ -58,6 +58,7 @@ function theGate(): Gate {
   return holder[KEY];
 }
 
+// @internal Tests start each case with an empty gate.
 export function resetMoxfieldGate(): void {
   const holder = globalThis as WithGate;
   clearTimeout(holder[KEY]?.timer);
