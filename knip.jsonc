@@ -10,7 +10,7 @@
     "src/tools/card-database-tests.mjs!",
     "src/tools/search-snapshots-view.mjs!",
     ".github/ci-failure-alert.ts!",
-    "src/imports/{scryfall,prices,tags,shops}.ts!",
+    "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
