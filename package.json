@@ -16,6 +16,7 @@
     "prepare": "simple-git-hooks",
     "typecheck": "next typegen && bun check --no-script",
     "test": "vitest run",
+    "scan:secrets": "command -v gitleaks >/dev/null || { echo 'scan:secrets: gitleaks is not installed, so nothing was scanned. Install it with: sudo agent-pkg-install gitleaks' >&2; exit 1; }; gitleaks git --no-banner --redact --verbose --log-opts=HEAD",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",

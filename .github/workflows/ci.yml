@@ -207,6 +207,30 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # Looks for key-shaped strings with gitleaks and the rules in .gitleaks.toml. On a PR
+      # it scans the commits the PR adds: those in the PR merged into main that main lacks.
+      # At night and on a push to main it scans every commit HEAD holds, which covers the
+      # whole tree. gitleaks is downloaded here, pinned by version and checksum, so a failed
+      # download only warns too. A new check warns first (decision 152): continue-on-error
+      # shows a failure as an annotation and leaves the job, and Record the tested tree,
+      # green. Added Dec 10, 2026. It blocks after two clean weeks.
+      - name: Secret scan (warning)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          COMMITS: ${{ github.event_name == 'pull_request' && format('{0}^1..{0}', github.sha) || 'HEAD' }}
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          export PATH="$RUNNER_TEMP:$PATH"
+          echo "gitleaks $(gitleaks version)"
+          # A later --log-opts replaces the one in package.json.
+          npm run scan:secrets -- "--log-opts=$COMMITS"
+
       # Bun installs the dependencies, audits them and checks the types; Node
       # runs everything else (decision 86).
       - name: Set up Bun

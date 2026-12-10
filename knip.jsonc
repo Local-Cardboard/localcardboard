@@ -34,7 +34,15 @@
   "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
   // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
-  "ignoreBinaries": ["post-commit", "post-checkout", "post-merge", "post-rewrite", "openssl"],
+  // gitleaks is the system's too: scan:secrets runs it, and CI downloads it.
+  "ignoreBinaries": [
+    "post-commit",
+    "post-checkout",
+    "post-merge",
+    "post-rewrite",
+    "openssl",
+    "gitleaks",
+  ],
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
   "ignoreDependencies": ["tsrs"],
   "ignoreIssues": {
