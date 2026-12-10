@@ -89,6 +89,7 @@ describe("GET /api/go", () => {
     ["an unknown shop", "?shop=nope&from=search"],
     ["an unlisted shop", "?shop=test-unlisted&from=search"],
     ["no shop", "?from=search"],
+    ["a shop with a NUL byte", "?shop=test-downtown%00&from=search"],
   ])("answers %s with 404, never kept, and counts nothing", async (_, search) => {
     expect(await go(search)).toEqual({
       status: 404,
@@ -144,6 +145,29 @@ describe("GET /api/go", () => {
       forwarded("test-downtown"),
     );
     expect(await clicks()).toEqual([]);
+  });
+
+  it("forwards the Next.js router's fetch of a link, and counts only the full load after it", async () => {
+    const routerFetch = {
+      headers: { RSC: "1", "Next-Router-State-Tree": "%5B%22%22%5D", "Next-Url": "/search" },
+    };
+    expect(await go("?shop=test-downtown&from=search", routerFetch)).toEqual(
+      forwarded("test-downtown"),
+    );
+    expect(await clicks()).toEqual([]);
+
+    expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+    expect(await clicks()).toEqual([{ slug: "test-downtown", page: "search", scryfall_id: null }]);
+  });
+
+  it("answers a shop with a NUL byte with 404, never kept, before it reads the database", async () => {
+    const unread = {} as Db;
+    expect(await go("?shop=test-downtown%00&from=search", {}, unread)).toEqual({
+      status: 404,
+      location: null,
+      caching: "no-store",
+      late: false,
+    });
   });
 
   it.each([

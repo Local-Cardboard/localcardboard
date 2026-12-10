@@ -21,6 +21,8 @@ export async function answerGo(
 ): Promise<Answer> {
   const asked = new URL(request.url).searchParams;
   const slug = asked.get("shop") ?? "";
+  // Postgres refuses text with a NUL byte, and no listed shop's slug has one.
+  if (slug.includes("\0")) return refused(404, "shop takes the slug of a listed shop", false);
   const deadline = performance.now() + timeLimitMs;
   let website: string | undefined;
   try {
@@ -46,5 +48,8 @@ function isClick({ method, headers }: Request): boolean {
     headers.get("Sec-Purpose")?.toLowerCase().includes("prefetch") ||
     headers.get("Purpose")?.trim().toLowerCase() === "prefetch" ||
     headers.has("Next-Router-Prefetch");
-  return method === "GET" && !prefetch && !isCrawler(headers.get("User-Agent"));
+  // A Next.js <Link> first fetches the link with "RSC: 1". The shop's own site refuses
+  // that fetch, so the browser then loads the link in full. Only that load is counted.
+  const routerFetch = headers.has("RSC");
+  return method === "GET" && !prefetch && !routerFetch && !isCrawler(headers.get("User-Agent"));
 }
