@@ -29,6 +29,7 @@ import { search, searchWithTimeLimit, WORD_GROUPS, type SearchRequest } from "@/
 import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
+import type { Answer } from "@/lib/request-log";
 import { runSnapshot } from "@/tools/searchd-snapshot";
 import {
   hasRealPostgres,
@@ -123,7 +124,7 @@ async function fromPostgres<T>(work: () => Promise<T>): Promise<T> {
 const suggestRequest = (text: string) =>
   new Request(`http://127.0.0.1/api/suggest?q=${encodeURIComponent(text)}`);
 
-async function suggestAnswer(response: Response) {
+async function suggestAnswer({ response }: Answer) {
   return { caching: response.headers.get("Cache-Control"), body: await response.json() };
 }
 
