@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Db } from "@/db/query";
 import { snapshotPlan } from "@/db/search/closed-sql";
 import {
   closeSearchDaemons,
@@ -26,6 +27,7 @@ import {
 import { DaemonConnection } from "@/db/search/daemon-connection";
 import { daemonWords } from "@/db/search/daemon-search";
 import { search, searchWithTimeLimit, WORD_GROUPS, type SearchRequest } from "@/db/search/engine";
+import { answerSearch } from "@/db/search/search-endpoint";
 import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
@@ -124,7 +126,7 @@ async function fromPostgres<T>(work: () => Promise<T>): Promise<T> {
 const suggestRequest = (text: string) =>
   new Request(`http://127.0.0.1/api/suggest?q=${encodeURIComponent(text)}`);
 
-async function suggestAnswer({ response }: Answer) {
+async function readAnswer({ response }: Answer) {
   return { caching: response.headers.get("Cache-Control"), body: await response.json() };
 }
 
@@ -187,7 +189,7 @@ describe("with a socket no daemon listens on", () => {
       expect(await search(database.db, request)).toEqual(searched);
       const suggested = await fromPostgres(() => suggest(database.db, "counterspel"));
       expect(await suggest(database.db, "counterspel")).toEqual(suggested);
-      expect(await suggestAnswer(await answerSuggest(database.db, suggestRequest("sol")))).toEqual({
+      expect(await readAnswer(await answerSuggest(database.db, suggestRequest("sol")))).toEqual({
         caching: "public, max-age=3600",
         body: await fromPostgres(() => suggest(database.db, "sol")),
       });
@@ -228,7 +230,7 @@ describe("with a daemon that takes requests and never answers", () => {
 
   it("falls back to Postgres for a suggestion in its 200 ms", async () => {
     await withSilentDaemon(TABLES_REPLY, async () => {
-      const answer = await suggestAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+      const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
       expect(answer).toEqual({
         caching: "public, max-age=3600",
         body: await fromPostgres(() => suggest(database.db, "sol")),
@@ -432,13 +434,22 @@ describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
       expect(await cardsAnswerReads(noPostgres, text)).toEqual(
         await fromPostgres(() => cardsAnswerReads(database.db, text)),
       );
-      expect(await suggestAnswer(await answerSuggest(noPostgres, suggestRequest(text)))).toEqual({
+      expect(await readAnswer(await answerSuggest(noPostgres, suggestRequest(text)))).toEqual({
         caching: "public, max-age=3600",
         body: suggested,
       });
     }
 
     it.each(SUGGESTIONS)("suggests for %j as Postgres does", expectSuggestsAsPostgres);
+
+    it("answers /api/search as Postgres does", async () => {
+      const address =
+        "http://127.0.0.1/api/search?q=counterspell+or+sol+ring&place=36.154,-95.9928&miles=10&page=2&pageSize=1";
+      const answer = async (db: Db) => readAnswer(await answerSearch(db, new Request(address)));
+      const postgresAnswer = await fromPostgres(() => answer(database.db));
+      expect(await answer(noPostgres)).toEqual(postgresAnswer);
+      expect(postgresAnswer).toMatchObject({ caching: "no-store", body: { ok: true, total: 2 } });
+    });
 
     it.each(["sol ring", "sol ring order:cmc order:name"])(
       "refuses %j out of time as Postgres does, before and after reading the tables",
