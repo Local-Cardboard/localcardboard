@@ -1,0 +1,200 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "9db13ad1-634c-4f29-8461-20e0005b9078",
+  "prevIds": [
+    "077a5e3f-6197-4a26-90d7-58488358b957"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "shop_click"
+      ],
+      "writes": [
+        "s|tbl|public.shop_click",
+        "n|tbl|public.shop_click",
+        "e|tbl|public.shop_click",
+        "n|rel|public.shop_click",
+        "n|type|public.shop_click"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "shop_click"
+      ],
+      "writes": [
+        "s|fk|public.shop_click.shop_click_shop_id_shop_id_fkey",
+        "n|fk|public.shop_click.shop_click_shop_id_shop_id_fkey",
+        "e|fk|public.shop_click.shop_click_shop_id_shop_id_fkey",
+        "n|con|public.shop_click.shop_click_shop_id_shop_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.shop_click",
+        "n|sch|public",
+        "n|tbl|public.shop",
+        "n|sch|public",
+        "n|col|public.shop_click.shop_id",
+        "n|col|public.shop.id",
+        "e|uniqueness|public.shop.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "shop_click"
+      ],
+      "writes": [
+        "s|fk|public.shop_click.shop_click_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|fk|public.shop_click.shop_click_scryfall_id_card_printing_scryfall_id_fkey",
+        "e|fk|public.shop_click.shop_click_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|con|public.shop_click.shop_click_scryfall_id_card_printing_scryfall_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.shop_click",
+        "n|sch|public",
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.shop_click.scryfall_id",
+        "n|col|public.card_printing.scryfall_id",
+        "e|uniqueness|public.card_printing.scryfall_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "shop_click",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "shop_id",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "clicked_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "scryfall_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "page",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "shop_click_shop_id_shop_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "shop_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "shop",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "shop_click_scryfall_id_card_printing_scryfall_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "scryfall_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "card_printing",
+        "columnsTo": [
+          "scryfall_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shop_click",
+        "name": "shop_click_page",
+        "value": "\"page\" IN ('search', 'card', 'deck', 'shop')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

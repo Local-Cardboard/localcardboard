@@ -941,3 +941,22 @@ export const moxfieldPace = pgTable(
   },
   (table) => [check("moxfield_pace_single_row", sql`${table.id} = 1`)],
 );
+
+export const clickPages = ["search", "card", "deck", "shop"] as const;
+export type ClickPage = (typeof clickPages)[number];
+const clickPageList = quoted(clickPages);
+
+// One player sent to a shop through our own link (decision 161). It keeps no address
+// and no user agent.
+export const shopClick = pgTable(
+  "shop_click",
+  {
+    shopId: integer("shop_id")
+      .notNull()
+      .references(() => shop.id),
+    clickedAt: timestamp("clicked_at", { withTimezone: true }).notNull().defaultNow(),
+    scryfallId: uuid("scryfall_id").references(() => cardPrinting.scryfallId),
+    page: text().$type<ClickPage>(),
+  },
+  (table) => [check("shop_click_page", sql`${table.page} IN (${clickPageList})`)],
+);

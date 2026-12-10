@@ -123,6 +123,12 @@ const dbBoundaries = [
       "Read and write stock through src/db/stock.ts (writeShopStock, stockSummaryOfShown, cardStock).",
   },
   {
+    allowed: ["src/db/schema.ts", "src/db/clicks.ts"],
+    symbols: ["shopClick"],
+    sqlPattern: String.raw`\bshop_click\b`,
+    message: "Record a player sent to a shop through src/db/clicks.ts (recordShopClick).",
+  },
+  {
     allowed: ["src/db/schema.ts", "src/lib/moxfield/pace.ts"],
     symbols: ["moxfieldPace"],
     sqlPattern: String.raw`\bmoxfield_pace\b`,
