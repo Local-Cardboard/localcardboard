@@ -7,6 +7,7 @@ const SHOCK = "shock-card";
 const M11 = "bolt-m11";
 const LEA = "bolt-lea";
 const M21 = "shock-m21";
+const ARRIVED = new Date("2026-11-03T08:00:00Z");
 
 const need = (cardKey: string, quantity: number, printing: string | null = null): Need => ({
   entry: { section: "main", quantity, name: cardKey },
@@ -31,6 +32,7 @@ const copies = (
   lang: "en",
   quantity,
   shopPriceCents,
+  lastUpdated: ARRIVED,
   ...line,
 });
 
@@ -47,6 +49,7 @@ const taken = (
   condition: "near_mint",
   lang: "en",
   shopPriceCents,
+  lastUpdated: ARRIVED,
   copies: takenCopies,
   ...line,
 });

@@ -27,13 +27,14 @@ import {
 
 let database: TestDatabase;
 let writes: WatchedDatabase;
+let stockArrived: Date;
 
 const load = async () => {
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
   await loadPrintings(database, searchLines);
-  await loadStock(database, [
+  stockArrived = await loadStock(database, [
     { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 1 },
     { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "m11") },
     { shop: "test-oklahoma-city", scryfallId: printingId("Shock"), quantity: 4 },
@@ -90,12 +91,17 @@ async function withNoDatabase(work: (db: Db) => Promise<void>) {
   }
 }
 
-const nearMint = { finish: "nonfoil", condition: "near_mint", lang: "en", shopPriceCents: 100 };
-
 describe("POST /api/deck", () => {
   it("answers each entry, how its card was found, and the counted shops with the stock lines taken", async () => {
     const answer = await post(json({ list: LIST, area: tulsaArea }));
     expect(answer).toMatchObject({ late: false, status: 200, caching: "no-store" });
+    const nearMint = {
+      finish: "nonfoil",
+      condition: "near_mint",
+      lang: "en",
+      shopPriceCents: 100,
+      lastUpdated: stockArrived.toISOString(),
+    };
     const shock = { found: "card", by: "name", cardKey: expect.any(String), name: "Shock" };
     const bolt = { ...shock, name: "Lightning Bolt" };
     expect(answer.body).toEqual({
