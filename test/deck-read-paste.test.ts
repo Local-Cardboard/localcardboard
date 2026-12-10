@@ -352,6 +352,27 @@ describe("a pasted line made to slow a reader that tries each place a name could
   });
 });
 
+describe("a pasted deck list made to slow a reader that looks back over each entry", () => {
+  // Looking back over every entry for each block and each sideboard card took 180 ms and
+  // 150 ms on these lists. The fastest of three runs is timed, so a pause on a busy machine
+  // doesn't fail it.
+  const cards = (prefix: string) => Array.from({ length: 7_000 }, (_, i) => `1 ${prefix}${i}`);
+  it.each([
+    ["20,000 blocks between blank lines", Array.from({ length: 20_000 }, () => "1 a").join("\n\n")],
+    [
+      "7,000 companions and 7,000 other sideboard cards",
+      ["Companion", ...cards("c"), "Sideboard", ...cards("s")].join("\n"),
+    ],
+  ])("is refused in under 50 ms: %s", (_, text) => {
+    const times = [0, 1, 2].map(() => {
+      const start = performance.now();
+      expect(why(text)).toBe("shape");
+      return performance.now() - start;
+    });
+    expect(Math.min(...times)).toBeLessThan(50);
+  });
+});
+
 describe("a pasted deck list past the deck list's bounds", () => {
   it("is refused as the wrong shape", () => {
     expect(why(Array.from({ length: 1_000 }, () => "1 Shock").join("\n"))).toBe("read");

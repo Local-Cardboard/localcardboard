@@ -74,6 +74,11 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
   let section: DeckSection = "main";
   let headed = false;
   let placedInSection = 0;
+  let hasCommander = false;
+  const place = (entry: DeckEntry) => {
+    entries.push(entry);
+    if (entry.section === "commander") hasCommander = true;
+  };
   for (const block of blocksOf(text)) {
     let opened = false;
     for (const { number, written, line } of block) {
@@ -94,17 +99,16 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
         continue;
       }
       if (line.ownBoard) {
-        entries.push({ section: line.ownBoard, ...line.entry });
+        place({ section: line.ownBoard, ...line.entry });
         continue;
       }
       if (!opened && placedInSection > 0) {
-        const hasCommander = entries.some((entry) => entry.section === "commander");
         section = unheadedSection(section, headed, hasCommander, block);
         headed = false;
         placedInSection = 0;
       }
       opened = true;
-      entries.push({ section, ...line.entry });
+      place({ section, ...line.entry });
       placedInSection += 1;
     }
   }
@@ -296,11 +300,18 @@ function byBoard(a: DeckEntry, b: DeckEntry): number {
 
 // MTG Arena writes its companion under Companion and again under Sideboard.
 function withoutRepeatedCompanions(entries: DeckEntry[]): DeckEntry[] {
-  const repeats = entries.filter(({ section }) => section === "companion").map(asWritten);
+  const repeats = new Map<string, number>();
+  for (const entry of entries.filter(({ section }) => section === "companion")) {
+    const written = asWritten(entry);
+    repeats.set(written, (repeats.get(written) ?? 0) + 1);
+  }
+  if (repeats.size === 0) return entries;
   return entries.filter((entry) => {
-    const repeat = entry.section === "sideboard" ? repeats.indexOf(asWritten(entry)) : -1;
-    if (repeat >= 0) repeats.splice(repeat, 1);
-    return repeat < 0;
+    if (entry.section !== "sideboard") return true;
+    const written = asWritten(entry);
+    const left = repeats.get(written) ?? 0;
+    if (left > 0) repeats.set(written, left - 1);
+    return left === 0;
   });
 }
 
