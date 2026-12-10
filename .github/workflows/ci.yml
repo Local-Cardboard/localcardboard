@@ -249,12 +249,19 @@ jobs:
       # annotation and leaves the job, and Record the tested tree, green. Added Dec 7,
       # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
       # remove continue-on-error so it blocks merges.
+      # The cache can bring back an lcb-search built from an older tree, and Test's
+      # daemon tests use any lcb-search they find. So this step deletes it first and
+      # builds before the other checks. A failed fmt, clippy or cargo test still
+      # leaves an lcb-search built from this tree. A failed build leaves none, so
+      # the daemon tests skip, and this step says so in a warning.
       - name: Search daemon (warning)
         if: steps.changes.outputs.rust == 'true'
         continue-on-error: true
         timeout-minutes: 5
         working-directory: searchd
         run: |
+          rm -f target/debug/lcb-search target/release/lcb-search
+          trap '[ -x target/debug/lcb-search ] || echo "::warning title=Search daemon::No lcb-search was built from this tree, so Test skips the daemon tests."' EXIT
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 --component clippy,rustfmt
             export PATH="$HOME/.cargo/bin:$PATH"
@@ -262,10 +269,10 @@ jobs:
             rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
             rustup default 1.100.1
           fi
+          cargo build --locked
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-          cargo build --locked
 
       - name: Migrate database
         run: npm run db:migrate
