@@ -1,0 +1,56 @@
+# Server
+
+The real server does not exist yet. Server work proves itself first in a rehearsal box on this machine.
+
+## The rehearsal box
+
+`deploy/check/box.sh` makes a throwaway server on demand. It is Ubuntu 26.04 in a rootless podman container, with systemd as PID 1. It is capped at 2 CPUs and 4 GB with no swap, the size Ronny chose for the server. It needs podman: `sudo agent-pkg-install podman`. No sudo is needed after that.
+
+Run it from the checkout's root:
+
+```sh
+B=deploy/check/box.sh
+$B up
+$B exec 'systemctl is-system-running'
+$B down
+```
+
+- `up` builds the image from `deploy/check/Containerfile`, starts the box and waits until systemd says `running`. It prints how many seconds that took. It exits 1 when the box boots degraded, or is not running 60 s after it starts. A slow first image build does not count against the 60 s.
+- `exec <command...>` runs the words as one command line with bash in the box, the way `ssh` does. It exits with the command's exit code.
+- `put <file> <path in box>` and `get <path in box> <file>` copy one file in or out.
+- `reboot` restarts the box and waits until systemd says `running` again.
+- `probe [NAME=value...] <script> [args...]` runs a Node script in a second container. It shares the box's network, so `127.0.0.1` is the box. It has no CPU or memory cap, so a load probe takes none of the site's 2 CPUs. Each `NAME=value` word before the script becomes a setting the script reads from `process.env`.
+- `outside <command...>` runs a command line in a second container on the box's network, the way another machine reaches the server. The box's address is in `$BOX_ADDRESS`.
+- `down` removes the box, any `probe` or `outside` container still running and the box's network. It removes nothing else.
+
+Each checkout gets its own box, `lcb-box-<checkout>`, on a podman network of its own. `up` and `reboot` keep their report as a numbered file in `~/lcb-box/<checkout>/evidence/`.
+
+Inside the box, the checkout is at `/checkout`. It is a throwaway overlay: the box may write to it, and the writes stay out of the checkout. They go at the next `reboot`, not only at `down`, so a file the box must keep across a reboot lives outside `/checkout`, for example under `/srv`. `probe` and `outside` see the checkout read-only at `/checkout` and start there, so a path means the same thing on both sides. They run the official `node:24` image, which podman pulls on first use. It carries bash, curl, openssl and an ssh client.
+
+The image holds `openssh-server`, and a package starts its service at install, as on a real server.
+
+### The cap
+
+`up` reads the cap from the host and exits 1 when it did not apply. It checks what `podman inspect` asked for and the box's cgroup files: `memory.max` 4294967296, `memory.swap.max` 0 and `cpu.max` `200000 100000`. Inside the box, `nproc` and `free` show the host's CPUs and memory, not the cap. Rootless podman applies the cap only when the user's slice has the cpu and memory controllers. This machine has them.
+
+This machine has a 32 GB swap device. The box is started with no swap, so a unit over its limit is killed, as on the real server.
+
+## Load probes
+
+Two load probes for `/api/suggest` sit beside the script. Run them with `probe`, so they take none of the site's CPU.
+
+```sh
+$B probe deploy/check/suggest-load.mjs http://127.0.0.1:3000 src/tools/bench/card-names.txt 8 suggest-8
+$B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
+```
+
+- `suggest-load.mjs` types each card name the way a player does, one request per letter from 2 to 8 letters, with the given number of clients at once. It prints one JSON line with the times.
+- `flood.mjs` has many clients send new texts for some seconds, so no cache can help. It prints one JSON line with the times.
+
+## What the box cannot show
+
+- A container is not Vultr's kernel, disk, network or vCPU. Times do not carry over.
+- Cloudflare, the Vultr firewall and Vultr's backups cannot be rehearsed here.
+- systemd puts `/tmp` in memory inside the box, so a file unpacked there counts against the 4 GB. Unpack under `/srv`.
+- A change to the checkout after `up` may show in the box, but the overlay does not promise it. Build the site and the search daemon on this machine before `up`, and send later files in with `put`.
+- The image sets no `LANG`. A Vultr image may differ.
