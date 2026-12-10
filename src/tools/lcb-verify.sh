@@ -231,7 +231,6 @@ start_web() {
   start_site dev
 }
 
-# Keeps the run's port when it is still free, or takes the first free one in 3100-3199.
 free_port() {
   node -e '
     const net = require("node:net");
@@ -244,18 +243,16 @@ free_port() {
       s.once("error", tryNext);
       s.listen(p, "127.0.0.1", () => s.close(() => console.log(p)));
     };
-    tryNext();' "$(state WEB_PORT)"
+    tryNext();' "$1"
 }
 
-# Extra NAME=value pairs hold for this start only. A value can be a secret, so only
-# the names are kept or shown.
 start_site() {
-  local mode=$1 pair names=()
+  local mode=$1 pair setting_names=()
   shift
-  for pair in "$@"; do names+=("${pair%%=*}"); done
+  for pair in "$@"; do setting_names+=("${pair%%=*}"); done
   local port old_port
   old_port=$(state WEB_PORT)
-  port=$(free_port)
+  port=$(free_port "$old_port")
   [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
   local next=dev
   [ "$mode" = dev ] || next=start
@@ -263,24 +260,24 @@ start_site() {
   set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
   set_state WEB_PORT "$port"
   set_state WEB_MODE "$mode"
-  set_state WEB_SETTINGS "${names[*]}"
-  if [[ " ${names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
+  set_state WEB_SETTING_NAMES "${setting_names[*]}"
+  if [[ " ${setting_names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
     set_state WEB_SEARCH "the LCB_SEARCH_SOCKET it was given"
   else
     set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
   fi
   site_answers "$port" 120 || die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
   say "$mode site ready at http://127.0.0.1:$port"
-  [ ${#names[@]} -eq 0 ] || say "           with ${names[*]} set for this start only"
+  [ ${#setting_names[@]} -eq 0 ] || say "           with ${setting_names[*]} set for this start only"
 }
 
-# A plain site is up once /api/suggest?q= answers 200. A start with extra settings may
-# answer 500 on purpose, so it is up once the port answers at all.
+any_answer_counts() { [ -n "$(state WEB_SETTING_NAMES)" ]; }
+
 site_answers() {
   local port=$1 tries=${2:-1} code
   while :; do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
-    if [ "$code" = 200 ] || { [ -n "$(state WEB_SETTINGS)" ] && [ "$code" != 000 ]; }; then return 0; fi
+    if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then return 0; fi
     tries=$((tries - 1))
     [ "$tries" -gt 0 ] && web_alive || return 1
     sleep 1
@@ -351,7 +348,7 @@ web_status() {
   local port mode settings=""
   port=$(state WEB_PORT)
   mode=$(printf '%-11s' "$(state WEB_MODE) site")
-  [ -z "$(state WEB_SETTINGS)" ] || settings=", with $(state WEB_SETTINGS) set for this start only"
+  [ -z "$(state WEB_SETTING_NAMES)" ] || settings=", with $(state WEB_SETTING_NAMES) set for this start only"
   if ! web_alive || ! site_answers "$port"; then
     say "${mode}DOWN: pid $(state WEB_PID) on port $port isn't answering (see $RUN_DIR/web.log)"
     return 1
