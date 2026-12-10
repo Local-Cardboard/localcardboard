@@ -48,5 +48,5 @@ Preconditions:
 - `--parse-only` prints the counted entries without checking stock or opening the database.
 - Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
 - Check `/api/deck` on the production site only. The dev site's own request log prints each address.
-- `/api/deck` takes only POST, and only its body. A place in the address gets 400, so no proxy log or browser history holds it.
+- `/api/deck` takes only POST, and only its body. Clients send the place in the body, and the app's request log leaves it out. A place in the address gets 400, but by then a proxy log or browser history may already hold it.
 - `npm run dev-stock` makes up the stock. Shop prices and copies change when the run's database is rebuilt from a newer development database.

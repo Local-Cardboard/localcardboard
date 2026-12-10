@@ -334,6 +334,24 @@ describe("a pasted line", () => {
   });
 });
 
+describe("a pasted line made to slow a reader that tries each place a name could end", () => {
+  // The regular expressions this reader once used took seconds to minutes on each line, as
+  // their time grew with the square of its length or faster. The long lines are near the
+  // deck check's 200,000-byte cap.
+  it.each([
+    ["a header's spaces", `A${" ".repeat(4_096)}!`, "read"],
+    ["a header's spaces before a colon", `A${" ".repeat(199_000)}:x`, "read"],
+    ["a card's spaces", `1 a${" ".repeat(199_000)}!`, "shape"],
+    ["a card's tags", `1 a${" ^x^".repeat(49_750)}!`, "shape"],
+    ["a card's carets", `1 a${"^".repeat(199_000)}!`, "shape"],
+    ["a category's flags", `1 a [${"{".repeat(199_000)}]`, "read"],
+  ])("is read in under 50 ms: %s", (_, line, outcome) => {
+    const start = performance.now();
+    expect(why(line)).toBe(outcome);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+});
+
 describe("a pasted deck list past the deck list's bounds", () => {
   it("is refused as the wrong shape", () => {
     expect(why(Array.from({ length: 1_000 }, () => "1 Shock").join("\n"))).toBe("read");

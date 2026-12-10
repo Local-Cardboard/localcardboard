@@ -41,7 +41,8 @@ async function readJsonBody(request: Request): Promise<Body> {
     }
   }
   try {
-    return { kind: "json", value: JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) };
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    return { kind: "json", value: JSON.parse(text) };
   } catch {
     return { kind: "not-json" };
   }
@@ -82,7 +83,7 @@ export async function answerDeck(db: Db, request: Request, timeLimitMs?: number)
     const message = `The deck check's body holds at most ${MOST_BODY_BYTES} bytes`;
     return answer(413, { refusal: "too-large", message });
   }
-  if (body.kind === "not-json") return badRequest("The deck check's body is not JSON");
+  if (body.kind === "not-json") return badRequest("The deck check's body is not JSON in UTF-8");
   const asked = deckRequest.safeParse(body.value);
   if (!asked.success) {
     return badRequest(`The deck check's body can't be read: ${describeProblem(asked.error)}`);

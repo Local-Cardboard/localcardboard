@@ -296,6 +296,7 @@ describe("POST /api/deck", () => {
 
   it.each([
     ["not JSON", "4 Lightning Bolt"],
+    ["Latin-1 text, not UTF-8", Buffer.from(json({ list: "1 Café" }), "latin1")],
     ["a JSON array", json([LIST])],
     ["a JSON text", json(LIST)],
     ["null", "null"],
