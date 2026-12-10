@@ -76,7 +76,7 @@ spawn() {
   until [ -s "$pid_file" ]; do
     sleep 0.2
     waited=$((waited + 1))
-    [ "$waited" -lt 50 ] || die "couldn't start $*: see $log"
+    [ "$waited" -lt 50 ] || die "couldn't start $(basename "$log" .log): see $log"
   done
   cat "$pid_file"
   rm -f "$pid_file"
@@ -225,26 +225,139 @@ launch() {
 
 start_web() {
   if web_alive; then
-    say "dev site already running at http://127.0.0.1:$(state WEB_PORT)"
+    say "$(state WEB_MODE) site already running at http://127.0.0.1:$(state WEB_PORT)"
     return
   fi
-  local port
-  port=$(node -e '
+  start_site dev
+}
+
+free_port() {
+  node -e '
     const net = require("node:net");
-    const tryPort = (p) => {
-      if (p > 3199) { console.error("no free port in 3100-3199"); process.exit(1); }
+    const ports = [Number(process.argv[1]), ...Array.from({ length: 100 }, (_, i) => 3100 + i)];
+    const tryNext = () => {
+      const p = ports.shift();
+      if (p === undefined) { console.error("no free port in 3100-3199"); process.exit(1); }
+      if (!p) return tryNext();
       const s = net.createServer();
-      s.once("error", () => tryPort(p + 1));
+      s.once("error", tryNext);
       s.listen(p, "127.0.0.1", () => s.close(() => console.log(p)));
     };
-    tryPort(3100);')
+    tryNext();' "$1"
+}
+
+start_site() {
+  local mode=$1 pair setting_names=()
+  shift
+  for pair in "$@"; do setting_names+=("${pair%%=*}"); done
+  local port old_port
+  old_port=$(state WEB_PORT)
+  port=$(free_port "$old_port")
+  [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
+  local next=dev
+  [ "$mode" = dev ] || next=start
   app_env
-  set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" npx next dev -H 127.0.0.1 -p "$port")"
+  set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
   set_state WEB_PORT "$port"
-  set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
-  curl -sf -o /dev/null --retry 30 --retry-connrefused --retry-delay 2 "http://127.0.0.1:$port/api/suggest?q=" ||
-    die "the dev site didn't answer on port $port: see $RUN_DIR/web.log"
-  say "dev site ready at http://127.0.0.1:$port"
+  set_state WEB_MODE "$mode"
+  set_state WEB_SETTING_NAMES "${setting_names[*]}"
+  if [[ " ${setting_names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
+    set_state WEB_SEARCH "the LCB_SEARCH_SOCKET it was given"
+  else
+    set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
+  fi
+  site_answers "$port" 120 || die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
+  say "$mode site ready at http://127.0.0.1:$port"
+  [ ${#setting_names[@]} -eq 0 ] || say "           with ${setting_names[*]} set for this start only"
+}
+
+any_answer_counts() { [ -n "$(state WEB_SETTING_NAMES)" ]; }
+
+site_answers() {
+  local port=$1 tries=${2:-1} code
+  while :; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
+    if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then return 0; fi
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] && web_alive || return 1
+    sleep 1
+  done
+}
+
+stop_web() {
+  local pid
+  pid=$(state WEB_PID)
+  [ -n "$pid" ] || return 0
+  if web_alive; then
+    stop_group "$pid"
+    say "stopped the $(state WEB_MODE) site (process group $pid)"
+  fi
+  set_state WEB_PID ""
+}
+
+web() {
+  case "${1:-status}" in
+  status)
+    need_launch
+    web_status
+    ;;
+  prod)
+    [ $# -eq 1 ] || die "web prod takes nothing more"
+    need_launch
+    stop_web
+    say "building the production site"
+    app_env
+    (cd "$ROOT" && env "${APP_ENV[@]}" npx next build) >"$RUN_DIR/build.log" 2>&1 ||
+      die "next build failed: see $RUN_DIR/build.log"
+    start_site prod
+    ;;
+  dev)
+    [ $# -eq 1 ] || die "web dev takes nothing more"
+    need_launch
+    stop_web
+    start_site dev
+    ;;
+  start)
+    shift
+    local mode=dev pair
+    if [ "${1:-}" = prod ]; then
+      mode=prod
+      shift
+      [ -f "$ROOT/.next/BUILD_ID" ] || die "no production build in $ROOT/.next: run 'web prod'"
+    fi
+    for pair in "$@"; do
+      [[ "$pair" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "web start takes [prod], then NAME=value pairs only"
+    done
+    need_launch
+    stop_web
+    start_site "$mode" "$@"
+    ;;
+  stop)
+    [ $# -eq 1 ] || die "web stop takes nothing more"
+    stop_web
+    ;;
+  *) die "web takes status, prod, dev, start or stop, not $1" ;;
+  esac
+}
+
+web_status() {
+  if [ -z "$(state WEB_PID)" ]; then
+    say "site       not running ('web dev' or 'web prod' starts it)"
+    return 0
+  fi
+  local port mode settings=""
+  port=$(state WEB_PORT)
+  mode=$(printf '%-11s' "$(state WEB_MODE) site")
+  [ -z "$(state WEB_SETTING_NAMES)" ] || settings=", with $(state WEB_SETTING_NAMES) set for this start only"
+  if ! web_alive || ! site_answers "$port"; then
+    say "${mode}DOWN: pid $(state WEB_PID) on port $port isn't answering (see $RUN_DIR/web.log)"
+    return 1
+  fi
+  say "${mode}http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), searching on $(state WEB_SEARCH)$settings"
+  if uses_daemon && [ "$(state WEB_SEARCH)" = postgres ]; then
+    say "           STARTED BEFORE THE DAEMON: it never asks it; start it again with 'web start [prod]'"
+    return 1
+  fi
 }
 
 start_daemon() {
@@ -383,22 +496,7 @@ doctor() {
   [ "$(state HEAD)" = "$head" ] ||
     say "commit     moved since launch ($(state HEAD) -> $head): run 'launch' again if it added a migration"
   daemon_status || bad=1
-  if [ -n "$(state WEB_PID)" ]; then
-    local port
-    port=$(state WEB_PORT)
-    if web_alive && curl -sf -o /dev/null "http://127.0.0.1:$port/api/suggest?q="; then
-      say "dev site   http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), searching on $(state WEB_SEARCH)"
-      if uses_daemon && [ "$(state WEB_SEARCH)" != daemon ]; then
-        say "           STARTED BEFORE THE DAEMON: it never asks it; run 'cleanup', then 'launch --daemon --web'"
-        bad=1
-      fi
-    else
-      say "dev site   DOWN: pid $(state WEB_PID) on port $port isn't answering (see $RUN_DIR/web.log)"
-      bad=1
-    fi
-  else
-    say "dev site   not started ('launch --web' starts it)"
-  fi
+  web_status || bad=1
   return $bad
 }
 
@@ -426,7 +524,16 @@ run() {
   fi
   {
     printf '$'
-    printf ' %q' "$@"
+    local arg prev="" withhold=0
+    for arg in "$@"; do
+      if [ "$withhold" = 1 ] && [[ "$arg" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+        printf ' %s=<withheld>' "${arg%%=*}"
+      else
+        printf ' %q' "$arg"
+      fi
+      [ "$prev $arg" != "web start" ] || withhold=1
+      prev=$arg
+    done
     printf '\n'
     stamp
     printf 'search daemon: %s\nexit code: %s\n--- stdout ---\n' "$answered_by" "$code"
@@ -452,12 +559,7 @@ sql() {
 }
 
 cleanup() {
-  local pid
-  pid=$(state WEB_PID)
-  if [ -n "$pid" ] && web_alive; then
-    stop_group "$pid"
-    say "stopped the dev site (process group $pid)"
-  fi
+  stop_web
   stop_daemon
   if db_exists "$DB"; then
     dropdb "$DB"
@@ -468,7 +570,7 @@ cleanup() {
 }
 
 case "${1:-help}" in
-launch | doctor | run | search | sql | daemon | cleanup)
+launch | doctor | run | search | sql | daemon | web | cleanup)
   command=$1
   shift
   "$command" "$@"
@@ -490,6 +592,11 @@ lcb-verify.sh run <label> -- <command…>         any command but tests, against
 lcb-verify.sh sql <label> '<statement>'         one SQL statement, as proof of what is stored
 lcb-verify.sh daemon [status|start|stop]        the run's search daemon
 lcb-verify.sh daemon snapshot [--stock-only]    reload the daemon from the run's database
+lcb-verify.sh web [status]                      the run's site
+lcb-verify.sh web prod                          build, then serve the production site
+lcb-verify.sh web dev                           serve the dev site
+lcb-verify.sh web start [prod] [NAME=value…]    start the site again with no build; pairs hold for this start
+lcb-verify.sh web stop                          stop only the site
 lcb-verify.sh env                               the variables, to eval for a shell
 lcb-verify.sh cleanup                           stop everything, drop the database, keep evidence
 EOF
