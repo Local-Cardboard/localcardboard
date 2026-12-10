@@ -5,7 +5,7 @@ import { hasRealPostgres, openTestDatabase } from "./db";
 const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock("@/db/client", () => ({ connectForImport }));
 
-const { NIGHTLY_FLAGS, runImportCommand } = await import("@/imports/command");
+const { NIGHTLY_FLAGS, SHOP_FILE_FLAGS, runImportCommand } = await import("@/imports/command");
 
 let printed: string[];
 let exitCode: number | undefined;
@@ -81,6 +81,58 @@ describe("a file loaded by hand (the shop file)", () => {
   );
 });
 
+describe("a shop's file loaded by hand (a stock arrival)", () => {
+  const shopFileSteps = (files: unknown[]) => ({
+    runForShop: async (_db: unknown, file: unknown) => {
+      files.push(file);
+      return succeeded();
+    },
+    print: () => console.log("loaded"),
+  });
+
+  it("hands its run the slug, the file and whether --force was given", async () => {
+    const files: unknown[] = [];
+    withArgs("test-downtown", "stock.json");
+    await runImportCommand("import:stock", shopFileSteps(files));
+    withArgs("test-downtown", "stock.json", "--force");
+    await runImportCommand("import:stock", shopFileSteps(files));
+    expect(files).toEqual([
+      { shop: "test-downtown", path: "stock.json", force: false },
+      { shop: "test-downtown", path: "stock.json", force: true },
+    ]);
+    expect(connectForImport).toHaveBeenCalledTimes(2);
+    expect(exitCode).toBeUndefined();
+  });
+
+  it.each([
+    ["no slug and no file", [], "takes a shop's slug and one file, not: nothing"],
+    [
+      "a slug and no file",
+      ["test-downtown"],
+      "takes a shop's slug and one file, not: test-downtown",
+    ],
+    [
+      "two files",
+      ["test-downtown", "a.json", "b.json"],
+      "takes a shop's slug and one file, not: test-downtown a.json b.json",
+    ],
+    [
+      "--allow-missing",
+      ["test-downtown", "a.json", "--allow-missing"],
+      "Unknown option '--allow-missing'",
+    ],
+    ["--check", ["test-downtown", "a.json", "--check"], "Unknown option '--check'"],
+  ])("refuses %s in one line, before connecting", async (_, args, error) => {
+    const files: unknown[] = [];
+    withArgs(...args);
+    await runImportCommand("import:stock", shopFileSteps(files));
+    expect(printed).toEqual([expect.stringMatching(`^error import:stock: ${error}`)]);
+    expect(exitCode).toBe(1);
+    expect(files).toEqual([]);
+    expect(connectForImport).not.toHaveBeenCalled();
+  });
+});
+
 describe("a nightly import's outcome", () => {
   const nightly = (
     runs: unknown,
@@ -145,7 +197,13 @@ describe("each import's usage comment", () => {
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
     scripts: Record<string, string>;
   };
-  const flags = Object.keys(NIGHTLY_FLAGS).map((flag) => `--${flag}`);
+  const flagsOf = (options: object) => Object.keys(options).map((flag) => `--${flag}`);
+  const flags = flagsOf(NIGHTLY_FLAGS);
+  // The shop file has no date, so import:shops takes no flags. A shop's stock file has one.
+  const takes: Record<string, string[]> = {
+    "import:shops": [],
+    "import:stock": flagsOf(SHOP_FILE_FLAGS),
+  };
   const imports = Object.keys(scripts).filter((script) => script.startsWith("import:"));
 
   it.each(imports)("%s opens with one that names its script and the flags it takes", (script) => {
@@ -159,11 +217,14 @@ describe("each import's usage comment", () => {
       )
       .join("\n");
     expect(usage, `${path} opens with a usage comment`).toContain(`npm run ${script}`);
-    // A file loaded by hand takes no flags, so its comment names none.
-    const nightly = !readFileSync(path, "utf8").includes("defaultFile:");
+    // A nightly import takes every flag. Its comment names each flag it takes, and no other.
+    const taken = takes[script] ?? flags;
     for (const flag of flags) {
-      if (nightly) expect(usage, `${path} names ${flag}`).toContain(`${script} -- ${flag}`);
-      else expect(usage, `${path} names ${flag}, which it doesn't take`).not.toContain(flag);
+      if (taken.includes(flag)) {
+        expect(usage, `${path} names ${flag}`).toMatch(new RegExp(`${script} -- .*${flag}`));
+      } else {
+        expect(usage, `${path} names ${flag}, which it doesn't take`).not.toContain(flag);
+      }
     }
   });
 });

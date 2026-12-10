@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
-import { parseOrThrow } from "@/lib/parse";
+import { isStorableText, parseOrThrow, UNSTORABLE_PROBLEM } from "@/lib/parse";
 
 const BASE = "https://mtgjson.com/api/v5";
 
@@ -28,7 +28,11 @@ const MAX_BYTES = new Map<string, number>([
 ]);
 
 const metaShape = z.looseObject({
-  data: z.looseObject({ date: z.iso.date(), version: z.string().min(1) }),
+  data: z.looseObject({
+    date: z.iso.date(),
+    // The version goes into the run's counts, which Postgres can't store with a U+0000.
+    version: z.string().min(1).refine(isStorableText, UNSTORABLE_PROBLEM),
+  }),
 });
 
 export interface MtgjsonMeta {

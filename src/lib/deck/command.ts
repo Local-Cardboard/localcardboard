@@ -19,6 +19,8 @@ import {
 } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
+import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
+import { getMoxfieldDeck } from "@/lib/moxfield/deck";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 
 const optionalSection = z.enum(OPTIONAL_SECTIONS);
@@ -49,16 +51,16 @@ async function readDeck(
   paste: string | undefined,
   readStdin: () => Promise<string>,
 ): Promise<DeckList> {
-  if (saved !== undefined && paste !== undefined) {
-    throw new Error("--saved and --paste each name a deck to read: give one");
-  }
-  if (saved === undefined && paste === undefined) {
-    throw new Error("--saved or --paste names the deck to read");
-  }
   const result =
     paste === undefined
       ? readMoxfieldDeck(JSON.parse(readFileSync(saved!, "utf8")))
       : readPastedDeck(paste === "-" ? await readStdin() : readFileSync(paste, "utf8"));
+  if (!result.ok) throw new Error(result.message);
+  return result.deck;
+}
+
+async function readLinkedDeck(db: Db, link: string, endpoint?: LoopbackEndpoint) {
+  const result = await getMoxfieldDeck(db, link, { endpoint });
   if (!result.ok) throw new Error(result.message);
   return result.deck;
 }
@@ -184,14 +186,19 @@ interface DeckIo {
   withDb<T>(work: (db: Db) => Promise<T>): Promise<T>;
   readStdin(): Promise<string>;
   print(text: string): void;
+  endpoint?: LoopbackEndpoint;
 }
 
-export async function runDeckCommand(args: string[], { withDb, readStdin, print }: DeckIo) {
+export async function runDeckCommand(
+  args: string[],
+  { withDb, readStdin, print, endpoint }: DeckIo,
+) {
   const { values } = parseArgs({
     args,
     options: {
       saved: { type: "string" },
       paste: { type: "string" },
+      link: { type: "string" },
       include: { type: "string", multiple: true },
       mode: { type: "string" },
       place: { type: "string" },
@@ -204,12 +211,21 @@ export async function runDeckCommand(args: string[], { withDb, readStdin, print 
   const sections = includedSections(include);
   const mode = readMode(values.mode);
   const area = readArea(values.place, values.miles);
-  const deck = await readDeck(values.saved, values.paste, readStdin);
-  if (values["parse-only"]) {
-    print(describe(deck, sections).join("\n"));
+  const { saved, paste, link } = values;
+  const named = [saved, paste, link].filter((flag) => flag !== undefined).length;
+  if (named > 1) throw new Error("--saved, --paste and --link each name a deck to read: give one");
+  if (named === 0) throw new Error("--saved, --paste or --link names the deck to read");
+  const fileDeck = link === undefined ? await readDeck(saved, paste, readStdin) : undefined;
+  if (fileDeck && values["parse-only"]) {
+    print(describe(fileDeck, sections).join("\n"));
     return;
   }
   await withDb(async (db) => {
+    const deck = fileDeck ?? (await readLinkedDeck(db, link!, endpoint));
+    if (values["parse-only"]) {
+      print(describe(deck, sections).join("\n"));
+      return;
+    }
     const check = await checkDeck(db, deck, { include, mode, area });
     if (!check.ok) throw new Error("the check took longer than its time limit");
     const found = new Map(check.entries.map(({ entry, card }) => [entry, card]));
