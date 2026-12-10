@@ -942,6 +942,35 @@ describe("failures", () => {
     expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS + 2);
   });
 
+  const webp = ["thumb", "grid", "display", "art", "crop"];
+  const keeping = (pictures: Pictures, keys: string[]) =>
+    Object.fromEntries(Object.entries(pictures).filter(([name]) => keys.includes(name)));
+
+  it.each([
+    ["only WebP picture links", webp],
+    ["only WebP and jpeg picture links", [...webp, "jpeg"]],
+  ])("loads a printing and a two-faced printing with %s", async (_, keys) => {
+    const result = await load(
+      fakeScryfall({
+        lines: [
+          ...fixtureLines,
+          syntheticPrinting(1, { image_uris: keeping(boltPictures, keys) }),
+          JSON.stringify({
+            ...transform,
+            id: syntheticId(2),
+            collector_number: "s2",
+            card_faces: transform.card_faces.map((face) => ({
+              ...face,
+              image_uris: keeping(face.image_uris, keys),
+            })),
+          }),
+        ],
+      }),
+    );
+    expect(result.counts.oddRecords).toEqual([]);
+    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS + 2);
+  });
+
   it("fails, changing nothing, when more than 10 printings lose a picture link", async () => {
     const fake = await loaded();
     fake.state.lines = [

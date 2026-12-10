@@ -14,7 +14,7 @@
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{pre-push,scryfall-get,scryfall-search,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+    "src/tools/{deck-bench,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
   ],
   // Knip's own project, and in production mode none of the tests' helpers.
   "project": [
