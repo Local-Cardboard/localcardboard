@@ -1,0 +1,44 @@
+# Shop links
+
+A player who follows a shop link goes through `/api/go?shop=<slug>`. The site answers with a 302 to the website stored for that listed shop and counts one click, with the page the link was on and the printing the player looked at. A crawler, a link preview, a prefetch or a `HEAD` request is forwarded too, but not counted.
+
+## Sub-features
+
+- `go-forward` answers a listed shop's slug with `302`, `location` set to the shop's stored website, with letters outside ASCII encoded, and `cache-control: no-store`.
+- `go-count` adds one `shop_click` row per player click, with `from` as its page and `printing` as its printing.
+- `go-page-none` stores a `from` outside `search`, `card`, `deck` and `shop` as no page.
+- `go-printing-none` stores a `printing` that is not a stored printing as no printing, and still counts the click.
+- `go-not-counted` forwards a crawler, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`) and a `HEAD` request, and counts none of them.
+- `go-unknown` answers an unknown or unlisted slug with `404` and `cache-control: no-store`, and counts nothing.
+- `go-path` gives each shop in `/api/shops` a `goPath`, `/api/go?shop=<slug>`.
+
+## How to get to it (user POV)
+
+- Open `/api/go?shop=<slug>&from=<page>&printing=<Scryfall ID>` on the production site.
+- Read a shop's `goPath` from `/api/shops`.
+
+## Driving it with lcb-verify
+
+Preconditions:
+
+- `$V launch --web`, then `$V web prod`, and `$V doctor` exits 0. Read `<port>` from doctor's `prod site` line.
+- The route reads Postgres only, so the daemon is not needed.
+- curl does not follow a 302, so no request leaves the machine.
+- Run `FIREFOX='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'` in your shell. Every step sends it with `-A "$FIREFOX"` unless the step names another `User-Agent`.
+
+- **Count first.** Run `$V sql clicks "SELECT count(*) FROM shop_click"`. Run it again after each step.
+- **Forward and count.** Run `$V run go -- curl -s -i -A "$FIREFOX" 'http://127.0.0.1:<port>/api/go?shop=board-wipe-owasso&from=search'`. Expect `HTTP/1.1 302 Found`, `location: https://boardwipe.com/` and `cache-control: no-store`. The count is up by 1. `$V sql last "SELECT page, scryfall_id FROM shop_click ORDER BY clicked_at DESC LIMIT 1"` shows `search` and no printing.
+- **Crawler.** The same request with `-A 'Googlebot/2.1'`. Expect `302` and the count unchanged.
+- **Prefetch.** The same request with `-H 'Sec-Purpose: prefetch'` added. Expect `302` and the count unchanged.
+- **HEAD.** The same request with `-I` in place of `-i`. Expect `302` and the count unchanged.
+- **Unknown shop.** The same request with `shop=nope`. Expect `HTTP/1.1 404 Not Found`, `cache-control: no-store` and the count unchanged.
+- **Page and printing dropped.** The same request with `from=search` replaced by `from=nonsense&printing=00000000-0000-4000-8000-000000000001`. Expect `302`, and one new row with no page and no printing.
+- **goPath.** Run `$V run shops -- curl -s 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso`.
+- **Log.** Run `grep -c '"route":"/api/go"' <run folder>/web.log`. Expect the number of requests sent to `/api/go`. Run `grep -c 'shop=' <run folder>/web.log`. Expect 0.
+
+## Gotchas
+
+- A query that names `from` or `printing` twice keeps the first. Replace `from=search`, never add a second `from`.
+- Each step writes a click row. Run `$V cleanup` and launch again for a run with no clicks.
+- A shop's website is from the shop file on Dec 10, 2026. Read `data/shops.json` when a step needs an exact value.
+- Time the route only on the production site. The dev site compiles the route on its first request, and its own request log prints the query string into `web.log`.

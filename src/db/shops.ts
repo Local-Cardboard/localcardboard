@@ -49,6 +49,15 @@ export function listCountedShops(db: Db, filter: CountedShopFilter = {}): Promis
   return listShops(db, countedShops(filter));
 }
 
+export async function countedShopWebsite(db: Db, slug: string): Promise<string | undefined> {
+  const [found] = await rows<{ website: string }>(
+    db,
+    sql`SELECT ${shop.website} AS website FROM ${countedShops()} AS listed
+      JOIN ${shop} ON ${shop.id} = listed.id WHERE listed.slug = ${slug}`,
+  );
+  return found?.website;
+}
+
 export function countedShopsJson(filter: CountedShopFilter = {}): SQL {
   const counted = countedShops(filter);
   return sql`(SELECT COALESCE(json_agg(found ORDER BY ${countedShopOrder}), '[]')::text

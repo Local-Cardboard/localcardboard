@@ -20,7 +20,6 @@ function storedPrintingOrNull(scryfallId: string | undefined): SQL {
     WHERE ${cardPrinting.scryfallId} = ${scryfallId})`;
 }
 
-// @internal Only tests call it until the redirect that counts clicks ships.
 export async function recordShopClick(
   db: Db,
   { slug, page, scryfallId }: ShopClick,
