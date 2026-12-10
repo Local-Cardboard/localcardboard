@@ -11,18 +11,17 @@ import { readPastedDeck } from "./read-paste";
 const MOST_BODY_BYTES = 200_000;
 const SLOTS = 32;
 
-// On globalThis, so Next's bundles share one count.
 const KEY = Symbol.for("localcardboard.deckSlots");
 type WithSlots = typeof globalThis & { [KEY]?: { taken: number } };
 
-function theSlots(): { taken: number } {
+function processWideSlots(): { taken: number } {
   const holder = globalThis as WithSlots;
   holder[KEY] ??= { taken: 0 };
   return holder[KEY];
 }
 
 async function checkInSlot(...asked: Parameters<typeof checkDeck>): Promise<DeckCheck | "busy"> {
-  const slots = theSlots();
+  const slots = processWideSlots();
   if (slots.taken >= SLOTS) return "busy";
   slots.taken++;
   try {

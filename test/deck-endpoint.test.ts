@@ -412,19 +412,16 @@ describe("POST /api/deck through the request log", () => {
 describe("POST /api/deck with every slot taken", () => {
   const SLOTS = 32;
 
-  // A stand-in pool that counts the transactions it is asked to start and holds each one
-  // until the test releases it. A released check then reads no rows and throws.
   function heldPool() {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    let failHeld!: () => void;
+    const held = new Promise<never>((_, reject) => (failHeld = () => reject(new Error("held"))));
     let started = 0;
     let onStart = () => {};
     const db = {
-      async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
+      transaction() {
         started++;
         onStart();
-        await held;
-        return work({ execute: async () => [] });
+        return held;
       },
     };
     const startedAll = (count: number) =>
@@ -434,18 +431,16 @@ describe("POST /api/deck with every slot taken", () => {
         };
         onStart();
       });
-    return { db: db as unknown as Db, startedAll, release };
+    return { db: db as unknown as Db, startedAll, failHeld };
   }
 
   async function holdSlots(count: number) {
     const pool = heldPool();
-    const held = Array.from({ length: count }, () =>
-      post(json({ list: LIST }), { db: pool.db }).catch(() => undefined),
-    );
+    const held = Array.from({ length: count }, () => post(json({ list: LIST }), { db: pool.db }));
     await pool.startedAll(count);
     const free = async () => {
-      pool.release();
-      await Promise.all(held);
+      pool.failHeld();
+      await Promise.allSettled(held);
     };
     return { pool, free };
   }

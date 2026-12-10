@@ -58,6 +58,6 @@ Preconditions:
 - `--parse-only` prints the counted entries without checking stock or opening the database.
 - Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
 - Check `/api/deck` on the production site only. The dev site's own request log prints each address.
-- Time the deck route flood on a quiet machine. The site serves every request on one Node thread, which the flood keeps busy, so a busy answer waits behind the checks the site is finishing. Workers told busy all sleep 1 s and come back together, so fewer slots means more of them at once. On Dec 10, 2026, with 32 slots, busy answers took 38 to 43 ms at p95, and over 100 ms while another agent's tests ran on the machine.
+- Time the deck route flood on a quiet machine. The site serves every request on one Node thread, which the flood keeps busy, so a busy answer waits behind the checks the site is finishing.
 - `/api/deck` takes only POST, and only its body. Clients send the place in the body, and the app's request log leaves it out. A place in the address gets 400, but by then a proxy log or browser history may already hold it.
 - `npm run dev-stock` makes up the stock. Shop prices and copies change when the run's database is rebuilt from a newer development database.
