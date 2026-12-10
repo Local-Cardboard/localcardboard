@@ -46,9 +46,6 @@
     // verify-search-fallback/check.sh --chart copies this module out for /statechart,
     // which imports title, state and step dynamically.
     "src/tools/search-snapshots-view.mjs": ["exports"],
-    // Reading a deck from a Moxfield link: unshipped feature kept for future wiring (LOC-58).
-    "src/lib/http-client/moxfield.ts": ["files"],
-    "src/lib/moxfield/{deck,gate,pace}.ts": ["files"],
     // Kept for future callers; only the local Postgres test lock (test/local-postgres-lock.ts)
     // takes machine-lock.
     "src/lib/search/writer.ts": ["files"],

@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { isDistance, isOnEarth } from "@/db/geography";
 import type { Db } from "@/db/query";
+import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
+import {
+  getMoxfieldDeck,
+  type MoxfieldDeckFailure,
+  type MoxfieldDeckProblem,
+} from "@/lib/moxfield/deck";
 import { describeProblem } from "@/lib/parse";
 import type { Answer } from "@/lib/request-log";
 import { checkDeck, type DeckCheck } from "./check";
@@ -32,7 +38,8 @@ async function checkInSlot(...asked: Parameters<typeof checkDeck>): Promise<Deck
 }
 
 const deckRequest = z.strictObject({
-  list: z.string(),
+  list: z.string().optional(),
+  link: z.string().optional(),
   mode: z.enum(PRINTING_MODES).optional(),
   include: z.array(z.enum(OPTIONAL_SECTIONS)).optional(),
   area: z
@@ -76,6 +83,28 @@ const answer = (status: number, body: unknown, late = false): Answer => ({
 
 const badRequest = (message: string) => answer(400, { refusal: "bad-request", message });
 
+const MOXFIELD_STATUS = {
+  "not-found-or-private": 404,
+  private: 404,
+  busy: 503,
+  paused: 503,
+  unconfigured: 503,
+  mismatch: 502,
+  shape: 502,
+  "too-large": 502,
+  aborted: 502,
+  trouble: 502,
+} as const satisfies Record<Exclude<MoxfieldDeckProblem, "link">, number>;
+
+function moxfieldRefusal({ why, message, waitMs }: MoxfieldDeckFailure): Answer {
+  if (why === "link") return badRequest(message);
+  const refused = answer(MOXFIELD_STATUS[why], { refusal: why, message });
+  if (waitMs !== undefined) {
+    refused.response.headers.set("Retry-After", String(Math.ceil(waitMs / 1000)));
+  }
+  return refused;
+}
+
 export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true }>) {
   const entryIndex = new Map(check.entries.map(({ entry }, index) => [entry, index]));
   return {
@@ -95,7 +124,11 @@ export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true 
   };
 }
 
-export async function answerDeck(db: Db, request: Request, timeLimitMs?: number): Promise<Answer> {
+export async function answerDeck(
+  db: Db,
+  request: Request,
+  { timeLimitMs, endpoint }: { timeLimitMs?: number; endpoint?: LoopbackEndpoint } = {},
+): Promise<Answer> {
   if (new URL(request.url).search !== "") {
     return badRequest("The deck check takes nothing in its address: send the area in the body");
   }
@@ -109,11 +142,21 @@ export async function answerDeck(db: Db, request: Request, timeLimitMs?: number)
   if (!asked.success) {
     return badRequest(`The deck check's body can't be read: ${describeProblem(asked.error)}`);
   }
-  const { list, mode, area } = asked.data;
-  const pasted = readPastedDeck(list);
-  if (!pasted.ok) return badRequest(pasted.message);
+  const { list, link, mode, area } = asked.data;
+  let deck: DeckList;
+  if (list !== undefined && link === undefined) {
+    const pasted = readPastedDeck(list);
+    if (!pasted.ok) return badRequest(pasted.message);
+    deck = pasted.deck;
+  } else if (link !== undefined && list === undefined) {
+    const read = await getMoxfieldDeck(db, link, { signal: request.signal, endpoint });
+    if (!read.ok) return moxfieldRefusal(read);
+    deck = read.deck;
+  } else {
+    return badRequest("The deck check's body holds either a list or a link");
+  }
   const include = new Set(asked.data.include);
-  const check = await checkInSlot(db, pasted.deck, { include, mode, area, timeLimitMs });
+  const check = await checkInSlot(db, deck, { include, mode, area, timeLimitMs });
   if (check === "busy") {
     const message = "Too many deck checks are waiting: try again in a second";
     const busy = answer(503, { refusal: "busy", message });
@@ -124,5 +167,5 @@ export async function answerDeck(db: Db, request: Request, timeLimitMs?: number)
     const message = "The deck check took longer than its time limit";
     return answer(503, { refusal: check.refusal, message }, true);
   }
-  return answer(200, deckAnswer(pasted.deck, check));
+  return answer(200, deckAnswer(deck, check));
 }
