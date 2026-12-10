@@ -6,12 +6,12 @@
 //                         arrived, and every line it lists takes that time as last
 //                         updated. A line the file leaves out is gone. A file no newer
 //                         than the last one loaded for the shop changes nothing and is
-//                         logged unchanged. A file modified in the future, or older than
-//                         the shop's latest arrival, changes nothing and exits 1.
+//                         logged unchanged. A file modified in the future changes nothing
+//                         and exits 1.
 //   npm run import:stock -- <shop slug> <file> --force
-//                         skips only the test against the last file loaded. It still
-//                         cannot load an older arrival. To load a file again as a new
-//                         arrival, touch it first.
+//                         skips only the test against the last file loaded. A file older
+//                         than the shop's latest arrival still exits 1 and changes nothing.
+//                         To load a file again as a new arrival, touch it first.
 // Copy a shop's file with `cp -p`: a plain copy gets a new modified time, and players then
 // see that time as last updated.
 import { importStockFile } from "@/lib/stock-import";
