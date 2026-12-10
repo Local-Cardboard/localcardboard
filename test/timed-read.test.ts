@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTimedOut, readsBefore, type Db } from "@/db/query";
+import { isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
 
 // A stand-in for a postgres.js pool of two connections. It counts the transactions it
 // is asked to start and how many run at once, and holds each one until released.
@@ -79,5 +79,16 @@ describe("readsBefore on a pool", () => {
       { value: 4 },
     ]);
     expect(seen.started).toBe(3);
+  });
+});
+
+describe("writeBefore on a pool", () => {
+  it("opens no transaction once its deadline has passed", async () => {
+    const { db, seen, release } = fakePool();
+    release();
+    expect(await settled(writeBefore(db, performance.now(), async () => 1))).toEqual({
+      timedOut: true,
+    });
+    expect(seen.started).toBe(0);
   });
 });

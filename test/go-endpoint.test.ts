@@ -5,6 +5,7 @@ import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { logged } from "@/lib/request-log";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { testShop } from "./fixtures";
 import { loadPrintings, printingId, searchLine, testShops } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -17,7 +18,8 @@ beforeAll(async () => {
   await resetShops(database);
   await resetScryfall(database);
   const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
-  await loadShops(database.db, shops);
+  const outsideAscii = testShop("test-outside-ascii", { website: "https://bücher.example/大会" });
+  await loadShops(database.db, [...shops, outsideAscii]);
   await loadPrintings(database, [searchLine("Shock")]);
 });
 
@@ -103,6 +105,16 @@ describe("GET /api/go", () => {
     expect(await go(search, asked)).toEqual(forwarded("test-downtown"));
   });
 
+  it("forwards to a stored website with letters outside ASCII, encoded, and counts the click", async () => {
+    expect(await go("?shop=test-outside-ascii&from=shop")).toEqual({
+      ...forwarded("test-outside-ascii"),
+      location: "https://xn--bcher-kva.example/%E5%A4%A7%E4%BC%9A",
+    });
+    expect(await clicks()).toEqual([
+      { slug: "test-outside-ascii", page: "shop", scryfall_id: null },
+    ]);
+  });
+
   it("stores a page outside the fixed list as none", async () => {
     expect(await go("?shop=test-downtown&from=nonsense")).toEqual(forwarded("test-downtown"));
     expect(await clicks()).toEqual([{ slug: "test-downtown", page: null, scryfall_id: null }]);
@@ -123,7 +135,9 @@ describe("GET /api/go", () => {
   it.each([
     ["Sec-Purpose", "prefetch"],
     ["Sec-Purpose", "prefetch;prerender"],
+    ["Sec-Purpose", "PreFetch;Prerender"],
     ["Purpose", "prefetch"],
+    ["Purpose", "PREFETCH"],
     ["Next-Router-Prefetch", "1"],
   ])("forwards a prefetch with %s: %s, and counts nothing", async (name, value) => {
     expect(await go("?shop=test-downtown", { headers: { [name]: value } })).toEqual(
@@ -170,6 +184,50 @@ describe("GET /api/go", () => {
       },
       { accessMode: "read only" },
     );
+  });
+
+  it("forwards the player, counts nothing and frees its connection when the count write runs out of time", async () => {
+    await database.rows(sql`CREATE FUNCTION cancel_click() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout'
+        USING ERRCODE = 'query_canceled'; END $$`);
+    await database.rows(sql`CREATE TRIGGER cancel_click BEFORE INSERT ON shop_click
+      FOR EACH ROW EXECUTE FUNCTION cancel_click()`);
+    try {
+      expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+    } finally {
+      await database.rows(sql`DROP FUNCTION cancel_click() CASCADE`);
+    }
+    expect(await clicks()).toEqual([]);
+    expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+    expect(await clicks()).toHaveLength(1);
+  });
+
+  it("keeps the click in the caller's transaction, held to the time limit, and puts the caller's timeout back", async () => {
+    const rollBack = new Error("rolls back the caller's transaction");
+    const caller = database.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL statement_timeout = '9s'`);
+      await tx.execute(sql`CREATE TEMP TABLE write_timeouts (timeout text)`);
+      await tx.execute(sql`CREATE FUNCTION note_write_timeout() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN INSERT INTO write_timeouts VALUES (current_setting('statement_timeout')); RETURN NEW; END $$`);
+      await tx.execute(sql`CREATE TRIGGER note_write_timeout BEFORE INSERT ON shop_click
+        FOR EACH ROW EXECUTE FUNCTION note_write_timeout()`);
+
+      expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual(
+        forwarded("test-downtown"),
+      );
+
+      expect(await clicks(tx)).toEqual([
+        { slug: "test-downtown", page: "search", scryfall_id: null },
+      ]);
+      const [noted] = await rows<{ timeout: string }>(tx, sql`SELECT timeout FROM write_timeouts`);
+      expect(noted!.timeout).toMatch(/^\d+ms$/);
+      expect(Number.parseInt(noted!.timeout)).toBeLessThanOrEqual(1_000);
+      expect(await rows(tx, sql`SELECT current_setting('statement_timeout') AS timeout`)).toEqual([
+        { timeout: "9s" },
+      ]);
+      throw rollBack;
+    });
+    await expect(caller).rejects.toBe(rollBack);
   });
 
   it("writes one log line per request through the log wrapper, with no query string in it", async () => {

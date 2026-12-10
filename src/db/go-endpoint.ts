@@ -1,5 +1,5 @@
 import { recordShopClick } from "@/db/clicks";
-import { isTimedOut, readsBefore, type Db } from "@/db/query";
+import { isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
 import { countedShopWebsite } from "@/db/shops";
 import { isCrawler } from "@/lib/crawler";
 import type { Answer } from "@/lib/request-log";
@@ -21,30 +21,30 @@ export async function answerGo(
 ): Promise<Answer> {
   const asked = new URL(request.url).searchParams;
   const slug = asked.get("shop") ?? "";
-  const read = readsBefore(db, performance.now() + timeLimitMs);
+  const deadline = performance.now() + timeLimitMs;
   let website: string | undefined;
   try {
-    website = await read((tx) => countedShopWebsite(tx, slug));
+    website = await readsBefore(db, deadline)((tx) => countedShopWebsite(tx, slug));
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return refused(503, "finding the shop took too long, try again", true);
   }
   if (website === undefined) return refused(404, "shop takes the slug of a listed shop", false);
+  const headers = { ...NOT_KEPT, Location: new URL(website).href };
+  const response = new Response(null, { status: 302, headers });
   if (isClick(request)) {
     const page = asked.get("from") ?? undefined;
     const scryfallId = asked.get("printing") ?? undefined;
-    await read((tx) => recordShopClick(tx, { slug, page, scryfallId })).catch(() => undefined);
+    const click = (tx: Db) => recordShopClick(tx, { slug, page, scryfallId });
+    await writeBefore(db, deadline, click).catch(() => undefined);
   }
-  return {
-    response: new Response(null, { status: 302, headers: { ...NOT_KEPT, Location: website } }),
-    late: false,
-  };
+  return { response, late: false };
 }
 
 function isClick({ method, headers }: Request): boolean {
   const prefetch =
-    headers.get("Sec-Purpose")?.includes("prefetch") ||
-    headers.get("Purpose") === "prefetch" ||
+    headers.get("Sec-Purpose")?.toLowerCase().includes("prefetch") ||
+    headers.get("Purpose")?.trim().toLowerCase() === "prefetch" ||
     headers.has("Next-Router-Prefetch");
   return method === "GET" && !prefetch && !isCrawler(headers.get("User-Agent"));
 }

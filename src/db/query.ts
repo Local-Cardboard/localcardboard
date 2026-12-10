@@ -47,17 +47,11 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
       // SET LOCAL lasts through a successful savepoint. Roll our settings back on
       // success too when the caller owns the transaction. Errors roll back via Drizzle.
       if (nested) await tx.execute(sql`SAVEPOINT timed_read_settings`);
-      const remainingMs = Math.floor(until - performance.now());
-      if (remainingMs < 1) throw new DeadlineExceeded(); // Zero disables the timeout.
-      const callerLimit = sql`NULLIF(current_setting('statement_timeout'), '0')::interval`;
-      const callerMs = sql`(EXTRACT(epoch FROM ${callerLimit}) * 1000)::int`;
-      const limit = sql`LEAST(${remainingMs}::int, ${callerMs})::text`;
+      const timeout = timeoutBefore(until);
       const setting = options?.setting;
       const extra = setting ? sql`, set_config(${setting.name}, ${setting.value}, true)` : sql``;
       // A read takes milliseconds, and compiling its statement with LLVM can take seconds.
-      await tx.execute(
-        sql`SELECT set_config('statement_timeout', ${limit}, true), set_config('jit', 'off', true)${extra}`,
-      );
+      await tx.execute(sql`SELECT ${timeout}, set_config('jit', 'off', true)${extra}`);
       const value = await query(tx);
       if (nested) {
         await tx.execute(sql`ROLLBACK TO SAVEPOINT timed_read_settings`);
@@ -69,6 +63,39 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
   };
+}
+
+// A write charged to the same deadline. Rolling its timeout back in the caller's
+// transaction would roll back the write too, so it sets the caller's timeout back instead.
+export function writeBefore<T>(
+  db: Db,
+  deadline: number,
+  write: (tx: Db) => Promise<T>,
+): Promise<T> {
+  const nested = is(db, PgAsyncTransaction);
+  const run = async (tx: Db) => {
+    const [caller] = nested
+      ? await rows<{ timeout: string }>(
+          tx,
+          sql`SELECT current_setting('statement_timeout') AS timeout`,
+        )
+      : [];
+    await tx.execute(sql`SELECT ${timeoutBefore(deadline)}`);
+    const written = await write(tx);
+    if (caller)
+      await tx.execute(sql`SELECT set_config('statement_timeout', ${caller.timeout}, true)`);
+    return written;
+  };
+  return nested ? db.transaction(run) : pooledReadBefore(db, deadline, run);
+}
+
+// The time left before the deadline as a statement_timeout, never looser than the caller's.
+function timeoutBefore(until: number): SQL {
+  const remainingMs = Math.floor(until - performance.now());
+  if (remainingMs < 1) throw new DeadlineExceeded(); // Zero disables the timeout.
+  const callerLimit = sql`NULLIF(current_setting('statement_timeout'), '0')::interval`;
+  const callerMs = sql`(EXTRACT(epoch FROM ${callerLimit}) * 1000)::int`;
+  return sql`set_config('statement_timeout', LEAST(${remainingMs}::int, ${callerMs})::text, true)`;
 }
 
 // A read waiting for one of the pool's connections. The set keeps arrival order.
