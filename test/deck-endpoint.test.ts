@@ -408,3 +408,76 @@ describe("POST /api/deck through the request log", () => {
     }
   });
 });
+
+describe("POST /api/deck with every slot taken", () => {
+  const SLOTS = 24;
+
+  // A stand-in pool that counts the transactions it is asked to start and holds each one
+  // until the test releases it. A released check then reads no rows and throws.
+  function heldPool() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let started = 0;
+    let onStart = () => {};
+    const db = {
+      async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
+        started++;
+        onStart();
+        await held;
+        return work({ execute: async () => [] });
+      },
+    };
+    const startedAll = (count: number) =>
+      new Promise<void>((resolve) => {
+        onStart = () => {
+          if (started >= count) resolve();
+        };
+        onStart();
+      });
+    return { db: db as unknown as Db, startedAll, release };
+  }
+
+  async function holdSlots(count: number) {
+    const pool = heldPool();
+    const held = Array.from({ length: count }, () =>
+      post(json({ list: LIST }), { db: pool.db }).catch(() => undefined),
+    );
+    await pool.startedAll(count);
+    const free = async () => {
+      pool.release();
+      await Promise.all(held);
+    };
+    return { pool, free };
+  }
+
+  it("tells the next check busy at once, no-store with Retry-After, and starts no transaction for it", async () => {
+    const { pool, free } = await holdSlots(SLOTS);
+    try {
+      const asked = answerDeck(pool.db, request(json({ list: LIST })));
+      const startedOne = pool.startedAll(SLOTS + 1).then(() => "started a transaction");
+      const busy = await Promise.race([asked, startedOne]);
+      if (typeof busy === "string") throw new Error(busy);
+      expect(busy.late).toBe(false);
+      expect(busy.response.status).toBe(503);
+      expect(busy.response.headers.get("Cache-Control")).toBe("no-store");
+      expect(busy.response.headers.get("Retry-After")).toBe("1");
+      expect(await busy.response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+    } finally {
+      await free();
+    }
+    expect((await post(json({ list: LIST }))).status).toBe(200);
+  });
+
+  it("gives the slot back when a check ends, is refused at a time limit of 0, or throws", async () => {
+    const failing = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
+    const { free } = await holdSlots(SLOTS - 1);
+    try {
+      expect((await post(json({ list: LIST }))).status).toBe(200);
+      expect((await post(json({ list: LIST }), { timeLimitMs: 0 })).body.refusal).toBe("timed-out");
+      await expect(post(json({ list: LIST }), { db: failing })).rejects.toThrow("down");
+      expect((await post(json({ list: LIST }))).status).toBe(200);
+    } finally {
+      await free();
+    }
+  });
+});
