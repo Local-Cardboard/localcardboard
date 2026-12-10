@@ -454,6 +454,16 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
 
     it.each(SUGGESTIONS)("suggests for %j as Postgres does", expectSuggestsAsPostgres);
 
+    // The did-you-mean bar, as on Postgres (test/search-names.test.ts). Not `thrax`, as
+    // Thraximundar has it in its name here.
+    it.each([
+      ["bonecrusher gaint", "Bonecrusher Giant"],
+      ["brainstrom", undefined],
+    ])("did you mean for %j gives %j", async (text, name) => {
+      const result = await search(noPostgres, { text });
+      expect(result.ok && result.didYouMean?.name).toBe(name);
+    });
+
     it("answers /api/search as Postgres does", async () => {
       const address =
         "http://127.0.0.1/api/search?q=counterspell+or+sol+ring&place=36.154,-95.9928&miles=10&page=2&pageSize=1";
