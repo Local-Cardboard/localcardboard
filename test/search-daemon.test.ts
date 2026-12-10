@@ -54,6 +54,13 @@ const binary = ["release", "debug"]
   .filter((path) => existsSync(path))
   .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 
+const missingBinary =
+  "No lcb-search binary in searchd/target/release or searchd/target/debug. Run `npm run searchd:build`.";
+const daemonRequired = process.env.LCB_SEARCH_DAEMON_TESTS === "required";
+if (hasRealPostgres && binary === undefined && !daemonRequired) {
+  process.stderr.write(`test/search-daemon.test.ts skips its daemon tests. ${missingBinary}\n`);
+}
+
 const unreachable = postgres("postgresql:///lcb_unreachable", {
   host: join(tmpdir(), "lcb-search-daemon-no-postgres"),
   max: 1,
@@ -375,7 +382,7 @@ const SUGGESTIONS = [
   ...["battle bus", "darksteel monolith", "jace beleren", "not a real magic card"],
 ];
 
-describe.skipIf(!hasRealPostgres || binary === undefined)(
+describe.skipIf(!hasRealPostgres || (binary === undefined && !daemonRequired))(
   "with a daemon serving a snapshot of the test database",
   () => {
     const socket = `@lcb-search-test-${process.pid}`;
@@ -384,11 +391,12 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
     let daemon: ChildProcess | undefined;
 
     beforeAll(async () => {
+      if (binary === undefined) throw new Error(missingBinary);
       folder = mkdtempSync(join(tmpdir(), "lcb-search-daemon-"));
       snapshot = join(folder, "search.lcb-snap.bin");
-      expect(runSnapshot(["--binary", binary!, "--out", snapshot])).toBe(0);
+      expect(runSnapshot(["--binary", binary, "--out", snapshot])).toBe(0);
       const serve = ["serve", "--snapshot", snapshot, "--socket", socket];
-      daemon = spawn(binary!, [...serve, "--threads", "2", "--idle-exit", "60"], {
+      daemon = spawn(binary, [...serve, "--threads", "2", "--idle-exit", "60"], {
         stdio: ["ignore", "ignore", "inherit"],
       });
       await answering(socket);
@@ -397,7 +405,7 @@ describe.skipIf(!hasRealPostgres || binary === undefined)(
     afterAll(async () => {
       closeSearchDaemons();
       if (daemon) await stop(daemon, socket);
-      rmSync(folder, { recursive: true, force: true });
+      if (folder) rmSync(folder, { recursive: true, force: true });
     });
 
     beforeEach(() => {
