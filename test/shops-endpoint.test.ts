@@ -49,7 +49,16 @@ const lateNight = testShop("test-late-night", {
   ],
 });
 
-const allShops = [...fileShops, ...testShops, popUp, routed, lateNight];
+// Open Wednesday noon to 6 pm in Phoenix time, with a Wednesday 7 pm event. In November
+// Phoenix is an hour behind Tulsa. Far outside every test search area.
+const phoenix = testShop("test-phoenix", {
+  location: { lat: 33.4484, lng: -112.074, source: "manual" },
+  timeZone: "America/Phoenix",
+  hours: { mon: [], tue: [], wed: [["12:00", "18:00"]], thu: [], fri: [], sat: [], sun: [] },
+  weeklyEvents: [{ day: "wed", startsAt: "19:00", format: "commander" }],
+});
+
+const allShops = [...fileShops, ...testShops, popUp, routed, lateNight, phoenix];
 
 const arrived = new Set(["board-wipe-owasso", "test-pop-up", "test-unlisted"]);
 
@@ -204,6 +213,15 @@ describe("GET /api/shops", () => {
     expect((await shopAt("test-late-night", "2026-11-07T05:00:00Z")).openNow).toBe("open"); // Fri 23:00
     expect((await shopAt("test-late-night", "2026-11-07T06:30:00Z")).openNow).toBe("open"); // Sat 00:30
     expect((await shopAt("test-late-night", "2026-11-07T07:00:00Z")).openNow).toBe("closed"); // Sat 01:00
+  });
+
+  it("judges each shop by the clock in its own time zone, not Tulsa's", async () => {
+    // Wednesday Nov 4, 17:30 in Phoenix, but 18:30 in Tulsa, after the shop closes.
+    expect((await shopAt("test-phoenix", "2026-11-05T00:30:00Z")).openNow).toBe("open");
+    // Still Wednesday Nov 4, 23:30 in Phoenix, but Thursday in Tulsa.
+    expect((await shopAt("test-phoenix", "2026-11-05T06:30:00Z")).eventsThisWeek).toEqual([
+      { date: "2026-11-04", day: "wed", startsAt: "19:00", format: "commander" },
+    ]);
   });
 
   it("says open now is unknown for a shop with no hours", async () => {
