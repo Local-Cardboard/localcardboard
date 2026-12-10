@@ -33,7 +33,6 @@ function localMoment(timeZone: string, moment: Date): LocalMoment {
   };
 }
 
-// @internal
 export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "unknown" {
   const { hours } = schedule;
   if (!hours) return "unknown";
@@ -98,7 +97,6 @@ export function fromStoredSchedule({ timeZone, hours, weeklyEvents }: StoredSche
   return schedule;
 }
 
-// @internal
 export function eventsThisWeek(schedule: Schedule, moment: Date): DatedEvent[] {
   const today = localMoment(schedule.timeZone, moment);
   const todayIndex = weekdays.indexOf(today.day);

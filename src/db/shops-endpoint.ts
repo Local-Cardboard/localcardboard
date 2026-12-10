@@ -5,6 +5,7 @@ import { rows, type Db } from "@/db/query";
 import { countedShopDetailsJson, readShopDetails, type ShopDetails } from "@/db/shops";
 import { stockArrivals, type NoStockYet } from "@/db/stock";
 import type { Answer } from "@/lib/request-log";
+import { eventsThisWeek, openAt, type DatedEvent } from "@/lib/schedule";
 
 const NOT_KEPT = { "Cache-Control": "no-store" };
 
@@ -12,16 +13,23 @@ const BAD_PLACE =
   "place takes a latitude from -90 to 90 and a longitude from -180 to 180, such as 36.154,-95.9928";
 const BAD_MILES = "miles takes a distance above 0, such as 8";
 
-type ShopsResponse =
-  | { shops: (ShopDetails & NoStockYet & { goPath: string })[] }
-  | { error: string };
+type AnsweredShop = ShopDetails &
+  NoStockYet & {
+    goPath: string;
+    openNow: ReturnType<typeof openAt>;
+    eventsThisWeek: DatedEvent[];
+  };
+
+type ShopsResponse = { shops: AnsweredShop[] } | { error: string };
 
 const answer = (body: ShopsResponse, status = 200): Answer => ({
   response: Response.json(body, { status, headers: NOT_KEPT }),
   late: false,
 });
 
-export async function answerShops(db: Db, request: Request): Promise<Answer> {
+// `now` is the moment of the request. Each shop is judged open or closed at it, and its
+// weekly events are dated from it, both in the shop's own time zone.
+export async function answerShops(db: Db, request: Request, now: Date): Promise<Answer> {
   const asked = askedArea(new URL(request.url).searchParams);
   if ("error" in asked) return answer(asked, 400);
   const [found] = await rows<{ shops: string; arrivals: string }>(
@@ -29,7 +37,18 @@ export async function answerShops(db: Db, request: Request): Promise<Answer> {
     sql`SELECT ${countedShopDetailsJson(asked)} AS shops, ${stockArrivals.json} AS arrivals`,
   );
   const shops = stockArrivals.mark(found!.arrivals, readShopDetails(found!.shops));
-  return answer({ shops: shops.map((details) => ({ ...details, goPath: goPath(details.slug) })) });
+  return answer({ shops: shops.map((details) => answered(details, now)) });
+}
+
+function answered(details: ShopDetails & NoStockYet, now: Date): AnsweredShop {
+  const { timeZone, hours, weeklyEvents } = details;
+  const schedule = { timeZone, hours: hours ?? undefined, weeklyEvents };
+  return {
+    ...details,
+    goPath: goPath(details.slug),
+    openNow: openAt(schedule, now),
+    eventsThisWeek: eventsThisWeek(schedule, now),
+  };
 }
 
 function askedArea(search: URLSearchParams): { area?: Area } | { error: string } {
