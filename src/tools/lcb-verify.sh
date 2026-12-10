@@ -366,8 +366,10 @@ start_daemon() {
     return
   fi
   mkdir -p "$RUN_DIR"
+  # Keep the fractions of a second. In whole seconds, a file saved earlier in the
+  # same second would count as changed after the build, and doctor would say STALE.
   local since
-  since=$(date +%s)
+  since=$(date +%s.%N)
   say "building the search daemon and its snapshot of $DB"
   (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
