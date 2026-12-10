@@ -16,6 +16,17 @@ export const FILES = {
   tokenIdentifiers: `${BASE}/csv/tokenIdentifiers.csv.gz`,
 } as const;
 
+// The most bytes each file may hold. MTGJSON gives only a checksum, so each cap is a few
+// times the file's size on Dec 10, 2026: Meta.json 113 bytes, cardPrices 18.6 MB,
+// cardIdentifiers 15.1 MB and tokenIdentifiers 0.9 MB.
+const MB = 1024 * 1024;
+const MAX_BYTES = new Map<string, number>([
+  [META_URL, 64 * 1024],
+  [FILES.prices, 100 * MB],
+  [FILES.cardIdentifiers, 80 * MB],
+  [FILES.tokenIdentifiers, 8 * MB],
+]);
+
 const metaShape = z.looseObject({
   data: z.looseObject({ date: z.iso.date(), version: z.string().min(1) }),
 });
@@ -40,9 +51,11 @@ export async function downloadChecked(
   url: string,
   path: string,
 ): Promise<void> {
+  const maxBytes = MAX_BYTES.get(url);
+  if (maxBytes === undefined) throw new Error(`${url}: no size cap for this file`);
   const published = (await client.getText(`${url}.sha256`)).trim();
   if (!/^[0-9a-f]{64}$/i.test(published)) {
     throw new Error(`${url}.sha256: not a SHA-256 checksum`);
   }
-  await client.download(url, path, { sha256: published });
+  await client.download(url, path, { sha256: published, maxBytes });
 }

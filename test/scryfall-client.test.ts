@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type LookupFunction } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -314,16 +314,58 @@ describe("Scryfall client", () => {
     try {
       const corrupt = scripted([() => new Response("abcxyz"), () => new Response("abcdef")]);
       const client = createHttpClient({ fetch: corrupt.fetch, sleep: async () => {} });
-      await client.download(file, join(dir, "a"), { sha256 });
+      await client.download(file, join(dir, "a"), { sha256, maxBytes: 6 });
       expect(await readFile(join(dir, "a"), "utf8")).toBe("abcdef");
       expect(corrupt.calls).toHaveLength(2);
 
       const never = scripted(Array.from({ length: 4 }, () => () => new Response("abc")));
       const failing = createHttpClient({ fetch: never.fetch, sleep: async () => {} });
-      await expect(failing.download(file, join(dir, "b"), { sha256 })).rejects.toThrow(
+      await expect(failing.download(file, join(dir, "b"), { sha256, maxBytes: 6 })).rejects.toThrow(
         `gave up after 4 tries (SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ` +
           `doesn't match the published ${sha256})`,
       );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops a download that sends more than its listed size, and never writes past it", async () => {
+    const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
+    // A body that never ends: each read hands over 4 more bytes.
+    const endless = () =>
+      new Response(
+        new ReadableStream({ pull: (body) => body.enqueue(new TextEncoder().encode("abcd")) }),
+      );
+    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    try {
+      const flood = scripted(Array.from({ length: 4 }, () => endless));
+      const client = createHttpClient({ fetch: flood.fetch, sleep: async () => {} });
+      await expect(client.download(file, join(dir, "a"), { bytes: 10 })).rejects.toThrow(
+        `${file}: gave up after 4 tries (sent more than the 10 bytes the file may hold)`,
+      );
+      expect(flood.calls).toHaveLength(4);
+      expect((await stat(join(dir, "a"))).size).toBeLessThanOrEqual(10);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops an MTGJSON download past its cap, and takes one of exactly the cap", async () => {
+    const file = "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz";
+    const sha256 = "bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721"; // "abcdef"
+    const dir = await mkdtemp(join(tmpdir(), "lcb-client-"));
+    try {
+      const over = scripted(Array.from({ length: 4 }, () => () => new Response("abcdefg")));
+      const failing = createHttpClient({ fetch: over.fetch, sleep: async () => {} });
+      await expect(failing.download(file, join(dir, "a"), { sha256, maxBytes: 6 })).rejects.toThrow(
+        `${file}: gave up after 4 tries (sent more than the 6 bytes the file may hold)`,
+      );
+      expect((await stat(join(dir, "a"))).size).toBeLessThanOrEqual(6);
+
+      const exact = scripted([() => new Response("abcdef")]);
+      const client = createHttpClient({ fetch: exact.fetch, sleep: async () => {} });
+      await client.download(file, join(dir, "b"), { sha256, maxBytes: 6 });
+      expect(await readFile(join(dir, "b"), "utf8")).toBe("abcdef");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

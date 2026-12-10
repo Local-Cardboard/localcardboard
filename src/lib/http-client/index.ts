@@ -3,7 +3,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { setTimeout as delay } from "node:timers/promises";
@@ -54,7 +54,8 @@ export type HttpClientOptions = Network & {
 
 type Sent = { response: Response } | { error: unknown };
 
-type ExpectedFile = { bytes: number } | { sha256: string };
+// A download gives the file's size, or its SHA-256 and the most bytes it may hold.
+type ExpectedFile = { bytes: number } | { sha256: string; maxBytes: number };
 
 export interface HttpClient {
   getJson(url: string): Promise<unknown>;
@@ -200,13 +201,14 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     },
 
     async download(url, path, expected) {
+      const maxBytes = "bytes" in expected ? expected.bytes : expected.maxBytes;
       for (let attempt = 0; ; attempt++) {
         const response = await request(url, "*/*");
         let problem: string | undefined;
         try {
           if (!response.body) throw new Error("empty response");
           const body = Readable.fromWeb(response.body as WebReadableStream<Uint8Array>);
-          await pipeline(body, createWriteStream(path));
+          await pipeline(body, capAt(maxBytes), createWriteStream(path));
           problem = await mismatch(path, expected);
           if (!problem) return;
         } catch (error) {
@@ -217,6 +219,20 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
     },
   };
+}
+
+// Stops a download once more bytes arrive than its file may hold, so a source that sends
+// too much can't fill the disk. The chunk that passes the cap is never written.
+function capAt(maxBytes: number): Transform {
+  let read = 0;
+  return new Transform({
+    transform(chunk: Uint8Array, _encoding, done) {
+      read += chunk.length;
+      if (read > maxBytes)
+        done(new Error(`sent more than the ${maxBytes} bytes the file may hold`));
+      else done(null, chunk);
+    },
+  });
 }
 
 async function mismatch(path: string, expected: ExpectedFile): Promise<string | undefined> {
