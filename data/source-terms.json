@@ -1,0 +1,50 @@
+{
+  "about": "Each data source's terms, with the date they were last read. Re-read them each quarter and change this file through a PR. A null lastRead waits for Ronny: only he can open that approval thread.",
+  "sources": [
+    {
+      "source": "Scryfall",
+      "terms": [
+        "https://scryfall.com/docs/terms",
+        "https://scryfall.com/docs/api",
+        "https://scryfall.com/docs/api/rate-limits",
+        "https://scryfall.com/docs/api/images"
+      ],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing that changes our rules. The terms page shows no date. It still says \"You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards\". The API page still forbids a paywall, asks for added value, and forbids covering, cropping or altering card images or their artist and copyright line. It asks for an accurate User-Agent and an Accept header on every request to api.scryfall.com. The rate limits page lists 2 a second for card search, named, random and collection, 10 a minute for manifest, and 10 a second for the rest. Files on *.scryfall.io have no limit. A 429 locks a client out for 30 seconds. The Card Imagery page still lists the JPG sizes and does not name the Jan 1, 2027 image change."
+    },
+    {
+      "source": "MTGJSON",
+      "terms": ["https://mtgjson.com/license/", "https://mtgjson.com/brand-assets/"],
+      "lastRead": null,
+      "whatChanged": "Public pages, read Dec 10, 2026: nothing changed. The license is still MIT. The brand assets page still asks that the assets stay unaltered and imply no endorsement. It calls a credit \"greatly appreciated, though it is not required\". Our credit stays, because the approval made it a condition.",
+      "approval": {
+        "approver": "MTGJSON's developer",
+        "date": "2026-10-27"
+      },
+      "needsRonny": "Open the approval thread, then set lastRead and add what changed in it, or 'nothing'."
+    },
+    {
+      "source": "TCGplayer, through MTGJSON",
+      "terms": ["https://help.tcgplayer.com/hc/en-us/articles/205004918"],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing. The terms still say \"Updated: September 27, 2023\". The help center stamps the article Dec 10, 2026, but the terms keep that date. They still forbid crawling or scraping TCGplayer's websites without permission. We take TCGplayer's market price only from MTGJSON's files, so we send TCGplayer no requests."
+    },
+    {
+      "source": "Moxfield",
+      "terms": ["https://moxfield.com/terms-of-service"],
+      "lastRead": null,
+      "whatChanged": null,
+      "approval": {
+        "approver": "Moxfield's Director of Community",
+        "date": "2026-11-06"
+      },
+      "needsRonny": "Open the approval thread and the terms page, then set lastRead and whatChanged. The agent could not read the terms page: the web fetch got HTTP 403, and agents send Moxfield no requests."
+    },
+    {
+      "source": "Wizards of the Coast Fan Content Policy",
+      "terms": ["https://company.wizards.com/en/legal/fancontentpolicy"],
+      "lastRead": "2026-12-10",
+      "whatChanged": "Nothing. The policy still says \"Last Updated: November 15, 2017\". The footer notice in docs/architecture.md still matches its words. Fan Content must stay free to access. Sponsorships, ads and donations are allowed when they do not block access."
+    }
+  ]
+}
