@@ -1,7 +1,7 @@
 import dns, { type LookupOptions } from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
 
-// No test sends to Scryfall (decision 139) or MTGJSON. Every connection Node's network
+// No test sends to Scryfall (decision 139), MTGJSON or Moxfield. Every connection Node's network
 // modules open by a host name looks it up first, fetch's included: node:http, node:https,
 // node:net, node:tls, node:http2 and undici.
 //
@@ -17,12 +17,16 @@ const { isScryfall } = (await import(pace)) as typeof import("@/lib/http-client/
 export const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
 export const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
 export const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
+export const MOXFIELD_REFUSAL = "Not sent: no test sends to Moxfield (test/refuse-scryfall.ts)";
+
+const isAt = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 
 export function refusalFor(url: string): string | undefined {
   if (!URL.canParse(url)) return undefined;
   if (isScryfall(url)) return REFUSAL;
   const host = new URL(url).hostname.replace(/\.+$/, "");
-  return host === "mtgjson.com" || host.endsWith(".mtgjson.com") ? MTGJSON_REFUSAL : undefined;
+  if (isAt(host, "mtgjson.com")) return MTGJSON_REFUSAL;
+  return isAt(host, "moxfield.com") ? MOXFIELD_REFUSAL : undefined;
 }
 
 // A stand-in server is reached through a lookup of its own, so it still answers.
