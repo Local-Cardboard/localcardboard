@@ -264,6 +264,32 @@ describe("an entry's name", () => {
     );
   });
 
+  // A deck's entries are looked up together, and the same entry once (written-cards.ts).
+  // A name on a board that takes extras, or with a set, is a different lookup.
+  it("answers each entry of a deck as it answers that entry alone", async () => {
+    const goodTime = { name: "All in Good Time" };
+    const attraction = { name: "The Superlatorium", section: "attractions" as const };
+    const entries = [
+      goodTime,
+      { ...goodTime, section: "schemes" as const },
+      { ...goodTime, quantity: 3 },
+      attraction,
+      { ...attraction, setCode: "zzz" },
+      attraction,
+    ].map(entry);
+    const alone = [];
+    for (const written of entries) alone.push(...(await findWrittenCards(database.db, [written])));
+    expect(alone.map(({ found }) => found)).toEqual([
+      "none",
+      "card",
+      "none",
+      "several",
+      "card",
+      "several",
+    ]);
+    expect(await findWrittenCards(database.db, entries)).toEqual(alone);
+  });
+
   it("finds a split card written with one slash, as Magic Online writes it", async () => {
     expect(await found({ name: "Fire/Ice" })).toEqual(
       card("Fire // Ice", "name", searchLine("Fire // Ice"), null),
