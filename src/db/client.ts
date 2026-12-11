@@ -34,7 +34,7 @@ export type PoolName = "main" | keyof typeof POOL_SIZES;
 const pools = new Map<PoolName, Db>();
 
 function openPool(name: PoolName): Db {
-  const client = postgres(getDatabaseUrl(), {
+  const client = postgres(withoutApplicationName(getDatabaseUrl()), {
     max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],
     // A batch of shop lists keeps Node busy formatting replies while shop links wait.
     max_pipeline: name === "shops" ? 1 : undefined,
@@ -44,6 +44,19 @@ function openPool(name: PoolName): Db {
     connection: { application_name: `localcardboard-${name}` },
   });
   return drizzle({ client });
+}
+
+// postgres.js lets the URL's query override the connection option, so an application_name
+// in DATABASE_URL would give every pool the same name. Drop that one setting from the text,
+// so the rest of the URL, such as a socket in ?host=, reaches postgres.js unchanged.
+function withoutApplicationName(url: string): string {
+  const start = url.indexOf("?");
+  if (start === -1) return url;
+  const kept = url
+    .slice(start + 1)
+    .split("&")
+    .filter((setting) => !new URLSearchParams(setting).has("application_name"));
+  return kept.length === 0 ? url.slice(0, start) : `${url.slice(0, start + 1)}${kept.join("&")}`;
 }
 
 export function getDb(name: PoolName = "main"): Db {
