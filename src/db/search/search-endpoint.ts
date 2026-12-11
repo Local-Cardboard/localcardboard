@@ -1,7 +1,7 @@
 import type { Db } from "@/db/query";
-import { readArea } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import type { Answer } from "@/lib/request-log";
+import { areaError, readUrlArea } from "@/lib/search-area";
 import { searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from "./engine";
 
 const MOST_CARDS_A_PAGE = 175;
@@ -28,12 +28,11 @@ export async function answerSearch(
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {
   const given = (name: string) => params.get(name) ?? undefined;
   try {
-    return {
-      text: given("q") ?? "",
-      page: wholeNumber("page", given("page")),
-      pageSize: wholeNumber("pageSize", given("pageSize"), MOST_CARDS_A_PAGE),
-      area: readArea(given("place"), given("miles"), ""),
-    };
+    const page = wholeNumber("page", given("page"));
+    const pageSize = wholeNumber("pageSize", given("pageSize"), MOST_CARDS_A_PAGE);
+    const asked = readUrlArea(params);
+    if ("invalid" in asked) return { error: areaError(asked) };
+    return { text: given("q") ?? "", page, pageSize, area: asked.area };
   } catch (error) {
     return { error: errorMessage(error) };
   }
