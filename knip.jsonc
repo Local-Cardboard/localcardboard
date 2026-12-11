@@ -14,7 +14,7 @@
     "src/db/migrate.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
-    "src/tools/{deck-bench,dev-assets-server,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+    "src/tools/{check-guides,deck-bench,dev-assets-server,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
     // The load probes deploy/check/box.sh runs beside the rehearsal box.
     "deploy/check/{suggest-load,flood}.mjs!",
   ],
