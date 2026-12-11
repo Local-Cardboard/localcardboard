@@ -1,5 +1,7 @@
 # Testing
 
+Start with the [player journey](journeys.md) and its endpoint tests. Then run the [verification recipe](../../.agents/skills/verify-localcardboard/features/README.md) on a disposable copy. Keep tests outside that copy. They reset the tables they touch.
+
 ## Running tests
 
 - `TEST_DATABASE=pglite` runs on PGlite instead of local Postgres, needs about 10.5 GB of RAM for a full run, and takes about four times as long.

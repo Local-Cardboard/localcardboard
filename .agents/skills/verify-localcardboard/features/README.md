@@ -2,6 +2,8 @@
 
 This folder holds the recipes for verifying what a player of Local Cardboard sees. Read this index before you drive the app, then use the feature's own file as the recipe. `$V` is `src/tools/lcb-verify.sh`, and [`../SKILL.md`](../SKILL.md) lists its commands.
 
+For a change that crosses features, use the [player journeys](../../../../docs/agents/journeys.md). They connect a pasted deck to a counted shop link and a shop import to the next search result.
+
 ## Baseline preconditions
 
 - `$V launch --daemon --web` has run in this checkout, and `$V doctor` exits 0. A recipe that needs less says so in its preconditions.
@@ -15,7 +17,7 @@ This folder holds the recipes for verifying what a player of Local Cardboard see
 - Treat every command as literal. Keep quotes and flags unchanged.
 - Run searches through `$V search`, other commands through `$V run <label> -- <command>`, and reads of stored rows through `$V sql`.
 - Card data changes daily. A count or a name in this map is an example from Dec 7, 2026. Where a recipe needs an exact value, it reads it from the database first.
-- After a write to the run's database, run `$V daemon snapshot` before a daemon search can see the write.
+- After a write to the run's database, [refresh the daemon](../../../../docs/agents/database.md#refresh-search-after-an-import) before checking the new data in search. Use `$V daemon snapshot --stock-only` for shops and stock alone. Use `$V daemon snapshot` for a full build.
 
 ## Proof and skip reporting
 

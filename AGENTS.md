@@ -10,6 +10,8 @@ Add a skill with `npx skills add <repo> -s <skill> -a universal --copy -y`. Remo
 
 Use the words in the [glossary](GLOSSARY.md). Write docs and comments in plain, short sentences. Explain unclear technical points in plain words, and lay out open trade-offs so Ronny can answer with short choices. Keep side findings out of the current change and file them as the [Linear guide](docs/agents/linear.md) says.
 
+Before calling a change complete, trace the [player journey](docs/agents/journeys.md). Name the action, the records that own the answer and what uses it next. Check what happens when data is missing or changes. Prove the next action works and name any step the player still cannot take.
+
 ## Read for your task
 
 Task guides live in `docs/agents/`:
