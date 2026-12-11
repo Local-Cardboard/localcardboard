@@ -250,3 +250,43 @@ export function marketPricesByFinish(finishes: readonly Finish[], among?: SQL): 
     GROUP BY scryfall_id
   )`;
 }
+
+export interface PrintingMarketPrice {
+  price: string;
+  priceDate: string;
+}
+
+export type PrintingMarketPrices = Partial<Record<Finish, PrintingMarketPrice>>;
+
+interface PriceRow {
+  scryfall_id: string;
+  finish: Finish;
+  price: string;
+  price_date: string;
+}
+
+export async function printingMarketPrices(
+  db: Db,
+  scryfallIds: readonly string[],
+): Promise<Map<string, PrintingMarketPrices>> {
+  const byPrinting = new Map<string, PrintingMarketPrices>();
+  if (scryfallIds.length === 0) return byPrinting;
+  const idList = sql.join(
+    scryfallIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  const found = await rows<PriceRow>(
+    db,
+    sql`
+      SELECT scryfall_id::text, finish, price::text, price_date::text
+      FROM card_price
+      WHERE provider = ${PROVIDER} AND scryfall_id IN (${idList})
+    `,
+  );
+  for (const row of found) {
+    const prices = byPrinting.get(row.scryfall_id) ?? {};
+    prices[row.finish] = { price: row.price, priceDate: row.price_date };
+    byPrinting.set(row.scryfall_id, prices);
+  }
+  return byPrinting;
+}
