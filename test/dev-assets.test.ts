@@ -262,21 +262,40 @@ describe("dev card asset server", () => {
     const byIdBody = await readJson<{ count: number; printings: DevPrinting[] }>(byId);
     expect(byIdBody.count).toBe(1);
     const bolt = byIdBody.printings[0]!;
-    expect(bolt.scryfallId).toBe(BOLT_M11_ID);
-    expect(bolt.setCode).toBe("m11");
-    expect(bolt.collectorNumber).toBe("149");
-    expect(bolt.marketPrices.nonfoil?.price).toBe("1.25");
-    expect(bolt.marketPrices.foil?.price).toBe("3.50");
-    expect(bolt.marketPrices.nonfoil?.priceDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(bolt.images).toEqual([
-      {
-        face: 0,
-        name: "Lightning Bolt",
-        thumb: `/images/${BOLT_M11_ID}/0/thumb.webp`,
-        grid: `/images/${BOLT_M11_ID}/0/grid.webp`,
-        display: `/images/${BOLT_M11_ID}/0/display.webp`,
+    expect(bolt).toEqual({
+      scryfallId: BOLT_M11_ID,
+      oracleId: "4457ed35-7c10-48c8-9776-456485fdf070",
+      name: "Lightning Bolt",
+      setCode: "m11",
+      setName: "Magic 2011",
+      setType: "core",
+      collectorNumber: "149",
+      releasedAt: "2010-07-16",
+      rarity: "common",
+      layout: "normal",
+      manaCost: "{R}",
+      typeLine: "Instant",
+      oracleText: "Lightning Bolt deals 3 damage to any target.",
+      flavorText: null,
+      artist: "Christopher Moeller",
+      finishes: ["nonfoil", "foil"],
+      legalities: expect.objectContaining({ modern: "legal" }),
+      marketPrices: {
+        nonfoil: { price: "1.25", priceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+        foil: { price: "3.50", priceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
       },
-    ]);
+      images: [
+        {
+          face: 0,
+          name: "Lightning Bolt",
+          thumb: `/images/${BOLT_M11_ID}/0/thumb.webp`,
+          grid: `/images/${BOLT_M11_ID}/0/grid.webp`,
+          display: `/images/${BOLT_M11_ID}/0/display.webp`,
+        },
+      ],
+      rulings: `/rulings/${BOLT_M11_ID}`,
+      scryfall: expect.objectContaining({ id: BOLT_M11_ID }),
+    });
 
     const bySet = await handle(new Request("http://127.0.0.1:3011/printings?set=LEA&number=161"));
     expect(bySet.status).toBe(200);

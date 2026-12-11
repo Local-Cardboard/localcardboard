@@ -4,13 +4,19 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import {
+  printingImages,
+  readCardDetails,
+  readPrintingRowsByIds,
+  type CardDetails,
+  type StoredPrinting,
+} from "@/db/card-details";
 import { nameLettersAsRead } from "@/db/fold";
-import { printingMarketPrices, type PrintingMarketPrices } from "@/db/prices";
+import type { PrintingMarketPrices } from "@/db/prices";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting, cardSet } from "@/db/schema";
+import { cardPrinting } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
-import { isCurrent } from "@/db/search/set-lookup";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
 import type { HttpClient } from "@/lib/http-client";
@@ -65,54 +71,6 @@ export interface DevPrinting {
   scryfall: Record<string, unknown>;
 }
 
-interface StoredImageUris {
-  thumb?: unknown;
-  grid?: unknown;
-  display?: unknown;
-}
-
-interface StoredFace extends Record<string, unknown> {
-  name?: unknown;
-  oracle_text?: unknown;
-  flavor_text?: unknown;
-  image_uris?: StoredImageUris | null;
-}
-
-interface StoredPrintingData extends Record<string, unknown> {
-  name?: unknown;
-  mana_cost?: unknown;
-  oracle_text?: unknown;
-  flavor_text?: unknown;
-  artist?: unknown;
-  set_name?: unknown;
-  set_type?: unknown;
-  rulings_uri?: unknown;
-  image_uris?: StoredImageUris | null;
-  card_faces?: StoredFace[] | null;
-}
-
-interface PrintingRow {
-  scryfall_id: string;
-  oracle_id: string | null;
-  name: string;
-  set_code: string;
-  collector_number: string;
-  released_at: string;
-  rarity: string;
-  layout: string;
-  type_line: string;
-  face_mana_cost: string[];
-  finishes: string[];
-  legalities: Record<string, string>;
-  data: StoredPrintingData;
-}
-
-interface FaceSource {
-  face: number;
-  name: string;
-  urls: Record<ImageSize, string>;
-}
-
 export interface DevAssetsOptions {
   db: Db;
   createClient: () => HttpClient;
@@ -139,39 +97,6 @@ function isImageSize(value: string): value is ImageSize {
   return value === "thumb" || value === "grid" || value === "display";
 }
 
-function readWebpUrls(uris: StoredImageUris | null | undefined): Record<ImageSize, string> | null {
-  if (!uris) return null;
-  const { thumb, grid, display } = uris;
-  if (typeof thumb !== "string" || typeof grid !== "string" || typeof display !== "string") {
-    return null;
-  }
-  return { thumb, grid, display };
-}
-
-function extractFaces(row: PrintingRow): FaceSource[] {
-  const whole = readWebpUrls(row.data.image_uris);
-  if (whole) return [{ face: 0, name: row.name, urls: whole }];
-  const faces = Array.isArray(row.data.card_faces) ? row.data.card_faces : [];
-  const found: FaceSource[] = [];
-  for (const [index, face] of faces.entries()) {
-    const urls = readWebpUrls(face.image_uris);
-    if (!urls) continue;
-    const faceName = typeof face.name === "string" && face.name.length > 0 ? face.name : row.name;
-    found.push({ face: index, name: faceName, urls });
-  }
-  return found;
-}
-
-// Scryfall's own mana cost, or else each face's joined as Scryfall joins a split card's:
-// a transform or reversible card has one only on its faces.
-function manaCostOf(row: PrintingRow): string | null {
-  if (typeof row.data.mana_cost === "string" && row.data.mana_cost !== "") {
-    return row.data.mana_cost;
-  }
-  const costs = row.face_mana_cost.filter((cost) => cost !== "");
-  return costs.length > 0 ? costs.join(" // ") : null;
-}
-
 function isScryfallUrl(url: string): boolean {
   return URL.canParse(url) && isScryfall(url);
 }
@@ -180,23 +105,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function extractFaceText(
-  data: StoredPrintingData,
-  field: "oracle_text" | "flavor_text",
-): string | null {
-  const whole = data[field];
-  if (typeof whole === "string" && whole !== "") return whole;
-  if (!Array.isArray(data.card_faces)) return null;
-  const parts = data.card_faces
-    .map((face) => {
-      const text = face[field];
-      return typeof text === "string" && text !== "" ? text : null;
-    })
-    .filter((text): text is string => text !== null);
-  return parts.length > 0 ? parts.join("\n//\n") : null;
-}
-
-function sanitizeScryfall(data: StoredPrintingData): Record<string, unknown> {
+function sanitizeScryfall(data: StoredPrinting): Record<string, unknown> {
   const {
     image_uris: _imageUris,
     prices: _prices,
@@ -252,74 +161,6 @@ function foldedNameText(value: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
-const PRINTING_SELECT = sql`
-  SELECT
-    ${cardPrinting.scryfallId}::text AS scryfall_id,
-    ${cardPrinting.oracleId}::text AS oracle_id,
-    ${cardPrinting.name} AS name,
-    ${cardPrinting.setCode} AS set_code,
-    ${cardPrinting.collectorNumber} AS collector_number,
-    ${cardPrinting.releasedAt}::text AS released_at,
-    ${cardPrinting.rarity} AS rarity,
-    ${cardPrinting.layout} AS layout,
-    ${cardPrinting.typeLine} AS type_line,
-    ${cardPrinting.faceManaCost} AS face_mana_cost,
-    ${cardPrinting.finishes} AS finishes,
-    ${cardPrinting.legalities} AS legalities,
-    ${cardPrinting.data} AS data
-  FROM ${cardPrinting}
-`;
-
-async function fetchPrintingRowsByIds(db: Db, ids: readonly string[]): Promise<PrintingRow[]> {
-  if (ids.length === 0) return [];
-  const idList = sql.join(
-    ids.map((id) => sql`${id}::uuid`),
-    sql`, `,
-  );
-  const found = await rows<PrintingRow>(
-    db,
-    sql`${PRINTING_SELECT} WHERE ${cardPrinting.scryfallId} IN (${idList}) AND ${isShown}`,
-  );
-  const byId = new Map(found.map((row) => [row.scryfall_id, row]));
-  const ordered: PrintingRow[] = [];
-  for (const id of ids) {
-    const row = byId.get(id);
-    if (row) ordered.push(row);
-  }
-  return ordered;
-}
-
-async function fetchPrintingRowBySetNumber(
-  db: Db,
-  setCode: string,
-  collectorNumber: string,
-): Promise<PrintingRow[]> {
-  const normalizedSet = setCode.trim().toLowerCase();
-  const normalizedNumber = collectorNumber.trim();
-  const currentSet = isCurrent(cardSet);
-  const currentSetId = sql`(
-    SELECT ${cardSet.scryfallId} FROM ${cardSet}
-    WHERE ${currentSet} AND ${cardSet.code} = ${normalizedSet}
-    LIMIT 1
-  )`;
-  return rows<PrintingRow>(
-    db,
-    sql`
-      ${PRINTING_SELECT}
-      WHERE ${cardPrinting.setCode} = ${normalizedSet}
-        AND lower(${cardPrinting.collectorNumber}) = lower(${normalizedNumber})
-        AND ${isShown}
-      ORDER BY
-        (${cardPrinting.setId} = ${currentSetId}) DESC NULLS LAST,
-        (${cardPrinting.collectorNumber} = ${normalizedNumber}) DESC,
-        (${cardPrinting.lang} = 'en') DESC,
-        ${cardPrinting.releasedAt} DESC,
-        ${cardPrinting.scryfallId} ASC
-      LIMIT 1
-    `,
-  );
-}
-
 async function findPrintingsByName(
   db: Db,
   name: string,
@@ -363,46 +204,37 @@ async function findPrintingsByName(
   return { total: found[0]?.total ?? 0, ids: found.map((row) => row.scryfall_id) };
 }
 
-async function hydratePrintings(
-  db: Db,
-  printingRows: readonly PrintingRow[],
-): Promise<DevPrinting[]> {
-  const ids = printingRows.map((row) => row.scryfall_id);
-  const pricesByPrinting = await printingMarketPrices(db, ids);
-  return printingRows.map((row) => {
-    const faces = extractFaces(row);
-    const images: PrintingImageLinks[] = faces.map(({ face, name }) => ({
+function devPrinting({ card, printing }: CardDetails, data: StoredPrinting): DevPrinting {
+  const { scryfallId } = printing;
+  return {
+    scryfallId,
+    oracleId: card.oracleId,
+    name: card.name,
+    setCode: printing.setCode,
+    setName: printing.setName,
+    setType: printing.setType,
+    collectorNumber: printing.collectorNumber,
+    releasedAt: printing.releasedAt,
+    rarity: printing.rarity,
+    layout: printing.layout,
+    manaCost: card.manaCost,
+    typeLine: card.typeLine,
+    oracleText: card.oracleText,
+    flavorText: printing.flavorText,
+    artist: printing.artist,
+    finishes: printing.finishes,
+    legalities: printing.legalities,
+    marketPrices: printing.marketPrices,
+    images: printing.images.map(({ face, name }) => ({
       face,
       name,
-      thumb: `/images/${row.scryfall_id}/${face}/thumb.webp`,
-      grid: `/images/${row.scryfall_id}/${face}/grid.webp`,
-      display: `/images/${row.scryfall_id}/${face}/display.webp`,
-    }));
-    return {
-      scryfallId: row.scryfall_id,
-      oracleId: row.oracle_id,
-      name: row.name,
-      setCode: row.set_code,
-      setName: typeof row.data.set_name === "string" ? row.data.set_name : null,
-      setType: typeof row.data.set_type === "string" ? row.data.set_type : null,
-      collectorNumber: row.collector_number,
-      releasedAt: row.released_at,
-      rarity: row.rarity,
-      layout: row.layout,
-      manaCost: manaCostOf(row),
-      typeLine: row.type_line,
-      oracleText: extractFaceText(row.data, "oracle_text"),
-      flavorText: extractFaceText(row.data, "flavor_text"),
-      artist:
-        typeof row.data.artist === "string" && row.data.artist !== "" ? row.data.artist : null,
-      finishes: row.finishes,
-      legalities: row.legalities,
-      marketPrices: pricesByPrinting.get(row.scryfall_id) ?? {},
-      images,
-      rulings: `/rulings/${row.scryfall_id}`,
-      scryfall: sanitizeScryfall(row.data),
-    };
-  });
+      thumb: `/images/${scryfallId}/${face}/thumb.webp`,
+      grid: `/images/${scryfallId}/${face}/grid.webp`,
+      display: `/images/${scryfallId}/${face}/display.webp`,
+    })),
+    rulings: `/rulings/${scryfallId}`,
+    scryfall: sanitizeScryfall(data),
+  };
 }
 
 function parseImagePath(
@@ -647,8 +479,7 @@ export function createDevAssetsHandler({
 
     if (id) {
       if (!isScryfallId(id)) return jsonResponse({ error: `id must be a Scryfall UUID` }, 400);
-      const found = await fetchPrintingRowsByIds(db, [id.toLowerCase()]);
-      const printings = await hydratePrintings(db, found);
+      const printings = await readCardDetails(db, { ids: [id] }, devPrinting);
       return jsonResponse({ count: printings.length, printings });
     }
 
@@ -656,8 +487,11 @@ export function createDevAssetsHandler({
       if (!set || !number) {
         return jsonResponse({ error: "set and number must be given together" }, 400);
       }
-      const found = await fetchPrintingRowBySetNumber(db, set, number);
-      const printings = await hydratePrintings(db, found);
+      const printings = await readCardDetails(
+        db,
+        { setCode: set, collectorNumber: number },
+        devPrinting,
+      );
       return jsonResponse({ count: printings.length, printings });
     }
 
@@ -665,8 +499,7 @@ export function createDevAssetsHandler({
       const limit = parseLimit(params.get("limit"), DEFAULT_NAME_LIMIT);
       if (typeof limit !== "number") return jsonResponse(limit, 400);
       const { total, ids } = await findPrintingsByName(db, name, limit);
-      const found = await fetchPrintingRowsByIds(db, ids);
-      const printings = await hydratePrintings(db, found);
+      const printings = await readCardDetails(db, { ids }, devPrinting);
       return jsonResponse({ total, count: printings.length, printings });
     }
 
@@ -681,8 +514,7 @@ export function createDevAssetsHandler({
       });
       if (!result.ok) return jsonResponse({ error: result.message }, 400);
       const ids = result.cards.map((card) => card.printing.scryfallId);
-      const found = await fetchPrintingRowsByIds(db, ids);
-      const printings = await hydratePrintings(db, found);
+      const printings = await readCardDetails(db, { ids }, devPrinting);
       return jsonResponse({
         total: result.total,
         count: printings.length,
@@ -710,10 +542,10 @@ export function createDevAssetsHandler({
       );
     }
 
-    const [row] = await fetchPrintingRowsByIds(db, [target.scryfallId]);
+    const [row] = await readPrintingRowsByIds(db, [target.scryfallId]);
     if (!row) return jsonResponse({ error: `printing ${target.scryfallId} not found` }, 404);
 
-    const face = extractFaces(row).find((entry) => entry.face === target.face);
+    const face = printingImages(row.data).find((entry) => entry.face === target.face);
     if (!face) {
       return jsonResponse(
         { error: `printing ${target.scryfallId} has no WebP image for face ${target.face}` },
@@ -747,7 +579,7 @@ export function createDevAssetsHandler({
       return jsonResponse({ error: "Rulings path must be /rulings/<scryfallId>" }, 400);
     }
 
-    const [row] = await fetchPrintingRowsByIds(db, [scryfallId]);
+    const [row] = await readPrintingRowsByIds(db, [scryfallId]);
     if (!row) return jsonResponse({ error: `printing ${scryfallId} not found` }, 404);
 
     const url =
@@ -758,7 +590,7 @@ export function createDevAssetsHandler({
       return jsonResponse({ error: "stored rulings link is not a Scryfall URL" }, 502);
     }
 
-    const cacheKey = row.oracle_id ?? row.scryfall_id;
+    const cacheKey = row.card_key;
     const refresh = params.get("refresh") === "1";
     const { rulings, hit } = await readOrFetchRulings(cacheKey, url, refresh);
     return Response.json(
