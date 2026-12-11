@@ -9,7 +9,7 @@ import type { ShopEntry } from "@/lib/shop-file";
 import { describeShopLosses, importShopFile, SHOP_FILE_SOURCE } from "@/lib/shop-import";
 import { resetShops } from "./db";
 import { testShop } from "./fixtures";
-import { withTestDatabase } from "./import-helpers";
+import { expectPublication, withTestDatabase } from "./import-helpers";
 
 const database = withTestDatabase(async (opened) => {
   await resetShops(opened);
@@ -326,12 +326,14 @@ describe("importShopFile", () => {
   it("always loads the file, having no file date, and logs each run", async () => {
     const path = await shopFile("shops.json", [testShop("plain")]);
     await importShopFile(database.db, path);
+    await expectPublication(database, 1n, 0n);
 
     expect(await importShopFile(database.db, path)).toMatchObject({
       status: "succeeded",
       counts: { added: [], unchanged: 1 },
     });
     expect(await runs()).toMatchObject([{ status: "succeeded" }, { status: "succeeded" }]);
+    await expectPublication(database, 1n, 0n);
   });
 
   it("logs the shops that lost something with the run's counts and still loads the file", async () => {
@@ -349,6 +351,7 @@ describe("importShopFile", () => {
       status: "succeeded",
       counts: { updated: ["plain", "game-night"], lost },
     });
+    await expectPublication(database, 2n, 0n);
     expect(await runs()).toMatchObject([
       { status: "succeeded" },
       { status: "succeeded", fileUri: emptied, counts: { lost }, error: null },

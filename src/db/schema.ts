@@ -773,6 +773,24 @@ export const importRun = pgTable(
   (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
 );
 
+export const searchPublication = pgTable(
+  "search_publication",
+  {
+    id: smallint().primaryKey(),
+    revision: bigint({ mode: "bigint" }).notNull(),
+    fullRevision: bigint("full_revision", { mode: "bigint" }).notNull(),
+    publishedRevision: bigint("published_revision", { mode: "bigint" }).notNull().default(0n),
+  },
+  (table) => [
+    check("search_publication_single_row", sql`${table.id} = 1`),
+    check("search_publication_full", sql`${table.fullRevision} BETWEEN 0 AND ${table.revision}`),
+    check(
+      "search_publication_published",
+      sql`${table.publishedRevision} BETWEEN 0 AND ${table.revision}`,
+    ),
+  ],
+);
+
 export const finishes = ["nonfoil", "foil", "etched"] as const;
 export type Finish = (typeof finishes)[number];
 

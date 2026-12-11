@@ -7,7 +7,7 @@ import { loadShops } from "@/db/shops";
 import type { ShopStockLine } from "@/db/stock";
 import { importStockFile, STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 import { resetScryfall, resetShops } from "./db";
-import { withTestDatabase } from "./import-helpers";
+import { expectPublication, withTestDatabase } from "./import-helpers";
 import { loadPrintings, printingId, searchLines, testShops } from "./search-fixtures";
 
 const database = withTestDatabase(async (opened) => {
@@ -170,11 +170,23 @@ describe("a shop's arrival file", () => {
     await load(path);
     const outcome = await load(path, true);
     expect(outcome).toMatchObject({ status: "succeeded", counts: { lines: 4, written: 0 } });
+    await expectPublication(database, 1n, 0n);
     expect(await storedLines()).toEqual(datedLines(first, ...FOUR_STORED));
     expect((await runs()).map((run) => [run.status, run.file_updated_at])).toEqual([
       ["succeeded", first.toISOString()],
       ["succeeded", first.toISOString()],
     ]);
+  });
+
+  it("requests a stock refresh for a withdrawal with zero lines written, once", async () => {
+    await load(await arrival("first.json", four, first));
+    await expectPublication(database, 1n, 0n);
+    const empty = await arrival("empty.json", [], second);
+    expect(await load(empty)).toMatchObject({ status: "succeeded", counts: { written: 0 } });
+    expect(await storedLines()).toEqual([]);
+    await expectPublication(database, 2n, 0n);
+    expect(await load(empty)).toMatchObject({ status: "unchanged" });
+    await expectPublication(database, 2n, 0n);
   });
 
   it("modified in the future, changes no stock line and logs a failed run", async () => {
@@ -205,6 +217,7 @@ describe("a shop's arrival file", () => {
       { shop: SHOP, source: STOCK_FILE_SOURCE, arrived_at: second.toISOString() },
     ]);
     expect((await runs()).at(-1)).toMatchObject({ status: "failed", error });
+    await expectPublication(database, 1n, 0n);
   });
 
   it.each([

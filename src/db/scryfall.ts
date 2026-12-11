@@ -1,4 +1,4 @@
-import { and, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, getTableName, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
 import type {
   DigitalPrinting,
@@ -9,6 +9,7 @@ import type {
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { refreshCardNames } from "./card-names";
+import type { ImportSave } from "./import-run";
 import { count, countChanged, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
 import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
@@ -101,7 +102,7 @@ export async function saveSnapshot(
   tx: Db,
   snapshot: ScryfallSnapshot,
   { allowMissing }: { allowMissing: boolean },
-): Promise<ScryfallCounts> {
+): Promise<ImportSave<ScryfallCounts>> {
   const { cardFile } = snapshot;
   await insertRows(
     tx,
@@ -127,10 +128,28 @@ export async function saveSnapshot(
     return { added, changed, markedMissing, returned };
   };
 
+  const sets = await merge(SET_TABLE);
+  const symbols = await merge(SYMBOL_TABLE);
+  const printings = cardFile ? await merge(PRINTING_TABLE) : null;
+  const mergedChanges = [sets, printings].some(
+    (table) => table && Object.values(table).some(Boolean),
+  );
+
+  // Scryfall can publish new types even when the card file is unchanged.
+  const rebuilt = cardFile ? [cardType, cardKeyword, digitalPrinting] : [cardType];
+  const compare = mergedChanges
+    ? []
+    : rebuilt.map((table) => ({
+        before: sql.identifier(`previous_${getTableName(table)}`),
+        after: table,
+      }));
+  for (const { before, after } of compare) {
+    await tx.execute(sql`CREATE TEMP TABLE ${before} ON COMMIT DROP AS TABLE ${after}`);
+  }
   const counts = {
-    sets: await merge(SET_TABLE),
-    symbols: await merge(SYMBOL_TABLE),
-    printings: cardFile ? await merge(PRINTING_TABLE) : null,
+    sets,
+    symbols,
+    printings,
     ...(cardFile
       ? await rebuildFromPrintings(tx, {
           paperKeywords: cardFile.paperKeywords,
@@ -144,7 +163,17 @@ export async function saveSnapshot(
     ...letThroughCounts(brakeOverridden),
   };
   await refreshCardNames(tx);
-  return counts;
+  for (const { before, after } of compare) {
+    const differences = await count(
+      tx,
+      sql`SELECT count(*) AS n FROM (
+        (TABLE ${before} EXCEPT TABLE ${after}) UNION ALL
+        (TABLE ${after} EXCEPT TABLE ${before})
+      ) AS differences`,
+    );
+    if (differences > 0) return { counts, refresh: "full" };
+  }
+  return { counts, refresh: mergedChanges ? "full" : null };
 }
 
 async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {

@@ -6,7 +6,7 @@ import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { importScryfall } from "@/lib/scryfall/import";
 import { resetScryfall } from "./db";
-import { withTestDatabase } from "./import-helpers";
+import { expectPublication, withTestDatabase } from "./import-helpers";
 import {
   cardIdentifierLines,
   EXPECTED_PRICES,
@@ -371,6 +371,7 @@ describe("importPrices: the merge and the brake", () => {
     const fake = fakeMtgjson();
     nextBuild(fake, "2026-10-29");
     await load(fake);
+    await expectPublication(database, 1n, 1n);
     // An older build is left unread, so only a person's --force gets it to the merge.
     nextBuild(
       fake,
@@ -382,10 +383,20 @@ describe("importPrices: the merge and the brake", () => {
     expect(await run(fake)).toMatchObject({ status: "unchanged" });
     const { counts } = await load(fake, { force: true });
     expect(counts).toMatchObject({ added: 0, changed: 0, redated: 0 });
+    await expectPublication(database, 1n, 1n);
     expect(priceOf(await storedPrices(), ids.bolt, "nonfoil")).toMatchObject({
       price: "1.02",
       priceDate: "2026-10-29",
     });
+  });
+
+  it("requests a full build when only the market price date changes", async () => {
+    const { fake } = await loaded();
+    nextBuild(fake, "2026-10-29");
+    const { counts } = await load(fake);
+    expect(counts.changed).toBe(0);
+    expect(counts.redated).toBeGreaterThan(0);
+    await expectPublication(database, 2n, 2n);
   });
 
   it("on the next day, updates changed prices, re-dates the rest, and keeps ones that dropped out", async () => {

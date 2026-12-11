@@ -63,7 +63,11 @@ function stockFileSource(slug: string, path: string): ImportSource<ArrivalFile, 
             `than this file's ${file.updatedAt.toISOString()}; nothing was changed`,
         );
       }
-      return { lines: lines!.length, written: write.kind === "written" ? write.lines : 0 };
+      const arrivalWritten = write.kind === "written";
+      return {
+        counts: { lines: lines!.length, written: arrivalWritten ? write.lines : 0 },
+        refresh: arrivalWritten ? "stock" : null,
+      };
     },
     readSoFar: () => (lines ? { lines: lines.length } : {}),
   };

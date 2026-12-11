@@ -2,7 +2,7 @@ import { and, desc, eq, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
 import type { Db } from "./query";
-import { importRun, importStatus } from "./schema";
+import { importRun, importStatus, searchPublication } from "./schema";
 import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
 async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
@@ -48,6 +48,13 @@ export interface SourceFile {
   updatedAt?: Date;
 }
 
+type SearchRefresh = "stock" | "full";
+
+export interface ImportSave<Counts> {
+  counts: Counts;
+  refresh: SearchRefresh | null;
+}
+
 export interface ImportSource<
   File extends SourceFile,
   Counts extends Record<string, unknown>,
@@ -57,8 +64,12 @@ export interface ImportSource<
   staging: Readonly<Record<string, StagingTable>>;
   find(note?: (file: SourceFile) => void): Promise<File>;
   read(file: File, stage: Stager): Promise<void>;
-  save(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<Counts>;
-  saveUnchanged?(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<UnchangedCounts>;
+  save(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<ImportSave<Counts>>;
+  saveUnchanged?(
+    tx: Db,
+    file: File,
+    flags: { allowMissing: boolean },
+  ): Promise<ImportSave<UnchangedCounts>>;
   readSoFar(): Record<string, unknown>;
 }
 
@@ -109,11 +120,13 @@ export async function runImport<
   const saveWithRow = <Saved extends object>(
     db: Db,
     status: "succeeded" | "unchanged",
-    save: (tx: Db) => Promise<Saved>,
+    save: (tx: Db) => Promise<ImportSave<Saved>>,
   ): Promise<Logged<Saved>> =>
     db.transaction(async (tx) => {
-      const counts = withPeakMemory(await save(tx));
+      const { counts: saved, refresh } = await save(tx);
+      const counts = withPeakMemory(saved);
       await logRun(tx, { ...run(), status, counts });
+      if (refresh) await recordSearchChange(tx, refresh);
       return counts;
     });
 
@@ -129,7 +142,9 @@ export async function runImport<
       const { saveUnchanged } = source;
       if (saveUnchanged) await createStaging(db, source.staging);
       const counts = await saveWithRow(db, "unchanged", async (tx) =>
-        saveUnchanged ? saveUnchanged(tx, found, saveFlags) : ({} as UnchangedCounts),
+        saveUnchanged
+          ? saveUnchanged(tx, found, saveFlags)
+          : { counts: {} as UnchangedCounts, refresh: null },
       );
       return { status: "unchanged", fileUri: found.uri, counts };
     }
@@ -167,6 +182,17 @@ export async function runImport<
   } finally {
     release();
   }
+}
+
+// The row lock lasts through commit, so each revision includes the changes before it (decision 165).
+async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<void> {
+  const next = sql`${searchPublication.revision} + 1`;
+  await tx.execute(sql`
+    INSERT INTO ${searchPublication} (id, revision, full_revision)
+    VALUES (1, 1, ${refresh === "full" ? 1 : 0})
+    ON CONFLICT (id) DO UPDATE SET
+      revision = ${next},
+      full_revision = ${refresh === "full" ? next : searchPublication.fullRevision}`);
 }
 
 async function logRun(db: Db, run: RunRecord): Promise<void> {
