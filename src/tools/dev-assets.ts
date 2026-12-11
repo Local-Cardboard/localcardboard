@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
+import { z } from "zod";
 import { nameLettersAsRead } from "@/db/fold";
 import { printingMarketPrices, type PrintingMarketPrices } from "@/db/prices";
 import { rows, type Db } from "@/db/query";
@@ -23,6 +24,8 @@ export type ImageSize = (typeof IMAGE_SIZES)[number];
 const MAX_LIMIT = 50;
 const DEFAULT_SEARCH_LIMIT = 10;
 const DEFAULT_NAME_LIMIT = 1;
+const RULINGS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_RULINGS_PAGES = 10;
 
 export interface PrintingImageLinks {
   face: number;
@@ -32,11 +35,19 @@ export interface PrintingImageLinks {
   display: string;
 }
 
+export interface DevRuling {
+  source: string;
+  publishedAt: string;
+  comment: string;
+}
+
 export interface DevPrinting {
   scryfallId: string;
   oracleId: string | null;
   name: string;
   setCode: string;
+  setName: string | null;
+  setType: string | null;
   collectorNumber: string;
   releasedAt: string;
   rarity: string;
@@ -44,10 +55,14 @@ export interface DevPrinting {
   manaCost: string | null;
   typeLine: string;
   oracleText: string | null;
+  flavorText: string | null;
   artist: string | null;
   finishes: string[];
+  legalities: Record<string, string>;
   marketPrices: PrintingMarketPrices;
   images: PrintingImageLinks[];
+  rulings: string;
+  scryfall: Record<string, unknown>;
 }
 
 interface StoredImageUris {
@@ -56,17 +71,22 @@ interface StoredImageUris {
   display?: unknown;
 }
 
-interface StoredFace {
+interface StoredFace extends Record<string, unknown> {
   name?: unknown;
   oracle_text?: unknown;
+  flavor_text?: unknown;
   image_uris?: StoredImageUris | null;
 }
 
-interface StoredPrintingData {
+interface StoredPrintingData extends Record<string, unknown> {
   name?: unknown;
   mana_cost?: unknown;
   oracle_text?: unknown;
+  flavor_text?: unknown;
   artist?: unknown;
+  set_name?: unknown;
+  set_type?: unknown;
+  rulings_uri?: unknown;
   image_uris?: StoredImageUris | null;
   card_faces?: StoredFace[] | null;
 }
@@ -83,6 +103,7 @@ interface PrintingRow {
   type_line: string;
   face_mana_cost: string[];
   finishes: string[];
+  legalities: Record<string, string>;
   data: StoredPrintingData;
 }
 
@@ -96,10 +117,15 @@ export interface DevAssetsOptions {
   db: Db;
   createClient: () => HttpClient;
   cacheDir?: string;
+  rulingsCacheDir?: string;
 }
 
 export function defaultImageCacheDir(): string {
   return join(userInfo().homedir, ".cache", "localcardboard", "images");
+}
+
+export function defaultRulingsCacheDir(): string {
+  return join(userInfo().homedir, ".cache", "localcardboard", "rulings");
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -146,13 +172,64 @@ function manaCostOf(row: PrintingRow): string | null {
   return costs.length > 0 ? costs.join(" // ") : null;
 }
 
-function extractOracleText(data: StoredPrintingData): string | null {
-  if (typeof data.oracle_text === "string") return data.oracle_text;
+function isScryfallUrl(url: string): boolean {
+  return URL.canParse(url) && isScryfall(url);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function extractFaceText(
+  data: StoredPrintingData,
+  field: "oracle_text" | "flavor_text",
+): string | null {
+  const whole = data[field];
+  if (typeof whole === "string" && whole !== "") return whole;
   if (!Array.isArray(data.card_faces)) return null;
   const parts = data.card_faces
-    .map((face) => (typeof face.oracle_text === "string" ? face.oracle_text : null))
+    .map((face) => {
+      const text = face[field];
+      return typeof text === "string" && text !== "" ? text : null;
+    })
     .filter((text): text is string => text !== null);
   return parts.length > 0 ? parts.join("\n//\n") : null;
+}
+
+function sanitizeScryfall(data: StoredPrintingData): Record<string, unknown> {
+  const {
+    image_uris: _imageUris,
+    prices: _prices,
+    purchase_uris: _purchaseUris,
+    rulings_uri: _rulingsUri,
+    uri: _uri,
+    prints_search_uri: _printsSearchUri,
+    set_uri: _setUri,
+    set_search_uri: _setSearchUri,
+    related_uris: _relatedUris,
+    card_faces: cardFaces,
+    all_parts: allParts,
+    preview,
+    ...rest
+  } = data;
+  const sanitized: Record<string, unknown> = { ...rest };
+  if (Array.isArray(cardFaces)) {
+    sanitized.card_faces = cardFaces.map(({ image_uris: _faceImages, ...faceRest }) => faceRest);
+  }
+  if (Array.isArray(allParts)) {
+    sanitized.all_parts = allParts.map((part) => {
+      if (!isRecord(part)) return part;
+      const { uri: _partUri, ...partRest } = part;
+      return partRest;
+    });
+  }
+  if (isRecord(preview)) {
+    const { source_uri: _sourceUri, ...previewRest } = preview;
+    sanitized.preview = previewRest;
+  } else if (preview !== undefined) {
+    sanitized.preview = preview;
+  }
+  return sanitized;
 }
 
 function parseLimit(raw: string | null, fallback: number): number | { error: string } {
@@ -188,6 +265,7 @@ const PRINTING_SELECT = sql`
     ${cardPrinting.typeLine} AS type_line,
     ${cardPrinting.faceManaCost} AS face_mana_cost,
     ${cardPrinting.finishes} AS finishes,
+    ${cardPrinting.legalities} AS legalities,
     ${cardPrinting.data} AS data
   FROM ${cardPrinting}
 `;
@@ -305,17 +383,24 @@ async function hydratePrintings(
       oracleId: row.oracle_id,
       name: row.name,
       setCode: row.set_code,
+      setName: typeof row.data.set_name === "string" ? row.data.set_name : null,
+      setType: typeof row.data.set_type === "string" ? row.data.set_type : null,
       collectorNumber: row.collector_number,
       releasedAt: row.released_at,
       rarity: row.rarity,
       layout: row.layout,
       manaCost: manaCostOf(row),
       typeLine: row.type_line,
-      oracleText: extractOracleText(row.data),
-      artist: typeof row.data.artist === "string" ? row.data.artist : null,
+      oracleText: extractFaceText(row.data, "oracle_text"),
+      flavorText: extractFaceText(row.data, "flavor_text"),
+      artist:
+        typeof row.data.artist === "string" && row.data.artist !== "" ? row.data.artist : null,
       finishes: row.finishes,
+      legalities: row.legalities,
       marketPrices: pricesByPrinting.get(row.scryfall_id) ?? {},
       images,
+      rulings: `/rulings/${row.scryfall_id}`,
+      scryfall: sanitizeScryfall(row.data),
     };
   });
 }
@@ -331,11 +416,88 @@ function parseImagePath(
   return { scryfallId: scryfallId.toLowerCase(), face, size: rawSize };
 }
 
+function parseRulingsPath(pathname: string): string | null {
+  const match = /^\/rulings\/([^/]+)$/.exec(pathname);
+  if (!match) return null;
+  const [, scryfallId] = match;
+  return scryfallId && isScryfallId(scryfallId) ? scryfallId.toLowerCase() : null;
+}
+
 function isMissingFile(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
 class UpstreamError extends Error {}
+
+const rulingShape = z.looseObject({
+  source: z.string(),
+  published_at: z.string(),
+  comment: z.string(),
+});
+
+const rulingsPageShape = z
+  .looseObject({
+    object: z.literal("list"),
+    data: z.array(rulingShape),
+    has_more: z.boolean(),
+    next_page: z.url().nullish(),
+  })
+  .refine((page) => !page.has_more || page.next_page != null);
+
+const cachedRulingsShape = z.array(
+  z.object({
+    source: z.string(),
+    publishedAt: z.string(),
+    comment: z.string(),
+  }),
+);
+
+async function downloadRulings(client: HttpClient, firstUrl: string): Promise<DevRuling[]> {
+  const rulings: DevRuling[] = [];
+  let pageUrl: string | null = firstUrl;
+  for (let page = 0; pageUrl !== null; page++) {
+    if (page >= MAX_RULINGS_PAGES) {
+      throw new UpstreamError(`${firstUrl}: exceeded ${MAX_RULINGS_PAGES} rulings pages`);
+    }
+    if (!isScryfallUrl(pageUrl)) {
+      throw new UpstreamError(`${pageUrl}: rulings page is not a Scryfall URL`);
+    }
+    let response: Response;
+    let body: unknown;
+    try {
+      response = await client.getResponse(pageUrl, "application/json");
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        throw new Error(`${pageUrl}: HTTP ${response.status}, expected 200`);
+      }
+      if (response.url && !isScryfallUrl(response.url)) {
+        await response.body?.cancel();
+        throw new Error(`${response.url}: redirected outside Scryfall`);
+      }
+      const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+      if (mediaType !== "application/json") {
+        await response.body?.cancel();
+        throw new Error(`${pageUrl}: answered with no JSON rulings list`);
+      }
+      body = await response.json();
+    } catch (error) {
+      throw new UpstreamError(errorMessage(error));
+    }
+    const parsed = rulingsPageShape.safeParse(body);
+    if (!parsed.success) {
+      throw new UpstreamError(`${pageUrl}: unexpected rulings shape`);
+    }
+    for (const item of parsed.data.data) {
+      rulings.push({
+        source: item.source,
+        publishedAt: item.published_at,
+        comment: item.comment,
+      });
+    }
+    pageUrl = parsed.data.has_more && parsed.data.next_page ? parsed.data.next_page : null;
+  }
+  return rulings;
+}
 
 const WEBP_CHUNKS = new Set(["VP8 ", "VP8L", "VP8X"]);
 
@@ -374,9 +536,33 @@ async function downloadWebp(client: HttpClient, url: string): Promise<Buffer> {
   return bytes;
 }
 
-export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssetsOptions) {
+export function createDevAssetsHandler({
+  db,
+  createClient,
+  cacheDir,
+  rulingsCacheDir,
+}: DevAssetsOptions) {
   const imageCacheDir = cacheDir ?? defaultImageCacheDir();
+  const rulingsDir = rulingsCacheDir ?? defaultRulingsCacheDir();
   const inFlight = new Map<string, Promise<Buffer>>();
+  const inFlightRulings = new Map<string, Promise<DevRuling[]>>();
+
+  async function writeAtomically(
+    dir: string,
+    filePath: string,
+    key: string,
+    content: Buffer | string,
+  ) {
+    await mkdir(dir, { recursive: true });
+    const tempPath = join(dir, `.${key}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(tempPath, content);
+      await rename(tempPath, filePath);
+    } catch (error) {
+      await rm(tempPath, { force: true });
+      throw error;
+    }
+  }
 
   async function readOrFetchImage(
     key: string,
@@ -394,15 +580,7 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
     if (!pending) {
       pending = (async () => {
         const bytes = await downloadWebp(createClient(), url);
-        await mkdir(imageCacheDir, { recursive: true });
-        const tempPath = join(imageCacheDir, `.${key}.${randomUUID()}.tmp`);
-        try {
-          await writeFile(tempPath, bytes);
-          await rename(tempPath, filePath);
-        } catch (error) {
-          await rm(tempPath, { force: true });
-          throw error;
-        }
+        await writeAtomically(imageCacheDir, filePath, key, bytes);
         return bytes;
       })().finally(() => {
         inFlight.delete(key);
@@ -411,6 +589,45 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
     }
 
     return { bytes: await pending, hit: false };
+  }
+
+  async function readCachedRulings(filePath: string): Promise<DevRuling[] | null> {
+    try {
+      const info = await stat(filePath);
+      if (Date.now() - info.mtimeMs >= RULINGS_TTL_MS) return null;
+      const raw: unknown = JSON.parse(await readFile(filePath, "utf8"));
+      const parsed = cachedRulingsShape.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    } catch (error) {
+      if (isMissingFile(error) || error instanceof SyntaxError) return null;
+      throw error;
+    }
+  }
+
+  async function readOrFetchRulings(
+    key: string,
+    url: string,
+    refresh: boolean,
+  ): Promise<{ rulings: DevRuling[]; hit: boolean }> {
+    const filePath = join(rulingsDir, `${key}.json`);
+    if (!refresh) {
+      const cached = await readCachedRulings(filePath);
+      if (cached) return { rulings: cached, hit: true };
+    }
+
+    let pending = inFlightRulings.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const rulings = await downloadRulings(createClient(), url);
+        await writeAtomically(rulingsDir, filePath, key, JSON.stringify(rulings));
+        return rulings;
+      })().finally(() => {
+        inFlightRulings.delete(key);
+      });
+      inFlightRulings.set(key, pending);
+    }
+
+    return { rulings: await pending, hit: false };
   }
 
   async function handlePrintings(params: URLSearchParams): Promise<Response> {
@@ -505,7 +722,7 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
     }
 
     const url = face.urls[target.size];
-    if (!isScryfall(url)) {
+    if (!isScryfallUrl(url)) {
       return jsonResponse({ error: "stored image link is not a Scryfall URL" }, 502);
     }
 
@@ -522,6 +739,43 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
         "X-Image-Cache": hit ? "hit" : "miss",
       },
     });
+  }
+
+  async function handleRulings(pathname: string, params: URLSearchParams): Promise<Response> {
+    const scryfallId = parseRulingsPath(pathname);
+    if (!scryfallId) {
+      return jsonResponse({ error: "Rulings path must be /rulings/<scryfallId>" }, 400);
+    }
+
+    const [row] = await fetchPrintingRowsByIds(db, [scryfallId]);
+    if (!row) return jsonResponse({ error: `printing ${scryfallId} not found` }, 404);
+
+    const url =
+      typeof row.data.rulings_uri === "string"
+        ? row.data.rulings_uri
+        : `https://api.scryfall.com/cards/${row.scryfall_id}/rulings`;
+    if (!isScryfallUrl(url)) {
+      return jsonResponse({ error: "stored rulings link is not a Scryfall URL" }, 502);
+    }
+
+    const cacheKey = row.oracle_id ?? row.scryfall_id;
+    const refresh = params.get("refresh") === "1";
+    const { rulings, hit } = await readOrFetchRulings(cacheKey, url, refresh);
+    return Response.json(
+      {
+        scryfallId: row.scryfall_id,
+        oracleId: row.oracle_id,
+        count: rulings.length,
+        rulings,
+      },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Rulings-Cache": hit ? "hit" : "miss",
+        },
+      },
+    );
   }
 
   return async function handleDevAssets(request: Request): Promise<Response> {
@@ -541,6 +795,7 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
             bySetNumber: "/printings?set=blb&number=100",
             byId: "/printings?id=<scryfallId>",
             bySearch: "/printings?q=t:creature+set:blb&limit=6",
+            rulings: "/rulings/<scryfallId>",
             image: "/images/<scryfallId>/<size>.webp",
             faceImage: "/images/<scryfallId>/<face>/<size>.webp",
           },
@@ -552,6 +807,8 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
         response = jsonResponse({ ok: true });
       } else if (url.pathname === "/printings") {
         response = await handlePrintings(url.searchParams);
+      } else if (url.pathname.startsWith("/rulings/")) {
+        response = await handleRulings(url.pathname, url.searchParams);
       } else if (url.pathname.startsWith("/images/")) {
         response = await handleImage(url.pathname);
       } else {

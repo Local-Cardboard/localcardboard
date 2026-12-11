@@ -5,7 +5,7 @@ import { commandArgs } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
-import { createDevAssetsHandler, defaultImageCacheDir } from "./dev-assets";
+import { createDevAssetsHandler, defaultImageCacheDir, defaultRulingsCacheDir } from "./dev-assets";
 
 const HOST = "127.0.0.1";
 const ORIGIN = `http://${HOST}`;
@@ -71,24 +71,34 @@ function main() {
         type: "string",
         default: process.env.LCB_IMAGE_CACHE_DIR ?? defaultImageCacheDir(),
       },
+      "rulings-cache-dir": {
+        type: "string",
+        default: process.env.LCB_RULINGS_CACHE_DIR ?? defaultRulingsCacheDir(),
+      },
     },
   });
 
   const port = parsePort(values.port);
   const cacheDir = values["cache-dir"];
+  const rulingsCacheDir = values["rulings-cache-dir"];
   const db = getDb();
   const server = createDevAssetsServer(
     createDevAssetsHandler({
       db,
       createClient: () => createHttpClient({ allowUrl: isScryfall }),
       cacheDir,
+      rulingsCacheDir,
     }),
   );
 
-  let shuttingDown = false;
+  let shutdownAt = 0;
   const shutdown = () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
+    const now = Date.now();
+    if (shutdownAt !== 0) {
+      if (now - shutdownAt >= 500) server.closeAllConnections();
+      return;
+    }
+    shutdownAt = now;
     server.close(() => {
       void db.$client.end().finally(() => {
         process.exit(0);
@@ -99,7 +109,9 @@ function main() {
   process.on("SIGTERM", shutdown);
 
   server.listen(port, HOST, () => {
-    console.log(`dev-assets: listening on ${ORIGIN}:${port} (image cache: ${cacheDir})`);
+    console.log(
+      `dev-assets: listening on ${ORIGIN}:${port} (image cache: ${cacheDir}, rulings cache: ${rulingsCacheDir})`,
+    );
   });
 }
 

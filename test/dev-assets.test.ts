@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Db } from "@/db/query";
 import { createHttpClient } from "@/lib/http-client";
 import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
-import { createDevAssetsHandler, type DevPrinting } from "@/tools/dev-assets";
+import { createDevAssetsHandler, type DevPrinting, type DevRuling } from "@/tools/dev-assets";
 import { createDevAssetsServer } from "@/tools/dev-assets-server";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
@@ -191,7 +191,12 @@ function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: Scryfal
       scryfallPace,
       allowUrl: isScryfall,
     });
-  return createDevAssetsHandler({ db: database.db, createClient, cacheDir });
+  return createDevAssetsHandler({
+    db: database.db,
+    createClient,
+    cacheDir,
+    rulingsCacheDir: join(cacheDir, "rulings"),
+  });
 }
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -716,6 +721,332 @@ describe("dev card asset server", () => {
       ]);
     } finally {
       server.close();
+    }
+  });
+
+  it("exposes format legalities, flavor text, rulings path, and sanitized Scryfall data", async () => {
+    const handle = makeHandler();
+    const response = await handle(new Request(`http://127.0.0.1:3011/printings?id=${SHOCK_ID}`));
+    expect(response.status).toBe(200);
+    const { printings } = await readJson<{ printings: DevPrinting[] }>(response);
+    const shock = printings[0]!;
+    expect(shock.legalities.modern).toBe("legal");
+    expect(shock.legalities.commander).toBe("legal");
+    expect(shock.flavorText).toContain("Razzix, sparkmage");
+    expect(shock.setName).toBe("Core Set 2021");
+    expect(shock.setType).toBe("core");
+    expect(shock.rulings).toBe(`/rulings/${SHOCK_ID}`);
+    expect(shock.scryfall.legalities).toEqual(shock.legalities);
+    expect(shock.scryfall.cmc).toBe(1);
+    expect(shock.scryfall.colors).toEqual(["R"]);
+    expect("image_uris" in shock.scryfall).toBe(false);
+    expect("rulings_uri" in shock.scryfall).toBe(false);
+
+    const [saved] = await database.rows<{ data: string }>(
+      sql`SELECT data::text AS data FROM card_printing WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+    );
+    try {
+      const injected = JSON.stringify({
+        artist: "",
+        oracle_text: null,
+        flavor_text: null,
+        prices: { usd: "9.99" },
+        purchase_uris: { tcgplayer: "https://tcgplayer.example/item" },
+        uri: "https://api.scryfall.com/cards/example",
+        prints_search_uri: "https://api.scryfall.com/cards/search?q=prints",
+        set_uri: "https://api.scryfall.com/sets/example",
+        set_search_uri: "https://api.scryfall.com/cards/search?q=set",
+        related_uris: { tcgplayer_infinite_decks: "https://partner.tcgplayer.com/x" },
+        all_parts: [
+          {
+            id: SHOCK_ID,
+            name: "Shock",
+            component: "combo_piece",
+            uri: "https://api.scryfall.com/cards/shock",
+          },
+        ],
+        preview: {
+          source: "Example",
+          source_uri: "https://cdn.example/card.jpg",
+          previewed_at: "2026-10-01",
+        },
+        card_faces: [
+          {
+            name: "Front",
+            oracle_text: "",
+            flavor_text: "Front flavor.",
+            image_uris: {
+              thumb: "https://cards.scryfall.io/thumb/a.webp",
+              grid: "https://cards.scryfall.io/grid/a.webp",
+              display: "https://cards.scryfall.io/display/a.webp",
+            },
+          },
+          {
+            name: "Back",
+            oracle_text: "",
+            flavor_text: "Back flavor.",
+            image_uris: {
+              thumb: "https://cards.scryfall.io/thumb/b.webp",
+              grid: "https://cards.scryfall.io/grid/b.webp",
+              display: "https://cards.scryfall.io/display/b.webp",
+            },
+          },
+        ],
+      });
+      await database.rows(
+        sql`UPDATE card_printing SET data = data || ${injected}::text::jsonb WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+      );
+      const patchedRes = await handle(
+        new Request(`http://127.0.0.1:3011/printings?id=${VERSIONED_ID}`),
+      );
+      const patched = (await readJson<{ printings: DevPrinting[] }>(patchedRes)).printings[0]!;
+      expect(patched.artist).toBeNull();
+      expect(patched.oracleText).toBeNull();
+      expect(patched.flavorText).toBe("Front flavor.\n//\nBack flavor.");
+      for (const forbidden of [
+        "image_uris",
+        "prices",
+        "purchase_uris",
+        "rulings_uri",
+        "uri",
+        "prints_search_uri",
+        "set_uri",
+        "set_search_uri",
+        "related_uris",
+      ]) {
+        expect(forbidden in patched.scryfall, forbidden).toBe(false);
+      }
+      const faces = patched.scryfall.card_faces as Record<string, unknown>[];
+      expect(faces).toHaveLength(2);
+      expect(faces.every((face) => !("image_uris" in face))).toBe(true);
+      const parts = patched.scryfall.all_parts as Record<string, unknown>[];
+      expect(parts).toEqual([{ id: SHOCK_ID, name: "Shock", component: "combo_piece" }]);
+      expect(patched.scryfall.preview).toEqual({ source: "Example", previewed_at: "2026-10-01" });
+    } finally {
+      await database.rows(
+        sql`UPDATE card_printing SET data = ${saved!.data}::text::jsonb WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+      );
+    }
+  });
+
+  it("fetches, paginates, coalesces, caches by oracle ID, expires TTL, recovers corrupt cache, and refreshes rulings", async () => {
+    const calls: { url: string; accept: string | null }[] = [];
+    let fetchCount = 0;
+    let notifyFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      notifyFirstStarted = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstReady = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const handle = makeHandler(async (input, init) => {
+      const url = requestedUrl(input);
+      const headers = new Headers(init?.headers);
+      calls.push({ url, accept: headers.get("accept") });
+      fetchCount += 1;
+      if (url.includes("page=2")) {
+        return Response.json({
+          object: "list",
+          has_more: false,
+          data: [{ source: "wotc", published_at: "2022-01-01", comment: "Page 2 ruling." }],
+        });
+      }
+      if (fetchCount === 1) {
+        notifyFirstStarted();
+        await firstReady;
+        return Response.json({
+          object: "list",
+          has_more: true,
+          next_page: "https://api.scryfall.com/cards/bolt/rulings?page=2",
+          data: [{ source: "wotc", published_at: "2020-08-07", comment: "Page 1 ruling." }],
+        });
+      }
+      return Response.json({
+        object: "list",
+        has_more: false,
+        data: [{ source: "wotc", published_at: "2026-12-10", comment: `Fetch ${fetchCount}.` }],
+      });
+    });
+
+    const originalExecute = database.db.execute.bind(database.db);
+    let executeCount = 0;
+    let notifySecondDbDone!: () => void;
+    const secondDbDone = new Promise<void>((resolve) => {
+      notifySecondDbDone = resolve;
+    });
+    const spy = vi.spyOn(database.db, "execute").mockImplementation(((
+      ...args: Parameters<Db["execute"]>
+    ) => {
+      executeCount += 1;
+      const current = executeCount;
+      const promise = originalExecute(...args);
+      if (current === 2) {
+        void promise.finally(() => notifySecondDbDone());
+      }
+      return promise;
+    }) as Db["execute"]);
+
+    let res1: Response;
+    let res2: Response;
+    try {
+      const first = handle(new Request(`http://127.0.0.1:3011/rulings/${BOLT_M11_ID}`));
+      await firstStarted;
+      const concurrent = handle(
+        new Request(`http://127.0.0.1:3011/rulings/${BOLT_LEA_ID}?refresh=1`),
+      );
+      await secondDbDone;
+      await new Promise((resolve) => setImmediate(resolve));
+      releaseFirst();
+      [res1, res2] = await Promise.all([first, concurrent]);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(res1.headers.get("Cache-Control")).toBe("no-store");
+    expect(res1.headers.get("X-Rulings-Cache")).toBe("miss");
+    expect(res2.headers.get("X-Rulings-Cache")).toBe("miss");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.accept).toBe("application/json");
+    const body1 = await readJson<{ count: number; oracleId: string; rulings: DevRuling[] }>(res1);
+    expect(body1.count).toBe(2);
+    expect(body1.rulings).toEqual([
+      { source: "wotc", publishedAt: "2020-08-07", comment: "Page 1 ruling." },
+      { source: "wotc", publishedAt: "2022-01-01", comment: "Page 2 ruling." },
+    ]);
+
+    const cachedOtherPrinting = await handle(
+      new Request(`http://127.0.0.1:3011/rulings/${BOLT_LEA_ID}`),
+    );
+    expect(cachedOtherPrinting.status).toBe(200);
+    expect(cachedOtherPrinting.headers.get("X-Rulings-Cache")).toBe("hit");
+    expect(calls).toHaveLength(2);
+
+    const refreshed = await handle(
+      new Request(`http://127.0.0.1:3011/rulings/${BOLT_M11_ID}?refresh=1`),
+    );
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.headers.get("X-Rulings-Cache")).toBe("miss");
+    expect((await readJson<{ rulings: DevRuling[] }>(refreshed)).rulings[0]?.comment).toBe(
+      "Fetch 3.",
+    );
+
+    const cacheFile = join(cacheDir, "rulings", `${body1.oracleId}.json`);
+    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    await utimes(cacheFile, eightDaysAgo, eightDaysAgo);
+    const expired = await handle(new Request(`http://127.0.0.1:3011/rulings/${BOLT_M11_ID}`));
+    expect(expired.status).toBe(200);
+    expect(expired.headers.get("X-Rulings-Cache")).toBe("miss");
+    expect((await readJson<{ rulings: DevRuling[] }>(expired)).rulings[0]?.comment).toBe(
+      "Fetch 4.",
+    );
+
+    await writeFile(cacheFile, "{");
+    const recovered = await handle(new Request(`http://127.0.0.1:3011/rulings/${BOLT_M11_ID}`));
+    expect(recovered.status).toBe(200);
+    expect(recovered.headers.get("X-Rulings-Cache")).toBe("miss");
+    expect((await readJson<{ rulings: DevRuling[] }>(recovered)).rulings[0]?.comment).toBe(
+      "Fetch 5.",
+    );
+  });
+
+  it("rejects bad rulings paths, hidden printings, invalid pagination, page loops, and bad URIs", async () => {
+    const bad = [
+      new Response("<html>down</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+      new Response(JSON.stringify({ object: "error" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+      Response.json({ object: "list", has_more: true, data: [] }),
+      Response.json({ object: "list", has_more: true, next_page: null, data: [] }),
+      Response.json({ object: "list", data: [] }),
+      Response.json({
+        object: "list",
+        has_more: true,
+        next_page: "https://evil.example/rulings?page=2",
+        data: [],
+      }),
+      new Response(null, { status: 302, headers: { Location: "https://evil.example/rulings" } }),
+      (() => {
+        const offHost = Response.json({ object: "list", has_more: false, data: [] });
+        Object.defineProperty(offHost, "url", { value: "https://evil.example/rulings" });
+        return offHost;
+      })(),
+    ];
+    const requested: string[] = [];
+    const handle = makeHandler(async (input) => {
+      requested.push(requestedUrl(input));
+      return (
+        bad.shift() ??
+        Response.json({
+          object: "list",
+          has_more: true,
+          next_page: "https://api.scryfall.com/cards/loop/rulings",
+          data: [],
+        })
+      );
+    });
+
+    const invalid = await handle(new Request("http://127.0.0.1:3011/rulings/not-a-uuid"));
+    expect(invalid.status).toBe(400);
+    expect((await readJson<{ error: string }>(invalid)).error).toMatch(/Rulings path/);
+
+    for (const hiddenId of [CONTENT_WARNING_ID, MISSING_ID]) {
+      const hidden = await handle(new Request(`http://127.0.0.1:3011/rulings/${hiddenId}`));
+      expect(hidden.status).toBe(404);
+      expect((await readJson<{ error: string }>(hidden)).error).toMatch(/not found/);
+    }
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      statuses.push(
+        (await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`))).status,
+      );
+    }
+    expect(statuses).toEqual([502, 502, 502, 502, 502, 502, 502, 502]);
+    expect(requested.some((url) => url.includes("evil.example"))).toBe(false);
+
+    const beforeLoop = requested.length;
+    const loopRes = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
+    expect(loopRes.status).toBe(502);
+    expect(requested.length - beforeLoop).toBe(10);
+    await expect(readdir(join(cacheDir, "rulings"))).rejects.toMatchObject({ code: "ENOENT" });
+
+    const [saved] = await database.rows<{ data: string }>(
+      sql`SELECT data::text AS data FROM card_printing WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+    );
+    const fallbackCalls: string[] = [];
+    const fallbackHandle = makeHandler(async (input) => {
+      fallbackCalls.push(requestedUrl(input));
+      return Response.json({ object: "list", has_more: false, data: [] });
+    });
+    try {
+      for (const badUri of ["not a url", "", "https://evil.example/rulings"]) {
+        await database.rows(
+          sql`UPDATE card_printing SET data = jsonb_set(data, '{rulings_uri}', to_jsonb(${badUri}::text)) WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+        );
+        const badStored = await fallbackHandle(
+          new Request(`http://127.0.0.1:3011/rulings/${VERSIONED_ID}`),
+        );
+        expect(badStored.status, badUri).toBe(502);
+      }
+      expect(fallbackCalls).toHaveLength(0);
+
+      await database.rows(
+        sql`UPDATE card_printing SET data = data - 'rulings_uri' WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+      );
+      const fallbackRes = await fallbackHandle(
+        new Request(`http://127.0.0.1:3011/rulings/${VERSIONED_ID}`),
+      );
+      expect(fallbackRes.status).toBe(200);
+      expect(fallbackCalls).toEqual([`https://api.scryfall.com/cards/${VERSIONED_ID}/rulings`]);
+    } finally {
+      await database.rows(
+        sql`UPDATE card_printing SET data = ${saved!.data}::text::jsonb WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+      );
     }
   });
 });
