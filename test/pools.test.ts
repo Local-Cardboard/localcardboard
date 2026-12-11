@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { POST } from "@/app/api/deck/route";
 import { GET } from "@/app/api/go/route";
 import { GET as listShops } from "@/app/api/shops/route";
-import { closeDbs, getDb } from "@/db/client";
+import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
@@ -180,5 +180,39 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
 
     const ended = await Promise.allSettled(sleeps);
     expect(ended.filter(({ status }) => status === "fulfilled").length).toBeGreaterThan(0);
+  });
+});
+
+describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () => {
+  // getDb keeps the pools it opens. Open them again on the URL under test.
+  beforeEach(closeDbs);
+  afterEach(async () => {
+    await closeDbs();
+    vi.unstubAllEnvs();
+  });
+
+  it("still shows each pool's own name in pg_stat_activity, and keeps the URL's other settings", async () => {
+    const url = getDatabaseUrl();
+    const join = url.includes("?") ? "&" : "?";
+    vi.stubEnv("DATABASE_URL", `${url}${join}application_name=site&lcb.kept=a%20b%26c`);
+    const [test] = await database.rows<{ socket: boolean }>(
+      sql`SELECT inet_server_addr() IS NULL AS socket`,
+    );
+
+    const names: PoolName[] = ["main", "deck", "search", "suggest", "health", "shops", "moxfield"];
+    const seen = [];
+    for (const name of names) {
+      const [found] = await getDb(name).$client`SELECT application_name AS name,
+          current_setting('lcb.kept') AS kept, inet_server_addr() IS NULL AS socket
+        FROM pg_stat_activity WHERE pid = pg_backend_pid()`;
+      seen.push(found);
+    }
+    expect(seen).toEqual(
+      names.map((name) => ({
+        name: `localcardboard-${name}`,
+        kept: "a b&c",
+        socket: test!.socket,
+      })),
+    );
   });
 });

@@ -1,10 +1,18 @@
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerGo } from "@/db/go-endpoint";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
+import { getDatabaseUrl } from "@/lib/env";
 import { logged } from "@/lib/request-log";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "./db";
 import { testShop } from "./fixtures";
 import { loadPrintings, printingId, searchLine, testShops } from "./search-fixtures";
 
@@ -230,6 +238,35 @@ describe("GET /api/go", () => {
     expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
     expect(await clicks()).toHaveLength(1);
   });
+
+  it.runIf(hasRealPostgres)(
+    "forwards the player and reports a lost click if the shop leaves the list after lookup",
+    async () => {
+      const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+      let answer: ReturnType<typeof go> | undefined;
+      try {
+        await other.begin(async (tx) => {
+          // The lookup sees the listed shop. Commit the change once the insert is waiting.
+          await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
+          await tx`UPDATE shop SET listed = false WHERE slug = 'test-downtown'`;
+          answer = go("?shop=test-downtown&from=search", {}, database.db, 5_000);
+          await vi.waitFor(
+            async () => {
+              const [waiting] = await other`SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+              expect(waiting).toBeDefined();
+            },
+            { timeout: 4_000 },
+          );
+        });
+        expect(await answer).toEqual({ ...forwarded("test-downtown"), clickLost: true });
+        expect(await clicks()).toEqual([]);
+      } finally {
+        await other.end();
+        await database.rows(sql`UPDATE shop SET listed = true WHERE slug = 'test-downtown'`);
+      }
+    },
+  );
 
   it("keeps the click in the caller's transaction, held to the time limit, and puts the caller's timeout back", async () => {
     const rollBack = new Error("rolls back the caller's transaction");
