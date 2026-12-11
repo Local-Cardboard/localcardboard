@@ -91,13 +91,14 @@ function main() {
     }),
   );
 
-  let shuttingDown = false;
+  let shutdownAt = 0;
   const shutdown = () => {
-    if (shuttingDown) {
-      server.closeAllConnections();
+    const now = Date.now();
+    if (shutdownAt !== 0) {
+      if (now - shutdownAt >= 500) server.closeAllConnections();
       return;
     }
-    shuttingDown = true;
+    shutdownAt = now;
     server.close(() => {
       void db.$client.end().finally(() => {
         process.exit(0);

@@ -172,15 +172,26 @@ function manaCostOf(row: PrintingRow): string | null {
   return costs.length > 0 ? costs.join(" // ") : null;
 }
 
+function isScryfallUrl(url: string): boolean {
+  return URL.canParse(url) && isScryfall(url);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function extractFaceText(
   data: StoredPrintingData,
   field: "oracle_text" | "flavor_text",
 ): string | null {
   const whole = data[field];
-  if (typeof whole === "string") return whole;
+  if (typeof whole === "string" && whole !== "") return whole;
   if (!Array.isArray(data.card_faces)) return null;
   const parts = data.card_faces
-    .map((face) => (typeof face[field] === "string" ? face[field] : null))
+    .map((face) => {
+      const text = face[field];
+      return typeof text === "string" && text !== "" ? text : null;
+    })
     .filter((text): text is string => text !== null);
   return parts.length > 0 ? parts.join("\n//\n") : null;
 }
@@ -191,14 +202,34 @@ function sanitizeScryfall(data: StoredPrintingData): Record<string, unknown> {
     prices: _prices,
     purchase_uris: _purchaseUris,
     rulings_uri: _rulingsUri,
+    uri: _uri,
+    prints_search_uri: _printsSearchUri,
+    set_uri: _setUri,
+    set_search_uri: _setSearchUri,
+    related_uris: _relatedUris,
     card_faces: cardFaces,
+    all_parts: allParts,
+    preview,
     ...rest
   } = data;
-  if (!Array.isArray(cardFaces)) return rest;
-  return {
-    ...rest,
-    card_faces: cardFaces.map(({ image_uris: _faceImages, ...faceRest }) => faceRest),
-  };
+  const sanitized: Record<string, unknown> = { ...rest };
+  if (Array.isArray(cardFaces)) {
+    sanitized.card_faces = cardFaces.map(({ image_uris: _faceImages, ...faceRest }) => faceRest);
+  }
+  if (Array.isArray(allParts)) {
+    sanitized.all_parts = allParts.map((part) => {
+      if (!isRecord(part)) return part;
+      const { uri: _partUri, ...partRest } = part;
+      return partRest;
+    });
+  }
+  if (isRecord(preview)) {
+    const { source_uri: _sourceUri, ...previewRest } = preview;
+    sanitized.preview = previewRest;
+  } else if (preview !== undefined) {
+    sanitized.preview = preview;
+  }
+  return sanitized;
 }
 
 function parseLimit(raw: string | null, fallback: number): number | { error: string } {
@@ -362,7 +393,8 @@ async function hydratePrintings(
       typeLine: row.type_line,
       oracleText: extractFaceText(row.data, "oracle_text"),
       flavorText: extractFaceText(row.data, "flavor_text"),
-      artist: typeof row.data.artist === "string" ? row.data.artist : null,
+      artist:
+        typeof row.data.artist === "string" && row.data.artist !== "" ? row.data.artist : null,
       finishes: row.finishes,
       legalities: row.legalities,
       marketPrices: pricesByPrinting.get(row.scryfall_id) ?? {},
@@ -403,12 +435,14 @@ const rulingShape = z.looseObject({
   comment: z.string(),
 });
 
-const rulingsPageShape = z.looseObject({
-  object: z.literal("list"),
-  data: z.array(rulingShape),
-  has_more: z.boolean().optional(),
-  next_page: z.url().nullish(),
-});
+const rulingsPageShape = z
+  .looseObject({
+    object: z.literal("list"),
+    data: z.array(rulingShape),
+    has_more: z.boolean(),
+    next_page: z.url().nullish(),
+  })
+  .refine((page) => !page.has_more || page.next_page != null);
 
 const cachedRulingsShape = z.array(
   z.object({
@@ -425,7 +459,7 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
     if (page >= MAX_RULINGS_PAGES) {
       throw new UpstreamError(`${firstUrl}: exceeded ${MAX_RULINGS_PAGES} rulings pages`);
     }
-    if (!isScryfall(pageUrl)) {
+    if (!isScryfallUrl(pageUrl)) {
       throw new UpstreamError(`${pageUrl}: rulings page is not a Scryfall URL`);
     }
     let response: Response;
@@ -436,7 +470,7 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
         await response.body?.cancel();
         throw new Error(`${pageUrl}: HTTP ${response.status}, expected 200`);
       }
-      if (response.url && !isScryfall(response.url)) {
+      if (response.url && !isScryfallUrl(response.url)) {
         await response.body?.cancel();
         throw new Error(`${response.url}: redirected outside Scryfall`);
       }
@@ -688,7 +722,7 @@ export function createDevAssetsHandler({
     }
 
     const url = face.urls[target.size];
-    if (!isScryfall(url)) {
+    if (!isScryfallUrl(url)) {
       return jsonResponse({ error: "stored image link is not a Scryfall URL" }, 502);
     }
 
@@ -720,7 +754,7 @@ export function createDevAssetsHandler({
       typeof row.data.rulings_uri === "string"
         ? row.data.rulings_uri
         : `https://api.scryfall.com/cards/${row.scryfall_id}/rulings`;
-    if (!isScryfall(url)) {
+    if (!isScryfallUrl(url)) {
       return jsonResponse({ error: "stored rulings link is not a Scryfall URL" }, 502);
     }
 
