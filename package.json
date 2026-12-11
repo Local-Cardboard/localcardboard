@@ -28,6 +28,7 @@
     "suggest": "tsx src/db/search/suggest-command.ts",
     "deck": "tsx src/lib/deck/command.ts",
     "dev-stock": "tsx src/db/search/dev-stock.ts",
+    "dev:assets": "tsx src/tools/dev-assets-server.ts",
     "searchd:closed-sql": "tsx src/db/search/closed-sql.ts",
     "searchd:build": "cargo build --manifest-path searchd/Cargo.toml --release",
     "searchd:test": "cargo test --manifest-path searchd/Cargo.toml",

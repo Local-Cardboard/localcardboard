@@ -90,6 +90,14 @@ const TRANSPORTS: Record<string, ImportBans[]> = {
   "src/db/search/daemon-connection.ts": [MOXFIELD_IMPORTS],
 };
 
+const DEV_HTTP_SERVERS = ["src/tools/dev-assets-server.ts"];
+const NON_HTTP_NETWORK_IMPORTS: ImportBans = {
+  paths: NETWORK_IMPORTS.paths.filter(
+    (entry) => entry.name !== "http" && entry.name !== "node:http",
+  ),
+  patterns: NETWORK_IMPORTS.patterns,
+};
+
 const COMMAND_MESSAGE =
   "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
 const COMMAND_IMPORTS = {
@@ -285,7 +293,7 @@ export default defineConfig({
     },
     {
       files: ["src/**"],
-      excludeFiles: Object.keys(TRANSPORTS),
+      excludeFiles: [...Object.keys(TRANSPORTS), ...DEV_HTTP_SERVERS],
       rules: {
         "no-restricted-imports": restrictedImports(NETWORK_IMPORTS, MOXFIELD_IMPORTS),
       },
@@ -294,6 +302,12 @@ export default defineConfig({
       files: [file],
       rules: { "no-restricted-imports": restrictedImports(...bans) },
     })),
+    {
+      files: DEV_HTTP_SERVERS,
+      rules: {
+        "no-restricted-imports": restrictedImports(NON_HTTP_NETWORK_IMPORTS, MOXFIELD_IMPORTS),
+      },
+    },
     {
       files: ["src/**"],
       excludeFiles: ["src/lib/http-client/index.ts"],
