@@ -80,7 +80,7 @@ async function timeChecks(db: Db, deck: DeckList, pace: Pace): Promise<Timed> {
 async function main(): Promise<number> {
   const pace = readPace();
   const decks = await Promise.all(DECKS.map(readDeck));
-  const db = getDb();
+  const db = getDb("deck");
   try {
     const jit = await readJit(db);
     const paced =

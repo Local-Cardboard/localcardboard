@@ -34,13 +34,14 @@ export async function answerGo(
   if (website === undefined) return refused(404, "shop takes the slug of a listed shop", false);
   const headers = { ...NOT_KEPT, Location: new URL(website).href };
   const response = new Response(null, { status: 302, headers });
-  if (isClick(request)) {
-    const page = asked.get("from") ?? undefined;
-    const scryfallId = asked.get("printing") ?? undefined;
-    const click = (tx: Db) => recordShopClick(tx, { slug, page, scryfallId });
-    await writeBefore(db, deadline, click).catch(() => undefined);
-  }
-  return { response, late: false };
+  if (!isClick(request)) return { response, late: false };
+  const page = asked.get("from") ?? undefined;
+  const scryfallId = asked.get("printing") ?? undefined;
+  const click = (tx: Db) => recordShopClick(tx, { slug, page, scryfallId });
+  // The player still goes to the shop when the click can't be stored, or the shop went off
+  // the list after the lookup. The log counts it.
+  const stored = await writeBefore(db, deadline, click).catch(() => false);
+  return stored ? { response, late: false } : { response, late: false, clickLost: true };
 }
 
 function isClick({ method, headers }: Request): boolean {

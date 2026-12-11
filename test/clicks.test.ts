@@ -32,11 +32,8 @@ const clicks = () =>
 describe("a shop click", () => {
   it("adds one row for a listed shop, with its shop, time, page and printing", async () => {
     const [before] = await database.rows<{ at: string }>(sql`SELECT clock_timestamp()::text AS at`);
-    await recordShopClick(database.db, {
-      slug: "test-downtown",
-      page: "card",
-      scryfallId: printingId("Shock"),
-    });
+    const click = { slug: "test-downtown", page: "card", scryfallId: printingId("Shock") };
+    expect(await recordShopClick(database.db, click)).toBe(true);
     expect(
       await database.rows(sql`SELECT shop.slug, shop_click.page, shop_click.scryfall_id,
           shop_click.clicked_at BETWEEN ${before!.at}::timestamptz AND clock_timestamp() AS clicked_now
@@ -46,9 +43,11 @@ describe("a shop click", () => {
     ]);
   });
 
-  it("adds no row for an unknown or unlisted shop", async () => {
-    await recordShopClick(database.db, { slug: "nope", page: "search" });
-    await recordShopClick(database.db, { slug: "test-unlisted", page: "search" });
+  it("adds no row for an unknown or unlisted shop, and says so", async () => {
+    expect(await recordShopClick(database.db, { slug: "nope", page: "search" })).toBe(false);
+    expect(await recordShopClick(database.db, { slug: "test-unlisted", page: "search" })).toBe(
+      false,
+    );
     expect(await clicks()).toEqual([]);
   });
 

@@ -1,0 +1,218 @@
+import { sql } from "drizzle-orm";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "@/app/api/deck/route";
+import { GET } from "@/app/api/go/route";
+import { GET as listShops } from "@/app/api/shops/route";
+import { closeDbs, getDb, type PoolName } from "@/db/client";
+import { readsBefore } from "@/db/query";
+import { loadShops } from "@/db/shops";
+import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { getDatabaseUrl } from "@/lib/env";
+import { resetMoxfieldGate } from "@/lib/moxfield/gate";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "./db";
+import { DECK_LINK, startMoxfieldStandIn } from "./moxfield-stand-in";
+import { loadPrintings, searchLines, testShops } from "./search-fixtures";
+
+const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+// The deck route lets in this many checks at once (SLOTS in src/lib/deck/deck-endpoint.ts).
+const LINE = 16;
+
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  await resetShops(database);
+  await resetScryfall(database);
+  const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
+  await loadShops(database.db, shops);
+  await loadPrintings(database, searchLines);
+});
+
+beforeEach(async () => {
+  await database.rows(sql`TRUNCATE shop_click`);
+  vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await closeDbs();
+  await database.close();
+});
+
+const deckPost = () =>
+  POST(
+    new Request("http://127.0.0.1/api/deck", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ list: "4 Shock\n2 Lightning Bolt" }),
+    }),
+  );
+
+const shopLink = () =>
+  GET(
+    new Request("http://127.0.0.1/api/go?shop=test-downtown&from=deck", {
+      headers: { "User-Agent": BROWSER },
+    }),
+  );
+
+async function waiting(on: "Lock" | "Timeout"): Promise<number> {
+  const [found] = await database.rows<{ n: number }>(
+    sql`SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = ${on}`,
+  );
+  return found!.n;
+}
+
+async function expectForwardedAndCounted(): Promise<void> {
+  const started = performance.now();
+  const forwarded = await shopLink();
+  expect(forwarded.status).toBe(302);
+  expect(performance.now() - started).toBeLessThan(1_000);
+  expect(forwarded.headers.get("Location")).toBe("https://test-downtown.example/");
+  expect(await database.rows(sql`SELECT count(*)::int AS n FROM shop_click`)).toEqual([{ n: 1 }]);
+}
+
+async function whileBlocked(
+  table: "card_set" | "stock_arrival",
+  requests: () => Promise<Response>[],
+  check: () => Promise<void>,
+) {
+  const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+  let pending: Promise<Response>[] = [];
+  let answers: Response[];
+  try {
+    await locker.begin(async (tx) => {
+      await tx`LOCK TABLE ${tx(table)} IN ACCESS EXCLUSIVE MODE`;
+      pending = requests();
+      await vi.waitFor(async () => expect(await waiting("Lock")).toBeGreaterThan(0), {
+        timeout: 4_000,
+      });
+      await check();
+    });
+  } finally {
+    await locker.end();
+    answers = await Promise.all(pending);
+  }
+  expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(200));
+}
+
+describe.runIf(hasRealPostgres)("independent database pools", () => {
+  it("forwards and counts a click while three shop lists wait for stock arrivals", async () => {
+    const shops = () => listShops(new Request("http://127.0.0.1/api/shops"));
+    await whileBlocked(
+      "stock_arrival",
+      () => Array.from({ length: 3 }, shops),
+      expectForwardedAndCounted,
+    );
+  });
+
+  it("records a Moxfield pause while both deck reads are blocked", async () => {
+    const standIn = await startMoxfieldStandIn();
+    vi.stubEnv("MOXFIELD_USER_AGENT", "LocalCardboardTest/1.0");
+    resetMoxfieldGate();
+    await database.rows(sql`TRUNCATE moxfield_pace`);
+    standIn.answer(429, {});
+    const request = new Request("http://127.0.0.1/api/deck", {
+      method: "POST",
+      body: JSON.stringify({ link: DECK_LINK }),
+    });
+    let link: ReturnType<typeof answerDeck> | undefined;
+    try {
+      await whileBlocked(
+        "card_set",
+        () => [deckPost(), deckPost()],
+        async () => {
+          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+          link = answerDeck(getDb, request, { endpoint: standIn.endpoint });
+          await vi.waitFor(async () => {
+            expect(
+              await database.rows(
+                sql`SELECT blocked_until > clock_timestamp() AS paused FROM moxfield_pace`,
+              ),
+            ).toEqual([{ paused: true }]);
+          });
+        },
+      );
+      const answer = await link;
+      expect(await answer?.response.json()).toMatchObject({ refusal: "paused" });
+    } finally {
+      await link;
+      resetMoxfieldGate();
+      vi.unstubAllEnvs();
+      await standIn.close();
+      await database.rows(sql`TRUNCATE moxfield_pace`);
+    }
+  });
+
+  it("leaves the shop link its connections: 302 within its 1 s limit and one counted click", async () => {
+    await whileBlocked(
+      "card_set",
+      () => Array.from({ length: LINE }, deckPost),
+      async () => {
+        const busy = await deckPost();
+        expect(busy.status).toBe(503);
+        expect(await busy.json()).toMatchObject({ refusal: "busy" });
+        await expectForwardedAndCounted();
+      },
+    );
+  });
+
+  it("forwards and counts the shop link while slow deck reads fill the deck pool's gate", async () => {
+    const deadline = performance.now() + 1_500;
+    const sleeps = Array.from({ length: LINE }, () =>
+      readsBefore(getDb("deck"), deadline)((tx) => tx.execute(sql`SELECT pg_sleep(1.2)`)),
+    );
+    await vi.waitFor(async () => expect(await waiting("Timeout")).toBeGreaterThan(0), {
+      timeout: 1_000,
+    });
+
+    await expectForwardedAndCounted();
+
+    const ended = await Promise.allSettled(sleeps);
+    expect(ended.filter(({ status }) => status === "fulfilled").length).toBeGreaterThan(0);
+  });
+});
+
+describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () => {
+  // getDb keeps the pools it opens. Open them again on the URL under test.
+  beforeEach(closeDbs);
+  afterEach(async () => {
+    await closeDbs();
+    vi.unstubAllEnvs();
+  });
+
+  it("still shows each pool's own name in pg_stat_activity, and keeps the URL's other settings", async () => {
+    const url = getDatabaseUrl();
+    const join = url.includes("?") ? "&" : "?";
+    vi.stubEnv("DATABASE_URL", `${url}${join}application_name=site&lcb.kept=a%20b%26c`);
+    const [test] = await database.rows<{ socket: boolean }>(
+      sql`SELECT inet_server_addr() IS NULL AS socket`,
+    );
+
+    const names: PoolName[] = ["main", "deck", "search", "suggest", "health", "shops", "moxfield"];
+    const seen = [];
+    for (const name of names) {
+      const [found] = await getDb(name).$client`SELECT application_name AS name,
+          current_setting('lcb.kept') AS kept, inet_server_addr() IS NULL AS socket
+        FROM pg_stat_activity WHERE pid = pg_backend_pid()`;
+      seen.push(found);
+    }
+    expect(seen).toEqual(
+      names.map((name) => ({
+        name: `localcardboard-${name}`,
+        kept: "a b&c",
+        socket: test!.socket,
+      })),
+    );
+  });
+});

@@ -8,41 +8,69 @@ import { copyRows, type ImportDb } from "./staging";
 
 type Db = PostgresJsDatabase & { $client: Sql };
 
-let db: Db | undefined;
-let suggestDb: Db | undefined;
-let healthDb: Db | undefined;
-
 const IDLE_TIMEOUT_SECONDS = 20;
 // Fail a read that can't get a new connection in this time, instead of waiting 30 s.
 const CONNECT_TIMEOUT_SECONDS = 5;
-// Suggest gets a small pool of its own, so typing never waits behind slow searches.
-const SUGGEST_POOL_MAX = 2;
-// The health route runs one set of checks at a time, so one connection is enough. Its own
-// pool keeps a busy site from reading as down.
-const HEALTH_POOL_MAX = 1;
 
-function openPool(max: number): Db {
-  const client = postgres(getDatabaseUrl(), {
-    max,
+// Each heavy kind of request gets a small pool of its own, so a flood of one kind can't
+// take the connections the others need. On a 2-CPU server, 2 busy connections already
+// keep Postgres busy; more only make each read slower. ADR 0164 holds the measurements.
+const POOL_SIZES = {
+  deck: 2,
+  search: 2,
+  // Suggest gets its own pool, so typing never waits behind slow searches.
+  suggest: 2,
+  // The health route runs one set of checks at a time. Its own pool keeps a busy site
+  // from reading as down.
+  health: 1,
+  shops: 1,
+  // A pause must reach other processes even when both deck connections are busy.
+  moxfield: 1,
+};
+
+// On the site only the shop link and its click use "main".
+export type PoolName = "main" | keyof typeof POOL_SIZES;
+
+const pools = new Map<PoolName, Db>();
+
+function openPool(name: PoolName): Db {
+  const client = postgres(withoutApplicationName(getDatabaseUrl()), {
+    max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],
+    // A batch of shop lists keeps Node busy formatting replies while shop links wait.
+    max_pipeline: name === "shops" ? 1 : undefined,
     idle_timeout: IDLE_TIMEOUT_SECONDS,
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
+    // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
+    connection: { application_name: `localcardboard-${name}` },
   });
   return drizzle({ client });
 }
 
-export function getDb(): Db {
-  db ??= openPool(getDatabasePoolMax());
+// postgres.js lets the URL's query override the connection option, so an application_name
+// in DATABASE_URL would give every pool the same name. Drop that one setting from the text,
+// so the rest of the URL, such as a socket in ?host=, reaches postgres.js unchanged.
+function withoutApplicationName(url: string): string {
+  const start = url.indexOf("?");
+  if (start === -1) return url;
+  const kept = url
+    .slice(start + 1)
+    .split("&")
+    .filter((setting) => !new URLSearchParams(setting).has("application_name"));
+  return kept.length === 0 ? url.slice(0, start) : `${url.slice(0, start + 1)}${kept.join("&")}`;
+}
+
+export function getDb(name: PoolName = "main"): Db {
+  let db = pools.get(name);
+  if (!db) pools.set(name, (db = openPool(name)));
   return db;
 }
 
-export function getSuggestDb(): Db {
-  suggestDb ??= openPool(SUGGEST_POOL_MAX);
-  return suggestDb;
-}
-
-export function getHealthDb(): Db {
-  healthDb ??= openPool(HEALTH_POOL_MAX);
-  return healthDb;
+// Ends every pool. The next getDb opens a new one.
+// @internal
+export async function closeDbs(): Promise<void> {
+  const open = [...pools.values()];
+  pools.clear();
+  await Promise.all(open.map((db) => db.$client.end()));
 }
 
 export function connectForImport(): ImportDb {

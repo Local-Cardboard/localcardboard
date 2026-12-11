@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { Db } from "./query";
+import { rows, type Db } from "./query";
 import { cardPrinting, clickPages, shopClick, type ClickPage } from "./schema";
 import { countedShops } from "./shops";
 
@@ -20,12 +20,18 @@ function storedPrintingOrNull(scryfallId: string | undefined): SQL {
     WHERE ${cardPrinting.scryfallId} = ${scryfallId})`;
 }
 
+// Whether it stored the click. A shop that is not on the list gets none.
 export async function recordShopClick(
   db: Db,
   { slug, page, scryfallId }: ShopClick,
-): Promise<void> {
-  await db.execute(sql`INSERT INTO ${shopClick} (shop_id, scryfall_id, page)
+): Promise<boolean> {
+  const stored = await rows(
+    db,
+    sql`INSERT INTO ${shopClick} (shop_id, scryfall_id, page)
     SELECT counted.id, ${storedPrintingOrNull(scryfallId)}, ${isClickPage(page) ? page : null}
     FROM ${countedShops()} AS counted
-    WHERE counted.slug = ${slug}`);
+    WHERE counted.slug = ${slug}
+    RETURNING 1`,
+  );
+  return stored.length > 0;
 }

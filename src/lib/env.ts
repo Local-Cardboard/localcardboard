@@ -15,9 +15,9 @@ export function getDatabaseUrl(env: Record<string, string | undefined> = process
   return result.data;
 }
 
-const DEFAULT_POOL_MAX = 10;
+const DEFAULT_POOL_MAX = 1;
 
-// How many connections the app's main pool may open. Unset, it opens up to 10.
+// The shop link and commands use the main pool (decision 164).
 export function getDatabasePoolMax(env: Record<string, string | undefined> = process.env): number {
   const value = env.DATABASE_POOL_MAX;
   if (value === undefined) return DEFAULT_POOL_MAX;

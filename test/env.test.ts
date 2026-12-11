@@ -19,8 +19,8 @@ describe("getDatabaseUrl", () => {
 });
 
 describe("getDatabasePoolMax", () => {
-  it("opens up to 10 connections when unset", () => {
-    expect(getDatabasePoolMax({})).toBe(10);
+  it("opens one connection when unset", () => {
+    expect(getDatabasePoolMax({})).toBe(1);
   });
 
   it("returns a size from 1 to 50", () => {
