@@ -1,6 +1,9 @@
 export interface Answer {
   response: Response;
   late: boolean;
+  // The shop link forwarded the player but couldn't store the click. The log line says so,
+  // so every lost click is counted.
+  clickLost?: true;
 }
 
 export function logged(
@@ -10,13 +13,13 @@ export function logged(
   return async (request) => {
     const time = new Date().toISOString();
     const start = performance.now();
-    const log = (status: number, late: boolean) => {
+    const log = (status: number, late: boolean, clickLost?: true) => {
       const ms = Math.round(performance.now() - start);
-      process.stdout.write(`${JSON.stringify({ time, route, status, ms, late })}\n`);
+      process.stdout.write(`${JSON.stringify({ time, route, status, ms, late, clickLost })}\n`);
     };
     try {
-      const { response, late } = await handle(request);
-      log(response.status, late);
+      const { response, late, clickLost } = await handle(request);
+      log(response.status, late, clickLost);
       return response;
     } catch (error) {
       log(500, false);

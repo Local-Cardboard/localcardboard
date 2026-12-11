@@ -15,9 +15,11 @@ export function getDatabaseUrl(env: Record<string, string | undefined> = process
   return result.data;
 }
 
-const DEFAULT_POOL_MAX = 10;
+// The main pool serves only light reads: the shop link, its click and /api/shops. On the
+// rehearsal box it never held more than 3 at once (decision 164).
+const DEFAULT_POOL_MAX = 3;
 
-// How many connections the app's main pool may open. Unset, it opens up to 10.
+// How many connections the app's main pool may open. Unset, it opens up to 3.
 export function getDatabasePoolMax(env: Record<string, string | undefined> = process.env): number {
   const value = env.DATABASE_POOL_MAX;
   if (value === undefined) return DEFAULT_POOL_MAX;

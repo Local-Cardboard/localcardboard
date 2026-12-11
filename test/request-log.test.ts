@@ -62,6 +62,29 @@ describe("logged", () => {
     expect(lines()).toEqual([expect.objectContaining({ status: 200, late })]);
   });
 
+  it("counts a lost click on the line, and leaves the field out of every other line", async () => {
+    const lost = logged(
+      "/api/go",
+      answerAfter(2, () => ({
+        response: new Response(null, { status: 302 }),
+        late: false,
+        clickLost: true,
+      })),
+    );
+    const stored = logged(
+      "/api/go",
+      answerAfter(2, () => ({ response: new Response(null, { status: 302 }), late: false })),
+    );
+
+    await lost(request("/api/go"));
+    await stored(request("/api/go"));
+
+    expect(lines()).toEqual([
+      { time: START, route: "/api/go", status: 302, ms: 2, late: false, clickLost: true },
+      { time: "2026-12-10T18:00:00.002Z", route: "/api/go", status: 302, ms: 2, late: false },
+    ]);
+  });
+
   it("logs a handler that throws as status 500, and passes the error on to Next", async () => {
     const broke = new Error("the database went away");
     const handle = logged(

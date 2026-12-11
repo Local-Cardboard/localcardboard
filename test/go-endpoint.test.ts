@@ -47,12 +47,13 @@ const request = (search: string, { method = "GET", headers = {} }: Asked = {}) =
   });
 
 async function go(search: string, asked: Asked = {}, db: Db = database.db, timeLimitMs?: number) {
-  const { response, late } = await answerGo(db, request(search, asked), { timeLimitMs });
+  const { response, late, clickLost } = await answerGo(db, request(search, asked), { timeLimitMs });
   return {
     status: response.status,
     location: response.headers.get("Location"),
     caching: response.headers.get("Cache-Control"),
     late,
+    clickLost,
   };
 }
 
@@ -198,26 +199,30 @@ describe("GET /api/go", () => {
     expect(await clicks()).toEqual([]);
   });
 
-  it("still forwards the player when the count write fails", async () => {
+  it("still forwards the player when the count write fails, and says the click was lost", async () => {
     await database.db.transaction(
       async (tx) => {
-        expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual(
-          forwarded("test-downtown"),
-        );
+        expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual({
+          ...forwarded("test-downtown"),
+          clickLost: true,
+        });
         expect(await clicks(tx)).toEqual([]);
       },
       { accessMode: "read only" },
     );
   });
 
-  it("forwards the player, counts nothing and frees its connection when the count write runs out of time", async () => {
+  it("forwards the player, says the click was lost and frees its connection when the count write runs out of time", async () => {
     await database.rows(sql`CREATE FUNCTION cancel_click() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout'
         USING ERRCODE = 'query_canceled'; END $$`);
     await database.rows(sql`CREATE TRIGGER cancel_click BEFORE INSERT ON shop_click
       FOR EACH ROW EXECUTE FUNCTION cancel_click()`);
     try {
-      expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+      expect(await go("?shop=test-downtown&from=search")).toEqual({
+        ...forwarded("test-downtown"),
+        clickLost: true,
+      });
     } finally {
       await database.rows(sql`DROP FUNCTION cancel_click() CASCADE`);
     }
