@@ -114,7 +114,7 @@ Pilot cost for the first plan's size, checked Oct 27, 2026 ([Vultr pricing](http
 | Domain (already owned) | paid |
 | **Total** | **about $28.80** |
 
-On this size, Postgres CPU is the limit. Deck checks, searches and name suggestions each read through a pool of 2 connections of their own, so a flood of one kind answers busy or timed out while a shop link still forwards the player within its 1 s limit ([decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md)).
+On this size, Postgres CPU is the limit. Deck checks, searches and name suggestions each get 2 connections. Shop links, shop lists, Moxfield pacing and health checks each get 1 by default. A shop link has 1 s to forward the player. It can start even when shop lists are waiting. The site can also share a Moxfield pause while both deck connections are busy ([decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md)).
 
 Scale up only when testing or traffic calls for it, cheapest first:
 
