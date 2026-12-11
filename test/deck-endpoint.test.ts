@@ -96,7 +96,7 @@ async function post(
   body: BodyInit,
   { db = database.db as Db, search = "", timeLimitMs = 5_000 } = {},
 ) {
-  const { response, late } = await answerDeck(db, request(body, `${ADDRESS}${search}`), {
+  const { response, late } = await answerDeck(() => db, request(body, `${ADDRESS}${search}`), {
     timeLimitMs,
     endpoint: standIn.endpoint,
   });
@@ -530,7 +530,9 @@ describe("POST /api/deck with a Moxfield link", () => {
       body: json({ link: DECK_LINK }),
       signal: leaving.signal,
     });
-    const { response } = await answerDeck(database.db, aborted, { endpoint: standIn.endpoint });
+    const { response } = await answerDeck(() => database.db, aborted, {
+      endpoint: standIn.endpoint,
+    });
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({
       refusal: "aborted",
@@ -557,7 +559,7 @@ describe("POST /api/deck with a Moxfield link", () => {
   it("after Moxfield's trouble, answers a link 503 with Retry-After in seconds, asking Moxfield nothing", async () => {
     standIn.answer(500, {});
     expect((await post(json({ link: DECK_LINK }))).status).toBe(502);
-    const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+    const { response } = await answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
       endpoint: standIn.endpoint,
     });
     expect(response.status).toBe(503);
@@ -587,7 +589,7 @@ describe("POST /api/deck with a Moxfield link", () => {
     "when Moxfield answers $moxfield, answers that first link 503 with Retry-After $retryAfter",
     async ({ answers, sent, retryAfter }) => {
       standIn.answer(answers, {}, sent);
-      const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+      const { response } = await answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
         endpoint: standIn.endpoint,
       });
       expect(response.status).toBe(503);
@@ -620,7 +622,7 @@ describe("POST /api/deck through the request log", () => {
     ];
     try {
       const handle = logged("/api/deck", (each) =>
-        answerDeck(db, each, { endpoint: standIn.endpoint }),
+        answerDeck(() => db, each, { endpoint: standIn.endpoint }),
       );
       const statuses = [];
       for (const each of asked) statuses.push((await handle(each)).status);
@@ -725,7 +727,7 @@ describe("POST /api/deck with every slot taken", () => {
   it("tells the next check busy at once, no-store with Retry-After, and starts no transaction for it", async () => {
     const { pool, free } = await holdSlots(SLOTS);
     try {
-      const asked = answerDeck(pool.db, request(json({ list: LIST })));
+      const asked = answerDeck(() => pool.db, request(json({ list: LIST })));
       const startedOne = pool.startedAll(SLOTS + 1).then(() => "started a transaction");
       const busy = await Promise.race([asked, startedOne]);
       if (typeof busy === "string") throw new Error(busy);
@@ -752,7 +754,7 @@ describe("POST /api/deck with every slot taken", () => {
       { highWaterMark: 0 },
     );
     try {
-      const { response } = await answerDeck(pool.db, request(endless));
+      const { response } = await answerDeck(() => pool.db, request(endless));
       expect(response.status).toBe(503);
       expect(response.headers.get("Retry-After")).toBe("1");
       expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
@@ -766,7 +768,7 @@ describe("POST /api/deck with every slot taken", () => {
     standIn.answer(200, linkedDeck);
     const { free } = await holdSlots(SLOTS);
     try {
-      const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
+      const { response } = await answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
         endpoint: standIn.endpoint,
       });
       expect(standIn.asked).toEqual([]);
@@ -785,7 +787,7 @@ describe("POST /api/deck with every slot taken", () => {
     const first = await holdSlots(SLOTS - 1);
     let last: Awaited<ReturnType<typeof holdSlots>> | undefined;
     try {
-      const linked = answerDeck(database.db, request(json({ link: DECK_LINK })), {
+      const linked = answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
         endpoint: standIn.endpoint,
       });
       await moxfield.reached;
@@ -807,7 +809,7 @@ describe("POST /api/deck with every slot taken", () => {
     const moxfield = standIn.hold();
     const { free } = await holdSlots(SLOTS - 1);
     try {
-      const linked = answerDeck(database.db, request(json({ link: DECK_LINK })), {
+      const linked = answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
         endpoint: standIn.endpoint,
       });
       await moxfield.reached;

@@ -133,7 +133,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         () => [deckPost(), deckPost()],
         async () => {
           await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
-          link = answerDeck(getDb("deck"), request, { endpoint: standIn.endpoint });
+          link = answerDeck(getDb, request, { endpoint: standIn.endpoint });
           await vi.waitFor(async () => {
             expect(
               await database.rows(

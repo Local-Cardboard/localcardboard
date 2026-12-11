@@ -152,7 +152,7 @@ export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true 
 }
 
 export async function answerDeck(
-  db: Db,
+  dbFor: (pool: "deck" | "moxfield") => Db,
   request: Request,
   { timeLimitMs, endpoint }: { timeLimitMs?: number; endpoint?: LoopbackEndpoint } = {},
 ): Promise<Answer> {
@@ -185,14 +185,17 @@ export async function answerDeck(
     if (!pasted.ok) return badRequest(pasted.message);
     deck = pasted.deck;
   } else if (link !== undefined && list === undefined) {
-    const read = await getMoxfieldDeck(db, link, { signal: request.signal, endpoint });
+    const read = await getMoxfieldDeck(dbFor("moxfield"), link, {
+      signal: request.signal,
+      endpoint,
+    });
     if (!read.ok) return moxfieldRefusal(read);
     deck = read.deck;
   } else {
     return badRequest("The deck check's body holds either a list or a link");
   }
   const include = new Set(asked.data.include);
-  const check = await checkInSlot(db, deck, { include, mode, area, timeLimitMs });
+  const check = await checkInSlot(dbFor("deck"), deck, { include, mode, area, timeLimitMs });
   if (check === "busy") return busyAnswer();
   if (!check.ok) {
     const message = "The deck check took longer than its time limit";

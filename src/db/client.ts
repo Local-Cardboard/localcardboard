@@ -23,10 +23,12 @@ const POOL_SIZES = {
   // The health route runs one set of checks at a time. Its own pool keeps a busy site
   // from reading as down.
   health: 1,
+  shops: 1,
+  // A pause must reach other processes even when both deck connections are busy.
+  moxfield: 1,
 };
 
-// "main" serves the light reads (the shop link, its click and /api/shops) and the
-// commands. DATABASE_POOL_MAX sets its size.
+// On the site only the shop link and its click use "main".
 export type PoolName = "main" | keyof typeof POOL_SIZES;
 
 const pools = new Map<PoolName, Db>();
@@ -34,6 +36,8 @@ const pools = new Map<PoolName, Db>();
 function openPool(name: PoolName): Db {
   const client = postgres(getDatabaseUrl(), {
     max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],
+    // A batch of shop lists keeps Node busy formatting replies while shop links wait.
+    max_pipeline: name === "shops" ? 1 : undefined,
     idle_timeout: IDLE_TIMEOUT_SECONDS,
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
