@@ -5,6 +5,7 @@
 - Obtain stock only through routes the shop agreed to. Never scrape TCGplayer, Shopify or any storefront.
 - `data/shops.json` holds public shop details only, with Magic events only. Change it through a PR and load it with `npm run import:shops`. Keep outreach notes and private contacts in the shop tracker.
 - After running `import:shops` by hand, read its warnings. It loads the whole file even when a shop loses its hours, weekly events or listing. To undo an unintended loss, load the last good file.
+- After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
 - Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them.
 - Keep shop API keys and the database URL in server environment variables, never in the repository.
 
