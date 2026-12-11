@@ -16,7 +16,11 @@ import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
 const CLIENT_LEFT = 499;
-const SLOTS = 40;
+// The deck pool runs 2 checks at a time. With deck checks and searches flooding together,
+// the rehearsal box finished about 7 checks of 1,000 cards a second, so the last of 16
+// places waits about 2.3 s, under half the 5 s time limit. A check past them answers busy
+// at once, instead of waiting until it runs out of time (decision 164).
+const SLOTS = 16;
 
 const KEY = Symbol.for("localcardboard.deckSlots");
 type WithSlots = typeof globalThis & { [KEY]?: { taken: number } };
@@ -99,6 +103,13 @@ const answer = (status: number, body: unknown, late = false): Answer => ({
 
 const badRequest = (message: string) => answer(400, { refusal: "bad-request", message });
 
+function busyAnswer(): Answer {
+  const message = "Too many deck checks are waiting: try again in a second";
+  const busy = answer(503, { refusal: "busy", message });
+  busy.response.headers.set("Retry-After", "1");
+  return busy;
+}
+
 const MOXFIELD_STATUS = {
   "not-found-or-private": 404,
   private: 404,
@@ -148,6 +159,9 @@ export async function answerDeck(
   if (new URL(request.url).search !== "") {
     return badRequest("The deck check takes nothing in its address: send the area in the body");
   }
+  // A full line answers busy before the body is read. Reading and parsing a long paste
+  // takes the site's one thread, which the shop link needs too (decision 164).
+  if (processWideSlots().taken >= SLOTS) return busyAnswer();
   const body = await readJsonBody(request);
   if (body.kind === "left") {
     // 499 is the status nginx logs for a client that closed its request. It is
@@ -179,12 +193,7 @@ export async function answerDeck(
   }
   const include = new Set(asked.data.include);
   const check = await checkInSlot(db, deck, { include, mode, area, timeLimitMs });
-  if (check === "busy") {
-    const message = "Too many deck checks are waiting: try again in a second";
-    const busy = answer(503, { refusal: "busy", message });
-    busy.response.headers.set("Retry-After", "1");
-    return busy;
-  }
+  if (check === "busy") return busyAnswer();
   if (!check.ok) {
     const message = "The deck check took longer than its time limit";
     return answer(503, { refusal: check.refusal, message }, true);

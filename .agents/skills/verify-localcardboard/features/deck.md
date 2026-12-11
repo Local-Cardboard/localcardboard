@@ -17,7 +17,7 @@ A player brings a deck list, pasted as text, read from a saved Moxfield deck or 
 - `deck-route` answers a pasted deck list posted as JSON to `/api/deck`, with the search area in the body, never kept.
 - `deck-route-refused` refuses a body over 200,000 bytes with 413, and a wrong body or any query string with 400.
 - `deck-route-left` logs a post whose player left before sending the whole body as 499, not 500, and prints no error.
-- `deck-route-busy` answers `busy` with 503 at once while 40 deck checks run or wait, with `Retry-After: 1` and `no-store`.
+- `deck-route-busy` answers `busy` with 503 at once while 16 deck checks run or wait, before it reads the body, with `Retry-After: 1` and `no-store` (decision 164).
 - `deck-route-link-refused` answers a body with both `list` and `link`, or neither, or a link that is not a Moxfield deck's, with 400. A private or missing deck gets 404. Moxfield busy, paused or no `MOXFIELD_USER_AGENT` gets 503, with `Retry-After` when the pause has an end. Any other Moxfield trouble gets 502. Each holds the plain reason and `no-store`.
 
 ## How to get to it (user POV)
@@ -62,7 +62,7 @@ Preconditions:
 ## Gotchas
 
 - A pasted printing is written `(DMR) 45`, with the collector number after the bracket. `(dmr 45)` reads as part of the name and gives `not found`.
-- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. `--link` and `link` call Moxfield with the issued user-agent, at most one call a second for the whole site ([data sources](../../../../docs/agents/data-sources.md)). A link waits for Moxfield before it takes one of the 40 deck check places.
+- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. `--link` and `link` call Moxfield with the issued user-agent, at most one call a second for the whole site ([data sources](../../../../docs/agents/data-sources.md)). A link waits for Moxfield before it takes one of the 16 deck check places. When all 16 are taken as it arrives, it answers busy without calling Moxfield.
 - No link, deck ID or deck is logged or kept. The request log holds only the route, the status, the time taken and whether it was late.
 - `--parse-only` prints the counted entries without checking stock or opening the database.
 - Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.

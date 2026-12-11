@@ -687,7 +687,7 @@ describe("POST /api/deck through the request log", () => {
 });
 
 describe("POST /api/deck with every slot taken", () => {
-  const SLOTS = 40;
+  const SLOTS = 16;
 
   function heldPool() {
     let failHeld!: () => void;
@@ -740,20 +740,65 @@ describe("POST /api/deck with every slot taken", () => {
     expect((await post(json({ list: LIST }))).status).toBe(200);
   });
 
-  it("lets a link wait for Moxfield holding no slot, and tells it busy only at the check", async () => {
+  it("tells a check busy before reading its body, so a body that never ends still gets an answer", async () => {
+    const { pool, free } = await holdSlots(SLOTS);
+    let pulled = false;
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          pulled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    try {
+      const { response } = await answerDeck(pool.db, request(endless));
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe("1");
+      expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+      expect(pulled).toBe(false);
+    } finally {
+      await free();
+    }
+  });
+
+  it("tells a link busy before asking Moxfield", async () => {
     standIn.answer(200, linkedDeck);
     const { free } = await holdSlots(SLOTS);
     try {
       const { response } = await answerDeck(database.db, request(json({ link: DECK_LINK })), {
         endpoint: standIn.endpoint,
       });
-      expect(standIn.asked).toEqual([ASKED_DECK]);
+      expect(standIn.asked).toEqual([]);
       expect(response.status).toBe(503);
       expect(response.headers.get("Cache-Control")).toBe("no-store");
       expect(response.headers.get("Retry-After")).toBe("1");
       expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
     } finally {
       await free();
+    }
+  });
+
+  it("lets a link wait for Moxfield holding no slot, and tells it busy if the line filled meanwhile", async () => {
+    standIn.answer(200, linkedDeck);
+    const moxfield = standIn.hold();
+    const first = await holdSlots(SLOTS - 1);
+    let last: Awaited<ReturnType<typeof holdSlots>> | undefined;
+    try {
+      const linked = answerDeck(database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+      await moxfield.reached;
+      last = await holdSlots(1);
+      moxfield.release();
+      const { response } = await linked;
+      expect(standIn.asked).toEqual([ASKED_DECK]);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+    } finally {
+      moxfield.release();
+      await last?.free();
+      await first.free();
     }
   });
 
