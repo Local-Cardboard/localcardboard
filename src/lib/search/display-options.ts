@@ -155,6 +155,7 @@ function listedValue(word: string, value: string): string {
 
 // The search with the display option set: its first term outside brackets rewritten,
 // every other term for it deleted, or the term added at the end.
+// @internal Tests set display options with it; no page does yet.
 export function setDisplayOption(text: string, word: string, value: string): string {
   const canonical = listedValue(word, value);
   const reading = readSyntax(text);

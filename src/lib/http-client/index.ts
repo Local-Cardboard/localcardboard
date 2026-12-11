@@ -50,6 +50,7 @@ type Network =
 export type HttpClientOptions = Network & {
   sleep?: (ms: number) => Promise<void>;
   maxRetries?: number;
+  allowUrl?: (url: string) => boolean;
 };
 
 type Sent = { response: Response } | { error: unknown };
@@ -68,7 +69,7 @@ export interface HttpClient {
 }
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
-  const { fetch: fake, scryfallStandIn } = options;
+  const { fetch: fake, scryfallStandIn, allowUrl } = options;
   const real = !fake && !scryfallStandIn;
   const pace = real ? scryfallPace : options.scryfallPace;
   const sleep = options.sleep ?? ((ms: number) => delay(ms));
@@ -95,6 +96,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops = 0,
   ): Promise<Response> {
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
+    if (allowUrl && !allowUrl(url)) throw new Error(`${url}: blocked by allowed host check`);
     const scryfall = isScryfall(url);
     if (real && scryfall && refusesScryfall()) throw new Error(TEST_REFUSAL);
     if (stoppedBy429)

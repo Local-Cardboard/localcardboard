@@ -91,10 +91,16 @@ const TRANSPORTS: Record<string, ImportBans[]> = {
 };
 
 const DEV_HTTP_SERVERS = ["src/tools/dev-assets-server.ts"];
-const NON_HTTP_NETWORK_IMPORTS: ImportBans = {
-  paths: NETWORK_IMPORTS.paths.filter(
-    (entry) => entry.name !== "http" && entry.name !== "node:http",
-  ),
+const HTTP_CLIENT_NAMES = ["default", "Agent", "ClientRequest", "get", "globalAgent", "request"];
+const NON_HTTP_SERVER_IMPORTS: ImportBans = {
+  paths: [
+    ...NETWORK_IMPORTS.paths.filter((entry) => entry.name !== "http" && entry.name !== "node:http"),
+    ...["http", "node:http"].map((name) => ({
+      name,
+      importNames: HTTP_CLIENT_NAMES,
+      message: NETWORK_MESSAGE,
+    })),
+  ],
   patterns: NETWORK_IMPORTS.patterns,
 };
 
@@ -305,7 +311,7 @@ export default defineConfig({
     {
       files: DEV_HTTP_SERVERS,
       rules: {
-        "no-restricted-imports": restrictedImports(NON_HTTP_NETWORK_IMPORTS, MOXFIELD_IMPORTS),
+        "no-restricted-imports": restrictedImports(NON_HTTP_SERVER_IMPORTS, MOXFIELD_IMPORTS),
       },
     },
     {

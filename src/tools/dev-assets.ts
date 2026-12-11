@@ -3,19 +3,19 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
+import { nameLettersAsRead } from "@/db/fold";
 import { printingMarketPrices, type PrintingMarketPrices } from "@/db/prices";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardSet } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
+import { isCurrent } from "@/db/search/set-lookup";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
 import type { HttpClient } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { isStorableText } from "@/lib/parse";
 import { isScryfallId } from "@/lib/scryfall/shapes";
-import { setDisplayOption } from "@/lib/search/display-options";
-import { readSyntax, unpairedBracket } from "@/lib/search/reader";
 
 export const IMAGE_SIZES = ["thumb", "grid", "display"] as const;
 export type ImageSize = (typeof IMAGE_SIZES)[number];
@@ -167,9 +167,12 @@ function parseLimit(raw: string | null, fallback: number): number | { error: str
   return value;
 }
 
-function withUnstocked(query: string): string {
-  if (unpairedBracket(readSyntax(query)) === "(") return query;
-  return setDisplayOption(query, "include", "unstocked");
+function foldedNameText(value: string): string {
+  return nameLettersAsRead(value)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 }
 
 const PRINTING_SELECT = sql`
@@ -215,14 +218,25 @@ async function fetchPrintingRowBySetNumber(
 ): Promise<PrintingRow[]> {
   const normalizedSet = setCode.trim().toLowerCase();
   const normalizedNumber = collectorNumber.trim();
+  const currentSet = isCurrent(cardSet);
+  const currentSetId = sql`(
+    SELECT ${cardSet.scryfallId} FROM ${cardSet}
+    WHERE ${currentSet} AND ${cardSet.code} = ${normalizedSet}
+    LIMIT 1
+  )`;
   return rows<PrintingRow>(
     db,
     sql`
       ${PRINTING_SELECT}
-      WHERE lower(${cardPrinting.setCode}) = ${normalizedSet}
+      WHERE ${cardPrinting.setCode} = ${normalizedSet}
         AND lower(${cardPrinting.collectorNumber}) = lower(${normalizedNumber})
         AND ${isShown}
-      ORDER BY (${cardPrinting.lang} = 'en') DESC, ${cardPrinting.releasedAt} DESC, ${cardPrinting.scryfallId} ASC
+      ORDER BY
+        (${cardPrinting.setId} = ${currentSetId}) DESC NULLS LAST,
+        (${cardPrinting.collectorNumber} = ${normalizedNumber}) DESC,
+        (${cardPrinting.lang} = 'en') DESC,
+        ${cardPrinting.releasedAt} DESC,
+        ${cardPrinting.scryfallId} ASC
       LIMIT 1
     `,
   );
@@ -234,6 +248,9 @@ async function findPrintingsByName(
   limit: number,
 ): Promise<{ total: number; ids: string[] }> {
   const holdsName = `%${name.replace(/[\\%_]/g, "\\$&")}%`;
+  const folded = foldedNameText(name);
+  const foldedFilter =
+    folded.length >= 3 ? sql` AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`}` : sql``;
   const found = await rows<{ scryfall_id: string; total: number }>(
     db,
     sql`
@@ -255,7 +272,7 @@ async function findPrintingsByName(
             ${cardPrinting.lang} = 'en' AS english,
             ${cardPrinting.releasedAt} AS released_at
           FROM ${cardPrinting}
-          WHERE ${isShown} AND ${cardPrinting.name} ILIKE ${holdsName} ESCAPE '\\'
+          WHERE ${isShown}${foldedFilter} AND ${cardPrinting.name} ILIKE ${holdsName} ESCAPE '\\'
         ) printing
         ORDER BY card_key, closeness, extra, english DESC, released_at DESC, scryfall_id
       )
@@ -320,14 +337,18 @@ function isMissingFile(error: unknown): boolean {
 
 class UpstreamError extends Error {}
 
+const WEBP_CHUNKS = new Set(["VP8 ", "VP8L", "VP8X"]);
+
 function isWebp(contentType: string | null, bytes: Buffer): boolean {
   const mediaType = contentType?.split(";")[0]?.trim().toLowerCase();
-  return (
-    mediaType === "image/webp" &&
-    bytes.length >= 12 &&
-    bytes.toString("latin1", 0, 4) === "RIFF" &&
-    bytes.toString("latin1", 8, 12) === "WEBP"
-  );
+  if (mediaType !== "image/webp" || bytes.length < 20) return false;
+  if (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP") {
+    return false;
+  }
+  if (bytes.readUInt32LE(4) !== bytes.length - 8) return false;
+  if (!WEBP_CHUNKS.has(bytes.toString("latin1", 12, 16))) return false;
+  const chunkSize = bytes.readUInt32LE(16);
+  return chunkSize > 0 && 20 + chunkSize <= bytes.length;
 }
 
 async function downloadWebp(client: HttpClient, url: string): Promise<Buffer> {
@@ -335,6 +356,14 @@ async function downloadWebp(client: HttpClient, url: string): Promise<Buffer> {
   let bytes: Buffer;
   try {
     response = await client.getResponse(url, "image/webp");
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw new Error(`${url}: HTTP ${response.status}, expected 200`);
+    }
+    if (response.url && !isScryfall(response.url)) {
+      await response.body?.cancel();
+      throw new Error(`${response.url}: redirected outside Scryfall`);
+    }
     bytes = Buffer.from(await response.arrayBuffer());
   } catch (error) {
     throw new UpstreamError(errorMessage(error));
@@ -428,9 +457,10 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
       const limit = parseLimit(params.get("limit"), DEFAULT_SEARCH_LIMIT);
       if (typeof limit !== "number") return jsonResponse(limit, 400);
       const result = await search(db, {
-        text: withUnstocked(q),
+        text: q,
         page: 1,
         pageSize: limit,
+        includeUnstocked: true,
       });
       if (!result.ok) return jsonResponse({ error: result.message }, 400);
       const ids = result.cards.map((card) => card.printing.scryfallId);
@@ -488,7 +518,7 @@ export function createDevAssetsHandler({ db, createClient, cacheDir }: DevAssets
       status: 200,
       headers: {
         "Content-Type": "image/webp",
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": "no-store",
         "X-Image-Cache": hit ? "hit" : "miss",
       },
     });

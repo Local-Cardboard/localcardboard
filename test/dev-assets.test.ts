@@ -8,7 +8,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { createHttpClient } from "@/lib/http-client";
-import type { ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { createDevAssetsHandler, type DevPrinting } from "@/tools/dev-assets";
 import { createDevAssetsServer } from "@/tools/dev-assets-server";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
@@ -18,6 +18,7 @@ import {
   layoutLines,
   loadPrices,
   loadPrintings,
+  loadSets,
   markMissing,
   printingId,
   searchLine,
@@ -89,6 +90,41 @@ const ACH_HANS_LINE = namedLine(906, '"Ach! Hans, Run!"', 5);
 const ERASE_LINE = namedLine(907, "Erase (Not the Urza's Legacy One)", 6);
 const VERSIONED_LINE = namedLine(908, "Versioned Card", 7);
 const VERSIONED_ID = (JSON.parse(VERSIONED_LINE) as { id: string }).id;
+const OLD_TRK_SET_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const CURRENT_TRK_SET_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+const OLD_TRK_LINE = editedLine(searchLine("Shock"), 911, {
+  name: "Old Reused Set Printing",
+  set: "trk",
+  set_id: OLD_TRK_SET_ID,
+  collector_number: "3",
+  released_at: "2026-12-01",
+});
+const CURRENT_TRK_LINE = editedLine(searchLine("Shock"), 912, {
+  name: "Current Reused Set Printing",
+  set: "trk",
+  set_id: CURRENT_TRK_SET_ID,
+  collector_number: "3",
+  released_at: "2025-01-01",
+});
+const CURRENT_TRK_ID = (JSON.parse(CURRENT_TRK_LINE) as { id: string }).id;
+const TRK_SETS = [
+  JSON.stringify({
+    id: OLD_TRK_SET_ID,
+    code: "trk",
+    name: "Old TRK",
+    set_type: "expansion",
+    icon_svg_uri: "https://svgs.scryfall.io/sets/trk.svg",
+    digital: false,
+  }),
+  JSON.stringify({
+    id: CURRENT_TRK_SET_ID,
+    code: "trk",
+    name: "Current TRK",
+    set_type: "expansion",
+    icon_svg_uri: "https://svgs.scryfall.io/sets/trk.svg",
+    digital: false,
+  }),
+];
 
 const BOLT_M11_ID = printingId("Lightning Bolt", "m11");
 const BOLT_LEA_ID = printingId("Lightning Bolt", "lea");
@@ -117,7 +153,14 @@ beforeAll(async () => {
     ACH_HANS_LINE,
     ERASE_LINE,
     VERSIONED_LINE,
+    OLD_TRK_LINE,
+    CURRENT_TRK_LINE,
   ]);
+  await loadSets(database, [TRK_SETS[0]!]);
+  await database.rows(
+    sql`UPDATE card_set SET missing_since = now() WHERE scryfall_id = ${OLD_TRK_SET_ID}::uuid`,
+  );
+  await loadSets(database, [TRK_SETS[1]!]);
   await markMissing(database, [MISSING_ID]);
   await loadPrices(database, [
     { scryfallId: BOLT_M11_ID, finish: "nonfoil", price: "1.25" },
@@ -142,7 +185,12 @@ const noNetwork: typeof fetch = async () => {
 
 function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: ScryfallPace) {
   const createClient = () =>
-    createHttpClient({ fetch: fakeFetch, sleep: async () => {}, scryfallPace });
+    createHttpClient({
+      fetch: fakeFetch,
+      sleep: async () => {},
+      scryfallPace,
+      allowUrl: isScryfall,
+    });
   return createDevAssetsHandler({ db: database.db, createClient, cacheDir });
 }
 
@@ -155,7 +203,22 @@ function requestedUrl(input: Parameters<typeof fetch>[0]): string {
 }
 
 function webp(label: string): Buffer {
-  return Buffer.from(`RIFF\x10\x00\x00\x00WEBPVP8 ${label}`);
+  const vp8l = Buffer.from([0x2f, 0x00, 0x00, 0x00, 0x10, 0x88, 0x88, 0x08, 0x00, 0x00]);
+  const tag = Buffer.from(label, "utf8");
+  const pad = tag.length % 2;
+  const payloadSize = 4 + 8 + vp8l.length + 8 + tag.length + pad;
+  const out = Buffer.alloc(8 + payloadSize);
+  out.write("RIFF", 0, "latin1");
+  out.writeUInt32LE(payloadSize, 4);
+  out.write("WEBP", 8, "latin1");
+  out.write("VP8L", 12, "latin1");
+  out.writeUInt32LE(vp8l.length, 16);
+  vp8l.copy(out, 20);
+  const tagOffset = 20 + vp8l.length;
+  out.write("META", tagOffset, "latin1");
+  out.writeUInt32LE(tag.length, tagOffset + 4);
+  tag.copy(out, tagOffset + 8);
+  return out;
 }
 
 function webpResponse(bytes: Buffer): Response {
@@ -215,6 +278,11 @@ describe("dev card asset server", () => {
     const bySetBody = await readJson<{ count: number; printings: DevPrinting[] }>(bySet);
     expect(bySetBody.printings.map((p) => p.scryfallId)).toEqual([BOLT_LEA_ID]);
 
+    const reusedSet = await handle(new Request("http://127.0.0.1:3011/printings?set=TRK&number=3"));
+    expect(reusedSet.status).toBe(200);
+    const reusedSetBody = await readJson<{ count: number; printings: DevPrinting[] }>(reusedSet);
+    expect(reusedSetBody.printings.map((p) => p.scryfallId)).toEqual([CURRENT_TRK_ID]);
+
     const byName = await handle(new Request("http://127.0.0.1:3011/printings?name=Shock"));
     expect(byName.status).toBe(200);
     const byNameBody = await readJson<{ count: number; printings: DevPrinting[] }>(byName);
@@ -261,8 +329,12 @@ describe("dev card asset server", () => {
   });
 
   it("fetches a WebP image once through HttpClient, caches it on disk, and coalesces concurrent requests", async () => {
-    const webpBytes = Buffer.from("RIFF\x12\x00\x00\x00WEBPVP8 fake");
+    const webpBytes = webp("bolt-display");
     const calls: { url: string; accept: string | null }[] = [];
+    let notifyFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      notifyFetchStarted = resolve;
+    });
     let releaseFetch!: () => void;
     const fetchReady = new Promise<void>((resolve) => {
       releaseFetch = resolve;
@@ -271,22 +343,27 @@ describe("dev card asset server", () => {
     const handle = makeHandler(async (input, init) => {
       const headers = new Headers(init?.headers);
       calls.push({ url: requestedUrl(input), accept: headers.get("accept") });
+      notifyFetchStarted();
       await fetchReady;
       return webpResponse(webpBytes);
     });
 
     const url = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/display.webp`;
     const first = handle(new Request(url));
+    await fetchStarted;
     const concurrent = handle(
       new Request(`http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/display.webp`),
     );
+    await new Promise((resolve) => setTimeout(resolve, 25));
     releaseFetch();
 
     const [res1, res2] = await Promise.all([first, concurrent]);
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);
     expect(res1.headers.get("Content-Type")).toBe("image/webp");
+    expect(res1.headers.get("Cache-Control")).toBe("no-store");
     expect(res1.headers.get("X-Image-Cache")).toBe("miss");
+    expect(res2.headers.get("X-Image-Cache")).toBe("miss");
     expect(Buffer.from(await res1.arrayBuffer())).toEqual(webpBytes);
     expect(Buffer.from(await res2.arrayBuffer())).toEqual(webpBytes);
     expect(calls).toHaveLength(1);
@@ -295,13 +372,14 @@ describe("dev card asset server", () => {
 
     const cached = await handle(new Request(url));
     expect(cached.status).toBe(200);
+    expect(cached.headers.get("Cache-Control")).toBe("no-store");
     expect(cached.headers.get("X-Image-Cache")).toBe("hit");
     expect(Buffer.from(await cached.arrayBuffer())).toEqual(webpBytes);
     expect(calls).toHaveLength(1);
   });
 
   it("fetches the back face WebP for a two-image printing", async () => {
-    const backBytes = Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 back");
+    const backBytes = webp("mechtitan-back");
     const urls: string[] = [];
     const handle = makeHandler(async (input) => {
       urls.push(requestedUrl(input));
@@ -373,7 +451,7 @@ describe("dev card asset server", () => {
     });
   });
 
-  it("adds include:unstocked to a q search without breaking include:extras, quotes or brackets", async () => {
+  it("includes unstocked printings in q without altering search length or bracket validation", async () => {
     const handle = makeHandler();
     const ask = async (q: string) => {
       const response = await handle(
@@ -387,10 +465,15 @@ describe("dev card asset server", () => {
       };
     };
 
+    const maxLengthQuery = `"Lightning Bolt"${" ".repeat(1000 - '"Lightning Bolt"'.length - "t:instant".length)}t:instant`;
+    expect(maxLengthQuery).toHaveLength(1000);
+
     expect({
       extras: await ask("treasure include:extras"),
       unclosedQuote: await ask('"Lightning Bolt'),
       unclosedBracket: await ask("(t:instant"),
+      bracketedInclude: await ask('name:"Lightning Bolt" (include:unstocked)'),
+      maxLength: await ask(maxLengthQuery),
     }).toEqual({
       extras: {
         status: 200,
@@ -403,10 +486,20 @@ describe("dev card asset server", () => {
         names: undefined,
         error: expect.stringMatching(/a \( that no \) closes/) as string,
       },
+      bracketedInclude: {
+        status: 400,
+        names: undefined,
+        error: expect.stringMatching(/include:.*inside brackets/) as string,
+      },
+      maxLength: { status: 200, names: ["Lightning Bolt"], error: undefined },
     });
   });
 
-  it("caches no answer that isn't a WebP image, and fetches again next time", async () => {
+  it("caches no invalid, partial, truncated, or off-Scryfall image response", async () => {
+    const good = webp("good");
+    const truncated = good.subarray(0, 22);
+    const badChunk = Buffer.from(good);
+    badChunk.write("JUNK", 12, "latin1");
     const bad = [
       new Response("<html>rate limited</html>", {
         status: 200,
@@ -414,17 +507,44 @@ describe("dev card asset server", () => {
       }),
       new Response(new Uint8Array(), { status: 200, headers: { "Content-Type": "image/webp" } }),
       new Response("GIF89a not a webp", { status: 200, headers: { "Content-Type": "image/webp" } }),
+      new Response(new Uint8Array(good.subarray(0, 12)), {
+        status: 206,
+        headers: { "Content-Type": "image/webp" },
+      }),
+      new Response(new Uint8Array(truncated), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      }),
+      new Response(new Uint8Array(badChunk), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      }),
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://evil.example/card.webp" },
+      }),
     ];
-    const good = webp("good");
-    const handle = makeHandler(async () => bad.shift() ?? webpResponse(good));
+    const requested: string[] = [];
+    const handle = makeHandler(async (input) => {
+      requested.push(requestedUrl(input));
+      return bad.shift() ?? webpResponse(good);
+    });
     const url = `http://127.0.0.1:3011/images/${SHOCK_ID}/thumb.webp`;
 
     const statuses: number[] = [];
-    for (let i = 0; i < 3; i++) statuses.push((await handle(new Request(url))).status);
+    for (let i = 0; i < 7; i++) statuses.push((await handle(new Request(url))).status);
     const filesAfterBad = await readdir(cacheDir);
 
     const fetched = await handle(new Request(url));
-    expect({ statuses, filesAfterBad }).toEqual({ statuses: [502, 502, 502], filesAfterBad: [] });
+    expect({
+      statuses,
+      filesAfterBad,
+      contactedEvil: requested.some((target) => target.includes("evil.example")),
+    }).toEqual({
+      statuses: [502, 502, 502, 502, 502, 502, 502],
+      filesAfterBad: [],
+      contactedEvil: false,
+    });
     expect(fetched.status).toBe(200);
     expect(fetched.headers.get("X-Image-Cache")).toBe("miss");
     expect(Buffer.from(await fetched.arrayBuffer())).toEqual(good);

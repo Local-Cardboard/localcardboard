@@ -86,7 +86,10 @@ const METRES_PER_MILE = 1609.344;
 const FINISH_BIT: Record<string, number> = { nonfoil: 1, foil: 2, etched: 4 };
 const KEPT_WARNING_WORD = "shop";
 
-type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & { area?: Area };
+type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & {
+  area?: Area;
+  includeUnstocked?: boolean;
+};
 
 export async function searchWithDaemon(
   daemon: SearchDaemon,
@@ -138,7 +141,7 @@ class Query {
     this.today = dayOfIso(tables.dateFormat.format(new Date()));
   }
 
-  async run({ text, page, pageSize }: Page): Promise<SearchResult> {
+  async run({ text, page, pageSize, includeUnstocked }: Page): Promise<SearchResult> {
     const read = readText(text);
     if (!("reading" in read)) return read;
     const { reading, displayOptions } = read;
@@ -166,7 +169,7 @@ class Query {
         order: displayOptions.order,
         desc: displayOptions.direction === "desc",
         ...(displayOptions.prefer !== undefined && { prefer: displayOptions.prefer }),
-        unstocked: displayOptions.unstockedShown,
+        unstocked: Boolean(includeUnstocked) || displayOptions.unstockedShown,
         page,
         pageSize,
         ...(area && { area: { lat: area.place.lat, lng: area.place.lng, miles: area.miles } }),

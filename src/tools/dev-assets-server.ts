@@ -4,6 +4,7 @@ import { getDb } from "@/db/client";
 import { commandArgs } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
+import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { createDevAssetsHandler, defaultImageCacheDir } from "./dev-assets";
 
 const HOST = "127.0.0.1";
@@ -77,7 +78,11 @@ function main() {
   const cacheDir = values["cache-dir"];
   const db = getDb();
   const server = createDevAssetsServer(
-    createDevAssetsHandler({ db, createClient: createHttpClient, cacheDir }),
+    createDevAssetsHandler({
+      db,
+      createClient: () => createHttpClient({ allowUrl: isScryfall }),
+      cacheDir,
+    }),
   );
 
   let shuttingDown = false;
