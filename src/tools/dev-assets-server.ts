@@ -1,0 +1,113 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { parseArgs } from "node:util";
+import { getDb } from "@/db/client";
+import { commandArgs } from "@/lib/command-args";
+import { errorMessage } from "@/lib/error-message";
+import { createHttpClient } from "@/lib/http-client";
+import { isScryfall } from "@/lib/http-client/scryfall-pace";
+import { createDevAssetsHandler, defaultImageCacheDir } from "./dev-assets";
+
+const HOST = "127.0.0.1";
+const ORIGIN = `http://${HOST}`;
+const DEFAULT_PORT = 3011;
+
+type Handle = (request: Request) => Promise<Response>;
+
+function parsePort(raw: string): number {
+  if (!/^\d+$/.test(raw))
+    throw new RangeError(`--port takes a port number from 1 to 65535, not ${raw}`);
+  const port = Number(raw);
+  if (port < 1 || port > 65535) {
+    throw new RangeError(`--port takes a port number from 1 to 65535, not ${raw}`);
+  }
+  return port;
+}
+
+function refusal(error: string, status: number): Response {
+  return Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+async function answer(req: IncomingMessage, handle: Handle): Promise<Response> {
+  const method = req.method ?? "GET";
+  const path = req.url ?? "/";
+  // Request refuses TRACE and CONNECT itself, so the method is checked before one is made.
+  if (method !== "GET" && method !== "HEAD") return refusal("only GET and HEAD are allowed", 405);
+  if (!path.startsWith("/")) return refusal("not found", 404);
+  return handle(new Request(`${ORIGIN}${path}`, { method }));
+}
+
+async function respond(req: IncomingMessage, res: ServerResponse, handle: Handle) {
+  const response = await answer(req, handle);
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
+  res.writeHead(response.status, headers);
+  if (response.body) {
+    const body = Buffer.from(await response.arrayBuffer());
+    res.end(body);
+  } else {
+    res.end();
+  }
+}
+
+export function createDevAssetsServer(handle: Handle): Server {
+  return createServer((req, res) => {
+    void respond(req, res, handle).catch((error: unknown) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      }
+      res.end(JSON.stringify({ error: errorMessage(error) }));
+    });
+  });
+}
+
+function main() {
+  const { values } = parseArgs({
+    args: commandArgs(),
+    options: {
+      port: { type: "string", default: process.env.LCB_DEV_ASSETS_PORT ?? String(DEFAULT_PORT) },
+      "cache-dir": {
+        type: "string",
+        default: process.env.LCB_IMAGE_CACHE_DIR ?? defaultImageCacheDir(),
+      },
+    },
+  });
+
+  const port = parsePort(values.port);
+  const cacheDir = values["cache-dir"];
+  const db = getDb();
+  const server = createDevAssetsServer(
+    createDevAssetsHandler({
+      db,
+      createClient: () => createHttpClient({ allowUrl: isScryfall }),
+      cacheDir,
+    }),
+  );
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    server.close(() => {
+      void db.$client.end().finally(() => {
+        process.exit(0);
+      });
+    });
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
+  server.listen(port, HOST, () => {
+    console.log(`dev-assets: listening on ${ORIGIN}:${port} (image cache: ${cacheDir})`);
+  });
+}
+
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    console.error(`dev-assets: ${errorMessage(error)}`);
+    process.exit(1);
+  }
+}

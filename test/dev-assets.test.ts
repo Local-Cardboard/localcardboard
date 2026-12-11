@@ -1,0 +1,742 @@
+import { once } from "node:events";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Db } from "@/db/query";
+import { createHttpClient } from "@/lib/http-client";
+import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import { createDevAssetsHandler, type DevPrinting } from "@/tools/dev-assets";
+import { createDevAssetsServer } from "@/tools/dev-assets-server";
+import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import {
+  criteriaLines,
+  editedLine,
+  layoutLines,
+  loadPrices,
+  loadPrintings,
+  loadSets,
+  markMissing,
+  printingId,
+  searchLine,
+  setKindLines,
+} from "./search-fixtures";
+
+const MECHTITAN_NAME = "Mechtitan // Mechtitan";
+const MECHTITAN_LINE = layoutLines.find(
+  (line) => (JSON.parse(line) as { name: string }).name === MECHTITAN_NAME,
+)!;
+const MECHTITAN_ID = (JSON.parse(MECHTITAN_LINE) as { id: string }).id;
+const CONTENT_WARNING_LINE = editedLine(searchLine("Shock"), 901, {
+  name: "Hidden Card",
+  content_warning: true,
+});
+const CONTENT_WARNING_ID = (JSON.parse(CONTENT_WARNING_LINE) as { id: string }).id;
+const MISSING_LINE = editedLine(searchLine("Shock"), 902, {
+  name: "Gone Card",
+});
+const MISSING_ID = (JSON.parse(MISSING_LINE) as { id: string }).id;
+const FACE_COLLISION_LINE = editedLine(searchLine("Shock"), 903, {
+  name: "Aardvark // Shock",
+  layout: "split",
+  oracle_id: "33333333-3333-4333-8333-333333333333",
+  oracle_text: null,
+  flavor_text: null,
+  card_faces: [
+    { name: "Aardvark", oracle_text: "First face text.", mana_cost: "{R}", type_line: "Instant" },
+    { name: "Shock", oracle_text: "Second face text.", mana_cost: "{R}", type_line: "Instant" },
+  ],
+});
+const FACE_COLLISION_ID = (JSON.parse(FACE_COLLISION_LINE) as { id: string }).id;
+
+const DELVER_LINE = criteriaLines.find(
+  (line) =>
+    (JSON.parse(line) as { name: string }).name === "Delver of Secrets // Insectile Aberration",
+)!;
+const DELVER_ID = (JSON.parse(DELVER_LINE) as { id: string }).id;
+const COSTED_REVERSIBLE_LINE = (() => {
+  const [front, back] = (JSON.parse(MECHTITAN_LINE) as { card_faces: object[] }).card_faces;
+  return editedLine(MECHTITAN_LINE, 904, {
+    card_faces: [
+      { ...front, mana_cost: "{3}{U}" },
+      { ...back, mana_cost: "{2}{R}" },
+    ],
+  });
+})();
+const COSTED_REVERSIBLE_ID = (JSON.parse(COSTED_REVERSIBLE_LINE) as { id: string }).id;
+const TREASURE_LINE = setKindLines.find(
+  (line) => (JSON.parse(line) as { name: string }).name === "Treasure",
+)!;
+const TREASURE_ID = (JSON.parse(TREASURE_LINE) as { id: string }).id;
+const TREASURE_REPRINT_LINE = editedLine(TREASURE_LINE, 909, { released_at: "2020-01-01" });
+const TREASURE_HELPER_LINE = editedLine(searchLine("Shock"), 910, {
+  name: "Treasure",
+  type_line: "Card",
+  mana_cost: "",
+  oracle_id: "11111111-1111-4111-8111-111111111111",
+});
+const TREASURE_HELPER_ID = (JSON.parse(TREASURE_HELPER_LINE) as { id: string }).id;
+const namedLine = (n: number, name: string, oracleDigit: number) =>
+  editedLine(searchLine("Shock"), n, {
+    name,
+    oracle_id: `${String(oracleDigit).repeat(8)}-${String(oracleDigit).repeat(4)}-4${String(oracleDigit).repeat(3)}-8${String(oracleDigit).repeat(3)}-${String(oracleDigit).repeat(12)}`,
+  });
+const BURIED_TREASURE_LINE = namedLine(905, "Buried Treasure", 4);
+const BURIED_TREASURE_ID = (JSON.parse(BURIED_TREASURE_LINE) as { id: string }).id;
+const ACH_HANS_LINE = namedLine(906, '"Ach! Hans, Run!"', 5);
+const ERASE_LINE = namedLine(907, "Erase (Not the Urza's Legacy One)", 6);
+const VERSIONED_LINE = namedLine(908, "Versioned Card", 7);
+const VERSIONED_ID = (JSON.parse(VERSIONED_LINE) as { id: string }).id;
+const OLD_TRK_SET_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const CURRENT_TRK_SET_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+const OLD_TRK_LINE = editedLine(searchLine("Shock"), 911, {
+  name: "Old Reused Set Printing",
+  set: "trk",
+  set_id: OLD_TRK_SET_ID,
+  collector_number: "3",
+  released_at: "2026-12-01",
+});
+const CURRENT_TRK_LINE = editedLine(searchLine("Shock"), 912, {
+  name: "Current Reused Set Printing",
+  set: "trk",
+  set_id: CURRENT_TRK_SET_ID,
+  collector_number: "3",
+  released_at: "2025-01-01",
+});
+const CURRENT_TRK_ID = (JSON.parse(CURRENT_TRK_LINE) as { id: string }).id;
+const TRK_SETS = [
+  JSON.stringify({
+    id: OLD_TRK_SET_ID,
+    code: "trk",
+    name: "Old TRK",
+    set_type: "expansion",
+    icon_svg_uri: "https://svgs.scryfall.io/sets/trk.svg",
+    digital: false,
+  }),
+  JSON.stringify({
+    id: CURRENT_TRK_SET_ID,
+    code: "trk",
+    name: "Current TRK",
+    set_type: "expansion",
+    icon_svg_uri: "https://svgs.scryfall.io/sets/trk.svg",
+    digital: false,
+  }),
+];
+
+const BOLT_M11_ID = printingId("Lightning Bolt", "m11");
+const BOLT_LEA_ID = printingId("Lightning Bolt", "lea");
+const SHOCK_ID = printingId("Shock");
+
+let database: TestDatabase;
+let cacheDir: string;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  await resetScryfall(database);
+  await loadPrintings(database, [
+    searchLine("Lightning Bolt", "m11"),
+    searchLine("Lightning Bolt", "lea"),
+    searchLine("Shock"),
+    MECHTITAN_LINE,
+    CONTENT_WARNING_LINE,
+    MISSING_LINE,
+    FACE_COLLISION_LINE,
+    DELVER_LINE,
+    COSTED_REVERSIBLE_LINE,
+    TREASURE_LINE,
+    TREASURE_REPRINT_LINE,
+    TREASURE_HELPER_LINE,
+    BURIED_TREASURE_LINE,
+    ACH_HANS_LINE,
+    ERASE_LINE,
+    VERSIONED_LINE,
+    OLD_TRK_LINE,
+    CURRENT_TRK_LINE,
+  ]);
+  await loadSets(database, [TRK_SETS[0]!]);
+  await database.rows(
+    sql`UPDATE card_set SET missing_since = now() WHERE scryfall_id = ${OLD_TRK_SET_ID}::uuid`,
+  );
+  await loadSets(database, [TRK_SETS[1]!]);
+  await markMissing(database, [MISSING_ID]);
+  await loadPrices(database, [
+    { scryfallId: BOLT_M11_ID, finish: "nonfoil", price: "1.25" },
+    { scryfallId: BOLT_M11_ID, finish: "foil", price: "3.50" },
+    { scryfallId: SHOCK_ID, finish: "nonfoil", price: "0.25" },
+  ]);
+});
+
+beforeEach(async () => {
+  if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
+  cacheDir = await mkdtemp(join(tmpdir(), "lcb-dev-assets-test-"));
+});
+
+afterAll(async () => {
+  if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
+  await database.close();
+});
+
+const noNetwork: typeof fetch = async () => {
+  throw new Error("unexpected network call");
+};
+
+function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: ScryfallPace) {
+  const createClient = () =>
+    createHttpClient({
+      fetch: fakeFetch,
+      sleep: async () => {},
+      scryfallPace,
+      allowUrl: isScryfall,
+    });
+  return createDevAssetsHandler({ db: database.db, createClient, cacheDir });
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+function requestedUrl(input: Parameters<typeof fetch>[0]): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+function webp(label: string): Buffer {
+  const vp8l = Buffer.from([0x2f, 0x00, 0x00, 0x00, 0x10, 0x88, 0x88, 0x08, 0x00, 0x00]);
+  const tag = Buffer.from(label, "utf8");
+  const pad = tag.length % 2;
+  const payloadSize = 4 + 8 + vp8l.length + 8 + tag.length + pad;
+  const out = Buffer.alloc(8 + payloadSize);
+  out.write("RIFF", 0, "latin1");
+  out.writeUInt32LE(payloadSize, 4);
+  out.write("WEBP", 8, "latin1");
+  out.write("VP8L", 12, "latin1");
+  out.writeUInt32LE(vp8l.length, 16);
+  vp8l.copy(out, 20);
+  const tagOffset = 20 + vp8l.length;
+  out.write("META", tagOffset, "latin1");
+  out.writeUInt32LE(tag.length, tagOffset + 4);
+  tag.copy(out, tagOffset + 8);
+  return out;
+}
+
+function webpResponse(bytes: Buffer): Response {
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: { "Content-Type": "image/webp" },
+  });
+}
+
+describe("dev card asset server", () => {
+  it("answers / and /health and rejects non-GET/HEAD methods", async () => {
+    const handle = makeHandler();
+
+    const health = await handle(new Request("http://127.0.0.1:3011/health"));
+    expect(health.status).toBe(200);
+    expect(await readJson(health)).toEqual({ ok: true });
+
+    const root = await handle(new Request("http://127.0.0.1:3011/"));
+    expect(root.status).toBe(200);
+    const rootBody = await readJson<{ imageSizes: string[] }>(root);
+    expect(rootBody.imageSizes).toEqual(["thumb", "grid", "display"]);
+
+    const head = await handle(new Request("http://127.0.0.1:3011/health", { method: "HEAD" }));
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+
+    const post = await handle(new Request("http://127.0.0.1:3011/printings", { method: "POST" }));
+    expect(post.status).toBe(405);
+  });
+
+  it("looks up a printing by id, set+number, name, and search query with MTGJSON market prices", async () => {
+    const handle = makeHandler();
+
+    const byId = await handle(new Request(`http://127.0.0.1:3011/printings?id=${BOLT_M11_ID}`));
+    expect(byId.status).toBe(200);
+    const byIdBody = await readJson<{ count: number; printings: DevPrinting[] }>(byId);
+    expect(byIdBody.count).toBe(1);
+    const bolt = byIdBody.printings[0]!;
+    expect(bolt.scryfallId).toBe(BOLT_M11_ID);
+    expect(bolt.setCode).toBe("m11");
+    expect(bolt.collectorNumber).toBe("149");
+    expect(bolt.marketPrices.nonfoil?.price).toBe("1.25");
+    expect(bolt.marketPrices.foil?.price).toBe("3.50");
+    expect(bolt.marketPrices.nonfoil?.priceDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(bolt.images).toEqual([
+      {
+        face: 0,
+        name: "Lightning Bolt",
+        thumb: `/images/${BOLT_M11_ID}/0/thumb.webp`,
+        grid: `/images/${BOLT_M11_ID}/0/grid.webp`,
+        display: `/images/${BOLT_M11_ID}/0/display.webp`,
+      },
+    ]);
+
+    const bySet = await handle(new Request("http://127.0.0.1:3011/printings?set=LEA&number=161"));
+    expect(bySet.status).toBe(200);
+    const bySetBody = await readJson<{ count: number; printings: DevPrinting[] }>(bySet);
+    expect(bySetBody.printings.map((p) => p.scryfallId)).toEqual([BOLT_LEA_ID]);
+
+    const reusedSet = await handle(new Request("http://127.0.0.1:3011/printings?set=TRK&number=3"));
+    expect(reusedSet.status).toBe(200);
+    const reusedSetBody = await readJson<{ count: number; printings: DevPrinting[] }>(reusedSet);
+    expect(reusedSetBody.printings.map((p) => p.scryfallId)).toEqual([CURRENT_TRK_ID]);
+
+    const byName = await handle(new Request("http://127.0.0.1:3011/printings?name=Shock"));
+    expect(byName.status).toBe(200);
+    const byNameBody = await readJson<{ count: number; printings: DevPrinting[] }>(byName);
+    expect(byNameBody.printings[0]?.scryfallId).toBe(SHOCK_ID);
+    expect(byNameBody.printings[0]?.marketPrices.nonfoil?.price).toBe("0.25");
+
+    const faceSplit = await handle(
+      new Request(`http://127.0.0.1:3011/printings?id=${FACE_COLLISION_ID}`),
+    );
+    expect(faceSplit.status).toBe(200);
+    const faceSplitBody = await readJson<{ printings: DevPrinting[] }>(faceSplit);
+    expect(faceSplitBody.printings[0]?.oracleText).toBe("First face text.\n//\nSecond face text.");
+
+    const bySearch = await handle(
+      new Request("http://127.0.0.1:3011/printings?q=t:instant&limit=2"),
+    );
+    expect(bySearch.status).toBe(200);
+    const bySearchBody = await readJson<{ total: number; count: number; printings: DevPrinting[] }>(
+      bySearch,
+    );
+    expect(bySearchBody.count).toBe(2);
+    expect(bySearchBody.total).toBeGreaterThanOrEqual(2);
+  });
+
+  it("returns both faces for a two-image printing and hides missing or content-warning printings", async () => {
+    const handle = makeHandler();
+
+    const twoFace = await handle(new Request(`http://127.0.0.1:3011/printings?id=${MECHTITAN_ID}`));
+    expect(twoFace.status).toBe(200);
+    const body = await readJson<{ printings: DevPrinting[] }>(twoFace);
+    expect(body.printings[0]?.images).toHaveLength(2);
+    expect(body.printings[0]?.images[1]?.face).toBe(1);
+    expect(body.printings[0]?.images[1]?.display).toBe(`/images/${MECHTITAN_ID}/1/display.webp`);
+
+    for (const hiddenId of [CONTENT_WARNING_ID, MISSING_ID]) {
+      const lookup = await handle(new Request(`http://127.0.0.1:3011/printings?id=${hiddenId}`));
+      expect((await readJson<{ count: number }>(lookup)).count).toBe(0);
+
+      const image = await handle(
+        new Request(`http://127.0.0.1:3011/images/${hiddenId}/display.webp`),
+      );
+      expect(image.status).toBe(404);
+    }
+  });
+
+  it("fetches a WebP image once through HttpClient, caches it on disk, and coalesces concurrent requests", async () => {
+    const webpBytes = webp("bolt-display");
+    const calls: { url: string; accept: string | null }[] = [];
+    let notifyFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      notifyFetchStarted = resolve;
+    });
+    let releaseFetch!: () => void;
+    const fetchReady = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const handle = makeHandler(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({ url: requestedUrl(input), accept: headers.get("accept") });
+      notifyFetchStarted();
+      await fetchReady;
+      return webpResponse(webpBytes);
+    });
+
+    const url = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/display.webp`;
+    const first = handle(new Request(url));
+    await fetchStarted;
+    const concurrent = handle(
+      new Request(`http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/display.webp`),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    releaseFetch();
+
+    const [res1, res2] = await Promise.all([first, concurrent]);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(res1.headers.get("Content-Type")).toBe("image/webp");
+    expect(res1.headers.get("Cache-Control")).toBe("no-store");
+    expect(res1.headers.get("X-Image-Cache")).toBe("miss");
+    expect(res2.headers.get("X-Image-Cache")).toBe("miss");
+    expect(Buffer.from(await res1.arrayBuffer())).toEqual(webpBytes);
+    expect(Buffer.from(await res2.arrayBuffer())).toEqual(webpBytes);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain("/display/");
+    expect(calls[0]?.accept).toBe("image/webp");
+
+    const cached = await handle(new Request(url));
+    expect(cached.status).toBe(200);
+    expect(cached.headers.get("Cache-Control")).toBe("no-store");
+    expect(cached.headers.get("X-Image-Cache")).toBe("hit");
+    expect(Buffer.from(await cached.arrayBuffer())).toEqual(webpBytes);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("fetches the back face WebP for a two-image printing", async () => {
+    const backBytes = webp("mechtitan-back");
+    const urls: string[] = [];
+    const handle = makeHandler(async (input) => {
+      urls.push(requestedUrl(input));
+      return webpResponse(backBytes);
+    });
+
+    const back = await handle(
+      new Request(`http://127.0.0.1:3011/images/${MECHTITAN_ID}/1/grid.webp`),
+    );
+    expect(back.status).toBe(200);
+    expect(Buffer.from(await back.arrayBuffer())).toEqual(backBytes);
+    expect(urls[0]).toContain("/grid/back/");
+
+    const missingFace = await handle(
+      new Request(`http://127.0.0.1:3011/images/${BOLT_M11_ID}/1/grid.webp`),
+    );
+    expect(missingFace.status).toBe(404);
+  });
+
+  it("rejects bad parameters with 400 and an error message", async () => {
+    const handle = makeHandler();
+
+    for (const [path, expected] of [
+      ["/printings", /Give one of/],
+      ["/printings?id=not-a-uuid", /Scryfall UUID/],
+      ["/printings?set=m11", /together/],
+      ["/printings?q=t:instant&limit=999", /whole number/],
+      ["/images/not-a-uuid/display.webp", /Image path must be/],
+      [`/images/${BOLT_M11_ID}/large.jpg`, /Image path must be/],
+    ] as const) {
+      const res = await handle(new Request(`http://127.0.0.1:3011${path}`));
+      expect(res.status, path).toBe(400);
+      const body = await readJson<{ error: string }>(res);
+      expect(body.error, path).toMatch(expected);
+    }
+  });
+
+  it("keeps fetching images after a 429, while every 429 still pauses the shared Scryfall pace", async () => {
+    const answers = [429, 200, 429, 200, 200, 429, 429, 200];
+    const pauses: number[] = [];
+    const sharedPace: ScryfallPace = {
+      send: (send) => send(),
+      pause: async (ms) => {
+        pauses.push(ms);
+      },
+    };
+    const handle = makeHandler(async () => {
+      const status = answers.shift();
+      if (status === undefined) throw new Error("more fetches than answers");
+      return status === 200 ? webpResponse(webp("ok")) : new Response(null, { status });
+    }, sharedPace);
+
+    const statuses: number[] = [];
+    for (const path of [
+      `${BOLT_M11_ID}/thumb`, // 429, then 200 after the lockout
+      `${BOLT_M11_ID}/grid`, // 429, then 200 after the lockout
+      `${SHOCK_ID}/thumb`, // 200
+      `${SHOCK_ID}/grid`, // 429 twice: given up
+      `${SHOCK_ID}/display`, // 200
+    ]) {
+      const response = await handle(new Request(`http://127.0.0.1:3011/images/${path}.webp`));
+      statuses.push(response.status);
+    }
+
+    expect({ statuses, pauses, unused: answers }).toEqual({
+      statuses: [200, 200, 200, 502, 200],
+      pauses: [30_000, 30_000, 30_000, 30_000],
+      unused: [],
+    });
+  });
+
+  it("includes unstocked printings in q without altering search length or bracket validation", async () => {
+    const handle = makeHandler();
+    const ask = async (q: string) => {
+      const response = await handle(
+        new Request(`http://127.0.0.1:3011/printings?q=${encodeURIComponent(q)}&limit=10`),
+      );
+      const body = await readJson<{ error?: string; printings?: DevPrinting[] }>(response);
+      return {
+        status: response.status,
+        names: body.printings?.map((printing) => printing.name).sort(),
+        error: body.error,
+      };
+    };
+
+    const maxLengthQuery = `"Lightning Bolt"${" ".repeat(1000 - '"Lightning Bolt"'.length - "t:instant".length)}t:instant`;
+    expect(maxLengthQuery).toHaveLength(1000);
+
+    expect({
+      extras: await ask("treasure include:extras"),
+      unclosedQuote: await ask('"Lightning Bolt'),
+      unclosedBracket: await ask("(t:instant"),
+      bracketedInclude: await ask('name:"Lightning Bolt" (include:unstocked)'),
+      maxLength: await ask(maxLengthQuery),
+    }).toEqual({
+      extras: {
+        status: 200,
+        names: ["Buried Treasure", "Treasure", "Treasure"],
+        error: undefined,
+      },
+      unclosedQuote: { status: 200, names: ["Lightning Bolt"], error: undefined },
+      unclosedBracket: {
+        status: 400,
+        names: undefined,
+        error: expect.stringMatching(/a \( that no \) closes/) as string,
+      },
+      bracketedInclude: {
+        status: 400,
+        names: undefined,
+        error: expect.stringMatching(/include:.*inside brackets/) as string,
+      },
+      maxLength: { status: 200, names: ["Lightning Bolt"], error: undefined },
+    });
+  });
+
+  it("caches no invalid, partial, truncated, or off-Scryfall image response", async () => {
+    const good = webp("good");
+    const truncated = good.subarray(0, 22);
+    const badChunk = Buffer.from(good);
+    badChunk.write("JUNK", 12, "latin1");
+    const bad = [
+      new Response("<html>rate limited</html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      }),
+      new Response(new Uint8Array(), { status: 200, headers: { "Content-Type": "image/webp" } }),
+      new Response("GIF89a not a webp", { status: 200, headers: { "Content-Type": "image/webp" } }),
+      new Response(new Uint8Array(good.subarray(0, 12)), {
+        status: 206,
+        headers: { "Content-Type": "image/webp" },
+      }),
+      new Response(new Uint8Array(truncated), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      }),
+      new Response(new Uint8Array(badChunk), {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      }),
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://evil.example/card.webp" },
+      }),
+    ];
+    const requested: string[] = [];
+    const handle = makeHandler(async (input) => {
+      requested.push(requestedUrl(input));
+      return bad.shift() ?? webpResponse(good);
+    });
+    const url = `http://127.0.0.1:3011/images/${SHOCK_ID}/thumb.webp`;
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 7; i++) statuses.push((await handle(new Request(url))).status);
+    const filesAfterBad = await readdir(cacheDir);
+
+    const fetched = await handle(new Request(url));
+    expect({
+      statuses,
+      filesAfterBad,
+      contactedEvil: requested.some((target) => target.includes("evil.example")),
+    }).toEqual({
+      statuses: [502, 502, 502, 502, 502, 502, 502],
+      filesAfterBad: [],
+      contactedEvil: false,
+    });
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get("X-Image-Cache")).toBe("miss");
+    expect(Buffer.from(await fetched.arrayBuffer())).toEqual(good);
+  });
+
+  it("gives each face's mana cost and type line for transform and reversible printings", async () => {
+    const handle = makeHandler();
+    const facts = [];
+    for (const id of [DELVER_ID, MECHTITAN_ID, COSTED_REVERSIBLE_ID, BOLT_M11_ID]) {
+      const response = await handle(new Request(`http://127.0.0.1:3011/printings?id=${id}`));
+      const [printing] = (await readJson<{ printings: DevPrinting[] }>(response)).printings;
+      facts.push({ manaCost: printing?.manaCost, typeLine: printing?.typeLine });
+    }
+
+    const mechtitanType = "Token Legendary Artifact Creature — Construct";
+    expect(facts).toEqual([
+      { manaCost: "{U}", typeLine: "Creature — Human Wizard // Creature — Human Insect" },
+      { manaCost: null, typeLine: `${mechtitanType} // ${mechtitanType}` },
+      { manaCost: "{3}{U} // {2}{R}", typeLine: `${mechtitanType} // ${mechtitanType}` },
+      { manaCost: "{R}", typeLine: "Instant" },
+    ]);
+  });
+
+  it("matches name= literally: exact names first, then faces, then names that contain it", async () => {
+    const handle = makeHandler();
+    const lookUp = async (name: string, limit = 10) => {
+      const response = await handle(
+        new Request(
+          `http://127.0.0.1:3011/printings?name=${encodeURIComponent(name)}&limit=${limit}`,
+        ),
+      );
+      const body = await readJson<{ total?: number; printings?: DevPrinting[] }>(response);
+      return {
+        status: response.status,
+        total: body.total,
+        ids: body.printings?.map((printing) => printing.scryfallId),
+        names: body.printings?.map((printing) => printing.name),
+      };
+    };
+
+    expect({
+      treasure: await lookUp("Treasure", 1),
+      treasures: await lookUp("Treasure"),
+      bolt: await lookUp("Lightning Bolt", 1),
+      face: await lookUp("insectile aberration"),
+      achHans: await lookUp('"Ach! Hans'),
+      quotes: await lookUp('""'),
+      erase: await lookUp("Erase (Not"),
+      closingBracket: await lookUp("Fblthp)"),
+      searchWord: await lookUp("t:creature"),
+      or: (await lookUp("Or")).status,
+    }).toEqual({
+      treasure: { status: 200, total: 3, ids: [TREASURE_ID], names: ["Treasure"] },
+      treasures: {
+        status: 200,
+        total: 3,
+        ids: [TREASURE_ID, TREASURE_HELPER_ID, BURIED_TREASURE_ID],
+        names: ["Treasure", "Treasure", "Buried Treasure"],
+      },
+      bolt: { status: 200, total: 1, ids: [BOLT_M11_ID], names: ["Lightning Bolt"] },
+      face: {
+        status: 200,
+        total: 1,
+        ids: [DELVER_ID],
+        names: ["Delver of Secrets // Insectile Aberration"],
+      },
+      achHans: { status: 200, total: 1, ids: expect.any(Array), names: ['"Ach! Hans, Run!"'] },
+      quotes: { status: 200, total: 0, ids: [], names: [] },
+      erase: {
+        status: 200,
+        total: 1,
+        ids: expect.any(Array),
+        names: ["Erase (Not the Urza's Legacy One)"],
+      },
+      closingBracket: { status: 200, total: 0, ids: [], names: [] },
+      searchWord: { status: 200, total: 0, ids: [], names: [] },
+      or: 200,
+    });
+  });
+
+  it("refetches an image when Scryfall's stored image link changes version", async () => {
+    const calls: string[] = [];
+    const handle = makeHandler(async (input) => {
+      const url = requestedUrl(input);
+      calls.push(url);
+      return webpResponse(webp(url.includes("?9999999999") ? "v2" : "v1"));
+    });
+    const url = `http://127.0.0.1:3011/images/${VERSIONED_ID}/display.webp`;
+    const fetchImage = async () => {
+      const response = await handle(new Request(url));
+      return {
+        cache: response.headers.get("X-Image-Cache"),
+        bytes: Buffer.from(await response.arrayBuffer()).toString("latin1"),
+      };
+    };
+
+    const first = await fetchImage();
+    await database.rows(sql`
+      UPDATE card_printing
+      SET data = jsonb_set(data, '{image_uris,display}',
+        to_jsonb(regexp_replace(data->'image_uris'->>'display', '\\?\\d+$', '?9999999999')))
+      WHERE scryfall_id = ${VERSIONED_ID}::uuid
+    `);
+    const second = await fetchImage();
+    const third = await fetchImage();
+
+    expect({ first, second, third, fetches: calls.length }).toEqual({
+      first: { cache: "miss", bytes: webp("v1").toString("latin1") },
+      second: { cache: "miss", bytes: webp("v2").toString("latin1") },
+      third: { cache: "hit", bytes: webp("v2").toString("latin1") },
+      fetches: 2,
+    });
+  });
+
+  it("refuses a NUL character with 400 and never shows SQL for a failed query", async () => {
+    const brokenDb = {
+      execute: async () => {
+        throw new Error("Failed query: SELECT scryfall_id FROM card_printing WHERE secret");
+      },
+    } as unknown as Db;
+    const failing = createDevAssetsHandler({
+      db: brokenDb,
+      createClient: () => createHttpClient({ fetch: noNetwork }),
+      cacheDir,
+    });
+    const ask = async (handle: (request: Request) => Promise<Response>, query: string) => {
+      const response = await handle(new Request(`http://127.0.0.1:3011/printings?${query}`));
+      const { error } = await readJson<{ error: string }>(response);
+      return { status: response.status, showsSql: /select|card_printing/i.test(error) };
+    };
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const handle = makeHandler();
+      expect({
+        set: await ask(handle, "set=a%00b&number=1"),
+        number: await ask(handle, "set=m11&number=1%00"),
+        name: await ask(handle, "name=Sh%00ck"),
+        failedQuery: await ask(failing, `id=${BOLT_M11_ID}`),
+        logged: logged.mock.calls.length > 0,
+      }).toEqual({
+        set: { status: 400, showsSql: false },
+        number: { status: 400, showsSql: false },
+        name: { status: 400, showsSql: false },
+        failedQuery: { status: 500, showsSql: false },
+        logged: true,
+      });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("answers TRACE with 405 and a path that starts with // with 404 over real HTTP", async () => {
+    const server = createDevAssetsServer(makeHandler()).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    try {
+      const answers = [
+        await sendRaw(port, "TRACE", "/health"),
+        await sendRaw(port, "GET", "//printings?name=Shock"),
+        await sendRaw(port, "GET", "//:::"),
+        await sendRaw(port, "GET", "/health"),
+      ];
+      expect(answers).toEqual([
+        { status: 405, body: { error: "only GET and HEAD are allowed" } },
+        { status: 404, body: { error: "not found" } },
+        { status: 404, body: { error: "not found" } },
+        { status: 200, body: { ok: true } },
+      ]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+function sendRaw(
+  port: number,
+  method: string,
+  path: string,
+): Promise<{ status: number | undefined; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const sent = httpRequest({ host: "127.0.0.1", port, method, path }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        text += chunk;
+      });
+      response.on("end", () => {
+        resolve({ status: response.statusCode, body: text === "" ? null : JSON.parse(text) });
+      });
+    });
+    sent.on("error", reject);
+    sent.end();
+  });
+}

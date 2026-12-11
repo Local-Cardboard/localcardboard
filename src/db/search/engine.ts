@@ -53,6 +53,7 @@ export interface SearchRequest {
   page?: number;
   pageSize?: number;
   hiddenTags?: readonly string[];
+  includeUnstocked?: boolean;
 }
 
 export interface SearchCard extends ShownPrinting {
@@ -109,7 +110,7 @@ export async function searchWithTimeLimit(
 ): Promise<SearchResult> {
   const deadline = performance.now() + timeLimitMs;
   const read = readsBefore(db, deadline);
-  const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE } = request;
+  const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE, includeUnstocked } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
@@ -121,7 +122,7 @@ export async function searchWithTimeLimit(
   if (area && !isDistance(area.miles)) {
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
-  const asked = { text, area, page, pageSize };
+  const asked = { text, area, page, pageSize, includeUnstocked };
   const fromDaemon = await throughDaemon(db, (daemon, reserveFallback) =>
     searchWithDaemon(daemon, asked, context.hiddenTags, deadline, reserveFallback),
   );
@@ -153,7 +154,7 @@ export async function searchWithTimeLimit(
     const found = await findCards(read, {
       fitting,
       unique: displayOptions.unique,
-      includeUnstocked: displayOptions.unstockedShown,
+      includeUnstocked: Boolean(includeUnstocked) || displayOptions.unstockedShown,
       preference,
       order,
       page,
