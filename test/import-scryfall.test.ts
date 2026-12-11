@@ -14,7 +14,7 @@ import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
 import { resetScryfall } from "./db";
-import { dayAfter, withTestDatabase } from "./import-helpers";
+import { dayAfter, expectPublication, withTestDatabase } from "./import-helpers";
 import {
   fakeScryfall,
   type FakeScryfallState,
@@ -339,6 +339,7 @@ describe("importScryfall", () => {
 
   it("changes nothing when the same data comes again", async () => {
     const fake = await loaded();
+    await expectPublication(database, 1n, 1n);
     const before = await printings();
     expect((await load(fake, { force: true })).counts).toMatchObject({
       printings: nothing,
@@ -346,6 +347,37 @@ describe("importScryfall", () => {
       symbols: nothing,
     });
     expect(await printings()).toEqual(before);
+    await expectPublication(database, 1n, 1n);
+  });
+
+  it("requests a full build for a new type or set on an unchanged card file, once per change", async () => {
+    const fake = await loaded();
+    fake.state.catalogs = {
+      ...fixtureTypeCatalogs,
+      "battle-types": { ...fixtureTypeCatalogs["battle-types"]!, data: ["Skirmish"] },
+    };
+    expect((await load(fake)).status).toBe("unchanged");
+    expect(await storedTypeCounts()).toEqual(TYPE_COUNTS);
+    expect(await typesIn("battle-types")).toEqual(["Skirmish"]);
+    await expectPublication(database, 2n, 2n);
+    fake.state.sets = fixtureSetList.data.map((set) =>
+      set.code === "m11" ? { ...set, name: "Magic 2011 (renamed)" } : set,
+    );
+    expect((await load(fake)).status).toBe("unchanged");
+    await expectPublication(database, 3n, 3n);
+    expect((await load(fake)).status).toBe("unchanged");
+    await expectPublication(database, 3n, 3n);
+  });
+
+  it("requests a full build when only digital print counts or keywords change", async () => {
+    const fake = await loaded();
+    const digital = { variation: true };
+    const lines = withChanged({ [ids.digital]: digital });
+    expect((await load(nextFile(fake, { lines }))).counts.printings).toEqual(nothing);
+    await expectPublication(database, 2n, 2n);
+    const keywords = withChanged({ [ids.digital]: { ...digital, keywords: ["Specialize"] } });
+    expect((await load(nextFile(fake, { lines: keywords }))).counts.printings).toEqual(nothing);
+    await expectPublication(database, 3n, 3n);
   });
 
   it("leaves an unchanged card file unread, but still refreshes sets, symbols and types, and logs the run as unchanged", async () => {
@@ -389,6 +421,7 @@ describe("importScryfall", () => {
     expect((await load(nextFile(fake, { lines }))).counts.printings).toEqual(only({ changed: 1 }));
     expect(await printing(ids.bolt)).toMatchObject({ tcgplayerId: 99999 });
     expect(await printing(ids.split)).toEqual(before);
+    await expectPublication(database, 2n, 2n);
   });
 
   it("marks a dropped printing missing, and clears it when the printing comes back", async () => {

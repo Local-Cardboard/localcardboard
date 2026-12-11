@@ -53,7 +53,7 @@ function snapshot(
     read: async () => {},
     save: async (tx, file) => {
       await tx.execute(sql`UPDATE import_connection_snapshot SET file = ${file.uri}`);
-      return { saved: 1 };
+      return { counts: { saved: 1 }, refresh: "full" };
     },
     readSoFar: () => ({}),
   };

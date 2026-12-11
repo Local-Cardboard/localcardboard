@@ -19,7 +19,10 @@ function shopFileSource(path: string): ImportSource<SourceFile, ShopFileCounts> 
     read: async () => {
       entries = parseShopFile(JSON.parse(await readFile(path, "utf8")));
     },
-    save: async (tx) => ({ shops: entries!.length, ...(await loadShops(tx, entries!)) }),
+    save: async (tx) => {
+      const counts = { shops: entries!.length, ...(await loadShops(tx, entries!)) };
+      return { counts, refresh: counts.added.length || counts.updated.length ? "stock" : null };
+    },
     readSoFar: () => (entries ? { shops: entries.length } : {}),
   };
 }

@@ -56,7 +56,16 @@ function tagSource(kind: TagKind, client: HttpClient): ImportSource<TagFile, Tag
     staging: TAG_STAGING,
     find,
     read,
-    save: (tx, _file, { allowMissing }) => applyTags(tx, { kind, allowMissing, tally }),
+    save: async (tx, _file, { allowMissing }) => {
+      const counts = await applyTags(tx, { kind, allowMissing, tally });
+      const changed =
+        counts.tagsAdded ||
+        counts.tagsChanged ||
+        counts.tagsRemoved ||
+        counts.taggingsAdded ||
+        counts.taggingsRemoved;
+      return { counts, refresh: changed ? "full" : null };
+    },
     readSoFar: () => (tally.lines > 0 ? tally.summary() : {}),
   };
 }

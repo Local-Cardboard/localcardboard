@@ -6,7 +6,7 @@ import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
 import { BrakeError } from "@/lib/safety-brake";
 import { hasRealPostgres } from "./db";
-import { withTestDatabase } from "./import-helpers";
+import { expectPublication, withTestDatabase } from "./import-helpers";
 
 const SOURCE = "stand-in";
 const URI = "https://example.com/stand-in-20261028.txt";
@@ -33,7 +33,7 @@ interface StandInFile {
   failSaving?: Error;
 }
 
-function standIn(file: StandInFile) {
+function standIn(file: StandInFile, refresh: "full" | "stock" = "full") {
   const calls = { find: 0, read: 0, readWith: [] as unknown[][] };
   let read = 0;
   const source: ImportSource<StandInFile, { lines: number; saved: number }> = {
@@ -61,7 +61,7 @@ function standIn(file: StandInFile) {
     save: async (tx, found) => {
       await tx.execute(sql`INSERT INTO stand_in_saved SELECT line FROM stand_in_staging`);
       if (found.failSaving) throw found.failSaving;
-      return { lines: read, saved: found.lines.length };
+      return { counts: { lines: read, saved: found.lines.length }, refresh };
     },
     readSoFar: () => (read > 0 ? { lines: read } : {}),
   };
@@ -192,7 +192,7 @@ describe("runImport", () => {
         await tx.execute(
           sql`UPDATE stand_in_snapshot SET line = (SELECT line FROM stand_in_staging)`,
         );
-        return { saved: 1 };
+        return { counts: { saved: 1 }, refresh: "full" as const };
       }
       const [firstFile, waitingFile] =
         first === "newer" ? [newerFile, olderFile] : [olderFile, newerFile];
@@ -239,7 +239,7 @@ describe("runImport", () => {
         saveUnchanged: async (tx) => {
           await tx.execute(sql`INSERT INTO stand_in_saved VALUES ('refreshed')`);
           if (failSaving) throw failSaving;
-          return { refreshed: 1 };
+          return { counts: { refreshed: 1 }, refresh: "full" };
         },
       };
       return { source: refresh, calls };
@@ -252,6 +252,7 @@ describe("runImport", () => {
       counts: { refreshed: 1, peakMemoryMb: peakMemory },
     });
     expect(unchanged.calls.read).toBe(0);
+    await expectPublication(database, 2n, 2n);
     expect(await saved()).toEqual(["a", "b", "c", "refreshed"]);
 
     const failing = refreshing(new Error("the refresh broke"));
@@ -259,6 +260,7 @@ describe("runImport", () => {
       status: "failed",
       error: "the refresh broke",
     });
+    await expectPublication(database, 2n, 2n);
     expect(await saved()).toEqual(["a", "b", "c", "refreshed"]);
     expect(await runs()).toMatchObject([
       { status: "succeeded" },
@@ -272,6 +274,31 @@ describe("runImport", () => {
     const newer = standIn(file({ updatedAt: new Date("2026-10-29T21:00:39Z"), lines: ["d"] }));
     expect(await runImport(database.db, newer.source)).toMatchObject({ status: "succeeded" });
   });
+
+  it.runIf(hasRealPostgres)(
+    "keeps a pending full build when two other sources commit stock",
+    async () => {
+      await runImport(database.db, standIn(file()).source);
+      await expectPublication(database, 1n, 1n);
+      const { arrivals } = await database.db.transaction(async (tx) => {
+        await tx.execute(sql`LOCK TABLE search_publication IN SHARE MODE`);
+        const arrivals = Promise.all(
+          ["east", "west"].map((shop) =>
+            runImport(connectForImport(), {
+              ...standIn(file({ lines: [shop] }), "stock").source,
+              name: `stock:${shop}`,
+            }),
+          ),
+        );
+        const writers = sql`SELECT pid FROM pg_locks WHERE NOT granted
+          AND relation = 'search_publication'::regclass AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+        await expect.poll(() => rows(tx, writers)).toHaveLength(2);
+        return { arrivals };
+      });
+      expect(await arrivals).toMatchObject([{ status: "succeeded" }, { status: "succeeded" }]);
+      await expectPublication(database, 3n, 1n);
+    },
+  );
 
   it("always loads a file with no date", async () => {
     await runImport(database.db, standIn(file()).source);
@@ -288,6 +315,24 @@ describe("runImport", () => {
       database.rows(
         sql`SELECT relname FROM pg_class WHERE relname = 'stand_in_staging' AND relpersistence = 't'`,
       );
+
+    it("rolls back the revision and the data when commit fails after saving", async ({
+      onTestFinished,
+    }) => {
+      await database.rows(sql`ALTER TABLE stand_in_saved ADD CONSTRAINT unique_line
+        UNIQUE (line) DEFERRABLE INITIALLY DEFERRED`);
+      onTestFinished(async () => {
+        await database.rows(sql`ALTER TABLE stand_in_saved DROP CONSTRAINT unique_line`);
+      });
+      const duplicate = standIn(file({ lines: ["a", "a"] }));
+      expect(await runImport(database.db, duplicate.source)).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("unique_line"),
+      });
+      expect(await saved()).toEqual([]);
+      expect(await runs()).toMatchObject([{ status: "failed" }]);
+      expect(await database.rows(sql`SELECT * FROM search_publication`)).toEqual([]);
+    });
 
     it("when saving fails, rolling back the saved snapshot with its success row", async () => {
       const failing = standIn(file({ failSaving: new Error("the merge broke") }));
@@ -320,7 +365,7 @@ describe("runImport", () => {
         ...source,
         save: async (tx) => {
           await tx.execute(sql`SELECT ${id}::uuid AS id`);
-          return { lines: 3, saved: 3 };
+          return { counts: { lines: 3, saved: 3 }, refresh: "full" };
         },
       };
       const error =

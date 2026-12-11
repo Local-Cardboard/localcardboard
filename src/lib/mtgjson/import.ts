@@ -93,7 +93,10 @@ function priceSource(client: HttpClient) {
         odd: tally.odd,
         skippedPrices: tally.skippedPrices,
       });
-      return { ...counts, ...letThroughCounts(await priceBrake(tx, counts, allowMissing)) };
+      return {
+        counts: { ...counts, ...letThroughCounts(await priceBrake(tx, counts, allowMissing)) },
+        refresh: counts.added || counts.changed || counts.redated ? "full" : null,
+      };
     },
     readSoFar: () => ({
       ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),

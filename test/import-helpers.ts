@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { searchPublication } from "@/db/schema";
 import { openTestDatabase, type TestDatabase } from "./db";
 
 // A test database the calling file or block opens once, resets before each test and
@@ -8,9 +9,22 @@ export function withTestDatabase(reset?: (database: TestDatabase) => Promise<voi
   beforeAll(async () => {
     opened = await openTestDatabase();
   });
-  if (reset) beforeEach(() => reset(opened!));
+  beforeEach(async () => {
+    await opened!.db.delete(searchPublication);
+    await reset?.(opened!);
+  });
   afterAll(() => opened?.close());
   return new Proxy({} as TestDatabase, { get: (_, key) => Reflect.get(opened!, key) });
+}
+
+export async function expectPublication(
+  database: TestDatabase,
+  revision: bigint,
+  fullRevision: bigint,
+) {
+  expect(await database.db.select().from(searchPublication)).toEqual([
+    { id: 1, revision, fullRevision, publishedRevision: 0n },
+  ]);
 }
 
 // The same moment a day later, as Scryfall's bulk-data list writes it.

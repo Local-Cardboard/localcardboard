@@ -15,7 +15,7 @@ import {
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { readTags, TAG_FILES, TagTally, type TagRead } from "@/lib/scryfall/tags";
 import { resetTags } from "./db";
-import { dayAfter, withTestDatabase } from "./import-helpers";
+import { dayAfter, expectPublication, withTestDatabase } from "./import-helpers";
 import {
   ART_TAGGINGS,
   ART_TAGS,
@@ -1231,6 +1231,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
   it("skips each file on its own when it is no newer than the newest of its kind loaded; --force loads both", async () => {
     const fake = fakeScryfallTags();
     await loadBoth(fake);
+    await expectPublication(database, 2n, 2n);
 
     // Only the art file is rebuilt, with a changed tag.
     fake.state.art_tags = artTagLines.map((line) =>
@@ -1248,6 +1249,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
       art: expect.objectContaining({ status: "succeeded", counts: expect.anything() }),
     });
     expect(results.art).toMatchObject({ counts: { tagsChanged: 1, tagsAdded: 0 } });
+    await expectPublication(database, 3n, 3n);
     expect(await storedTag(tagIds.zircon)).toMatchObject({ aliases: ["zircons"] });
     expect(await statuses("function")).toEqual(["succeeded", "unchanged"]);
     expect(await statuses("art")).toEqual(["succeeded", "succeeded"]);
@@ -1260,6 +1262,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     const forced = await loadBoth(fake, { force: true });
     expect(forced.function).toMatchObject({ status: "succeeded", counts: { tagsChanged: 0 } });
     expect(forced.art).toMatchObject({ status: "succeeded", counts: { tagsChanged: 0 } });
+    await expectPublication(database, 3n, 3n);
   });
 
   it("a failing art file leaves the function file's load in place, and the other way round", async () => {
