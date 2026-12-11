@@ -1,6 +1,8 @@
 # Count players sent to shops through our own redirect
 
-A shop link goes to our own server, which counts the click and forwards the player to the shop's website. Each click is one row in `shop_click`, written only by `recordShopClick` in `src/db/clicks.ts`. A row keeps the shop, the time, the printing the player looked at if any, and the page the click came from: `search`, `card`, `deck`, `shop` or none. It keeps no IP address and no user agent, as Ronny chose on Dec 9, 2026. Only a listed shop counts. A printing that is not stored, or a page outside the list, is stored as none, so a click from a bad link still counts.
+**Shipped.** [`GET /api/go`](../../src/db/go-endpoint.ts) counts eligible clicks. HEAD, prefetches, router fetches and crawlers can follow the redirect without recording a click. Decision [164](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) covers the deadline and lost clicks.
+
+A shop link goes to our server, which tries to count the click before it forwards the player to the shop's website. Each recorded click is one row in `shop_click`, written only by `recordShopClick` in `src/db/clicks.ts`. A row keeps the shop, the time, the printing the player looked at if any, and the page the click came from: `search`, `card`, `deck`, `shop` or none. It keeps no IP address and no user agent, as Ronny chose on Dec 9, 2026. Only a listed shop counts. A printing that is not stored, or a page outside the list, is stored as none, so an eligible click with bad metadata can still count.
 
 ## Considered Options
 
@@ -12,6 +14,6 @@ A shop link goes to our own server, which counts the click and forwards the play
 ## Consequences
 
 - It counts clicks, not visits. A player who walks in without clicking leaves no row.
-- Nothing writes the table until the redirect ships. Clicks before it are lost.
+- Clicks before the redirect shipped cannot be recovered.
 - Counts live only in Postgres. Until the nightly database export runs, a lost disk loses them.
 - Any column added later needs its own migration and a new decision.

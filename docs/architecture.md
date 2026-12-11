@@ -2,17 +2,17 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft. Milestones 0–3 (scaffold, shops, card data, prices), M8 (search) and M10 (deepening) are merged. Linear team LCB tracks what comes next. |
+| **Status** | Pilot in development. See the [backend review](backend-review.md) for verified player journeys and proposed work. Linear team LCB tracks the work. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 9, 2026 |
-| **Next review** | Before M4 (stock) starts, once shops have replied about inventory routes |
+| **Last updated** | Dec 11, 2026 |
+| **Next review** | Before connecting the first agreed inventory route |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
 ## 1. Context and scope
 
-Local Cardboard shows Magic: The Gathering players which local game shops have a card in stock, then sends them to the shop to buy it. The pilot covers Tulsa-area shops, and the architecture works nationwide without changes. This repository holds the backend: PostgreSQL + PostGIS, imports, card search, deck checking, the Rust search daemon, and the Next.js API host (`/api/suggest`). The player-facing UI lives in a separate repository.
+Local Cardboard helps Magic players find a card at a local game shop and sends them to the shop to buy it. The pilot covers the Tulsa area. This repository holds the Next.js API, PostgreSQL with PostGIS, imports and the Rust search daemon. The player-facing UI lives in a separate repository.
 
-- **Players** search for a card and see which counted shops stock it, at what price and condition. Searching needs no account.
+- **Players** can search without an account. Search gives each counted shop's lowest matching shop price. The [planned card view](backend-review.md#the-first-card-view) would show which copies match and their condition.
 - **Shops** supply stock through a route they agree to, and get the foot traffic.
 - **Ronny** reviews and approves all work.
 
@@ -40,36 +40,48 @@ It depends on Scryfall for card data, search syntax and card images, on MTGJSON 
 
 ## 3. System overview
 
+This diagram shows the backend as built. The UI and the shop's website sit outside this repository.
+
 ```mermaid
 flowchart LR
-    Player([Player]) -->|search, browse| CF[Cloudflare free plan<br/>CDN, SSL, DDoS]
-    CF --> UI[UI app<br/>separate repository]
-    UI --> API[Backend server<br/>search, deck check, /api/suggest]
-    API -->|search, autocomplete| Searchd[Rust search daemon<br/>mmap snapshot, Unix socket]
-    API -->|fallback, stock, deck check| DB[(PostgreSQL + PostGIS<br/>cards, tags, shops, stock, prices)]
-    Import[Nightly import jobs] --> DB
-    Import -->|npm run searchd:snapshot| Searchd
-    Scryfall[(Scryfall bulk data<br/>cards, tags)] --> Import
-    MTGJSON[(MTGJSON prices)] --> Import
-    Shops[(Shop inventory<br/>Shopify / export / spreadsheet)] --> Import
-    Player -.->|card images load directly| Scryfall
-    Player -->|buys in person| Shop([Local shop])
-
-    subgraph Vultr["Vultr server, Dallas (size not chosen)"]
-        API
-        Searchd
-        DB
-        Import
+    UI[Player-facing UI] --> API
+    subgraph Backend
+        API[Next.js API] -->|search and suggestions when enabled| Daemon[Rust search daemon]
+        API -->|shops, links, deck checks and SQL search| DB[(Postgres and PostGIS)]
+        Import[Import commands] --> DB
+        DB -->|separate snapshot command| Snapshot[Snapshot file]
+        Snapshot -->|start or reload| Daemon
     end
+    Sources[Card data, tags and market prices] --> Import
+    Files[Shop and stock files] --> Import
+    API -->|deck link only| Moxfield
+    API -->|redirect via the browser| Website[Shop website]
 ```
 
-The player-facing UI lives in a separate repository. This repository provides the backend server, database, imports, and search engine. Search and name suggestions can route to a local Rust search daemon instead of Postgres, which reads a memory-mapped snapshot of Postgres ([decision 159](adr/0159-rust-search-daemon.md)). It runs the 235 benchmark searches in 528 ms end to end (407 ms inside the daemon) where Postgres takes 45.5 s, serves 3,241 raw searches a second across 64 clients, and peaks at 78.9 MiB RSS. `LCB_SEARCH_SOCKET` enables it. When unset, Postgres answers everything. When the daemon cannot answer, Postgres falls back unless `LCB_SEARCH_FALLBACK` is `off`. A full snapshot build takes 8.8 s, a stock-only update takes 0.16 s, and the daemon swaps snapshots without a restart. Nothing waits on Scryfall, MTGJSON or a shop at search time, and search never calls Scryfall ([decision 58](adr/0058-search-never-calls-scryfall.md)). Card images are the one thing a browser loads from Scryfall, per its rules ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The search area sits beside the search text, never inside it, so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)).
+| HTTP route | What it returns | Where the answer comes from |
+| --- | --- | --- |
+| [`GET /api/suggest`](../src/db/search/suggest-endpoint.ts) | Names, faces and card keys, or a signal that the text is search syntax | Daemon or Postgres |
+| [`GET /api/search`](../src/db/search/search-endpoint.ts) | Results, representative printings, shop prices, counts and warnings | Daemon or Postgres |
+| [`GET /api/shops`](../src/db/shops-endpoint.ts) | Counted shops, contact details, schedules, open now, events this week and shop links | Postgres and the shop's local time |
+| [`POST /api/deck`](../src/lib/deck/deck-endpoint.ts) | Matched entries, shops ranked by copies covered, stock lines taken and subtotals | A pasted deck list or one Moxfield read, then Postgres |
+| [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
+| [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres and the configured daemon answer | A database check and a daemon stats request |
 
-GitHub Actions builds and deploys, which keeps builds off the server.
+**Search.** Postgres is the source of truth. Setting `LCB_SEARCH_SOCKET` sends searches and suggestions to a local daemon first. If the daemon is unreachable or busy, Postgres takes over by default. `LCB_SEARCH_FALLBACK=off` disables that fallback. [Decision 159](adr/0159-rust-search-daemon.md) records the design and benchmarks.
+
+**Freshness.** An import commits to Postgres. A [separate command](../src/tools/searchd-snapshot.ts) builds the snapshot that the daemon reads. Use a full build for cards, sets, types, tags or market prices. A refresh with `--stock-only` covers shops and stock. Pass `--socket` to reload the running daemon. Until reload, search can disagree with the other routes. Health checks connectivity and can stay green during that gap.
+
+**Imports.** The [card](../src/imports/scryfall.ts), [tag](../src/imports/tags.ts), [market price](../src/imports/prices.ts), [shop](../src/imports/shops.ts) and [stock](../src/imports/stock.ts) commands share [runImport](../src/db/import-run.ts). It serializes runs for the same source and commits the changes with the run record. A failed run rolls back its changes and logs the failure separately.
+
+**External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
+
+**Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. Deploying behind Cloudflare on Vultr, scheduling production imports and testing recovery are planned work.
 
 ## 4. Stock ingestion (M4)
 
-Stock arrives only through a route the shop agrees to. Shop replies to the outreach emails decide which importer comes first.
+[`npm run import:stock`](../src/imports/stock.ts) loads one shop's [JSON file](../src/lib/stock-file.ts) by hand. Each line already needs a Scryfall printing ID. The file's modified time supplies last updated ([decision 163](adr/0163-a-stock-arrivals-time-is-its-files-modified-time.md)). The [stock module](../src/db/stock.ts) applies a whole arrival per shop and source. An accepted empty file [withdraws the source's previous lines](adr/0142-a-sources-latest-stock-is-the-one-that-arrived-last.md). It also [clears `noStockYet`](adr/0162-listed-shops-with-no-stock-arrival-are-marked.md). A refused first arrival leaves that mark in place.
+
+The pilot will take real stock only through a route the shop agrees to. Shop replies decide which route to connect first.
 
 | Route | How it works | Freshness | Likely fit |
 | --- | --- | --- | --- |
@@ -77,7 +89,7 @@ Stock arrives only through a route the shop agrees to. Shop replies to the outre
 | Scheduled export | The shop's inventory system emails or drops a stock file on a schedule | Daily or weekly | Depends on the inventory system |
 | Spreadsheet export | The shop exports a file and sends it | As fresh as the last export | Any shop, TCGplayer Pro shops included |
 
-Every route writes the one stock table through the stock module, `src/db/stock.ts` ([decision 7](adr/0007-one-stock-table.md)), and every stock line resolves to an exact Scryfall printing, by TCGplayer product ID when the shop's system has one and by name, set and collector number otherwise. A new route never changes the rest of the site.
+Each planned route will match the shop's records to exact printings before calling the same stock module ([decision 7](adr/0007-one-stock-table.md)). The proposed lookup uses a TCGplayer product ID when present, otherwise name, set and collector number. The current file reader expects that work to be done already.
 
 Reading a storefront or shop website is ruled out, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues. Shop hours and weekly events come from the shops, or from web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
 
@@ -94,17 +106,17 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 **Security**, set up before launch: SSH keys only, a firewall, automatic updates, and Postgres closed to the internet. Shop API credentials live only on the server.
 
-**Privacy.** No player accounts, so no player data at rest. "Near me" uses location only for the query. Shop locations are public business addresses. A click on a shop link keeps the shop, the time, the printing and the page, never an address or a user agent ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
+**Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). The [request log](../src/lib/request-log.ts) keeps the time, route, status, duration and whether the answer was late. If an eligible click write fails or stores no row, the player still gets the redirect and the log adds `clickLost: true`. Search and shop URLs can contain coordinates. Check proxy logs before launch. Deck lists and Moxfield links travel in a POST body. A click keeps the shop, time, printing and page ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
 
-**Recovery.** Vultr automatic backups plus a nightly database export copied off the server. Test the restore once before launch.
+**Planned recovery.** Enable Vultr automatic backups and copy a nightly database export off the server. Test a restore before launch. Build the search snapshot from the restored database and check that search and shop links agree.
 
 ## 7. Decisions
 
-Each [decision record](adr/) explains a choice and why it matters.
+[Find decisions by task](adr/README.md). Each entry links the reasons for the choice to the code, tests or policy that apply today.
 
 ## 8. Cost and scale-up path
 
-Pilot cost for the first plan's size, checked Oct 27, 2026 ([Vultr pricing](https://www.vultr.com/pricing/)). The size is open since Nov 21, 2026 ([decision 3](adr/0003-one-vultr-server-in-dallas.md)).
+The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. [Decision 3](adr/0003-one-vultr-server-in-dallas.md) records the original hosting trade-off. The estimates below use [Vultr pricing](https://www.vultr.com/pricing/) checked Oct 27, 2026.
 
 | Item | Cost / month |
 | --- | --- |
@@ -114,7 +126,7 @@ Pilot cost for the first plan's size, checked Oct 27, 2026 ([Vultr pricing](http
 | Domain (already owned) | paid |
 | **Total** | **about $28.80** |
 
-On this size, Postgres CPU is the limit. Deck checks, searches and name suggestions each get 2 connections. Shop links, shop lists, Moxfield pacing and health checks each get 1 by default. A shop link has 1 s to forward the player. It can start even when shop lists are waiting. The site can also share a Moxfield pause while both deck connections are busy ([decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md)).
+The site defaults to [ten Postgres connections](../src/db/client.ts). Deck checks, searches and name suggestions each get two. Shop links, shop lists, Moxfield pacing and health checks each get one. A shop link has one second for the lookup and click together. The deck line holds 16 requests. When full, it returns busy before reading the body. [Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests and remaining limits.
 
 Scale up only when testing or traffic calls for it, cheapest first:
 
@@ -123,25 +135,25 @@ Scale up only when testing or traffic calls for it, cheapest first:
 3. Move Postgres to its own server or Vultr managed Postgres ($30 a month for 2 GB, $50 with standby).
 4. Add read replicas or more app servers behind a load balancer ($10 a month).
 
-Nationwide coverage doesn't change the design. Dallas with Cloudflare serves the US, and shop locations support "near me" from day one.
+Shop locations already support distance searches. Before expanding beyond Tulsa, measure searches with more counted shops and test how much data the shop list returns.
 
 ## 9. Open questions
 
 | Question | Blocks | Needed by | Owner |
 | --- | --- | --- | --- |
-| Which inventory route each pilot shop will use | First importer; milestone order | After the outreach replies | Ronny |
+| Which inventory route each pilot shop will use | First shop integration | After the outreach replies | Ronny |
 | How the business makes money (maybe a small shop fee that keeps card data free), and whether to support MTGJSON on Patreon | Nothing in the pilot | After the pilot | Ronny |
 | Uptime monitoring and import-failure alerts (M7) | Recovery | Before launch | Ronny |
 | Move to TypeScript 7 (decision 95) and Drizzle 1.0 final ([decision 52](adr/0052-generated-lookup-columns.md)) | Nothing | Once each is released | Agents |
 | How shop details stay current at scale | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny |
 | Host our own copy of Scryfall's card images (about 10–11 GB)? Scryfall has said it will ask large apps to (decision 4) | Nothing | Before a wider launch, or when Scryfall makes it a rule | Ronny |
-| How to list a shop with several locations (Oinkers Island is one shop for now) | Nothing yet | A second multi-location shop, or M4 if stock differs by location | Ronny |
+| How to list a shop with several locations (Oinkers Island is one shop for now) | Accurate directions to events at another address | Before recommending a trip to an event or showing stock by location | Ronny |
 
 ## 10. Risks
 
 Ordered by likely impact.
 
-1. **Stock freshness depends on shops.** A stale "in stock" sends a player to a shop for nothing, so every stock line shows when it was last updated.
+1. **A player may make a wasted trip.** Check both when the shop last supplied stock and whether search has loaded it. A deck check shows last updated on each line it uses. The search summary gives the lowest shop price without that time.
 2. **One server.** An import spike or a crash takes the site, database and imports down together. Accepted for the pilot (§8).
 3. **Fee legality rests on our own reading.** A shop fee still needs a check against the Fan Content Policy and TCGplayer's terms.
 4. **Memory may be tight** with Postgres, the backend server and imports on one server ([decision 3](adr/0003-one-vultr-server-in-dallas.md)). Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.

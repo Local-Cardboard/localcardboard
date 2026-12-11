@@ -1,6 +1,8 @@
 # Host the pilot in Dallas behind Cloudflare
 
-The pilot will run on one Vultr server in Dallas, with Cloudflare in front. A central region can serve the planned US audience, and long-running imports can share the machine with the site and database. The server size is open until the import and search workloads determine it.
+**Planned.** The [rehearsal box](../agents/server.md#the-rehearsal-box) uses the pilot target of 2 CPUs and 4 GB. See the measurements in decision [164](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md). The server has yet to launch.
+
+The pilot will run on one Vultr server in Dallas, with Cloudflare in front. A central region can serve the planned US audience, and long-running imports can share the machine with the site and database. The initial choice of size depended on import and search workloads.
 
 ## Considered Options
 

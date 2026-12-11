@@ -1,8 +1,10 @@
 # Each heavy kind of request gets a pool of its own
 
-The site uses up to 10 Postgres connections by default. Deck checks, searches and name suggestions each get 2. Shop lists, Moxfield pacing and health checks each get 1. The main pool gets 1 for shop links and their clicks. Commands also use the main pool. Set its size with `DATABASE_POOL_MAX`. See `POOL_SIZES` in `src/db/client.ts`.
+**Shipped.** The [shop redirect](../../src/db/go-endpoint.ts) in decision [161](0161-clicks-counted-by-our-own-redirect.md) has one second for lookup and click storage together. A lookup timeout returns 503. After a successful lookup, the route still returns 302 if the write fails or stores no row. The [request log](../../src/lib/request-log.ts) then includes `clickLost: true`.
 
-The deck line has 16 places, down from 40. A post that finds them full answers busy at once, before its body is read. If the site cannot store a click, it still forwards the player and logs `"clickLost":true`. Agents chose this on Dec 11, 2026, for LCB-307, under the rules Ronny set there.
+The site uses up to 10 Postgres connections by default. Deck checks, searches and name suggestions each get 2. Shop lists, Moxfield pacing and health checks each get 1. The main pool gets 1 for shop links and their clicks. Commands also use the main pool. Set its size with `DATABASE_POOL_MAX`. See [`POOL_SIZES`](../../src/db/client.ts) and the [pool tests](../../test/pools.test.ts).
+
+The deck line has 16 places, down from 40. A post that finds them full answers busy at once, before its body is read. Agents chose this on Dec 11, 2026, for LCB-307, under the rules Ronny set there.
 
 ## Rehearsal before review
 
