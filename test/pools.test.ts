@@ -3,10 +3,13 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/deck/route";
 import { GET } from "@/app/api/go/route";
+import { GET as listShops } from "@/app/api/shops/route";
 import { closeDbs, getDb } from "@/db/client";
 import { readsBefore } from "@/db/query";
 import { loadShops } from "@/db/shops";
+import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { getDatabaseUrl } from "@/lib/env";
+import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -14,10 +17,8 @@ import {
   resetShops,
   type TestDatabase,
 } from "./db";
+import { DECK_LINK, startMoxfieldStandIn } from "./moxfield-stand-in";
 import { loadPrintings, searchLines, testShops } from "./search-fixtures";
-
-// ADR 0164: the deck check and the shop link read through pools of their own, so a full
-// deck line never takes the shop link's connections.
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 // The deck route lets in this many checks at once (SLOTS in src/lib/deck/deck-endpoint.ts).
@@ -75,47 +76,95 @@ async function waiting(on: "Lock" | "Timeout"): Promise<number> {
 async function expectForwardedAndCounted(): Promise<void> {
   const started = performance.now();
   const forwarded = await shopLink();
-  expect(performance.now() - started).toBeLessThan(1_000);
   expect(forwarded.status).toBe(302);
+  expect(performance.now() - started).toBeLessThan(1_000);
   expect(forwarded.headers.get("Location")).toBe("https://test-downtown.example/");
   expect(await database.rows(sql`SELECT count(*)::int AS n FROM shop_click`)).toEqual([{ n: 1 }]);
 }
 
-describe.runIf(hasRealPostgres)("a full deck line", () => {
-  it("leaves the shop link its connections: 302 within its 1 s limit and one counted click", async () => {
-    // Every deck check reads card_set, so a lock on it holds each check that reaches
-    // Postgres, as a slow check would. Nothing the shop link reads waits on it.
-    const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
-    let release!: () => void;
-    const unlocked = new Promise<void>((resolve) => (release = resolve));
-    const locked = new Promise<void>((resolve, reject) => {
-      locker
-        .begin(async (tx) => {
-          await tx`LOCK TABLE card_set IN ACCESS EXCLUSIVE MODE`;
-          resolve();
-          await unlocked;
-        })
-        .catch(reject);
-    });
-    try {
-      await locked;
-      const checks = Array.from({ length: LINE }, deckPost);
+async function whileBlocked(
+  table: "card_set" | "stock_arrival",
+  requests: () => Promise<Response>[],
+  check: () => Promise<void>,
+) {
+  const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+  let pending: Promise<Response>[] = [];
+  let answers: Response[];
+  try {
+    await locker.begin(async (tx) => {
+      await tx`LOCK TABLE ${tx(table)} IN ACCESS EXCLUSIVE MODE`;
+      pending = requests();
       await vi.waitFor(async () => expect(await waiting("Lock")).toBeGreaterThan(0), {
         timeout: 4_000,
       });
-      const busy = await deckPost();
-      expect(busy.status).toBe(503);
-      expect(await busy.json()).toMatchObject({ refusal: "busy" });
+      await check();
+    });
+  } finally {
+    await locker.end();
+    answers = await Promise.all(pending);
+  }
+  expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(200));
+}
 
-      await expectForwardedAndCounted();
+describe.runIf(hasRealPostgres)("independent database pools", () => {
+  it("forwards and counts a click while three shop lists wait for stock arrivals", async () => {
+    const shops = () => listShops(new Request("http://127.0.0.1/api/shops"));
+    await whileBlocked(
+      "stock_arrival",
+      () => Array.from({ length: 3 }, shops),
+      expectForwardedAndCounted,
+    );
+  });
 
-      release();
-      const answers = await Promise.all(checks);
-      expect(answers.map(({ status }) => status)).toEqual(Array(LINE).fill(200));
+  it("records a Moxfield pause while both deck reads are blocked", async () => {
+    const standIn = await startMoxfieldStandIn();
+    vi.stubEnv("MOXFIELD_USER_AGENT", "LocalCardboardTest/1.0");
+    resetMoxfieldGate();
+    await database.rows(sql`TRUNCATE moxfield_pace`);
+    standIn.answer(429, {});
+    const request = new Request("http://127.0.0.1/api/deck", {
+      method: "POST",
+      body: JSON.stringify({ link: DECK_LINK }),
+    });
+    let link: ReturnType<typeof answerDeck> | undefined;
+    try {
+      await whileBlocked(
+        "card_set",
+        () => [deckPost(), deckPost()],
+        async () => {
+          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+          link = answerDeck(getDb("deck"), request, { endpoint: standIn.endpoint });
+          await vi.waitFor(async () => {
+            expect(
+              await database.rows(
+                sql`SELECT blocked_until > clock_timestamp() AS paused FROM moxfield_pace`,
+              ),
+            ).toEqual([{ paused: true }]);
+          });
+        },
+      );
+      const answer = await link;
+      expect(await answer?.response.json()).toMatchObject({ refusal: "paused" });
     } finally {
-      release();
-      await locker.end();
+      await link;
+      resetMoxfieldGate();
+      vi.unstubAllEnvs();
+      await standIn.close();
+      await database.rows(sql`TRUNCATE moxfield_pace`);
     }
+  });
+
+  it("leaves the shop link its connections: 302 within its 1 s limit and one counted click", async () => {
+    await whileBlocked(
+      "card_set",
+      () => Array.from({ length: LINE }, deckPost),
+      async () => {
+        const busy = await deckPost();
+        expect(busy.status).toBe(503);
+        expect(await busy.json()).toMatchObject({ refusal: "busy" });
+        await expectForwardedAndCounted();
+      },
+    );
   });
 
   it("forwards and counts the shop link while slow deck reads fill the deck pool's gate", async () => {
