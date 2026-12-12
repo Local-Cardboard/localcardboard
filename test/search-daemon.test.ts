@@ -115,13 +115,14 @@ beforeAll(async () => {
   await resetShops(database);
   await loadShops(database.db, testShops);
   await importCards();
-  await verified("ab".repeat(32));
 });
 
 async function verified(generation: string) {
   await database.db.execute(sql`DELETE FROM search_publication`);
   await database.db.execute(sql`INSERT INTO search_publication VALUES (1, 7, 7, 7, ${generation})`);
 }
+
+beforeEach(() => verified(TABLES_REPLY.generation));
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -555,10 +556,6 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
 
       beforeEach(async () => {
         await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
-      });
-
-      afterEach(async () => {
-        await database.db.execute(sql`DELETE FROM search_publication`);
       });
 
       it("leaves publication disabled without a target and refuses incomplete settings", async () => {
