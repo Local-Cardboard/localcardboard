@@ -18,16 +18,20 @@ Use Node 24 and a local production build with made-up stock. Set `BASE` to the U
 node docs/api/card-trip.ts "$BASE" board-wipe-owasso
 ```
 
-The [example](card-trip.ts) runs on its own. To typecheck it outside this repository, keep [CardResponse](../../src/lib/cards.ts) and [SuggestResponse](../../src/lib/search/suggest-types.ts) at the same relative paths. It needs no database credentials or application packages.
+The [example](card-trip.ts) runs on its own. To typecheck it outside this repository, keep [CardResponse](../../src/lib/cards.ts) and [SuggestResponse](../../src/lib/search/suggest-types.ts) at the same relative paths. Use TypeScript with `moduleResolution: "bundler"` and `types: ["node"]` from `@types/node`. Running the example needs no database credentials or application packages.
 
 The client chooses Lightning Bolt for `lightnig bolt`. It uses the suggestion's key to find the search result. It opens the picture, switches to another printing if possible and checks the original shop price. It opens the first matching printing to read that shop's name, whether it is open now and its stock. The picture's shops can be different.
 
 For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. The deck's exact mode fixes the printing. The client checks each deck line against the offer because another finish, condition or language can have the same price. It also checks the count, price per copy in cents and `pricedSubtotalCents: "3710"`. Only then does it request the returned `goPath` with the **matched printing**. Expect `step: "visit"`, `status: 302` and a `location`.
 
+In a browser, make the shop visit a normal link. Start with `offer.goPath`, set `from=card` and `printing` to the matched printing ID, and use the result as the link’s `href`. Let the player follow it. Fetching it first can count an extra visit.
+
+When several printings tie, the example asks for two copies of the first one. One copy of each of two printings cannot fill that exact request. Show the tied options so the player can choose.
+
 | If the client stops earlier | What to do |
 | --- | --- |
 | `step: "search"`, `ok: false` with HTTP 200 | Show the refusal and warnings. For example, `cardTrip(BASE, shop, "(")` returns `unpaired-bracket`. |
-| `step: "no-match"` | Read [coverage](#find-copies-of-the-selected-printing) before describing a missing report or an empty list. |
+| `step: "no-match"` | This response had no match for the card and shop together. Check the search results, warnings and [coverage](#find-copies-of-the-selected-printing) before describing what the shop has. |
 | `step: "unpriced"` | Show stock without a price link. |
 | `refusal: "printing-unavailable"` | Show the other printings and wait for a choice. |
 | `step: "price"` with a changed or unavailable offer | Show the [new price or withdrawal](#open-a-picture-or-a-shop-price). |

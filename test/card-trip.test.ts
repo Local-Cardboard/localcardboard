@@ -6,7 +6,8 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
-import { answerDeck } from "@/lib/deck/deck-endpoint";
+import type { CardResponse } from "@/lib/cards";
+import { answerDeck, type deckAnswer } from "@/lib/deck/deck-endpoint";
 import { cardTrip } from "../docs/api/card-trip";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
@@ -174,6 +175,62 @@ it("does not visit when only damaged copies remain at the same price", async () 
     }
     return send(url, init);
   });
-  expect(await cardTrip(site, shop)).toMatchObject({ step: "deck" });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "deck",
+    cover: { pricedSubtotalCents: "402" },
+  });
   expect(await clicks()).toEqual([]);
 });
+
+it("keeps the retry delay from a busy deck and makes no visit", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname !== "/api/deck") return send(url, init);
+    return Response.json(
+      { refusal: "busy", message: "Try again in a second" },
+      { status: 503, headers: { "Retry-After": "1" } },
+    );
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "deck",
+    refusal: "busy",
+    retryAfter: "1",
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it("stops on an incorrect subtotal even when the deck lines match", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    const response = await send(url, init);
+    if (new URL(url).pathname !== "/api/deck") return response;
+    const deck: ReturnType<typeof deckAnswer> = await response.json();
+    for (const cover of deck.shops) cover.pricedSubtotalCents = "401";
+    return Response.json(deck);
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "deck",
+    cover: { pricedSubtotalCents: "401" },
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it.each(["matched copy", "offer", "shop stock"])(
+  "asks for fresh prices when the %s disagrees with the quote",
+  async (source) => {
+    const send = fetch;
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const response = await send(url, init);
+      if (!new URL(url).searchParams.has("price")) return response;
+      const card: CardResponse = await response.json();
+      if (!card.ok || card.offer?.status !== "unchanged")
+        throw new Error("Expected the quoted price");
+      if (source === "matched copy") card.offer.matches[0].shopPrice = "2.02";
+      if (source === "offer") card.offer.currentPrice = "2.02";
+      if (source === "shop stock") await loadStock(database, [{ ...copy, shopPrice: "2.02" }]);
+      return Response.json(card);
+    });
+    expect(await cardTrip(site, shop)).toMatchObject({ step: "refresh" });
+    expect(await clicks()).toEqual([]);
+  },
+);
