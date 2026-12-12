@@ -18,6 +18,10 @@ reject() {
 }
 
 "$recover" export test
+if runuser -u postgres -- test -w "$good"; then
+  echo 'The database account can still change the completed backup' >&2
+  exit 1
+fi
 if runuser -u rehearsal -- "$recover" export denied; then exit 1; fi
 if "$recover" export test; then exit 1; fi
 reject test rehearsal
@@ -57,6 +61,20 @@ sed -i "/^stock_line|/s/[a-f0-9]\{64\}$/$(printf '%064d' 0)/" "$bad/records"
 seal
 reject bad recover_substitute
 cmp "$good/records" "$root/recover_substitute/records"
+
+for ordering in C unicode; do
+  sql recover_substitute -v ordering="$ordering" -v migrations=/dev/null >"$root/$ordering.records" <<'SQL'
+BEGIN;
+ALTER TABLE stock_arrival ALTER COLUMN source TYPE text COLLATE :"ordering";
+INSERT INTO stock_arrival (shop_id, source, arrived_at, lines_digest)
+SELECT (SELECT min(id) FROM shop), label, '2026-12-01 00:00:00+00', 'fixture'
+FROM (VALUES ('Zed'), ('aaa')) AS labels(label)
+ON CONFLICT DO NOTHING;
+\i deploy/check/recovery.sql
+ROLLBACK;
+SQL
+done
+diff -u "$root/C.records" "$root/unicode.records"
 
 setsid "$recover" restore test recover_partial &
 attempt=$!
