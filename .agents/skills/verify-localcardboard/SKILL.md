@@ -56,7 +56,7 @@ Running `launch` again keeps the database and only migrates it. Run `cleanup` fi
 - `rows`: printings, shops and stock lines. A copy has all three above 0.
 - `card file`: the date of the Scryfall card file the printings came from.
 - `commit`: shown only when the checkout's commit moved after launch.
-- `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. The next line says when the loaded snapshot read its stock from Postgres, and when its last full build read Postgres. Each time is taken just before the read, so it never makes the stock look newer than it is. `$V daemon snapshot --stock-only` moves only the stock time. `$V daemon snapshot` moves both, to the same time. A daemon built before these times existed shows `unknown`. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built. Run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
+- `search`: `Postgres only`, or the daemon's pid, socket, snapshot generation, snapshot size and requests served. The next line says when the loaded snapshot read its stock from Postgres, and when its last full build read Postgres. Each time is taken just before the read, so it never makes the stock look newer than it is. `$V daemon snapshot --stock-only` moves only the stock time when there is a verified base and no full build pending. Otherwise it builds both. `$V daemon snapshot` moves both, to the same time. A daemon built before these times existed shows `unknown`. `DOWN` means nothing answers on the socket, so Postgres answers with a warning. `STALE` means a file in `searchd/` or `src/db/search/` changed after the daemon was built. Run `$V daemon stop`, then `$V daemon start`. `NOT OURS` means another process answers on the run's socket.
 - `dev site` or `prod site`: its URL, its pid, the search path it uses, and the names of any settings `web start` gave it. On `DOWN`, read `web.log` in the run folder. `site not running` means no site was started, or `web stop` stopped it.
 
 ## Drive
@@ -102,7 +102,7 @@ Search and name suggestions go to the daemon when `LCB_SEARCH_SOCKET` is set. Wh
 ### Rules for driving
 
 - Drive what a player touches: the search, suggest and deck commands, or `/api/suggest` on the production site. Calling a module from a script proves the function, not the feature.
-- The daemon answers from the snapshot it loaded. After you write to the run's database, run `$V daemon snapshot` before a daemon search can see the change. Add `--stock-only` when only shops or stock changed.
+- Imports through `$V run` use the run's daemon and snapshot. Check the [publication result](../../../docs/agents/database.md#refresh-search-after-an-import). Replay the file after a failed stock refresh if the generations still match. A held full build exits 1 after commit. It needs an explicit [publication](../../../docs/agents/database.md#publish-pending-imports) or one import with `LCB_SEARCH_FULL_BUILD=allow`. Use `$V daemon snapshot` after direct SQL edits.
 - `$V run` refuses `npm test`, because tests reset the tables they touch ([testing](../../../docs/agents/testing.md)). Run the tests outside lcb-verify.
 - Never drive `localcardboard` itself, the dev site on port 3000, or a daemon that this run didn't start.
 - Put a whole search in single quotes, so the shell keeps `!`, quotes, brackets and `>`.

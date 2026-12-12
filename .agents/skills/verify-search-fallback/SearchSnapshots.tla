@@ -330,8 +330,6 @@ SocketCloses ==
     /\ UNCHANGED <<writerVars, up, current, asked, opened, newestServed, stops>>
 
 -----------------------------------------------------------------------------
-(* The Node client: engine.ts search() -> throughDaemon ->                 *)
-(* searchWithDaemon -> SearchDaemon.withTables -> Query.run.               *)
 
 SearchStarts(s) ==
     /\ pc[s] = "idle"
@@ -409,9 +407,11 @@ GetsOkReply(s) ==
 
 \* StaleGeneration: if (this.tables === reading) this.tables = undefined,
 \* then try again, or throw after MostAttempts so Postgres answers.
-GetsStaleReply(s) ==
-    /\ pc[s] = "waitReply"
-    /\ reply[s].kind = "stale"
+RejectsGeneration(s) ==
+    /\ \/ /\ pc[s] = "waitReply"
+          /\ reply[s].kind = "stale"
+       \/ /\ pc[s] = "waitTables"
+          /\ promise[reading[s]].st = "ok"
     /\ slot' = IF slot = reading[s] THEN 0 ELSE slot
     /\ reply' = [reply EXCEPT ![s] = NoReply]
     /\ IF attempt[s] = MostAttempts
@@ -458,7 +458,7 @@ Next ==
     \/ DaemonStops \/ (\E p \in Paths : DaemonStarts(p)) \/ SocketCloses
     \/ \E s \in Searches :
           \/ SearchStarts(s) \/ ReadsTables(s) \/ GetsTables(s) \/ TablesFail(s)
-          \/ SendsCall(s) \/ GetsOkReply(s) \/ GetsStaleReply(s) \/ FallsBack(s) \/ TimesOut(s)
+          \/ SendsCall(s) \/ GetsOkReply(s) \/ RejectsGeneration(s) \/ FallsBack(s) \/ TimesOut(s)
     \/ \E i \in 1..MaxMetaReads : TablesArrive(i)
     \/ Finished
 

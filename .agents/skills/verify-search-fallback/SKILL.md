@@ -42,11 +42,11 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 
 | Config | What it explores | Distinct states | Time |
 | --- | --- | ---: | ---: |
-| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and `update-stock` write one path. | 4,445,177 | 22 s |
-| `Paths.cfg` | One search while the publisher installs a candidate, the daemon moves between paths, files stop reading, or the owner reloads either path. | 4,489,053 | 20 s |
+| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and `update-stock` write one path. | 34,163,545 | 166 s |
+| `Paths.cfg` | One search while the publisher installs a candidate, the daemon moves between paths, files stop reading, or the owner reloads either path. | 5,605,395 | 25 s |
 | `Mint.cfg` | No searches. Two builds and one `update-stock` at two paths that start with their own file, a copy, or none. | 693,153 | 4 s |
 
-The whole run takes under a minute on 16 threads (measured Dec 11, 2026).
+The three runs took 195 seconds on 16 threads on Dec 11, 2026.
 
 `check.sh` prints three things:
 
@@ -111,12 +111,12 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `ReloadStores` | `state.current.store`, then the ok reply |
 | `DaemonStops`, `DaemonStarts` | The process stops. `lcb-search serve --snapshot` opens the file at a path that reads. |
 | `SocketCloses` | `DaemonConnection.end` fails every waiting call, and `onClose` clears `SearchDaemon.tables` |
-| `SearchStarts` | `searchWithTimeLimit` in `engine.ts` calls `throughDaemon`, which runs `searchWithDaemon` |
+| `SearchStarts` | `searchWithDaemon` calls `throughDaemon`. The protocol starts only after the client reads a verified generation in Postgres. |
 | `ReadsTables` | `withTables`: `this.tables ??= this.startReadTables()`. The `meta` call reads the generation and tables from one load of `State.current` (`control()` in `serve/clients.rs`). |
 | `TablesArrive`, `GetsTables` | The `meta` reply resolves the promise once `readTables` finds one valid generation in it. A new `Query` compiles the search against it. |
 | `TablesFail` | The `meta` call fails, or its reply's generation is bad. The promise's `catch` clears `this.tables`. |
 | `SendsCall` | A `this.send(...)` in `Query` adds `gen`. `work()` in `serve/handle.rs` loads `State.current` once, runs `check_generation`, and answers from that load. |
-| `GetsOkReply`, `GetsStaleReply` | `send()` in `daemon-client.ts`. A stale reply throws `StaleGeneration`, and `withTables` clears `this.tables` if it still holds the same promise, then tries again up to `MOST_ATTEMPTS`. |
+| `GetsOkReply`, `RejectsGeneration` | A stale reply or tables that disagree with the published generation throw `StaleGeneration`. The model allows that rejection on any tables read. `withTables` clears the matching promise and retries up to `MOST_ATTEMPTS`. |
 | `FallsBack` | A `busy` reply or an expired wait throws a plain `Error`. `throughDaemon` returns `undefined`, and Postgres answers the whole search. |
 | `TimesOut` | `DeadlineExceeded` becomes a timed-out refusal with no cards. |
 
@@ -149,7 +149,8 @@ The model assumes:
 ## What it does not cover
 
 - Which cards, shops or warnings a search returns. `test/search-daemon.test.ts` covers that against Postgres.
-- Name suggestions and `cardsAnswerReads`. Each makes one daemon call with no tables and no `gen`.
+- Whether an import has been published. The client checks the revision and generation in Postgres before this protocol. Check freshness with a [real shop import](../verify-localcardboard/features/search-daemon.md).
+- Name suggestions and `cardsAnswerReads`. Each daemon call carries the published generation and uses no tables.
 - How often Postgres answers. Clearing `this.tables` on a stale reply or a closed socket only saves later searches from retrying. Removing either clear breaks no property here.
 - That a search ever gets an answer. The model checks safety, not progress.
 - An older file put back at a path by hand: renamed over it, or restored from a backup. That is a rollback. The daemon serves what the path holds, and its generation still keeps each search on one snapshot.
@@ -171,7 +172,7 @@ Two of the new mutants are caught only because of what `Mint.cfg` adds. "build c
 ## Coverage record
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 11, 2026. `InstallsCandidate` moves a loaded snapshot to its permanent path. The publisher now resolves the destination directory once and checks the configured socket. Retries use separate private directories. The move and owner reload still use the same model actions. The earlier `includeUnstocked` change affects the search request's contents only. The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
+- Synced: Dec 11, 2026. `RejectsGeneration` covers both a local mismatch before the first daemon call and a stale reply. Each clears the matching tables from the cache. A health check reads the generation but never authorizes a search. The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
 - Proven able to fail: `check.sh --mutants` catches all nine mutants, each in a few seconds. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

@@ -42,4 +42,5 @@ Preconditions:
 - `cp` without `-p` gives the copy a new modified time, which becomes the lines' last updated.
 - The command applies what it is handed. It has no stock brake and no price check yet, so never load a real shop's file with it.
 - A run writes stock. Run `$V cleanup` and launch again for a run with only made-up stock.
-- After a load, run `$V daemon snapshot --stock-only` before a daemon search can see it.
+- A Postgres-only run prints no publication line. With a daemon, check the publication result after a load. If publication fails, stock stays committed. Postgres answers searches unless fallback is off.
+- If the previous generation still matches and only stock or shops changed, retry the same file. For a held full build, [publish in a quiet window](../../../../docs/agents/database.md#publish-pending-imports).

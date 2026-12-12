@@ -12,14 +12,14 @@ The Rust search daemon answers a player's searches and name suggestions when the
 - `daemon-fallback-off` fails with the daemon's error instead, under `LCB_SEARCH_FALLBACK=off`.
 - `daemon-site-fallback` keeps the site's suggestions and searches working while the daemon is down, and warns in its log.
 - `daemon-reconnect` sends the dev site's requests to the daemon again once it is back, without a restart.
-- `daemon-reload` keeps answering from the old snapshot after a write, and from the new one after `daemon snapshot`.
+- `daemon-reload` sees a listing change after a shop import and retries a failed publication on replay.
 
 ## How to get to it (user POV)
 
 - Set `LCB_SEARCH_SOCKET` to the daemon's socket for any search, suggest or dev site process. `$V launch --daemon` and `$V run` do this for the run.
 - Start or stop the daemon with `$V daemon start` and `$V daemon stop`, as a crash or a deploy would.
 - Set `LCB_SEARCH_FALLBACK=off` in front of a command to refuse the fallback.
-- Reload the snapshot with `npm run searchd:snapshot -- --socket <socket>`, which `$V daemon snapshot` runs on the run's database.
+- Use `$V run` for imports so the command gets the same socket and snapshot as this run.
 
 ## Driving it with lcb-verify
 
@@ -38,9 +38,9 @@ Preconditions:
 - **The dev site falls back.** Run `$V run endpoint-postgres -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=sol%20ri'`. Expect a body with `"name":"Sol Ring"` and `search daemon: not answering` in the evidence file. Run `$V run site-warning -- grep -n 'Postgres answers instead' <run folder>/web.log`. Expect exit 0 and at least one `can't reach the search daemon` line.
 - **The site's search falls back.** Run `$V run search-endpoint-postgres -- curl -s 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&place=36.154,-95.9928&miles=30'`. Expect the same body as `search-endpoint-daemon` and `search daemon: not answering` in the evidence file. Compare the two with the **Same answer** step's `diff`.
 - **Daemon back.** Run `$V daemon start`. Expect `search daemon ready on <run folder>/search.sock (snapshot generation <generation>)`. Run `$V run endpoint-daemon-again -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=sol%20rin'`. Expect `search daemon: sent 1 replies during this command` and no new fallback warning in `web.log`, with no restart of the dev site.
-- **Stale snapshot.** Unlist one shop in the run's database: `$V sql unlist "UPDATE shop SET listed = false WHERE slug = 'board-wipe-owasso'"`. Expect `UPDATE 1`. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=stale $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. The daemon still answers from its snapshot, so expect `1 card, page 1 of 1` and a line listing `board-wipe-owasso`.
-- **Reload.** Run `$V daemon snapshot --stock-only`. Expect exit 0 and one JSON line with `"shops":16`, a `"previousGeneration"` and a `"reloaded"` object with `"ok":true`. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=reloaded $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. Expect `0 cards, page 1 of 1`, then `Matches nothing:` and `  shop:board-wipe-owasso: no shop matches "board-wipe-owasso"`, which is what Postgres answers.
-- **Put the baseline back.** Run `$V sql relist "UPDATE shop SET listed = true WHERE slug = 'board-wipe-owasso'"`, then `$V daemon snapshot --stock-only`. `$V search 'shop:board-wipe-owasso !"Lightning Bolt"'` lists `board-wipe-owasso` again.
+- **Hide a shop.** Run the [shop import](../../../../docs/agents/journeys.md#publish-stock) with `SHOP=board-wipe-owasso`. Expect a published stock refresh. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=hidden $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. Expect no cards and a warning about the shop.
+- **Leave work pending.** Run `$V run relist -- env LCB_SEARCH_SNAPSHOT= npm run -s import:shops -- data/shops.json`. Expect a committed change, a publication error and a failing exit code. Repeat the search with normal fallback. Expect the offer from Postgres. With fallback off, expect an error. Wait six seconds and check [health](health.md) for `stale`.
+- **Retry.** Run `$V run retry -- npm run -s import:shops -- data/shops.json`. Expect a published stock refresh on the unchanged file. Repeat the search with fallback off. Expect the shop again.
 
 ## Gotchas
 
@@ -48,7 +48,4 @@ Preconditions:
 - The dev site warns about a fallback at most once a minute. A second fallback within the minute leaves no new line in `web.log`. Use the `search daemon:` line or `$V daemon` counts instead.
 - `/api/suggest` answers with `Cache-Control: public, max-age=3600`. A browser can answer a repeated query from its cache without asking the site. Use a new query for each step that must reach the site.
 - A dev site request can land in the next command's count. Read `$V daemon` before and after it and subtract 1 for the first read.
-- The unlisting step writes the `shop` table directly. It stands in for `npm run import:shops` with `"listed": false`, and it runs only on the run's database.
-- `daemon snapshot --stock-only` rewrites shops and stock only. After a change to cards, tags or prices, run `$V daemon snapshot` without the flag.
 - A change under `searchd/` or `src/db/search/` makes doctor print `STALE`. Run `$V daemon stop`, then `$V daemon start`, which rebuilds the binary and the snapshot.
-- Nothing in the app runs `searchd:snapshot` after an import yet (decision 159). Outside this run, a daemon answers from its last snapshot until someone reloads it.

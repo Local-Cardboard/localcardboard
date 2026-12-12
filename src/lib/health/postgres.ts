@@ -8,7 +8,7 @@ import { HEALTH_LIMIT_MS, type HealthCheck } from "./index";
 export function postgresCheck(db: () => Db = () => getDb("health")): HealthCheck {
   return {
     name: "postgres",
-    readsPostgres: false,
+    unusedWhenPostgresDown: false,
     async run() {
       const read = readsBefore(db(), performance.now() + HEALTH_LIMIT_MS);
       await read((tx) => tx.execute(sql`SELECT 1`));

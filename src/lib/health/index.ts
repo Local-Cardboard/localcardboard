@@ -5,20 +5,19 @@ import { setTimeout as delay } from "node:timers/promises";
 export interface HealthEntry {
   name: string;
   subject?: string;
-  status: "ok" | "failed" | "unused";
+  status: "ok" | "failed" | "stale" | "unused";
   [field: string]: unknown;
 }
 
 export interface HealthCheck {
   name: string;
-  // When Postgres can't be read, a check that reads it gives one unused entry instead.
-  readsPostgres: boolean;
-  run(): Promise<HealthEntry[]>;
+  unusedWhenPostgresDown: boolean;
+  run(setPendingStatus: (status: HealthEntry["status"]) => void): Promise<HealthEntry[]>;
 }
 
 export interface HealthReport {
   ok: boolean;
-  searches: "daemon" | "postgres";
+  searches: "daemon" | "postgres" | "unavailable";
   checks: HealthEntry[];
 }
 
@@ -37,7 +36,7 @@ interface HealthOptions {
   wait?: Wait;
 }
 
-// Every check runs under this one limit. A check still waiting then counts as failed.
+// Every check runs under this one limit.
 export const HEALTH_LIMIT_MS = 2_000;
 // One answer is kept this long and shared between callers.
 const KEEP_MS = 5_000;
@@ -67,10 +66,10 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
   });
   const results = await Promise.all(
     checks.map(async (check) => {
-      const failed: HealthEntry[] = [{ name: check.name, status: "failed" }];
-      // A check that throws before it returns a promise fails alone, not the whole answer.
-      const ran = new Promise<HealthEntry[]>((resolve) => resolve(check.run())).catch(() => failed);
-      return Promise.race([ran, limit.then(() => failed)]);
+      let pending: HealthEntry["status"] = "failed";
+      const unfinished = (): HealthEntry[] => [{ name: check.name, status: pending }];
+      const run = async () => check.run((status) => (pending = status));
+      return Promise.race([run().catch(unfinished), limit.then(unfinished)]);
     }),
   );
   stop.abort();
@@ -78,13 +77,17 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
     entries.some((entry) => entry.name === "postgres" && entry.status === "failed"),
   );
   const entries = checks.flatMap((check, k): HealthEntry[] =>
-    postgresDown && check.readsPostgres ? [{ name: check.name, status: "unused" }] : results[k]!,
+    postgresDown && check.unusedWhenPostgresDown
+      ? [{ name: check.name, status: "unused" }]
+      : results[k]!,
   );
-  const daemonUp = entries.some((entry) => entry.name === "daemon" && entry.status === "ok");
+  const daemon = entries.find((entry) => entry.name === "daemon");
+  const unavailable =
+    daemon && daemon.status !== "unused" && process.env.LCB_SEARCH_FALLBACK === "off";
   return {
     report: {
-      ok: entries.every((entry) => entry.status !== "failed"),
-      searches: daemonUp ? "daemon" : "postgres",
+      ok: entries.every((entry) => entry.status === "ok" || entry.status === "unused"),
+      searches: daemon?.status === "ok" ? "daemon" : unavailable ? "unavailable" : "postgres",
       checks: entries,
     },
     late,

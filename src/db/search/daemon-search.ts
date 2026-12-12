@@ -9,7 +9,7 @@ import {
   phraseValueCaseFolded,
 } from "@/db/fold";
 import type { Area } from "@/db/geography";
-import { isTimedOut } from "@/db/query";
+import { isTimedOut, type Db } from "@/db/query";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
 import { readDate } from "@/lib/search/dates";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
@@ -25,7 +25,7 @@ import {
   setsNamed,
   valueAsRead,
 } from "@/lib/search/words";
-import type { SearchDaemon, Send, Tables } from "./daemon-client";
+import { throughDaemon, type Send, type Tables } from "./daemon-client";
 import {
   aSetNamed,
   blockRelated,
@@ -92,17 +92,19 @@ type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & {
 };
 
 export async function searchWithDaemon(
-  daemon: SearchDaemon,
+  db: Db,
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
-  reserveFallback: boolean,
-): Promise<SearchResult> {
+): Promise<SearchResult | undefined> {
   try {
-    return await daemon.withTables(
-      deadline,
-      (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
-      reserveFallback,
+    return await throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
+      daemon.withTables(
+        deadline,
+        (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
+        reserveFallback,
+        generation,
+      ),
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;

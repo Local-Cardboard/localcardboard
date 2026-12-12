@@ -4,6 +4,8 @@ import { hasRealPostgres, openTestDatabase } from "./db";
 
 const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock("@/db/client", () => ({ connectForImport }));
+const publishImports = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
+vi.mock("@/db/publish-search", () => ({ publishImports }));
 
 const { NIGHTLY_FLAGS, SHOP_FILE_FLAGS, runImportCommand } = await import("@/imports/command");
 
@@ -15,6 +17,7 @@ beforeEach(() => {
   printed = [];
   exitCode = undefined;
   connectForImport.mockClear();
+  publishImports.mockReset();
   vi.spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
   vi.spyOn(console, "warn").mockImplementation((line: string) => void printed.push(`warn ${line}`));
   vi.spyOn(console, "error").mockImplementation((line: string) => {
@@ -62,6 +65,7 @@ describe("a file loaded by hand (the shop file)", () => {
     await runImportCommand("import:shops", fileSteps(paths));
     expect(paths).toEqual(["data/shops.json", "test/shops.json"]);
     expect(connectForImport).toHaveBeenCalledTimes(2);
+    expect(publishImports).toHaveBeenCalledTimes(2);
     expect(exitCode).toBeUndefined();
   });
 
@@ -101,6 +105,7 @@ describe("a shop's file loaded by hand (a stock arrival)", () => {
       { shop: "test-downtown", path: "stock.json", force: true },
     ]);
     expect(connectForImport).toHaveBeenCalledTimes(2);
+    expect(publishImports).toHaveBeenCalledTimes(2);
     expect(exitCode).toBeUndefined();
   });
 
@@ -160,6 +165,7 @@ describe("a nightly import's outcome", () => {
     withArgs();
     await runImportCommand("import:prices", nightly(failed("the price file is late")));
     expect(printed).toEqual(["error import:prices: the price file is late"]);
+    expect(publishImports).not.toHaveBeenCalled();
     expect(exitCode).toBe(1);
     expect(connectForImport).toHaveBeenCalledOnce();
   });
@@ -173,6 +179,7 @@ describe("a nightly import's outcome", () => {
         { name: "art tags", outcome: succeeded({ brakeOverridden: [share] }) },
       ]),
     );
+    expect(publishImports).toHaveBeenCalledOnce();
     expect(printed).toEqual([
       "error import:tags: function tags failed: more than 10 odd records",
       "art tags succeeded",
@@ -183,10 +190,43 @@ describe("a nightly import's outcome", () => {
     expect(exitCode).toBe(1);
   });
 
+  it.each(["scryfall", "tags", "prices"])(
+    "reports publication after a %s replay",
+    async (source) => {
+      withArgs();
+      publishImports.mockResolvedValue({ status: "published", revision: "2" });
+      await runImportCommand(`import:${source}`, nightly({ ...succeeded(), status: "unchanged" }));
+      expect(printed).toEqual([
+        "run unchanged",
+        peakMemory,
+        'searchd:publish: {"status":"published","revision":"2"}',
+      ]);
+      expect(exitCode).toBeUndefined();
+    },
+  );
+
+  it("keeps the database result when publication fails", async () => {
+    withArgs();
+    const previous = process.exitCode;
+    try {
+      publishImports.mockRejectedValue(new Error("reload refused"));
+      await runImportCommand("import:prices", nightly(succeeded()));
+      expect(printed).toEqual([
+        "run succeeded",
+        peakMemory,
+        "error import:prices: database changes committed. Search publication failed: reload refused",
+      ]);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = previous;
+    }
+  });
+
   it("with --check, runs the check alone, connecting to no database", async () => {
     withArgs("--check");
     await runImportCommand("import:prices", nightly(succeeded()));
     expect(printed).toEqual(["checked"]);
+    expect(publishImports).not.toHaveBeenCalled();
     expect(connectForImport).not.toHaveBeenCalled();
   });
 });

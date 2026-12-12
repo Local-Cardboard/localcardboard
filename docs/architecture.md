@@ -49,7 +49,7 @@ flowchart LR
         API[Next.js API] -->|search and suggestions when enabled| Daemon[Rust search daemon]
         API -->|cards, shops, links, deck checks and SQL search| DB[(Postgres and PostGIS)]
         Import[Import commands] --> DB
-        DB -->|separate snapshot command| Snapshot[Snapshot file]
+        DB -->|publish after commit| Snapshot[Snapshot file]
         Snapshot -->|start or reload| Daemon
     end
     Sources[Card data, tags and market prices] --> Import
@@ -66,11 +66,11 @@ flowchart LR
 | [`GET /api/shops`](../src/db/shops-endpoint.ts) | Counted shops, contact details, schedules, open now, events this week and shop links | Postgres and the shop's local time |
 | [`POST /api/deck`](../src/lib/deck/deck-endpoint.ts) | Matched entries, shops ranked by copies covered, stock lines taken and subtotals | A pasted deck list or one Moxfield read, then Postgres |
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
-| [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres and the configured daemon answer | A database check and a daemon stats request |
+| [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres answers and the daemon serves the published generation | Database reads and a daemon stats request |
 
-**Search.** Postgres is the source of truth. Setting `LCB_SEARCH_SOCKET` sends searches and suggestions to a local daemon first. If the daemon is unreachable or busy, Postgres takes over by default. `LCB_SEARCH_FALLBACK=off` disables that fallback. [Decision 159](adr/0159-rust-search-daemon.md) records the design and benchmarks.
+**Search.** Postgres owns the data. With `LCB_SEARCH_SOCKET` set, searches and suggestions check the published revision in Postgres and ask the daemon for that generation. If the daemon is stale, unreachable or busy, Postgres takes over by default. With `LCB_SEARCH_FALLBACK=off` the site returns 503 instead. See the proposed change to [decision 159](adr/0159-rust-search-daemon.md).
 
-**Freshness.** An import commits to Postgres. A [separate command](../src/tools/searchd-snapshot.ts) builds the snapshot that the daemon reads. Use a full build for cards, sets, types, tags or market prices. A refresh with `--stock-only` covers shops and stock. Pass `--socket` to reload the running daemon. Until reload, search can disagree with the other routes. Health checks connectivity and can stay green during that gap.
+**Freshness.** A configured import [publishes](agents/database.md#refresh-search-after-an-import) after commit. A shop or stock refresh can use a verified snapshot. Full builds wait for a quiet window by default. Health reports a reachable daemon as `stale` during a pending or unverified revision. Its five-second cache never decides which path answers a request.
 
 **Imports.** The [card](../src/imports/scryfall.ts), [tag](../src/imports/tags.ts), [market price](../src/imports/prices.ts), [shop](../src/imports/shops.ts) and [stock](../src/imports/stock.ts) commands share [runImport](../src/db/import-run.ts). It serializes runs for the same source and commits the changes with the run record. A failed run rolls back its changes and logs the failure separately.
 

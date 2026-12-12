@@ -10,4 +10,4 @@ Shop edits and new stock arrivals need a stock refresh. An empty arrival can wit
 
 Work is pending when `revision` exceeds `published_revision`. It needs a full build when `full_revision` also exceeds `published_revision`. A publisher must advance only to the revision it verified. If a full build covers revision 4 and stock changes at revision 5, acknowledging 4 leaves the stock refresh pending.
 
-The migration starts with no pending work. It makes no claim about earlier imports. Imports record changes even without a daemon. They never build a snapshot or advance `published_revision`. The [manual refresh procedure](0159-rust-search-daemon.md) still applies.
+Imports record changes even without a daemon. The original migration made no claim about earlier imports. With a daemon configured, the command [publishes after commit](0159-rust-search-daemon.md). Only the publisher records a verified generation and advances `published_revision`. A missing generation requires a full build even when the revisions match.

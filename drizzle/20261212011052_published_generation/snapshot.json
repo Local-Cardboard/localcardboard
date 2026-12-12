@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "8aeb0614-3aec-4f6d-8e3f-9151925d07be",
+  "prevIds": [
+    "8551e321-924f-4783-81f7-34b65064a95e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "search_publication",
+        "generation"
+      ],
+      "writes": [
+        "s|col|public.search_publication.generation",
+        "n|col|public.search_publication.generation",
+        "e|col|public.search_publication.generation"
+      ],
+      "reads": [
+        "n|tbl|public.search_publication",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "search_publication",
+        "name": "generation",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { connectForImport } from "@/db/client";
 import { peakMemoryMb, type ImportFlags } from "@/db/import-run";
+import { publishImports } from "@/db/publish-search";
 import type { ImportDb } from "@/db/staging";
 import { errorMessage } from "@/lib/error-message";
 import { describeOdd, type OddRecord } from "@/lib/odd-records";
@@ -69,10 +70,30 @@ export async function runImportCommand<O extends Outcome>(
         : "defaultFile" in steps
           ? await runFile(steps)
           : await runNightly(steps);
-    if (runs) report(name, runs, steps.print);
+    if (!runs) return;
+    const committed = Array.isArray(runs)
+      ? runs.some(({ outcome }) => outcome.status !== "failed")
+      : runs.status !== "failed";
+    try {
+      report(name, runs, steps.print);
+    } finally {
+      if (committed) await publishAfterImport(name);
+    }
   } catch (error) {
     console.error(`${name}: ${errorMessage(error)}`);
     process.exit(1);
+  }
+}
+
+async function publishAfterImport(name: string) {
+  try {
+    const result = await publishImports();
+    if (result) console.log(`searchd:publish: ${JSON.stringify(result)}`);
+  } catch (error) {
+    console.error(
+      `${name}: database changes committed. Search publication failed: ${errorMessage(error)}`,
+    );
+    process.exitCode = 1;
   }
 }
 

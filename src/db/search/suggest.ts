@@ -28,8 +28,8 @@ export function suggestFromDaemon(
   text: string,
   deadline: number,
 ): Promise<SuggestResponse | undefined> {
-  return throughDaemon(db, (daemon, reserveFallback) =>
-    suggestFrom(daemon.ranker(deadline, reserveFallback), text),
+  return throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
+    suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text),
   );
 }
 
@@ -44,8 +44,8 @@ async function suggestFrom(ranker: Ranker, text: string): Promise<SuggestRespons
 /** The cards whose names the answer to a typed text read, listed or not. */
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
   const deadline = performance.now() + DAEMON_TIME_LIMIT_MS;
-  const fromDaemon = await throughDaemon(db, (daemon, reserveFallback) =>
-    answerReadsFrom(daemon.ranker(deadline, reserveFallback), text),
+  const fromDaemon = await throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
+    answerReadsFrom(daemon.ranker(deadline, reserveFallback, generation), text),
   );
   return fromDaemon ?? answerReadsFrom(postgresRanker(db), text);
 }
