@@ -12,7 +12,7 @@ All IDs are UUIDs. A card's key is its oracle ID, or its printing ID if it has n
 
 ## Try the client
 
-Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. **A successful run records one click.** The client stops at the redirect.
+Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. **The client requests one counted visit and stops at the redirect.** Check the new `shop_click` row and look for `clickLost` in the request log to confirm the visit was recorded.
 
 ```sh
 node docs/api/card-trip.ts "$BASE" board-wipe-owasso
@@ -22,7 +22,7 @@ The [example](card-trip.ts) runs on its own. To typecheck it outside this reposi
 
 The client chooses Lightning Bolt for `lightnig bolt`. It uses the suggestion's key to find the search result. It opens the picture, switches to another printing if possible and checks the original shop price. It opens the first matching printing to read that shop's name, whether it is open now and its stock. The picture's shops can be different.
 
-For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. It checks the chosen shop's printing ID, copies, price per copy in cents and `pricedSubtotalCents: "3710"`. Only then does it request the returned `goPath` with the **matched printing**. Expect `step: "visit"`, `status: 302` and a `location`.
+For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. The deck's exact mode fixes the printing. The client checks each deck line against the offer because another finish, condition or language can have the same price. It also checks the count, price per copy in cents and `pricedSubtotalCents: "3710"`. Only then does it request the returned `goPath` with the **matched printing**. Expect `step: "visit"`, `status: 302` and a `location`.
 
 | If the client stops earlier | What to do |
 | --- | --- |

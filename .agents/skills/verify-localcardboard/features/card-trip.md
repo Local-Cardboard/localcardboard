@@ -37,7 +37,9 @@ Expect daemon replies, a different `other` printing and `step: "visit"`. Check t
 
 For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, then `$V daemon stop`. Repeat the count and client commands. Expect the same picture, warnings, offer, subtotal and redirect. Check the fallback warning. Run `$V daemon start`.
 
-To test a [new arrival](stock-import.md), keep the [original price URL](../../../../docs/api/cards.md#open-a-picture-or-a-shop-price). Change the shop price, then withdraw the line. Open that same URL after each import. Expect `changed`, then `unavailable` with no link. A [hidden shop](../../../../docs/agents/journeys.md#publish-stock) returns 404 on the old link. Neither case adds a click. Run `$V cleanup` after the checks.
+Before a [new arrival](stock-import.md), save both the [price URL](../../../../docs/api/cards.md#open-a-picture-or-a-shop-price) and the shop link from `offer.goPath`. Change the shop price, then withdraw the line. Open the saved price URL after each import. Expect `changed`, then `unavailable` with no link.
+
+Restore the stock and [hide the shop](../../../../docs/agents/journeys.md#publish-stock). The saved price URL still returns HTTP 200 with `offer.status` set to `unavailable`. The saved shop link returns 404. Check that none of these requests added a click. Run `$V cleanup` after the checks.
 
 ## Gotchas
 

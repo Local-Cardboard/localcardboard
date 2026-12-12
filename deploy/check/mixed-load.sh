@@ -5,7 +5,6 @@ box=deploy/check/box.sh
 sql() { "$box" exec 'runuser -u rehearsal -- psql -XAtq -v ON_ERROR_STOP=1' <<<"$1"; }
 lost() { "$box" exec "grep -c '\"clickLost\":true' /srv/logs/web.log || test \$? = 1"; }
 shop=board-wipe-owasso
-# Check every lowest priced line, including ties, independently of search and the card route.
 IFS='|' read -r printing website offers < <(sql "
   WITH priced AS (
     SELECT p.name, coalesce(p.oracle_id, p.scryfall_id) AS key, p.scryfall_id, s.website,

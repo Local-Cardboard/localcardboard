@@ -1,7 +1,6 @@
-import type { CardResponse, ShopOffer } from "../../src/lib/cards";
+import type { CardResponse, OfferMatch, ShopOffer } from "../../src/lib/cards";
 import type { SuggestResponse } from "../../src/lib/search/suggest-types";
 
-// Only the fields this example reads from search and the pasted deck check.
 type Search = { warnings: ShopOffer["warnings"] } & (
   | { ok: false; refusal: string; message: string }
   | {
@@ -14,11 +13,17 @@ type Search = { warnings: ShopOffer["warnings"] } & (
     }
 );
 
+type DeckLine = Pick<OfferMatch, "scryfallId" | "finish" | "condition"> & {
+  lang: string;
+  copies: number;
+  shopPriceCents: number | null;
+};
+
 type Deck = {
   shops: {
     shop: { slug: string };
     pricedSubtotalCents: string;
-    needs: { lines: { scryfallId: string; copies: number; shopPriceCents: number | null }[] }[];
+    needs: { lines: DeckLine[] }[];
   }[];
 };
 
@@ -28,7 +33,7 @@ const nearby = { place: `${area.place.lat},${area.place.lng}`, miles: String(are
 export async function cardTrip(site: string, shop: string, filters = "") {
   const { origin, hostname, protocol } = new URL(site);
   if (protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
-    throw new Error("Use a local copy. A successful run records a click.");
+    throw new Error("Use a local copy. The client requests a counted visit.");
   }
 
   const get = (path: string, params: Record<string, string>) =>
@@ -112,14 +117,24 @@ export async function cardTrip(site: string, shop: string, filters = "") {
   const cover = deck.shops.find((s) => s.shop.slug === shop);
   const lines = cover?.needs[0]?.lines;
   const cents = BigInt(price.replace(".", ""));
+  const matchesOffer = (line: DeckLine) =>
+    line.scryfallId === scryfallId &&
+    line.shopPriceCents === Number(cents) &&
+    offer.matches.some(
+      (copy) =>
+        copy.scryfallId === scryfallId &&
+        copy.finish === line.finish &&
+        copy.condition === line.condition &&
+        copy.language === line.lang,
+    );
   if (
     !cover ||
     !lines ||
-    lines.some((line) => line.scryfallId !== scryfallId || line.shopPriceCents !== Number(cents)) ||
+    !lines.every(matchesOffer) ||
     lines.reduce((n, line) => n + line.copies, 0) !== 2 ||
     cover.pricedSubtotalCents !== String(2n * cents)
   ) {
-    return { ...details, step: "deck", cover };
+    return { ...details, step: "deck", offer, cover };
   }
 
   const go = new URL(offer.goPath, origin);
