@@ -1,0 +1,161 @@
+import { sql } from "drizzle-orm";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { checkStock } from "../deploy/check/check-stock";
+import { connectForImport } from "@/db/client";
+import { loadShops } from "@/db/shops";
+import { importStockFile } from "@/lib/stock-import";
+import { hasRealPostgres, resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
+import { testShops } from "./search-fixtures";
+
+const database = withTestDatabase(async (opened) => {
+  await resetShops(opened);
+  await opened.rows(sql`TRUNCATE import_run`);
+  await loadShops(opened.db, testShops);
+});
+
+let directory: string;
+beforeEach(() => {
+  directory = mkdtempSync(join(tmpdir(), "stock-check-"));
+});
+afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+const downtown = "test-downtown";
+const midtown = "test-midtown";
+const morning = "2026-11-01T12:01:00Z";
+const settings = (slug = downtown, now = morning) => ({
+  slug,
+  firstDay: "2026-11-01",
+  directory,
+  now: new Date(now),
+});
+const check = (slug = downtown, now = morning) => checkStock(database.db, settings(slug, now));
+const events = (slug = downtown) => {
+  const path = join(directory, slug + ".jsonl");
+  return existsSync(path)
+    ? readFileSync(path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+    : [];
+};
+const file = (date: string, data = "[]") => {
+  const path = join(directory, "stock.json");
+  writeFileSync(path, data);
+  utimesSync(path, new Date(date), new Date(date));
+  return path;
+};
+const publish = (digit: string) =>
+  database.rows(sql`UPDATE search_publication
+  SET published_revision = revision, generation = repeat(${digit}, 64)`);
+
+it.each([
+  ["2026-03-08", "2026-03-08T11:00:00Z"],
+  ["2026-11-01", "2026-11-01T12:00:00Z"],
+])("checks the first 6 am Tulsa deadline on %s", async (firstDay, deadline) => {
+  const at = (offset: number) =>
+    checkStock(database.db, {
+      ...settings(),
+      firstDay,
+      now: new Date(Date.parse(deadline) + offset),
+    });
+  expect((await at(-1)).issue).toBeNull();
+  expect(events()).toEqual([]);
+  expect(await at(0)).toMatchObject({
+    issue: "missed",
+    attemptedAt: null,
+    savedAt: null,
+    receivedAt: null,
+    publishedAt: null,
+  });
+  expect((await at(300_000)).issue).toBe("missed");
+  expect(events()).toHaveLength(1);
+});
+
+it("requires today's accepted file and its own publication even when an old file loads today", async () => {
+  const old = file("2026-11-01T04:59:59Z");
+  await importStockFile(database.db, downtown, old);
+  await publish("a");
+  const previous = await check();
+  expect(previous.issue).toBe("missed");
+  expect(previous.publishedAt).not.toBeNull();
+  await importStockFile(database.db, downtown, old);
+  expect(await check()).toMatchObject({ issue: "missed", savedAt: previous.savedAt });
+
+  const empty = file("2026-11-01T12:00:30Z");
+  await importStockFile(database.db, downtown, empty);
+  expect(await check()).toMatchObject({
+    issue: "failed-refresh",
+    revision: "2",
+    publishedAt: previous.publishedAt,
+  });
+  await importStockFile(database.db, downtown, empty);
+  expect((await check()).issue).toBe("failed-refresh");
+  expect(events()).toHaveLength(1);
+  await publish("b");
+  expect((await check()).issue).toBeNull();
+  expect((await check(downtown, "2026-11-02T11:59:59Z")).issue).toBeNull();
+  expect(events()).toMatchObject([
+    { event: "alert", source: "stock:test-downtown", issue: "missed" },
+    { event: "recovery", receivedAt: "2026-11-01T12:00:30.000Z", revision: "2", issue: null },
+  ]);
+  expect((await check(downtown, "2026-11-02T12:00:00Z")).issue).toBe("missed");
+  expect(events()).toHaveLength(3);
+});
+
+it("distinguishes a missing file and a rejected save and never copies error text", async () => {
+  await importStockFile(database.db, downtown, join(directory, "missing.json"));
+  expect(await check()).toMatchObject({ issue: "missed", savedAt: null, receivedAt: null });
+  const accepted = file("2026-11-01T10:00:00Z");
+  await importStockFile(database.db, downtown, accepted);
+  await publish("a");
+  const saved = await check();
+  expect(saved.issue).toBeNull();
+  await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z", "private-text"));
+  expect(await check()).toMatchObject({ issue: "failed-save", savedAt: saved.savedAt });
+  await importStockFile(database.db, downtown, file("2100-01-01T00:00:00Z"));
+  await importStockFile(database.db, downtown, file("2026-10-31T20:00:00Z"), { force: true });
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  expect(await check()).toMatchObject({ issue: "failed-save", receivedAt: saved.receivedAt });
+  expect(events()).toHaveLength(3);
+  expect(JSON.stringify(events())).not.toMatch(
+    /private-text|stock\.json|missing\.json|2100|postgresql:|error/,
+  );
+});
+
+it("ignores another route and another shop, then one retry can cover both shops", async () => {
+  const empty = file("2026-11-01T06:00:00Z");
+  await importStockFile(database.db, midtown, empty);
+  await database.rows(sql`INSERT INTO stock_arrival (shop_id, source, arrived_at, lines_digest)
+    SELECT id, 'made-up', '2026-11-01T06:00:00Z', repeat('0', 64) FROM shop WHERE slug = ${downtown}`);
+  expect(await check()).toMatchObject({ issue: "missed", attemptedAt: null, receivedAt: null });
+  await importStockFile(database.db, downtown, empty);
+  expect((await check(midtown)).issue).toBe("failed-refresh");
+  expect((await check()).issue).toBe("failed-refresh");
+  await publish("a");
+  const first = await check(midtown);
+  expect(first.publishedAt).not.toBeNull();
+  expect(await check()).toMatchObject({ issue: null, publishedAt: first.publishedAt });
+  await database.rows(sql`DELETE FROM stock_arrival WHERE source = 'import-stock'`);
+  expect((await check()).issue).toBe("missed");
+});
+
+it.runIf(hasRealPostgres)(
+  "captures a single incident and recovery across concurrent checks and fresh sessions",
+  async () => {
+    const overlap = () =>
+      Promise.all(
+        Array.from({ length: 4 }, () =>
+          connectForImport().withSession((db) => checkStock(db, settings())),
+        ),
+      );
+    await overlap();
+    await importStockFile(database.db, downtown, file("2026-11-01T12:00:00Z"));
+    await publish("a");
+    await overlap();
+    expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
+  },
+);
