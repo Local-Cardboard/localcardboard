@@ -9,12 +9,14 @@ const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const SOURCE = /\.(?:[cm]?[jt]sx?|rs|sql|sh|ya?ml)$/;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
 const LINK = /\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:[ \t]+(\S+)/gm;
+const REFERENCE = /\[([^\]\n]*)\]\[([^\]\n]*)\]/g;
 const CITATION = /\b(?:decisions? |ADRs?[ -])(\d{1,4}\b(?:(?:, (?:and )?| and |–|-)\d{1,4}\b)*)/gi;
 
 function headings(text: string) {
   const anchors = new Set<string>();
   for (const [, title] of text.matchAll(/^ {0,3}#{1,6}\s+(.+)$/gm)) {
     const slug = title!
+      .replace(REFERENCE, "$1")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .trim()
       .toLowerCase()
@@ -27,6 +29,28 @@ function headings(text: string) {
   return anchors;
 }
 
+function resolveReferences(file: string, text: string, errors: string[]) {
+  const key = (label: string) => label.trim().toLowerCase().replace(/\s+/g, " ");
+  const definitions = new Map<string, string>();
+  for (const [, name, target] of text.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]+(\S+)/gm)) {
+    const label = key(name!);
+    if (!definitions.has(label)) definitions.set(label, target!);
+  }
+  return text.replace(REFERENCE, (link, title, name) => {
+    const label = name || title;
+    const target = definitions.get(key(label));
+    if (target) return `[${title}](${target})`;
+    errors.push(`${file} has no definition for [${label}]. Add the link or correct the label`);
+    return link;
+  });
+}
+
+function linkedFile(file: string, target: string) {
+  const [path] = target.split("#");
+  if (!path) return file;
+  return join(path.startsWith("/") ? "." : dirname(file), path).replace(/\/$/, "");
+}
+
 function checkLinks(
   file: string,
   text: string,
@@ -34,23 +58,11 @@ function checkLinks(
   anchors: Map<string, Set<string>>,
   errors: string[],
 ) {
-  const key = (label: string) => label.trim().toLowerCase().replace(/\s+/g, " ");
-  const definitions = new Set<string>();
-  for (const [, name] of text.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]+\S+/gm)) {
-    definitions.add(key(name!));
-  }
-  for (const [, title, name] of text.matchAll(/\[([^\]\n]*)\]\[([^\]\n]*)\]/g)) {
-    const label = name || title!;
-    if (!definitions.has(key(label))) {
-      errors.push(`${file} has no definition for [${label}]. Add the link or correct the label`);
-    }
-  }
   for (const [, label, inline, definition] of text.matchAll(LINK)) {
     const target = (inline ?? definition)!;
     if (EXTERNAL.test(target)) continue;
-    const [path, fragment] = target.split("#");
-    const base = path?.startsWith("/") ? "." : dirname(file);
-    const to = path ? join(base, path).replace(/\/$/, "") : file;
+    const [, fragment] = target.split("#");
+    const to = linkedFile(file, target);
     if (!paths.has(to)) {
       errors.push(`${file} links to ${target} but ${to} is missing or untracked`);
     } else if (fragment && !anchors.get(to)?.has(fragment)) {
@@ -94,7 +106,7 @@ function checkIndex(records: Map<number, string>, docs: Map<string, string>, err
     const marker = /(?:^|[.!?|])[ \t]*(?:Replaced|Superseded) by (?:decision )?/im.exec(plain);
     if (!marker) return;
     const target = /^\[(\d+)\]\(([^)]+)\)/.exec(plain.slice(marker.index + marker[0].length));
-    if (!target || records.get(Number(target[1])) !== join(dirname(file), target[2]!)) {
+    if (!target || records.get(Number(target[1])) !== linkedFile(file, target[2]!)) {
       errors.push(
         `${file} needs a replacement link to a numbered decision. Found ${target?.[0] ?? marker[0]}`,
       );
@@ -110,7 +122,7 @@ function checkIndex(records: Map<number, string>, docs: Map<string, string>, err
     if (!entry) continue;
     const id = Number(entry[1]);
     const file = records.get(id);
-    if (!file || join(dirname(INDEX), entry[2]!) !== file) {
+    if (!file || linkedFile(INDEX, entry[2]!) !== file) {
       errors.push(`${INDEX} entry ${id} must link to its own record. Found ${entry[2]}`);
       continue;
     }
@@ -172,7 +184,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
     }
     const prose = text.replace(/^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1 *$/gm, "");
     anchors.set(file, headings(prose));
-    docs.set(file, prose.replace(/`[^`\n]*`/g, ""));
+    docs.set(file, resolveReferences(file, prose.replace(/`[^`\n]*`/g, ""), errors));
   }
   for (const required of ["AGENTS.md", "CLAUDE.md", INDEX]) {
     if (!docs.has(required)) errors.push(`${required} is missing. Restore the tracked file`);
@@ -185,7 +197,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
     checkCitations(file, text, records, errors);
   }
   checkIndex(records, docs, errors);
-  return errors;
+  return [...new Set(errors)];
 }
 
 if (import.meta.main) {

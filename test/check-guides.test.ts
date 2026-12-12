@@ -55,6 +55,29 @@ describe("check:guides", () => {
     );
   });
 
+  it("accepts pinned historical decisions in reference links", () => {
+    const files = example().set(
+      guide,
+      "## Shop links\nSee [decision 2][old].\n\n[old]: https://example.org/blob/abc/docs/adr/0002-old.md",
+    );
+    expect(checkGuides(files)).toEqual([]);
+  });
+
+  it("reports a broken definition once even if several links use it", () => {
+    const files = example().set("README.md", "[One][doc] and [Two][doc]\n\n[doc]: gone.md");
+    expect(checkGuides(files)).toEqual([expect.stringContaining("gone.md")]);
+  });
+
+  it("uses the same paths for guide links, index entries and replacements", () => {
+    const files = example();
+    files.set(first, `Replaced by decision [3](/${third}).`);
+    files.set(
+      index,
+      `| [1](/${first}) | Replaced by [3][current]. |\n| [3][current] | Current. |\n\n[current]: /${third}`,
+    );
+    expect(checkGuides(files)).toEqual([]);
+  });
+
   it.each([
     ["AGENTS.md", "[Guide](docs/gone.md)", "docs/gone.md"],
     [guide, "[Home](/gone.md)", "/gone.md"],
@@ -68,6 +91,8 @@ describe("check:guides", () => {
     [guide, "Read decisions 3–1.", "3–1"],
     ["src/shops.ts", "// See decisions 1,\n// 2 and 3.", "decision 2"],
     [guide, "See [decision 1](../adr/0003-third.md).", "0003-third.md"],
+    [guide, "See [decision 1][card].\n\n[Card]: ../adr/0003-third.md", "0003-third.md"],
+    [guide, "See [decision 1][].\n\n[decision 1]: /docs/adr/0003-third.md", "0003-third.md"],
     ["CLAUDE.md", "@AGENTS.md\nMore rules", "@AGENTS.md"],
     ["src/AGENTS.override.md", "Other rules", "AGENTS.override.md"],
     ["test/CLAUDE.md", "Other rules", "CLAUDE.md"],
