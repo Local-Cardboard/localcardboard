@@ -83,7 +83,7 @@ Each check reports the source and four times in UTC.
 
 | Field | Meaning |
 | --- | --- |
-| `attemptedAt` | Start of the latest recorded attempt. |
+| `attemptedAt` | Time the latest recorded attempt took the source lock. If it never did, the process start time. |
 | `receivedAt` | Modified time of the latest accepted stock file. |
 | `savedAt` | When the importer saved that delivery. |
 | `publishedAt` | When search confirmed the last published save. A newer save may still be waiting. |

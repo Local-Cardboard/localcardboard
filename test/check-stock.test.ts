@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { checkStock, systemdImportService } from "../deploy/check/check-stock";
 import { connectForImport } from "@/db/client";
 import { rows } from "@/db/query";
@@ -47,8 +47,8 @@ const events = (slug = downtown) => {
         .map((line) => JSON.parse(line))
     : [];
 };
-const file = (date: string, data = "[]") => {
-  const path = join(directory, "stock.json");
+const file = (date: string, data = "[]", name = "stock.json") => {
+  const path = join(directory, name);
   writeFileSync(path, data);
   utimesSync(path, new Date(date), new Date(date));
   return path;
@@ -368,6 +368,32 @@ it("ignores a check that started before an already recorded missed delivery", as
   expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
 });
 
+it("counts a rejection that reached the source lock after a save, though its process started first", async () => {
+  let letIn!: () => void;
+  const lockedOut = new Promise<void>((resolve) => {
+    letIn = resolve;
+  });
+  // Its process clock reads a minute before the save's, so the two can't tie.
+  vi.setSystemTime(Date.now() - 60_000);
+  const rejection = importStockFile(
+    {
+      async withSession(work) {
+        await lockedOut;
+        return database.db.withSession(work);
+      },
+    },
+    downtown,
+    file("2026-11-01T11:30:00Z", "broken", "broken.json"),
+  );
+  vi.useRealTimers();
+  await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z"));
+  await publish("a");
+  expect((await check()).issue).toBeNull();
+  letIn();
+  expect((await rejection).status).toBe("failed");
+  expect((await check()).issue).toBe("failed-save");
+});
+
 it.runIf(hasRealPostgres)(
   "an earlier rejection recorded late cannot undo a successful retry",
   async () => {
@@ -393,6 +419,8 @@ it.runIf(hasRealPostgres)(
       receivedAt: new Date("2026-11-01T11:00:00Z"),
     });
     expect(events()).toEqual([]);
+    await importStockFile(database.db, downtown, file("2026-11-01T11:30:00Z", "broken"));
+    expect((await check()).issue).toBe("failed-save");
   },
 );
 

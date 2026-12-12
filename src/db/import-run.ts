@@ -29,10 +29,10 @@ export async function lastSucceededCount(
 }
 
 interface RunRecord {
-  id?: number;
   source: string;
   status: (typeof importStatus.enumValues)[number];
-  startedAt: Date;
+  // ISO 8601 text, so PostgreSQL's microseconds reach the row.
+  startedAt: string;
   fileUri?: string;
   fileUpdatedAt?: Date;
   searchRevision?: bigint;
@@ -109,11 +109,10 @@ export async function runImport<
   source: ImportSource<File, Counts, UnchangedCounts>,
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
-  const startedAt = new Date();
-  let id: number | undefined;
+  // Replaced by the time PostgreSQL grants the source lock, when a session gets that far.
+  let startedAt = new Date().toISOString();
   let file: SourceFile | undefined;
   const run = () => ({
-    id,
     source: source.name,
     startedAt,
     fileUri: file?.uri,
@@ -135,15 +134,13 @@ export async function runImport<
     });
 
   async function load(db: Db, stage: Stager): Promise<RunOutcome<Counts, UnchangedCounts>> {
-    // Failures are logged in a new session. Reserve the run ID in source lock order
-    // so a delayed failure cannot appear to follow a successful retry.
-    const [reserved] = await rows<{ id: number }>(
+    // A failure is logged in a new session, so its ID can follow a later run's. The time
+    // the source lock was granted orders the runs (decision 165).
+    const [locked] = await rows<{ at: string }>(
       db,
-      sql`
-      SELECT nextval(pg_get_serial_sequence('import_run', 'id'))::int AS id
-      FROM pg_advisory_lock(${lockKey})`,
+      sql`SELECT to_json(clock_timestamp()) AS at FROM pg_advisory_lock(${lockKey})`,
     );
-    id = reserved!.id;
+    startedAt = locked!.at;
     const found = await source.find((noted) => {
       file = noted;
     });
@@ -213,19 +210,15 @@ async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigin
 }
 
 async function logRun(db: Db, run: RunRecord): Promise<void> {
-  await db
-    .insert(importRun)
-    .overridingSystemValue()
-    .values({
-      id: run.id,
-      source: run.source,
-      status: run.status,
-      startedAt: run.startedAt,
-      finishedAt: new Date(),
-      fileUri: run.fileUri ?? null,
-      fileUpdatedAt: run.fileUpdatedAt ?? null,
-      searchRevision: run.searchRevision,
-      counts: run.counts,
-      error: run.error ?? null,
-    });
+  await db.insert(importRun).values({
+    source: run.source,
+    status: run.status,
+    startedAt: sql`${run.startedAt}::timestamptz`,
+    finishedAt: sql`clock_timestamp()`,
+    fileUri: run.fileUri ?? null,
+    fileUpdatedAt: run.fileUpdatedAt ?? null,
+    searchRevision: run.searchRevision,
+    counts: run.counts,
+    error: run.error ?? null,
+  });
 }

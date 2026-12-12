@@ -53,20 +53,22 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
     ), saved AS (
       SELECT * FROM runs WHERE status = 'succeeded' AND file_updated_at IS NOT NULL
       ORDER BY file_updated_at DESC, search_revision DESC NULLS LAST, id LIMIT 1
+    ), rejection AS (
+      SELECT started_at, id FROM runs WHERE status = 'failed' AND file_updated_at IS NOT NULL
+      ORDER BY started_at DESC, id DESC LIMIT 1
     ), history AS (
-      SELECT max(started_at) AS attempted, max(published_at) AS published,
-        max(id) FILTER (WHERE status = 'failed' AND file_updated_at IS NOT NULL) AS rejected_id,
-        max(started_at) FILTER (WHERE status = 'failed' AND file_updated_at IS NOT NULL) AS rejected_at
-      FROM runs
+      SELECT max(started_at) AS attempted, max(published_at) AS published FROM runs
     )
     SELECT to_json(attempted) AS "attemptedAt", to_json(saved.finished_at) AS "savedAt",
       to_json(arrival.arrived_at) AS "receivedAt", to_json(published) AS "publishedAt",
       saved.search_revision::text AS revision, to_json(day) AS due,
       day >= ${firstDay}::date AND (arrival.arrived_at IS NULL OR
         (arrival.arrived_at AT TIME ZONE 'America/Chicago')::date < day) AS missed,
-      CASE WHEN saved.id IS NULL THEN rejected_at IS NOT NULL
-        WHEN saved.search_revision IS NULL THEN coalesce(rejected_at > saved.finished_at, false)
-        ELSE coalesce(rejected_id > saved.id, false)
+      CASE
+        WHEN rejection.id IS NULL THEN false
+        WHEN saved.id IS NULL THEN true
+        WHEN saved.search_revision IS NULL THEN rejection.started_at > saved.finished_at
+        ELSE (rejection.started_at, rejection.id) > (saved.started_at, saved.id)
       END AS rejected,
       arrival.arrived_at IS NOT NULL AND (saved.published_at IS NULL OR
         arrival.arrived_at IS DISTINCT FROM saved.file_updated_at) AS unconfirmed,
@@ -74,6 +76,7 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
         AND saved.search_revision IS NOT NULL AND saved.published_at IS NULL, false) AS pending
     FROM deadline CROSS JOIN history
     LEFT JOIN saved ON true
+    LEFT JOIN rejection ON true
     LEFT JOIN shop ON shop.slug = ${slug}
     LEFT JOIN stock_arrival AS arrival ON arrival.shop_id = shop.id
       AND arrival.source = ${STOCK_FILE_SOURCE}
