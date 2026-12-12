@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
@@ -6,12 +7,20 @@ import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
+// The shop's scheduled import as systemd reports it. A stopped, missing or unreadable unit
+// is unavailable: it cannot explain a save that search has not confirmed.
+type ImportService = "running" | "failed" | "unavailable";
+
 interface StockCheck {
   slug: string;
   firstDay: string;
   now?: Date;
   directory: string;
+  service: (unit: string) => ImportService;
 }
+
+// schedule-stock.sh checks every five minutes. A save still waiting after that is stuck.
+const CHECK_INTERVAL_MS = 5 * 60_000;
 
 const eventRecord = z.object({
   event: z.enum(["alert", "recovery"]),
@@ -28,6 +37,7 @@ const deliveryRecord = z.object({
   missed: z.boolean(),
   rejected: z.boolean(),
   unconfirmed: z.boolean(),
+  pending: z.boolean(),
 });
 
 async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, now: Date) {
@@ -55,7 +65,9 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
         (arrival.arrived_at AT TIME ZONE 'America/Chicago')::date < day) AS missed,
       coalesce(rejected, 0) > coalesce(saved.id, 0) AS rejected,
       arrival.arrived_at IS NOT NULL AND (saved.published_at IS NULL OR
-        arrival.arrived_at IS DISTINCT FROM saved.file_updated_at) AS unconfirmed
+        arrival.arrived_at IS DISTINCT FROM saved.file_updated_at) AS unconfirmed,
+      coalesce(arrival.arrived_at = saved.file_updated_at
+        AND saved.search_revision IS NOT NULL AND saved.published_at IS NULL, false) AS pending
     FROM deadline CROSS JOIN history
     LEFT JOIN saved ON true
     LEFT JOIN shop ON shop.slug = ${slug}
@@ -66,6 +78,13 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
   return deliveryRecord.parse(row);
 }
 
+// What the shop's import says about a revision that search has not confirmed.
+function refresh(service: ImportService, savedAt: Date | null, now: Date) {
+  if (service === "failed") return "failed-refresh";
+  const recent = savedAt !== null && now.getTime() - savedAt.getTime() < CHECK_INTERVAL_MS;
+  return service === "running" && recent ? "publishing" : "unconfirmed";
+}
+
 export async function checkStock(db: Db, window: StockCheck) {
   const source = stockImportSource(window.slug);
   const file = join(window.directory, window.slug + ".jsonl");
@@ -74,20 +93,40 @@ export async function checkStock(db: Db, window: StockCheck) {
       sql`SELECT pg_advisory_xact_lock(hashtextextended('stock_check:' || ${source}, 0))`,
     );
     const now = window.now ?? new Date();
-    const { rejected, missed, unconfirmed, ...times } = await delivery(tx, source, window, now);
-    const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? "unconfirmed" : null;
+    // Ask before reading. An import that succeeds in between has already confirmed its save.
+    const service = window.service(`lcb-import-${window.slug}.service`);
+    const found = await delivery(tx, source, window, now);
+    const { rejected, missed, unconfirmed, pending, ...times } = found;
+    // Only a revision saved with this delivery can wait on the import.
+    const unpublished = pending ? refresh(service, times.savedAt, now) : "unconfirmed";
+    const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
     const last = history.trimEnd().split("\n").at(-1);
     const previous = last ? eventRecord.parse(JSON.parse(last)) : null;
     if (previous && previous.checkedAt > now) return status;
-    if ((previous?.event === "alert") !== Boolean(issue)) {
+    // A publication still in progress neither opens nor closes an incident.
+    if (issue !== "publishing" && (previous?.event === "alert") !== Boolean(issue)) {
       const record = JSON.stringify({ event: issue ? "alert" : "recovery", ...status });
       writeFileSync(file + ".next", history + record + "\n", { mode: 0o600, flush: true });
       renameSync(file + ".next", file);
     }
     return status;
   });
+}
+
+// A oneshot unit shows activating while it runs. A missing unit shows inactive.
+export function systemdImportService(unit: string): ImportService {
+  const shown = spawnSync(
+    "/usr/bin/systemctl",
+    ["show", "--property=ActiveState", "--value", unit],
+    {
+      encoding: "utf8",
+      timeout: 2_000,
+    },
+  );
+  const active = shown.status === 0 ? shown.stdout.trim() : "";
+  return active === "activating" ? "running" : active === "failed" ? "failed" : "unavailable";
 }
 
 if (import.meta.main) {
@@ -100,7 +139,7 @@ if (import.meta.main) {
     const firstDay = z.iso.date().parse(process.argv[3]);
     const directory = "/var/lib/lcb-stock";
     const status = await connectForImport().withSession((db) =>
-      checkStock(db, { slug, firstDay, directory }),
+      checkStock(db, { slug, firstDay, directory, service: systemdImportService }),
     );
     console.log(JSON.stringify(status));
   } catch {

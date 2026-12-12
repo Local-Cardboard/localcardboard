@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { checkStock } from "../deploy/check/check-stock";
+import { checkStock, systemdImportService } from "../deploy/check/check-stock";
 import { connectForImport } from "@/db/client";
 import { loadShops } from "@/db/shops";
 import { importStockFile } from "@/lib/stock-import";
@@ -119,6 +119,7 @@ it("keeps an accepted delivery across upgrade without guessing when search publi
   await database.rows(sql`UPDATE import_run SET search_revision = NULL`);
   await importStockFile(database.db, downtown, accepted, { force: true });
   await publish("a");
+  services.set(downtownImport, "failed");
   expect(await check()).toMatchObject({
     issue: "unconfirmed",
     revision: null,
@@ -166,6 +167,63 @@ it("waits for a running import, then records a failed refresh and its recovery o
       savedAt: savedAt?.toISOString(),
     }),
   ]);
+});
+
+it("a running import hides neither a missing nor a stale delivery", async () => {
+  services.set(downtownImport, "running");
+  expect((await check()).issue).toBe("missed");
+  const old = file("2026-11-01T04:00:00Z");
+  await importStockFile(database.db, downtown, old);
+  expect(await check()).toMatchObject({ issue: "missed", revision: "1" });
+  await importStockFile(database.db, downtown, old);
+  expect((await check()).issue).toBe("missed");
+  expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
+
+  await importStockFile(database.db, downtown, file("2026-11-01T12:00:30Z"));
+  expect(await check()).toMatchObject({ issue: "publishing", revision: "2" });
+  expect(events()).toHaveLength(1);
+  await publish("a");
+  services.delete(downtownImport);
+  expect((await check()).issue).toBeNull();
+  expect(events()).toMatchObject([
+    { event: "alert", issue: "missed" },
+    { event: "recovery", issue: null, revision: "2" },
+  ]);
+});
+
+it("only the shop's own running import can hold an unconfirmed save open", async () => {
+  services.set("lcb-import-test-midtown.service", "running");
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  expect((await check()).issue).toBe("unconfirmed");
+  services.set(downtownImport, "running");
+  expect((await check()).issue).toBe("publishing");
+  services.delete(downtownImport);
+  expect((await check()).issue).toBe("unconfirmed");
+  expect(events()).toMatchObject([{ event: "alert", issue: "unconfirmed", revision: "1" }]);
+  await publish("a");
+  expect((await check()).issue).toBeNull();
+  expect(events()).toHaveLength(2);
+});
+
+it("alerts once a running import has waited a whole check interval since its save", async () => {
+  services.set(downtownImport, "running");
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  const { savedAt } = await check();
+  // A later first day keeps the missed deadline out of this check.
+  const after = (wait: number) =>
+    checkStock(database.db, {
+      ...settings(),
+      firstDay: "2100-01-01",
+      now: new Date(savedAt!.getTime() + wait),
+    });
+  expect((await after(299_999)).issue).toBe("publishing");
+  expect(events()).toEqual([]);
+  expect((await after(300_000)).issue).toBe("unconfirmed");
+  expect(events()).toMatchObject([{ event: "alert", issue: "unconfirmed", revision: "1" }]);
+});
+
+it("reads a missing import unit as unavailable", () => {
+  expect(systemdImportService("lcb-import-test-missing.service")).toBe("unavailable");
 });
 
 it("reads the same deadline and times with a different database date format", async () => {
@@ -260,8 +318,12 @@ it.runIf(hasRealPostgres)(
         ),
       );
     await overlap();
+    services.set(downtownImport, "running");
     await importStockFile(database.db, downtown, file("2026-11-01T12:00:00Z"));
+    await overlap();
+    expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
     await publish("a");
+    services.delete(downtownImport);
     await overlap();
     expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
   },

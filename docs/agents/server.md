@@ -90,17 +90,21 @@ Each check reports the source and four times in UTC.
 
 An unchanged file keeps the delivery and save times. Retrying it can confirm a pending publication. The local file appears on the first alert. It records one alert per incident and one recovery, even across restarts. Check the latest journal entry after every retry. The cause can change while the incident stays open.
 
+When search has not confirmed a save, the check asks systemd about `lcb-import-rehearsal-tulsa.service`. A running import gets five minutes from its save to publish it. Until then the check reports `publishing` and leaves the local file alone.
+
 | Issue | What to do |
 | --- | --- |
 | `missed` | Check the timer and the file's date. Supply the missing delivery. |
 | `failed-save` | Check the rejected file and its date. Supply a valid delivery newer than the last accepted one. |
-| `unconfirmed` | There is no proof yet that search published this delivery. Check the import service below. |
+| `publishing` | The import is still publishing this save. Check again after it finishes. An open incident stays open. |
+| `failed-refresh` | The save committed, but the import failed before search confirmed it. Check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). |
+| `unconfirmed` | Search has not confirmed this delivery, and no running or failed import explains it. Read the import service below. |
 
 ```sh
 systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result
 ```
 
-If the import is still running, let it finish and check again. For a failed refresh, check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). A save from before this migration has no recorded revision. Keep its known times and supply the next genuine delivery to establish publication.
+`activating` means the import has waited more than five minutes since its save. Another search publisher may be running. Let it finish, then check again. `inactive` means no import is running. A save from before this migration has no recorded revision. Keep its known times and supply the next genuine delivery to establish publication. Otherwise retry the same file. If the command fails, the check could not read the service either. Repair access to systemd and check again.
 
 Retry the import and check the result. Starting an active service again does not run a second copy.
 
