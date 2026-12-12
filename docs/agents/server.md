@@ -90,7 +90,9 @@ Each check reports the source and four times in UTC.
 
 An unchanged file keeps the delivery and save times. Retrying it can confirm a pending publication. The local file appears on the first alert. It records one alert per incident and one recovery, even across restarts. Check the latest journal entry after every retry. The cause can change while the incident stays open.
 
-The check reads the state of `lcb-import-rehearsal-tulsa.service`. A running import gets five minutes from its save to publish it. Until then the check reports `publishing` and leaves the local file alone.
+While a save awaits publication, the check reads the state of `lcb-import-rehearsal-tulsa.service`. A running import gets five minutes from its save to publish it. Until then the check reports `publishing` and leaves the local file alone.
+
+Before reporting a stopped or failed import, the check reads the delivery again. If a newer save has replaced it, the check tries again once with that revision. If the save changes again during that retry, the check fails and leaves the local file alone. Run the check again when the import finishes.
 
 | Issue | What to do |
 | --- | --- |

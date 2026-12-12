@@ -242,6 +242,74 @@ it("alerts once a running import has waited a whole check interval since its sav
   expect(events()).toMatchObject([{ event: "alert", issue: "unconfirmed", revision: "1" }]);
 });
 
+it.runIf(hasRealPostgres)(
+  "a failed service observation cannot reject the next delivery while it publishes",
+  async () => {
+    await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+    let service: "failed" | "running" = "failed";
+    const status = await connectForImport().withSession((db) =>
+      checkStock(db, {
+        ...settings(),
+        service: async () => {
+          const observed = service;
+          if (observed === "failed") {
+            service = "running";
+            await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z"));
+          }
+          return observed;
+        },
+      }),
+    );
+    expect(status).toMatchObject({ issue: "publishing", revision: "2" });
+    await publish("a");
+    expect((await check()).issue).toBeNull();
+    expect(events()).toEqual([]);
+  },
+);
+
+it.runIf(hasRealPostgres)(
+  "an import that finishes during the service check opens no incident",
+  async () => {
+    await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+    const status = await connectForImport().withSession((db) =>
+      checkStock(db, {
+        ...settings(),
+        service: async () => {
+          await publish("a");
+          return "unavailable" as const;
+        },
+      }),
+    );
+    expect(status).toMatchObject({ issue: null, revision: "1", publishedAt: expect.any(Date) });
+    expect(events()).toEqual([]);
+  },
+);
+
+it.runIf(hasRealPostgres)(
+  "leaves incident history alone if new saves keep replacing the one being checked",
+  async () => {
+    await check();
+    await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+    let minute = 0;
+    await expect(
+      connectForImport().withSession((db) =>
+        checkStock(db, {
+          ...settings(),
+          service: async () => {
+            const next = file(`2026-11-01T10:0${++minute}:00Z`);
+            await importStockFile(database.db, downtown, next);
+            return "failed" as const;
+          },
+        }),
+      ),
+    ).rejects.toThrow("Stock changed during both service checks");
+    expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
+    await publish("a");
+    expect((await check()).issue).toBeNull();
+    expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
+  },
+);
+
 it("reads a missing import unit as unavailable", () => {
   expect(systemdImportService("lcb-import-test-missing.service")).toBe("unavailable");
 });

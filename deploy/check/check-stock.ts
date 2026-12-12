@@ -16,7 +16,7 @@ interface StockCheck {
   firstDay: string;
   now?: Date;
   directory: string;
-  service: (unit: string) => ImportService;
+  service: (unit: string) => ImportService | Promise<ImportService>;
 }
 
 // schedule-stock.sh checks every five minutes. A save still waiting after that is stuck.
@@ -89,6 +89,26 @@ function refresh(service: ImportService, savedAt: Date | null, now: Date) {
   return service === "running" && recent ? "publishing" : "unconfirmed";
 }
 
+async function observeDelivery(db: Db, source: string, window: StockCheck, now: Date) {
+  const read = () => delivery(db, source, window, now);
+  let found = await read();
+  let service: ImportService = "unavailable";
+  for (let attempt = 0; found.pending && !found.missed && !found.rejected; attempt++) {
+    if (attempt === 2) throw new Error("Stock changed during both service checks");
+    service = await window.service(`lcb-import-${window.slug}.service`);
+    if (service === "running") break;
+
+    // A oneshot can finish or a new delivery can replace this one while systemd replies.
+    const revision = found.revision;
+    found = await read();
+    if (found.revision === revision) break;
+  }
+  const { rejected, missed, unconfirmed, pending, ...times } = found;
+  const unpublished = pending ? refresh(service, times.savedAt, now) : "unconfirmed";
+  const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
+  return { source, checkedAt: now, ...times, issue };
+}
+
 export async function checkStock(db: Db, window: StockCheck) {
   const source = stockImportSource(window.slug);
   const file = join(window.directory, window.slug + ".jsonl");
@@ -97,14 +117,8 @@ export async function checkStock(db: Db, window: StockCheck) {
       sql`SELECT pg_advisory_xact_lock(hashtextextended('stock_check:' || ${source}, 0))`,
     );
     const now = window.now ?? new Date();
-    // Ask before reading. An import that succeeds in between has already confirmed its save.
-    const service = window.service(`lcb-import-${window.slug}.service`);
-    const found = await delivery(tx, source, window, now);
-    const { rejected, missed, unconfirmed, pending, ...times } = found;
-    // Only a revision saved with this delivery can wait on the import.
-    const unpublished = pending ? refresh(service, times.savedAt, now) : "unconfirmed";
-    const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
-    const status = { source, checkedAt: now, ...times, issue };
+    const status = await observeDelivery(tx, source, window, now);
+    const { issue } = status;
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
     const last = history.trimEnd().split("\n").at(-1);
     const previous = last ? eventRecord.parse(JSON.parse(last)) : null;
