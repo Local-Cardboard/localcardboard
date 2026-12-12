@@ -59,8 +59,8 @@ const labels = {
   TablesFail: "the tables read fails",
   SendsCall: "the client sends a call",
   GetsOkReply: "the daemon answers the call",
-  GetsStaleReply: "the daemon refuses: stale generation",
-  FallsBack: "the daemon is busy or slow",
+  GetsStaleReply: "the client or daemon rejects the generation",
+  FallsBack: "the client sends the search to Postgres",
   TimesOut: "the search runs out of time",
   Finished: "nothing is left to do",
 };

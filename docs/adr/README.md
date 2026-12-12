@@ -46,7 +46,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 
 | Decision | Rule | What to check today |
 | --- | --- | --- |
-| [159](0159-rust-search-daemon.md) | Refresh the daemon manually after imports. The Rust builder and stock updater each mint a new generation. | [Full builder](../../searchd/src/builder/mod.rs), [stock update](../../searchd/src/stock_update.rs) and [reload checks](../../.agents/skills/verify-localcardboard/features/search-daemon.md) |
+| [159](0159-rust-search-daemon.md) | Use a local Rust daemon. The proposed import change checks the published generation before each read. | [Publisher](../../src/db/publish-search.ts), [search client](../../src/db/search/daemon-client.ts) and [reload checks](../../.agents/skills/verify-localcardboard/features/search-daemon.md) |
 | [165](0165-record-pending-search-changes-with-the-import.md) | Record the required refresh in the transaction that changes search data. | [Concurrent saves and rollback](../../test/import-run.test.ts) and [unchanged card files](../../test/import-scryfall.test.ts). Automatic refresh is planned. |
 | [160](0160-compact-autocomplete-index-and-weighted-scorer.md) | Use compact name indexes and weighted ranking. | [Candidates](../../src/db/search/suggest-candidates.ts), [ranking tests](../../test/suggest-rank.test.ts) and [daemon parity](../../test/search-daemon.test.ts) |
 | [138](0138-autocomplete-finds-names-through-gin-trigram-indexes.md) | Trigram candidates. **Replaced** by [160](0160-compact-autocomplete-index-and-weighted-scorer.md). | [Current candidates](../../src/db/search/suggest-candidates.ts) |

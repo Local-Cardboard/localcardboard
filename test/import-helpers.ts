@@ -23,7 +23,7 @@ export async function expectPublication(
   fullRevision: bigint,
 ) {
   expect(await database.db.select().from(searchPublication)).toEqual([
-    { id: 1, revision, fullRevision, publishedRevision: 0n },
+    { id: 1, revision, fullRevision, publishedRevision: 0n, generation: null },
   ]);
 }
 

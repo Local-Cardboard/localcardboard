@@ -61,4 +61,4 @@ $V run hide -- npm run -s import:shops -- "$hidden"
 rm "$hidden"
 ```
 
-Check that the shop list and deck drop the shop and its link returns 404. The [daemon](../../.agents/skills/verify-localcardboard/features/search-daemon.md) can still offer the old stock. [Refresh search](database.md#refresh-search-after-an-import) and repeat the search. Expect no offer. Restore with `$V run restore -- npm run -s import:shops -- data/shops.json`, refresh again and check all four answers. Use a prefetch to check the restored link without adding a click.
+Repeat the search immediately. Check that the offer disappears, the shop list and deck drop the shop and its link returns 404. Restore with `$V run restore -- npm run -s import:shops -- data/shops.json` and check all four answers. Use a prefetch to check the restored link without adding a click. Repeat with the [daemon](../../.agents/skills/verify-localcardboard/features/search-daemon.md) stopped. Expect a [publication error](database.md#refresh-search-after-an-import) after the database commit. Postgres must show the new result even before recovery.

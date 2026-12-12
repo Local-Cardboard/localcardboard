@@ -24,7 +24,6 @@ import {
   type SearchShop,
 } from "./copies";
 import { copyWords } from "./copy-words";
-import { throughDaemon } from "./daemon-client";
 import { searchWithDaemon } from "./daemon-search";
 import { extrasCondition } from "./extras";
 import { isWords } from "./is-words";
@@ -123,9 +122,7 @@ export async function searchWithTimeLimit(
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
   const asked = { text, area, page, pageSize, includeUnstocked };
-  const fromDaemon = await throughDaemon(db, (daemon, reserveFallback) =>
-    searchWithDaemon(daemon, asked, context.hiddenTags, deadline, reserveFallback),
-  );
+  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline);
   if (fromDaemon) return fromDaemon;
 
   const typed = readText(text);

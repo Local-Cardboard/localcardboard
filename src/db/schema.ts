@@ -780,6 +780,7 @@ export const searchPublication = pgTable(
     revision: bigint({ mode: "bigint" }).notNull(),
     fullRevision: bigint("full_revision", { mode: "bigint" }).notNull(),
     publishedRevision: bigint("published_revision", { mode: "bigint" }).notNull().default(0n),
+    generation: text(),
   },
   (table) => [
     check("search_publication_single_row", sql`${table.id} = 1`),

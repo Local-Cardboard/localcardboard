@@ -73,11 +73,21 @@ function prepareBuildDirectory(out: string, lock: number) {
   return dir;
 }
 
-async function replaceSnapshot({ out, socket, binary }: Target, full: boolean, lock: number) {
+async function replaceSnapshot(
+  { out, socket, binary }: Target,
+  change: typeof searchPublication.$inferSelect,
+  lock: number,
+  allowFull: boolean,
+) {
   const base = lstatSync(out, { throwIfNoEntry: false });
   if (base && !base.isFile()) throw new Error(`not a snapshot file: ${out}`);
   const before = await daemonGeneration(socket);
-  const stock = !full && checkedGeneration(binary, out) === before;
+  const compatible = change.generation === before && checkedGeneration(binary, out) === before;
+  if (compatible && change.revision === change.publishedRevision) return undefined;
+  const stock = compatible && change.fullRevision <= change.publishedRevision;
+  if (!stock && !allowFull) {
+    throw new Error("full build held. Run searchd:publish in a quiet window");
+  }
   const dir = prepareBuildDirectory(out, lock);
   const build = join(dir, "build");
   const candidate = join(build, "snapshot");
@@ -111,15 +121,43 @@ async function replaceSnapshot({ out, socket, binary }: Target, full: boolean, l
   }
 }
 
-async function publish(target: Target) {
+export async function publishImports(binary = BINARY) {
+  const { LCB_SEARCH_SOCKET: socket, LCB_SEARCH_SNAPSHOT: out } = process.env;
+  if (!socket && !out) return undefined;
+  if (!socket || !out) throw new Error("set both LCB_SEARCH_SOCKET and LCB_SEARCH_SNAPSHOT");
+  return publish({ out, socket, binary }, true);
+}
+
+async function publish({ out, socket, binary }: Target, automatic = false) {
+  if (socket !== process.env.LCB_SEARCH_SOCKET) {
+    throw new Error("--socket must match LCB_SEARCH_SOCKET");
+  }
+  if (process.env.LCB_SEARCH_SNAPSHOT && out !== process.env.LCB_SEARCH_SNAPSHOT) {
+    throw new Error("--out must match LCB_SEARCH_SNAPSHOT");
+  }
+  const name = basename(out);
+  if (out.endsWith("/") || name === "." || name === "..") {
+    throw new Error(`not a snapshot file: ${out}`);
+  }
+  const target = { out: join(realpathSync.native(dirname(out)), name), socket, binary };
+  const allowFull = !automatic || process.env.LCB_SEARCH_FULL_BUILD === "allow";
   return connectForImport().withSession(async (db) => {
-    const [owner] = await rows<{ acquired: boolean }>(
-      db,
-      sql`SELECT pg_try_advisory_lock('search_publication'::regclass::int, 1) AS acquired`,
-    );
-    if (!owner?.acquired) throw new Error("another search publisher is running");
+    const key = sql`'search_publication'::regclass::int, 1`;
+    if (automatic) {
+      await db.execute(sql`SELECT pg_advisory_lock(${key})`);
+    } else {
+      const [owner] = await rows<{ acquired: boolean }>(
+        db,
+        sql`SELECT pg_try_advisory_lock(${key}) AS acquired`,
+      );
+      if (!owner?.acquired) throw new Error("another search publisher is running");
+    }
+    await db
+      .insert(searchPublication)
+      .values({ id: 1, revision: 0n, fullRevision: 0n })
+      .onConflictDoNothing();
     const [change] = await db.select().from(searchPublication);
-    if (!change || change.revision === change.publishedRevision) return { status: "idle" };
+    if (!change) throw new Error("missing search publication");
 
     // Share Rust's path lock with the child so it survives a killed publisher.
     const lock = openSync(`${target.out}.lock`, "a");
@@ -129,11 +167,12 @@ async function publish(target: Target) {
       });
       if (acquired.error) throw acquired.error;
       if (acquired.status !== 0) throw new Error(`snapshot in use: ${target.out}`);
-      const { revision, fullRevision, publishedRevision } = change;
-      const built = await replaceSnapshot(target, fullRevision > publishedRevision, lock);
+      const { revision, publishedRevision } = change;
+      const built = await replaceSnapshot(target, change, lock, allowFull);
+      if (!built) return { status: "idle" };
       const [saved] = await db
         .update(searchPublication)
-        .set({ publishedRevision: revision })
+        .set({ publishedRevision: revision, generation: built.generation })
         .where(eq(searchPublication.publishedRevision, publishedRevision))
         .returning({ latest: searchPublication.revision });
       if (!saved) throw new Error(`could not acknowledge revision ${revision}`);
@@ -161,15 +200,7 @@ if (import.meta.main) {
       },
     });
     if (!out || !socket) throw new Error("pass --out <snapshot> and --socket <serving socket>");
-    if (socket !== process.env.LCB_SEARCH_SOCKET) {
-      throw new Error("--socket must match LCB_SEARCH_SOCKET");
-    }
-    const name = basename(out);
-    if (out.endsWith("/") || name === "." || name === "..") {
-      throw new Error(`not a snapshot file: ${out}`);
-    }
-    const destination = join(realpathSync.native(dirname(out)), name);
-    console.log(JSON.stringify(await publish({ out: destination, socket, binary })));
+    console.log(JSON.stringify(await publish({ out, socket, binary })));
   } catch (error) {
     console.error(`searchd:publish: ${errorMessage(error)}`);
     process.exitCode = 1;

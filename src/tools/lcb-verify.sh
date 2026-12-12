@@ -96,9 +96,9 @@ stop_group() {
 
 app_env() {
   if uses_daemon; then
-    APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="$SOCKET")
+    APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="$SOCKET" LCB_SEARCH_SNAPSHOT="$SNAPSHOT")
   else
-    APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="")
+    APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="" LCB_SEARCH_SNAPSHOT="")
   fi
 }
 
@@ -386,6 +386,8 @@ start_daemon() {
     [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
   set_state SEARCH_VIA daemon
+  run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
+    die "initial publication failed"
   say "search daemon ready on $SOCKET (snapshot generation $(daemon_ask ping generation))"
 }
 
@@ -423,6 +425,7 @@ daemon() {
     daemon_alive || die "the search daemon isn't running: 'daemon start'"
     shift
     run snapshot -- npm run -s searchd:snapshot -- --out "$SNAPSHOT" --socket "$SOCKET" "$@"
+    run publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
     ;;
   *) die "daemon takes status, start, stop or snapshot, not $1" ;;
   esac
@@ -589,9 +592,9 @@ launch | doctor | run | search | sql | daemon | web | cleanup)
   ;;
 env)
   if uses_daemon; then
-    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET=$SOCKET"
+    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET=$SOCKET LCB_SEARCH_SNAPSHOT=$SNAPSHOT"
   else
-    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET="
+    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET= LCB_SEARCH_SNAPSHOT="
   fi
   ;;
 *)

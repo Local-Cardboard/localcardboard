@@ -1,6 +1,7 @@
-import { is } from "drizzle-orm";
+import { eq, is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
-import { DeadlineExceeded, isTimedOut, type Db } from "@/db/query";
+import { DeadlineExceeded, isTimedOut, readsBefore, type Db } from "@/db/query";
+import { searchPublication } from "@/db/schema";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { DaemonConnection, within, type Reply } from "./daemon-connection";
@@ -28,7 +29,23 @@ export interface Tables {
 
 export type Send = (body: Record<string, unknown>) => Promise<Reply>;
 
-class StaleGeneration extends Error {}
+class StaleGeneration extends Error {
+  constructor() {
+    super("the search daemon is not serving the published generation");
+  }
+}
+
+export class DaemonUnavailable extends Error {}
+
+// Read on every request. Another process can commit an import and stop before publishing.
+async function publishedGeneration(db: Db, deadline: number) {
+  const { revision, publishedRevision, generation } = searchPublication;
+  const read = readsBefore(db, deadline);
+  const [current] = await read((tx) =>
+    tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision)),
+  );
+  return current?.generation;
+}
 
 export class SearchDaemon {
   private readonly connection: DaemonConnection;
@@ -42,6 +59,7 @@ export class SearchDaemon {
     deadline: number,
     work: (tables: Tables, send: Send) => Promise<T>,
     reserveFallback: boolean,
+    expected: string,
   ) {
     for (let attempt = 1; ; attempt++) {
       const remainingMs = deadline - performance.now();
@@ -55,13 +73,12 @@ export class SearchDaemon {
       );
       const generation = tables.meta.generation;
       try {
+        if (generation !== expected) throw new StaleGeneration();
         return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
       } catch (error) {
         if (!(error instanceof StaleGeneration)) throw error;
         if (this.tables === reading) this.tables = undefined;
-        if (attempt === MOST_ATTEMPTS) {
-          throw new Error(`the search daemon moved to a new snapshot ${attempt} times in a row`);
-        }
+        if (attempt === MOST_ATTEMPTS) throw error;
       }
     }
   }
@@ -70,15 +87,26 @@ export class SearchDaemon {
     this.connection.close();
   }
 
-  // Whether the daemon answers a stats call. It reads no tables and sends no generation.
-  async answers(waitMs: number): Promise<boolean> {
+  async generation(waitMs: number) {
     const reply = await this.connection.call({ op: "stats" }, waitMs);
-    return reply.ok;
+    if (
+      !reply.ok ||
+      typeof reply.generation !== "string" ||
+      !/^[0-9a-f]{64}$/.test(reply.generation)
+    ) {
+      throw new Error("the search daemon did not report a generation");
+    }
+    return reply.generation;
   }
 
-  ranker(deadline: number, reserveFallback: boolean): Ranker {
+  ranker(deadline: number, reserveFallback: boolean, generation: string): Ranker {
     return async (query, every) => {
-      const reply = await this.send({ op: "suggest", ...query, every }, deadline, reserveFallback);
+      const reply = await this.send(
+        { op: "suggest", ...query, every },
+        deadline,
+        reserveFallback,
+        generation,
+      );
       const { syntax, names, confident, readKeys } = reply;
       // A daemon older than this code sends rows to rank instead. Postgres answers then.
       if (
@@ -172,15 +200,19 @@ let warnedAt = -Infinity;
 
 export async function throughDaemon<T extends object>(
   db: Db,
-  ask: (daemon: SearchDaemon, reserveFallback: boolean) => Promise<T>,
+  deadline: number,
+  ask: (daemon: SearchDaemon, reserveFallback: boolean, generation: string) => Promise<T>,
 ): Promise<T | undefined> {
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   const daemon = daemonAt(settings.socket);
   try {
-    return await ask(daemon, settings.fallback === "postgres");
+    const generation = await publishedGeneration(db, deadline);
+    if (!generation) throw new Error("search publication is pending or unverified");
+    return await ask(daemon, settings.fallback === "postgres", generation);
   } catch (error) {
-    if (isTimedOut(error) || settings.fallback === "off") throw error;
+    if (isTimedOut(error)) throw error;
+    if (settings.fallback === "off") throw new DaemonUnavailable(errorMessage(error));
     if (performance.now() - warnedAt >= WARN_EVERY_MS) {
       warnedAt = performance.now();
       console.warn(`${errorMessage(error)}; Postgres answers instead (said once a minute)`);
@@ -195,12 +227,16 @@ function daemonAt(socket: string): SearchDaemon {
   return daemon;
 }
 
-// For the health route: whether the daemon answers in the time given, or undefined when no
-// socket is set. It shares the searches' connection, and unlike throughDaemon hides no error.
-export async function daemonAnswers(waitMs: number): Promise<boolean | undefined> {
+export async function daemonStatus(db: () => Db, waitMs: number) {
   const settings = getSearchDaemon();
-  if (!settings) return undefined;
-  return daemonAt(settings.socket).answers(waitMs);
+  if (!settings) return "unused";
+  const deadline = performance.now() + waitMs;
+  const live = await daemonAt(settings.socket).generation(waitMs);
+  try {
+    return live === (await publishedGeneration(db(), deadline)) ? "ok" : "stale";
+  } catch {
+    return "stale";
+  }
 }
 
 // @internal

@@ -1,0 +1,1 @@
+ALTER TABLE "search_publication" ADD COLUMN "generation" text;

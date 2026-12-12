@@ -17,7 +17,7 @@ For a change that crosses features, use the [player journeys](../../../../docs/a
 - Treat every command as literal. Keep quotes and flags unchanged.
 - Run searches through `$V search`, other commands through `$V run <label> -- <command>`, and reads of stored rows through `$V sql`.
 - Card data changes daily. A count or a name in this map is an example from Dec 7, 2026. Where a recipe needs an exact value, it reads it from the database first.
-- After a write to the run's database, [refresh the daemon](../../../../docs/agents/database.md#refresh-search-after-an-import) before checking the new data in search. Use `$V daemon snapshot --stock-only` for shops and stock alone. Use `$V daemon snapshot` for a full build.
+- Imports use the run's daemon and [publish after commit](../../../../docs/agents/database.md#refresh-search-after-an-import). Check the search result before rebuilding anything. For a direct SQL edit, use `$V daemon snapshot`.
 
 ## Proof and skip reporting
 

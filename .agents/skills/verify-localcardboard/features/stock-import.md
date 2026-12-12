@@ -42,4 +42,4 @@ Preconditions:
 - `cp` without `-p` gives the copy a new modified time, which becomes the lines' last updated.
 - The command applies what it is handed. It has no stock brake and no price check yet, so never load a real shop's file with it.
 - A run writes stock. Run `$V cleanup` and launch again for a run with only made-up stock.
-- After a load, run `$V daemon snapshot --stock-only` before a daemon search can see it.
+- Check the publication line after a load. A publication failure leaves the stock committed. Search must see it through Postgres. Retry the same file to publish it.

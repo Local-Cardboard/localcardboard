@@ -330,9 +330,10 @@ SocketCloses ==
     /\ UNCHANGED <<writerVars, up, current, asked, opened, newestServed, stops>>
 
 -----------------------------------------------------------------------------
-(* The Node client: engine.ts search() -> throughDaemon ->                 *)
-(* searchWithDaemon -> SearchDaemon.withTables -> Query.run.               *)
+(* The Node client: searchWithDaemon -> throughDaemon ->                  *)
+(* SearchDaemon.withTables -> Query.run.                                  *)
 
+\* A search that cannot verify publication never enters this protocol.
 SearchStarts(s) ==
     /\ pc[s] = "idle"
     /\ pc' = [pc EXCEPT ![s] = "needTables"]
@@ -410,8 +411,12 @@ GetsOkReply(s) ==
 \* StaleGeneration: if (this.tables === reading) this.tables = undefined,
 \* then try again, or throw after MostAttempts so Postgres answers.
 GetsStaleReply(s) ==
-    /\ pc[s] = "waitReply"
-    /\ reply[s].kind = "stale"
+    \* The tables can also disagree with the published generation before
+    \* the first call. Allow this refusal on any successful tables read.
+    /\ \/ /\ pc[s] = "waitReply"
+          /\ reply[s].kind = "stale"
+       \/ /\ pc[s] = "waitTables"
+          /\ promise[reading[s]].st = "ok"
     /\ slot' = IF slot = reading[s] THEN 0 ELSE slot
     /\ reply' = [reply EXCEPT ![s] = NoReply]
     /\ IF attempt[s] = MostAttempts

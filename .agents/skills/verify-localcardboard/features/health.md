@@ -1,11 +1,12 @@
 # Health
 
-The site answers `/api/health` with JSON that says whether Postgres and the search daemon answer, and which path answers searches. It answers 503 when Postgres can't be read, and 200 otherwise. A stopped daemon gives 200 with the daemon check failed, because Postgres still answers searches. No proxy or browser may keep the answer.
+The site answers `/api/health` with JSON that says whether Postgres and the search daemon answer, and which path answers searches. It answers 503 when Postgres can't be read, and 200 otherwise. A stopped daemon gives 200 with the daemon check failed, with Postgres answering searches by default. No proxy or browser may keep the answer.
 
 ## Sub-features
 
 - `health-ok` answers 200 with `"ok":true`, `"searches":"daemon"` and every check `ok` when every part is up.
 - `health-daemon-down` answers 200 with the `daemon` check `failed` and `"searches":"postgres"` when the daemon does not answer.
+- `health-daemon-stale` reports a reachable daemon as `stale` until it serves the verified revision.
 - `health-daemon-unused` gives the `daemon` check `unused` when no socket is set.
 - `health-postgres-down` answers 503 with the `postgres` check `failed` when Postgres can't be read, in under 3 s. An unset or empty `DATABASE_URL` gives the same 503, never a 500.
 - `health-kept` keeps one answer for about 5 s and shares it between callers. 50 asks at once all get an answer.
@@ -24,6 +25,7 @@ Preconditions:
 - The answer is kept for 5 s. Wait 6 s after each change below before you ask again.
 
 - **Every part up.** Run `$V run health -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store` and `{"ok":true,"searches":"daemon","checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"ok"}]}`.
+- **Pending import.** Follow the [failed publication and replay](search-daemon.md#driving-it-with-lcb-verify) steps. Expect 200 with `"ok":false` and `stale` before the replay, then `ok` after it.
 - **Daemon down.** Run `$V daemon stop`, wait 6 s, and run `$V run health-daemon-down -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 200, the `daemon` check `failed` and `"searches":"postgres"`. Run `$V daemon start`, wait 6 s, and ask again. Expect every check `ok`.
 - **Postgres down.** Run `$V web start prod DATABASE_URL=postgresql:///lcb_missing`, then `$V run health-postgres-down -- curl -sS -i -w '%{time_total}\n' http://127.0.0.1:<port>/api/health`. Expect `HTTP/1.1 503 Service Unavailable`, the `postgres` check `failed`, and a time under 3 s.
 - **No database setting.** Run `$V web start prod DATABASE_URL=`, then `$V run health-no-url -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 503 with the health JSON, not 500.
@@ -35,4 +37,4 @@ Preconditions:
 
 - Time the route only on the production site. The dev site compiles the route on its first request.
 - A step that asks within 5 s of the last one gets the kept answer. It shows the state from before the change.
-- The answer says which path answers searches. With `LCB_SEARCH_FALLBACK=off` and the daemon down, it still says `postgres`, though searches then fail.
+- A reachable daemon with pending work or a different generation gives `stale`. Turn off fallback with `$V web start prod LCB_SEARCH_FALLBACK=off`. With a stale or stopped daemon expect `"searches":"unavailable"` and status 503 on searches and suggestions. Only a failed Postgres check makes health return 503.

@@ -22,6 +22,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { publishImports } from "@/db/publish-search";
 import type { Db } from "@/db/query";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import {
@@ -114,7 +115,13 @@ beforeAll(async () => {
   await resetShops(database);
   await loadShops(database.db, testShops);
   await importCards();
+  await verified("ab".repeat(32));
 });
+
+async function verified(generation: string) {
+  await database.db.execute(sql`DELETE FROM search_publication`);
+  await database.db.execute(sql`INSERT INTO search_publication VALUES (1, 7, 7, 7, ${generation})`);
+}
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -123,6 +130,7 @@ afterEach(() => {
 afterAll(async () => {
   closeSearchDaemons();
   await unreachable.end();
+  await database.db.execute(sql`DELETE FROM search_publication`);
   await database.close();
 });
 
@@ -431,13 +439,14 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
       if (folder) rmSync(folder, { recursive: true, force: true });
     });
 
-    beforeEach(() => {
+    beforeEach(async () => {
+      await verified(checkedGeneration(snapshot));
       vi.stubEnv("LCB_SEARCH_SOCKET", socket);
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     });
 
     async function expectCounterspellsInBothShops() {
-      const after = await search(noPostgres, COUNTERSPELLS_HERE);
+      const after = await search(database.db, COUNTERSPELLS_HERE);
       expect(after).toEqual(await fromPostgres(() => search(database.db, COUNTERSPELLS_HERE)));
       const shops = after.ok && after.cards[0]?.shops.map((shop) => shop.slug);
       expect(shops).toEqual(["test-downtown", "test-midtown"]);
@@ -445,16 +454,16 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
 
     it.each(SEARCHES)("searches $text as Postgres does", async (request) => {
       const searched = await fromPostgres(() => search(database.db, request));
-      expect(await search(noPostgres, request)).toEqual(searched);
+      expect(await search(database.db, request)).toEqual(searched);
     });
 
     async function expectSuggestsAsPostgres(text: string) {
       const suggested = await fromPostgres(() => suggest(database.db, text));
-      expect(await suggest(noPostgres, text)).toEqual(suggested);
-      expect(await cardsAnswerReads(noPostgres, text)).toEqual(
+      expect(await suggest(database.db, text)).toEqual(suggested);
+      expect(await cardsAnswerReads(database.db, text)).toEqual(
         await fromPostgres(() => cardsAnswerReads(database.db, text)),
       );
-      expect(await readAnswer(await answerSuggest(noPostgres, suggestRequest(text)))).toEqual({
+      expect(await readAnswer(await answerSuggest(database.db, suggestRequest(text)))).toEqual({
         caching: "public, max-age=3600",
         body: suggested,
       });
@@ -468,7 +477,7 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
       ["bonecrusher gaint", "Bonecrusher Giant"],
       ["brainstrom", undefined],
     ])("did you mean for %j gives %j", async (text, name) => {
-      const result = await search(noPostgres, { text });
+      const result = await search(database.db, { text });
       expect(result.ok && result.didYouMean?.name).toBe(name);
     });
 
@@ -477,7 +486,7 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
         "http://127.0.0.1/api/search?q=counterspell+or+sol+ring&place=36.154,-95.9928&miles=10&page=2&pageSize=1";
       const answer = async (db: Db) => readAnswer(await answerSearch(db, new Request(address)));
       const postgresAnswer = await fromPostgres(() => answer(database.db));
-      expect(await answer(noPostgres)).toEqual(postgresAnswer);
+      expect(await answer(database.db)).toEqual(postgresAnswer);
       expect(postgresAnswer).toMatchObject({ caching: "no-store", body: { ok: true, total: 2 } });
     });
 
@@ -488,13 +497,44 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
         const refused = await fromPostgres(() => searchWithTimeLimit(database.db, request, 0));
         expect(refused).toMatchObject({ ok: false, refusal: "timed-out" });
         closeSearchDaemons();
-        expect(await searchWithTimeLimit(noPostgres, request, 0)).toEqual(refused);
-        expect(await search(noPostgres, request)).toMatchObject({ ok: true });
-        expect(await searchWithTimeLimit(noPostgres, request, 0)).toEqual(refused);
+        expect(await searchWithTimeLimit(database.db, request, 0)).toEqual(refused);
+        expect(await search(database.db, request)).toMatchObject({ ok: true });
+        expect(await searchWithTimeLimit(database.db, request, 0)).toEqual(refused);
       },
     );
 
-    describe("manual search publication", () => {
+    it("cannot authorize the daemon when the publication row cannot be read", async () => {
+      await expect(search(noPostgres, SOL_RING_HERE)).rejects.toThrow();
+      await expect(suggest(noPostgres, "sol")).rejects.toThrow();
+    });
+
+    it.each(["pending", "unverified", "other generation", "missing"] as const)(
+      "rejects %s search data even with warm tables and after reconnecting",
+      async (state) => {
+        const before = await search(database.db, SOL_RING_HERE);
+        expect(before).toMatchObject({ ok: true, total: 1 });
+        const offered = await suggest(database.db, "sol ring");
+        if (state === "pending")
+          await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        if (state === "unverified")
+          await database.db.execute(sql`UPDATE search_publication SET generation = NULL`);
+        if (state === "other generation") await verified("de".repeat(32));
+        if (state === "missing") await database.db.execute(sql`DELETE FROM search_publication`);
+        for (const restart of [false, true]) {
+          if (restart) closeSearchDaemons();
+          await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/publication|published/);
+          await expect(suggest(database.db, "sol ring")).rejects.toThrow(/publication|published/);
+          await expect(cardsAnswerReads(database.db, "sol ring")).rejects.toThrow(
+            /publication|published/,
+          );
+        }
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        expect(await suggest(database.db, "sol ring")).toEqual(offered);
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(before);
+      },
+    );
+
+    describe("search publication", () => {
       const state = () =>
         database.rows(
           sql`SELECT revision, full_revision, published_revision FROM search_publication`,
@@ -514,12 +554,38 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
         ]);
 
       beforeEach(async () => {
-        await database.db.execute(sql`DELETE FROM search_publication`);
-        await database.db.execute(sql`INSERT INTO search_publication VALUES (1, 8, 7, 7)`);
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
       });
 
       afterEach(async () => {
         await database.db.execute(sql`DELETE FROM search_publication`);
+      });
+
+      it("leaves publication disabled without a target and refuses incomplete settings", async () => {
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", "");
+        await expect(publishImports(binary)).rejects.toThrow(/set both/);
+        vi.stubEnv("LCB_SEARCH_SOCKET", "");
+        expect(await publishImports(binary)).toBeUndefined();
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", snapshot);
+        await expect(publishImports(binary)).rejects.toThrow(/set both/);
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "7" },
+        ]);
+      });
+
+      it("holds a full build until allowed, then publishes stock automatically", async () => {
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", snapshot);
+        vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+        await database.db.execute(sql`UPDATE search_publication SET full_revision = 8`);
+        await expect(publishImports(binary)).rejects.toThrow(/full build held/);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
+        vi.stubEnv("LCB_SEARCH_FULL_BUILD", "allow");
+        expect(await publishImports(binary)).toMatchObject({ revision: "8", refresh: "full" });
+        vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+        await database.db.execute(sql`UPDATE search_publication SET revision = 9`);
+        expect(await publishImports(binary)).toMatchObject({ revision: "9", refresh: "stock" });
+        expect(await publishImports(binary)).toEqual({ status: "idle" });
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
       });
 
       it("publishes stock once and verifies the generation on disk and on the socket", async () => {
@@ -620,6 +686,8 @@ kill -KILL "$PPID"
         expect(await state()).toEqual([
           { revision: "8", full_revision: "7", published_revision: "7" },
         ]);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
+        await expect(suggest(database.db, "sol")).rejects.toThrow(/pending/);
         expect(JSON.parse((await publish()).stdout)).toMatchObject({
           revision: "8",
           pending: false,
@@ -740,15 +808,16 @@ kill -KILL "$PPID"
 
     it("sees new stock once update-stock tells it", async () => {
       const update = ["--binary", binary!, "--out", snapshot, "--socket", socket, "--stock-only"];
-      const before = await search(noPostgres, COUNTERSPELLS_HERE);
+      const before = await search(database.db, COUNTERSPELLS_HERE);
       await loadStock(database, [
         { shop: "test-downtown", scryfallId: counterspell, shopPrice: "0.75" },
       ]);
       try {
-        expect(await search(noPostgres, COUNTERSPELLS_HERE)).toEqual(before);
+        expect(await search(database.db, COUNTERSPELLS_HERE)).toEqual(before);
         expect(runSnapshot(update)).toBe(0);
+        await verified(checkedGeneration(snapshot));
         await expectCounterspellsInBothShops();
-        const solRing = await search(noPostgres, SOL_RING_HERE);
+        const solRing = await search(database.db, SOL_RING_HERE);
         expect(solRing).toEqual(await fromPostgres(() => search(database.db, SOL_RING_HERE)));
         expect(solRing).toMatchObject({ ok: true, total: 0 });
       } finally {
@@ -821,12 +890,23 @@ kill -KILL "$PPID"
         { shop: "test-downtown", scryfallId: counterspell, shopPrice: "0.75" },
       ]);
       try {
-        await daemonTables.withTables(performance.now() + 5_000, tags, false);
+        await daemonTables.withTables(
+          performance.now() + 5_000,
+          tags,
+          false,
+          checkedGeneration(snapshot),
+        );
         expect(runSnapshot(["--binary", binary!, "--out", other, "--socket", socket])).toBe(0);
-        await daemonTables.withTables(performance.now() + 5_000, tags, false);
+        await verified(checkedGeneration(other));
+        await daemonTables.withTables(
+          performance.now() + 5_000,
+          tags,
+          false,
+          checkedGeneration(other),
+        );
         const served = await ask(socket, { op: "ping" });
         expect(served.generation).not.toBe(seen[0]);
-        expect(seen).toEqual([seen[0], seen[0], served.generation]);
+        expect(seen).toEqual([seen[0], served.generation]);
         await expectCounterspellsInBothShops();
       } finally {
         daemonTables.close();
@@ -848,13 +928,14 @@ kill -KILL "$PPID"
         rmSync(snapshot);
         expect(runSnapshot(update)).not.toBe(0);
         expect((await ask(socket, { op: "ping" })).generation).toBe(before);
-        expect(await search(noPostgres, SOL_RING_HERE)).toEqual(expected);
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
         expect(runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket])).toBe(0);
         restored = true;
         const { generation: rebuilt } = await ask(socket, { op: "ping" });
+        await verified(checkedGeneration(snapshot));
         expect(rebuilt).toMatch(GENERATION);
         expect(rebuilt).not.toBe(before);
-        expect(await search(noPostgres, SOL_RING_HERE)).toEqual(expected);
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
       } finally {
         if (!restored) runSnapshot(["--binary", binary!, "--out", snapshot, "--socket", socket]);
       }
@@ -863,8 +944,8 @@ kill -KILL "$PPID"
     it("keeps a zero-timeout caller from failing a concurrent cold-table search", async () => {
       closeSearchDaemons();
       const [expired, healthy] = await Promise.all([
-        searchWithTimeLimit(noPostgres, { text: "sol ring order:cmc order:name" }, 0),
-        search(noPostgres, { text: "sol ring" }),
+        searchWithTimeLimit(database.db, { text: "sol ring order:cmc order:name" }, 0),
+        search(database.db, { text: "sol ring" }),
       ]);
       expect(expired).toMatchObject({ ok: false, refusal: "timed-out" });
       expect(healthy).toMatchObject({ ok: true, total: 1 });
@@ -881,10 +962,11 @@ kill -KILL "$PPID"
       );
       const { generation: before } = await ask(socket, { op: "ping" });
       const rebuild = ["--binary", binary!, "--out", snapshot, "--socket", socket];
-      await suggest(noPostgres, "sol ring");
+      await suggest(database.db, "sol ring");
       try {
         await importCards(wyrms);
         expect(runSnapshot(rebuild)).toBe(0);
+        await verified(checkedGeneration(snapshot));
         expect((await ask(socket, { op: "ping" })).generation).not.toBe(before);
         for (const text of ["sol ring", "sol r", "sol wyrm 42", "wyrm", "sol wrym 5", "ol"]) {
           await expectSuggestsAsPostgres(text);
@@ -966,10 +1048,10 @@ async function withSilentDaemon(
   }
 }
 
-function checkedGeneration(path: string): unknown {
+function checkedGeneration(path: string): string {
   const checked = spawnSync(binary!, ["check", "--snapshot", path], { encoding: "utf8" });
   expect(checked.status).toBe(0);
-  return (JSON.parse(checked.stdout) as { generation: unknown }).generation;
+  return (JSON.parse(checked.stdout) as { generation: string }).generation;
 }
 
 async function ask(socket: string, request: Record<string, unknown>) {
