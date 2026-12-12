@@ -109,12 +109,12 @@ export async function runImport<
   source: ImportSource<File, Counts, UnchangedCounts>,
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
-  // Replaced by the time PostgreSQL grants the source lock, when a session gets that far.
-  let startedAt = new Date().toISOString();
+  const requestedAt = new Date().toISOString();
+  let lockedAt: string | undefined;
   let file: SourceFile | undefined;
   const run = () => ({
     source: source.name,
-    startedAt,
+    startedAt: lockedAt ?? requestedAt,
     fileUri: file?.uri,
     fileUpdatedAt: file?.updatedAt,
   });
@@ -134,13 +134,11 @@ export async function runImport<
     });
 
   async function load(db: Db, stage: Stager): Promise<RunOutcome<Counts, UnchangedCounts>> {
-    // A failure is logged in a new session, so its ID can follow a later run's. The time
-    // the source lock was granted orders the runs (decision 165).
     const [locked] = await rows<{ at: string }>(
       db,
       sql`SELECT to_json(clock_timestamp()) AS at FROM pg_advisory_lock(${lockKey})`,
     );
-    startedAt = locked!.at;
+    lockedAt = locked!.at;
     const found = await source.find((noted) => {
       file = noted;
     });

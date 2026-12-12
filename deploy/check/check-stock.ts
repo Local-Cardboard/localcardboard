@@ -7,8 +7,6 @@ import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
-// The shop's scheduled import as systemd reports it. A stopped, missing or unreadable unit
-// is unavailable: it cannot explain a save that search has not confirmed.
 type ImportService = "running" | "failed" | "unavailable";
 
 interface StockCheck {
@@ -19,8 +17,7 @@ interface StockCheck {
   service: (unit: string) => ImportService | Promise<ImportService>;
 }
 
-// schedule-stock.sh checks every five minutes. A save still waiting after that is stuck.
-const CHECK_INTERVAL_MS = 5 * 60_000;
+const PUBLICATION_GRACE_MS = 5 * 60_000;
 
 const eventRecord = z.object({
   event: z.enum(["alert", "recovery"]),
@@ -85,14 +82,13 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
   return deliveryRecord.parse(row);
 }
 
-// What the shop's import says about a revision that search has not confirmed.
-function refresh(service: ImportService, savedAt: Date | null, now: Date) {
+function pendingPublicationIssue(service: ImportService, savedAt: Date | null, now: Date) {
   if (service === "failed") return "failed-refresh";
-  const recent = savedAt !== null && now.getTime() - savedAt.getTime() < CHECK_INTERVAL_MS;
+  const recent = savedAt !== null && now.getTime() - savedAt.getTime() < PUBLICATION_GRACE_MS;
   return service === "running" && recent ? "publishing" : "unconfirmed";
 }
 
-async function observeDelivery(db: Db, source: string, window: StockCheck, now: Date) {
+async function readDeliveryWithService(db: Db, source: string, window: StockCheck, now: Date) {
   const read = () => delivery(db, source, window, now);
   let found = await read();
   let service: ImportService = "unavailable";
@@ -101,15 +97,11 @@ async function observeDelivery(db: Db, source: string, window: StockCheck, now: 
     service = await window.service(`lcb-import-${window.slug}.service`);
     if (service === "running") break;
 
-    // A oneshot can finish or a new delivery can replace this one while systemd replies.
     const revision = found.revision;
     found = await read();
     if (found.revision === revision) break;
   }
-  const { rejected, missed, unconfirmed, pending, ...times } = found;
-  const unpublished = pending ? refresh(service, times.savedAt, now) : "unconfirmed";
-  const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
-  return { source, checkedAt: now, ...times, issue };
+  return { found, service };
 }
 
 export async function checkStock(db: Db, window: StockCheck) {
@@ -120,14 +112,21 @@ export async function checkStock(db: Db, window: StockCheck) {
       sql`SELECT pg_advisory_xact_lock(hashtextextended('stock_check:' || ${source}, 0))`,
     );
     const now = window.now ?? new Date();
-    const status = await observeDelivery(tx, source, window, now);
-    const { issue } = status;
+    const { found, service } = await readDeliveryWithService(tx, source, window, now);
+    const { rejected, missed, unconfirmed, pending, ...times } = found;
+    const unpublished = pending
+      ? pendingPublicationIssue(service, times.savedAt, now)
+      : "unconfirmed";
+    const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
+    const status = { source, checkedAt: now, ...times, issue };
+
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
     const last = history.trimEnd().split("\n").at(-1);
     const previous = last ? eventRecord.parse(JSON.parse(last)) : null;
     if (previous && previous.checkedAt > now) return status;
-    // A publication still in progress neither opens nor closes an incident.
-    if (issue !== "publishing" && (previous?.event === "alert") !== Boolean(issue)) {
+    const wasOpen = previous?.event === "alert";
+    const incidentChanged = issue !== "publishing" && wasOpen !== (issue !== null);
+    if (incidentChanged) {
       const record = JSON.stringify({ event: issue ? "alert" : "recovery", ...status });
       writeFileSync(file + ".next", history + record + "\n", { mode: 0o600, flush: true });
       renameSync(file + ".next", file);

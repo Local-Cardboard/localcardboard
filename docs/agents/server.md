@@ -90,23 +90,23 @@ Each check reports the source and four times in UTC.
 
 An unchanged file keeps the delivery and save times. Retrying it can confirm a pending publication. The local file appears on the first alert. It records one alert per incident and one recovery, even across restarts. Check the latest journal entry after every retry. The cause can change while the incident stays open.
 
-While a save awaits publication, the check reads the state of `lcb-import-rehearsal-tulsa.service`. A running import gets five minutes from its save to publish it. Until then the check reports `publishing` and leaves the local file alone.
+The check reports a rejected file first, then a missed delivery. Only a current delivery with no later rejection can get time to finish publishing. For a pending revision the check reads the state of `lcb-import-rehearsal-tulsa.service`. The service state alone cannot identify the revision it tried to publish.
 
-Before reporting a stopped or failed import, the check reads the delivery again. If a newer save has replaced it, the check tries again once with that revision. If the save changes again during that retry, the check fails and leaves the local file alone. Run the check again when the import finishes.
+Before reporting a stopped or failed import, the check reads the delivery again. If a newer save replaced it, the check tries once more with that revision. If the save changes again during the retry, the check fails and leaves the local file alone. Run the check again when the import finishes.
 
 | Issue | What to do |
 | --- | --- |
-| `missed` | Check the timer and the file's date. Supply the missing delivery. |
 | `failed-save` | Check the rejected file and its date. Supply a valid delivery newer than the last accepted one. |
-| `publishing` | The import is still publishing this save. Check again after it finishes. An open incident stays open. |
-| `failed-refresh` | The save committed, but the import failed before search confirmed it. Check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). |
-| `unconfirmed` | There is no proof of publication. Check the service state and the save time below. |
+| `missed` | Check the timer and the file's date. Supply the missing delivery. |
+| `publishing` | The service is running and the pending save is under five minutes old. Check again after the service finishes. The local file stays unchanged. |
+| `failed-refresh` | The service failed and search has not confirmed the save. Check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). |
+| `unconfirmed` | Check the service state and the age of the pending save. |
 
 ```sh
 systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result
 ```
 
-`activating` means the import is running. If it stays unconfirmed for five minutes, check whether another publisher is holding it up. Check again after the import finishes. If the unit is inactive, retry the same file. If you cannot read its state, check access to systemd.
+`activating` means the import is running. If five minutes have passed since `savedAt`, check immediately for another publisher holding it up. An unchanged retry keeps the original `savedAt`. If the unit is inactive, retry the same file. If you cannot read its state, check access to systemd.
 
 A save from before this migration has no recorded revision. The check preserves the accepted delivery time. It reports a rejected file only if that attempt started after the save finished. Overlapping records leave publication unconfirmed. An unchanged retry cannot establish the old publication time. Supply the next genuine delivery.
 
@@ -120,4 +120,6 @@ capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
 if test -f "$capture"; then tail -2 "$capture"; fi
 ```
 
-Check the [shop price and link](journeys.md#publish-stock). Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.
+[Find a card](journeys.md#find-a-card) from the delivery and check its price. [Follow its shop link](journeys.md#follow-a-shop-link) and verify the click. Stop at the redirect. After an accepted empty list, check that this shop no longer offers the withdrawn copies.
+
+Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.

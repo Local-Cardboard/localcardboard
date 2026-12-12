@@ -229,7 +229,6 @@ it("alerts once a running import has waited a whole check interval since its sav
   services.set(downtownImport, "running");
   await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
   const { savedAt } = await check();
-  // A later first day keeps the missed deadline out of this check.
   const after = (wait: number) =>
     checkStock(database.db, {
       ...settings(),
@@ -373,7 +372,6 @@ it("counts a rejection that reached the source lock after a save, though its pro
   const lockedOut = new Promise<void>((resolve) => {
     letIn = resolve;
   });
-  // Its process clock reads a minute before the save's, so the two can't tie.
   vi.setSystemTime(Date.now() - 60_000);
   const rejection = importStockFile(
     {
