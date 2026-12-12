@@ -12,7 +12,7 @@
 
 Local Cardboard helps Magic players find a card at a local game shop and sends them to the shop to buy it. The pilot covers the Tulsa area. This repository holds the Next.js API, PostgreSQL with PostGIS, imports and the Rust search daemon. The player-facing UI lives in a separate repository.
 
-- **Players** can search without an account. Search gives each counted shop's lowest matching shop price. The [planned card view](backend-review.md#the-first-card-view) would show which copies match and their condition.
+- **Players** can search without an account. Search gives each counted shop's lowest matching shop price. [Card details](api/cards.md) show a selected printing and other printings to choose from. Showing local copies and their condition is planned.
 - **Shops** supply stock through a route they agree to, and get the foot traffic.
 - **Ronny** reviews and approves all work.
 
@@ -47,7 +47,7 @@ flowchart LR
     UI[Player-facing UI] --> API
     subgraph Backend
         API[Next.js API] -->|search and suggestions when enabled| Daemon[Rust search daemon]
-        API -->|shops, links, deck checks and SQL search| DB[(Postgres and PostGIS)]
+        API -->|cards, shops, links, deck checks and SQL search| DB[(Postgres and PostGIS)]
         Import[Import commands] --> DB
         DB -->|separate snapshot command| Snapshot[Snapshot file]
         Snapshot -->|start or reload| Daemon
@@ -62,6 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | [`GET /api/suggest`](../src/db/search/suggest-endpoint.ts) | Names, faces and card keys, or a signal that the text is search syntax | Daemon or Postgres |
 | [`GET /api/search`](../src/db/search/search-endpoint.ts) | Results, representative printings, shop prices, counts and warnings | Daemon or Postgres |
+| [`GET /api/cards/{cardKey}` and `GET /api/printings/{printingId}`](api/cards.md) | One printing, its faces and market prices, and a page of shown printings | Postgres |
 | [`GET /api/shops`](../src/db/shops-endpoint.ts) | Counted shops, contact details, schedules, open now, events this week and shop links | Postgres and the shop's local time |
 | [`POST /api/deck`](../src/lib/deck/deck-endpoint.ts) | Matched entries, shops ranked by copies covered, stock lines taken and subtotals | A pasted deck list or one Moxfield read, then Postgres |
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
@@ -126,7 +127,7 @@ The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. 
 | Domain (already owned) | paid |
 | **Total** | **about $28.80** |
 
-The site defaults to [ten Postgres connections](../src/db/client.ts). Deck checks, searches and name suggestions each get two. Shop links, shop lists, Moxfield pacing and health checks each get one. A shop link has one second for the lookup and click together. The deck line holds 16 requests. When full, it returns busy before reading the body. [Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests and remaining limits.
+The site defaults to [eleven Postgres connections](../src/db/client.ts). Deck checks, searches and name suggestions each get two. Card details, shop links, shop lists, Moxfield pacing and health checks each get one. A shop link has one second for the lookup and click together. The deck line holds 16 requests. When full, it returns busy before reading the body. [Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests and remaining limits.
 
 Scale up only when testing or traffic calls for it, cheapest first:
 

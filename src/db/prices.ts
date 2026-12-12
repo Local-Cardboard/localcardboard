@@ -258,6 +258,16 @@ export interface PrintingMarketPrice {
 
 export type PrintingMarketPrices = Partial<Record<Finish, PrintingMarketPrice>>;
 
+export function currentMarketPrices(printingId: SQLWrapper, finishes: SQLWrapper): SQL {
+  return sql`(
+    SELECT COALESCE(json_object_agg(finish, json_build_object(
+      'price', price::text, 'priceDate', price_date
+    )), '{}'::json)
+    FROM card_price
+    WHERE scryfall_id = ${printingId} AND provider = ${PROVIDER} AND ${finishes} ? finish
+  )`;
+}
+
 interface PriceRow {
   scryfall_id: string;
   finish: Finish;

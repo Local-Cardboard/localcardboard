@@ -10,7 +10,7 @@ For the trip below, set `V=src/tools/lcb-verify.sh` and run `$V doctor` first. L
 
 Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for the suggested name. Keep the card key. The [picture](../adr/0069-representative-printing.md) can show a different printing from the one behind a [shop price](../adr/0068-shop-and-shopprice-words.md). Repeat with `shop:<slug> unique:prints` to see which printings the shop offers. To [follow a shop link](#follow-a-shop-link) from one of those printings, set `FROM=search`, `SHOP` to its shop slug and `PRINTING` to its `printing.scryfallId`.
 
-**Planned.** Opening a card or a specific printing (C3), seeing its local copies (C4) and opening the copies behind a price (C5) still need public routes or response fields. See [decision 7](../adr/0007-one-stock-table.md).
+Open [card details](../api/cards.md) with the suggestion's key. Pick a printing from `printings`. Open its `scryfallId` by both routes and compare the selected printing and faces. A missing selection gives alternatives. Check the [endpoint tests](../../test/card-endpoint.test.ts). Seeing local copies on the card (C4) and opening the copies behind a shop price (C5) are still planned. See [decision 7](../adr/0007-one-stock-table.md).
 
 Check [suggestions](../../test/suggest-endpoint.test.ts), [search replies](../../test/search-endpoint.test.ts), [picture choice](../../test/search-representative.test.ts) and [copy filters](../../test/search-copies.test.ts).
 

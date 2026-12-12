@@ -1,7 +1,7 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { z } from "zod";
 import type { printingShape } from "@/lib/scryfall/shapes";
-import { printingMarketPrices, type PrintingMarketPrices } from "./prices";
+import { currentMarketPrices, printingMarketPrices, type PrintingMarketPrices } from "./prices";
 import { rows, type Db } from "./query";
 import { cardPrinting, cardSet } from "./schema";
 import { isCurrent } from "./search/set-lookup";
@@ -19,16 +19,30 @@ interface PrintingRow {
   data: StoredPrinting;
 }
 
-const PRINTING_SELECT = sql`
-  SELECT
+const printingFields = sql`
     ${cardPrinting.scryfallId}::text AS scryfall_id,
     ${cardPrinting.oracleId}::text AS oracle_id,
     ${cardKey}::text AS card_key,
     ${cardPrinting.typeLine} AS type_line,
     ${cardPrinting.setId}::text AS set_id,
     ${cardPrinting.data} AS data
-  FROM ${cardPrinting}
 `;
+
+const PRINTING_SELECT = sql`SELECT ${printingFields} FROM ${cardPrinting}`;
+
+export interface PricedPrinting extends PrintingRow {
+  market_prices: PrintingMarketPrices;
+}
+
+export function pricedPrintingJson(id: SQL): SQL {
+  return sql`(
+    SELECT row_to_json(chosen) FROM (
+      SELECT ${printingFields},
+        ${currentMarketPrices(cardPrinting.scryfallId, cardPrinting.finishes)} AS market_prices
+      FROM ${cardPrinting} WHERE ${cardPrinting.scryfallId} = ${id}
+    ) chosen
+  )`;
+}
 
 export async function readPrintingRowsByIds(
   db: Db,
@@ -137,7 +151,7 @@ function faceDetails(face: StoredFace) {
   };
 }
 
-function cardDetails(row: PrintingRow, marketPrices: PrintingMarketPrices) {
+export function cardDetails(row: PrintingRow, marketPrices: PrintingMarketPrices) {
   const { data } = row;
   const faces = (data.card_faces ?? []).map(faceDetails);
   function joinedFaceText(field: "manaCost" | "oracleText" | "flavorText") {

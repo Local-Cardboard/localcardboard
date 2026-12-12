@@ -16,6 +16,7 @@ const CONNECT_TIMEOUT_SECONDS = 5;
 // take the connections the others need. On a 2-CPU server, 2 busy connections already
 // keep Postgres busy; more only make each read slower. ADR 0164 holds the measurements.
 const POOL_SIZES = {
+  cards: 1,
   deck: 2,
   search: 2,
   // Suggest gets its own pool, so typing never waits behind slow searches.

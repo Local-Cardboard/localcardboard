@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as card } from "@/app/api/cards/[cardKey]/route";
 import { POST } from "@/app/api/deck/route";
 import { GET } from "@/app/api/go/route";
+import { GET as printing } from "@/app/api/printings/[printingId]/route";
 import { GET as search } from "@/app/api/search/route";
 import { GET as listShops } from "@/app/api/shops/route";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
@@ -73,7 +75,7 @@ async function waiting(on: "Lock" | "Timeout"): Promise<number> {
   return found!.n;
 }
 
-async function expectForwardedAndCounted(page: "deck" | "search" = "deck"): Promise<void> {
+async function expectForwardedAndCounted(page: "deck" | "search" | "card" = "deck"): Promise<void> {
   const url = `http://127.0.0.1/api/go?shop=test-downtown&from=${page}&printing=${BOLT}`;
   const started = performance.now();
   const forwarded = await GET(new Request(url, { headers: { "User-Agent": BROWSER } }));
@@ -87,7 +89,7 @@ async function expectForwardedAndCounted(page: "deck" | "search" = "deck"): Prom
 }
 
 async function whileBlocked(
-  table: "card_set" | "stock_arrival" | "stock_line",
+  table: "card_price" | "card_set" | "stock_arrival" | "stock_line",
   requests: () => Promise<Response>[],
   check: () => Promise<void>,
 ) {
@@ -154,6 +156,65 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     for (const answer of answers) {
       expect(await answer.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
     }
+  });
+
+  it("counts a shop click while card and printing requests fill their shared line", async () => {
+    const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
+    const byKey = () =>
+      card(new Request(`http://127.0.0.1/api/cards/${cardKey}`), {
+        params: Promise.resolve({ cardKey }),
+      });
+    const byId = () =>
+      printing(new Request(`http://127.0.0.1/api/printings/${BOLT}`), {
+        params: Promise.resolve({ printingId: BOLT }),
+      });
+    const answers = await whileBlocked(
+      "card_price",
+      () => [byKey(), byId(), byKey(), byId()],
+      async () => {
+        for (const open of [byKey, byId]) {
+          const busy = await open();
+          expect(busy.status).toBe(503);
+          expect(busy.headers.get("Retry-After")).toBe("1");
+          expect(await busy.json()).toEqual({ ok: false, refusal: "busy" });
+        }
+        await expectForwardedAndCounted("card");
+        expect(await waiting("Lock")).toBe(1);
+      },
+    );
+    for (const answer of answers) {
+      expect(await answer.json()).toMatchObject({ ok: true, card: { cardKey } });
+    }
+  });
+
+  it("releases the card connection after one second across two successive locks", async () => {
+    const locks = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+    const open = () =>
+      printing(new Request(`http://127.0.0.1/api/printings/${BOLT}`), {
+        params: Promise.resolve({ printingId: BOLT }),
+      });
+    try {
+      await locks.begin(async (prices) => {
+        await prices`LOCK TABLE card_price IN ACCESS EXCLUSIVE MODE`;
+        let pending!: Promise<Response>;
+        let started = 0;
+        await locks.begin(async (catalogue) => {
+          await catalogue`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
+          started = performance.now();
+          pending = open();
+          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(1));
+          await catalogue`SELECT pg_sleep(0.6)`;
+        });
+        const response = await pending;
+        expect(performance.now() - started).toBeLessThan(1_400);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ ok: false, refusal: "timed-out" });
+        expect(await waiting("Lock")).toBe(0);
+      });
+    } finally {
+      await locks.end();
+    }
+    expect((await open()).status).toBe(200);
   });
 
   it("forwards and counts a click while three shop lists wait for stock arrivals", async () => {
@@ -244,7 +305,16 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
       sql`SELECT inet_server_addr() IS NULL AS socket`,
     );
 
-    const names: PoolName[] = ["main", "deck", "search", "suggest", "health", "shops", "moxfield"];
+    const names: PoolName[] = [
+      "main",
+      "cards",
+      "deck",
+      "search",
+      "suggest",
+      "health",
+      "shops",
+      "moxfield",
+    ];
     const seen = [];
     for (const name of names) {
       const [found] = await getDb(name).$client`SELECT application_name AS name,
