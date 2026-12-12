@@ -19,7 +19,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | Decision | Rule | What to check today |
 | --- | --- | --- |
 | [6](0006-no-storefront-scraping.md) | Use only inventory routes the shop agreed to. Never scrape a storefront. | [Shop policy](../agents/data-sources.md#shops-and-images). Live feeds are planned. |
-| [7](0007-one-stock-table.md) | Write every stock line against one printing in the same table. | [Stock reader](../../src/db/stock.ts) and [tests](../../test/stock.test.ts). The [card route](../api/cards.md) still needs local copies. |
+| [7](0007-one-stock-table.md) | Write every stock line against one printing in the same table. | [Stock reader](../../src/db/stock.ts) and [tests](../../test/stock.test.ts). The [card routes](../api/cards.md) show local copies of one printing. |
 | [163](0163-a-stock-arrivals-time-is-its-files-modified-time.md) | Preserve the stock file's modified time. It dates the arrival. | [Replays, older files and future dates](../../test/import-stock.test.ts) |
 | [80](0080-last-updated-is-when-the-shops-stock-arrived.md) | Use the arrival time as last updated, even for unchanged lines. | [Stock line dates](../../test/stock.test.ts) |
 | [142](0142-a-sources-latest-stock-is-the-one-that-arrived-last.md) | An accepted empty delivery withdraws that source's earlier lines. Older files cannot bring them back. | [Empty and out-of-order arrivals](../../test/stock.test.ts) |

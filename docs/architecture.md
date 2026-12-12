@@ -12,7 +12,7 @@
 
 Local Cardboard helps Magic players find a card at a local game shop and sends them to the shop to buy it. The pilot covers the Tulsa area. This repository holds the Next.js API, PostgreSQL with PostGIS, imports and the Rust search daemon. The player-facing UI lives in a separate repository.
 
-- **Players** can search without an account. Search gives each counted shop's lowest matching shop price. [Card details](api/cards.md) show a selected printing and other printings to choose from. Showing local copies and their condition is planned.
+- **Players** can search without an account. Search gives each counted shop's lowest matching shop price. [Card details](api/cards.md) show copies of the selected printing by shop, with condition and shop price.
 - **Shops** supply stock through a route they agree to, and get the foot traffic.
 - **Ronny** reviews and approves all work.
 

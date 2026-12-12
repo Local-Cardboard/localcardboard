@@ -22,7 +22,28 @@ Both routes accept `pageSize` from 1 to 48, with 24 by default. Use decimal digi
 
 The selected printing owns the art, legalities, finishes and dated market prices. Each face keeps its own text and stats in reading order. A card without separate faces has `faces: []`. The image's `face` is a zero-based index. Split and Adventure cards can share one picture. Missing pictures give `images: []` and a missing thumbnail gives `null`. Display the linked WebP image as supplied with artist and copyright visible.
 
-`marketPrices` holds TCGplayer market prices via MTGJSON, in decimal USD text per finish. `releasedAt` and `priceDate` are calendar dates in `YYYY-MM-DD`. A missing finish has no entry. No recorded market prices gives `{}`. A special treatment such as `galaxyfoil` stays in `promoTypes` and uses the foil market price. Credit MTGJSON and TCGplayer [as required](../architecture.md#5-licensing-and-data-terms). The response gives no shop prices or local copies.
+`marketPrices` holds TCGplayer market prices via MTGJSON, in decimal USD text per finish. `releasedAt` and `priceDate` are calendar dates in `YYYY-MM-DD`. A missing finish has no entry. No recorded market prices gives `{}`. A special treatment such as `galaxyfoil` stays in `promoTypes` and uses the foil market price. Credit MTGJSON and TCGplayer [as required](../architecture.md#5-licensing-and-data-terms).
+
+## Find copies of the selected printing
+
+Add `place=36.154,-95.9928&miles=30` to either route to use the same [search area](../../GLOSSARY.md#search) as search and shops. Keep both parameters when paging or switching printings. Omit both to count every listed shop. Each parameter uses its first value. An invalid or incomplete area gives HTTP 400.
+
+Each summary's `shopCount` counts distinct shops reporting that printing in stock. A shop with several matching lines counts once. A zero means no reported copies. Check `coverage` before describing that result to the player. It applies to the whole page, including the alternatives in a 409.
+
+| `coverage.status` | What the records tell us |
+| --- | --- |
+| `no-shops` | There are no counted shops. |
+| `unknown` | No counted shop has an accepted stock arrival. A refused first file leaves stock unknown. |
+| `partial` | Some counted shops have sent stock. The rest are unknown. |
+| `all-reported` | Every counted shop has at least one accepted arrival. An empty list counts. |
+
+`coverage.countedShops` is the total. `coverage.shopsWithArrivals` counts shops that have ever sent an accepted list. An old list still counts. Neither count tells you whether a shop's stock is fresh.
+
+On success, `shops` lists only counted shops reporting copies of `printing.scryfallId`, even when that printing falls outside the page. Shops come nearest first, then by slug. Without an area, `distanceMiles` is absent. A shop at the given point has distance zero. `openNow` is `open`, `closed` or `unknown` when hours are missing. The server uses the same instant in each shop's time zone.
+
+Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is decimal USD text per copy or `null` for no quoted price. The deck check uses integer cents. Two copies at `"1.23"` add 246 to `pricedSubtotalCents`.
+
+Append `&from=card&printing={printing.scryfallId}` to the shop's `goPath` for a player click. The [shop link](../adr/0161-clicks-counted-by-our-own-redirect.md) checks the current listing. Refresh the shops on a 404. A search's lowest shop price can belong to a different printing. These routes do not replay the search filters behind that price.
 
 ## Recover from an error
 
@@ -30,7 +51,7 @@ Check `ok` before displaying a printing. Each error has `ok: false` and a `refus
 
 | HTTP | Refusal | Next action |
 | --- | --- | --- |
-| 400 | `bad-request` | Correct a malformed ID or page size. Send each option once. Only the card route accepts `printing`. |
+| 400 | `bad-request` | Correct the ID, page size or area. Send each option once. Only the card route accepts `printing`. |
 | 400 | `invalid-cursor` | Restart on page one. The cursor is malformed, repeated, or no longer points to a shown printing with a following page on this card. |
 | 404 | `not-found` | Refresh suggestions or search. The requested card has no shown printing or the printing path names a missing, unknown or hidden printing. |
 | 409 | `printing-unavailable` | Keep the card open. Ask the player to choose from `printings`. The requested ID may have disappeared or belong to another card. The reply contains no substitute. |
@@ -40,15 +61,15 @@ The [two routes share one connection](../adr/0164-each-heavy-kind-of-request-get
 
 ## Response sizes
 
-On the December 7 card file, the default first page took 7,896 bytes for Lightning Bolt and 7,843 bytes for Forest. These are uncompressed UTF-8 response bodies. The selected printing, rules text and art can change the size.
+The page size limits the printing summaries. Only the selected printing includes stock lines. Its rules text, art and number of reported lines affect the response size.
 
 ## Examples from a local copy
 
-The suggestion for `lightnig bolt` gave Lightning Bolt. Both requests select the second printing while the page shows only the first.
+The suggestion for `lightnig bolt` gave Lightning Bolt. On this copy one shop in the area sent an empty file. Both requests select the second printing while the page shows only the first.
 
 ```http
-GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&pageSize=1
-GET /api/printings/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9?pageSize=1
+GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&pageSize=1&place=36.154,-95.9928&miles=0.1
+GET /api/printings/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9?pageSize=1&place=36.154,-95.9928&miles=0.1
 ```
 
 Both routes return HTTP 200 with this body.
@@ -147,8 +168,11 @@ Both routes return HTTP 200 with this body.
     ]
   },
   "faces": [],
+  "shops": [],
+  "coverage": { "status": "all-reported", "countedShops": 1, "shopsWithArrivals": 1 },
   "printings": [
     {
+      "shopCount": 0,
       "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
       "setCode": "plst",
       "collectorNumber": "CLB-187",
@@ -161,10 +185,39 @@ Both routes return HTTP 200 with this body.
 }
 ```
 
+A newer file reports two copies of Lightning Bolt STA #105. Here is the `shops` field for that printing at an open shop on the copy.
+
+```http
+GET /api/printings/b14fae63-2e82-49c1-8e62-d84a65f27479?place=36.154,-95.9928&miles=0.1
+```
+
+```json
+[
+  {
+    "slug": "board-wipe-owasso",
+    "name": "Test shop",
+    "distanceMiles": 0,
+    "openNow": "open",
+    "goPath": "/api/go?shop=board-wipe-owasso",
+    "lines": [
+      {
+        "finish": "nonfoil",
+        "condition": "near_mint",
+        "language": "ja",
+        "inStock": true,
+        "quantity": 2,
+        "shopPrice": "1.23",
+        "lastUpdated": "2026-12-07T19:00:00.000Z"
+      }
+    ]
+  }
+]
+```
+
 Using a printing of Delver of Secrets with the Lightning Bolt key gives HTTP 409. The player can select the first alternative by its ID.
 
 ```http
-GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=11bf83bb-c95b-4b4f-9a56-ce7a1816307a&pageSize=1
+GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=11bf83bb-c95b-4b4f-9a56-ce7a1816307a&pageSize=1&place=36.154,-95.9928&miles=0.1
 ```
 
 ```json
@@ -174,8 +227,10 @@ GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=11bf83bb-c95b-4b4f-
   "cardKey": "4457ed35-7c10-48c8-9776-456485fdf070",
   "name": "Lightning Bolt",
   "requestedPrintingId": "11bf83bb-c95b-4b4f-9a56-ce7a1816307a",
+  "coverage": { "status": "all-reported", "countedShops": 1, "shopsWithArrivals": 1 },
   "printings": [
     {
+      "shopCount": 0,
       "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
       "setCode": "plst",
       "collectorNumber": "CLB-187",
