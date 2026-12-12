@@ -185,6 +185,17 @@ describe("GET /api/shops", () => {
     expect(Math.max(...wider)).toBeLessThanOrEqual(5);
   });
 
+  it("uses the first place and miles when either is repeated", async () => {
+    expect(await get(`${area(1)}&place=nope&miles=0`)).toEqual(await get(area(1)));
+  });
+
+  it.each(["-90,180", "90,-180"])("accepts the boundary at %s", async (place) => {
+    expect(await get(`?place=${place}&miles=0.5`)).toMatchObject({
+      status: 200,
+      body: { shops: [] },
+    });
+  });
+
   it("says a shop has no phone, no hours or no weekly events", async () => {
     const { body } = await get("");
     expect(body.shops!.find((shop) => shop.slug === "test-pop-up")).toMatchObject({
@@ -265,23 +276,34 @@ describe("GET /api/shops", () => {
     ["a place with one number", "?place=36.154&miles=8"],
     ["a place with three numbers", "?place=36.154,-95.9928,1&miles=8"],
     ["a place off the earth", "?place=91,-95.9928&miles=8"],
+    ["a longitude off the earth", "?place=0,-181&miles=8"],
+    ["a blank coordinate", "?place=0,%20&miles=8"],
+    ["a nonfinite coordinate", "?place=0,Infinity&miles=8"],
+    ["a bad place without miles", "?place=nope"],
+    ["an empty first place", "?place=&place=36.154,-95.9928&miles=8"],
     ["an empty place", "?place=&miles=8"],
     ["miles with no place", "?miles=8"],
   ])("refuses %s with 400, never kept, without the database", async (_, search) => {
-    await expectRefused(search, /^place takes a latitude from -90 to 90/);
+    await expectRefused(
+      search,
+      "place takes a latitude from -90 to 90 and a longitude from -180 to 180, such as 36.154,-95.9928",
+    );
   });
 
   it.each([
     ["a place with no miles", `?place=${downtownTulsa.lat},${downtownTulsa.lng}`],
+    ["empty miles", "?place=0,0&miles="],
+    ["zero miles followed by a valid distance", `${area(0)}&miles=8`],
+    ["miles that overflow in metres", "?place=0,0&miles=1e308"],
     ["0 miles", area(0)],
     ["fewer than 0 miles", area(-1)],
     ["miles that aren't a number", `${area(1)}mi`],
     ["miles too many to measure", `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=1e400`],
   ])("refuses %s with 400, never kept, without the database", async (_, search) => {
-    await expectRefused(search, /^miles takes a distance above 0/);
+    await expectRefused(search, "miles takes a distance above 0, such as 8");
   });
 
-  async function expectRefused(search: string, error: RegExp) {
+  async function expectRefused(search: string, error: string) {
     const client = postgres("postgresql:///nowhere?host=/nonexistent", { max: 1 });
     const nowhere = drizzle({ client });
     try {
@@ -290,7 +312,7 @@ describe("GET /api/shops", () => {
         late: false,
         status: 400,
         caching: "no-store",
-        body: { error: expect.stringMatching(error) },
+        body: { error },
       });
     } finally {
       await client.end();

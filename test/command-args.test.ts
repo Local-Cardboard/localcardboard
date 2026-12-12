@@ -46,6 +46,17 @@ describe("readArea", () => {
     expect(readArea(undefined, undefined)).toBeUndefined();
   });
 
+  it("uses the last --place and --miles when the flags repeat", () => {
+    const { values } = parseArgs({
+      args: commandArgs(["--place", "bad", "--miles", "0", "--place", "-90,180", "--miles", "0.5"]),
+      options: { place: { type: "string" }, miles: { type: "string" } },
+    });
+    expect(readArea(values.place, values.miles)).toEqual({
+      place: { lat: -90, lng: 180 },
+      miles: 0.5,
+    });
+  });
+
   it.each([
     "999,999",
     "91,0",
@@ -68,6 +79,7 @@ describe("readArea", () => {
   it("refuses one of --place and --miles without the other", () => {
     expect(() => readArea("36.154,-95.9928", undefined)).toThrow("--place needs --miles");
     expect(() => readArea(undefined, "10")).toThrow("--miles needs --place");
+    expect(() => readArea("bad", undefined)).toThrow(PLACE);
   });
 
   // 1e308 miles is too many metres to be a number.

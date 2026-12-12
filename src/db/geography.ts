@@ -20,6 +20,21 @@ export interface Area {
   miles: number;
 }
 
+export type InvalidArea = { invalid: "place" | "miles"; value: string | undefined };
+
+export function parseArea(
+  place: string | undefined,
+  miles: string | undefined,
+): { area?: Area } | InvalidArea {
+  if (place === undefined && miles === undefined) return {};
+  const parts = (place ?? "").split(",").map((part) => (part.trim() === "" ? NaN : Number(part)));
+  const [lat = NaN, lng = NaN] = parts;
+  if (parts.length !== 2 || !isOnEarth({ lat, lng })) return { invalid: "place", value: place };
+  const distance = Number(miles);
+  if (!isDistance(distance)) return { invalid: "miles", value: miles };
+  return { area: { place: { lat, lng }, miles: distance } };
+}
+
 export function milesBetween(column: unknown, point: LatLng): SQL<number> {
   return sql<number>`(ST_Distance(${column}, ${pointSql(point)}) / ${METRES_PER_MILE})`;
 }

@@ -41,10 +41,10 @@ afterAll(async () => {
 
 type Params = Record<string, string>;
 
-const searchRequest = (params: Params) =>
+const searchRequest = (params: Params | string) =>
   new Request(`http://127.0.0.1/api/search?${new URLSearchParams(params)}`);
 
-async function get(params: Params, db: Db = database.db, timeLimitMs?: number) {
+async function get(params: Params | string, db: Db = database.db, timeLimitMs?: number) {
   const { response, late } = await answerSearch(db, searchRequest(params), timeLimitMs);
   return {
     status: response.status,
@@ -82,6 +82,20 @@ describe("GET /api/search", () => {
       expect.objectContaining({ slug: "test-downtown", distanceMiles: expect.closeTo(0.7, 1) }),
       expect.objectContaining({ slug: "test-midtown", distanceMiles: expect.closeTo(5.5, 1) }),
     ]);
+  });
+
+  it("uses the first place and miles when either is repeated", async () => {
+    const { body } = await get(`q=sol+ring&place=${TULSA.place}&miles=1&place=nope&miles=0`);
+    expect(body.cards[0].shops).toEqual([
+      expect.objectContaining({ slug: "test-downtown", distanceMiles: expect.closeTo(0.7, 1) }),
+    ]);
+  });
+
+  it.each(["-90,180", "90,-180"])("accepts the boundary at %s", async (place) => {
+    expect(await get({ q: "sol ring", place, miles: "0.5" })).toMatchObject({
+      status: 200,
+      body: { ok: true, cards: [] },
+    });
   });
 
   it("answers page 2 with the cards that follow page 1", async () => {
@@ -176,21 +190,48 @@ describe("GET /api/search without the database", () => {
     [{ page: "0" }, "page takes a whole number from 1, not 0"],
     [{ page: "1.5" }, "page takes a whole number from 1, not 1.5"],
     [{ page: "" }, "page takes a whole number from 1, not "],
-    [
-      { place: "999,999", miles: "10" },
-      "place takes a latitude from -90 to 90 and a longitude from -180 to 180, such as 36.154,-95.9928, not 999,999",
-    ],
+    [{ page: "0", place: "bad" }, "page takes a whole number from 1, not 0"],
     [{ place: TULSA.place }, "place needs miles"],
     [{ miles: "10" }, "miles needs place"],
-    [{ ...TULSA, miles: "0" }, "miles takes a distance above 0, not 0"],
   ])("refuses %j with 400, kept by no one, and sends no query", async (params, error) => {
-    expect(await get({ q: "sol ring", ...params }, nowhere)).toEqual({
+    await expectRefused(params, error);
+  });
+
+  const badPlace =
+    "place takes a latitude from -90 to 90 and a longitude from -180 to 180, such as 36.154,-95.9928";
+
+  it.each(["", " ,0", "999,999", "0,181", "NaN,0", "0,Infinity"])(
+    "refuses place %j",
+    async (place) => {
+      await expectRefused({ place, miles: "10" }, `${badPlace}, not ${place}`);
+    },
+  );
+
+  it("reports a bad place before missing miles", async () => {
+    await expectRefused({ place: "bad" }, `${badPlace}, not bad`);
+  });
+
+  it.each(["", "0", "-1", "NaN", "Infinity", "1e308"])("refuses %j miles", async (miles) => {
+    await expectRefused({ ...TULSA, miles }, `miles takes a distance above 0, not ${miles}`);
+  });
+
+  it("refuses a bad first value even when a valid one follows", async () => {
+    await expectRefused(
+      `place=${TULSA.place}&miles=0&miles=10`,
+      "miles takes a distance above 0, not 0",
+    );
+  });
+
+  async function expectRefused(params: Params | string, error: string) {
+    const query = new URLSearchParams(params);
+    query.set("q", "sol ring");
+    expect(await get(query.toString(), nowhere)).toEqual({
       status: 400,
       caching: "no-store",
       late: false,
       body: { error },
     });
-  });
+  }
 
   it("answers a text over 1,000 characters with the engine's refusal", async () => {
     const text = "sol ring".padEnd(1_001);
