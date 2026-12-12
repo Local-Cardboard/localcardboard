@@ -18,19 +18,23 @@ const database = withTestDatabase(async (opened) => {
 });
 
 let directory: string;
+const services = new Map<string, "running" | "failed" | "unavailable">();
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "stock-check-"));
+  services.clear();
 });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
 const downtown = "test-downtown";
 const midtown = "test-midtown";
+const downtownImport = "lcb-import-test-downtown.service";
 const morning = "2026-11-01T12:01:00Z";
 const settings = (slug = downtown, now = morning) => ({
   slug,
   firstDay: "2026-11-01",
   directory,
   now: new Date(now),
+  service: (unit: string) => services.get(unit) ?? "unavailable",
 });
 const check = (slug = downtown, now = morning) => checkStock(database.db, settings(slug, now));
 const events = (slug = downtown) => {
@@ -126,6 +130,42 @@ it("keeps an accepted delivery across upgrade without guessing when search publi
   await publish("b");
   expect((await check()).issue).toBeNull();
   expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
+});
+
+it("waits for a running import, then records a failed refresh and its recovery once", async () => {
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  await publish("a");
+  expect((await check()).issue).toBeNull();
+
+  services.set(downtownImport, "running");
+  await importStockFile(database.db, downtown, file("2026-11-01T10:20:00Z"));
+  expect(await check()).toMatchObject({ issue: "publishing", revision: "2" });
+  await publish("b");
+  services.delete(downtownImport);
+  expect((await check()).issue).toBeNull();
+  expect(events()).toEqual([]);
+
+  services.set(downtownImport, "failed");
+  await importStockFile(database.db, downtown, file("2026-11-01T10:40:00Z"));
+  const failed = await check();
+  expect(failed).toMatchObject({ issue: "failed-refresh", revision: "3" });
+  services.set(downtownImport, "running");
+  expect((await check()).issue).toBe("publishing");
+  await publish("c");
+  services.delete(downtownImport);
+  expect((await check()).issue).toBeNull();
+  expect((await check()).issue).toBeNull();
+  const { receivedAt, savedAt } = failed;
+  expect(events()).toEqual([
+    expect.objectContaining({ event: "alert", issue: "failed-refresh", revision: "3" }),
+    expect.objectContaining({
+      event: "recovery",
+      issue: null,
+      revision: "3",
+      receivedAt: receivedAt?.toISOString(),
+      savedAt: savedAt?.toISOString(),
+    }),
+  ]);
 });
 
 it("reads the same deadline and times with a different database date format", async () => {
