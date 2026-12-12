@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
-import { getDb } from "@/db/client";
+import { closeDbs, getDb } from "@/db/client";
 import { commandArgs } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
@@ -10,6 +10,7 @@ import { createDevAssetsHandler, defaultImageCacheDir, defaultRulingsCacheDir } 
 const HOST = "127.0.0.1";
 const ORIGIN = `http://${HOST}`;
 const DEFAULT_PORT = 3011;
+const LOCAL_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
 
 type Handle = (request: Request) => Promise<Response>;
 
@@ -33,10 +34,26 @@ async function answer(req: IncomingMessage, handle: Handle): Promise<Response> {
   // Request refuses TRACE and CONNECT itself, so the method is checked before one is made.
   if (method !== "GET" && method !== "HEAD") return refusal("only GET and HEAD are allowed", 405);
   if (!path.startsWith("/")) return refusal("not found", 404);
-  return handle(new Request(`${ORIGIN}${path}`, { method }));
+  const tag = req.headers["if-none-match"];
+  const headers = tag ? { "If-None-Match": tag } : undefined;
+  return handle(new Request(`${ORIGIN}${path}`, { method, headers }));
 }
 
 async function respond(req: IncomingMessage, res: ServerResponse, handle: Handle) {
+  const { origin } = req.headers;
+  res.setHeader("Vary", "Origin");
+  if (origin && LOCAL_ORIGIN.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Expose-Headers", "ETag, X-Image-Cache, X-Rulings-Cache");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Methods": "GET, HEAD",
+        "Access-Control-Allow-Headers": "Content-Type, Cache-Control, If-None-Match",
+      });
+      res.end();
+      return;
+    }
+  }
   const response = await answer(req, handle);
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => {
@@ -81,11 +98,18 @@ function main() {
   const port = parsePort(values.port);
   const cacheDir = values["cache-dir"];
   const rulingsCacheDir = values["rulings-cache-dir"];
-  const db = getDb();
   const server = createDevAssetsServer(
     createDevAssetsHandler({
-      db,
-      createClient: () => createHttpClient({ allowUrl: isScryfall }),
+      db: getDb(),
+      searchDb: getDb("search"),
+      nameDb: getDb("suggest"),
+      createClient: (options) =>
+        createHttpClient({
+          ...options,
+          allowUrl: isScryfall,
+          scryfallTimeoutMs: 10_000,
+          maxRetries: 1,
+        }),
       cacheDir,
       rulingsCacheDir,
     }),
@@ -100,7 +124,7 @@ function main() {
     }
     shutdownAt = now;
     server.close(() => {
-      void db.$client.end().finally(() => {
+      void closeDbs().finally(() => {
         process.exit(0);
       });
     });

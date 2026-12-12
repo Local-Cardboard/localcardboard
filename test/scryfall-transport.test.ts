@@ -354,6 +354,17 @@ describe("Scryfall's transport", () => {
     );
   });
 
+  it("limits the wait for a reply on an interactive client", async () => {
+    const client = createHttpClient({
+      scryfallStandIn: await stoppingStandIn(""),
+      scryfallTimeoutMs: 100,
+      maxRetries: 0,
+    });
+    await expect(client.getText("http://api.scryfall.com/sets")).rejects.toThrow(
+      "no answer for 0.1 seconds",
+    );
+  });
+
   // The 300 seconds are for the answer: a request can wait longer for its turn.
   it("waits for its turn longer than for an answer, and still sends", async () => {
     shortWait();
@@ -380,13 +391,18 @@ describe("Scryfall's transport", () => {
     shortConnect();
     const silent = await stoppingStandIn("");
     const { pace, turns } = countedPace();
+    const advance = vi.fn();
 
     await expect(
-      createHttpClient({ scryfallStandIn: silent, scryfallPace: pace, maxRetries: 0 }).getJson(
-        sets,
-      ),
+      createHttpClient({
+        scryfallStandIn: silent,
+        scryfallPace: pace,
+        beforeScryfallConnect: async () => advance,
+        maxRetries: 0,
+      }).getJson(sets),
     ).rejects.toThrow(`${sets}: gave up after 1 try (no connection in 10 seconds)`);
     expect(turns.taken).toBe(0);
+    expect(advance).toHaveBeenCalledOnce();
   });
 
   it("fails a request that closes with no answer, as after a 101", async () => {
@@ -535,9 +551,11 @@ describe("Scryfall's transport", () => {
       send: () => Promise.reject(new Error("no turn")),
       pause: async () => {},
     };
+    const advance = vi.fn();
     const client = createHttpClient({
       scryfallStandIn: { port: (server.address() as AddressInfo).port },
       scryfallPace: pace,
+      beforeScryfallConnect: async () => advance,
     });
 
     await expect(client.getText("http://api.scryfall.com/sets")).rejects.toThrow("no turn");
@@ -546,6 +564,7 @@ describe("Scryfall's transport", () => {
       "closed",
     );
     expect(requests).toBe(0);
+    expect(advance).toHaveBeenCalledOnce();
   });
 });
 

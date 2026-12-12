@@ -11,15 +11,16 @@ import {
   type CardDetails,
   type StoredPrinting,
 } from "@/db/card-details";
-import { nameLettersAsRead } from "@/db/fold";
-import type { PrintingMarketPrices } from "@/db/prices";
+import { nameLettersAsRead, straightQuoteMarks } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
-import type { HttpClient } from "@/lib/http-client";
+import { createHealth, healthStatus } from "@/lib/health";
+import { postgresCheck } from "@/lib/health/postgres";
+import type { HttpClient, HttpClientOptions } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { isStorableText } from "@/lib/parse";
 import { isScryfallId } from "@/lib/scryfall/shapes";
@@ -47,33 +48,13 @@ export interface DevRuling {
   comment: string;
 }
 
-export interface DevPrinting {
-  scryfallId: string;
-  oracleId: string | null;
-  name: string;
-  setCode: string;
-  setName: string | null;
-  setType: string | null;
-  collectorNumber: string;
-  releasedAt: string;
-  rarity: string;
-  layout: string;
-  manaCost: string | null;
-  typeLine: string;
-  oracleText: string | null;
-  flavorText: string | null;
-  artist: string | null;
-  finishes: string[];
-  legalities: Record<string, string>;
-  marketPrices: PrintingMarketPrices;
-  images: PrintingImageLinks[];
-  rulings: string;
-  scryfall: Record<string, unknown>;
-}
+export type DevPrinting = ReturnType<typeof devPrinting>;
 
 export interface DevAssetsOptions {
   db: Db;
-  createClient: () => HttpClient;
+  searchDb?: Db;
+  nameDb?: Db;
+  createClient: (options: Pick<HttpClientOptions, "beforeScryfallConnect">) => HttpClient;
   cacheDir?: string;
   rulingsCacheDir?: string;
 }
@@ -141,14 +122,17 @@ function sanitizeScryfall(data: StoredPrinting): Record<string, unknown> {
   return sanitized;
 }
 
-function parseLimit(raw: string | null, fallback: number): number | { error: string } {
+function readNumber(
+  params: URLSearchParams,
+  key: "page" | "limit",
+  fallback: number,
+  max: number,
+): number | { error: string } {
+  const raw = params.get(key);
   if (raw === null || raw === "") return fallback;
-  if (!/^\d+$/.test(raw)) {
-    return { error: `limit takes a whole number from 1 to ${MAX_LIMIT}, not ${raw}` };
-  }
   const value = Number(raw);
-  if (value < 1 || value > MAX_LIMIT) {
-    return { error: `limit takes a whole number from 1 to ${MAX_LIMIT}, not ${raw}` };
+  if (!/^\d+$/.test(raw) || value < 1 || value > max) {
+    return { error: `${key} takes a whole number from 1 to ${max}, not ${raw}` };
   }
   return value;
 }
@@ -163,13 +147,14 @@ function foldedNameText(value: string): string {
 
 async function findPrintingsByName(
   db: Db,
-  name: string,
-  limit: number,
+  { name: input, folded, limit }: NameQuery,
 ): Promise<{ total: number; ids: string[] }> {
-  const holdsName = `%${name.replace(/[\\%_]/g, "\\$&")}%`;
-  const folded = foldedNameText(name);
-  const foldedFilter =
-    folded.length >= 3 ? sql` AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`}` : sql``;
+  const name = straightQuoteMarks(input.normalize("NFC")).replace(/\s+/g, " ");
+  const asFaces = name.replace(/\s*\/{1,2}\s*/g, " // ");
+  const contains = (text: string) =>
+    sql`${cardPrinting.name} ILIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE '\\'`;
+  const matches =
+    name === asFaces ? contains(name) : sql`(${contains(name)} OR ${contains(asFaces)})`;
   const found = await rows<{ scryfall_id: string; total: number }>(
     db,
     sql`
@@ -181,7 +166,7 @@ async function findPrintingsByName(
             ${cardPrinting.scryfallId} AS scryfall_id,
             ${cardPrinting.name} AS name,
             CASE
-              WHEN lower(${cardPrinting.name}) = lower(${name}::text) THEN 0
+              WHEN lower(${cardPrinting.name}) IN (lower(${name}::text), lower(${asFaces}::text)) THEN 0
               WHEN lower(${name}::text) = ANY(string_to_array(lower(${cardPrinting.name}), ' // '))
                 THEN 1
               ELSE 2
@@ -191,7 +176,7 @@ async function findPrintingsByName(
             ${cardPrinting.lang} = 'en' AS english,
             ${cardPrinting.releasedAt} AS released_at
           FROM ${cardPrinting}
-          WHERE ${isShown}${foldedFilter} AND ${cardPrinting.name} ILIKE ${holdsName} ESCAPE '\\'
+          WHERE ${isShown} AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`} AND ${matches}
         ) printing
         ORDER BY card_key, closeness, extra, english DESC, released_at DESC, scryfall_id
       )
@@ -204,8 +189,15 @@ async function findPrintingsByName(
   return { total: found[0]?.total ?? 0, ids: found.map((row) => row.scryfall_id) };
 }
 
-function devPrinting({ card, printing }: CardDetails, data: StoredPrinting): DevPrinting {
+function devPrinting({ card, printing, faces }: CardDetails, data: StoredPrinting) {
   const { scryfallId } = printing;
+  const images: PrintingImageLinks[] = printing.images.map(({ face, name }) => ({
+    face,
+    name,
+    thumb: `/images/${scryfallId}/${face}/thumb.webp`,
+    grid: `/images/${scryfallId}/${face}/grid.webp`,
+    display: `/images/${scryfallId}/${face}/display.webp`,
+  }));
   return {
     scryfallId,
     oracleId: card.oracleId,
@@ -225,16 +217,65 @@ function devPrinting({ card, printing }: CardDetails, data: StoredPrinting): Dev
     finishes: printing.finishes,
     legalities: printing.legalities,
     marketPrices: printing.marketPrices,
-    images: printing.images.map(({ face, name }) => ({
-      face,
-      name,
-      thumb: `/images/${scryfallId}/${face}/thumb.webp`,
-      grid: `/images/${scryfallId}/${face}/grid.webp`,
-      display: `/images/${scryfallId}/${face}/display.webp`,
+    images,
+    faces: faces.map((face, index) => ({
+      ...face,
+      image: images.find((picture) => picture.face === (data.image_uris ? 0 : index)) ?? null,
     })),
     rulings: `/rulings/${scryfallId}`,
     scryfall: sanitizeScryfall(data),
   };
+}
+
+function printingList(printings: DevPrinting[], total = printings.length) {
+  return { total, count: printings.length, printings };
+}
+
+type NameQuery = { name: string; folded: string; limit: number };
+
+type PrintingQuery =
+  | { ids: string[] }
+  | { setCode: string; collectorNumber: string }
+  | NameQuery
+  | { q: string; limit: number; page: number };
+
+function parsePrintingsQuery(params: URLSearchParams): PrintingQuery | { error: string } {
+  for (const [key, value] of params) {
+    if (!isStorableText(value))
+      return { error: `${key} can't hold a NUL character or a lone surrogate` };
+  }
+  const id = params.get("id")?.trim();
+  const set = params.get("set")?.trim();
+  const number = params.get("number")?.trim();
+  const name = params.get("name")?.trim();
+  const q = params.get("q")?.trim();
+
+  if (params.has("page") && (!q || id || set || number || name))
+    return { error: "Use page with q only" };
+  if (id) {
+    if (!isScryfallId(id)) return { error: "id must be a Scryfall UUID" };
+    return { ids: [id.toLowerCase()] };
+  }
+  if (set || number) {
+    if (!set || !number) return { error: "set and number must be given together" };
+    return { setCode: set.toLowerCase(), collectorNumber: number };
+  }
+  const limit = readNumber(
+    params,
+    "limit",
+    name ? DEFAULT_NAME_LIMIT : DEFAULT_SEARCH_LIMIT,
+    MAX_LIMIT,
+  );
+  if (typeof limit !== "number") return limit;
+  if (name) return { name, folded: foldedNameText(name), limit };
+  if (!q) return { error: "Give one of: name, q, id, or set + number" };
+  const page = readNumber(params, "page", 1, Math.floor(Number.MAX_SAFE_INTEGER / limit));
+  if (typeof page !== "number") return page;
+  return { q, limit, page };
+}
+
+function printingReply(body: unknown, status = 200) {
+  return { status, body: JSON.stringify(body) };
 }
 
 function parseImagePath(
@@ -284,16 +325,25 @@ const cachedRulingsShape = z.array(
   }),
 );
 
+function mediaType(response: Response): string | undefined {
+  return response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+}
+
 async function downloadRulings(client: HttpClient, firstUrl: string): Promise<DevRuling[]> {
   const rulings: DevRuling[] = [];
+  const pagesRead = new Set<string>();
   let pageUrl: string | null = firstUrl;
-  for (let page = 0; pageUrl !== null; page++) {
-    if (page >= MAX_RULINGS_PAGES) {
+  while (pageUrl !== null) {
+    if (pagesRead.has(pageUrl)) {
+      throw new UpstreamError(`${pageUrl}: rulings pages loop back to this page`);
+    }
+    if (pagesRead.size >= MAX_RULINGS_PAGES) {
       throw new UpstreamError(`${firstUrl}: exceeded ${MAX_RULINGS_PAGES} rulings pages`);
     }
     if (!isScryfallUrl(pageUrl)) {
       throw new UpstreamError(`${pageUrl}: rulings page is not a Scryfall URL`);
     }
+    pagesRead.add(pageUrl);
     let response: Response;
     let body: unknown;
     try {
@@ -306,8 +356,7 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
         await response.body?.cancel();
         throw new Error(`${response.url}: redirected outside Scryfall`);
       }
-      const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-      if (mediaType !== "application/json") {
+      if (mediaType(response) !== "application/json") {
         await response.body?.cancel();
         throw new Error(`${pageUrl}: answered with no JSON rulings list`);
       }
@@ -333,9 +382,8 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
 
 const WEBP_CHUNKS = new Set(["VP8 ", "VP8L", "VP8X"]);
 
-function isWebp(contentType: string | null, bytes: Buffer): boolean {
-  const mediaType = contentType?.split(";")[0]?.trim().toLowerCase();
-  if (mediaType !== "image/webp" || bytes.length < 20) return false;
+function isWebp(bytes: Buffer): boolean {
+  if (bytes.length < 20) return false;
   if (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP") {
     return false;
   }
@@ -362,175 +410,180 @@ async function downloadWebp(client: HttpClient, url: string): Promise<Buffer> {
   } catch (error) {
     throw new UpstreamError(errorMessage(error));
   }
-  if (!isWebp(response.headers.get("content-type"), bytes)) {
+  if (mediaType(response) !== "image/webp" || !isWebp(bytes)) {
     throw new UpstreamError(`${url}: answered with no WebP image`);
   }
   return bytes;
 }
 
+function parseCachedRulings(bytes: Buffer): DevRuling[] | null {
+  try {
+    const parsed = cachedRulingsShape.safeParse(JSON.parse(bytes.toString("utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeAtomically(dir: string, name: string, content: Buffer | string) {
+  await mkdir(dir, { recursive: true });
+  const tempPath = join(dir, `.${name}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tempPath, content);
+    await rename(tempPath, join(dir, name));
+  } catch (error) {
+    await rm(tempPath, { force: true });
+    throw error;
+  }
+}
+
+interface FileCacheOptions<T> {
+  dir: string;
+  maxAgeMs?: number;
+  parse: (bytes: Buffer) => T | null;
+  serialize: (value: T) => Buffer | string;
+}
+
+function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) {
+  interface Pending {
+    users: number;
+    read?: Promise<T | null>;
+    download?: Promise<T>;
+  }
+  const pending = new Map<string, Pending>();
+
+  async function read(name: string): Promise<T | null> {
+    const filePath = join(dir, name);
+    try {
+      if (maxAgeMs !== undefined) {
+        const { mtimeMs } = await stat(filePath);
+        if (Date.now() - mtimeMs >= maxAgeMs) return null;
+      }
+      return parse(await readFile(filePath));
+    } catch (error) {
+      if (!isMissingFile(error)) {
+        console.warn(`dev-assets: cache read failed, downloading again: ${errorMessage(error)}`);
+      }
+      return null;
+    }
+  }
+
+  async function download(name: string, fetchValue: () => Promise<T>) {
+    const value = await fetchValue();
+    try {
+      await writeAtomically(dir, name, serialize(value));
+    } catch (error) {
+      console.warn(
+        `dev-assets: cache write failed, serving the download uncached: ${errorMessage(error)}`,
+      );
+    }
+    return value;
+  }
+
+  return async function lookUp(name: string, fetchValue: () => Promise<T>, refresh = false) {
+    const entry: Pending = pending.get(name) ?? { users: 0 };
+    pending.set(name, entry);
+    entry.users++;
+    try {
+      if (!refresh && !entry.download) {
+        const cached = await (entry.read ??= read(name));
+        if (cached !== null) return { value: cached, hit: true };
+      }
+      const value = await (entry.download ??= download(name, fetchValue));
+      return { value, hit: false };
+    } finally {
+      if (--entry.users === 0) pending.delete(name);
+    }
+  };
+}
+
 export function createDevAssetsHandler({
   db,
+  searchDb = db,
+  nameDb = searchDb,
   createClient,
   cacheDir,
   rulingsCacheDir,
 }: DevAssetsOptions) {
-  const imageCacheDir = cacheDir ?? defaultImageCacheDir();
-  const rulingsDir = rulingsCacheDir ?? defaultRulingsCacheDir();
-  const inFlight = new Map<string, Promise<Buffer>>();
-  const inFlightRulings = new Map<string, Promise<DevRuling[]>>();
-
-  async function writeAtomically(
-    dir: string,
-    filePath: string,
-    key: string,
-    content: Buffer | string,
-  ) {
-    await mkdir(dir, { recursive: true });
-    const tempPath = join(dir, `.${key}.${randomUUID()}.tmp`);
-    try {
-      await writeFile(tempPath, content);
-      await rename(tempPath, filePath);
-    } catch (error) {
-      await rm(tempPath, { force: true });
-      throw error;
-    }
-  }
-
-  async function readOrFetchImage(
-    key: string,
-    filePath: string,
-    url: string,
-  ): Promise<{ bytes: Buffer; hit: boolean }> {
-    try {
-      const bytes = await readFile(filePath);
-      return { bytes, hit: true };
-    } catch (error) {
-      if (!isMissingFile(error)) throw error;
-    }
-
-    let pending = inFlight.get(key);
-    if (!pending) {
-      pending = (async () => {
-        const bytes = await downloadWebp(createClient(), url);
-        await writeAtomically(imageCacheDir, filePath, key, bytes);
-        return bytes;
-      })().finally(() => {
-        inFlight.delete(key);
+  const health = createHealth({ checks: [postgresCheck(() => db)] });
+  function clientQueue() {
+    let ready = Promise.resolve();
+    return () =>
+      createClient({
+        async beforeScryfallConnect() {
+          const previous = ready;
+          let advance!: () => void;
+          ready = new Promise<void>((resolve) => {
+            advance = resolve;
+          });
+          await previous;
+          return advance;
+        },
       });
-      inFlight.set(key, pending);
-    }
-
-    return { bytes: await pending, hit: false };
   }
+  const imageClient = clientQueue();
+  const rulingsClient = clientQueue();
 
-  async function readCachedRulings(filePath: string): Promise<DevRuling[] | null> {
-    try {
-      const info = await stat(filePath);
-      if (Date.now() - info.mtimeMs >= RULINGS_TTL_MS) return null;
-      const raw: unknown = JSON.parse(await readFile(filePath, "utf8"));
-      const parsed = cachedRulingsShape.safeParse(raw);
-      return parsed.success ? parsed.data : null;
-    } catch (error) {
-      if (isMissingFile(error) || error instanceof SyntaxError) return null;
-      throw error;
+  const cachedImage = fileCache<Buffer>({
+    dir: cacheDir ?? defaultImageCacheDir(),
+    parse: (bytes) => (isWebp(bytes) ? bytes : null),
+    serialize: (bytes) => bytes,
+  });
+  const cachedRulings = fileCache<DevRuling[]>({
+    dir: rulingsCacheDir ?? defaultRulingsCacheDir(),
+    maxAgeMs: RULINGS_TTL_MS,
+    parse: parseCachedRulings,
+    serialize: (rulings) => JSON.stringify(rulings),
+  });
+
+  const pendingPrintings = new Map<string, ReturnType<typeof lookup>>();
+
+  async function lookup(query: PrintingQuery) {
+    if ("ids" in query || "setCode" in query) {
+      const printings = await readCardDetails(db, query, devPrinting);
+      return printingReply(printingList(printings));
     }
-  }
-
-  async function readOrFetchRulings(
-    key: string,
-    url: string,
-    refresh: boolean,
-  ): Promise<{ rulings: DevRuling[]; hit: boolean }> {
-    const filePath = join(rulingsDir, `${key}.json`);
-    if (!refresh) {
-      const cached = await readCachedRulings(filePath);
-      if (cached) return { rulings: cached, hit: true };
+    if ("name" in query) {
+      // Substrings under three characters have no trigram for the folded name index.
+      const pool = query.folded.length >= 3 ? nameDb : searchDb;
+      const { total, ids } = await findPrintingsByName(pool, query);
+      const printings = await readCardDetails(pool, { ids }, devPrinting);
+      return printingReply(printingList(printings, total));
     }
-
-    let pending = inFlightRulings.get(key);
-    if (!pending) {
-      pending = (async () => {
-        const rulings = await downloadRulings(createClient(), url);
-        await writeAtomically(rulingsDir, filePath, key, JSON.stringify(rulings));
-        return rulings;
-      })().finally(() => {
-        inFlightRulings.delete(key);
-      });
-      inFlightRulings.set(key, pending);
-    }
-
-    return { rulings: await pending, hit: false };
+    const result = await search(searchDb, {
+      text: query.q,
+      page: query.page,
+      pageSize: query.limit,
+      includeUnstocked: true,
+    });
+    if (!result.ok)
+      return printingReply({ error: result.message }, result.refusal === "timed-out" ? 503 : 400);
+    const ids = result.cards.map((card) => card.printing.scryfallId);
+    const printings = await readCardDetails(searchDb, { ids }, devPrinting);
+    return printingReply({
+      ...printingList(printings, result.total),
+      page: query.page,
+      warnings: result.warnings,
+    });
   }
 
   async function handlePrintings(params: URLSearchParams): Promise<Response> {
-    for (const [key, value] of params) {
-      if (!isStorableText(value)) {
-        return jsonResponse(
-          { error: `${key} can't hold a NUL character or a lone surrogate` },
-          400,
-        );
-      }
+    const parsed = parsePrintingsQuery(params);
+    if ("error" in parsed) return jsonResponse(parsed, 400);
+    const key = JSON.stringify(parsed);
+    let pending = pendingPrintings.get(key);
+    if (!pending) {
+      pending = lookup(parsed).finally(() => pendingPrintings.delete(key));
+      pendingPrintings.set(key, pending);
     }
-    const id = params.get("id")?.trim();
-    const set = params.get("set")?.trim();
-    const number = params.get("number")?.trim();
-    const name = params.get("name")?.trim();
-    const q = params.get("q")?.trim();
-
-    if (id) {
-      if (!isScryfallId(id)) return jsonResponse({ error: `id must be a Scryfall UUID` }, 400);
-      const printings = await readCardDetails(db, { ids: [id] }, devPrinting);
-      return jsonResponse({ count: printings.length, printings });
-    }
-
-    if (set || number) {
-      if (!set || !number) {
-        return jsonResponse({ error: "set and number must be given together" }, 400);
-      }
-      const printings = await readCardDetails(
-        db,
-        { setCode: set, collectorNumber: number },
-        devPrinting,
-      );
-      return jsonResponse({ count: printings.length, printings });
-    }
-
-    if (name) {
-      const limit = parseLimit(params.get("limit"), DEFAULT_NAME_LIMIT);
-      if (typeof limit !== "number") return jsonResponse(limit, 400);
-      const { total, ids } = await findPrintingsByName(db, name, limit);
-      const printings = await readCardDetails(db, { ids }, devPrinting);
-      return jsonResponse({ total, count: printings.length, printings });
-    }
-
-    if (q) {
-      const limit = parseLimit(params.get("limit"), DEFAULT_SEARCH_LIMIT);
-      if (typeof limit !== "number") return jsonResponse(limit, 400);
-      const result = await search(db, {
-        text: q,
-        page: 1,
-        pageSize: limit,
-        includeUnstocked: true,
-      });
-      if (!result.ok) return jsonResponse({ error: result.message }, 400);
-      const ids = result.cards.map((card) => card.printing.scryfallId);
-      const printings = await readCardDetails(db, { ids }, devPrinting);
-      return jsonResponse({
-        total: result.total,
-        count: printings.length,
-        printings,
-      });
-    }
-
-    return jsonResponse(
-      {
-        error: "Give one of: name, q, id, or set + number",
-      },
-      400,
-    );
+    const { body, status } = await pending;
+    return new Response(body, {
+      status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
   }
 
-  async function handleImage(pathname: string): Promise<Response> {
+  async function handleImage(pathname: string, ifNoneMatch: string | null): Promise<Response> {
     const target = parseImagePath(pathname);
     if (!target) {
       return jsonResponse(
@@ -560,14 +613,23 @@ export function createDevAssetsHandler({
 
     // The link's hash too, as Scryfall changes the link's ?version when the image changes.
     const linkHash = createHash("sha256").update(url).digest("hex").slice(0, 16);
+    const tag = `"${linkHash}"`;
+    const headers = { ETag: `W/${tag}`, "Cache-Control": "private, no-cache" };
+    if (
+      ifNoneMatch === "*" ||
+      ifNoneMatch?.split(",").some((v) => v.trim().replace(/^W\//, "") === tag)
+    ) {
+      return new Response(null, { status: 304, headers });
+    }
     const key = `${target.scryfallId}-${target.face}-${target.size}-${linkHash}`;
-    const filePath = join(imageCacheDir, `${key}.webp`);
-    const { bytes, hit } = await readOrFetchImage(key, filePath, url);
+    const { value: bytes, hit } = await cachedImage(`${key}.webp`, () =>
+      downloadWebp(imageClient(), url),
+    );
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
+        ...headers,
         "Content-Type": "image/webp",
-        "Cache-Control": "no-store",
         "X-Image-Cache": hit ? "hit" : "miss",
       },
     });
@@ -590,9 +652,12 @@ export function createDevAssetsHandler({
       return jsonResponse({ error: "stored rulings link is not a Scryfall URL" }, 502);
     }
 
-    const cacheKey = row.card_key;
     const refresh = params.get("refresh") === "1";
-    const { rulings, hit } = await readOrFetchRulings(cacheKey, url, refresh);
+    const { value: rulings, hit } = await cachedRulings(
+      `${row.card_key}.json`,
+      () => downloadRulings(rulingsClient(), url),
+      refresh,
+    );
     return Response.json(
       {
         scryfallId: row.scryfall_id,
@@ -627,22 +692,31 @@ export function createDevAssetsHandler({
             bySetNumber: "/printings?set=blb&number=100",
             byId: "/printings?id=<scryfallId>",
             bySearch: "/printings?q=t:creature+set:blb&limit=6",
+            byFace: "/printings?name=Insectile+Aberration",
+            withoutAccents: "/printings?q=!%22Nazgul%22",
+            doubleFaced: "/printings?q=is:transform+or+is:mdfc&limit=10",
+            allPrintings: "/printings?q=!%22Delver+of+Secrets%22+unique:prints&limit=50&page=1",
             rulings: "/rulings/<scryfallId>",
             image: "/images/<scryfallId>/<size>.webp",
             faceImage: "/images/<scryfallId>/<face>/<size>.webp",
           },
           imageSizes: IMAGE_SIZES,
+          faces:
+            "Use faces[].image for each face. A shared picture appears on both faces. A missing picture is null. Use images[] to download each picture once.",
+          gallery:
+            "Download only the size you need, two pictures at a time. Save them for repeat previews. Cold requests share one Scryfall request per second.",
           notes:
             "WebP images are cached from Scryfall and must stay unaltered with artist and copyright visible. Market prices are TCGplayer USD retail prices from MTGJSON.",
         });
       } else if (url.pathname === "/health") {
-        response = jsonResponse({ ok: true });
+        const { report } = await health();
+        response = jsonResponse({ ok: report.ok }, healthStatus(report));
       } else if (url.pathname === "/printings") {
         response = await handlePrintings(url.searchParams);
       } else if (url.pathname.startsWith("/rulings/")) {
         response = await handleRulings(url.pathname, url.searchParams);
       } else if (url.pathname.startsWith("/images/")) {
-        response = await handleImage(url.pathname);
+        response = await handleImage(url.pathname, request.headers.get("If-None-Match"));
       } else {
         response = jsonResponse({ error: "not found" }, 404);
       }

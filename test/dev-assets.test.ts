@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   criteriaLines,
   editedLine,
+  fixturePrinting,
   layoutLines,
   loadPrices,
   loadPrintings,
@@ -88,6 +89,12 @@ const BURIED_TREASURE_LINE = namedLine(905, "Buried Treasure", 4);
 const BURIED_TREASURE_ID = (JSON.parse(BURIED_TREASURE_LINE) as { id: string }).id;
 const ACH_HANS_LINE = namedLine(906, '"Ach! Hans, Run!"', 5);
 const ERASE_LINE = namedLine(907, "Erase (Not the Urza's Legacy One)", 6);
+const SPIDER_LINE = namedLine(913, "SP//dr, Piloted by Peni", 8);
+const [front, back] = (JSON.parse(DELVER_LINE) as { card_faces: object[] }).card_faces;
+const FRONT_ONLY = editedLine(DELVER_LINE, 914, {
+  released_at: "2000-01-01",
+  card_faces: [front, { ...back, image_uris: null }],
+});
 const VERSIONED_LINE = namedLine(908, "Versioned Card", 7);
 const VERSIONED_ID = (JSON.parse(VERSIONED_LINE) as { id: string }).id;
 const OLD_TRK_SET_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -152,6 +159,8 @@ beforeAll(async () => {
     BURIED_TREASURE_LINE,
     ACH_HANS_LINE,
     ERASE_LINE,
+    SPIDER_LINE,
+    FRONT_ONLY,
     VERSIONED_LINE,
     OLD_TRK_LINE,
     CURRENT_TRK_LINE,
@@ -184,16 +193,16 @@ const noNetwork: typeof fetch = async () => {
 };
 
 function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: ScryfallPace) {
-  const createClient = () =>
-    createHttpClient({
-      fetch: fakeFetch,
-      sleep: async () => {},
-      scryfallPace,
-      allowUrl: isScryfall,
-    });
   return createDevAssetsHandler({
     db: database.db,
-    createClient,
+    createClient: (options) =>
+      createHttpClient({
+        ...options,
+        fetch: fakeFetch,
+        sleep: async () => {},
+        scryfallPace,
+        allowUrl: isScryfall,
+      }),
     cacheDir,
     rulingsCacheDir: join(cacheDir, "rulings"),
   });
@@ -293,6 +302,7 @@ describe("dev card asset server", () => {
           display: `/images/${BOLT_M11_ID}/0/display.webp`,
         },
       ],
+      faces: [],
       rulings: `/rulings/${BOLT_M11_ID}`,
       scryfall: expect.objectContaining({ id: BOLT_M11_ID }),
     });
@@ -385,7 +395,7 @@ describe("dev card asset server", () => {
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);
     expect(res1.headers.get("Content-Type")).toBe("image/webp");
-    expect(res1.headers.get("Cache-Control")).toBe("no-store");
+    expect(res1.headers.get("Cache-Control")).toBe("private, no-cache");
     expect(res1.headers.get("X-Image-Cache")).toBe("miss");
     expect(res2.headers.get("X-Image-Cache")).toBe("miss");
     expect(Buffer.from(await res1.arrayBuffer())).toEqual(webpBytes);
@@ -396,10 +406,60 @@ describe("dev card asset server", () => {
 
     const cached = await handle(new Request(url));
     expect(cached.status).toBe(200);
-    expect(cached.headers.get("Cache-Control")).toBe("no-store");
+    expect(cached.headers.get("Cache-Control")).toBe("private, no-cache");
     expect(cached.headers.get("X-Image-Cache")).toBe("hit");
     expect(Buffer.from(await cached.arrayBuffer())).toEqual(webpBytes);
     expect(calls).toHaveLength(1);
+  });
+
+  it("queues connections only until send, even if earlier replies stall", async () => {
+    let start!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let waiting = 0;
+    let peak = 0;
+    let sent = 0;
+    const pace: ScryfallPace = {
+      async send(request) {
+        peak = Math.max(peak, ++waiting);
+        await turn;
+        waiting--;
+        return request();
+      },
+      pause: async () => {},
+    };
+    const handle = makeHandler(async (input) => {
+      const url = requestedUrl(input);
+      if (++sent <= 2) await stalled;
+      if (url.endsWith("/rulings"))
+        return Response.json({ object: "list", data: [], has_more: false });
+      return webpResponse(webp(url));
+    }, pace);
+    const get = (path: string) => handle(new Request("http://127.0.0.1" + path));
+    const gallery = Promise.all([
+      ...[0, 1].flatMap((face) =>
+        ["grid", "thumb", "display"].map((size) =>
+          get(`/images/${DELVER_ID}/${face}/${size}.webp`),
+        ),
+      ),
+      get(`/rulings/${DELVER_ID}`),
+    ]);
+    try {
+      await vi.waitFor(() => expect(waiting).toBe(2));
+      start();
+      await vi.waitFor(() => expect(sent).toBe(7));
+    } finally {
+      start();
+      release();
+      await gallery;
+    }
+    expect((await gallery).map((r) => r.status)).toEqual(Array(7).fill(200));
+    expect(peak).toBe(2);
   });
 
   it("fetches the back face WebP for a two-image printing", async () => {
@@ -431,6 +491,9 @@ describe("dev card asset server", () => {
       ["/printings?id=not-a-uuid", /Scryfall UUID/],
       ["/printings?set=m11", /together/],
       ["/printings?q=t:instant&limit=999", /whole number/],
+      ["/printings?q=t:instant&page=0", /page/],
+      ["/printings?q=t:instant&page=1.5", /page/],
+      ["/printings?name=Shock&page=2", /page/],
       ["/images/not-a-uuid/display.webp", /Image path must be/],
       [`/images/${BOLT_M11_ID}/large.jpg`, /Image path must be/],
     ] as const) {
@@ -473,6 +536,77 @@ describe("dev card asset server", () => {
       pauses: [30_000, 30_000, 30_000, 30_000],
       unused: [],
     });
+  });
+
+  it.each([
+    ["name=Shock", "limit=1&name=%20Shock%20"],
+    ["q=is:transform", "page=1&limit=10&q=is:transform"],
+    [`id=${SHOCK_ID}`, `id=${SHOCK_ID.toUpperCase()}`],
+    ["set=lea&number=161", "number=161&set=LEA"],
+  ])("shares only simultaneous lookups for %s, including HEAD", async (query, variant) => {
+    const handle = makeHandler();
+    const ask = (params: string, method = "GET") =>
+      handle(new Request(`http://127.0.0.1/printings?${params}`, { method }));
+    const execute = vi.spyOn(database.db, "execute");
+    const transaction = vi.spyOn(database.db, "transaction");
+    const calls = () => execute.mock.calls.length + transaction.mock.calls.length;
+    try {
+      const first = await ask(query);
+      expect(first.status).toBe(200);
+      const body = await first.text();
+      const single = calls();
+      expect(single).toBeGreaterThan(0);
+      const [head, ...gets] = await Promise.all([
+        ask(variant, "HEAD"),
+        ...Array.from({ length: 20 }, () => ask(query)),
+      ]);
+      expect(calls()).toBe(single * 2);
+      expect(await head.text()).toBe("");
+      for (const response of gets) expect(await response.text()).toBe(body);
+    } finally {
+      execute.mockRestore();
+      transaction.mockRestore();
+    }
+  });
+
+  it("allows a fresh lookup after a shared database failure", async () => {
+    const handle = makeHandler();
+    const ask = () => handle(new Request("http://127.0.0.1/printings?name=Shock"));
+    const execute = vi.spyOn(database.db, "execute").mockRejectedValueOnce(new Error("offline"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failed = await Promise.all([ask(), ask()]);
+      expect(failed.map((r) => r.status)).toEqual([500, 500]);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(await (await ask()).json()).toMatchObject({ count: 1 });
+    } finally {
+      execute.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
+  it("returns every printing across search pages and explains ignored search words", async () => {
+    const handle = makeHandler();
+    const page = async (n: number) => {
+      const params = new URLSearchParams({
+        q: '!"Lightning Bolt" unique:prints cube:vintage',
+        limit: "1",
+        page: String(n),
+      });
+      const res = await handle(new Request(`http://127.0.0.1/printings?${params}`));
+      return readJson<{ printings: DevPrinting[] }>(res);
+    };
+    const [first, second] = await Promise.all([page(1), page(2)]);
+    expect([...first.printings, ...second.printings].map((p) => p.scryfallId).sort()).toEqual(
+      [BOLT_LEA_ID, BOLT_M11_ID].sort(),
+    );
+    expect(second).toMatchObject({
+      total: 2,
+      page: 2,
+      count: 1,
+      warnings: [{ text: "cube:vintage" }],
+    });
+    expect(await page(3)).toMatchObject({ total: 2, count: 0, printings: [] });
   });
 
   it("includes unstocked printings in q without altering search length or bracket validation", async () => {
@@ -574,6 +708,104 @@ describe("dev card asset server", () => {
     expect(Buffer.from(await fetched.arrayBuffer())).toEqual(good);
   });
 
+  it("refetches a corrupt cached image and replaces the file", async () => {
+    const good = webp("good");
+    let fetches = 0;
+    const handle = makeHandler(async () => {
+      fetches += 1;
+      return webpResponse(good);
+    });
+    const fetchImage = async () => {
+      const response = await handle(
+        new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/grid.webp`),
+      );
+      return {
+        status: response.status,
+        cache: response.headers.get("X-Image-Cache"),
+        good: Buffer.from(await response.arrayBuffer()).equals(good),
+      };
+    };
+
+    await fetchImage();
+    const [cached] = await readdir(cacheDir);
+    await writeFile(join(cacheDir, cached!), "RIFF\0\0");
+    const refetched = await fetchImage();
+    const afterRefetch = await fetchImage();
+
+    expect({
+      refetched,
+      afterRefetch,
+      fetches,
+      files: await readdir(cacheDir),
+      fileIsGood: (await readFile(join(cacheDir, cached!))).equals(good),
+    }).toEqual({
+      refetched: { status: 200, cache: "miss", good: true },
+      afterRefetch: { status: 200, cache: "hit", good: true },
+      fetches: 2,
+      files: [cached],
+      fileIsGood: true,
+    });
+  });
+
+  it("serves a good image and rulings when the cache can't be read or written, with a one-line warning", async () => {
+    const blocked = join(cacheDir, "blocked");
+    await writeFile(blocked, "a file where the cache folder should be");
+    const good = webp("good");
+    const handle = createDevAssetsHandler({
+      db: database.db,
+      createClient: () =>
+        createHttpClient({
+          fetch: async (input) =>
+            requestedUrl(input).includes("/rulings")
+              ? Response.json({
+                  object: "list",
+                  has_more: false,
+                  data: [{ source: "wotc", published_at: "2024-01-01", comment: "Still served." }],
+                })
+              : webpResponse(good),
+          sleep: async () => {},
+          allowUrl: isScryfall,
+        }),
+      cacheDir: blocked,
+      rulingsCacheDir: join(blocked, "rulings"),
+    });
+
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const image = await handle(
+        new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/thumb.webp`),
+      );
+      const rulings = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
+      const warnings = warned.mock.calls.map((args) => args.join(" "));
+
+      expect({
+        image: {
+          status: image.status,
+          cache: image.headers.get("X-Image-Cache"),
+          good: Buffer.from(await image.arrayBuffer()).equals(good),
+        },
+        rulings: {
+          status: rulings.status,
+          cache: rulings.headers.get("X-Rulings-Cache"),
+          comments: (await readJson<{ rulings?: DevRuling[] }>(rulings)).rulings?.map(
+            (ruling) => ruling.comment,
+          ),
+        },
+        warned: warnings.length > 0,
+      }).toEqual({
+        image: { status: 200, cache: "miss", good: true },
+        rulings: { status: 200, cache: "miss", comments: ["Still served."] },
+        warned: true,
+      });
+      for (const line of warnings) {
+        expect(line).toMatch(/^dev-assets: [^\n]+$/);
+        expect(line).toContain(blocked);
+      }
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
   it("gives each face's mana cost and type line for transform and reversible printings", async () => {
     const handle = makeHandler();
     const facts = [];
@@ -590,6 +822,52 @@ describe("dev card asset server", () => {
       { manaCost: "{3}{U} // {2}{R}", typeLine: `${mechtitanType} // ${mechtitanType}` },
       { manaCost: "{R}", typeLine: "Instant" },
     ]);
+  });
+
+  it("pairs each face with the right local picture, even for a shared or missing picture", async () => {
+    const handle = makeHandler();
+    async function printing(query: string) {
+      const res = await handle(new Request(`http://127.0.0.1/printings?${query}`));
+      return (await readJson<{ printings: DevPrinting[] }>(res)).printings[0]!;
+    }
+    const delver = await printing("name=Insectile+Aberration");
+    expect(delver.faces).toMatchObject([
+      {
+        name: "Delver of Secrets",
+        manaCost: "{U}",
+        image: { grid: `/images/${DELVER_ID}/0/grid.webp` },
+      },
+      {
+        name: "Insectile Aberration",
+        oracleText: "Flying",
+        manaCost: null,
+        image: { grid: `/images/${DELVER_ID}/1/grid.webp` },
+      },
+    ]);
+    const split = await printing(`id=${FACE_COLLISION_ID}`);
+    expect(split.faces).toMatchObject([
+      { name: "Aardvark", image: split.images[0] },
+      { name: "Shock", image: split.images[0] },
+    ]);
+    const partial = await printing(`id=${fixturePrinting(FRONT_ONLY).id}`);
+    expect(partial.faces).toMatchObject([{ image: { face: 0 } }, { image: null }]);
+  });
+
+  it("accepts pasted face separators and curly quotes while preserving slashes in names", async () => {
+    const handle = makeHandler();
+    const lookup = async (name: string) => {
+      const response = await handle(
+        new Request(`http://127.0.0.1/printings?name=${encodeURIComponent(name)}`),
+      );
+      return (await readJson<{ printings: DevPrinting[] }>(response)).printings[0]?.name;
+    };
+    const delver = "Delver of Secrets // Insectile Aberration";
+    expect(await lookup("Delver of Secrets//Insectile Aberration")).toBe(delver);
+    expect(await lookup("Delver of Secrets / Insectile Aberration")).toBe(delver);
+    expect(await lookup("Erase (Not the Urza’s Legacy One)")).toBe(
+      "Erase (Not the Urza's Legacy One)",
+    );
+    expect(await lookup("SP//dr")).toBe("SP//dr, Piloted by Peni");
   });
 
   it("matches name= literally: exact names first, then faces, then names that contain it", async () => {
@@ -649,6 +927,34 @@ describe("dev card asset server", () => {
     });
   });
 
+  it("revalidates images over HTTP and checks visibility before answering 304", async () => {
+    const handle = makeHandler(async () => webpResponse(webp("back")));
+    const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/images/${MECHTITAN_ID}/1/thumb.webp`;
+    try {
+      const first = await fetch(url);
+      expect(first.status).toBe(200);
+      await first.arrayBuffer();
+      const tag = first.headers.get("ETag");
+      expect(tag).toBeTruthy();
+      const headers = { "If-None-Match": `"older", ${tag}`, origin: "http://localhost:3000" };
+      const unchanged = await fetch(url, { headers });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get("ETag")).toBe(tag);
+      expect(unchanged.headers.get("Access-Control-Allow-Origin")).toBe(headers.origin);
+      expect(await unchanged.text()).toBe("");
+      await markMissing(database, [MECHTITAN_ID]);
+      expect((await fetch(url, { headers })).status).toBe(404);
+    } finally {
+      server.close();
+      await database.rows(
+        sql`UPDATE card_printing SET missing_since = null WHERE scryfall_id = ${MECHTITAN_ID}::uuid`,
+      );
+    }
+  });
+
   it("refetches an image when Scryfall's stored image link changes version", async () => {
     const calls: string[] = [];
     const handle = makeHandler(async (input) => {
@@ -657,8 +963,11 @@ describe("dev card asset server", () => {
       return webpResponse(webp(url.includes("?9999999999") ? "v2" : "v1"));
     });
     const url = `http://127.0.0.1:3011/images/${VERSIONED_ID}/display.webp`;
+    const headers = new Headers();
     const fetchImage = async () => {
-      const response = await handle(new Request(url));
+      const response = await handle(new Request(url, { headers }));
+      expect(response.status).toBe(200);
+      headers.set("If-None-Match", response.headers.get("ETag")!);
       return {
         cache: response.headers.get("X-Image-Cache"),
         bytes: Buffer.from(await response.arrayBuffer()).toString("latin1"),
@@ -673,6 +982,7 @@ describe("dev card asset server", () => {
       WHERE scryfall_id = ${VERSIONED_ID}::uuid
     `);
     const second = await fetchImage();
+    headers.delete("If-None-Match");
     const third = await fetchImage();
 
     expect({ first, second, third, fetches: calls.length }).toEqual({
@@ -681,6 +991,17 @@ describe("dev card asset server", () => {
       third: { cache: "hit", bytes: webp("v2").toString("latin1") },
       fetches: 2,
     });
+  });
+
+  it("reports a failed database check before agents try to download assets", async () => {
+    const down = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(new Error("offline"));
+    try {
+      const response = await makeHandler()(new Request("http://127.0.0.1/health"));
+      expect(response.status).toBe(503);
+      expect(await readJson(response)).toEqual({ ok: false });
+    } finally {
+      down.mockRestore();
+    }
   });
 
   it("refuses a NUL character with 400 and never shows SQL for a failed query", async () => {
@@ -718,6 +1039,37 @@ describe("dev card asset server", () => {
       });
     } finally {
       logged.mockRestore();
+    }
+  });
+
+  it("lets local frontend origins read assets and errors without opening access to other sites", async () => {
+    const server = createDevAssetsServer(makeHandler()).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/printings`;
+    try {
+      const origin = "http://localhost:3000";
+      const preflight = await fetch(url, {
+        method: "OPTIONS",
+        headers: { origin, "Access-Control-Request-Method": "GET" },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+      expect(preflight.headers.get("Access-Control-Allow-Methods")).toContain("GET");
+      for (const local of [origin, "https://127.0.0.1:5173", "http://[::1]:8080"]) {
+        const res = await fetch(url + "?name=Shock", { headers: { origin: local } });
+        expect(res.headers.get("Access-Control-Allow-Origin")).toBe(local);
+        expect(await readJson(res)).toMatchObject({ count: 1 });
+      }
+      const invalid = await fetch(url, { headers: { origin } });
+      expect(invalid.status).toBe(400);
+      expect(invalid.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+      for (const other of ["https://localhost.example.org", "null", "https://example.org"]) {
+        const res = await fetch(url, { headers: { origin: other } });
+        expect(res.headers.has("Access-Control-Allow-Origin")).toBe(false);
+      }
+    } finally {
+      server.close();
     }
   });
 
@@ -900,7 +1252,8 @@ describe("dev card asset server", () => {
     ) => {
       executeCount += 1;
       const current = executeCount;
-      const promise = originalExecute(...args);
+      // Drizzle runs the query again on each then, so both waits share one run.
+      const promise = Promise.resolve(originalExecute(...args));
       if (current === 2) {
         void promise.finally(() => notifySecondDbDone());
       }
@@ -972,6 +1325,66 @@ describe("dev card asset server", () => {
     );
   });
 
+  it("downloads rulings on refresh while another request reads them from the cache", async () => {
+    let fetches = 0;
+    let releaseFetch!: () => void;
+    const fetchHeld = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const handle = makeHandler(async () => {
+      fetches += 1;
+      const comment = `Fetch ${fetches}.`;
+      if (fetches > 1) await fetchHeld;
+      return Response.json({
+        object: "list",
+        has_more: false,
+        data: [{ source: "wotc", published_at: "2026-12-10", comment }],
+      });
+    });
+    const ask = async (path: string) => {
+      const response = await handle(new Request(`http://127.0.0.1:3011${path}`));
+      return {
+        cache: response.headers.get("X-Rulings-Cache"),
+        comments: (await readJson<{ rulings: DevRuling[] }>(response)).rulings.map(
+          (ruling) => ruling.comment,
+        ),
+      };
+    };
+    await ask(`/rulings/${BOLT_M11_ID}`);
+
+    // Both printings come back in one turn, so the refresh arrives while the plain request
+    // is still reading the cache file.
+    const originalExecute = database.db.execute.bind(database.db);
+    const queries: Promise<unknown>[] = [];
+    let releaseQueries!: () => void;
+    const queriesHeld = new Promise<void>((resolve) => {
+      releaseQueries = resolve;
+    });
+    const spy = vi.spyOn(database.db, "execute").mockImplementation(((
+      ...args: Parameters<Db["execute"]>
+    ) => {
+      const query = Promise.resolve(originalExecute(...args));
+      queries.push(query);
+      return Promise.all([query, queriesHeld]).then(([result]) => result);
+    }) as Db["execute"]);
+    try {
+      const plain = ask(`/rulings/${BOLT_M11_ID}`);
+      const refreshed = ask(`/rulings/${BOLT_LEA_ID}?refresh=1`);
+      expect(queries).toHaveLength(2);
+      await Promise.all(queries);
+      releaseQueries();
+      const plainAnswer = await plain;
+      releaseFetch();
+      expect({ plain: plainAnswer, refreshed: await refreshed }).toEqual({
+        plain: { cache: "hit", comments: ["Fetch 1."] },
+        refreshed: { cache: "miss", comments: ["Fetch 2."] },
+      });
+    } finally {
+      spy.mockRestore();
+      releaseFetch();
+    }
+  });
+
   it("rejects bad rulings paths, hidden printings, invalid pagination, page loops, and bad URIs", async () => {
     const bad = [
       new Response("<html>down</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
@@ -1030,8 +1443,32 @@ describe("dev card asset server", () => {
 
     const beforeLoop = requested.length;
     const loopRes = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
-    expect(loopRes.status).toBe(502);
-    expect(requested.length - beforeLoop).toBe(10);
+    const loopError = (await readJson<{ error: string }>(loopRes)).error;
+    expect({
+      status: loopRes.status,
+      requests: requested.slice(beforeLoop),
+      namesRepeatedPage: loopError.includes("https://api.scryfall.com/cards/loop/rulings"),
+    }).toEqual({
+      status: 502,
+      requests: [expect.stringContaining(SHOCK_ID), "https://api.scryfall.com/cards/loop/rulings"],
+      namesRepeatedPage: true,
+    });
+
+    const chained: string[] = [];
+    const chainHandle = makeHandler(async (input) => {
+      chained.push(requestedUrl(input));
+      return Response.json({
+        object: "list",
+        has_more: true,
+        next_page: `https://api.scryfall.com/cards/chain/rulings?page=${chained.length + 1}`,
+        data: [],
+      });
+    });
+    const chainRes = await chainHandle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
+    expect({ status: chainRes.status, requests: chained.length }).toEqual({
+      status: 502,
+      requests: 10,
+    });
     await expect(readdir(join(cacheDir, "rulings"))).rejects.toMatchObject({ code: "ENOENT" });
 
     const [saved] = await database.rows<{ data: string }>(
