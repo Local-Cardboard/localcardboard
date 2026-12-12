@@ -10,6 +10,30 @@ Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even 
 
 All IDs are UUIDs. A card's key is its oracle ID, or its printing ID if it has no oracle ID. Only [shown printings](../../GLOSSARY.md#cards) count. Both routes read Postgres and send `Cache-Control: no-store`. Neither calls the development asset server or an upstream service.
 
+## Try the client
+
+Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. **A successful run records one click.** The client stops at the redirect.
+
+```sh
+node docs/api/card-trip.ts "$BASE" board-wipe-owasso
+```
+
+The [example](card-trip.ts) runs on its own. To typecheck it outside this repository, keep [CardResponse](../../src/lib/cards.ts) and [SuggestResponse](../../src/lib/search/suggest-types.ts) at the same relative paths. It needs no database credentials or application packages.
+
+The client chooses Lightning Bolt for `lightnig bolt`. It uses the suggestion's key to find the search result. It opens the picture, switches to another printing if possible and checks the original shop price. It opens the first matching printing to read that shop's name, whether it is open now and its stock. The picture's shops can be different.
+
+For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. It checks the chosen shop's printing ID, copies, price per copy in cents and `pricedSubtotalCents: "3710"`. Only then does it request the returned `goPath` with the **matched printing**. Expect `step: "visit"`, `status: 302` and a `location`.
+
+| If the client stops earlier | What to do |
+| --- | --- |
+| `step: "search"`, `ok: false` with HTTP 200 | Show the refusal and warnings. For example, `cardTrip(BASE, shop, "(")` returns `unpaired-bracket`. |
+| `step: "no-match"` | Read [coverage](#find-copies-of-the-selected-printing) before describing a missing report or an empty list. |
+| `step: "unpriced"` | Show stock without a price link. |
+| `refusal: "printing-unavailable"` | Show the other printings and wait for a choice. |
+| `step: "price"` with a changed or unavailable offer | Show the [new price or withdrawal](#open-a-picture-or-a-shop-price). |
+| `step: "deck"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the list. Wait at least one second before trying again. |
+| `step: "deck"` with a different cover, or `step: "refresh"` | Check current stock before making a visit. |
+
 ## Switch printings
 
 Each success includes `card`, the selected `printing`, its ordered `faces`, a page of `printings` and `nextCursor`. The page includes the selected printing only at its normal position. Use each summary's `scryfallId` to open that printing. Art variants and languages can have different IDs even when set and collector number agree.

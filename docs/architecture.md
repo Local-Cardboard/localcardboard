@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Pilot in development. See the [backend review](backend-review.md) for verified player journeys and proposed work. Linear team LCB tracks the work. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 11, 2026 |
+| **Last updated** | Dec 12, 2026 |
 | **Next review** | Before connecting the first agreed inventory route |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
@@ -62,7 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | [`GET /api/suggest`](../src/db/search/suggest-endpoint.ts) | Names, faces and card keys, or a signal that the text is search syntax | Daemon or Postgres |
 | [`GET /api/search`](../src/db/search/search-endpoint.ts) | Results, representative printings, shop prices, counts and warnings | Daemon or Postgres |
-| [`GET /api/cards/{cardKey}` and `GET /api/printings/{printingId}`](api/cards.md) | One printing, its faces and market prices, and a page of shown printings | Postgres |
+| [`GET /api/cards/{cardKey}` and `GET /api/printings/{printingId}`](api/cards.md) | One printing, its faces, market prices and stock by shop, coverage and a page of shown printings. The card route also checks a shop price against current copies. | Postgres |
 | [`GET /api/shops`](../src/db/shops-endpoint.ts) | Counted shops, contact details, schedules, open now, events this week and shop links | Postgres and the shop's local time |
 | [`POST /api/deck`](../src/lib/deck/deck-endpoint.ts) | Matched entries, shops ranked by copies covered, stock lines taken and subtotals | A pasted deck list or one Moxfield read, then Postgres |
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
