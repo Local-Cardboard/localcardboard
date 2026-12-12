@@ -338,8 +338,7 @@ async function firstRefusedInputs(
   return refused!;
 }
 
-function countingLines(printings: SQL, area: Area | undefined, columns: SQL): SQL {
-  const counted = countedShops({ area });
+function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
   return sql`WITH line AS MATERIALIZED (
       SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
         ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
@@ -364,14 +363,19 @@ export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} A
 // The counted shops' IDs as one list, so stock_line's pages are read once for all of
 // them: joined shop by shop, each shop read most of its pages again. EXISTS skips the
 // stock lines when no shop is counted.
+function inStockAt(shops: SQL): SQL {
+  const counted = sql`SELECT counted.id FROM ${shops} AS counted`;
+  return sql`${stockLine.inStock} AND ${stockLine.shopId} = ANY (ARRAY(${counted}))
+      AND EXISTS (${counted})`;
+}
+
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
+  const available = inStockAt(countedShops({ area }));
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
     FROM ${stockLine}
-    WHERE ${stockLine.inStock} AND ${stockLine.shopId} = ANY (ARRAY(${counted}))
-      AND EXISTS (${counted}))`;
+    WHERE ${available})`;
 }
 
 export interface CardStockLine {
@@ -400,35 +404,36 @@ const cardStockOrder = sql`${countedShopOrder}, line.set_code, line.collector_nu
 const lastUpdatedText = sql`to_char(line.updated_at AT TIME ZONE 'UTC',
   'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
-// @internal Only tests read one card's stock with it, since the pages moved to their own repo.
+export type CardStockRow = Omit<CardStockLine, "lastUpdated" | "shop"> & {
+  lastUpdated: string;
+  shop: FoundShopJson;
+};
+
+export function cardStockRows(printings: SQL, shops: SQL): SQL {
+  const columns = sql`line.scryfall_id AS "scryfallId", line.finish, line.condition,
+    line.lang, line.quantity, line.shop_price::text AS "shopPrice",
+    ${lastUpdatedText} AS "lastUpdated", counted.found AS shop`;
+  return sql`${countingLines(printings, shops, columns)} ORDER BY ${cardStockOrder}`;
+}
+
+export function stockedShopCount(printing: SQL, shops: SQL): SQL {
+  return sql`(SELECT count(DISTINCT ${stockLine.shopId})
+    FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ${printing} AND ${inStockAt(shops)})`;
+}
+
+// @internal Tests read all printings of a card. The card routes request stock for one printing.
 export async function cardStock(
   db: Db,
   cardKey: string,
   { area }: { area?: Area } = {},
 ): Promise<CardStockLine[]> {
-  const columns = sql`line.scryfall_id::text AS scryfall_id, line.finish, line.condition,
-    line.lang, line.quantity, line.shop_price::text AS shop_price,
-    ${lastUpdatedText} AS last_updated, counted.found::text AS shop`;
-  const lines = countingLines(isOfCard(cardKey), area, columns);
-  const found = await rows<{
-    scryfall_id: string;
-    finish: Finish;
-    condition: Condition;
-    lang: string;
-    quantity: number | null;
-    shop_price: string | null;
-    last_updated: string;
-    shop: string;
-  }>(db, sql`${lines} ORDER BY ${cardStockOrder}`);
+  const lines = cardStockRows(isOfCard(cardKey), countedShops({ area }));
+  const found = await rows<CardStockRow>(db, lines);
   return found.map((line) => ({
-    scryfallId: line.scryfall_id,
-    finish: line.finish,
-    condition: line.condition,
-    lang: line.lang,
-    quantity: line.quantity,
-    shopPrice: line.shop_price,
-    lastUpdated: new Date(line.last_updated),
-    shop: readFoundShop(JSON.parse(line.shop) as FoundShopJson),
+    ...line,
+    lastUpdated: new Date(line.lastUpdated),
+    shop: readFoundShop(line.shop),
   }));
 }
 
@@ -477,7 +482,7 @@ export function cardsStockJson(
     line.condition, line.lang, line.quantity,
     (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
     row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
-  const lines = countingLines(isOfCards(cardKeys), area, columns);
+  const lines = countingLines(isOfCards(cardKeys), countedShops({ area }), columns);
   const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
     FROM (${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}) AS found)`;
   const read = (text: string): CardsStock => {

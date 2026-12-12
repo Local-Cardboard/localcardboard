@@ -80,15 +80,20 @@ const FITTING_COPY_FIRST = sql`NOT in_stock`;
 // in one set, by collector number as Scryfall orders them (slz 63, 184, 305; #164).
 const SET_AND_NUMBER = [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER];
 
-const DEFAULT_STEPS: SQL[] = [
-  sql`released_at > current_date`,
+const defaultSteps = (today: SQL): SQL[] => [
+  sql`released_at > ${today}`,
   sql`NOT english`,
   sql`NOT is_default`,
   sql`released_at DESC`,
   ...SET_AND_NUMBER,
 ];
 
+const DEFAULT_STEPS = defaultSteps(sql`current_date`);
 export const defaultPickOrder: SQL = sql.join(DEFAULT_STEPS, sql`, `);
+
+export function defaultPickOrderAt(now: Date): SQL {
+  return sql.join(defaultSteps(sql`${now.toISOString()}::timestamptz::date`), sql`, `);
+}
 
 // By the date alone, whatever the language or frame, the newest to an unreleased preview
 // too, as Scryfall's oldest and newest do (research note §2, "prefer:oldest, newest and

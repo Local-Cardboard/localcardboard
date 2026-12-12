@@ -1,18 +1,74 @@
 import { sql } from "drizzle-orm";
-import type { CardResponse, PrintingSummary } from "@/lib/cards";
+import type { CardResponse, PrintingShop, PrintingSummary, StockCoverage } from "@/lib/cards";
+import { openAt, type StoredSchedule } from "@/lib/schedule";
 import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-details";
+import type { Area } from "./geography";
+import { goPath } from "./go-endpoint";
 import { rows, type Db } from "./query";
-import { cardPrinting } from "./schema";
-import { defaultPickOrder, representativeColumns } from "./search/representative";
+import { cardPrinting, shop } from "./schema";
+import { defaultPickOrderAt, representativeColumns } from "./search/representative";
+import { countedShops, readFoundShop } from "./shops";
 import { cardKey, isOfCard, isShown } from "./shown-printings";
+import { cardStockRows, stockedShopCount, stockArrivals, type CardStockRow } from "./stock";
 
 export type CardSubject = { cardKey: string; printingId?: string } | { printingId: string };
 
+interface PageOptions {
+  area?: Area;
+  cursor: string | null;
+  pageSize: number;
+  now: Date;
+}
+
 interface PageRow {
+  schedules: ({ slug: string } & Pick<StoredSchedule, "timeZone" | "hours">)[];
+  arrivals: string;
+  lines: CardStockRow[];
   card_key: string;
   name: string;
   selected: PricedPrinting | null;
   printings: PrintingSummary[];
+}
+
+function coverageOf({ schedules, arrivals }: PageRow): StockCoverage {
+  const countedShops = schedules.length;
+  const shopsWithArrivals = stockArrivals
+    .mark(arrivals, schedules)
+    .filter((s) => !s.noStockYet).length;
+  let status: StockCoverage["status"] = "all-reported";
+  if (!countedShops) status = "no-shops";
+  else if (!shopsWithArrivals) status = "unknown";
+  else if (shopsWithArrivals < countedShops) status = "partial";
+  return { status, countedShops, shopsWithArrivals };
+}
+
+function shopsWithCopies({ schedules, lines }: PageRow, now: Date): PrintingShop[] {
+  const hoursBySlug = new Map(schedules.map((schedule) => [schedule.slug, schedule]));
+  const shops = new Map<string, PrintingShop>();
+  for (const line of lines) {
+    const { slug } = line.shop;
+    let group = shops.get(slug);
+    if (!group) {
+      const { timeZone, hours } = hoursBySlug.get(slug)!;
+      group = {
+        ...readFoundShop(line.shop),
+        openNow: openAt({ timeZone, hours: hours ?? undefined }, now),
+        goPath: goPath(slug),
+        lines: [],
+      };
+      shops.set(slug, group);
+    }
+    group.lines.push({
+      finish: line.finish,
+      condition: line.condition,
+      language: line.lang,
+      inStock: true,
+      quantity: line.quantity,
+      shopPrice: line.shopPrice,
+      lastUpdated: line.lastUpdated,
+    });
+  }
+  return [...shops.values()];
 }
 
 function isCardImage(url: string | null): boolean {
@@ -22,8 +78,7 @@ function isCardImage(url: string | null): boolean {
 export async function readCardPage(
   db: Db,
   subject: CardSubject,
-  cursor: string | null,
-  pageSize: number,
+  { area, cursor, pageSize, now }: PageOptions,
 ): Promise<CardResponse> {
   const key =
     "cardKey" in subject
@@ -44,6 +99,8 @@ export async function readCardPage(
       : sql`(
         SELECT scryfall_id FROM ranked WHERE scryfall_id = ${subject.printingId}::uuid
       )`;
+  const listed = sql`listed`;
+  const stock = cardStockRows(sql`${cardPrinting.scryfallId} = ${selected}`, listed);
   const [found] = await rows<PageRow>(
     db,
     sql`
@@ -53,14 +110,20 @@ export async function readCardPage(
         FROM ${cardPrinting} WHERE ${isShown} AND ${isOfCard(key)}
       ), ranked AS (
         SELECT scryfall_id, card_key, name,
-          row_number() OVER (ORDER BY ${defaultPickOrder}, scryfall_id) AS position
+          row_number() OVER (ORDER BY ${defaultPickOrderAt(now)}, scryfall_id) AS position
         FROM candidates
       ), page AS (
         SELECT position, scryfall_id FROM ranked
         WHERE position > ${after} ORDER BY position LIMIT ${pageSize + 1}
-      )
+      ), listed AS ${countedShops({ area })}
       SELECT first.card_key, first.name, ${pricedPrintingJson(selected)} AS selected,
+        ${stockArrivals.json} AS arrivals,
         (SELECT COALESCE(json_agg(json_build_object(
+          'slug', listed.slug, 'timeZone', ${shop.timeZone}, 'hours', ${shop.hours}
+        )), '[]'::json) FROM listed JOIN ${shop} ON ${shop.id} = listed.id) AS schedules,
+        (SELECT COALESCE(json_agg(copies), '[]'::json) FROM (${stock}) copies) AS lines,
+        (SELECT COALESCE(json_agg(json_build_object(
+          'shopCount', ${stockedShopCount(sql`p.scryfall_id`, listed)},
           'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'collectorNumber', p.collector_number,
           'releasedAt', p.released_at, 'language', p.lang,
           'thumbnail', COALESCE(p.data #>> '{image_uris,thumb}', p.data #>> '{card_faces,0,image_uris,thumb}')
@@ -77,7 +140,11 @@ export async function readCardPage(
   for (const summary of printings) {
     if (!isCardImage(summary.thumbnail)) summary.thumbnail = null;
   }
-  const page = { printings, nextCursor: more ? printings.at(-1)!.scryfallId : null };
+  const page = {
+    coverage: coverageOf(found),
+    printings,
+    nextCursor: more ? printings.at(-1)!.scryfallId : null,
+  };
   if (!found.selected) {
     return {
       ok: false,
@@ -92,5 +159,5 @@ export async function readCardPage(
   details.printing.images = details.printing.images.filter(({ urls }) =>
     Object.values(urls).every(isCardImage),
   );
-  return { ok: true, ...details, ...page };
+  return { ok: true, ...details, ...page, shops: shopsWithCopies(found, now) };
 }

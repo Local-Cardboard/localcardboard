@@ -10,7 +10,11 @@ For the trip below, set `V=src/tools/lcb-verify.sh` and run `$V doctor` first. L
 
 Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for the suggested name. Keep the card key. The [picture](../adr/0069-representative-printing.md) can show a different printing from the one behind a [shop price](../adr/0068-shop-and-shopprice-words.md). Repeat with `shop:<slug> unique:prints` to see which printings the shop offers. To [follow a shop link](#follow-a-shop-link) from one of those printings, set `FROM=search`, `SHOP` to its shop slug and `PRINTING` to its `printing.scryfallId`.
 
-Open [card details](../api/cards.md) with the suggestion's key. Pick a printing from `printings`. Open its `scryfallId` by both routes and compare the selected printing and faces. A missing selection gives alternatives. Check the [endpoint tests](../../test/card-endpoint.test.ts). Seeing local copies on the card (C4) and opening the copies behind a shop price (C5) are still planned. See [decision 7](../adr/0007-one-stock-table.md).
+Open [card details](../api/cards.md) with the suggestion's key. Pick a printing from `printings`. Open its `scryfallId` by both routes and compare the selected printing and faces. A missing selection gives alternatives. Check the [endpoint tests](../../test/card-endpoint.test.ts). Keep the search area on both requests. Compare `shopCount` with the number of shops on the selected printing. A price in search can still belong to a different printing (C5).
+
+Check [stock coverage](../api/cards.md#find-copies-of-the-selected-printing) against the [shop list](../../.agents/skills/verify-localcardboard/features/shops.md). Count shops with `noStockYet: false` and compare with `shopsWithArrivals`. For an empty list of shops with copies, distinguish missing stock reports from an accepted empty list. See the [stock tests](../../test/card-stock.test.ts) and [decision 7](../adr/0007-one-stock-table.md).
+
+Open a printing with a positive shop count. Use its ID as `PRINTING`. Check the stock lines and `openNow` against the shop's hours in its time zone. Keep the shop's slug as `SHOP` and its `goPath` as `GO`. Set `FROM=card` and [follow the shop link](#follow-a-shop-link).
 
 Check [suggestions](../../test/suggest-endpoint.test.ts), [search replies](../../test/search-endpoint.test.ts), [picture choice](../../test/search-representative.test.ts) and [copy filters](../../test/search-copies.test.ts).
 
@@ -46,7 +50,7 @@ $V sql last 'SELECT s.slug, c.page, c.scryfall_id FROM shop_click c
   JOIN shop s ON s.id = c.shop_id ORDER BY c.clicked_at DESC LIMIT 1'
 ```
 
-Expect 302 to that shop and one new row with the slug, the page you came from (`deck` or `search`) and the printing. A prefetch adds none. Check [redirects](../../test/go-endpoint.test.ts), [clicks](../../test/clicks.test.ts) and [pool isolation](../../test/pools.test.ts) against [161](../adr/0161-clicks-counted-by-our-own-redirect.md) and [164](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md).
+Expect 302 to that shop and one new row with the slug, the page you came from (`card`, `deck` or `search`) and the printing. A prefetch adds none. Check [redirects](../../test/go-endpoint.test.ts), [clicks](../../test/clicks.test.ts) and [pool isolation](../../test/pools.test.ts) against [161](../adr/0161-clicks-counted-by-our-own-redirect.md) and [164](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md).
 
 ## Publish stock
 

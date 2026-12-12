@@ -28,9 +28,34 @@ interface PrintingIdentity {
 
 export interface PrintingSummary extends PrintingIdentity {
   thumbnail: string | null;
+  shopCount: number;
+}
+
+export interface StockCoverage {
+  status: "no-shops" | "unknown" | "partial" | "all-reported";
+  countedShops: number;
+  shopsWithArrivals: number;
+}
+
+export interface PrintingShop {
+  slug: string;
+  name: string;
+  distanceMiles?: number;
+  openNow: "open" | "closed" | "unknown";
+  goPath: string;
+  lines: {
+    finish: "nonfoil" | "foil" | "etched";
+    condition: "near_mint" | "lightly_played" | "moderately_played" | "heavily_played" | "damaged";
+    language: string;
+    inStock: true;
+    quantity: number | null;
+    shopPrice: string | null;
+    lastUpdated: string;
+  }[];
 }
 
 interface PrintingPage {
+  coverage: StockCoverage;
   printings: PrintingSummary[];
   nextCursor: string | null;
 }
@@ -79,7 +104,7 @@ export interface CardDetails {
 }
 
 export type CardResponse =
-  | ({ ok: true } & CardDetails & PrintingPage)
+  | ({ ok: true; shops: PrintingShop[] } & CardDetails & PrintingPage)
   | ({
       ok: false;
       refusal: "printing-unavailable";

@@ -1,5 +1,6 @@
 import type { CardResponse } from "@/lib/cards";
 import type { Answer } from "@/lib/request-log";
+import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
 import { readCardPage, type CardSubject } from "./card-page";
 import { isTimedOut, readsBefore, type Db } from "./query";
@@ -46,9 +47,11 @@ export async function answerCard(
   timeLimitMs = 1_000,
 ): Promise<Answer> {
   const params = new URL(request.url).searchParams;
+  const asked = readUrlArea(params);
   const subject = readSubject(path, params);
   const size = params.get("pageSize") ?? "24";
   if (
+    "invalid" in asked ||
     !subject ||
     params.getAll("pageSize").length > 1 ||
     !/^[1-9]\d?$/.test(size) ||
@@ -65,7 +68,8 @@ export async function answerCard(
   holder[KEY]++;
   try {
     const read = readsBefore(db, performance.now() + timeLimitMs);
-    return answer(await read((tx) => readCardPage(tx, subject, cursor, Number(size))));
+    const options = { ...asked, cursor, pageSize: Number(size), now: new Date() };
+    return answer(await read((tx) => readCardPage(tx, subject, options)));
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return answer({ ok: false, refusal: "timed-out" });
