@@ -39,9 +39,9 @@ Each summary's `shopCount` counts distinct shops reporting that printing in stoc
 
 `coverage.countedShops` is the total. `coverage.shopsWithArrivals` counts shops that have ever sent an accepted list. An old list still counts. Neither count tells you whether a shop's stock is fresh.
 
-On success, `shops` lists only counted shops reporting copies of `printing.scryfallId`, even when that printing falls outside the page. Shops come nearest first, then by slug. Without an area, `distanceMiles` is absent. A shop at the given point has distance zero. `openNow` is `open`, `closed` or `unknown` when hours are missing. The server uses the same instant in each shop's time zone.
+On success, `shops` lists only counted shops reporting copies of `printing.scryfallId`, even when that printing falls outside the page. Shops come nearest first, then by slug. Without an area, `distanceMiles` is absent. A shop at the given point has distance zero. `openNow` is `open` or `closed` when the shop lists its hours. Missing hours give `unknown`. The server uses the same instant in each shop's time zone.
 
-Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is decimal USD text per copy or `null` for no quoted price. The deck check uses integer cents. Two copies at `"1.23"` add 246 to `pricedSubtotalCents`.
+Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is decimal USD text per copy or `null` for no quoted price. The deck check returns integer cents as a string. For two copies at `"1.23"`, `pricedSubtotalCents` is `"246"`.
 
 Append `&from=card&printing={printing.scryfallId}` to the shop's `goPath` for a player click. The [shop link](../adr/0161-clicks-counted-by-our-own-redirect.md) checks the current listing. Refresh the shops on a 404. A search's lowest shop price can belong to a different printing. These routes do not replay the search filters behind that price.
 
@@ -65,7 +65,7 @@ The page size limits the printing summaries. Only the selected printing includes
 
 ## Examples from a local copy
 
-The suggestion for `lightnig bolt` gave Lightning Bolt. On this copy one shop in the area sent an empty file. Both requests select the second printing while the page shows only the first.
+The suggestion for `lightnig bolt` gave Lightning Bolt. One shop in the area sent an empty stock list (`[]`). Both requests select FDC #163 while the page shows only the first printing.
 
 ```http
 GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&pageSize=1&place=36.154,-95.9928&miles=0.1

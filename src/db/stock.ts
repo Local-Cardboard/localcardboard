@@ -363,14 +363,19 @@ export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} A
 // The counted shops' IDs as one list, so stock_line's pages are read once for all of
 // them: joined shop by shop, each shop read most of its pages again. EXISTS skips the
 // stock lines when no shop is counted.
+function inStockAt(shops: SQL): SQL {
+  const counted = sql`SELECT counted.id FROM ${shops} AS counted`;
+  return sql`${stockLine.inStock} AND ${stockLine.shopId} = ANY (ARRAY(${counted}))
+      AND EXISTS (${counted})`;
+}
+
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
+  const available = inStockAt(countedShops({ area }));
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
     FROM ${stockLine}
-    WHERE ${stockLine.inStock} AND ${stockLine.shopId} = ANY (ARRAY(${counted}))
-      AND EXISTS (${counted}))`;
+    WHERE ${available})`;
 }
 
 export interface CardStockLine {
@@ -414,11 +419,10 @@ export function cardStockRows(printings: SQL, shops: SQL): SQL {
 export function stockedShopCount(printing: SQL, shops: SQL): SQL {
   return sql`(SELECT count(DISTINCT ${stockLine.shopId})
     FROM ${stockLine}
-    WHERE ${stockLine.scryfallId} = ${printing} AND ${stockLine.inStock}
-      AND ${stockLine.shopId} IN (SELECT id FROM ${shops}))`;
+    WHERE ${stockLine.scryfallId} = ${printing} AND ${inStockAt(shops)})`;
 }
 
-// @internal
+// @internal Tests read all printings of a card. The card routes request stock for one printing.
 export async function cardStock(
   db: Db,
   cardKey: string,
