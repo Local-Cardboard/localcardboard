@@ -55,7 +55,8 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
       ORDER BY file_updated_at DESC, search_revision DESC NULLS LAST, id LIMIT 1
     ), history AS (
       SELECT max(started_at) AS attempted, max(published_at) AS published,
-        max(id) FILTER (WHERE status = 'failed' AND file_updated_at IS NOT NULL) AS rejected
+        max(id) FILTER (WHERE status = 'failed' AND file_updated_at IS NOT NULL) AS rejected_id,
+        max(started_at) FILTER (WHERE status = 'failed' AND file_updated_at IS NOT NULL) AS rejected_at
       FROM runs
     )
     SELECT to_json(attempted) AS "attemptedAt", to_json(saved.finished_at) AS "savedAt",
@@ -63,7 +64,10 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
       saved.search_revision::text AS revision, to_json(day) AS due,
       day >= ${firstDay}::date AND (arrival.arrived_at IS NULL OR
         (arrival.arrived_at AT TIME ZONE 'America/Chicago')::date < day) AS missed,
-      coalesce(rejected, 0) > coalesce(saved.id, 0) AS rejected,
+      CASE WHEN saved.id IS NULL THEN rejected_at IS NOT NULL
+        WHEN saved.search_revision IS NULL THEN coalesce(rejected_at > saved.finished_at, false)
+        ELSE coalesce(rejected_id > saved.id, false)
+      END AS rejected,
       arrival.arrived_at IS NOT NULL AND (saved.published_at IS NULL OR
         arrival.arrived_at IS DISTINCT FROM saved.file_updated_at) AS unconfirmed,
       coalesce(arrival.arrived_at = saved.file_updated_at
