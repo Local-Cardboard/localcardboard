@@ -44,3 +44,6 @@ CallsPerSearch: regex_check	src/db/search/daemon-search.ts	await this.send({ op:
 CallsPerSearch: tags	src/db/search/daemon-search.ts	await this.send({ op: "tags",
 CallsPerSearch: distances	src/db/search/daemon-search.ts	await this.send({ op: "distances",
 CallsPerSearch: search	src/db/search/daemon-search.ts	const reply = await this.send({ op: "search",
+InstallsCandidate: preserve the loaded file and its generation	src/db/publish-search.ts	renameSync(candidate, out);
+InstallsCandidate: share the destination lock with Rust	src/db/publish-search.ts	const lock = openSync(`${target.out}.lock`, "a");
+InstallsCandidate: check the serving socket before the move	src/db/publish-search.ts	(await daemonGeneration(socket)) !== built.generation

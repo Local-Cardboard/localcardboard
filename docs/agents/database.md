@@ -19,6 +19,36 @@ Each source holds a [lock](../adr/0085-import-runs-wait-for-the-same-source.md) 
 
 Postgres sees the commit immediately. A running daemon serves its previous snapshot until you reload it ([decision 159](../adr/0159-rust-search-daemon.md)). A healthy process can still show a hidden shop.
 
+### Publish pending imports
+
+Run the publisher by hand as the daemon's operating system user. Only the owner can reload it. Use the database that feeds the running daemon and pass its snapshot file and serving socket. The command needs `flock` and a built `lcb-search`. Load the same `LCB_SEARCH_SOCKET` setting as the site. The publisher refuses a missing setting or a different `--socket`.
+
+```sh
+npm run searchd:publish -- --out "$SNAPSHOT" --socket "$LCB_SEARCH_SOCKET"
+```
+
+On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon, use the run's paths.
+
+```sh
+V=src/tools/lcb-verify.sh
+RUN=$($V doctor | awk '/^run folder / {print $3}')
+$V run publish -- npm run -s searchd:publish -- --out "$RUN/search.lcb-snap.bin" --socket "$RUN/search.sock"
+$V sql revisions 'SELECT revision, full_revision, published_revision FROM search_publication'
+```
+
+- `published` gives the [revision](../adr/0165-record-pending-search-changes-with-the-import.md), refresh kind, and generation the daemon confirmed. The publisher checks that the daemon serves the new generation before replacing the old file. It then reloads the permanent path. Only a matching generation advances `published_revision`.
+- If `pending` is true, a newer revision existed when the publisher acknowledged this one. Run the publisher again. A pending full build takes precedence. A stock refresh requires a valid file with the generation the daemon serves.
+- `idle` means no recorded changes remain. It makes no claim about earlier imports or the running daemon.
+- On failure, check the paths and daemon, then retry the same command. A second publisher exits with an error while the first runs. The import already committed. A reload can succeed before the publisher stops. You can retry without importing again.
+
+Each build gets a private directory beside the snapshot. Leave the destination lock file in place. On retry, the publisher takes that lock and removes interrupted builds marked with a hard link to it. A stop during setup or cleanup can leave an empty, unmarked directory. It does not block a retry.
+
+[Check the result in search](journeys.md#publish-stock). Until publication succeeds, the daemon can still show an old offer.
+
+### Build a snapshot directly
+
+For the first build, run `npm run searchd:snapshot -- --out "$SNAPSHOT"` without a socket. Expect `reloaded: null`. Then start the daemon with that file. A direct build also works after a restore or for changes outside the importer. It does not acknowledge a revision.
+
 | What changed | On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon |
 | --- | --- |
 | Only shops or stock | `$V daemon snapshot --stock-only` |
@@ -26,4 +56,4 @@ Postgres sees the commit immediately. A running daemon serves its previous snaps
 
 Outside the verification tool, use the running daemon's file and socket paths with `npm run searchd:snapshot -- --out "$SNAPSHOT" --socket "$SOCKET"`. Append `--stock-only` only for the first row with a compatible snapshot. With Postgres alone there is no daemon to reload.
 
-Require a successful command, `reloaded.ok` and a `reloaded.generation` equal to the reported `generation`. If the reload fails, the import still committed. Correct the failure, repeat the refresh and [check the result in search](journeys.md#publish-stock). Refresh after restoring data too.
+When refreshing a running daemon, require a successful command, `reloaded.ok` and a `reloaded.generation` equal to the reported `generation`. If the reload fails, the import still committed. Correct the failure, repeat the refresh and [check the result in search](journeys.md#publish-stock). Refresh after restoring data too.

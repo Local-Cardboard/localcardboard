@@ -34,6 +34,7 @@
     "searchd:build": "cargo build --manifest-path searchd/Cargo.toml --release",
     "searchd:test": "cargo test --manifest-path searchd/Cargo.toml",
     "searchd:snapshot": "tsx src/tools/searchd-snapshot.ts",
+    "searchd:publish": "tsx src/db/publish-search.ts",
     "searchd:serve": "searchd/target/release/lcb-search serve",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "scryfall:get": "tsx src/tools/scryfall-get.ts",
