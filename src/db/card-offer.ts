@@ -34,24 +34,22 @@ export function offerMatches(
   const market = picksByMarketPrice(preference)
     ? sql`, ${printingMarketPrice(cardPrinting.scryfallId)} AS market_price`
     : sql``;
-  // Keep set-wide extras and preference checks outside the three local tables.
-  // Predicates such as cheapest:usd and prints>1 compare this card's printings.
+  const lowestForCard = sql`
+    WITH ${cardPrinting} AS NOT MATERIALIZED (
+      SELECT * FROM ${cardPrinting} WHERE ${isOfCard(key)}
+    ), ${digitalPrinting} AS NOT MATERIALIZED (
+      SELECT * FROM ${digitalPrinting} WHERE ${isOfCard(key, digitalPrinting)}
+    ), ${marketPricesForSearch(printings)}
+    SELECT stock_copy.* FROM eligible stock_copy
+    JOIN ${cardPrinting} USING (scryfall_id)
+    WHERE ${condition}
+    ORDER BY stock_copy.shop_price FETCH FIRST 1 ROW WITH TIES`;
   return sql`(
     WITH eligible AS MATERIALIZED (
       SELECT copies.* FROM (${stock}) copies JOIN ${cardPrinting} USING (scryfall_id)
       WHERE ${extras} AND ${result} = ${group}
     ),
-    lowest AS (
-      WITH ${cardPrinting} AS NOT MATERIALIZED (
-        SELECT * FROM ${cardPrinting} WHERE ${isOfCard(key)}
-      ), ${digitalPrinting} AS NOT MATERIALIZED (
-        SELECT * FROM ${digitalPrinting} WHERE ${isOfCard(key, digitalPrinting)}
-      ), ${marketPricesForSearch(printings)}
-      SELECT stock_copy.* FROM eligible stock_copy
-      JOIN ${cardPrinting} USING (scryfall_id)
-      WHERE ${condition}
-      ORDER BY stock_copy.shop_price FETCH FIRST 1 ROW WITH TIES
-    ), matching AS (
+    lowest AS (${lowestForCard}), matching AS (
       SELECT lowest.*, ${representativeColumns}${market}
       FROM lowest JOIN ${cardPrinting} USING (scryfall_id)
     )
