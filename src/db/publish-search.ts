@@ -6,11 +6,16 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
+  readdirSync,
+  realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
+  unlinkSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -47,20 +52,24 @@ function checkedGeneration(binary: string, path: string) {
   return generation.parse(JSON.parse(check.stdout).generation);
 }
 
+function removeBuildDirectory(dir: string) {
+  rmSync(join(dir, "build"), { recursive: true, force: true });
+  unlinkSync(join(dir, "owner"));
+  rmdirSync(dir);
+}
+
 function prepareBuildDirectory(out: string, lock: number) {
-  const dir = `${out}.publish`;
-  const owner = join(dir, "owner");
-  const previous = lstatSync(dir, { throwIfNoEntry: false });
-  if (previous) {
-    const held = fstatSync(lock);
-    const marker = previous.isDirectory() ? lstatSync(owner, { throwIfNoEntry: false }) : undefined;
-    if (marker?.dev !== held.dev || marker.ino !== held.ino) {
-      throw new Error(`publication directory in use: ${dir}`);
-    }
-    rmSync(dir, { recursive: true });
+  const parent = dirname(out);
+  const prefix = `.${basename(out)}.publish-`;
+  const held = fstatSync(lock);
+  for (const entry of readdirSync(parent, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    const dir = join(parent, entry.name);
+    const marker = lstatSync(join(dir, "owner"), { throwIfNoEntry: false });
+    if (marker?.dev === held.dev && marker.ino === held.ino) removeBuildDirectory(dir);
   }
-  mkdirSync(dir, { mode: 0o700 });
-  linkSync(`${out}.lock`, owner);
+  const dir = mkdtempSync(join(parent, prefix));
+  linkSync(`${out}.lock`, join(dir, "owner"));
   return dir;
 }
 
@@ -70,8 +79,10 @@ async function replaceSnapshot({ out, socket, binary }: Target, full: boolean, l
   const before = await daemonGeneration(socket);
   const stock = !full && checkedGeneration(binary, out) === before;
   const dir = prepareBuildDirectory(out, lock);
-  const candidate = join(dir, "snapshot");
+  const build = join(dir, "build");
+  const candidate = join(build, "snapshot");
   try {
+    mkdirSync(build);
     if (stock) linkSync(out, candidate);
     const run = buildSnapshot({ out: candidate, socket, binary, "stock-only": stock }, lock);
     if (run.status !== 0) throw new Error("snapshot build or reload failed");
@@ -90,13 +101,13 @@ async function replaceSnapshot({ out, socket, binary }: Target, full: boolean, l
     } finally {
       closeSync(parent);
     }
-    const installed = await daemonGeneration(socket, { op: "reload", path: resolve(out) });
+    const installed = await daemonGeneration(socket, { op: "reload", path: out });
     if (installed !== built.generation || (await daemonGeneration(socket)) !== built.generation) {
       throw new Error(`the daemon at ${socket} left generation ${built.generation}`);
     }
     return { refresh: stock ? "stock" : "full", generation: built.generation };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeBuildDirectory(dir);
   }
 }
 
@@ -150,10 +161,15 @@ if (import.meta.main) {
       },
     });
     if (!out || !socket) throw new Error("pass --out <snapshot> and --socket <serving socket>");
-    if (process.env.LCB_SEARCH_SOCKET && socket !== process.env.LCB_SEARCH_SOCKET) {
+    if (socket !== process.env.LCB_SEARCH_SOCKET) {
       throw new Error("--socket must match LCB_SEARCH_SOCKET");
     }
-    console.log(JSON.stringify(await publish({ out, socket, binary })));
+    const name = basename(out);
+    if (out.endsWith("/") || name === "." || name === "..") {
+      throw new Error(`not a snapshot file: ${out}`);
+    }
+    const destination = join(realpathSync.native(dirname(out)), name);
+    console.log(JSON.stringify(await publish({ out: destination, socket, binary })));
   } catch (error) {
     console.error(`searchd:publish: ${errorMessage(error)}`);
     process.exitCode = 1;

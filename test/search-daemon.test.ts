@@ -3,6 +3,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,6 +11,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -629,20 +631,70 @@ kill -KILL "$PPID"
         expect(leftovers).toEqual([]);
       }, 15_000);
 
-      it("leaves an unrelated directory at the build path alone", async () => {
-        const path = snapshot + ".publish";
-        const userFile = join(path, "snapshot");
-        mkdirSync(path);
-        writeFileSync(userFile, "keep");
+      it("uses the filesystem parent for the build, lock and permanent reload", async () => {
+        const aliases = join(folder, "aliases");
+        const current = join(aliases, "current");
+        const release = join(folder, "release");
+        const other = join(aliases, "search.lcb-snap.bin.publish");
+        const saved = join(other, "snapshot");
+        mkdirSync(other, { recursive: true });
+        mkdirSync(release);
+        symlinkSync(release, current);
+        writeFileSync(saved, "keep");
+        await database.db.execute(sql`UPDATE search_publication SET full_revision = revision`);
         try {
-          await expect(publish()).rejects.toThrow(/in use/);
-          expect(readFileSync(userFile, "utf8")).toBe("keep");
-          expect(await state()).toEqual([
-            { revision: "8", full_revision: "7", published_revision: "7" },
-          ]);
+          const result = await publish("--out", `${current}/../search.lcb-snap.bin`);
+          const generation = checkedGeneration(snapshot);
+          expect(JSON.parse(result.stdout)).toMatchObject({ generation, refresh: "full" });
+          expect((await ask(socket, { op: "reload" })).generation).toBe(generation);
+          expect(readFileSync(saved, "utf8")).toBe("keep");
+          expect(readdirSync(other)).toEqual(["snapshot"]);
         } finally {
-          rmSync(path, { recursive: true, force: true });
+          rmSync(aliases, { recursive: true });
+          rmSync(release, { recursive: true });
         }
+      });
+
+      it("refuses a symlink in place of the snapshot", async () => {
+        const alias = join(folder, "alias");
+        symlinkSync(snapshot, alias);
+        const before = checkedGeneration(snapshot);
+        await expect(publish("--out", alias)).rejects.toThrow(/not a snapshot file/);
+        expect(checkedGeneration(snapshot)).toBe(before);
+        expect((await ask(socket, { op: "ping" })).generation).toBe(before);
+      });
+
+      it("retries after interrupted setup and cleanup without touching unrelated files", async () => {
+        const prefix = join(folder, ".search.lcb-snap.bin.publish-");
+        const empty = mkdtempSync(prefix);
+        const foreign = mkdtempSync(prefix);
+        const interrupted = mkdtempSync(prefix);
+        writeFileSync(join(foreign, "owner"), "different owner");
+        writeFileSync(join(foreign, "snapshot"), "keep");
+        linkSync(`${snapshot}.lock`, join(interrupted, "owner"));
+        mkdirSync(join(interrupted, "build"));
+        writeFileSync(join(interrupted, "build", "snapshot.lock"), "");
+        try {
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({ revision: "8" });
+          expect(existsSync(interrupted)).toBe(false);
+          expect(readdirSync(empty)).toEqual([]);
+          expect(readFileSync(join(foreign, "snapshot"), "utf8")).toBe("keep");
+        } finally {
+          for (const path of [empty, foreign, interrupted]) {
+            rmSync(path, { recursive: true, force: true });
+          }
+        }
+      });
+
+      it("will not acknowledge an unconfigured socket even when the daemon is live", async () => {
+        const before = checkedGeneration(snapshot);
+        vi.stubEnv("LCB_SEARCH_SOCKET", undefined);
+        await expect(publish()).rejects.toThrow(/LCB_SEARCH_SOCKET/);
+        expect(checkedGeneration(snapshot)).toBe(before);
+        expect((await ask(socket, { op: "ping" })).generation).toBe(before);
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "7" },
+        ]);
       });
 
       it("keeps the file and pending revision on a failed build or wrong socket", async () => {

@@ -21,10 +21,10 @@ Postgres sees the commit immediately. A running daemon serves its previous snaps
 
 ### Publish pending imports
 
-Run the publisher by hand as the daemon's operating system user. Only the owner can reload it. Use the database that feeds the running daemon and pass its snapshot file and serving socket. The command needs `flock` and a built `lcb-search`. If you set `LCB_SEARCH_SOCKET`, pass that exact value.
+Run the publisher by hand as the daemon's operating system user. Only the owner can reload it. Use the database that feeds the running daemon and pass its snapshot file and serving socket. The command needs `flock` and a built `lcb-search`. Load the same `LCB_SEARCH_SOCKET` setting as the site. The publisher refuses a missing setting or a different `--socket`.
 
 ```sh
-npm run searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
+npm run searchd:publish -- --out "$SNAPSHOT" --socket "$LCB_SEARCH_SOCKET"
 ```
 
 On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon, use the run's paths.
@@ -41,7 +41,7 @@ $V sql revisions 'SELECT revision, full_revision, published_revision FROM search
 - `idle` means no recorded changes remain. It makes no claim about earlier imports or the running daemon.
 - On failure, check the paths and daemon, then retry the same command. A second publisher exits with an error while the first runs. The import already committed. A reload can succeed before the publisher stops. You can retry without importing again.
 
-The publisher builds in a private directory named after the snapshot with `.publish` appended. It marks the directory with a hard link to the destination lock. If the publisher stops during a build, a retry can remove that interrupted build after taking the same lock. Leave the lock file in place. If the directory belongs to something else, the command stops. Check the output path before retrying.
+Each build gets a private directory beside the snapshot. Leave the destination lock file in place. On retry, the publisher takes that lock and removes interrupted builds marked with a hard link to it. A stop during setup or cleanup can leave an empty, unmarked directory. It does not block a retry.
 
 [Check the result in search](journeys.md#publish-stock). Until publication succeeds, the daemon can still show an old offer.
 
