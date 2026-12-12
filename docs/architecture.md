@@ -76,7 +76,7 @@ flowchart LR
 
 **External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
 
-**Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. Deploying behind Cloudflare on Vultr, scheduling production imports and testing recovery are planned work.
+**Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. Deployment behind Cloudflare on Vultr and scheduled production imports are planned work.
 
 ## 4. Stock ingestion (M4)
 
@@ -109,7 +109,9 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 **Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). The [request log](../src/lib/request-log.ts) keeps the time, route, status, duration and whether the answer was late. If an eligible click write fails or stores no row, the player still gets the redirect and the log adds `clickLost: true`. Search and shop URLs can contain coordinates. Check proxy logs before launch. Deck lists and Moxfield links travel in a POST body. A click keeps the shop, time, printing and page ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
 
-**Planned recovery.** Enable Vultr automatic backups and copy a nightly database export off the server. Test a restore before launch. Build the search snapshot from the restored database and check that search and shop links agree.
+**Recovery.** The [rehearsal](agents/server.md#rehearse-a-restore) restores a trusted export to a new database inside the box. The operator compares the saved records, rebuilds search and checks the public trip through the counted shop link. Ronny reviews the backup age, later changes and time to the first correct visit before any traffic switch.
+
+Vultr automatic backups, nightly off-server exports and a production restore test remain launch work.
 
 ## 7. Decisions
 

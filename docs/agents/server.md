@@ -123,3 +123,53 @@ if test -f "$capture"; then tail -2 "$capture"; fi
 [Find a card](journeys.md#find-a-card) from the delivery and check its price. [Follow its shop link](journeys.md#follow-a-shop-link) and verify the click. Stop at the redirect. After an accepted empty list, check that this shop no longer offers the withdrawn copies.
 
 Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.
+
+## Rehearse a restore
+
+Only the owner of the rootless box runs [recovery](../../deploy/check/recover.sh), as root inside that box. Use a trusted export you made here. PostgreSQL restores can run SQL as the database administrator. Checksums detect damage. They cannot authenticate a backup.
+
+### Prepare the copy
+
+Start with a disposable, migrated database named `rehearsal`. Use the offline catalogue, synthetic shops and made-up stock. Give one listed shop two priced copies of Lightning Bolt on one stock line. Keep the shop slug and the [public client's result](../../.agents/skills/verify-localcardboard/features/card-trip.md), including the picture, offer and exact subtotal. Check the original click.
+
+- Use PostgreSQL 18 with PostGIS and the matching client tools. Keep the cluster at `/srv/pgdata`. Use peer authentication on `/run/postgresql` at port 5432. The local `postgres` account creates the database and restores extensions.
+- Create an unprivileged `rehearsal` account and matching database login. It runs search and the site. Recovery grants reads, click inserts and [publication rights](database.md#publish-pending-imports) in the new database.
+- Build the production site and release daemon before starting the box. Provide Node 24 at `/usr/local/bin/node`, the checkout dependencies and zoneinfo. Keep port 3000 free. Stop imports, timers and traffic for the full builds. Allow space for the archive, another database, the PostgreSQL write-ahead log and two snapshots.
+
+### Export and recover
+
+Run these commands from the checkout. Pick a new backup name and a new database name on each attempt. Names take 1 to 24 lowercase letters or digits. Prefix only the database name with `recover_`.
+
+```sh
+B=deploy/check/box.sh
+$B exec '/checkout/deploy/check/recover.sh export morning'
+$B exec '/checkout/deploy/check/recover.sh restore morning recover_first'
+```
+
+The archive and manifest in `/srv/recovery/backup_morning` share one database snapshot. Save the export time in UTC, checksums, counts and ordered record digests. To prove the boundary, change a price and add a click on the disposable source between the commands. Record both changes. The restore needs only the saved backup and the matching checkout.
+
+Read the reported backup age in seconds. Later changes need separate reconciliation. Recovery checks the archive and the exact migrations before it creates the database. It compares the restored shops, printings, stock lines, arrivals and clicks before starting search. It then builds a new snapshot and [publishes](database.md#publish-pending-imports) it in the quiet window. The site runs on loopback with fallback off. Its health check must confirm the published generation.
+
+### Check the visit
+
+Use the shop slug you saved. These commands assume `recover_first` and the example slug `rehearsal-1`.
+
+```sh
+$B exec 'runuser -u rehearsal -- psql -XAt -d recover_first -c "SELECT count(*) FROM shop_click"'
+$B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1
+$B exec 'runuser -u rehearsal -- psql -XAt -d recover_first' <<'SQL'
+SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id
+FROM shop_click c JOIN shop s ON s.id = c.shop_id
+ORDER BY c.clicked_at DESC LIMIT 1;
+SQL
+```
+
+1. Match the original picture, printing switch, shop price, offered printing, warnings and two-copy subtotal. Check the 302 location. Never follow the redirect.
+2. Expect one new click on the recovered copy for that shop, page `card` and the first offer match's printing. Check that the source still has its later price and click. Read `/srv/recovery/recover_first/web.log` for failed requests or a lost click.
+3. Restart `p2-search-recover_first` and `p2-site-recover_first` inside the box. Check `/api/health` for `ok: true` and `searches: "daemon"`. Repeat the visit with the new starting count.
+
+On failure, keep traffic off. Inspect the failed step and the unit logs. Stop any remaining units for that attempt. Leave its files and database alone. Retry the same good export with a fresh name such as `recover_second`. A damaged or incompatible export needs a known good backup and its matching checkout.
+
+Run the [failure and retry tests](../../deploy/check/test-recovery.sh) in a separate fresh box with the same setup. Run `$B exec /checkout/deploy/check/test-recovery.sh` and repeat the visit on `recover_retry`. Use `$B down` after each rehearsal, including a failed one. This removes every copy, archive and service in the box.
+
+The operator records the backup age, missing changes, recovery time, resource peaks and visit checks. Ronny reviews them before deciding whether to route traffic. The rehearsal changes no traffic and sets no production recovery target.
