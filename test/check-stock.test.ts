@@ -133,6 +133,25 @@ it("keeps an accepted delivery across upgrade without guessing when search publi
   expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
 });
 
+it("does not infer a failed save from overlapping attempts before publication tracking", async () => {
+  const delivery = "2026-11-01T10:00:00Z";
+  await importStockFile(database.db, downtown, file(delivery));
+  await database.rows(sql`UPDATE import_run SET search_revision = NULL,
+    started_at = '2026-11-01T10:01:00Z', finished_at = '2026-11-01T10:01:02Z'`);
+  await database.rows(sql`INSERT INTO import_run
+    (source, status, started_at, finished_at, file_updated_at, counts)
+    SELECT source, 'failed', '2026-11-01T10:01:01Z', '2026-11-01T10:01:03Z',
+      '2026-11-01T09:59:00Z', '{}' FROM import_run`);
+
+  expect(await check()).toMatchObject({ issue: "unconfirmed", receivedAt: new Date(delivery) });
+  await importStockFile(database.db, downtown, file(delivery));
+  expect((await check()).issue).toBe("unconfirmed");
+
+  await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z", "broken"));
+  expect((await check()).issue).toBe("failed-save");
+  expect(events()).toMatchObject([{ event: "alert", issue: "unconfirmed" }]);
+});
+
 it("waits for a running import, then records a failed refresh and its recovery once", async () => {
   await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
   await publish("a");
