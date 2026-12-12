@@ -89,6 +89,20 @@ if wait "$attempt"; then exit 1; fi
 reject test recover_partial
 [[ $(sql recover_partial -c 'SELECT current_database()') == recover_partial ]]
 
+(
+  cat >"$root/incomplete-transfer" <<'CURL'
+#!/bin/sh
+/usr/bin/curl "$@" && exit 18
+CURL
+  chmod 755 "$root/incomplete-transfer"
+  ln -sT "$root/incomplete-transfer" /usr/local/bin/curl
+  trap 'rm /usr/local/bin/curl' EXIT
+  reject test recover_transport
+  node -e 'const h = JSON.parse(require("fs").readFileSync(0))
+    if (!h.ok || h.searches !== "daemon") process.exit(1)' <"$root/recover_transport/health"
+  if systemctl is-active --quiet lcb-site-recover_transport lcb-search-recover_transport; then exit 1; fi
+)
+
 export PGDATABASE=rehearsal PGPORT=1 DATABASE_URL=postgresql:///rehearsal
 export LCB_SEARCH_SNAPSHOT=$root/recover_stale/search/db.bin LCB_SEARCH_SOCKET=$root/recover_stale/search/db.sock
 export http_proxy=http://127.0.0.1:1 no_proxy=''

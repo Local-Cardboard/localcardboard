@@ -201,7 +201,7 @@ $B exec '/checkout/deploy/check/recover.sh export morning'
 
 The archive and manifest in `/srv/recovery/backup_morning` share one database snapshot. Save the export time in UTC, checksums, counts and ordered record digests. The box owner takes control of the directory once Postgres finishes writing.
 
-Set `STOCK` on the host to a [newer list](database.md#shops-and-stock) with a different price for the same two copies. Record the new price and click. Stop the source site and imports. Keep port 3000 free.
+Set `STOCK` on the host to a [stock list](database.md#shops-and-stock) with a different price for the same two copies. Its modification time must be later than the last file loaded for this shop. The importer skips an older file or one with the same time, even if its contents changed.
 
 ```bash
 $B put "$STOCK" /srv/later.json
@@ -211,6 +211,8 @@ $B exec 'cd /checkout && chmod 644 /srv/later.json && runuser -u rehearsal -- en
 check_card_visit rehearsal
 $B exec 'systemctl stop lcb-source'
 ```
+
+Check that `offer.currentPrice` matches the new list and differs from the original visit. Stop the rehearsal if the price stayed the same. A new click alone cannot prove the import worked. Save both visits and keep imports stopped and port 3000 free.
 
 Use a fresh target name starting with `recover_` followed by 1 to 24 lowercase letters or digits. If any command fails, stop and inspect the failed attempt.
 
