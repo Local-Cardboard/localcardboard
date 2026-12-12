@@ -12,7 +12,7 @@ export interface HealthEntry {
 export interface HealthCheck {
   name: string;
   unusedWhenPostgresDown: boolean;
-  run(): Promise<HealthEntry[]>;
+  run(setPendingStatus: (status: HealthEntry["status"]) => void): Promise<HealthEntry[]>;
 }
 
 export interface HealthReport {
@@ -36,7 +36,7 @@ interface HealthOptions {
   wait?: Wait;
 }
 
-// Every check runs under this one limit. A check still waiting then counts as failed.
+// Every check runs under this one limit.
 export const HEALTH_LIMIT_MS = 2_000;
 // One answer is kept this long and shared between callers.
 const KEEP_MS = 5_000;
@@ -66,10 +66,10 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
   });
   const results = await Promise.all(
     checks.map(async (check) => {
-      const failed: HealthEntry[] = [{ name: check.name, status: "failed" }];
-      // A check that throws before it returns a promise fails alone, not the whole answer.
-      const ran = new Promise<HealthEntry[]>((resolve) => resolve(check.run())).catch(() => failed);
-      return Promise.race([ran, limit.then(() => failed)]);
+      let pending: HealthEntry["status"] = "failed";
+      const unfinished = (): HealthEntry[] => [{ name: check.name, status: pending }];
+      const run = async () => check.run((status) => (pending = status));
+      return Promise.race([run().catch(unfinished), limit.then(unfinished)]);
     }),
   );
   stop.abort();

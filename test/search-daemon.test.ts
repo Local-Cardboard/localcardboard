@@ -570,6 +570,18 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
         ]);
       });
 
+      it("rejects the old generation when a previous publisher advances only the revision", async () => {
+        await database.db.execute(sql`UPDATE search_publication SET published_revision = 8`);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/publication/);
+        await expect(suggest(database.db, "sol ring")).rejects.toThrow(/publication/);
+        expect(JSON.parse((await publish()).stdout)).toMatchObject({
+          revision: "8",
+          refresh: "full",
+          pending: false,
+        });
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+      });
+
       it("holds a full build until allowed, then publishes stock automatically", async () => {
         vi.stubEnv("LCB_SEARCH_SNAPSHOT", snapshot);
         vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");

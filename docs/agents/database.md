@@ -25,6 +25,8 @@ Every import records what changed in the same transaction as its data. After a s
 
 ### Publish pending imports
 
+On upgrade, stop older publishers and migrate before starting the new site. Publish once in a quiet window to verify the generation. If an older command later advances the published revision alone, Postgres clears the old generation. The site treats the snapshot as stale until the current publisher confirms a new one.
+
 A publication error leaves the import committed and sets a failing exit code. Check the paths and start the daemon if needed. If the previous generation still matches and only stock or shops changed, replay the file. A full build stays held on an ordinary replay. Use the publisher in a quiet window to complete it. Its socket must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`.
 
 ```sh

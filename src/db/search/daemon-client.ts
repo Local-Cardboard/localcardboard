@@ -37,7 +37,7 @@ class StaleGeneration extends Error {
 
 export class DaemonUnavailable extends Error {}
 
-async function publishedGeneration(db: Db, deadline: number) {
+export async function publishedGeneration(db: Db, deadline: number) {
   const { revision, publishedRevision, generation } = searchPublication;
   const read = readsBefore(db, deadline);
   const [current] = await read((tx) =>
@@ -226,16 +226,9 @@ function daemonAt(socket: string): SearchDaemon {
   return daemon;
 }
 
-export async function daemonStatus(db: () => Db, waitMs: number) {
+export function daemonGeneration(waitMs: number) {
   const settings = getSearchDaemon();
-  if (!settings) return "unused";
-  const deadline = performance.now() + waitMs;
-  const live = await daemonAt(settings.socket).generation(waitMs);
-  try {
-    return live === (await publishedGeneration(db(), deadline)) ? "ok" : "stale";
-  } catch {
-    return "stale";
-  }
+  return settings && daemonAt(settings.socket).generation(waitMs);
 }
 
 // @internal

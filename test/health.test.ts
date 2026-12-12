@@ -108,24 +108,27 @@ function withNowherePool() {
 
 // A stand-in for a 1-connection pool that holds every read until released.
 function heldPool() {
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => (started = resolve));
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   const tx = { execute: () => Promise.resolve([]) };
   const db = {
     $client: { options: { max: 1 } },
     async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
+      started();
       await held;
       return work(tx);
     },
   };
-  return { db: db as unknown as Db, release };
+  return { db: db as unknown as Db, waiting, release };
 }
 
-const postgresOk: HealthCheck = {
+const postgresOk = {
   name: "postgres",
   unusedWhenPostgresDown: false,
   run: async () => [{ name: "postgres", status: "ok" }],
-};
+} satisfies HealthCheck;
 
 describe("GET /api/health", () => {
   it("answers 200, no-store and every check ok when Postgres and the daemon answer", async () => {
@@ -208,6 +211,36 @@ describe("GET /api/health", () => {
     } finally {
       await nowhere.close();
     }
+  });
+
+  it("reports a reachable daemon as stale while the publication read is blocked", async () => {
+    await withStandInDaemon(true, async () => {
+      const pool = heldPool();
+      const limit = heldLimit();
+      const health = createHealth({
+        checks: [postgresOk, daemonCheck(() => pool.db)],
+        wait: limit.wait,
+      });
+      try {
+        const answering = read(health);
+        await pool.waiting;
+        limit.reach();
+        expect(await answering).toMatchObject({
+          status: 200,
+          body: {
+            ok: false,
+            searches: "postgres",
+            checks: [
+              { name: "postgres", status: "ok" },
+              { name: "daemon", status: "stale" },
+            ],
+          },
+          late: true,
+        });
+      } finally {
+        pool.release();
+      }
+    });
   });
 
   it("answers 503 when a Postgres read is still waiting at the 2 s limit", async () => {
