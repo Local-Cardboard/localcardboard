@@ -46,8 +46,8 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 
 | Decision | Rule | What to check today |
 | --- | --- | --- |
-| [159](0159-rust-search-daemon.md) | Use a local Rust daemon. The proposed import change checks the published generation before each read. | [Publisher](../../src/db/publish-search.ts), [search client](../../src/db/search/daemon-client.ts) and [reload checks](../../.agents/skills/verify-localcardboard/features/search-daemon.md) |
-| [165](0165-record-pending-search-changes-with-the-import.md) | Record the required refresh in the transaction that changes search data. | [Concurrent saves and rollback](../../test/import-run.test.ts) and [unchanged card files](../../test/import-scryfall.test.ts). Automatic refresh is planned. |
+| [159](0159-rust-search-daemon.md) | Use a local Rust daemon. Check the published generation before each search and suggestion. | [Publisher](../../src/db/publish-search.ts), [search client](../../src/db/search/daemon-client.ts) and [reload checks](../../.agents/skills/verify-localcardboard/features/search-daemon.md) |
+| [165](0165-record-pending-search-changes-with-the-import.md) | Record the required refresh in the transaction that changes search data. | [Concurrent saves and rollback](../../test/import-run.test.ts) and [unchanged card files](../../test/import-scryfall.test.ts). See [159](0159-rust-search-daemon.md) for publication after commit. |
 | [160](0160-compact-autocomplete-index-and-weighted-scorer.md) | Use compact name indexes and weighted ranking. | [Candidates](../../src/db/search/suggest-candidates.ts), [ranking tests](../../test/suggest-rank.test.ts) and [daemon parity](../../test/search-daemon.test.ts) |
 | [138](0138-autocomplete-finds-names-through-gin-trigram-indexes.md) | Trigram candidates. **Replaced** by [160](0160-compact-autocomplete-index-and-weighted-scorer.md). | [Current candidates](../../src/db/search/suggest-candidates.ts) |
 | [154](0154-autocomplete-match-quality.md) | Original ranking rules. **Replaced** by [160](0160-compact-autocomplete-index-and-weighted-scorer.md). | [Current scorer](../../src/lib/search/suggest-rank.ts) |
