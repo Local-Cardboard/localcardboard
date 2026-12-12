@@ -1,7 +1,7 @@
 import { and, desc, eq, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
-import type { Db } from "./query";
+import { rows, type Db } from "./query";
 import { importRun, importStatus, searchPublication } from "./schema";
 import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
@@ -31,9 +31,11 @@ export async function lastSucceededCount(
 interface RunRecord {
   source: string;
   status: (typeof importStatus.enumValues)[number];
-  startedAt: Date;
+  // ISO 8601 text, so PostgreSQL's microseconds reach the row.
+  startedAt: string;
   fileUri?: string;
   fileUpdatedAt?: Date;
+  searchRevision?: bigint;
   counts: Record<string, unknown>;
   error?: string;
 }
@@ -107,11 +109,12 @@ export async function runImport<
   source: ImportSource<File, Counts, UnchangedCounts>,
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
-  const startedAt = new Date();
+  const requestedAt = new Date().toISOString();
+  let lockedAt: string | undefined;
   let file: SourceFile | undefined;
   const run = () => ({
     source: source.name,
-    startedAt,
+    startedAt: lockedAt ?? requestedAt,
     fileUri: file?.uri,
     fileUpdatedAt: file?.updatedAt,
   });
@@ -125,13 +128,17 @@ export async function runImport<
     db.transaction(async (tx) => {
       const { counts: saved, refresh } = await save(tx);
       const counts = withPeakMemory(saved);
-      await logRun(tx, { ...run(), status, counts });
-      if (refresh) await recordSearchChange(tx, refresh);
+      const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined;
+      await logRun(tx, { ...run(), status, counts, searchRevision });
       return counts;
     });
 
   async function load(db: Db, stage: Stager): Promise<RunOutcome<Counts, UnchangedCounts>> {
-    await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
+    const [locked] = await rows<{ at: string }>(
+      db,
+      sql`SELECT to_json(clock_timestamp()) AS at FROM pg_advisory_lock(${lockKey})`,
+    );
+    lockedAt = locked!.at;
     const found = await source.find((noted) => {
       file = noted;
     });
@@ -185,24 +192,30 @@ export async function runImport<
 }
 
 // The row lock lasts through commit, so each revision includes the changes before it (decision 165).
-async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<void> {
+async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigint> {
   const next = sql`${searchPublication.revision} + 1`;
-  await tx.execute(sql`
+  const [change] = await rows<{ revision: string }>(
+    tx,
+    sql`
     INSERT INTO ${searchPublication} (id, revision, full_revision)
     VALUES (1, 1, ${refresh === "full" ? 1 : 0})
     ON CONFLICT (id) DO UPDATE SET
       revision = ${next},
-      full_revision = ${refresh === "full" ? next : searchPublication.fullRevision}`);
+      full_revision = ${refresh === "full" ? next : searchPublication.fullRevision}
+    RETURNING revision::text`,
+  );
+  return BigInt(change!.revision);
 }
 
 async function logRun(db: Db, run: RunRecord): Promise<void> {
   await db.insert(importRun).values({
     source: run.source,
     status: run.status,
-    startedAt: run.startedAt,
-    finishedAt: new Date(),
+    startedAt: sql`${run.startedAt}::timestamptz`,
+    finishedAt: sql`clock_timestamp()`,
     fileUri: run.fileUri ?? null,
     fileUpdatedAt: run.fileUpdatedAt ?? null,
+    searchRevision: run.searchRevision,
     counts: run.counts,
     error: run.error ?? null,
   });

@@ -54,3 +54,72 @@ $B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
 - systemd puts `/tmp` in memory inside the box, so a file unpacked there counts against the 4 GB. Unpack under `/srv`.
 - A change to the checkout after `up` may show in the box, but the overlay does not promise it. Build the site and the search daemon on this machine before `up`, and send later files in with `put`.
 - The image sets no `LANG`. A Vultr image may differ.
+
+## Rehearse a missed stock delivery
+
+The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. They serve one synthetic shop, `rehearsal-tulsa`. There is no external alert destination.
+
+Use a box with a migrated copy, the listed synthetic shop, zoneinfo and a [verified search daemon](database.md#publish-pending-imports). The `rehearsal` account runs both commands. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, access to the stock file and ownership of the daemon and snapshot.
+
+1. Create `/srv/stock/target` inside the box as a root-only systemd environment file. Set `DATABASE_URL`, `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` to this copy's settings. The timers discard `LCB_SEARCH_FULL_BUILD`.
+2. Put the saved fixture at `/srv/stock/rehearsal-tulsa.json`. Use `cp -p` to keep its modified time. Omit the file to rehearse a missed delivery.
+3. Run these commands inside the box. Set the first date you expect a delivery in Tulsa.
+
+```sh
+cd /checkout
+deploy/check/schedule-stock.sh 2026-12-11
+systemctl list-timers 'lcb-*'
+systemctl start lcb-check-rehearsal-tulsa.service
+journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5
+capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
+if test -f "$capture"; then tail -2 "$capture"; fi
+```
+
+The import runs daily at 6 am in America/Chicago. The [check](../../deploy/check/check-stock.ts) runs separately at one minute past the hour and every five minutes after that. The date sets the first deadline for a missing delivery. Both timers start immediately. A rejected file or an unconfirmed save can raise an alert before the first deadline.
+
+At 6 am the shop needs an accepted list dated since local midnight. A late delivery counts for its own day. An accepted empty list counts.
+
+Each check reports the source and four times in UTC.
+
+| Field | Meaning |
+| --- | --- |
+| `attemptedAt` | Time the latest recorded attempt took the source lock. If it never did, the process start time. |
+| `receivedAt` | Modified time of the latest accepted stock file. |
+| `savedAt` | When the importer saved that delivery. |
+| `publishedAt` | When search confirmed the last published save. A newer save may still be waiting. |
+
+An unchanged file keeps the delivery and save times. Retrying it can confirm a pending publication. The local file appears on the first alert. It records one alert per incident and one recovery, even across restarts. Check the latest journal entry after every retry. The cause can change while the incident stays open.
+
+The check reports a rejected file first, then a missed delivery. Only a current delivery with no later rejection can get time to finish publishing. For a pending revision the check reads the state of `lcb-import-rehearsal-tulsa.service`. The service state alone cannot identify the revision it tried to publish.
+
+Before reporting a stopped or failed import, the check reads the delivery again. If a newer save replaced it, the check tries once more with that revision. If the save changes again during the retry, the check fails and leaves the local file alone. Run the check again when the import finishes.
+
+| Issue | What to do |
+| --- | --- |
+| `failed-save` | Check the rejected file and its date. Supply a valid delivery newer than the last accepted one. |
+| `missed` | Check the timer and the file's date. Supply the missing delivery. |
+| `publishing` | The service is running and the pending save is under five minutes old. Check again after the service finishes. The local file stays unchanged. |
+| `failed-refresh` | The service failed and search has not confirmed the save. Check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). |
+| `unconfirmed` | Check the service state and the age of the pending save. |
+
+```sh
+systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result
+```
+
+`activating` means the import is running. If five minutes have passed since `savedAt`, check immediately for another publisher holding it up. An unchanged retry keeps the original `savedAt`. If the unit is inactive, retry the same file. If you cannot read its state, check access to systemd.
+
+A save from before this migration has no recorded revision. The check preserves the accepted delivery time. It reports a rejected file only if that attempt started after the save finished. Overlapping records leave publication unconfirmed. An unchanged retry cannot establish the old publication time. Supply the next genuine delivery.
+
+Retry through the systemd service below. Running the importer directly does not reset the service state. If it still says `failed`, the check can report a false `failed-refresh` while the retry publishes. Starting an active service again does not run a second copy.
+
+```sh
+systemctl start lcb-import-rehearsal-tulsa.service
+systemctl start lcb-check-rehearsal-tulsa.service
+journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5
+capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
+if test -f "$capture"; then tail -2 "$capture"; fi
+```
+
+[Find a card](journeys.md#find-a-card) from the delivery and check its price. [Follow its shop link](journeys.md#follow-a-shop-link) and verify the click. Stop at the redirect. After an accepted empty list, check that this shop no longer offers the withdrawn copies.
+
+Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.
