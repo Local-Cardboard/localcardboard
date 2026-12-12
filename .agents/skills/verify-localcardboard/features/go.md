@@ -11,6 +11,7 @@ A player who follows a shop link goes through `/api/go?shop=<slug>`. The site an
 - `go-not-counted` forwards a crawler, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`), a Next.js router fetch (`RSC: 1`) and a `HEAD` request, and counts none of them.
 - `go-unknown` answers an unknown or unlisted slug, or one with a NUL byte (`%00`), with `404` and `cache-control: no-store`, and counts nothing.
 - `go-path` gives each shop in `/api/shops` a `goPath`, `/api/go?shop=<slug>`.
+- `go-during-search` forwards the player in under one second and counts one click while both Postgres searches wait for stock.
 
 ## How to get to it (user POV)
 
@@ -36,9 +37,29 @@ Preconditions:
 - **goPath.** Run `$V run shops -- curl -s 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso`.
 - **Log.** Run `grep -c '"route":"/api/go"' <run folder>/web.log`. Expect the number of requests sent to `/api/go`. Run `grep -c 'shop=' <run folder>/web.log`. Expect 0.
 
+**While searches wait.** Start from `$V launch --daemon --web` and `$V web prod` for this check. Use a copy with synthetic Lightning Bolt stock at Board Wipe. Stop the daemon after reading the production URL. Keep the default fallback.
+
+```sh
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+(
+  set -e
+  $V daemon stop
+  trap '$V daemon start' EXIT
+  $V run go-during-search -- node deploy/check/blocked-search.mjs "$BASE"
+  $V sql last 'SELECT count(*) OVER (), slug, page, scryfall_id FROM shop_click JOIN shop ON shop.id = shop_click.shop_id ORDER BY clicked_at DESC LIMIT 1'
+)
+```
+
+Expect the same two waiting sessions before and after the 302 to `https://boardwipe.com/`. Check that the click count rose by one. The last click should match the probe's shop, page and printing. All four searches for `bolt` should finish after the lock lifts. Check `web.log` for the Postgres fallback warning and no `"clickLost":true`.
+
+**Under load.** Use the [rehearsal box](../../../../docs/agents/server.md) with a production site on port 3000. The probe reads the box's `rehearsal` database as its `rehearsal` user and the site's request log at `/srv/logs/web.log`. Use the same stock and deck for each run. Run `deploy/check/mixed-load.sh <synthetic-deck-file>` once with the daemon answering and once with it stopped. The file needs 1,000 distinct names, one `1 <name>` per line.
+
+The first output line saves the deck and queries. The probe checks each answer against the idle site. For 20 seconds it sends 80 deck checks, 60 searches and two shop links per second. Expect 40 correct redirects under one second, 40 matching clicks, no lost clicks and no deck timeouts. Count busy decks and timed-out searches separately.
+
 ## Gotchas
 
 - A query that names `from` or `printing` twice keeps the first. Replace `from=search`, never add a second `from`.
-- Each step writes a click row. Run `$V cleanup` and launch again for a run with no clicks.
+- Use only synthetic decks. The load probe prints the entire deck.
+- Run `$V cleanup` and launch again for a run with no clicks.
 - A shop's website is from the shop file on Dec 10, 2026. Read `data/shops.json` when a step needs an exact value.
 - Time the route only on the production site. The dev site compiles the route on its first request, and its own request log prints the query string into `web.log`.

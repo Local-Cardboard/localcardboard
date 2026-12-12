@@ -3,9 +3,11 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/deck/route";
 import { GET } from "@/app/api/go/route";
+import { GET as search } from "@/app/api/search/route";
 import { GET as listShops } from "@/app/api/shops/route";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore } from "@/db/query";
+import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { getDatabaseUrl } from "@/lib/env";
@@ -18,9 +20,10 @@ import {
   type TestDatabase,
 } from "./db";
 import { DECK_LINK, startMoxfieldStandIn } from "./moxfield-stand-in";
-import { loadPrintings, searchLines, testShops } from "./search-fixtures";
+import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const BOLT = printingId("Lightning Bolt", "lea");
 // The deck route lets in this many checks at once (SLOTS in src/lib/deck/deck-endpoint.ts).
 const LINE = 16;
 
@@ -33,6 +36,7 @@ beforeAll(async () => {
   const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
   await loadShops(database.db, shops);
   await loadPrintings(database, searchLines);
+  await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT }]);
 });
 
 beforeEach(async () => {
@@ -41,10 +45,12 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 afterAll(async () => {
+  closeSearchDaemons();
   await closeDbs();
   await database.close();
 });
@@ -58,13 +64,6 @@ const deckPost = () =>
     }),
   );
 
-const shopLink = () =>
-  GET(
-    new Request("http://127.0.0.1/api/go?shop=test-downtown&from=deck", {
-      headers: { "User-Agent": BROWSER },
-    }),
-  );
-
 async function waiting(on: "Lock" | "Timeout"): Promise<number> {
   const [found] = await database.rows<{ n: number }>(
     sql`SELECT count(*)::int AS n FROM pg_stat_activity
@@ -73,17 +72,21 @@ async function waiting(on: "Lock" | "Timeout"): Promise<number> {
   return found!.n;
 }
 
-async function expectForwardedAndCounted(): Promise<void> {
+async function expectForwardedAndCounted(page: "deck" | "search" = "deck"): Promise<void> {
+  const url = `http://127.0.0.1/api/go?shop=test-downtown&from=${page}&printing=${BOLT}`;
   const started = performance.now();
-  const forwarded = await shopLink();
+  const forwarded = await GET(new Request(url, { headers: { "User-Agent": BROWSER } }));
   expect(forwarded.status).toBe(302);
   expect(performance.now() - started).toBeLessThan(1_000);
   expect(forwarded.headers.get("Location")).toBe("https://test-downtown.example/");
-  expect(await database.rows(sql`SELECT count(*)::int AS n FROM shop_click`)).toEqual([{ n: 1 }]);
+  expect(
+    await database.rows(sql`SELECT slug, page, scryfall_id FROM shop_click
+      JOIN shop ON shop.id = shop_click.shop_id`),
+  ).toEqual([{ slug: "test-downtown", page, scryfall_id: BOLT }]);
 }
 
 async function whileBlocked(
-  table: "card_set" | "stock_arrival",
+  table: "card_set" | "stock_arrival" | "stock_line",
   requests: () => Promise<Response>[],
   check: () => Promise<void>,
 ) {
@@ -104,9 +107,29 @@ async function whileBlocked(
     answers = await Promise.all(pending);
   }
   expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(200));
+  return answers;
 }
 
 describe.runIf(hasRealPostgres)("independent database pools", () => {
+  it("forwards and counts a click while both Postgres searches wait for stock", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-pools-nobody-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bolt = () => search(new Request("http://127.0.0.1/api/search?q=bolt"));
+    const answers = await whileBlocked(
+      "stock_line",
+      () => Array.from({ length: 4 }, bolt),
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        await expectForwardedAndCounted("search");
+        expect(await waiting("Lock")).toBe(2);
+      },
+    );
+    for (const answer of answers) {
+      expect(await answer.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
+    }
+  });
+
   it("forwards and counts a click while three shop lists wait for stock arrivals", async () => {
     const shops = () => listShops(new Request("http://127.0.0.1/api/shops"));
     await whileBlocked(
@@ -148,7 +171,6 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     } finally {
       await link;
       resetMoxfieldGate();
-      vi.unstubAllEnvs();
       await standIn.close();
       await database.rows(sql`TRUNCATE moxfield_pace`);
     }
@@ -186,10 +208,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
 describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () => {
   // getDb keeps the pools it opens. Open them again on the URL under test.
   beforeEach(closeDbs);
-  afterEach(async () => {
-    await closeDbs();
-    vi.unstubAllEnvs();
-  });
+  afterEach(closeDbs);
 
   it("still shows each pool's own name in pg_stat_activity, and keeps the URL's other settings", async () => {
     const url = getDatabaseUrl();
