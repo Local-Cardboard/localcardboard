@@ -538,6 +538,53 @@ describe("dev card asset server", () => {
     });
   });
 
+  it.each([
+    ["name=Shock", "limit=1&name=%20Shock%20"],
+    ["q=is:transform", "page=1&limit=10&q=is:transform"],
+    [`id=${SHOCK_ID}`, `id=${SHOCK_ID.toUpperCase()}`],
+    ["set=lea&number=161", "number=161&set=LEA"],
+  ])("shares only simultaneous lookups for %s, including HEAD", async (query, variant) => {
+    const handle = makeHandler();
+    const ask = (params: string, method = "GET") =>
+      handle(new Request(`http://127.0.0.1/printings?${params}`, { method }));
+    const execute = vi.spyOn(database.db, "execute");
+    const transaction = vi.spyOn(database.db, "transaction");
+    const calls = () => execute.mock.calls.length + transaction.mock.calls.length;
+    try {
+      const first = await ask(query);
+      expect(first.status).toBe(200);
+      const body = await first.text();
+      const single = calls();
+      expect(single).toBeGreaterThan(0);
+      const [head, ...gets] = await Promise.all([
+        ask(variant, "HEAD"),
+        ...Array.from({ length: 20 }, () => ask(query)),
+      ]);
+      expect(calls()).toBe(single * 2);
+      expect(await head.text()).toBe("");
+      for (const response of gets) expect(await response.text()).toBe(body);
+    } finally {
+      execute.mockRestore();
+      transaction.mockRestore();
+    }
+  });
+
+  it("allows a fresh lookup after a shared database failure", async () => {
+    const handle = makeHandler();
+    const ask = () => handle(new Request("http://127.0.0.1/printings?name=Shock"));
+    const execute = vi.spyOn(database.db, "execute").mockRejectedValueOnce(new Error("offline"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failed = await Promise.all([ask(), ask()]);
+      expect(failed.map((r) => r.status)).toEqual([500, 500]);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(await (await ask()).json()).toMatchObject({ count: 1 });
+    } finally {
+      execute.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
   it("returns every printing across search pages and explains ignored search words", async () => {
     const handle = makeHandler();
     const page = async (n: number) => {
@@ -549,8 +596,7 @@ describe("dev card asset server", () => {
       const res = await handle(new Request(`http://127.0.0.1/printings?${params}`));
       return readJson<{ printings: DevPrinting[] }>(res);
     };
-    const first = await page(1);
-    const second = await page(2);
+    const [first, second] = await Promise.all([page(1), page(2)]);
     expect([...first.printings, ...second.printings].map((p) => p.scryfallId).sort()).toEqual(
       [BOLT_LEA_ID, BOLT_M11_ID].sort(),
     );

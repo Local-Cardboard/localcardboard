@@ -12,6 +12,7 @@ import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { getDatabaseUrl } from "@/lib/env";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
+import { createDevAssetsHandler } from "@/tools/dev-assets";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -111,6 +112,31 @@ async function whileBlocked(
 }
 
 describe.runIf(hasRealPostgres)("independent database pools", () => {
+  it("reads a dev printing by id and name while two different searches wait for stock", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const handle = createDevAssetsHandler({
+      db: getDb(),
+      searchDb: getDb("search"),
+      nameDb: getDb("suggest"),
+      createClient: () => {
+        throw new Error("unexpected network call");
+      },
+    });
+    const ask = (params: string) => handle(new Request(`http://127.0.0.1/printings?${params}`));
+    await whileBlocked(
+      "stock_line",
+      () => [ask("q=bolt"), ask("q=shock")],
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        const printing = await ask(`id=${BOLT}`);
+        expect(await printing.json()).toMatchObject({ printings: [{ scryfallId: BOLT }] });
+        const byName = await ask("name=Lightning+Bolt");
+        expect(await byName.json()).toMatchObject({ printings: [{ name: "Lightning Bolt" }] });
+        expect(await waiting("Lock")).toBe(2);
+      },
+    );
+  });
+
   it("forwards and counts a click while both Postgres searches wait for stock", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-pools-nobody-${process.pid}`);
     vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");

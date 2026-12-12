@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
-import { getDb } from "@/db/client";
+import { closeDbs, getDb } from "@/db/client";
 import { commandArgs } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
@@ -98,10 +98,11 @@ function main() {
   const port = parsePort(values.port);
   const cacheDir = values["cache-dir"];
   const rulingsCacheDir = values["rulings-cache-dir"];
-  const db = getDb();
   const server = createDevAssetsServer(
     createDevAssetsHandler({
-      db,
+      db: getDb(),
+      searchDb: getDb("search"),
+      nameDb: getDb("suggest"),
       createClient: (options) =>
         createHttpClient({
           ...options,
@@ -123,7 +124,7 @@ function main() {
     }
     shutdownAt = now;
     server.close(() => {
-      void db.$client.end().finally(() => {
+      void closeDbs().finally(() => {
         process.exit(0);
       });
     });

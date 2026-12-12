@@ -52,6 +52,8 @@ export type DevPrinting = ReturnType<typeof devPrinting>;
 
 export interface DevAssetsOptions {
   db: Db;
+  searchDb?: Db;
+  nameDb?: Db;
   createClient: (options: Pick<HttpClientOptions, "beforeScryfallConnect">) => HttpClient;
   cacheDir?: string;
   rulingsCacheDir?: string;
@@ -145,8 +147,7 @@ function foldedNameText(value: string): string {
 
 async function findPrintingsByName(
   db: Db,
-  input: string,
-  limit: number,
+  { name: input, folded, limit }: NameQuery,
 ): Promise<{ total: number; ids: string[] }> {
   const name = straightQuoteMarks(input.normalize("NFC")).replace(/\s+/g, " ");
   const asFaces = name.replace(/\s*\/{1,2}\s*/g, " // ");
@@ -154,9 +155,6 @@ async function findPrintingsByName(
     sql`${cardPrinting.name} ILIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE '\\'`;
   const matches =
     name === asFaces ? contains(name) : sql`(${contains(name)} OR ${contains(asFaces)})`;
-  const folded = foldedNameText(name);
-  const foldedFilter =
-    folded.length >= 3 ? sql` AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`}` : sql``;
   const found = await rows<{ scryfall_id: string; total: number }>(
     db,
     sql`
@@ -178,7 +176,7 @@ async function findPrintingsByName(
             ${cardPrinting.lang} = 'en' AS english,
             ${cardPrinting.releasedAt} AS released_at
           FROM ${cardPrinting}
-          WHERE ${isShown}${foldedFilter} AND ${matches}
+          WHERE ${isShown} AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`} AND ${matches}
         ) printing
         ORDER BY card_key, closeness, extra, english DESC, released_at DESC, scryfall_id
       )
@@ -231,6 +229,53 @@ function devPrinting({ card, printing, faces }: CardDetails, data: StoredPrintin
 
 function printingList(printings: DevPrinting[], total = printings.length) {
   return { total, count: printings.length, printings };
+}
+
+type NameQuery = { name: string; folded: string; limit: number };
+
+type PrintingQuery =
+  | { ids: string[] }
+  | { setCode: string; collectorNumber: string }
+  | NameQuery
+  | { q: string; limit: number; page: number };
+
+function parsePrintingsQuery(params: URLSearchParams): PrintingQuery | { error: string } {
+  for (const [key, value] of params) {
+    if (!isStorableText(value))
+      return { error: `${key} can't hold a NUL character or a lone surrogate` };
+  }
+  const id = params.get("id")?.trim();
+  const set = params.get("set")?.trim();
+  const number = params.get("number")?.trim();
+  const name = params.get("name")?.trim();
+  const q = params.get("q")?.trim();
+
+  if (params.has("page") && (!q || id || set || number || name))
+    return { error: "Use page with q only" };
+  if (id) {
+    if (!isScryfallId(id)) return { error: "id must be a Scryfall UUID" };
+    return { ids: [id.toLowerCase()] };
+  }
+  if (set || number) {
+    if (!set || !number) return { error: "set and number must be given together" };
+    return { setCode: set.toLowerCase(), collectorNumber: number };
+  }
+  const limit = readNumber(
+    params,
+    "limit",
+    name ? DEFAULT_NAME_LIMIT : DEFAULT_SEARCH_LIMIT,
+    MAX_LIMIT,
+  );
+  if (typeof limit !== "number") return limit;
+  if (name) return { name, folded: foldedNameText(name), limit };
+  if (!q) return { error: "Give one of: name, q, id, or set + number" };
+  const page = readNumber(params, "page", 1, Math.floor(Number.MAX_SAFE_INTEGER / limit));
+  if (typeof page !== "number") return page;
+  return { q, limit, page };
+}
+
+function printingReply(body: unknown, status = 200) {
+  return { status, body: JSON.stringify(body) };
 }
 
 function parseImagePath(
@@ -454,6 +499,8 @@ function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) 
 
 export function createDevAssetsHandler({
   db,
+  searchDb = db,
+  nameDb = searchDb,
   createClient,
   cacheDir,
   rulingsCacheDir,
@@ -489,77 +536,51 @@ export function createDevAssetsHandler({
     serialize: (rulings) => JSON.stringify(rulings),
   });
 
+  const pendingPrintings = new Map<string, ReturnType<typeof lookup>>();
+
+  async function lookup(query: PrintingQuery) {
+    if ("ids" in query || "setCode" in query) {
+      const printings = await readCardDetails(db, query, devPrinting);
+      return printingReply(printingList(printings));
+    }
+    if ("name" in query) {
+      // Substrings under three characters have no trigram for the folded name index.
+      const pool = query.folded.length >= 3 ? nameDb : searchDb;
+      const { total, ids } = await findPrintingsByName(pool, query);
+      const printings = await readCardDetails(pool, { ids }, devPrinting);
+      return printingReply(printingList(printings, total));
+    }
+    const result = await search(searchDb, {
+      text: query.q,
+      page: query.page,
+      pageSize: query.limit,
+      includeUnstocked: true,
+    });
+    if (!result.ok)
+      return printingReply({ error: result.message }, result.refusal === "timed-out" ? 503 : 400);
+    const ids = result.cards.map((card) => card.printing.scryfallId);
+    const printings = await readCardDetails(searchDb, { ids }, devPrinting);
+    return printingReply({
+      ...printingList(printings, result.total),
+      page: query.page,
+      warnings: result.warnings,
+    });
+  }
+
   async function handlePrintings(params: URLSearchParams): Promise<Response> {
-    for (const [key, value] of params) {
-      if (!isStorableText(value)) {
-        return jsonResponse(
-          { error: `${key} can't hold a NUL character or a lone surrogate` },
-          400,
-        );
-      }
+    const parsed = parsePrintingsQuery(params);
+    if ("error" in parsed) return jsonResponse(parsed, 400);
+    const key = JSON.stringify(parsed);
+    let pending = pendingPrintings.get(key);
+    if (!pending) {
+      pending = lookup(parsed).finally(() => pendingPrintings.delete(key));
+      pendingPrintings.set(key, pending);
     }
-    const id = params.get("id")?.trim();
-    const set = params.get("set")?.trim();
-    const number = params.get("number")?.trim();
-    const name = params.get("name")?.trim();
-    const q = params.get("q")?.trim();
-
-    if (params.has("page") && (!q || id || set || number || name)) {
-      return jsonResponse({ error: "Use page with q only" }, 400);
-    }
-    if (id) {
-      if (!isScryfallId(id)) return jsonResponse({ error: `id must be a Scryfall UUID` }, 400);
-      const printings = await readCardDetails(db, { ids: [id] }, devPrinting);
-      return jsonResponse(printingList(printings));
-    }
-
-    if (set || number) {
-      if (!set || !number) {
-        return jsonResponse({ error: "set and number must be given together" }, 400);
-      }
-      const printings = await readCardDetails(
-        db,
-        { setCode: set, collectorNumber: number },
-        devPrinting,
-      );
-      return jsonResponse(printingList(printings));
-    }
-
-    const limit = readNumber(
-      params,
-      "limit",
-      name ? DEFAULT_NAME_LIMIT : DEFAULT_SEARCH_LIMIT,
-      MAX_LIMIT,
-    );
-    if (typeof limit !== "number") return jsonResponse(limit, 400);
-    if (name) {
-      const { total, ids } = await findPrintingsByName(db, name, limit);
-      const printings = await readCardDetails(db, { ids }, devPrinting);
-      return jsonResponse(printingList(printings, total));
-    }
-
-    if (q) {
-      const page = readNumber(params, "page", 1, Math.floor(Number.MAX_SAFE_INTEGER / limit));
-      if (typeof page !== "number") return jsonResponse(page, 400);
-      const result = await search(db, {
-        text: q,
-        page,
-        pageSize: limit,
-        includeUnstocked: true,
-      });
-      if (!result.ok) {
-        return jsonResponse({ error: result.message }, result.refusal === "timed-out" ? 503 : 400);
-      }
-      const ids = result.cards.map((card) => card.printing.scryfallId);
-      const printings = await readCardDetails(db, { ids }, devPrinting);
-      return jsonResponse({
-        ...printingList(printings, result.total),
-        page,
-        warnings: result.warnings,
-      });
-    }
-
-    return jsonResponse({ error: "Give one of: name, q, id, or set + number" }, 400);
+    const { body, status } = await pending;
+    return new Response(body, {
+      status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
   }
 
   async function handleImage(pathname: string, ifNoneMatch: string | null): Promise<Response> {
