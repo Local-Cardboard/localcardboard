@@ -43,16 +43,53 @@ export interface PrintingShop {
   distanceMiles?: number;
   openNow: "open" | "closed" | "unknown";
   goPath: string;
-  lines: {
-    finish: "nonfoil" | "foil" | "etched";
-    condition: "near_mint" | "lightly_played" | "moderately_played" | "heavily_played" | "damaged";
-    language: string;
-    inStock: true;
-    quantity: number | null;
-    shopPrice: string | null;
-    lastUpdated: string;
-  }[];
+  lines: StockLine[];
 }
+
+interface StockLine {
+  finish: "nonfoil" | "foil" | "etched";
+  condition: "near_mint" | "lightly_played" | "moderately_played" | "heavily_played" | "damaged";
+  language: string;
+  inStock: true;
+  quantity: number | null;
+  shopPrice: string | null;
+  lastUpdated: string;
+}
+
+interface SearchWarning {
+  text: string;
+  kind:
+    | "no-data"
+    | "unknown"
+    | "invalid"
+    | "replaced"
+    | "skipped"
+    | "no-such-shop"
+    | "outside-area";
+  reason: string;
+  span: { start: number; end: number };
+}
+
+export interface OfferMatch extends StockLine {
+  scryfallId: string;
+  setCode: string;
+  collectorNumber: string;
+  shopPrice: string;
+}
+
+export type ShopOffer = {
+  shop: string;
+  previousPrice: string;
+  warnings: SearchWarning[];
+} & (
+  | {
+      status: "unchanged" | "changed";
+      currentPrice: string;
+      goPath: string;
+      matches: [OfferMatch, ...OfferMatch[]];
+    }
+  | { status: "unavailable"; currentPrice: null; matches: [] }
+);
 
 interface PrintingPage {
   coverage: StockCoverage;
@@ -104,7 +141,7 @@ export interface CardDetails {
 }
 
 export type CardResponse =
-  | ({ ok: true; shops: PrintingShop[] } & CardDetails & PrintingPage)
+  | ({ ok: true; shops: PrintingShop[]; offer?: ShopOffer } & CardDetails & PrintingPage)
   | ({
       ok: false;
       refusal: "printing-unavailable";
@@ -112,4 +149,20 @@ export type CardResponse =
       name: string;
       requestedPrintingId: string;
     } & PrintingPage)
+  | {
+      ok: false;
+      refusal: "search-refused";
+      search: {
+        ok: false;
+        refusal:
+          | "too-long"
+          | "nul-character"
+          | "empty"
+          | "all-ignored"
+          | "option-in-brackets"
+          | "unpaired-bracket";
+        message: string;
+        warnings: SearchWarning[];
+      };
+    }
   | { ok: false; refusal: "bad-request" | "invalid-cursor" | "not-found" | "busy" | "timed-out" };

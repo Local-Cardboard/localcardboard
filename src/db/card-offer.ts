@@ -1,0 +1,81 @@
+import { sql, type SQL } from "drizzle-orm";
+import type { OfferMatch, ShopOffer } from "@/lib/cards";
+import { goPath } from "./go-endpoint";
+import { marketPricesForSearch, printingMarketPrice } from "./prices";
+import { cardPrinting, digitalPrinting } from "./schema";
+import { isOfCard } from "./shown-printings";
+import {
+  picksByMarketPrice,
+  representativeColumns,
+  representativeOrder,
+} from "./search/representative";
+import { pricedStockRows } from "./stock";
+
+export interface OfferSelection {
+  shop: string;
+  previousPrice: string;
+  warnings: ShopOffer["warnings"];
+  condition: SQL;
+  result: SQL;
+  extras: SQL;
+  preference: string | undefined;
+}
+
+export function offerMatches(
+  { shop, condition, result, extras, preference }: OfferSelection,
+  key: string | SQL,
+  selected: SQL,
+): SQL {
+  const shopId = sql`(SELECT id FROM listed WHERE slug = ${shop})`;
+  const printings = sql`SELECT scryfall_id FROM ranked`;
+  const stock = pricedStockRows(printings, shopId);
+  const group = sql`(SELECT ${result} FROM ${cardPrinting}
+    WHERE ${cardPrinting.scryfallId} = ${selected})`;
+  const market = picksByMarketPrice(preference)
+    ? sql`, ${printingMarketPrice(cardPrinting.scryfallId)} AS market_price`
+    : sql``;
+  // Keep set-wide extras and preference checks outside the three local tables.
+  // Predicates such as cheapest:usd and prints>1 compare this card's printings.
+  return sql`(
+    WITH eligible AS MATERIALIZED (
+      SELECT copies.* FROM (${stock}) copies JOIN ${cardPrinting} USING (scryfall_id)
+      WHERE ${extras} AND ${result} = ${group}
+    ),
+    lowest AS (
+      WITH ${cardPrinting} AS NOT MATERIALIZED (
+        SELECT * FROM ${cardPrinting} WHERE ${isOfCard(key)}
+      ), ${digitalPrinting} AS NOT MATERIALIZED (
+        SELECT * FROM ${digitalPrinting} WHERE ${isOfCard(key, digitalPrinting)}
+      ), ${marketPricesForSearch(printings)}
+      SELECT stock_copy.* FROM eligible stock_copy
+      JOIN ${cardPrinting} USING (scryfall_id)
+      WHERE ${condition}
+      ORDER BY stock_copy.shop_price FETCH FIRST 1 ROW WITH TIES
+    ), matching AS (
+      SELECT lowest.*, ${representativeColumns}${market}
+      FROM lowest JOIN ${cardPrinting} USING (scryfall_id)
+    )
+    SELECT COALESCE(json_agg(json_build_object(
+      'scryfallId', scryfall_id, 'setCode', set_code, 'collectorNumber', collector_number,
+      'finish', finish, 'condition', condition, 'language', lang, 'quantity', quantity,
+      'inStock', in_stock, 'shopPrice', shop_price::text, 'lastUpdated', last_updated
+    ) ORDER BY ${representativeOrder(preference)}, scryfall_id, finish_order, condition_order, lang), '[]')
+    FROM matching
+  )`;
+}
+
+export function readOffer(
+  { shop, previousPrice, warnings }: OfferSelection,
+  [first, ...rest]: OfferMatch[],
+): ShopOffer {
+  const quote = { shop, previousPrice, warnings };
+  if (!first) return { ...quote, status: "unavailable", currentPrice: null, matches: [] };
+  const currentPrice = first.shopPrice;
+  return {
+    ...quote,
+    status: currentPrice === previousPrice ? "unchanged" : "changed",
+    currentPrice,
+    goPath: goPath(shop),
+    matches: [first, ...rest],
+  };
+}

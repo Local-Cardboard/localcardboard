@@ -184,6 +184,12 @@ export function mtgjsonDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
 }
 
+export function marketPricesForSearch(printings: SQL): SQL {
+  return sql`card_price AS NOT MATERIALIZED (
+    SELECT * FROM card_price WHERE scryfall_id = ANY(ARRAY(${printings}))
+  )`;
+}
+
 export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
   return sql`(SELECT price FROM card_price
     WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish})`;

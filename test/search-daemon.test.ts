@@ -22,6 +22,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerCard } from "@/db/card-endpoint";
 import { publishImports } from "@/db/publish-search";
 import type { Db } from "@/db/query";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
@@ -456,6 +457,46 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
     it.each(SEARCHES)("searches $text as Postgres does", async (request) => {
       const searched = await fromPostgres(() => search(database.db, request));
       expect(await search(database.db, request)).toEqual(searched);
+    });
+
+    it.each([
+      "sol ring is:nonfoil lang:en -shop:okc shopprice<3 unique:art",
+      "sol ring (is:foil or shop:downtown) unique:prints prefer:oldest",
+      "sol ring prints>0 kw:nonexistent",
+    ])("opens the matching copy from either search for %s", async (text) => {
+      const request = { text, area: tulsaArea };
+      const found = await search(database.db, request);
+      expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
+      if (!found.ok) throw new Error(found.refusal);
+      const card = found.cards[0]!;
+      const { slug, lowestShopPrice } = card.shops[0]!;
+      const params = new URLSearchParams({
+        q: text,
+        printing: card.printing.scryfallId,
+        shop: slug,
+        price: lowestShopPrice!,
+        place: "36.154,-95.9928",
+        miles: "10",
+      });
+      const { response } = await answerCard(
+        database.db,
+        new Request(`http://localhost/?${params}`),
+        {
+          cardKey: card.cardKey,
+        },
+      );
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        offer: {
+          status: "unchanged",
+          currentPrice: "2.50",
+          shop: "test-downtown",
+          warnings: found.warnings,
+          matches: [
+            { ...SOL_RING_STOCK, finish: "nonfoil", language: "en", condition: "near_mint" },
+          ],
+        },
+      });
     });
 
     async function expectSuggestsAsPostgres(text: string) {

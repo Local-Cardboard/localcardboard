@@ -1,7 +1,14 @@
 import { sql } from "drizzle-orm";
-import type { CardResponse, PrintingShop, PrintingSummary, StockCoverage } from "@/lib/cards";
+import type {
+  CardResponse,
+  OfferMatch,
+  PrintingShop,
+  PrintingSummary,
+  StockCoverage,
+} from "@/lib/cards";
 import { openAt, type StoredSchedule } from "@/lib/schedule";
 import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-details";
+import { offerMatches, readOffer, type OfferSelection } from "./card-offer";
 import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
 import { rows, type Db } from "./query";
@@ -15,6 +22,7 @@ export type CardSubject = { cardKey: string; printingId?: string } | { printingI
 
 interface PageOptions {
   area?: Area;
+  offer?: OfferSelection;
   cursor: string | null;
   pageSize: number;
   now: Date;
@@ -24,6 +32,7 @@ interface PageRow {
   schedules: ({ slug: string } & Pick<StoredSchedule, "timeZone" | "hours">)[];
   arrivals: string;
   lines: CardStockRow[];
+  matches: OfferMatch[];
   card_key: string;
   name: string;
   selected: PricedPrinting | null;
@@ -78,7 +87,7 @@ function isCardImage(url: string | null): boolean {
 export async function readCardPage(
   db: Db,
   subject: CardSubject,
-  { area, cursor, pageSize, now }: PageOptions,
+  { area, cursor, pageSize, now, offer }: PageOptions,
 ): Promise<CardResponse> {
   const key =
     "cardKey" in subject
@@ -101,6 +110,7 @@ export async function readCardPage(
       )`;
   const listed = sql`listed`;
   const stock = cardStockRows(sql`${cardPrinting.scryfallId} = ${selected}`, listed);
+  const matches = offer ? sql`${offerMatches(offer, key, selected)} AS matches,` : sql``;
   const [found] = await rows<PageRow>(
     db,
     sql`
@@ -117,6 +127,7 @@ export async function readCardPage(
         WHERE position > ${after} ORDER BY position LIMIT ${pageSize + 1}
       ), listed AS ${countedShops({ area })}
       SELECT first.card_key, first.name, ${pricedPrintingJson(selected)} AS selected,
+        ${matches}
         ${stockArrivals.json} AS arrivals,
         (SELECT COALESCE(json_agg(json_build_object(
           'slug', listed.slug, 'timeZone', ${shop.timeZone}, 'hours', ${shop.hours}
@@ -159,5 +170,11 @@ export async function readCardPage(
   details.printing.images = details.printing.images.filter(({ urls }) =>
     Object.values(urls).every(isCardImage),
   );
-  return { ok: true, ...details, ...page, shops: shopsWithCopies(found, now) };
+  return {
+    ok: true,
+    ...details,
+    ...page,
+    shops: shopsWithCopies(found, now),
+    ...(offer && { offer: readOffer(offer, found.matches) }),
+  };
 }

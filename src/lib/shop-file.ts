@@ -79,9 +79,11 @@ function isPlaceTimeZone(name: string): boolean {
   }
 }
 
+export const shopSlug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
 const shop = z
   .strictObject({
-    slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be lowercase words joined by hyphens"),
+    slug: z.string().regex(shopSlug, "must be lowercase words joined by hyphens"),
     name: text,
     street: text,
     city: text,
