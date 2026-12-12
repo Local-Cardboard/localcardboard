@@ -1,0 +1,236 @@
+import { sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { answerCard } from "@/db/card-endpoint";
+import { answerGo } from "@/db/go-endpoint";
+import { answerSearch } from "@/db/search/search-endpoint";
+import { answerSuggest } from "@/db/search/suggest-endpoint";
+import { loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
+import type { CardResponse } from "@/lib/cards";
+import { answerDeck, type deckAnswer } from "@/lib/deck/deck-endpoint";
+import { cardTrip } from "../docs/api/card-trip";
+import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
+import { importSnapshot, loadStock, setListLines, testShops } from "./search-fixtures";
+
+const site = "http://localhost";
+const shop = "test-midtown";
+const picture = syntheticId(1);
+const printing = syntheticId(2);
+const copy = { shop, scryfallId: printing, quantity: 2, shopPrice: "2.01" };
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  await resetScryfall(database);
+  await importSnapshot(database, {
+    sets: setListLines,
+    printings: [
+      syntheticPrinting(1, { collector_number: "1", released_at: "2022-01-01" }),
+      syntheticPrinting(2, { collector_number: "2", released_at: "2010-01-01", set: "lea" }),
+      syntheticPrinting(3, { collector_number: "3", released_at: "2024-01-01" }),
+    ],
+  });
+});
+afterAll(() => database.close());
+
+async function respond(request: Request) {
+  const { db } = database;
+  const url = new URL(request.url);
+  expect(url.origin).toBe(site);
+  const [, , route, id] = url.pathname.split("/");
+  if (route === "suggest") return answerSuggest(db, request);
+  if (route === "go") {
+    expect(request.redirect).toBe("manual");
+    return answerGo(db, request);
+  }
+  if (route === "deck") {
+    expect(await request.clone().json()).toEqual({
+      list: "2 Lightning Bolt (LEA) 2",
+      mode: "exact",
+      area: { place: { lat: 36.154, lng: -95.9928 }, miles: 30 },
+    });
+    return answerDeck(() => db, request);
+  }
+  expect(url.searchParams.get("place")).toBe("36.154,-95.9928");
+  expect(url.searchParams.get("miles")).toBe("30");
+  if (route === "search") return answerSearch(db, request);
+  if (route === "cards" && id) return answerCard(db, request, { cardKey: id });
+  if (route === "printings" && id) return answerCard(db, request, { printingId: id });
+  throw new Error(url.href);
+}
+
+beforeEach(async () => {
+  await resetShops(database);
+  await loadShops(database.db, testShops);
+  await loadStock(database, [
+    { shop: "test-downtown", scryfallId: picture, shopPrice: "0.99" },
+    copy,
+  ]);
+  const send: typeof fetch = async (input, init) =>
+    (await respond(new Request(input, init))).response;
+  vi.stubGlobal("fetch", send);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const clicks = () =>
+  database.rows(sql`
+  SELECT slug, page, scryfall_id FROM shop_click JOIN shop ON shop.id = shop_click.shop_id
+`);
+
+it("opens the picture and another printing, checks two copies and counts one visit for the match", async () => {
+  expect(await cardTrip(site, shop)).toMatchObject({
+    name: "Lightning Bolt",
+    picture,
+    other: syntheticId(3),
+    coverage: { status: "all-reported", countedShops: 2, shopsWithArrivals: 2 },
+    warnings: [],
+    offer: {
+      status: "unchanged",
+      shop,
+      goPath: "/api/go?shop=test-midtown",
+      currentPrice: "2.01",
+      matches: [{ scryfallId: printing, quantity: 2, shopPrice: "2.01", language: "en" }],
+    },
+    shopName: "Test Midtown Cards",
+    openNow: "unknown",
+    pricedSubtotalCents: "402",
+    step: "visit",
+    status: 302,
+    location: "https://example.com/",
+  });
+  expect(await clicks()).toEqual([{ slug: shop, page: "card", scryfall_id: printing }]);
+});
+
+it("keeps a refusal, an absent shop and a missing price distinct", async () => {
+  expect(await cardTrip(site, shop, "(")).toMatchObject({
+    step: "search",
+    ok: false,
+    refusal: "unpaired-bracket",
+    warnings: [{ kind: "skipped", text: "(" }],
+  });
+  expect(await cardTrip(site, "test-oklahoma-city")).toMatchObject({ step: "no-match" });
+  await loadStock(database, [{ ...copy, quantity: null, shopPrice: null }]);
+  expect(await cardTrip(site, shop)).toMatchObject({ step: "unpriced" });
+  expect(await clicks()).toEqual([]);
+});
+
+it("stops when the quoted shop price changes before the player opens it", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    const response = await send(url, init);
+    if (new URL(url).pathname === "/api/search") {
+      await loadStock(database, [{ ...copy, shopPrice: "3.00" }]);
+    }
+    return response;
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "price",
+    offer: { status: "changed", previousPrice: "2.01", currentPrice: "3.00" },
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it("keeps a missing arrival distinct from an empty report and a shop outside the area", async () => {
+  await resetShops(database);
+  expect(await cardTrip(site, shop)).toMatchObject({ coverage: { status: "no-shops" } });
+  await loadShops(database.db, [testShops[1]!]);
+  expect(await cardTrip(site, shop)).toMatchObject({ coverage: { status: "unknown" } });
+  await writeShopStock(database.db, { shop, source: "test", arrivedAt: new Date(), lines: [] });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "no-match",
+    coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it.each([
+  ["is:foil", { finish: "foil" }],
+  ["lang:ja", { lang: "ja" }],
+] as const)(
+  "checks both equally priced copies against %s before visiting",
+  async (filters, wanted) => {
+    await loadStock(database, [
+      { ...copy, quantity: 1 },
+      { ...copy, quantity: 1, ...wanted },
+    ]);
+    expect(await cardTrip(site, shop, filters)).toMatchObject({
+      step: "deck",
+      cover: { pricedSubtotalCents: "402" },
+    });
+    expect(await clicks()).toEqual([]);
+
+    expect(await cardTrip(site, shop)).toMatchObject({ step: "visit", pricedSubtotalCents: "402" });
+    expect(await clicks()).toEqual([{ slug: shop, page: "card", scryfall_id: printing }]);
+  },
+);
+
+it("does not visit when only damaged copies remain at the same price", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname === "/api/deck") {
+      await loadStock(database, [{ ...copy, condition: "damaged" }]);
+    }
+    return send(url, init);
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "deck",
+    cover: { pricedSubtotalCents: "402" },
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it("keeps the retry delay from a busy deck and makes no visit", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname !== "/api/deck") return send(url, init);
+    return Response.json(
+      { refusal: "busy", message: "Try again in a second" },
+      { status: 503, headers: { "Retry-After": "1" } },
+    );
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "deck",
+    refusal: "busy",
+    retryAfter: "1",
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it("stops on an incorrect subtotal even when the deck lines match", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    const response = await send(url, init);
+    if (new URL(url).pathname !== "/api/deck") return response;
+    const deck: ReturnType<typeof deckAnswer> = await response.json();
+    for (const cover of deck.shops) cover.pricedSubtotalCents = "401";
+    return Response.json(deck);
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({
+    step: "deck",
+    cover: { pricedSubtotalCents: "401" },
+  });
+  expect(await clicks()).toEqual([]);
+});
+
+it.each(["matched copy", "offer", "shop stock"])(
+  "asks for fresh prices when the %s disagrees with the quote",
+  async (source) => {
+    const send = fetch;
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const response = await send(url, init);
+      if (!new URL(url).searchParams.has("price")) return response;
+      const card: CardResponse = await response.json();
+      if (!card.ok || card.offer?.status !== "unchanged")
+        throw new Error("Expected the quoted price");
+      if (source === "matched copy") card.offer.matches[0].shopPrice = "2.02";
+      if (source === "offer") card.offer.currentPrice = "2.02";
+      if (source === "shop stock") await loadStock(database, [{ ...copy, shopPrice: "2.02" }]);
+      return Response.json(card);
+    });
+    expect(await cardTrip(site, shop)).toMatchObject({ step: "refresh" });
+    expect(await clicks()).toEqual([]);
+  },
+);

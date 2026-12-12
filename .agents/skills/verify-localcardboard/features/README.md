@@ -42,6 +42,7 @@ Keep implementation detail out of the map. Name only player paths, stable handle
 ## Features
 
 - [Card search](./search.md): the search command's names, search words, pages, warnings and refusals, stock at shops, the search area and `shop:`.
+- [Picture and shop price](./card-trip.md) covers the standalone client, matched printing, exact deck and counted visit.
 - [Search daemon and fallback](./search-daemon.md): searches and suggestions answered by the daemon, the same answers from Postgres, the fallback when the daemon is down, `LCB_SEARCH_FALLBACK=off`, and a snapshot reload after a write.
 - [Name suggestions](./suggest.md): the names suggested for typed text, from the suggest command and from `/api/suggest`.
 - [Deck check](./deck.md): a pasted deck list, a saved Moxfield deck or a Moxfield link, the cards found, and the counted shops ranked by the copies they cover.

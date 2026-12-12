@@ -54,7 +54,9 @@ Expect the same two waiting sessions before and after the 302 to `https://boardw
 
 **Under load.** Use the [rehearsal box](../../../../docs/agents/server.md) with a production site on port 3000. The probe reads the box's `rehearsal` database as its `rehearsal` user and the site's request log at `/srv/logs/web.log`. Use the same stock and deck for each run. Run `deploy/check/mixed-load.sh <synthetic-deck-file>` once with the daemon answering and once with it stopped. The file needs 1,000 distinct names, one `1 <name>` per line.
 
-The first output line saves the deck and queries. The probe checks each answer against the idle site. For 20 seconds it sends 80 deck checks, 60 searches and two shop links per second. Expect 40 correct redirects under one second, 40 matching clicks, no lost clicks and no deck timeouts. Count busy decks and timed-out searches separately.
+The first line saves the deck, queries and lowest priced stock lines. The probe compares deck and search replies with the idle site. It checks the picture against search and every tied match against Postgres. It uses the Lightning Bolt offer's link and a matched printing.
+
+For 20 seconds it sends 80 deck checks, 60 searches, five price opens and two shop links per second. Expect 50 Forest and 50 Lightning Bolt requests. Each card's successful opens must have a p95 at or below 500 ms. Expect 40 correct redirects under one second, 40 matching clicks, no lost clicks, no deck timeouts and no wrong offers. Report busy replies and timeouts separately. Compare completed requests per second with the same run on main. Flag a drop above 10%.
 
 ## Gotchas
 
