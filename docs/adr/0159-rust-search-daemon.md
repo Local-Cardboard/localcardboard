@@ -1,6 +1,6 @@
 # Local Rust search daemon beside Postgres
 
-**Proposed change to manual refresh.** A configured import [publishes after commit](../agents/database.md#refresh-search-after-an-import). Full builds wait for a quiet window by default. The publisher records the verified generation with the [published revision](0165-record-pending-search-changes-with-the-import.md). A stock refresh requires the same generation in Postgres, on disk and in the daemon.
+**Proposed change to manual refresh.** A configured import [publishes after commit](../agents/database.md#refresh-search-after-an-import). By default a full build stays pending after commit. The command exits 1. An operator must start the build in a quiet window. The publisher records the verified generation with the [published revision](0165-record-pending-search-changes-with-the-import.md). A stock refresh requires the same generation in Postgres, on disk and in the daemon.
 
 An importer can stop immediately after commit or run without a socket. A message sent after commit can never cover both cases. Each daemon search and suggestion therefore reads the publication row in Postgres through its existing pool. It asks for the acknowledged generation only when the revisions match. Work already in flight can finish on its original snapshot. A pending revision, an unknown generation or a mismatch sends the request to Postgres. With fallback off the site returns 503. Health reports a reachable but unverified daemon as `stale`.
 

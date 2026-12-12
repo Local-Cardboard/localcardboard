@@ -123,7 +123,7 @@ function heldPool() {
 
 const postgresOk: HealthCheck = {
   name: "postgres",
-  readsPostgres: false,
+  unusedWhenPostgresDown: false,
   run: async () => [{ name: "postgres", status: "ok" }],
 };
 
@@ -307,7 +307,7 @@ describe("GET /api/health", () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
     const throws: HealthCheck = {
       name: "disk",
-      readsPostgres: false,
+      unusedWhenPostgresDown: false,
       run: () => {
         throw new Error("LCB_HEALTH_DISKS is malformed");
       },
@@ -399,9 +399,9 @@ describe("GET /api/health", () => {
       vi.stubEnv("LCB_SEARCH_SOCKET", "");
       const nowhere = withNowherePool();
       try {
-        const readsPostgres: HealthCheck = { name: "stock-age", readsPostgres: true, run };
+        const stockAge: HealthCheck = { name: "stock-age", unusedWhenPostgresDown: true, run };
         const health = createHealth({
-          checks: [postgresCheck(() => nowhere.db), readsPostgres, daemonCheck()],
+          checks: [postgresCheck(() => nowhere.db), stockAge, daemonCheck()],
           wait: never,
         });
         expect((await read(health)).body).toEqual({

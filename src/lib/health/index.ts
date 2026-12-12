@@ -11,8 +11,7 @@ export interface HealthEntry {
 
 export interface HealthCheck {
   name: string;
-  // When Postgres can't be read, a check that reads it gives one unused entry instead.
-  readsPostgres: boolean;
+  unusedWhenPostgresDown: boolean;
   run(): Promise<HealthEntry[]>;
 }
 
@@ -78,7 +77,9 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
     entries.some((entry) => entry.name === "postgres" && entry.status === "failed"),
   );
   const entries = checks.flatMap((check, k): HealthEntry[] =>
-    postgresDown && check.readsPostgres ? [{ name: check.name, status: "unused" }] : results[k]!,
+    postgresDown && check.unusedWhenPostgresDown
+      ? [{ name: check.name, status: "unused" }]
+      : results[k]!,
   );
   const daemon = entries.find((entry) => entry.name === "daemon");
   const unavailable =

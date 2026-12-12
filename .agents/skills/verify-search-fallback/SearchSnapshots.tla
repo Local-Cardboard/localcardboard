@@ -330,10 +330,7 @@ SocketCloses ==
     /\ UNCHANGED <<writerVars, up, current, asked, opened, newestServed, stops>>
 
 -----------------------------------------------------------------------------
-(* The Node client: searchWithDaemon -> throughDaemon ->                  *)
-(* SearchDaemon.withTables -> Query.run.                                  *)
 
-\* A search that cannot verify publication never enters this protocol.
 SearchStarts(s) ==
     /\ pc[s] = "idle"
     /\ pc' = [pc EXCEPT ![s] = "needTables"]
@@ -410,9 +407,7 @@ GetsOkReply(s) ==
 
 \* StaleGeneration: if (this.tables === reading) this.tables = undefined,
 \* then try again, or throw after MostAttempts so Postgres answers.
-GetsStaleReply(s) ==
-    \* The tables can also disagree with the published generation before
-    \* the first call. Allow this refusal on any successful tables read.
+RejectsGeneration(s) ==
     /\ \/ /\ pc[s] = "waitReply"
           /\ reply[s].kind = "stale"
        \/ /\ pc[s] = "waitTables"
@@ -463,7 +458,7 @@ Next ==
     \/ DaemonStops \/ (\E p \in Paths : DaemonStarts(p)) \/ SocketCloses
     \/ \E s \in Searches :
           \/ SearchStarts(s) \/ ReadsTables(s) \/ GetsTables(s) \/ TablesFail(s)
-          \/ SendsCall(s) \/ GetsOkReply(s) \/ GetsStaleReply(s) \/ FallsBack(s) \/ TimesOut(s)
+          \/ SendsCall(s) \/ GetsOkReply(s) \/ RejectsGeneration(s) \/ FallsBack(s) \/ TimesOut(s)
     \/ \E i \in 1..MaxMetaReads : TablesArrive(i)
     \/ Finished
 

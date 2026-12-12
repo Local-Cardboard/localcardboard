@@ -21,11 +21,11 @@ Every import records what changed in the same transaction as its data. After a s
 
 - For Postgres alone, leave both `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset.
 - For the daemon, give the importer the site's database and socket. Set `LCB_SEARCH_SNAPSHOT` to the absolute path of the permanent snapshot. Use the daemon's operating system user, with `flock` and a built `lcb-search`. Only the owner can reload the daemon. A missing setting in the pair fails publication after commit.
-- Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The command holds full builds by default to protect deck checks under load. In a quiet window, use the command below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
+- Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The command holds full builds by default to protect deck checks under load. A held build leaves the revision pending and exits 1. Nothing schedules it. In a quiet window, use the command below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
 
 ### Publish pending imports
 
-A publication error leaves the import committed and sets a failing exit code. Check the paths and start the daemon if needed. Replay the import or run the publisher in a quiet window. Its socket must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`.
+A publication error leaves the import committed and sets a failing exit code. Check the paths and start the daemon if needed. If the previous generation still matches and only stock or shops changed, replay the file. A full build stays held on an ordinary replay. Use the publisher in a quiet window to complete it. Its socket must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`.
 
 ```sh
 npm run searchd:publish -- --out "$LCB_SEARCH_SNAPSHOT" --socket "$LCB_SEARCH_SOCKET"
@@ -53,7 +53,7 @@ Each build gets a private directory beside the snapshot. Leave the destination l
 
 For the first build, run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. Start the daemon with that file and run the publisher above. A direct build alone cannot confirm which revision it read. After a restore, rebuild and publish before serving traffic.
 
-Direct SQL edits bypass the import record. On a verification copy, rebuild after those edits. The helper follows the direct build with a full publication to confirm the revision.
+Direct SQL edits bypass the import record. On a verification copy, rebuild after those edits. The helper marks a revision pending and runs the publisher once. A stock request preserves any pending full build. A missing or mismatched generation also requires a full build.
 
 | What changed | On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon |
 | --- | --- |

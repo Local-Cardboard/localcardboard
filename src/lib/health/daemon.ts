@@ -6,8 +6,7 @@ import { HEALTH_LIMIT_MS, type HealthCheck } from "./index";
 export function daemonCheck(db: () => Db = () => getDb("health")): HealthCheck {
   return {
     name: "daemon",
-    // Even during a database outage, stats distinguishes a stopped daemon from a live one.
-    readsPostgres: false,
+    unusedWhenPostgresDown: false,
     async run() {
       return [{ name: "daemon", status: await daemonStatus(db, HEALTH_LIMIT_MS) }];
     },

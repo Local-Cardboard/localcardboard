@@ -37,7 +37,6 @@ class StaleGeneration extends Error {
 
 export class DaemonUnavailable extends Error {}
 
-// Read on every request. Another process can commit an import and stop before publishing.
 async function publishedGeneration(db: Db, deadline: number) {
   const { revision, publishedRevision, generation } = searchPublication;
   const read = readsBefore(db, deadline);

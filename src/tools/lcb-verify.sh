@@ -203,6 +203,7 @@ launch() {
   fi
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s db:migrate) >"$RUN_DIR/migrate.log" 2>&1 ||
     die "db:migrate failed: see $RUN_DIR/migrate.log"
+  unset LCB_SEARCH_SOCKET LCB_SEARCH_SNAPSHOT
   local shops=- printings=-
   if [ "$mode" != clone ]; then rows shop shops; fi
   if [ "$shops" = 0 ]; then
@@ -423,8 +424,11 @@ daemon() {
     [ $# -le 2 ] && [ "${2:---stock-only}" = --stock-only ] ||
       die "daemon snapshot takes only --stock-only"
     daemon_alive || die "the search daemon isn't running: 'daemon start'"
-    shift
-    run snapshot -- npm run -s searchd:snapshot -- --out "$SNAPSHOT" --socket "$SOCKET" "$@"
+    if [ "${2:-}" = --stock-only ]; then
+      sql mark-stock 'UPDATE search_publication SET revision = revision + 1'
+    else
+      sql mark-full 'UPDATE search_publication SET revision = revision + 1, full_revision = revision + 1'
+    fi
     run publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
     ;;
   *) die "daemon takes status, start, stop or snapshot, not $1" ;;
