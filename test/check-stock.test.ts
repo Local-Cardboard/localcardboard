@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { checkStock, systemdImportService } from "../deploy/check/check-stock";
 import { connectForImport } from "@/db/client";
+import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { importStockFile } from "@/lib/stock-import";
 import { hasRealPostgres, resetShops } from "./db";
@@ -344,6 +345,28 @@ it.runIf(hasRealPostgres)(
     await publish("a");
     services.delete(downtownImport);
     await overlap();
+    expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
+  },
+);
+
+it.runIf(hasRealPostgres)(
+  "a check waiting behind another check sees a publication confirmed during the wait",
+  async () => {
+    await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z"));
+    let waiting: ReturnType<typeof checkStock> | undefined;
+    await database.db.transaction(async (tx) => {
+      expect((await checkStock(tx, settings())).issue).toBe("unconfirmed");
+      waiting = connectForImport().withSession(async (db) => {
+        await db.execute(sql`SET default_transaction_isolation = 'repeatable read'`);
+        return checkStock(db, settings());
+      });
+      const blocked = sql`SELECT pid FROM pg_locks
+        WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+      await expect.poll(() => rows(tx, blocked), { timeout: 10_000 }).toHaveLength(1);
+      await tx.execute(sql`UPDATE search_publication
+        SET published_revision = revision, generation = repeat('a', 64)`);
+    });
+    expect(await waiting).toMatchObject({ issue: null, publishedAt: expect.any(Date) });
     expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
   },
 );
