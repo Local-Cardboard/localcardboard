@@ -92,7 +92,7 @@ function refresh(service: ImportService, savedAt: Date | null, now: Date) {
 export async function checkStock(db: Db, window: StockCheck) {
   const source = stockImportSource(window.slug);
   const file = join(window.directory, window.slug + ".jsonl");
-  return db.transaction(async (tx) => {
+  const recordStatus = async (tx: Db) => {
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended('stock_check:' || ${source}, 0))`,
     );
@@ -116,7 +116,8 @@ export async function checkStock(db: Db, window: StockCheck) {
       renameSync(file + ".next", file);
     }
     return status;
-  });
+  };
+  return db.transaction(recordStatus, { isolationLevel: "read committed" });
 }
 
 // A oneshot unit shows activating while it runs. A missing unit shows inactive.
