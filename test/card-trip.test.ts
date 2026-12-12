@@ -144,3 +144,36 @@ it("keeps a missing arrival distinct from an empty report and a shop outside the
   });
   expect(await clicks()).toEqual([]);
 });
+
+it.each([
+  ["is:foil", { finish: "foil" }],
+  ["lang:ja", { lang: "ja" }],
+] as const)(
+  "checks both equally priced copies against %s before visiting",
+  async (filters, wanted) => {
+    await loadStock(database, [
+      { ...copy, quantity: 1 },
+      { ...copy, quantity: 1, ...wanted },
+    ]);
+    expect(await cardTrip(site, shop, filters)).toMatchObject({
+      step: "deck",
+      cover: { pricedSubtotalCents: "402" },
+    });
+    expect(await clicks()).toEqual([]);
+
+    expect(await cardTrip(site, shop)).toMatchObject({ step: "visit", pricedSubtotalCents: "402" });
+    expect(await clicks()).toEqual([{ slug: shop, page: "card", scryfall_id: printing }]);
+  },
+);
+
+it("does not visit when only damaged copies remain at the same price", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname === "/api/deck") {
+      await loadStock(database, [{ ...copy, condition: "damaged" }]);
+    }
+    return send(url, init);
+  });
+  expect(await cardTrip(site, shop)).toMatchObject({ step: "deck" });
+  expect(await clicks()).toEqual([]);
+});
