@@ -37,6 +37,7 @@ export const state = (v) => {
 };
 
 const labels = {
+  InstallsCandidate: "the publisher moves the loaded snapshot into place",
   FileBecomesUnavailable: "a snapshot file is deleted or stops opening",
   HeaderReadableAgain: "the file opens again",
   TakesLock: "a writer takes the lock of the path it writes",

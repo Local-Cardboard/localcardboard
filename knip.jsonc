@@ -12,6 +12,7 @@
     ".github/ci-failure-alert.ts!",
     "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
     "src/db/migrate.ts!",
+    "src/db/publish-search.ts!",
     "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
     "src/lib/deck/command.ts!",
     "src/tools/{check-guides,deck-bench,dev-assets-server,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
@@ -42,6 +43,7 @@
     "post-merge",
     "post-rewrite",
     "openssl",
+    "flock",
     "gitleaks",
   ],
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).

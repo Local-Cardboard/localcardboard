@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import { getDatabaseUrl } from "@/lib/env";
 
-const BINARY = "searchd/target/release/lcb-search";
+export const BINARY = "searchd/target/release/lcb-search";
 const SNAPSHOT = "searchd/target/search.lcb-snap.bin";
 
 export function runSnapshot(argv: string[]): number {
@@ -19,11 +19,20 @@ export function runSnapshot(argv: string[]): number {
       binary: { type: "string", default: BINARY },
     },
   });
+  const run = buildSnapshot(values);
+  return run.status ?? 1;
+}
+
+export function buildSnapshot(
+  values: { out: string; socket?: string; binary: string; "stock-only": boolean },
+  lock?: number,
+) {
   const databaseUrl = getDatabaseUrl();
   const socket = values.socket === undefined ? [] : ["--socket", values.socket];
   // Pass the plan through a temp file instead of stdin: if lcb-search exits early
   // (missing or damaged snapshot, bad flags) before reading stdin, spawnSync can hit EPIPE.
-  const planDir = mkdtempSync(join(tmpdir(), "lcb-snapshot-plan-"));
+  const workDir = lock === undefined ? tmpdir() : dirname(values.out);
+  const planDir = mkdtempSync(join(workDir, "lcb-snapshot-plan-"));
   const planPath = join(planDir, "plan.json");
   try {
     const [args, plan] = values["stock-only"]
@@ -35,13 +44,15 @@ export function runSnapshot(argv: string[]): number {
     writeFileSync(planPath, JSON.stringify(plan));
     const run = spawnSync(values.binary, args, {
       env: { ...process.env, DATABASE_URL: databaseUrl },
-      stdio: ["ignore", "inherit", "inherit"],
+      encoding: "utf8",
+      stdio:
+        lock === undefined ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "inherit", lock],
     });
     if (run.error && "code" in run.error && run.error.code === "ENOENT") {
       throw new Error(`${values.binary} isn't built: npm run searchd:build builds it`);
     }
     if (run.error) throw run.error;
-    return run.status ?? 1;
+    return run;
   } finally {
     rmSync(planDir, { recursive: true, force: true });
   }

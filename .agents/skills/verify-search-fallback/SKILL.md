@@ -42,11 +42,11 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 
 | Config | What it explores | Distinct states | Time |
 | --- | --- | ---: | ---: |
-| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and `update-stock` write one path. | 4,445,177 | 21 s |
-| `Paths.cfg` | One search while the daemon moves between two paths, files go missing or stop reading, and the owner reloads any path. | 3,743,682 | 17 s |
+| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and `update-stock` write one path. | 4,445,177 | 22 s |
+| `Paths.cfg` | One search while the publisher installs a candidate, the daemon moves between paths, files stop reading, or the owner reloads either path. | 4,489,053 | 20 s |
 | `Mint.cfg` | No searches. Two builds and one `update-stock` at two paths that start with their own file, a copy, or none. | 693,153 | 4 s |
 
-The whole run takes under a minute on 16 threads (measured Dec 8, 2026).
+The whole run takes under a minute on 16 threads (measured Dec 11, 2026).
 
 `check.sh` prints three things:
 
@@ -101,6 +101,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `FileBecomesUnavailable`, `HeaderReadableAgain` | Someone deletes a snapshot file, changes its permissions, or renames a damaged or version 2 file over it. The daemon's mapping of the old file stays. Only a full build repairs a missing file. |
 | `TakesLock` | `format::lock(<path>)` at the start of `build()` (`builder/mod.rs`) and `update()` (`stock_update.rs`). Writers of two paths hold their locks at once. |
 | `WritesSnapshot` | `Generation::mint()` (`BuildGeneration`, `StockGeneration`), then `format::write_atomically`: a temporary file renamed over the path. `update()` needs the old file to read, because it copies its card part. `build()` never reads it. |
+| `InstallsCandidate` | [The publisher](../../../src/db/publish-search.ts) holds the destination lock while Rust builds and reloads a private candidate. After checking its generation on the socket, the publisher renames it over the destination. The daemon keeps the same mapping. The reload at the permanent path is a `DirectReload`. |
 | `StockReadFails` | `Snapshot::open(path)?` in `update()`, or the second `read_directory` that finds the file changed. Nothing is written. |
 | `MintFails` | `getrandom::fill` fails, and `Generation::mint()` returns the error before the writer opens its temporary file. Nothing is written. |
 | `ReleasesLock` | The lock guard drops when `build()` returns. `update()` drops it after its reload. |
@@ -129,7 +130,7 @@ The definitions under "Code facts" at the top of the model hold the rules that a
 | `Builds`, `StockUpdates` | 1, 1 | 1, 0 | 2, 1 | A build asks for its reload after it unlocks, and `update-stock` while it holds the lock, so their reloads can cross. A clock rule needs two faulty writes to collide, so `Mint.cfg` has two builds. |
 | `Paths` | `a` | `a`, `b` | `a`, `b` | The daemon starts on `a`. `b` starts with its own file, a byte copy of `a`'s, or no file. In `Mint.cfg` `a` can start with no file too. |
 | `AllowLoss` | off | on | on | Files go missing or stop reading, and minting can fail. |
-| `AllowOwner` | off | on | off | The owner can reload any path, so the daemon can go `a`, `b`, then back to `a`. |
+| `AllowOwner` | off | on | off | The owner can reload any path. A publisher can move a loaded candidate from `b` to `a`. The daemon can serve `a`, `b`, then `a` again. |
 | `MaxClock` | 2 | 2 | 2 | Each write reads 1 or 2, so a rule that uses the clock can see it stand still or step back. |
 | `MaxStops` | 1 | 1 | 0 | The daemon stops and starts once, on any path that reads. |
 | `MaxDrops` | 1 | 0 | 0 | The socket closes once while the daemon runs. |
@@ -140,7 +141,7 @@ The definitions under "Code facts" at the top of the model hold the rules that a
 The model assumes:
 
 - Two minted generations never match. 32 random bytes match with a chance of 1 in 2^256. A random source that fails stops the write. One that succeeds but repeats its bytes breaks this.
-- A path is a file that only `build` and `update-stock` replace, each under its path's lock. Each write gets a higher model id than the last, so a path's snapshots have an order. Two paths' snapshots don't.
+- Each build or stock update writes a new snapshot under the path's lock. A publisher can also install a freshly loaded candidate under the destination's lock. The move keeps the candidate's id and generation. A path's writes have an order. Two paths' writes have no common order.
 - A byte copy of a snapshot keeps its generation and holds the same data, so it counts as the same snapshot.
 - Every write changes the data. This can only add failures, not hide them.
 - Deadlines, busy replies and socket closes can happen at any step. The model doesn't measure time.
@@ -156,7 +157,7 @@ The model assumes:
 - That a newer snapshot holds newer Postgres rows. Two exports can read different transactions and finish in either order.
 - `LCB_SEARCH_FALLBACK=off`, and searches inside a transaction, which always run on Postgres.
 - More than one Node process. Each has its own cache, and they share only the daemon. One process with two searches shares more state.
-- How far the snapshot lags Postgres. The daemon serves the last snapshot until someone runs `npm run searchd:snapshot` ([decision 159](../../../docs/adr/0159-rust-search-daemon.md)).
+- How far the snapshot lags Postgres or which revision a publisher acknowledges. Refresh is manual through `npm run searchd:publish` or `npm run searchd:snapshot` ([decision 159](../../../docs/adr/0159-rust-search-daemon.md)).
 
 ## Result at the sync commit
 
@@ -170,7 +171,7 @@ Two of the new mutants are caught only because of what `Mint.cfg` adds. "build c
 ## Coverage record
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 10, 2026 (the snapshot's build and stock read times come from Postgres's clock before the read, and `stats` gives both. The health route asks the daemon for its stats on the searches' connection, with no tables and no generation. A quoted name phrase folds its capitals one way in Postgres and in the daemon, LCB-159. A search nested over 127 levels goes to Postgres before it is sent, and a reply with no id waits out its call's time instead of closing the socket; the model already lets a deadline or a socket close happen at any step, so it needed no change). The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
+- Synced: Dec 11, 2026. `InstallsCandidate` moves a loaded snapshot to its permanent path. The owner can reload that path. The earlier `includeUnstocked` change affects the search request's contents only. The model describes the covered code at the last commit that changed this line. `check.sh` finds that commit in Git, so a squash merge keeps it.
 - Proven able to fail: `check.sh --mutants` catches all nine mutants, each in a few seconds. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

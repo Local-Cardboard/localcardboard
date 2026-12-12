@@ -172,6 +172,20 @@ FileBecomesUnavailable(p, h) ==
     /\ header' = [header EXCEPT ![p] = h]
     /\ UNCHANGED <<disk, written, nextCid, lock, target, wpc, daemonVars, clientVars>>
 
+InstallsCandidate ==
+    /\ AllowOwner
+    /\ "b" \in Paths
+    /\ header["b"] = "good"
+    /\ disk["b"].cid > SeedIds
+    /\ newestServed["b"] = disk["b"].cid
+    /\ lock["a"] = NoWriter
+    /\ disk["a"].cid < disk["b"].cid
+    /\ LET installed == [disk["b"] EXCEPT !.path = "a"]
+       IN /\ disk' = [disk EXCEPT !["a"] = installed, !["b"] = NoSnap]
+          /\ written' = written \cup {installed}
+    /\ header' = [header EXCEPT !["a"] = "good", !["b"] = "missing"]
+    /\ UNCHANGED <<nextCid, lock, target, wpc, daemonVars, clientVars>>
+
 HeaderReadableAgain(p) ==
     /\ AllowLoss
     /\ header[p] = "unreadable"
@@ -433,6 +447,7 @@ Finished ==
 -----------------------------------------------------------------------------
 
 Next ==
+    \/ InstallsCandidate
     \/ \E p \in Paths, h \in {"missing", "unreadable"} : FileBecomesUnavailable(p, h)
     \/ \E p \in Paths : HeaderReadableAgain(p)
     \/ \E w \in Writers :
