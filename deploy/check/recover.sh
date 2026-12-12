@@ -45,6 +45,7 @@ SELECT floor(extract(epoch FROM transaction_timestamp()))::bigint \g :epoch
 \i deploy/check/recovery.sql
 COMMIT;
 SQL
+  chown root "$backup"
   [[ $(cat "$backup/migrations") == "$migrations" ]] || fail 'source migrations differ from this checkout'
   checksums >"$backup/checksums.tmp"
   mv "$backup/checksums.tmp" "$backup/checksums"
@@ -73,7 +74,7 @@ pg pg_restore --exit-on-error --no-owner --no-acl -d "$db" <"$backup/archive"
 
 sql "$db" -v migrations="$dir/migrations" -f deploy/check/recovery.sql >"$dir/records"
 cmp -s "$backup/migrations" "$dir/migrations" || fail 'restored migrations differ'
-diff -u "$backup/records" "$dir/records"
+diff -u "$backup/records" "$dir/records" || fail 'restored records differ'
 cat "$dir/records"
 sql "$db" <<'SQL'
 BEGIN;
@@ -92,17 +93,22 @@ socket=$dir/search/db.sock
 url="postgresql:///$db?host=/run/postgresql"
 binary=/checkout/searchd/target/release/lcb-search
 app() { runuser -u rehearsal -- env -i PATH="$PATH" USER=rehearsal DATABASE_URL="$url" "$@"; }
+wait_for() {
+  local deadline=$((SECONDS + 10))
+  while (( SECONDS < deadline )); do
+    "$@" && return 0
+    sleep 0.1
+  done
+  return 1
+}
 echo "Building search for $db"
 app node --import tsx src/tools/searchd-snapshot.ts --out "$snapshot"
-search=p2-search-$db
-site=p2-site-$db
+search=lcb-search-$db
+site=lcb-site-$db
 systemd-run --quiet --collect --unit="$search" --uid=rehearsal \
   "$binary" serve --snapshot "$snapshot" --socket "$socket" --threads 2
 trap 'systemctl stop "$search"' EXIT
-for _ in {1..100}; do
-  [[ -S $socket ]] && break
-  sleep 0.1
-done
+wait_for test -S "$socket" || fail "$search did not create its socket"
 app env LCB_SEARCH_SOCKET="$socket" LCB_SEARCH_SNAPSHOT="$snapshot" \
   node --import tsx src/db/publish-search.ts --out "$snapshot" --socket "$socket"
 generation=$(sql "$db" -c 'SELECT generation FROM search_publication WHERE revision = published_revision')
@@ -115,13 +121,12 @@ systemd-run --quiet --collect --unit="$site" --uid=rehearsal --working-directory
   -E NODE_ENV=production -E LCB_SEARCH_FALLBACK=off -E LCB_SEARCH_SOCKET="$socket" -E DATABASE_URL="$url" \
   /usr/local/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
 trap 'systemctl stop "$site" "$search"' EXIT
-for _ in {1..100}; do
-  if curl -qfs --noproxy '*' --max-time 5 http://127.0.0.1:3000/api/health >"$dir/health"; then break; fi
-  sleep 0.1
-done
+wait_for curl -qfs --noproxy '*' --max-time 5 -o "$dir/health" http://127.0.0.1:3000/api/health ||
+  fail "$site did not complete a health request"
 pid=$(systemctl show "$site" -p MainPID --value)
 [[ $(app ss -H -ltnp 'sport = :3000') == *"pid=$pid,"* ]] || fail 'another service answered'
 node -e 'const h = JSON.parse(require("fs").readFileSync(0))
-  if (!h.ok || h.searches !== "daemon") process.exit(1)' <"$dir/health"
+  if (!h.ok || h.searches !== "daemon") process.exit(1)' <"$dir/health" ||
+  fail "$site did not confirm daemon search"
 trap - EXIT
 echo "Check the shop visit on $db at http://127.0.0.1:3000 with generation $generation"
