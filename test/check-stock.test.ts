@@ -88,12 +88,12 @@ it("requires today's accepted file and its own publication even when an old file
   const empty = file("2026-11-01T12:00:30Z");
   await importStockFile(database.db, downtown, empty);
   expect(await check()).toMatchObject({
-    issue: "failed-refresh",
+    issue: "unconfirmed",
     revision: "2",
     publishedAt: previous.publishedAt,
   });
   await importStockFile(database.db, downtown, empty);
-  expect((await check()).issue).toBe("failed-refresh");
+  expect((await check()).issue).toBe("unconfirmed");
   expect(events()).toHaveLength(1);
   await publish("b");
   expect((await check()).issue).toBeNull();
@@ -104,6 +104,38 @@ it("requires today's accepted file and its own publication even when an old file
   ]);
   expect((await check(downtown, "2026-11-02T12:00:00Z")).issue).toBe("missed");
   expect(events()).toHaveLength(3);
+});
+
+it("keeps an accepted delivery across upgrade without guessing when search published it", async () => {
+  const accepted = file("2026-11-01T10:00:00Z");
+  await importStockFile(database.db, downtown, accepted);
+  const { savedAt, receivedAt } = await check();
+  expect(savedAt).toBeInstanceOf(Date);
+  expect(receivedAt).toEqual(new Date("2026-11-01T10:00:00Z"));
+  await database.rows(sql`UPDATE import_run SET search_revision = NULL`);
+  await importStockFile(database.db, downtown, accepted, { force: true });
+  await publish("a");
+  expect(await check()).toMatchObject({
+    issue: "unconfirmed",
+    revision: null,
+    receivedAt,
+    savedAt,
+    publishedAt: null,
+  });
+  await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z"));
+  await publish("b");
+  expect((await check()).issue).toBeNull();
+  expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
+});
+
+it("reads the same deadline and times with a different database date format", async () => {
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  await publish("a");
+  const expected = await check();
+  await database.db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL DateStyle TO 'SQL, DMY'`);
+    expect(await checkStock(tx, settings())).toEqual(expected);
+  });
 });
 
 it("distinguishes a missing file and a rejected save and never copies error text", async () => {
@@ -133,8 +165,8 @@ it("ignores another route and another shop, then one retry can cover both shops"
     SELECT id, 'made-up', '2026-11-01T06:00:00Z', repeat('0', 64) FROM shop WHERE slug = ${downtown}`);
   expect(await check()).toMatchObject({ issue: "missed", attemptedAt: null, receivedAt: null });
   await importStockFile(database.db, downtown, empty);
-  expect((await check(midtown)).issue).toBe("failed-refresh");
-  expect((await check()).issue).toBe("failed-refresh");
+  expect((await check(midtown)).issue).toBe("unconfirmed");
+  expect((await check()).issue).toBe("unconfirmed");
   await publish("a");
   const first = await check(midtown);
   expect(first.publishedAt).not.toBeNull();
@@ -142,6 +174,41 @@ it("ignores another route and another shop, then one retry can cover both shops"
   await database.rows(sql`DELETE FROM stock_arrival WHERE source = 'import-stock'`);
   expect((await check()).issue).toBe("missed");
 });
+
+it("ignores a check that started before an already recorded missed delivery", async () => {
+  await check(downtown, "2026-11-01T12:00:00Z");
+  await check(downtown, "2026-11-01T11:59:59.999Z");
+  await check();
+  expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
+});
+
+it.runIf(hasRealPostgres)(
+  "an earlier rejection recorded late cannot undo a successful retry",
+  async () => {
+    const failed = await importStockFile(
+      {
+        async withSession(work) {
+          try {
+            return await connectForImport().withSession(work);
+          } catch (error) {
+            const retry = file("2026-11-01T11:00:00Z");
+            await importStockFile(database.db, downtown, retry);
+            await publish("a");
+            throw error;
+          }
+        },
+      },
+      downtown,
+      file("2026-11-01T10:00:00Z", "broken"),
+    );
+    expect(failed.status).toBe("failed");
+    expect(await check()).toMatchObject({
+      issue: null,
+      receivedAt: new Date("2026-11-01T11:00:00Z"),
+    });
+    expect(events()).toEqual([]);
+  },
+);
 
 it.runIf(hasRealPostgres)(
   "captures a single incident and recovery across concurrent checks and fresh sessions",

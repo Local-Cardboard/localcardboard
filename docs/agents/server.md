@@ -57,9 +57,9 @@ $B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
 
 ## Rehearse a missed stock delivery
 
-The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. Use one synthetic shop. There is no external alert destination.
+The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. They serve one synthetic shop, `rehearsal-tulsa`. There is no external alert destination.
 
-Use a box with a migrated copy, a listed synthetic shop, zoneinfo and a [verified search daemon](database.md#publish-pending-imports). The `rehearsal` account runs both commands. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, access to the stock file and ownership of the daemon and snapshot.
+Use a box with a migrated copy, the listed synthetic shop, zoneinfo and a [verified search daemon](database.md#publish-pending-imports). The `rehearsal` account runs both commands. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, access to the stock file and ownership of the daemon and snapshot.
 
 1. Create `/srv/stock/target` inside the box as a root-only systemd environment file. Set `DATABASE_URL`, `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` to this copy's settings. The timers discard `LCB_SEARCH_FULL_BUILD`.
 2. Put the saved fixture at `/srv/stock/rehearsal-tulsa.json`. Use `cp -p` to keep its modified time. Omit the file to rehearse a missed delivery.
@@ -67,30 +67,49 @@ Use a box with a migrated copy, a listed synthetic shop, zoneinfo and a [verifie
 
 ```sh
 cd /checkout
-deploy/check/schedule-stock.sh rehearsal-tulsa 2026-12-11
+deploy/check/schedule-stock.sh 2026-12-11
 systemctl list-timers 'lcb-*'
-journalctl -u lcb-check-rehearsal-tulsa.service -o cat
-cat /var/lib/lcb-stock/rehearsal-tulsa.jsonl
+systemctl start lcb-check-rehearsal-tulsa.service
+journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5
+capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
+if test -f "$capture"; then tail -2 "$capture"; fi
 ```
 
-The import runs daily at 6 am in America/Chicago. The [check](../../deploy/check/check-stock.ts) runs separately at one minute past the hour and every five minutes after that. At 6 am a delivery dated before local midnight is late. A late delivery can cover its own day. An accepted empty list counts.
+The import runs daily at 6 am in America/Chicago. The [check](../../deploy/check/check-stock.ts) runs separately at one minute past the hour and every five minutes after that. The date sets the first deadline for a missing delivery. Both timers start immediately. A rejected file or an unconfirmed save can raise an alert before the first deadline.
 
-Each check reports the source and four times in UTC. `attemptedAt` is the start of the latest recorded attempt. `savedAt` dates the last save with a revision. `receivedAt` comes from its matching stock arrival. `publishedAt` dates the last save that search confirmed, even if a newer save is pending. Older runs without a recorded revision cannot prove publication. An unchanged file leaves those last three times alone unless the retry publishes a pending change.
+At 6 am the shop needs an accepted list dated since local midnight. A late delivery counts for its own day. An accepted empty list counts.
 
-The local file starts with the first alert. It records one alert until recovery, even across checks and restarts. Read the journal for the current cause.
+Each check reports the source and four times in UTC.
+
+| Field | Meaning |
+| --- | --- |
+| `attemptedAt` | Start of the latest recorded attempt. |
+| `receivedAt` | Modified time of the latest accepted stock file. |
+| `savedAt` | When the importer saved that delivery. |
+| `publishedAt` | When search confirmed the last published save. A newer save may still be waiting. |
+
+An unchanged file keeps the delivery and save times. Retrying it can confirm a pending publication. The local file appears on the first alert. It records one alert per incident and one recovery, even across restarts. Check the latest journal entry after every retry. The cause can change while the incident stays open.
 
 | Issue | What to do |
 | --- | --- |
 | `missed` | Check the timer and the file's date. Supply the missing delivery. |
 | `failed-save` | Check the rejected file and its date. Supply a valid delivery newer than the last accepted one. |
-| `failed-refresh` | The save committed. Repair the daemon or its paths. Retry the same file. If a full build is held, [publish it in a quiet window](database.md#publish-pending-imports). |
+| `unconfirmed` | There is no proof yet that search published this delivery. Check the import service below. |
 
-Retry and check the result. Starting an active service again does not run a second copy.
+```sh
+systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result
+```
+
+If the import is still running, let it finish and check again. For a failed refresh, check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). A save from before this migration has no recorded revision. Keep its known times and supply the next genuine delivery to establish publication.
+
+Retry the import and check the result. Starting an active service again does not run a second copy.
 
 ```sh
 systemctl start lcb-import-rehearsal-tulsa.service
 systemctl start lcb-check-rehearsal-tulsa.service
-tail -2 /var/lib/lcb-stock/rehearsal-tulsa.jsonl
+journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5
+capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
+if test -f "$capture"; then tail -2 "$capture"; fi
 ```
 
 Check the [shop price and link](journeys.md#publish-stock). Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.

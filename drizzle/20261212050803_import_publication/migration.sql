@@ -2,8 +2,6 @@ ALTER TABLE "import_run" ADD COLUMN "search_revision" bigint;--> statement-break
 ALTER TABLE "import_run" ADD COLUMN "published_at" timestamp with time zone;--> statement-breakpoint
 CREATE INDEX "import_run_pending_idx" ON "import_run" ("search_revision") WHERE "search_revision" IS NOT NULL AND "published_at" IS NULL;
 --> statement-breakpoint
--- Date each change on the first verified publication that covers it.
--- A retry can cover several changes or verify a revision an old publisher advanced.
 CREATE FUNCTION date_published_imports() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

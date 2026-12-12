@@ -29,6 +29,7 @@ export async function lastSucceededCount(
 }
 
 interface RunRecord {
+  id?: number;
   source: string;
   status: (typeof importStatus.enumValues)[number];
   startedAt: Date;
@@ -109,8 +110,10 @@ export async function runImport<
   flags: ImportFlags = {},
 ): Promise<RunOutcome<Counts, UnchangedCounts>> {
   const startedAt = new Date();
+  let id: number | undefined;
   let file: SourceFile | undefined;
   const run = () => ({
+    id,
     source: source.name,
     startedAt,
     fileUri: file?.uri,
@@ -132,7 +135,15 @@ export async function runImport<
     });
 
   async function load(db: Db, stage: Stager): Promise<RunOutcome<Counts, UnchangedCounts>> {
-    await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
+    // Failures are logged in a new session. Reserve the run ID in source lock order
+    // so a delayed failure cannot appear to follow a successful retry.
+    const [reserved] = await rows<{ id: number }>(
+      db,
+      sql`
+      SELECT nextval(pg_get_serial_sequence('import_run', 'id'))::int AS id
+      FROM pg_advisory_lock(${lockKey})`,
+    );
+    id = reserved!.id;
     const found = await source.find((noted) => {
       file = noted;
     });
@@ -202,15 +213,19 @@ async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigin
 }
 
 async function logRun(db: Db, run: RunRecord): Promise<void> {
-  await db.insert(importRun).values({
-    source: run.source,
-    status: run.status,
-    startedAt: run.startedAt,
-    finishedAt: new Date(),
-    fileUri: run.fileUri ?? null,
-    fileUpdatedAt: run.fileUpdatedAt ?? null,
-    searchRevision: run.searchRevision,
-    counts: run.counts,
-    error: run.error ?? null,
-  });
+  await db
+    .insert(importRun)
+    .overridingSystemValue()
+    .values({
+      id: run.id,
+      source: run.source,
+      status: run.status,
+      startedAt: run.startedAt,
+      finishedAt: new Date(),
+      fileUri: run.fileUri ?? null,
+      fileUpdatedAt: run.fileUpdatedAt ?? null,
+      searchRevision: run.searchRevision,
+      counts: run.counts,
+      error: run.error ?? null,
+    });
 }

@@ -1,4 +1,3 @@
-// Loads one shop's stock arrival from a JSON file. The rehearsal box runs this same command.
 //   npm run import:stock -- <shop slug> <file>
 //                         loads the file's stock lines as the shop's stock, in one import
 //                         run logged in import_run as stock:<shop slug>. The file is a

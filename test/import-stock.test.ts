@@ -204,7 +204,6 @@ describe("a shop's arrival file", () => {
       { revision: "2", published: null },
     ];
     expect(await proof()).toEqual(pending);
-    // An older publisher advances the revision without a generation.
     await database.rows(sql`UPDATE search_publication SET published_revision = 1`);
     expect(await proof()).toEqual(pending);
     await database.rows(sql`UPDATE search_publication
