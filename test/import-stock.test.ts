@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShops } from "@/db/shops";
+import type { ImportDb } from "@/db/staging";
 import type { ShopStockLine } from "@/db/stock";
 import { importStockFile, STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 import { resetScryfall, resetShops } from "./db";
@@ -277,6 +278,33 @@ describe("a shop's arrival file", () => {
     expect(outcome.status === "failed" && outcome.error).toContain(error);
     expect(await storedLines()).toEqual(datedLines(first, ...FOUR_STORED));
     expect((await runs()).map((run) => run.status)).toEqual(["succeeded", "failed"]);
+  });
+
+  it("needs only table privileges, as an import role without sequence access has", async ({
+    onTestFinished,
+  }) => {
+    // Roles belong to the whole server, so act as an existing role with grants on this
+    // database's tables alone.
+    const tables = sql`ALL TABLES IN SCHEMA public`;
+    await database.rows(
+      sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ${tables} TO pg_database_owner`,
+    );
+    onTestFinished(async () => {
+      await database.rows(sql`REVOKE ALL ON ${tables} FROM pg_database_owner`);
+    });
+    const restricted: ImportDb = {
+      withSession: (work) =>
+        database.db.withSession(async (db, stage) => {
+          await db.execute(sql`SET ROLE pg_database_owner`);
+          return work(db, stage);
+        }),
+    };
+    const path = await arrival("first.json", four, first);
+    expect(await importStockFile(restricted, SHOP, path)).toMatchObject({ status: "succeeded" });
+    expect(await importStockFile(restricted, SHOP, path)).toMatchObject({ status: "unchanged" });
+    const bad = await arrival("bad.json", "not json", second);
+    expect(await importStockFile(restricted, SHOP, bad)).toMatchObject({ status: "failed" });
+    expect((await runs()).map((run) => run.status)).toEqual(["succeeded", "unchanged", "failed"]);
   });
 
   it("for a slug that names no stored shop, changes no stock line and logs a failed run", async () => {
