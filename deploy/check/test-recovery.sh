@@ -1,5 +1,4 @@
 #!/bin/bash
-# Run once in a fresh box with a quiet rehearsal database.
 set -euo pipefail
 cd /checkout
 recover=deploy/check/recover.sh
@@ -52,7 +51,6 @@ reject bad recover_incompatible
 [[ $(sql postgres -c "SELECT count(*) FROM pg_database WHERE datname IN
   ('recover_incomplete','recover_missing','recover_truncated','recover_incompatible','recover_stale')") == 0 ]]
 
-# Give a valid archive a different record digest with the same row count.
 cp "$good/migrations" "$bad/"
 ln -f "$good/archive" "$bad/archive"
 sed -i "/^stock_line|/s/[a-f0-9]\{64\}$/$(printf '%064d' 0)/" "$bad/records"
@@ -60,7 +58,6 @@ seal
 reject bad recover_substitute
 cmp "$good/records" "$root/recover_substitute/records"
 
-# Stop the next copy while pg_restore is writing rows. The backup must survive.
 setsid "$recover" restore test recover_partial &
 attempt=$!
 for _ in {1..300}; do
@@ -76,10 +73,13 @@ reject test recover_partial
 
 export PGDATABASE=rehearsal PGPORT=1 DATABASE_URL=postgresql:///rehearsal
 export LCB_SEARCH_SNAPSHOT=$root/recover_stale/search/db.bin LCB_SEARCH_SOCKET=$root/recover_stale/search/db.sock
+export http_proxy=http://127.0.0.1:1 no_proxy=''
 "$recover" restore test recover_retry
 grep -x stale "$LCB_SEARCH_SNAPSHOT"
 install -d -m 700 -o postgres "$root/recheck"
-sql rehearsal -v migrations="$root/recheck/migrations" -f deploy/check/recovery.sql >"$root/recheck/records"
+sql rehearsal -v migrations="$root/recheck/migrations" \
+  -c "SET TIME ZONE 'Asia/Kolkata'; SET DateStyle TO 'SQL, DMY'; SET bytea_output TO 'escape'" \
+  -f deploy/check/recovery.sql >"$root/recheck/records"
 diff -u "$good/records" "$root/recheck/records"
 diff -u "$good/migrations" "$root/recheck/migrations"
 (cd "$good" && sha256sum -c checksums)

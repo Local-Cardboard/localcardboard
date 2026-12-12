@@ -116,7 +116,7 @@ systemd-run --quiet --collect --unit="$site" --uid=rehearsal --working-directory
   /usr/local/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
 trap 'systemctl stop "$site" "$search"' EXIT
 for _ in {1..100}; do
-  if curl -qfs http://127.0.0.1:3000/api/health >"$dir/health"; then break; fi
+  if curl -qfs --noproxy '*' --max-time 5 http://127.0.0.1:3000/api/health >"$dir/health"; then break; fi
   sleep 0.1
 done
 pid=$(systemctl show "$site" -p MainPID --value)
