@@ -123,3 +123,117 @@ if test -f "$capture"; then tail -2 "$capture"; fi
 [Find a card](journeys.md#find-a-card) from the delivery and check its price. [Follow its shop link](journeys.md#follow-a-shop-link) and verify the click. Stop at the redirect. After an accepted empty list, check that this shop no longer offers the withdrawn copies.
 
 Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.
+
+## Rehearse a restore
+
+Only the owner of the rootless box runs [recovery](../../deploy/check/recover.sh), as root inside that box. Use a trusted export you made here. Restoring a dump runs SQL as the database administrator. Checksums detect damage. They cannot authenticate a backup.
+
+### Prepare the copy
+
+Build the production site and release daemon before starting the box. A [bare box](#the-rehearsal-box) supplies systemd. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, zoneinfo, PostgreSQL 18 with ICU, PostGIS and the matching client tools. Use a fresh, running cluster at `/srv/pgdata` with peer authentication on `/run/postgresql` at port 5432. Keep outside traffic and timers off. Allow space for two databases, the backup, the PostgreSQL write-ahead log and two search snapshots.
+
+Use a local custom-format dump of a migrated, disposable fixture. It needs the offline catalog, synthetic shops and made-up stock. List `rehearsal-1` within 30 miles of Tulsa. Give it two copies of Lightning Bolt together on its cheapest stock line. Set `SEED` to the fixture path on the host. Use Bash from the checkout root with `jq` on the host. Stop on any error.
+
+```bash
+B=deploy/check/box.sh
+$B put "$SEED" /srv/seed.dump
+$B exec 'bash -se' <<'BOX'
+useradd --create-home rehearsal
+runuser -u postgres -- createuser rehearsal
+runuser -u postgres -- createdb -T template0 -E UTF8 --locale=C.UTF-8 rehearsal
+runuser -u postgres -- pg_restore --exit-on-error --no-owner --no-acl -d rehearsal </srv/seed.dump
+rm /srv/seed.dump
+runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d rehearsal <<'SQL'
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO rehearsal;
+GRANT INSERT ON shop_click, import_run TO rehearsal;
+GRANT UPDATE(updated_at) ON shop TO rehearsal;
+GRANT INSERT, UPDATE ON search_publication, stock_arrival TO rehearsal;
+GRANT INSERT, UPDATE, DELETE ON stock_line, dropped_stock_line TO rehearsal;
+ANALYZE;
+SQL
+BOX
+```
+
+Start the source site on loopback with Postgres alone. Use the [public client](../../.agents/skills/verify-localcardboard/features/card-trip.md) once the site is ready. The source can import stock. The recovered site's rights cover reads, click inserts and [publication](database.md#publish-pending-imports).
+
+```bash
+$B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout \
+  -E NODE_ENV=production -E DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
+  /usr/local/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1'
+$B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
+```
+
+Use this check for every visit. Require `step: "visit"` and one new click for `rehearsal-1`, page `card` and the first offer match’s printing. Save the picture, printing switch, price, offered printing, warnings, exact subtotal and 302 location. Stop at the redirect.
+
+```bash
+check_card_visit() {
+  local before trip printing last
+  [[ $1 =~ ^(rehearsal|recover_[a-z0-9]{1,24})$ ]] || return 1
+  before=$($B exec "runuser -u rehearsal -- psql -XAt -d $1 -c 'SELECT count(*) FROM shop_click'") || return 1
+  trip=$($B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1) || return 1
+  printf '%s\n' "$trip"
+  printing=$(jq -er 'select(.step=="visit" and .status==302) | .offer.matches[0].scryfallId' <<<"$trip") || return 1
+  last=$($B exec "runuser -u rehearsal -- psql -XAt -d $1" <<'SQL'
+SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id
+FROM shop_click c JOIN shop s ON s.id = c.shop_id
+ORDER BY c.clicked_at DESC LIMIT 1;
+SQL
+  ) || return 1
+  test "$last" = "$((before + 1))|rehearsal-1|card|$printing"
+}
+check_card_visit rehearsal
+```
+
+### Export and recover
+
+In another terminal, sample disk use through the first recovered visit. Keep the highest total in bytes. Stop sampling with Ctrl+C.
+
+```bash
+while deploy/check/box.sh exec 'du -scB1 /srv/pgdata /srv/recovery 2>/dev/null | tail -1'; do sleep 1; done
+```
+
+Pick a new backup name each time. Use 1 to 24 lowercase letters or digits.
+
+```bash
+start=$(date +%s)
+$B exec '/checkout/deploy/check/recover.sh export morning'
+```
+
+The archive and manifest in `/srv/recovery/backup_morning` share one database snapshot. Save the export time in UTC, checksums, counts and ordered record digests. The box owner takes control of the directory once Postgres finishes writing.
+
+Set `STOCK` on the host to a [stock list](database.md#shops-and-stock) with a different price for the same two copies. Its modification time must be later than the last file loaded for this shop. The importer skips an older file or one with the same time, even if its contents changed.
+
+```bash
+$B put "$STOCK" /srv/later.json
+$B exec 'cd /checkout && chmod 644 /srv/later.json && runuser -u rehearsal -- env \
+  DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
+  /usr/local/bin/node --import tsx src/imports/stock.ts rehearsal-1 /srv/later.json'
+check_card_visit rehearsal
+$B exec 'systemctl stop lcb-source'
+```
+
+Check that `offer.currentPrice` matches the new list and differs from the original visit. Stop the rehearsal if the price stayed the same. A new click alone cannot prove the import worked. Save both visits and keep imports stopped and port 3000 free.
+
+Use a fresh target name starting with `recover_` followed by 1 to 24 lowercase letters or digits. If any command fails, stop and inspect the failed attempt.
+
+```bash
+$B exec '/checkout/deploy/check/recover.sh restore morning recover_first' &&
+  check_card_visit recover_first &&
+  echo "$(( $(date +%s) - start )) seconds from export through the click check"
+```
+
+Read the backup age in seconds. Later changes need separate reconciliation. Recovery checks the archive and the exact migrations before it creates the database. It compares shops, printings, stock lines, arrivals and clicks before starting search. It then builds and publishes a new snapshot in the quiet window. The site runs on loopback with fallback off. It must answer a complete health request using the verified generation.
+
+### Check the recovered site
+
+1. Match the original client response. Check that the source still has its later price and click. Read `/srv/recovery/recover_first/web.log` for failed requests or a lost click.
+2. Restart `lcb-search-recover_first` and `lcb-site-recover_first` inside the box. Check `/api/health` for `ok: true` and `searches: "daemon"`. Repeat `check_card_visit recover_first` with the new starting count.
+3. Before teardown, save the backup age, later changes, visit checks, peak disk use and elapsed time including the source change. Run `$B exec 'cat /sys/fs/cgroup/memory.{peak,swap.peak,events}'` for peak memory in bytes, swap and out-of-memory events. Memory includes file cache.
+
+On failure, keep traffic off. Inspect the failed step and the unit logs. Stop any remaining units for that attempt. Leave its files and database alone. Retry the same good export with a fresh name such as `recover_second`. A damaged or incompatible export needs a known good backup and its matching checkout.
+
+Use `$B down` after each rehearsal, including a failed one. This removes every copy, archive and service in the box.
+
+For the [failure and retry tests](../../deploy/check/test-recovery.sh), prepare the same fixture in a fresh box. Leave the source site off. Run `$B exec /checkout/deploy/check/test-recovery.sh` and use the function above to run `check_card_visit recover_retry`. Save the results before removing this box too.
+
+Ronny reviews the results before deciding whether to route traffic. The rehearsal changes no traffic and sets no production recovery target.
