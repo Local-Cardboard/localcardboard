@@ -11,14 +11,15 @@ import {
   type CardDetails,
   type StoredPrinting,
 } from "@/db/card-details";
-import { nameLettersAsRead } from "@/db/fold";
-import type { PrintingMarketPrices } from "@/db/prices";
+import { nameLettersAsRead, straightQuoteMarks } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
+import { createHealth, healthStatus } from "@/lib/health";
+import { postgresCheck } from "@/lib/health/postgres";
 import type { HttpClient } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { isStorableText } from "@/lib/parse";
@@ -47,29 +48,7 @@ export interface DevRuling {
   comment: string;
 }
 
-export interface DevPrinting {
-  scryfallId: string;
-  oracleId: string | null;
-  name: string;
-  setCode: string;
-  setName: string | null;
-  setType: string | null;
-  collectorNumber: string;
-  releasedAt: string;
-  rarity: string;
-  layout: string;
-  manaCost: string | null;
-  typeLine: string;
-  oracleText: string | null;
-  flavorText: string | null;
-  artist: string | null;
-  finishes: string[];
-  legalities: Record<string, string>;
-  marketPrices: PrintingMarketPrices;
-  images: PrintingImageLinks[];
-  rulings: string;
-  scryfall: Record<string, unknown>;
-}
+export type DevPrinting = ReturnType<typeof devPrinting>;
 
 export interface DevAssetsOptions {
   db: Db;
@@ -163,10 +142,16 @@ function foldedNameText(value: string): string {
 
 async function findPrintingsByName(
   db: Db,
-  name: string,
+  input: string,
   limit: number,
 ): Promise<{ total: number; ids: string[] }> {
-  const holdsName = `%${name.replace(/[\\%_]/g, "\\$&")}%`;
+  const name = straightQuoteMarks(input.normalize("NFC")).replace(/\s+/g, " ");
+  // Keep literal slashes in names such as SP//dr, too.
+  const asFaces = name.replace(/\s*\/{1,2}\s*/g, " // ");
+  const contains = (text: string) =>
+    sql`${cardPrinting.name} ILIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE '\\'`;
+  const matches =
+    name === asFaces ? contains(name) : sql`(${contains(name)} OR ${contains(asFaces)})`;
   const folded = foldedNameText(name);
   const foldedFilter =
     folded.length >= 3 ? sql` AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`}` : sql``;
@@ -181,7 +166,7 @@ async function findPrintingsByName(
             ${cardPrinting.scryfallId} AS scryfall_id,
             ${cardPrinting.name} AS name,
             CASE
-              WHEN lower(${cardPrinting.name}) = lower(${name}::text) THEN 0
+              WHEN lower(${cardPrinting.name}) IN (lower(${name}::text), lower(${asFaces}::text)) THEN 0
               WHEN lower(${name}::text) = ANY(string_to_array(lower(${cardPrinting.name}), ' // '))
                 THEN 1
               ELSE 2
@@ -191,7 +176,7 @@ async function findPrintingsByName(
             ${cardPrinting.lang} = 'en' AS english,
             ${cardPrinting.releasedAt} AS released_at
           FROM ${cardPrinting}
-          WHERE ${isShown}${foldedFilter} AND ${cardPrinting.name} ILIKE ${holdsName} ESCAPE '\\'
+          WHERE ${isShown}${foldedFilter} AND ${matches}
         ) printing
         ORDER BY card_key, closeness, extra, english DESC, released_at DESC, scryfall_id
       )
@@ -204,8 +189,15 @@ async function findPrintingsByName(
   return { total: found[0]?.total ?? 0, ids: found.map((row) => row.scryfall_id) };
 }
 
-function devPrinting({ card, printing }: CardDetails, data: StoredPrinting): DevPrinting {
+function devPrinting({ card, printing, faces }: CardDetails, data: StoredPrinting) {
   const { scryfallId } = printing;
+  const images: PrintingImageLinks[] = printing.images.map(({ face, name }) => ({
+    face,
+    name,
+    thumb: `/images/${scryfallId}/${face}/thumb.webp`,
+    grid: `/images/${scryfallId}/${face}/grid.webp`,
+    display: `/images/${scryfallId}/${face}/display.webp`,
+  }));
   return {
     scryfallId,
     oracleId: card.oracleId,
@@ -225,12 +217,10 @@ function devPrinting({ card, printing }: CardDetails, data: StoredPrinting): Dev
     finishes: printing.finishes,
     legalities: printing.legalities,
     marketPrices: printing.marketPrices,
-    images: printing.images.map(({ face, name }) => ({
-      face,
-      name,
-      thumb: `/images/${scryfallId}/${face}/thumb.webp`,
-      grid: `/images/${scryfallId}/${face}/grid.webp`,
-      display: `/images/${scryfallId}/${face}/display.webp`,
+    images,
+    faces: faces.map((face, index) => ({
+      ...face,
+      image: images.find((picture) => picture.face === (data.image_uris ? 0 : index)) ?? null,
     })),
     rulings: `/rulings/${scryfallId}`,
     scryfall: sanitizeScryfall(data),
@@ -375,6 +365,7 @@ export function createDevAssetsHandler({
   rulingsCacheDir,
 }: DevAssetsOptions) {
   const imageCacheDir = cacheDir ?? defaultImageCacheDir();
+  const health = createHealth({ checks: [postgresCheck(() => db)] });
   const rulingsDir = rulingsCacheDir ?? defaultRulingsCacheDir();
   const inFlight = new Map<string, Promise<Buffer>>();
   const inFlightRulings = new Map<string, Promise<DevRuling[]>>();
@@ -636,7 +627,8 @@ export function createDevAssetsHandler({
             "WebP images are cached from Scryfall and must stay unaltered with artist and copyright visible. Market prices are TCGplayer USD retail prices from MTGJSON.",
         });
       } else if (url.pathname === "/health") {
-        response = jsonResponse({ ok: true });
+        const { report } = await health();
+        response = jsonResponse({ ok: report.ok }, healthStatus(report));
       } else if (url.pathname === "/printings") {
         response = await handlePrintings(url.searchParams);
       } else if (url.pathname.startsWith("/rulings/")) {

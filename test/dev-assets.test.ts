@@ -15,6 +15,7 @@ import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import {
   criteriaLines,
   editedLine,
+  fixturePrinting,
   layoutLines,
   loadPrices,
   loadPrintings,
@@ -88,6 +89,12 @@ const BURIED_TREASURE_LINE = namedLine(905, "Buried Treasure", 4);
 const BURIED_TREASURE_ID = (JSON.parse(BURIED_TREASURE_LINE) as { id: string }).id;
 const ACH_HANS_LINE = namedLine(906, '"Ach! Hans, Run!"', 5);
 const ERASE_LINE = namedLine(907, "Erase (Not the Urza's Legacy One)", 6);
+const SPIDER_LINE = namedLine(913, "SP//dr, Piloted by Peni", 8);
+const [front, back] = (JSON.parse(DELVER_LINE) as { card_faces: object[] }).card_faces;
+const FRONT_ONLY = editedLine(DELVER_LINE, 914, {
+  released_at: "2000-01-01",
+  card_faces: [front, { ...back, image_uris: null }],
+});
 const VERSIONED_LINE = namedLine(908, "Versioned Card", 7);
 const VERSIONED_ID = (JSON.parse(VERSIONED_LINE) as { id: string }).id;
 const OLD_TRK_SET_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -152,6 +159,8 @@ beforeAll(async () => {
     BURIED_TREASURE_LINE,
     ACH_HANS_LINE,
     ERASE_LINE,
+    SPIDER_LINE,
+    FRONT_ONLY,
     VERSIONED_LINE,
     OLD_TRK_LINE,
     CURRENT_TRK_LINE,
@@ -293,6 +302,7 @@ describe("dev card asset server", () => {
           display: `/images/${BOLT_M11_ID}/0/display.webp`,
         },
       ],
+      faces: [],
       rulings: `/rulings/${BOLT_M11_ID}`,
       scryfall: expect.objectContaining({ id: BOLT_M11_ID }),
     });
@@ -592,6 +602,52 @@ describe("dev card asset server", () => {
     ]);
   });
 
+  it("pairs each face with the right local picture, even for a shared or missing picture", async () => {
+    const handle = makeHandler();
+    async function printing(query: string) {
+      const res = await handle(new Request(`http://127.0.0.1/printings?${query}`));
+      return (await readJson<{ printings: DevPrinting[] }>(res)).printings[0]!;
+    }
+    const delver = await printing("name=Insectile+Aberration");
+    expect(delver.faces).toMatchObject([
+      {
+        name: "Delver of Secrets",
+        manaCost: "{U}",
+        image: { grid: `/images/${DELVER_ID}/0/grid.webp` },
+      },
+      {
+        name: "Insectile Aberration",
+        oracleText: "Flying",
+        manaCost: null,
+        image: { grid: `/images/${DELVER_ID}/1/grid.webp` },
+      },
+    ]);
+    const split = await printing(`id=${FACE_COLLISION_ID}`);
+    expect(split.faces).toMatchObject([
+      { name: "Aardvark", image: split.images[0] },
+      { name: "Shock", image: split.images[0] },
+    ]);
+    const partial = await printing(`id=${fixturePrinting(FRONT_ONLY).id}`);
+    expect(partial.faces).toMatchObject([{ image: { face: 0 } }, { image: null }]);
+  });
+
+  it("accepts pasted face separators and curly quotes while preserving slashes in names", async () => {
+    const handle = makeHandler();
+    const lookup = async (name: string) => {
+      const response = await handle(
+        new Request(`http://127.0.0.1/printings?name=${encodeURIComponent(name)}`),
+      );
+      return (await readJson<{ printings: DevPrinting[] }>(response)).printings[0]?.name;
+    };
+    const delver = "Delver of Secrets // Insectile Aberration";
+    expect(await lookup("Delver of Secrets//Insectile Aberration")).toBe(delver);
+    expect(await lookup("Delver of Secrets / Insectile Aberration")).toBe(delver);
+    expect(await lookup("Erase (Not the Urza’s Legacy One)")).toBe(
+      "Erase (Not the Urza's Legacy One)",
+    );
+    expect(await lookup("SP//dr")).toBe("SP//dr, Piloted by Peni");
+  });
+
   it("matches name= literally: exact names first, then faces, then names that contain it", async () => {
     const handle = makeHandler();
     const lookUp = async (name: string, limit = 10) => {
@@ -681,6 +737,17 @@ describe("dev card asset server", () => {
       third: { cache: "hit", bytes: webp("v2").toString("latin1") },
       fetches: 2,
     });
+  });
+
+  it("reports a failed database check before agents try to download assets", async () => {
+    const down = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(new Error("offline"));
+    try {
+      const response = await makeHandler()(new Request("http://127.0.0.1/health"));
+      expect(response.status).toBe(503);
+      expect(await readJson(response)).toEqual({ ok: false });
+    } finally {
+      down.mockRestore();
+    }
   });
 
   it("refuses a NUL character with 400 and never shows SQL for a failed query", async () => {
