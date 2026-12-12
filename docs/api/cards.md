@@ -43,7 +43,33 @@ On success, `shops` lists only counted shops reporting copies of `printing.scryf
 
 Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is decimal USD text per copy or `null` for no quoted price. The deck check returns integer cents as a string. For two copies at `"1.23"`, `pricedSubtotalCents` is `"246"`.
 
-Append `&from=card&printing={printing.scryfallId}` to the shop's `goPath` for a player click. The [shop link](../adr/0161-clicks-counted-by-our-own-redirect.md) checks the current listing. Refresh the shops on a 404. A search's lowest shop price can belong to a different printing. These routes do not replay the search filters behind that price.
+Append `&from=card&printing={printing.scryfallId}` to the shop's `goPath` for a player click. The [shop link](../adr/0161-clicks-counted-by-our-own-redirect.md) checks the current listing. Refresh the shops on a 404. For a price click, use the matching copy's ID instead.
+
+## Open a picture or a shop price
+
+For a picture click, open the card with `printing` set to the result's `printing.scryfallId`. For a shop price, start with that same URL and add all three parameters below. Keep the original search area on both links. Use `URLSearchParams` to encode the values.
+
+| Parameter | Value from the search |
+| --- | --- |
+| `q` | The original search text with its filters and display options |
+| `shop` | The exact slug of the shop the player chose |
+| `price` | That shop's `lowestShopPrice` as decimal USD text, from `0.01` to `99999999.99` with two decimal places |
+
+When `lowestShopPrice` is `null`, the shop gave no matching price. Don't make a price link or use zero. Only the card route accepts a price selection. It requires `printing`, even for a search grouped by card.
+
+The picture, `shops` and page of alternatives stay the same. A price request adds [`offer`](../../src/lib/cards.ts). Show its search warnings. The server checks the current stock lines at that counted shop against the original filters. One copy must meet all the conditions of an AND. For example, a cheap nonfoil and a costly foil cannot satisfy `is:foil shopprice<10`.
+
+| `offer.status` | What to show |
+| --- | --- |
+| `unchanged` | The current lowest matching shop price equals `previousPrice`. Show all copies tied at `currentPrice`. |
+| `changed` | Show both amounts and ask the player to confirm the new price before choosing a copy. |
+| `unavailable` | No priced match remains. `currentPrice` is `null` and `matches` is empty. Refresh search. The shop may have left the area or stopped quoting a price. |
+
+The old amount never filters stock. A new, cheaper copy can win. An equal amount proves nothing about which printing, finish or condition the shop offered earlier. Search has no historical stock line ID.
+
+With `unique:prints`, only the displayed printing qualifies. With `unique:art`, matches must share its artwork. Search can group different cards with the same artwork, including cards without art. That group's price may come from a different card. The card route keeps only the requested card, so the price can differ or be unavailable even on unchanged data.
+
+Each match names a printing, even off the current page. Ties follow the search's printing preference, then Scryfall ID, finish, condition and language. Open `/api/printings/{match.scryfallId}` with the same area to check its market prices and local stock. For a visit, append `&from=card&printing={match.scryfallId}` to `offer.goPath`.
 
 ## Recover from an error
 
@@ -51,7 +77,8 @@ Check `ok` before displaying a printing. Each error has `ok: false` and a `refus
 
 | HTTP | Refusal | Next action |
 | --- | --- | --- |
-| 400 | `bad-request` | Correct the ID, page size or area. Send each option once. Only the card route accepts `printing`. |
+| 200 | `search-refused` | Show `search.message` and `search.warnings`. Correct the search before opening the price again. `search.refusal` is the search code. |
+| 400 | `bad-request` | Check the ID, page size, area and price parameters. Send each option once. Only the card route accepts `printing`, `q`, `shop` and `price`. |
 | 400 | `invalid-cursor` | Restart on page one. The cursor is malformed, repeated, or no longer points to a shown printing with a following page on this card. |
 | 404 | `not-found` | Refresh suggestions or search. The requested card has no shown printing or the printing path names a missing, unknown or hidden printing. |
 | 409 | `printing-unavailable` | Keep the card open. Ask the player to choose from `printings`. The requested ID may have disappeared or belong to another card. The reply contains no substitute. |
@@ -61,7 +88,7 @@ The [two routes share one connection](../adr/0164-each-heavy-kind-of-request-get
 
 ## Response sizes
 
-The page size limits the printing summaries. Only the selected printing includes stock lines. Its rules text, art and number of reported lines affect the response size.
+The page size limits the printing summaries. The selected printing includes its stock lines. A price request also includes all tied matches. Its rules text, art and number of reported lines affect the response size.
 
 ## Examples from a local copy
 
@@ -259,4 +286,59 @@ When the line is full the server returns HTTP 503 with `Retry-After: 1`.
   "ok": false,
   "refusal": "busy"
 }
+```
+
+### One picture and a different printing at the shop
+
+On a copy with made-up stock, `name:/^Lightning Bolt$/` showed FDC #163. Board Wipe quoted $18.55. The first link opens the picture. The second checks the shop price.
+
+```http
+GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&place=36.154,-95.9928&miles=30
+GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&place=36.154,-95.9928&miles=30&q=name%3A%2F%5ELightning+Bolt%24%2F&shop=board-wipe-owasso&price=18.55
+```
+
+Both return FDC #163 in `printing`. The second adds this `offer` for STA #105.
+
+```json
+{
+  "shop": "board-wipe-owasso",
+  "previousPrice": "18.55",
+  "warnings": [],
+  "status": "unchanged",
+  "currentPrice": "18.55",
+  "goPath": "/api/go?shop=board-wipe-owasso",
+  "matches": [
+    {
+      "scryfallId": "b14fae63-2e82-49c1-8e62-d84a65f27479",
+      "setCode": "sta",
+      "collectorNumber": "105",
+      "finish": "nonfoil",
+      "condition": "near_mint",
+      "language": "ja",
+      "quantity": 2,
+      "inStock": true,
+      "shopPrice": "18.55",
+      "lastUpdated": "2026-12-08T03:17:21.830Z"
+    }
+  ]
+}
+```
+
+After a new arrival at $19.25, the same link returns `status: "changed"`, `previousPrice: "18.55"` and `currentPrice: "19.25"`. After the shop withdraws the line, the same request returns this `offer`.
+
+```json
+{
+  "shop": "board-wipe-owasso",
+  "previousPrice": "18.55",
+  "warnings": [],
+  "status": "unavailable",
+  "currentPrice": null,
+  "matches": []
+}
+```
+
+Omitting `price` from the second link returns HTTP 400.
+
+```json
+{ "ok": false, "refusal": "bad-request" }
 ```

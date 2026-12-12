@@ -125,6 +125,37 @@ export async function searchWithTimeLimit(
   const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline);
   if (fromDaemon) return fromDaemon;
 
+  const prepared = await prepareSqlSearch(read, text, context);
+  if (!prepared.ok) return prepared;
+  const { printing, pair, preference, order, displayOptions, reading, extras, warnings } = prepared;
+  try {
+    const fitting = {
+      printing: sql`${printing} AND ${extras}`,
+      pair: pair && sql`${pair} AND ${extras}`,
+      area,
+      result: prepared.result,
+      orderColumns: order.printingColumns,
+    };
+    const found = await findCards(read, {
+      fitting,
+      unique: displayOptions.unique,
+      includeUnstocked: Boolean(includeUnstocked) || displayOptions.unstockedShown,
+      preference,
+      order,
+      page,
+      pageSize,
+    });
+    const didYouMean = foundNothing(found)
+      ? await suggestionIfInTime(read, reading.root!, extras, text)
+      : undefined;
+    return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
+  } catch (error) {
+    if (!isTimedOut(error)) throw error;
+    return timedOut(warnings);
+  }
+}
+
+export async function prepareSqlSearch(read: TimedRead, text: string, context: SearchContext) {
   const typed = readText(text);
   if (!("reading" in typed)) return typed;
   const { reading, displayOptions } = typed;
@@ -141,26 +172,18 @@ export async function searchWithTimeLimit(
     const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
     const printing = condition(filter, "printing", context);
     const pair = hasCopyWord(filter) ? condition(filter, "pair", context) : undefined;
-    const fitting = {
-      printing: sql`${printing} AND ${extras}`,
-      pair: pair && sql`${pair} AND ${extras}`,
-      area,
+    return {
+      ok: true as const,
+      printing,
+      pair,
       result: resultKey(displayOptions.unique),
-      orderColumns: order.printingColumns,
-    };
-    const found = await findCards(read, {
-      fitting,
-      unique: displayOptions.unique,
-      includeUnstocked: Boolean(includeUnstocked) || displayOptions.unstockedShown,
       preference,
       order,
-      page,
-      pageSize,
-    });
-    const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, reading.root!, extras, text)
-      : undefined;
-    return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
+      displayOptions,
+      reading,
+      extras,
+      warnings,
+    };
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return timedOut(warningsFor(reading, kept));

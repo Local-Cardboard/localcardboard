@@ -416,6 +416,15 @@ export function cardStockRows(printings: SQL, shops: SQL): SQL {
   return sql`${countingLines(printings, shops, columns)} ORDER BY ${cardStockOrder}`;
 }
 
+export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
+  return sql`SELECT line.scryfall_id, line.shop_id, line.finish, line.condition, line.lang,
+      line.quantity, line.in_stock, line.shop_price, ${lastUpdatedText} AS last_updated,
+      ${finishOrder} AS finish_order, ${conditionOrder} AS condition_order
+    FROM (SELECT * FROM ${stockLine}
+      WHERE ${stockLine.shopId} = ${shopId} AND ${stockLine.inStock} AND ${stockLine.shopPrice} IS NOT NULL
+        AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
+}
+
 export function stockedShopCount(printing: SQL, shops: SQL): SQL {
   return sql`(SELECT count(DISTINCT ${stockLine.shopId})
     FROM ${stockLine}

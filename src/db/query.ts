@@ -37,7 +37,11 @@ export function causeWithCode(error: unknown, code: string): Error | undefined {
 
 // PostgreSQL restarts statement_timeout on every statement. Charge each read to the
 // same performance.now() deadline, including time spent waiting for its connection.
-export function readsBefore(db: Db, deadline: number): TimedRead {
+export function readsBefore(
+  db: Db,
+  deadline: number,
+  isolationLevel?: "repeatable read",
+): TimedRead {
   const nested = is(db, PgAsyncTransaction);
   return async (query, options) => {
     const maxMs = options?.maxMs;
@@ -59,7 +63,9 @@ export function readsBefore(db: Db, deadline: number): TimedRead {
       }
       return value;
     };
-    const result = nested ? await db.transaction(run) : await pooledReadBefore(db, until, run);
+    const result = nested
+      ? await db.transaction(run)
+      : await pooledReadBefore(db, until, run, isolationLevel);
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
   };
@@ -127,7 +133,12 @@ function admitNext(gate: Gate): void {
   }
 }
 
-function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>): Promise<T> {
+function pooledReadBefore<T>(
+  db: Db,
+  until: number,
+  run: (tx: Db) => Promise<T>,
+  isolationLevel?: "repeatable read",
+): Promise<T> {
   const gate = gateFor(db);
   return new Promise((resolve, reject) => {
     const waiter: Waiter = {
@@ -141,7 +152,7 @@ function pooledReadBefore<T>(db: Db, until: number, run: (tx: Db) => Promise<T>)
         db.transaction((tx) => {
           clearTimeout(timer);
           return run(tx);
-        })
+        }, isolationLevel && { isolationLevel })
           .finally(() => {
             clearTimeout(timer);
             if (!gate) return;
