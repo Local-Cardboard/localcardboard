@@ -51,6 +51,8 @@ export type HttpClientOptions = Network & {
   sleep?: (ms: number) => Promise<void>;
   maxRetries?: number;
   allowUrl?: (url: string) => boolean;
+  beforeScryfallConnect?: () => Promise<() => void>;
+  scryfallTimeoutMs?: number;
 };
 
 type Sent = { response: Response } | { error: unknown };
@@ -109,16 +111,28 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // rejects.
     const sendOnce = async (): Promise<Sent> => {
       const unsent = new AbortController();
+      const advance =
+        scryfall && options.beforeScryfallConnect
+          ? await options.beforeScryfallConnect()
+          : undefined;
       let send: () => Promise<Response>;
       try {
         send =
           !fake && scryfall
-            ? await scryfallTransport.open(url, headers, scryfallStandIn, unsent.signal)
+            ? await scryfallTransport.open(
+                url,
+                headers,
+                scryfallStandIn,
+                unsent.signal,
+                options.scryfallTimeoutMs,
+              )
             : () => (fake ?? fetch)(url, { headers, redirect: "manual" });
       } catch (error) {
+        advance?.();
         return { error };
       }
       const inTurn = async (): Promise<Sent> => {
+        advance?.();
         try {
           return { response: await send() };
         } catch (error) {
@@ -126,10 +140,13 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         }
       };
       if (!paced) return inTurn();
-      return paced.send(inTurn).catch((error: unknown) => {
+      try {
+        return await paced.send(inTurn);
+      } catch (error) {
+        advance?.();
         unsent.abort();
         throw error;
-      });
+      }
     };
     for (let attempt = 0; ; attempt++) {
       const sent = await sendOnce();

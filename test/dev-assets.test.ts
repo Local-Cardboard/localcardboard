@@ -193,16 +193,16 @@ const noNetwork: typeof fetch = async () => {
 };
 
 function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: ScryfallPace) {
-  const createClient = () =>
-    createHttpClient({
-      fetch: fakeFetch,
-      sleep: async () => {},
-      scryfallPace,
-      allowUrl: isScryfall,
-    });
   return createDevAssetsHandler({
     db: database.db,
-    createClient,
+    createClient: (options) =>
+      createHttpClient({
+        ...options,
+        fetch: fakeFetch,
+        sleep: async () => {},
+        scryfallPace,
+        allowUrl: isScryfall,
+      }),
     cacheDir,
     rulingsCacheDir: join(cacheDir, "rulings"),
   });
@@ -395,7 +395,7 @@ describe("dev card asset server", () => {
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);
     expect(res1.headers.get("Content-Type")).toBe("image/webp");
-    expect(res1.headers.get("Cache-Control")).toBe("no-store");
+    expect(res1.headers.get("Cache-Control")).toBe("private, no-cache");
     expect(res1.headers.get("X-Image-Cache")).toBe("miss");
     expect(res2.headers.get("X-Image-Cache")).toBe("miss");
     expect(Buffer.from(await res1.arrayBuffer())).toEqual(webpBytes);
@@ -406,10 +406,60 @@ describe("dev card asset server", () => {
 
     const cached = await handle(new Request(url));
     expect(cached.status).toBe(200);
-    expect(cached.headers.get("Cache-Control")).toBe("no-store");
+    expect(cached.headers.get("Cache-Control")).toBe("private, no-cache");
     expect(cached.headers.get("X-Image-Cache")).toBe("hit");
     expect(Buffer.from(await cached.arrayBuffer())).toEqual(webpBytes);
     expect(calls).toHaveLength(1);
+  });
+
+  it("queues connections only until send, even if earlier replies stall", async () => {
+    let start!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let waiting = 0;
+    let peak = 0;
+    let sent = 0;
+    const pace: ScryfallPace = {
+      async send(request) {
+        peak = Math.max(peak, ++waiting);
+        await turn;
+        waiting--;
+        return request();
+      },
+      pause: async () => {},
+    };
+    const handle = makeHandler(async (input) => {
+      const url = requestedUrl(input);
+      if (++sent <= 2) await stalled;
+      if (url.endsWith("/rulings"))
+        return Response.json({ object: "list", data: [], has_more: false });
+      return webpResponse(webp(url));
+    }, pace);
+    const get = (path: string) => handle(new Request("http://127.0.0.1" + path));
+    const gallery = Promise.all([
+      ...[0, 1].flatMap((face) =>
+        ["grid", "thumb", "display"].map((size) =>
+          get(`/images/${DELVER_ID}/${face}/${size}.webp`),
+        ),
+      ),
+      get(`/rulings/${DELVER_ID}`),
+    ]);
+    try {
+      await vi.waitFor(() => expect(waiting).toBe(2));
+      start();
+      await vi.waitFor(() => expect(sent).toBe(7));
+    } finally {
+      start();
+      release();
+      await gallery;
+    }
+    expect((await gallery).map((r) => r.status)).toEqual(Array(7).fill(200));
+    expect(peak).toBe(2);
   });
 
   it("fetches the back face WebP for a two-image printing", async () => {
@@ -441,6 +491,9 @@ describe("dev card asset server", () => {
       ["/printings?id=not-a-uuid", /Scryfall UUID/],
       ["/printings?set=m11", /together/],
       ["/printings?q=t:instant&limit=999", /whole number/],
+      ["/printings?q=t:instant&page=0", /page/],
+      ["/printings?q=t:instant&page=1.5", /page/],
+      ["/printings?name=Shock&page=2", /page/],
       ["/images/not-a-uuid/display.webp", /Image path must be/],
       [`/images/${BOLT_M11_ID}/large.jpg`, /Image path must be/],
     ] as const) {
@@ -483,6 +536,31 @@ describe("dev card asset server", () => {
       pauses: [30_000, 30_000, 30_000, 30_000],
       unused: [],
     });
+  });
+
+  it("returns every printing across search pages and explains ignored search words", async () => {
+    const handle = makeHandler();
+    const page = async (n: number) => {
+      const params = new URLSearchParams({
+        q: '!"Lightning Bolt" unique:prints cube:vintage',
+        limit: "1",
+        page: String(n),
+      });
+      const res = await handle(new Request(`http://127.0.0.1/printings?${params}`));
+      return readJson<{ printings: DevPrinting[] }>(res);
+    };
+    const first = await page(1);
+    const second = await page(2);
+    expect([...first.printings, ...second.printings].map((p) => p.scryfallId).sort()).toEqual(
+      [BOLT_LEA_ID, BOLT_M11_ID].sort(),
+    );
+    expect(second).toMatchObject({
+      total: 2,
+      page: 2,
+      count: 1,
+      warnings: [{ text: "cube:vintage" }],
+    });
+    expect(await page(3)).toMatchObject({ total: 2, count: 0, printings: [] });
   });
 
   it("includes unstocked printings in q without altering search length or bracket validation", async () => {
@@ -705,6 +783,34 @@ describe("dev card asset server", () => {
     });
   });
 
+  it("revalidates images over HTTP and checks visibility before answering 304", async () => {
+    const handle = makeHandler(async () => webpResponse(webp("back")));
+    const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/images/${MECHTITAN_ID}/1/thumb.webp`;
+    try {
+      const first = await fetch(url);
+      expect(first.status).toBe(200);
+      await first.arrayBuffer();
+      const tag = first.headers.get("ETag");
+      expect(tag).toBeTruthy();
+      const headers = { "If-None-Match": `"older", ${tag}`, origin: "http://localhost:3000" };
+      const unchanged = await fetch(url, { headers });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get("ETag")).toBe(tag);
+      expect(unchanged.headers.get("Access-Control-Allow-Origin")).toBe(headers.origin);
+      expect(await unchanged.text()).toBe("");
+      await markMissing(database, [MECHTITAN_ID]);
+      expect((await fetch(url, { headers })).status).toBe(404);
+    } finally {
+      server.close();
+      await database.rows(
+        sql`UPDATE card_printing SET missing_since = null WHERE scryfall_id = ${MECHTITAN_ID}::uuid`,
+      );
+    }
+  });
+
   it("refetches an image when Scryfall's stored image link changes version", async () => {
     const calls: string[] = [];
     const handle = makeHandler(async (input) => {
@@ -713,8 +819,11 @@ describe("dev card asset server", () => {
       return webpResponse(webp(url.includes("?9999999999") ? "v2" : "v1"));
     });
     const url = `http://127.0.0.1:3011/images/${VERSIONED_ID}/display.webp`;
+    const headers = new Headers();
     const fetchImage = async () => {
-      const response = await handle(new Request(url));
+      const response = await handle(new Request(url, { headers }));
+      expect(response.status).toBe(200);
+      headers.set("If-None-Match", response.headers.get("ETag")!);
       return {
         cache: response.headers.get("X-Image-Cache"),
         bytes: Buffer.from(await response.arrayBuffer()).toString("latin1"),
@@ -729,6 +838,7 @@ describe("dev card asset server", () => {
       WHERE scryfall_id = ${VERSIONED_ID}::uuid
     `);
     const second = await fetchImage();
+    headers.delete("If-None-Match");
     const third = await fetchImage();
 
     expect({ first, second, third, fetches: calls.length }).toEqual({
@@ -785,6 +895,37 @@ describe("dev card asset server", () => {
       });
     } finally {
       logged.mockRestore();
+    }
+  });
+
+  it("lets local frontend origins read assets and errors without opening access to other sites", async () => {
+    const server = createDevAssetsServer(makeHandler()).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/printings`;
+    try {
+      const origin = "http://localhost:3000";
+      const preflight = await fetch(url, {
+        method: "OPTIONS",
+        headers: { origin, "Access-Control-Request-Method": "GET" },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+      expect(preflight.headers.get("Access-Control-Allow-Methods")).toContain("GET");
+      for (const local of [origin, "https://127.0.0.1:5173", "http://[::1]:8080"]) {
+        const res = await fetch(url + "?name=Shock", { headers: { origin: local } });
+        expect(res.headers.get("Access-Control-Allow-Origin")).toBe(local);
+        expect(await readJson(res)).toMatchObject({ count: 1 });
+      }
+      const invalid = await fetch(url, { headers: { origin } });
+      expect(invalid.status).toBe(400);
+      expect(invalid.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+      for (const other of ["https://localhost.example.org", "null", "https://example.org"]) {
+        const res = await fetch(url, { headers: { origin: other } });
+        expect(res.headers.has("Access-Control-Allow-Origin")).toBe(false);
+      }
+    } finally {
+      server.close();
     }
   });
 

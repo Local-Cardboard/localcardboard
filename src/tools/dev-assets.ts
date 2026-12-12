@@ -20,7 +20,7 @@ import { cardKey, isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
 import { createHealth, healthStatus } from "@/lib/health";
 import { postgresCheck } from "@/lib/health/postgres";
-import type { HttpClient } from "@/lib/http-client";
+import type { HttpClient, HttpClientOptions } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { isStorableText } from "@/lib/parse";
 import { isScryfallId } from "@/lib/scryfall/shapes";
@@ -52,7 +52,7 @@ export type DevPrinting = ReturnType<typeof devPrinting>;
 
 export interface DevAssetsOptions {
   db: Db;
-  createClient: () => HttpClient;
+  createClient: (options: Pick<HttpClientOptions, "beforeScryfallConnect">) => HttpClient;
   cacheDir?: string;
   rulingsCacheDir?: string;
 }
@@ -120,14 +120,17 @@ function sanitizeScryfall(data: StoredPrinting): Record<string, unknown> {
   return sanitized;
 }
 
-function parseLimit(raw: string | null, fallback: number): number | { error: string } {
+function readNumber(
+  params: URLSearchParams,
+  key: "page" | "limit",
+  fallback: number,
+  max: number,
+): number | { error: string } {
+  const raw = params.get(key);
   if (raw === null || raw === "") return fallback;
-  if (!/^\d+$/.test(raw)) {
-    return { error: `limit takes a whole number from 1 to ${MAX_LIMIT}, not ${raw}` };
-  }
   const value = Number(raw);
-  if (value < 1 || value > MAX_LIMIT) {
-    return { error: `limit takes a whole number from 1 to ${MAX_LIMIT}, not ${raw}` };
+  if (!/^\d+$/.test(raw) || value < 1 || value > max) {
+    return { error: `${key} takes a whole number from 1 to ${max}, not ${raw}` };
   }
   return value;
 }
@@ -146,7 +149,6 @@ async function findPrintingsByName(
   limit: number,
 ): Promise<{ total: number; ids: string[] }> {
   const name = straightQuoteMarks(input.normalize("NFC")).replace(/\s+/g, " ");
-  // Keep literal slashes in names such as SP//dr, too.
   const asFaces = name.replace(/\s*\/{1,2}\s*/g, " // ");
   const contains = (text: string) =>
     sql`${cardPrinting.name} ILIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE '\\'`;
@@ -225,6 +227,10 @@ function devPrinting({ card, printing, faces }: CardDetails, data: StoredPrintin
     rulings: `/rulings/${scryfallId}`,
     scryfall: sanitizeScryfall(data),
   };
+}
+
+function printingList(printings: DevPrinting[], total = printings.length) {
+  return { total, count: printings.length, printings };
 }
 
 function parseImagePath(
@@ -370,6 +376,24 @@ export function createDevAssetsHandler({
   const inFlight = new Map<string, Promise<Buffer>>();
   const inFlightRulings = new Map<string, Promise<DevRuling[]>>();
 
+  function clientQueue() {
+    let ready = Promise.resolve();
+    return () =>
+      createClient({
+        async beforeScryfallConnect() {
+          const previous = ready;
+          let advance!: () => void;
+          ready = new Promise<void>((resolve) => {
+            advance = resolve;
+          });
+          await previous;
+          return advance;
+        },
+      });
+  }
+  const imageClient = clientQueue();
+  const rulingsClient = clientQueue();
+
   async function writeAtomically(
     dir: string,
     filePath: string,
@@ -402,7 +426,7 @@ export function createDevAssetsHandler({
     let pending = inFlight.get(key);
     if (!pending) {
       pending = (async () => {
-        const bytes = await downloadWebp(createClient(), url);
+        const bytes = await downloadWebp(imageClient(), url);
         await writeAtomically(imageCacheDir, filePath, key, bytes);
         return bytes;
       })().finally(() => {
@@ -441,7 +465,7 @@ export function createDevAssetsHandler({
     let pending = inFlightRulings.get(key);
     if (!pending) {
       pending = (async () => {
-        const rulings = await downloadRulings(createClient(), url);
+        const rulings = await downloadRulings(rulingsClient(), url);
         await writeAtomically(rulingsDir, filePath, key, JSON.stringify(rulings));
         return rulings;
       })().finally(() => {
@@ -468,10 +492,13 @@ export function createDevAssetsHandler({
     const name = params.get("name")?.trim();
     const q = params.get("q")?.trim();
 
+    if (params.has("page") && (!q || id || set || number || name)) {
+      return jsonResponse({ error: "Use page with q only" }, 400);
+    }
     if (id) {
       if (!isScryfallId(id)) return jsonResponse({ error: `id must be a Scryfall UUID` }, 400);
       const printings = await readCardDetails(db, { ids: [id] }, devPrinting);
-      return jsonResponse({ count: printings.length, printings });
+      return jsonResponse(printingList(printings));
     }
 
     if (set || number) {
@@ -483,45 +510,47 @@ export function createDevAssetsHandler({
         { setCode: set, collectorNumber: number },
         devPrinting,
       );
-      return jsonResponse({ count: printings.length, printings });
+      return jsonResponse(printingList(printings));
     }
 
+    const limit = readNumber(
+      params,
+      "limit",
+      name ? DEFAULT_NAME_LIMIT : DEFAULT_SEARCH_LIMIT,
+      MAX_LIMIT,
+    );
+    if (typeof limit !== "number") return jsonResponse(limit, 400);
     if (name) {
-      const limit = parseLimit(params.get("limit"), DEFAULT_NAME_LIMIT);
-      if (typeof limit !== "number") return jsonResponse(limit, 400);
       const { total, ids } = await findPrintingsByName(db, name, limit);
       const printings = await readCardDetails(db, { ids }, devPrinting);
-      return jsonResponse({ total, count: printings.length, printings });
+      return jsonResponse(printingList(printings, total));
     }
 
     if (q) {
-      const limit = parseLimit(params.get("limit"), DEFAULT_SEARCH_LIMIT);
-      if (typeof limit !== "number") return jsonResponse(limit, 400);
+      const page = readNumber(params, "page", 1, Math.floor(Number.MAX_SAFE_INTEGER / limit));
+      if (typeof page !== "number") return jsonResponse(page, 400);
       const result = await search(db, {
         text: q,
-        page: 1,
+        page,
         pageSize: limit,
         includeUnstocked: true,
       });
-      if (!result.ok) return jsonResponse({ error: result.message }, 400);
+      if (!result.ok) {
+        return jsonResponse({ error: result.message }, result.refusal === "timed-out" ? 503 : 400);
+      }
       const ids = result.cards.map((card) => card.printing.scryfallId);
       const printings = await readCardDetails(db, { ids }, devPrinting);
       return jsonResponse({
-        total: result.total,
-        count: printings.length,
-        printings,
+        ...printingList(printings, result.total),
+        page,
+        warnings: result.warnings,
       });
     }
 
-    return jsonResponse(
-      {
-        error: "Give one of: name, q, id, or set + number",
-      },
-      400,
-    );
+    return jsonResponse({ error: "Give one of: name, q, id, or set + number" }, 400);
   }
 
-  async function handleImage(pathname: string): Promise<Response> {
+  async function handleImage(pathname: string, ifNoneMatch: string | null): Promise<Response> {
     const target = parseImagePath(pathname);
     if (!target) {
       return jsonResponse(
@@ -551,14 +580,22 @@ export function createDevAssetsHandler({
 
     // The link's hash too, as Scryfall changes the link's ?version when the image changes.
     const linkHash = createHash("sha256").update(url).digest("hex").slice(0, 16);
+    const tag = `"${linkHash}"`;
+    const headers = { ETag: `W/${tag}`, "Cache-Control": "private, no-cache" };
+    if (
+      ifNoneMatch === "*" ||
+      ifNoneMatch?.split(",").some((v) => v.trim().replace(/^W\//, "") === tag)
+    ) {
+      return new Response(null, { status: 304, headers });
+    }
     const key = `${target.scryfallId}-${target.face}-${target.size}-${linkHash}`;
     const filePath = join(imageCacheDir, `${key}.webp`);
     const { bytes, hit } = await readOrFetchImage(key, filePath, url);
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
+        ...headers,
         "Content-Type": "image/webp",
-        "Cache-Control": "no-store",
         "X-Image-Cache": hit ? "hit" : "miss",
       },
     });
@@ -618,11 +655,16 @@ export function createDevAssetsHandler({
             bySetNumber: "/printings?set=blb&number=100",
             byId: "/printings?id=<scryfallId>",
             bySearch: "/printings?q=t:creature+set:blb&limit=6",
+            byFace: "/printings?name=Insectile+Aberration",
+            doubleFaced: "/printings?q=is:transform+or+is:mdfc&limit=10",
+            allPrintings: "/printings?q=!%22Delver+of+Secrets%22+unique:prints&limit=50&page=1",
             rulings: "/rulings/<scryfallId>",
             image: "/images/<scryfallId>/<size>.webp",
             faceImage: "/images/<scryfallId>/<face>/<size>.webp",
           },
           imageSizes: IMAGE_SIZES,
+          faces:
+            "Use faces[].image for each face. A shared picture appears on both faces. A missing picture is null. Use images[] to download each picture once.",
           notes:
             "WebP images are cached from Scryfall and must stay unaltered with artist and copyright visible. Market prices are TCGplayer USD retail prices from MTGJSON.",
         });
@@ -634,7 +676,7 @@ export function createDevAssetsHandler({
       } else if (url.pathname.startsWith("/rulings/")) {
         response = await handleRulings(url.pathname, url.searchParams);
       } else if (url.pathname.startsWith("/images/")) {
-        response = await handleImage(url.pathname);
+        response = await handleImage(url.pathname, request.headers.get("If-None-Match"));
       } else {
         response = jsonResponse({ error: "not found" }, 404);
       }

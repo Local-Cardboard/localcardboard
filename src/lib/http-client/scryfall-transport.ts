@@ -80,6 +80,7 @@ export const scryfallTransport = {
     headers: Record<string, string>,
     standIn?: ScryfallStandIn,
     unsent?: AbortSignal,
+    timeoutMs = TIMEOUT_MS,
   ): Promise<() => Promise<Response>> {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
@@ -108,7 +109,7 @@ export const scryfallTransport = {
       // The body fails with the stall too: one its server ends by closing the connection
       // would otherwise end there, cut short, as if it were whole.
       sent.on("timeout", () => {
-        const stalled = new Error(`no answer for ${TIMEOUT_MS / 1000} seconds`);
+        const stalled = new Error(`no answer for ${timeoutMs / 1000} seconds`);
         answer?.destroy(stalled);
         sent.destroy(stalled);
       });
@@ -135,7 +136,7 @@ export const scryfallTransport = {
     return () => {
       if (sent.destroyed) return answered;
       written = true;
-      sent.setTimeout(TIMEOUT_MS);
+      sent.setTimeout(timeoutMs);
       sent.end();
       return answered;
     };
