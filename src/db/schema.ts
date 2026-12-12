@@ -767,10 +767,17 @@ export const importRun = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
     fileUri: text("file_uri"),
     fileUpdatedAt: timestamp("file_updated_at", { withTimezone: true }),
+    searchRevision: bigint("search_revision", { mode: "bigint" }),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
     counts: jsonb().$type<Record<string, unknown>>().notNull(),
     error: text(),
   },
-  (table) => [index("import_run_source_finished_at_idx").on(table.source, table.finishedAt)],
+  (table) => [
+    index("import_run_source_finished_at_idx").on(table.source, table.finishedAt),
+    index("import_run_pending_idx")
+      .on(table.searchRevision)
+      .where(sql`${table.searchRevision} IS NOT NULL AND ${table.publishedAt} IS NULL`),
+  ],
 );
 
 export const searchPublication = pgTable(

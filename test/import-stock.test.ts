@@ -189,6 +189,41 @@ describe("a shop's arrival file", () => {
     await expectPublication(database, 2n, 0n);
   });
 
+  it("dates only the changes covered by a confirmed revision, once per arrival", async () => {
+    const firstFile = await arrival("first.json", four, first);
+    await load(firstFile);
+    await load(firstFile, true);
+    await load(await arrival("empty.json", [], second));
+    const proof = () =>
+      database.rows(sql`
+      SELECT search_revision::text AS revision, published_at::text AS published
+      FROM import_run ORDER BY id`);
+    const pending = [
+      { revision: "1", published: null },
+      { revision: null, published: null },
+      { revision: "2", published: null },
+    ];
+    expect(await proof()).toEqual(pending);
+    // An older publisher advances the revision without a generation.
+    await database.rows(sql`UPDATE search_publication SET published_revision = 1`);
+    expect(await proof()).toEqual(pending);
+    await database.rows(sql`UPDATE search_publication
+      SET published_revision = 1, generation = repeat('a', 64)`);
+    const partial = await proof();
+    expect(partial).toEqual([
+      { revision: "1", published: expect.any(String) },
+      ...pending.slice(1),
+    ]);
+    await database.rows(sql`UPDATE search_publication SET published_revision = 2`);
+    expect(await proof()).toEqual(partial);
+    await database.rows(sql`UPDATE search_publication
+      SET published_revision = 2, generation = repeat('b', 64)`);
+    expect(await proof()).toEqual([
+      ...partial.slice(0, 2),
+      { revision: "2", published: expect.any(String) },
+    ]);
+  });
+
   it("modified in the future, changes no stock line and logs a failed run", async () => {
     await load(await arrival("first.json", four, first));
     const path = await arrival("future.json", four.slice(1), future);

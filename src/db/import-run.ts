@@ -1,7 +1,7 @@
 import { and, desc, eq, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
-import type { Db } from "./query";
+import { rows, type Db } from "./query";
 import { importRun, importStatus, searchPublication } from "./schema";
 import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
@@ -34,6 +34,7 @@ interface RunRecord {
   startedAt: Date;
   fileUri?: string;
   fileUpdatedAt?: Date;
+  searchRevision?: bigint;
   counts: Record<string, unknown>;
   error?: string;
 }
@@ -125,8 +126,8 @@ export async function runImport<
     db.transaction(async (tx) => {
       const { counts: saved, refresh } = await save(tx);
       const counts = withPeakMemory(saved);
-      await logRun(tx, { ...run(), status, counts });
-      if (refresh) await recordSearchChange(tx, refresh);
+      const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined;
+      await logRun(tx, { ...run(), status, counts, searchRevision });
       return counts;
     });
 
@@ -185,14 +186,19 @@ export async function runImport<
 }
 
 // The row lock lasts through commit, so each revision includes the changes before it (decision 165).
-async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<void> {
+async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigint> {
   const next = sql`${searchPublication.revision} + 1`;
-  await tx.execute(sql`
+  const [change] = await rows<{ revision: string }>(
+    tx,
+    sql`
     INSERT INTO ${searchPublication} (id, revision, full_revision)
     VALUES (1, 1, ${refresh === "full" ? 1 : 0})
     ON CONFLICT (id) DO UPDATE SET
       revision = ${next},
-      full_revision = ${refresh === "full" ? next : searchPublication.fullRevision}`);
+      full_revision = ${refresh === "full" ? next : searchPublication.fullRevision}
+    RETURNING revision::text`,
+  );
+  return BigInt(change!.revision);
 }
 
 async function logRun(db: Db, run: RunRecord): Promise<void> {
@@ -203,6 +209,7 @@ async function logRun(db: Db, run: RunRecord): Promise<void> {
     finishedAt: new Date(),
     fileUri: run.fileUri ?? null,
     fileUpdatedAt: run.fileUpdatedAt ?? null,
+    searchRevision: run.searchRevision,
     counts: run.counts,
     error: run.error ?? null,
   });
