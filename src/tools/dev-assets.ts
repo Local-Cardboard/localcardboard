@@ -280,16 +280,25 @@ const cachedRulingsShape = z.array(
   }),
 );
 
+function mediaType(response: Response): string | undefined {
+  return response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+}
+
 async function downloadRulings(client: HttpClient, firstUrl: string): Promise<DevRuling[]> {
   const rulings: DevRuling[] = [];
+  const pagesRead = new Set<string>();
   let pageUrl: string | null = firstUrl;
-  for (let page = 0; pageUrl !== null; page++) {
-    if (page >= MAX_RULINGS_PAGES) {
+  while (pageUrl !== null) {
+    if (pagesRead.has(pageUrl)) {
+      throw new UpstreamError(`${pageUrl}: rulings pages loop back to this page`);
+    }
+    if (pagesRead.size >= MAX_RULINGS_PAGES) {
       throw new UpstreamError(`${firstUrl}: exceeded ${MAX_RULINGS_PAGES} rulings pages`);
     }
     if (!isScryfallUrl(pageUrl)) {
       throw new UpstreamError(`${pageUrl}: rulings page is not a Scryfall URL`);
     }
+    pagesRead.add(pageUrl);
     let response: Response;
     let body: unknown;
     try {
@@ -302,8 +311,7 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
         await response.body?.cancel();
         throw new Error(`${response.url}: redirected outside Scryfall`);
       }
-      const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-      if (mediaType !== "application/json") {
+      if (mediaType(response) !== "application/json") {
         await response.body?.cancel();
         throw new Error(`${pageUrl}: answered with no JSON rulings list`);
       }
@@ -329,9 +337,8 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
 
 const WEBP_CHUNKS = new Set(["VP8 ", "VP8L", "VP8X"]);
 
-function isWebp(contentType: string | null, bytes: Buffer): boolean {
-  const mediaType = contentType?.split(";")[0]?.trim().toLowerCase();
-  if (mediaType !== "image/webp" || bytes.length < 20) return false;
+function isWebp(bytes: Buffer): boolean {
+  if (bytes.length < 20) return false;
   if (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP") {
     return false;
   }
@@ -358,10 +365,91 @@ async function downloadWebp(client: HttpClient, url: string): Promise<Buffer> {
   } catch (error) {
     throw new UpstreamError(errorMessage(error));
   }
-  if (!isWebp(response.headers.get("content-type"), bytes)) {
+  if (mediaType(response) !== "image/webp" || !isWebp(bytes)) {
     throw new UpstreamError(`${url}: answered with no WebP image`);
   }
   return bytes;
+}
+
+function parseCachedRulings(bytes: Buffer): DevRuling[] | null {
+  try {
+    const parsed = cachedRulingsShape.safeParse(JSON.parse(bytes.toString("utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeAtomically(dir: string, name: string, content: Buffer | string) {
+  await mkdir(dir, { recursive: true });
+  const tempPath = join(dir, `.${name}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tempPath, content);
+    await rename(tempPath, join(dir, name));
+  } catch (error) {
+    await rm(tempPath, { force: true });
+    throw error;
+  }
+}
+
+interface FileCacheOptions<T> {
+  dir: string;
+  maxAgeMs?: number;
+  parse: (bytes: Buffer) => T | null;
+  serialize: (value: T) => Buffer | string;
+}
+
+function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) {
+  interface Pending {
+    users: number;
+    read?: Promise<T | null>;
+    download?: Promise<T>;
+  }
+  const pending = new Map<string, Pending>();
+
+  async function read(name: string): Promise<T | null> {
+    const filePath = join(dir, name);
+    try {
+      if (maxAgeMs !== undefined) {
+        const { mtimeMs } = await stat(filePath);
+        if (Date.now() - mtimeMs >= maxAgeMs) return null;
+      }
+      return parse(await readFile(filePath));
+    } catch (error) {
+      if (!isMissingFile(error)) {
+        console.warn(`dev-assets: cache read failed, downloading again: ${errorMessage(error)}`);
+      }
+      return null;
+    }
+  }
+
+  async function download(name: string, fetchValue: () => Promise<T>) {
+    const value = await fetchValue();
+    try {
+      await writeAtomically(dir, name, serialize(value));
+    } catch (error) {
+      console.warn(
+        `dev-assets: cache write failed, serving the download uncached: ${errorMessage(error)}`,
+      );
+    }
+    return value;
+  }
+
+  return async function lookUp(name: string, fetchValue: () => Promise<T>, refresh = false) {
+    const entry: Pending = pending.get(name) ?? { users: 0 };
+    pending.set(name, entry);
+    entry.users++;
+    try {
+      if (!refresh && !entry.download) {
+        const cached = await (entry.read ??= read(name));
+        if (cached !== null) return { value: cached, hit: true };
+      }
+      const value = await (entry.download ??= download(name, fetchValue));
+      return { value, hit: false };
+    } finally {
+      if (--entry.users === 0) pending.delete(name);
+    }
+  };
 }
 
 export function createDevAssetsHandler({
@@ -370,12 +458,7 @@ export function createDevAssetsHandler({
   cacheDir,
   rulingsCacheDir,
 }: DevAssetsOptions) {
-  const imageCacheDir = cacheDir ?? defaultImageCacheDir();
   const health = createHealth({ checks: [postgresCheck(() => db)] });
-  const rulingsDir = rulingsCacheDir ?? defaultRulingsCacheDir();
-  const inFlight = new Map<string, Promise<Buffer>>();
-  const inFlightRulings = new Map<string, Promise<DevRuling[]>>();
-
   function clientQueue() {
     let ready = Promise.resolve();
     return () =>
@@ -394,88 +477,17 @@ export function createDevAssetsHandler({
   const imageClient = clientQueue();
   const rulingsClient = clientQueue();
 
-  async function writeAtomically(
-    dir: string,
-    filePath: string,
-    key: string,
-    content: Buffer | string,
-  ) {
-    await mkdir(dir, { recursive: true });
-    const tempPath = join(dir, `.${key}.${randomUUID()}.tmp`);
-    try {
-      await writeFile(tempPath, content);
-      await rename(tempPath, filePath);
-    } catch (error) {
-      await rm(tempPath, { force: true });
-      throw error;
-    }
-  }
-
-  async function readOrFetchImage(
-    key: string,
-    filePath: string,
-    url: string,
-  ): Promise<{ bytes: Buffer; hit: boolean }> {
-    try {
-      const bytes = await readFile(filePath);
-      return { bytes, hit: true };
-    } catch (error) {
-      if (!isMissingFile(error)) throw error;
-    }
-
-    let pending = inFlight.get(key);
-    if (!pending) {
-      pending = (async () => {
-        const bytes = await downloadWebp(imageClient(), url);
-        await writeAtomically(imageCacheDir, filePath, key, bytes);
-        return bytes;
-      })().finally(() => {
-        inFlight.delete(key);
-      });
-      inFlight.set(key, pending);
-    }
-
-    return { bytes: await pending, hit: false };
-  }
-
-  async function readCachedRulings(filePath: string): Promise<DevRuling[] | null> {
-    try {
-      const info = await stat(filePath);
-      if (Date.now() - info.mtimeMs >= RULINGS_TTL_MS) return null;
-      const raw: unknown = JSON.parse(await readFile(filePath, "utf8"));
-      const parsed = cachedRulingsShape.safeParse(raw);
-      return parsed.success ? parsed.data : null;
-    } catch (error) {
-      if (isMissingFile(error) || error instanceof SyntaxError) return null;
-      throw error;
-    }
-  }
-
-  async function readOrFetchRulings(
-    key: string,
-    url: string,
-    refresh: boolean,
-  ): Promise<{ rulings: DevRuling[]; hit: boolean }> {
-    const filePath = join(rulingsDir, `${key}.json`);
-    if (!refresh) {
-      const cached = await readCachedRulings(filePath);
-      if (cached) return { rulings: cached, hit: true };
-    }
-
-    let pending = inFlightRulings.get(key);
-    if (!pending) {
-      pending = (async () => {
-        const rulings = await downloadRulings(rulingsClient(), url);
-        await writeAtomically(rulingsDir, filePath, key, JSON.stringify(rulings));
-        return rulings;
-      })().finally(() => {
-        inFlightRulings.delete(key);
-      });
-      inFlightRulings.set(key, pending);
-    }
-
-    return { rulings: await pending, hit: false };
-  }
+  const cachedImage = fileCache<Buffer>({
+    dir: cacheDir ?? defaultImageCacheDir(),
+    parse: (bytes) => (isWebp(bytes) ? bytes : null),
+    serialize: (bytes) => bytes,
+  });
+  const cachedRulings = fileCache<DevRuling[]>({
+    dir: rulingsCacheDir ?? defaultRulingsCacheDir(),
+    maxAgeMs: RULINGS_TTL_MS,
+    parse: parseCachedRulings,
+    serialize: (rulings) => JSON.stringify(rulings),
+  });
 
   async function handlePrintings(params: URLSearchParams): Promise<Response> {
     for (const [key, value] of params) {
@@ -589,8 +601,9 @@ export function createDevAssetsHandler({
       return new Response(null, { status: 304, headers });
     }
     const key = `${target.scryfallId}-${target.face}-${target.size}-${linkHash}`;
-    const filePath = join(imageCacheDir, `${key}.webp`);
-    const { bytes, hit } = await readOrFetchImage(key, filePath, url);
+    const { value: bytes, hit } = await cachedImage(`${key}.webp`, () =>
+      downloadWebp(imageClient(), url),
+    );
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
@@ -618,9 +631,12 @@ export function createDevAssetsHandler({
       return jsonResponse({ error: "stored rulings link is not a Scryfall URL" }, 502);
     }
 
-    const cacheKey = row.card_key;
     const refresh = params.get("refresh") === "1";
-    const { rulings, hit } = await readOrFetchRulings(cacheKey, url, refresh);
+    const { value: rulings, hit } = await cachedRulings(
+      `${row.card_key}.json`,
+      () => downloadRulings(rulingsClient(), url),
+      refresh,
+    );
     return Response.json(
       {
         scryfallId: row.scryfall_id,
@@ -656,6 +672,7 @@ export function createDevAssetsHandler({
             byId: "/printings?id=<scryfallId>",
             bySearch: "/printings?q=t:creature+set:blb&limit=6",
             byFace: "/printings?name=Insectile+Aberration",
+            withoutAccents: "/printings?q=!%22Nazgul%22",
             doubleFaced: "/printings?q=is:transform+or+is:mdfc&limit=10",
             allPrintings: "/printings?q=!%22Delver+of+Secrets%22+unique:prints&limit=50&page=1",
             rulings: "/rulings/<scryfallId>",
@@ -665,6 +682,8 @@ export function createDevAssetsHandler({
           imageSizes: IMAGE_SIZES,
           faces:
             "Use faces[].image for each face. A shared picture appears on both faces. A missing picture is null. Use images[] to download each picture once.",
+          gallery:
+            "Download only the size you need, two pictures at a time. Save them for repeat previews. Cold requests share one Scryfall request per second.",
           notes:
             "WebP images are cached from Scryfall and must stay unaltered with artist and copyright visible. Market prices are TCGplayer USD retail prices from MTGJSON.",
         });

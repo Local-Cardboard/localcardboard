@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -662,6 +662,104 @@ describe("dev card asset server", () => {
     expect(Buffer.from(await fetched.arrayBuffer())).toEqual(good);
   });
 
+  it("refetches a corrupt cached image and replaces the file", async () => {
+    const good = webp("good");
+    let fetches = 0;
+    const handle = makeHandler(async () => {
+      fetches += 1;
+      return webpResponse(good);
+    });
+    const fetchImage = async () => {
+      const response = await handle(
+        new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/grid.webp`),
+      );
+      return {
+        status: response.status,
+        cache: response.headers.get("X-Image-Cache"),
+        good: Buffer.from(await response.arrayBuffer()).equals(good),
+      };
+    };
+
+    await fetchImage();
+    const [cached] = await readdir(cacheDir);
+    await writeFile(join(cacheDir, cached!), "RIFF\0\0");
+    const refetched = await fetchImage();
+    const afterRefetch = await fetchImage();
+
+    expect({
+      refetched,
+      afterRefetch,
+      fetches,
+      files: await readdir(cacheDir),
+      fileIsGood: (await readFile(join(cacheDir, cached!))).equals(good),
+    }).toEqual({
+      refetched: { status: 200, cache: "miss", good: true },
+      afterRefetch: { status: 200, cache: "hit", good: true },
+      fetches: 2,
+      files: [cached],
+      fileIsGood: true,
+    });
+  });
+
+  it("serves a good image and rulings when the cache can't be read or written, with a one-line warning", async () => {
+    const blocked = join(cacheDir, "blocked");
+    await writeFile(blocked, "a file where the cache folder should be");
+    const good = webp("good");
+    const handle = createDevAssetsHandler({
+      db: database.db,
+      createClient: () =>
+        createHttpClient({
+          fetch: async (input) =>
+            requestedUrl(input).includes("/rulings")
+              ? Response.json({
+                  object: "list",
+                  has_more: false,
+                  data: [{ source: "wotc", published_at: "2024-01-01", comment: "Still served." }],
+                })
+              : webpResponse(good),
+          sleep: async () => {},
+          allowUrl: isScryfall,
+        }),
+      cacheDir: blocked,
+      rulingsCacheDir: join(blocked, "rulings"),
+    });
+
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const image = await handle(
+        new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/thumb.webp`),
+      );
+      const rulings = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
+      const warnings = warned.mock.calls.map((args) => args.join(" "));
+
+      expect({
+        image: {
+          status: image.status,
+          cache: image.headers.get("X-Image-Cache"),
+          good: Buffer.from(await image.arrayBuffer()).equals(good),
+        },
+        rulings: {
+          status: rulings.status,
+          cache: rulings.headers.get("X-Rulings-Cache"),
+          comments: (await readJson<{ rulings?: DevRuling[] }>(rulings)).rulings?.map(
+            (ruling) => ruling.comment,
+          ),
+        },
+        warned: warnings.length > 0,
+      }).toEqual({
+        image: { status: 200, cache: "miss", good: true },
+        rulings: { status: 200, cache: "miss", comments: ["Still served."] },
+        warned: true,
+      });
+      for (const line of warnings) {
+        expect(line).toMatch(/^dev-assets: [^\n]+$/);
+        expect(line).toContain(blocked);
+      }
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
   it("gives each face's mana cost and type line for transform and reversible printings", async () => {
     const handle = makeHandler();
     const facts = [];
@@ -1108,7 +1206,8 @@ describe("dev card asset server", () => {
     ) => {
       executeCount += 1;
       const current = executeCount;
-      const promise = originalExecute(...args);
+      // Drizzle runs the query again on each then, so both waits share one run.
+      const promise = Promise.resolve(originalExecute(...args));
       if (current === 2) {
         void promise.finally(() => notifySecondDbDone());
       }
@@ -1180,6 +1279,66 @@ describe("dev card asset server", () => {
     );
   });
 
+  it("downloads rulings on refresh while another request reads them from the cache", async () => {
+    let fetches = 0;
+    let releaseFetch!: () => void;
+    const fetchHeld = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const handle = makeHandler(async () => {
+      fetches += 1;
+      const comment = `Fetch ${fetches}.`;
+      if (fetches > 1) await fetchHeld;
+      return Response.json({
+        object: "list",
+        has_more: false,
+        data: [{ source: "wotc", published_at: "2026-12-10", comment }],
+      });
+    });
+    const ask = async (path: string) => {
+      const response = await handle(new Request(`http://127.0.0.1:3011${path}`));
+      return {
+        cache: response.headers.get("X-Rulings-Cache"),
+        comments: (await readJson<{ rulings: DevRuling[] }>(response)).rulings.map(
+          (ruling) => ruling.comment,
+        ),
+      };
+    };
+    await ask(`/rulings/${BOLT_M11_ID}`);
+
+    // Both printings come back in one turn, so the refresh arrives while the plain request
+    // is still reading the cache file.
+    const originalExecute = database.db.execute.bind(database.db);
+    const queries: Promise<unknown>[] = [];
+    let releaseQueries!: () => void;
+    const queriesHeld = new Promise<void>((resolve) => {
+      releaseQueries = resolve;
+    });
+    const spy = vi.spyOn(database.db, "execute").mockImplementation(((
+      ...args: Parameters<Db["execute"]>
+    ) => {
+      const query = Promise.resolve(originalExecute(...args));
+      queries.push(query);
+      return Promise.all([query, queriesHeld]).then(([result]) => result);
+    }) as Db["execute"]);
+    try {
+      const plain = ask(`/rulings/${BOLT_M11_ID}`);
+      const refreshed = ask(`/rulings/${BOLT_LEA_ID}?refresh=1`);
+      expect(queries).toHaveLength(2);
+      await Promise.all(queries);
+      releaseQueries();
+      const plainAnswer = await plain;
+      releaseFetch();
+      expect({ plain: plainAnswer, refreshed: await refreshed }).toEqual({
+        plain: { cache: "hit", comments: ["Fetch 1."] },
+        refreshed: { cache: "miss", comments: ["Fetch 2."] },
+      });
+    } finally {
+      spy.mockRestore();
+      releaseFetch();
+    }
+  });
+
   it("rejects bad rulings paths, hidden printings, invalid pagination, page loops, and bad URIs", async () => {
     const bad = [
       new Response("<html>down</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
@@ -1238,8 +1397,32 @@ describe("dev card asset server", () => {
 
     const beforeLoop = requested.length;
     const loopRes = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
-    expect(loopRes.status).toBe(502);
-    expect(requested.length - beforeLoop).toBe(10);
+    const loopError = (await readJson<{ error: string }>(loopRes)).error;
+    expect({
+      status: loopRes.status,
+      requests: requested.slice(beforeLoop),
+      namesRepeatedPage: loopError.includes("https://api.scryfall.com/cards/loop/rulings"),
+    }).toEqual({
+      status: 502,
+      requests: [expect.stringContaining(SHOCK_ID), "https://api.scryfall.com/cards/loop/rulings"],
+      namesRepeatedPage: true,
+    });
+
+    const chained: string[] = [];
+    const chainHandle = makeHandler(async (input) => {
+      chained.push(requestedUrl(input));
+      return Response.json({
+        object: "list",
+        has_more: true,
+        next_page: `https://api.scryfall.com/cards/chain/rulings?page=${chained.length + 1}`,
+        data: [],
+      });
+    });
+    const chainRes = await chainHandle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
+    expect({ status: chainRes.status, requests: chained.length }).toEqual({
+      status: 502,
+      requests: 10,
+    });
     await expect(readdir(join(cacheDir, "rulings"))).rejects.toMatchObject({ code: "ENOENT" });
 
     const [saved] = await database.rows<{ data: string }>(
