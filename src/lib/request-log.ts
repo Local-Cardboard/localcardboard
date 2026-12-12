@@ -6,11 +6,11 @@ export interface Answer {
   clickLost?: true;
 }
 
-export function logged(
+export function logged<Context extends unknown[]>(
   route: `/api/${string}`,
-  handle: (request: Request) => Promise<Answer>,
-): (request: Request) => Promise<Response> {
-  return async (request) => {
+  handle: (request: Request, ...context: Context) => Promise<Answer>,
+): (request: Request, ...context: Context) => Promise<Response> {
+  return async (request, ...context) => {
     const time = new Date().toISOString();
     const start = performance.now();
     const log = (status: number, late: boolean, clickLost?: true) => {
@@ -18,7 +18,7 @@ export function logged(
       process.stdout.write(`${JSON.stringify({ time, route, status, ms, late, clickLost })}\n`);
     };
     try {
-      const { response, late, clickLost } = await handle(request);
+      const { response, late, clickLost } = await handle(request, ...context);
       log(response.status, late, clickLost);
       return response;
     } catch (error) {

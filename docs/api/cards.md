@@ -1,0 +1,207 @@
+# Card and printing details
+
+Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even when no shop has it in stock. Both routes return the same [CardResponse](../../src/lib/cards.ts). The type file has no imports.
+
+| GET request | Selected printing |
+| --- | --- |
+| `/api/cards/{cardKey}` | The first shown printing in the order below |
+| `/api/cards/{cardKey}?printing={scryfallId}` | That printing of this card, even if it falls outside the current page |
+| `/api/printings/{printingId}` | The printing with this Scryfall ID, together with its card |
+
+All IDs are UUIDs. A card's key is its oracle ID, or its printing ID if it has no oracle ID. Only [shown printings](../../GLOSSARY.md#cards) count. Both routes read Postgres and send `Cache-Control: no-store`. Neither calls the development asset server or an upstream service.
+
+## Switch printings
+
+Each success includes `card`, the selected `printing`, its ordered `faces`, a page of `printings` and `nextCursor`. The page includes the selected printing only at its normal position. Use each summary's `scryfallId` to open that printing. Art variants and languages can have different IDs even when set and collector number agree.
+
+The page follows [the representative printing order](../../src/db/search/representative.ts) without shop or search filters. Released printings come first. Then prefer English, a traditional treatment and the latest release date. Set code, collector number and finally Scryfall ID settle ties. A search can prefer a different printing in stock. To keep the picture the player saw, send its ID.
+
+Both routes accept `pageSize` from 1 to 48, with 24 by default. Use decimal digits without a leading zero. To continue, keep the same URL and selection and set `cursor` to the previous `nextCursor`. Stop at `null`. The cursor is the last shown ID on the page. A new request sees current records. Restart without a cursor after a catalogue change or a new release if you need the full list again.
+
+## Display the selected printing
+
+The selected printing owns the art, legalities, finishes and dated market prices. Each face keeps its own text and stats in reading order. A card without separate faces has `faces: []`. The image's `face` is a zero-based index. Split and Adventure cards can share one picture. Missing pictures give `images: []` and a missing thumbnail gives `null`. Display the linked WebP image as supplied with artist and copyright visible.
+
+`marketPrices` holds TCGplayer market prices via MTGJSON, in decimal USD text per finish. `releasedAt` and `priceDate` are calendar dates in `YYYY-MM-DD`. A missing finish has no entry. No recorded market prices gives `{}`. A special treatment such as `galaxyfoil` stays in `promoTypes` and uses the foil market price. Credit MTGJSON and TCGplayer [as required](../architecture.md#5-licensing-and-data-terms). The response gives no shop prices or local copies.
+
+## Recover from an error
+
+Check `ok` before displaying a printing. Each error has `ok: false` and a `refusal` code.
+
+| HTTP | Refusal | Next action |
+| --- | --- | --- |
+| 400 | `bad-request` | Correct a malformed ID or page size. Send each option once. Only the card route accepts `printing`. |
+| 400 | `invalid-cursor` | Restart on page one. The cursor is malformed, repeated, or no longer points to a shown printing with a following page on this card. |
+| 404 | `not-found` | Refresh suggestions or search. The requested card has no shown printing or the printing path names a missing, unknown or hidden printing. |
+| 409 | `printing-unavailable` | Keep the card open. Ask the player to choose from `printings`. The requested ID may have disappeared or belong to another card. The reply contains no substitute. |
+| 503 | `busy` or `timed-out` | Keep the selection. Wait at least the `Retry-After` delay of one second before retrying. |
+
+The [two routes share one connection](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#card-details). Four requests can be in progress, including waits for that connection. A fifth gets `busy`. The read deadline is one second including the wait. A late read returns `timed-out`.
+
+## Response sizes
+
+On the December 7 card file, the default first page took 7,896 bytes for Lightning Bolt and 7,843 bytes for Forest. These are uncompressed UTF-8 response bodies. The selected printing, rules text and art can change the size.
+
+## Examples from a local copy
+
+The suggestion for `lightnig bolt` gave Lightning Bolt. Both requests select the second printing while the page shows only the first.
+
+```http
+GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&pageSize=1
+GET /api/printings/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9?pageSize=1
+```
+
+Both routes return HTTP 200 with this body.
+
+```json
+{
+  "ok": true,
+  "card": {
+    "cardKey": "4457ed35-7c10-48c8-9776-456485fdf070",
+    "oracleId": "4457ed35-7c10-48c8-9776-456485fdf070",
+    "name": "Lightning Bolt",
+    "manaCost": "{R}",
+    "typeLine": "Instant",
+    "oracleText": "Lightning Bolt deals 3 damage to any target.",
+    "manaValue": 1,
+    "colors": [
+      "R"
+    ],
+    "power": null,
+    "toughness": null,
+    "loyalty": null,
+    "defense": null,
+    "keywords": [],
+    "colorIdentity": [
+      "R"
+    ]
+  },
+  "printing": {
+    "scryfallId": "0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9",
+    "setId": "2a0b24ac-7614-4a08-b58a-b64f7c173361",
+    "setCode": "fdc",
+    "setName": "Foundations Commander",
+    "setType": "commander",
+    "collectorNumber": "163",
+    "releasedAt": "2026-10-02",
+    "rarity": "uncommon",
+    "language": "en",
+    "layout": "normal",
+    "legalities": {
+      "tlr": "legal",
+      "duel": "legal",
+      "brawl": "legal",
+      "penny": "not_legal",
+      "predh": "legal",
+      "future": "not_legal",
+      "legacy": "legal",
+      "modern": "legal",
+      "pauper": "legal",
+      "alchemy": "not_legal",
+      "pioneer": "not_legal",
+      "vintage": "legal",
+      "historic": "banned",
+      "standard": "not_legal",
+      "timeless": "legal",
+      "commander": "legal",
+      "gladiator": "legal",
+      "oldschool": "not_legal",
+      "premodern": "legal",
+      "oathbreaker": "legal",
+      "standardbrawl": "not_legal",
+      "paupercommander": "legal",
+      "competitivebrawl": "legal"
+    },
+    "finishes": [
+      "nonfoil"
+    ],
+    "marketPrices": {
+      "nonfoil": {
+        "price": "0.89",
+        "priceDate": "2026-12-07"
+      }
+    },
+    "frame": "2015",
+    "promoTypes": [],
+    "frameEffects": [],
+    "borderColor": "black",
+    "fullArt": false,
+    "textless": false,
+    "variation": false,
+    "illustrationId": "013e7eda-ef8e-44cd-9832-4033d9de1c34",
+    "artist": "Christopher Moeller",
+    "flavorName": null,
+    "printedName": null,
+    "printedText": null,
+    "flavorText": "The sparkmage shrieked, calling on the rage of the storms of his youth. To his surprise, the sky responded with a fierce energy he'd never thought to see again.",
+    "images": [
+      {
+        "face": 0,
+        "name": "Lightning Bolt",
+        "urls": {
+          "thumb": "https://cards.scryfall.io/thumb/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088",
+          "grid": "https://cards.scryfall.io/grid/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088",
+          "display": "https://cards.scryfall.io/display/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088"
+        }
+      }
+    ]
+  },
+  "faces": [],
+  "printings": [
+    {
+      "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
+      "setCode": "plst",
+      "collectorNumber": "CLB-187",
+      "releasedAt": "2026-10-19",
+      "language": "en",
+      "thumbnail": "https://cards.scryfall.io/thumb/front/1/3/132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2.webp?1787678033"
+    }
+  ],
+  "nextCursor": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2"
+}
+```
+
+Using a printing of Delver of Secrets with the Lightning Bolt key gives HTTP 409. The player can select the first alternative by its ID.
+
+```http
+GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=11bf83bb-c95b-4b4f-9a56-ce7a1816307a&pageSize=1
+```
+
+```json
+{
+  "ok": false,
+  "refusal": "printing-unavailable",
+  "cardKey": "4457ed35-7c10-48c8-9776-456485fdf070",
+  "name": "Lightning Bolt",
+  "requestedPrintingId": "11bf83bb-c95b-4b4f-9a56-ce7a1816307a",
+  "printings": [
+    {
+      "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
+      "setCode": "plst",
+      "collectorNumber": "CLB-187",
+      "releasedAt": "2026-10-19",
+      "language": "en",
+      "thumbnail": "https://cards.scryfall.io/thumb/front/1/3/132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2.webp?1787678033"
+    }
+  ],
+  "nextCursor": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2"
+}
+```
+
+A missing printing at `GET /api/printings/00000000-0000-4000-8000-000000000001` gives HTTP 404.
+
+```json
+{
+  "ok": false,
+  "refusal": "not-found"
+}
+```
+
+When the line is full the server returns HTTP 503 with `Retry-After: 1`.
+
+```json
+{
+  "ok": false,
+  "refusal": "busy"
+}
+```

@@ -1,0 +1,222 @@
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { answerCard } from "@/db/card-endpoint";
+import type { CardResponse } from "@/lib/cards";
+import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { FIXTURE_DATE } from "./mtgjson-fixtures";
+import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
+import {
+  criteriaLines,
+  fixturePrinting,
+  idIn,
+  loadPrices,
+  loadPrintings,
+  markMissing,
+  specialFoilLines,
+  TWO_CARD_REVERSIBLE_ID,
+  twoCardReversibleLine,
+} from "./search-fixtures";
+
+const key = "4457ed35-7c10-48c8-9776-456485fdf070";
+const delver = "Delver of Secrets // Insectile Aberration";
+const delverId = idIn(criteriaLines, delver);
+const galaxy = idIn(specialFoilLines, "Aerialephant");
+const hidden = syntheticId(5);
+const missing = syntheticId(6);
+const other = syntheticId(7);
+const card = { cardKey: key };
+let database: TestDatabase;
+
+beforeAll(async () => {
+  database = await openTestDatabase();
+  await resetScryfall(database);
+  await loadPrintings(database, [
+    syntheticPrinting(2, { collector_number: "8" }),
+    syntheticPrinting(1, { collector_number: "8" }),
+    syntheticPrinting(3, { collector_number: "10", image_uris: null }),
+    syntheticPrinting(4, {
+      full_art: true,
+      released_at: "2024-01-01",
+      image_uris: {
+        thumb: "http://localhost:3011/images/1",
+        grid: "https://cards.scryfall.io.example.org/grid",
+        display: "https://example.org/display",
+      },
+    }),
+    syntheticPrinting(5, { content_warning: true }),
+    syntheticPrinting(6),
+    syntheticPrinting(7, { oracle_id: other, content_warning: true }),
+    ...criteriaLines.filter((line) => fixturePrinting(line).id === delverId),
+    ...specialFoilLines.filter((line) => fixturePrinting(line).id === galaxy),
+    twoCardReversibleLine(),
+  ]);
+  await markMissing(database, [missing]);
+  await loadPrices(database, [
+    { scryfallId: syntheticId(2), finish: "nonfoil", price: "1.25" },
+    { scryfallId: syntheticId(2), finish: "foil", price: "3.50" },
+  ]);
+});
+
+afterAll(() => database.close());
+
+async function open(path: { cardKey: string } | { printingId: string }, query = "", status = 200) {
+  const request = new Request(`http://127.0.0.1/api/cards/test?${query}`);
+  const { response, late } = await answerCard(database.db, request, path);
+  expect(late).toBe(false);
+  expect(response.status).toBe(status);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  const body = (await response.json()) as CardResponse;
+  expect(body.ok).toBe(status === 200);
+  expect(JSON.stringify(body)).not.toMatch(
+    /"scryfall"|"data"|purchase_uris|rulings_uri|image_uris|\/images\/|localhost|example\.org/,
+  );
+  return body;
+}
+
+describe("opening a card without shop stock", () => {
+  it("chooses a traditional printing, orders ties by ID and stops on the last page", async () => {
+    const first = await open(card, "pageSize=2");
+    expect(first).toMatchObject({
+      card: { cardKey: key, name: "Lightning Bolt" },
+      printing: { scryfallId: syntheticId(1), marketPrices: {} },
+      printings: [{ scryfallId: syntheticId(1) }, { scryfallId: syntheticId(2) }],
+      nextCursor: syntheticId(2),
+    });
+    expect(await open(card, "pageSize=2")).toEqual(first);
+    expect(await open(card, `pageSize=2&cursor=${syntheticId(2)}`)).toMatchObject({
+      printing: { scryfallId: syntheticId(1) },
+      printings: [
+        { scryfallId: syntheticId(3), thumbnail: null },
+        { scryfallId: syntheticId(4), thumbnail: null },
+      ],
+      nextCursor: null,
+    });
+  });
+
+  it("keeps a selection outside the page and prices each finish of just that printing", async () => {
+    const id = syntheticId(2);
+    const selected = await open({ cardKey: key.toUpperCase() }, `printing=${id}&pageSize=1`);
+    expect(selected).toMatchObject({
+      printing: {
+        scryfallId: id,
+        marketPrices: {
+          nonfoil: { price: "1.25", priceDate: FIXTURE_DATE },
+          foil: { price: "3.50", priceDate: FIXTURE_DATE },
+        },
+      },
+      printings: [{ scryfallId: syntheticId(1) }],
+    });
+    expect(await open({ printingId: id }, "pageSize=1")).toEqual(selected);
+    expect(await open({ printingId: syntheticId(4) })).toMatchObject({ printing: { images: [] } });
+  });
+
+  it("shows ISO prices only for finishes that still exist", async () => {
+    const printingId = syntheticId(2);
+    await database.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL DateStyle TO 'SQL, DMY'`);
+      await tx.execute(sql`
+        UPDATE card_printing SET data = jsonb_set(data, '{finishes}', '["nonfoil"]')
+        WHERE scryfall_id = ${printingId}
+      `);
+      const { response } = await answerCard(tx, new Request("http://localhost"), { printingId });
+      const body = (await response.json()) as CardResponse;
+      if (!body.ok) throw new Error(body.refusal);
+      expect(body.printing.finishes).toEqual(["nonfoil"]);
+      expect(body.printing.marketPrices).toEqual({
+        nonfoil: { price: "1.25", priceDate: FIXTURE_DATE },
+      });
+      await tx.execute(sql`
+        UPDATE card_printing SET data = jsonb_set(data, '{finishes}', '["nonfoil", "foil"]')
+        WHERE scryfall_id = ${printingId}
+      `);
+    });
+    expect(await open({ printingId })).toMatchObject({
+      printing: { marketPrices: { foil: { price: "3.50", priceDate: FIXTURE_DATE } } },
+    });
+  });
+
+  it("resolves both faces and a missing oracle ID by either route", async () => {
+    for (const printingId of [delverId, TWO_CARD_REVERSIBLE_ID]) {
+      const result = await open({ printingId });
+      if (!result.ok) throw new Error(result.refusal);
+      expect(result.faces).toHaveLength(2);
+      if (printingId === TWO_CARD_REVERSIBLE_ID) {
+        expect(result.card).toMatchObject({ cardKey: printingId, oracleId: null });
+      } else {
+        expect(result.faces.map((face) => face.name)).toEqual(delver.split(" // "));
+        expect(result.printing.images.map((image) => image.face)).toEqual([0, 1]);
+      }
+      expect(await open({ cardKey: result.card.cardKey }, `printing=${printingId}`)).toEqual(
+        result,
+      );
+    }
+    expect(await open({ printingId: galaxy })).toMatchObject({
+      printing: { finishes: ["foil"], promoTypes: ["boosterfun", "galaxyfoil"] },
+    });
+  });
+
+  it.each([hidden, missing, delverId, syntheticId(99)])(
+    "offers only this card's shown printings when %s cannot be selected",
+    async (id) => {
+      const result = await open(card, `printing=${id}`, 409);
+      expect(result).toMatchObject({
+        refusal: "printing-unavailable",
+        requestedPrintingId: id,
+        cardKey: key,
+        printings: [1, 2, 3, 4].map((n) => ({ scryfallId: syntheticId(n) })),
+      });
+      expect(result).not.toHaveProperty("printing");
+    },
+  );
+
+  it.each([hidden, missing, other, syntheticId(99)])(
+    "does not open hidden or unknown %s",
+    async (id) => {
+      for (const path of [{ cardKey: id }, { printingId: id }]) {
+        expect(await open(path, "", 404)).toEqual({ ok: false, refusal: "not-found" });
+      }
+    },
+  );
+
+  it("rejects invalid IDs, conflicting selections and out of bounds sizes", async () => {
+    for (const query of [
+      "printing",
+      "printing=no",
+      `printing=${delverId}&printing=${hidden}`,
+      "pageSize=0",
+      "pageSize=49",
+      "pageSize=1.5",
+      "pageSize=1&pageSize=2",
+    ]) {
+      expect(await open(card, query, 400)).toHaveProperty("refusal", "bad-request");
+    }
+    await open({ printingId: delverId }, `printing=${delverId}`, 400);
+    await open({ cardKey: "no" }, "", 400);
+    await open({ printingId: "no" }, "", 400);
+  });
+
+  it.each([
+    "",
+    "bad",
+    hidden,
+    missing,
+    delverId,
+    syntheticId(99),
+    `${syntheticId(1)}&cursor=${syntheticId(2)}`,
+  ])("rejects an invalid or unrelated cursor %s", async (cursor) => {
+    expect(await open(card, `cursor=${cursor}`, 400)).toHaveProperty("refusal", "invalid-cursor");
+  });
+
+  it("asks the player to retry a late read", async () => {
+    const { response, late } = await answerCard(
+      database.db,
+      new Request("http://localhost"),
+      card,
+      0,
+    );
+    expect(late).toBe(true);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("1");
+    expect(await response.json()).toEqual({ ok: false, refusal: "timed-out" });
+  });
+});

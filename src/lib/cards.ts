@@ -1,0 +1,90 @@
+interface Characteristics {
+  manaCost: string | null;
+  manaValue: number | null;
+  colors: string[] | null;
+  power: string | null;
+  toughness: string | null;
+  loyalty: string | null;
+  defense: string | null;
+  oracleText: string | null;
+}
+
+interface Artwork {
+  illustrationId: string | null;
+  artist: string | null;
+  flavorName: string | null;
+  printedName: string | null;
+  printedText: string | null;
+  flavorText: string | null;
+}
+
+interface PrintingIdentity {
+  scryfallId: string;
+  setCode: string;
+  collectorNumber: string;
+  releasedAt: string;
+  language: string;
+}
+
+export interface PrintingSummary extends PrintingIdentity {
+  thumbnail: string | null;
+}
+
+interface PrintingPage {
+  printings: PrintingSummary[];
+  nextCursor: string | null;
+}
+
+export interface CardDetails {
+  card: Characteristics & {
+    cardKey: string;
+    oracleId: string | null;
+    name: string;
+    typeLine: string;
+    keywords: string[];
+    colorIdentity: string[];
+  };
+  printing: PrintingIdentity &
+    Artwork & {
+      setId: string | null;
+      setName: string | null;
+      setType: string | null;
+      rarity: string;
+      layout: string;
+      legalities: Record<string, string>;
+      finishes: string[];
+      marketPrices: Partial<
+        Record<"nonfoil" | "foil" | "etched", { price: string; priceDate: string }>
+      >;
+      frame: string;
+      promoTypes: string[];
+      frameEffects: string[];
+      borderColor: string;
+      fullArt: boolean | null;
+      textless: boolean | null;
+      variation: boolean | null;
+      images: {
+        face: number;
+        name: string;
+        urls: { thumb: string; grid: string; display: string };
+      }[];
+    };
+  faces: (Characteristics &
+    Artwork & {
+      name: string;
+      oracleId: string | null;
+      layout: string | null;
+      typeLine: string | null;
+    })[];
+}
+
+export type CardResponse =
+  | ({ ok: true } & CardDetails & PrintingPage)
+  | ({
+      ok: false;
+      refusal: "printing-unavailable";
+      cardKey: string;
+      name: string;
+      requestedPrintingId: string;
+    } & PrintingPage)
+  | { ok: false; refusal: "bad-request" | "invalid-cursor" | "not-found" | "busy" | "timed-out" };
