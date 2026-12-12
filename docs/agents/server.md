@@ -110,7 +110,7 @@ systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result
 
 A save from before this migration has no recorded revision. The check preserves the accepted delivery time. It reports a rejected file only if that attempt started after the save finished. Overlapping records leave publication unconfirmed. An unchanged retry cannot establish the old publication time. Supply the next genuine delivery.
 
-Retry the import and check the result. Starting an active service again does not run a second copy.
+Retry through the systemd service below. Running the importer directly does not reset the service state. If it still says `failed`, the check can report a false `failed-refresh` while the retry publishes. Starting an active service again does not run a second copy.
 
 ```sh
 systemctl start lcb-import-rehearsal-tulsa.service

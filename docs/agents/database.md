@@ -25,7 +25,9 @@ Every import records what changed in the same transaction as its data. After a s
 
 ### Publish pending imports
 
-On upgrade, check the database role that publishes search changes. It must be able to read `import_run.search_revision` and `import_run.published_at` and update `published_at`. The [publication trigger](../adr/0165-record-pending-search-changes-with-the-import.md) uses that role to date each confirmed import. If the write fails, the revision stays pending. Restore access before retrying.
+If the importer has column-level `INSERT` grants on `import_run`, extend them to `search_revision` and `published_at` after migration. The importer names both columns even when it records a failed attempt. A table-level `INSERT` grant already covers them.
+
+Check the database role that publishes search changes. It must be able to read `import_run.search_revision` and `import_run.published_at` and update `published_at`. The [publication trigger](../adr/0165-record-pending-search-changes-with-the-import.md) uses that role to date each confirmed import. If the write fails, the revision stays pending. Restore access before retrying.
 
 Stop older publishers and migrate before starting the new site. Publish once in a quiet window to verify the generation. If an older command later advances the published revision alone, Postgres clears the old generation. The site treats the snapshot as stale until the current publisher confirms a new one.
 
