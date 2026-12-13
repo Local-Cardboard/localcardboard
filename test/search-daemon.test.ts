@@ -444,6 +444,52 @@ describe.skipIf(daemonAvailability.skip)(
 
     it.each(SUGGESTIONS)("suggests for %j as Postgres does", expectSuggestsAsPostgres);
 
+    describe("with a standby", () => {
+      beforeEach(() => {
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", running.socket);
+        vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+      });
+
+      it("keeps search, suggestions and the cards a suggestion reads on the published copy", async () => {
+        await expectSuggestsAsPostgres("lightnig bolt");
+        const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
+      });
+
+      it("still answers if the first daemon stops replying", async () => {
+        await withSilentDaemon(undefined, async () => {
+          const found = await searchWithTimeLimit(database.db, SOL_RING_HERE, 800);
+          expect(found).toMatchObject({ ok: true, cards: [{ name: "Sol Ring" }] });
+          const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+          expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+        });
+      });
+
+      it("starts over on the standby if the first daemon has different tables", async () => {
+        await withSilentDaemon(TABLES_REPLY, async () => {
+          expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+        });
+      });
+
+      it("never uses a warm standby after the publication changes", async () => {
+        const before = await search(database.db, SOL_RING_HERE);
+        expect(before).toMatchObject({ ok: true, total: 1 });
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/publication/);
+        await expect(suggest(database.db, "sol")).rejects.toThrow(/publication/);
+        await verified(database, "de".repeat(32));
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/published/);
+        await expect(suggest(database.db, "sol")).rejects.toThrow(/published/);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          expect(await search(database.db, SOL_RING_HERE)).toEqual(before);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+    });
+
     // The did-you-mean bar, as on Postgres (test/search-names.test.ts). Not `thrax`, as
     // Thraximundar has it in its name here.
     it.each([
