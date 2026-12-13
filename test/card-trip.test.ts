@@ -182,18 +182,85 @@ it("does not visit when only damaged copies remain at the same price", async () 
   expect(await clicks()).toEqual([]);
 });
 
-it.each(["search", "deck"])("keeps a busy %s retry delay and makes no visit", async (step) => {
+async function whenBusy(step: string, recover: boolean) {
   const send = fetch;
+  const calls: Request[] = [];
+  let answer!: () => void;
+  const first = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-    if (new URL(url).pathname !== `/api/${step}`) return send(url, init);
-    const extra = step === "search" ? { ok: false, warnings: [] } : {};
+    if (new URL(url).pathname.split("/")[2] !== step) return send(url, init);
+    calls.push(new Request(url, init));
+    if (recover && calls.length > 1) return send(url, init);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    answer();
+    const extra = step === "deck" ? {} : { ok: false, warnings: [] };
     return Response.json(
       { ...extra, refusal: "busy", message: "Try again in a second" },
       { status: 503, headers: { "Retry-After": "1" } },
     );
   });
-  expect(await cardTrip(site, shop)).toMatchObject({ step, refusal: "busy", retryAfter: "1" });
+  try {
+    const trip = cardTrip(site, shop);
+    await first;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+    vi.useRealTimers();
+    expect(calls[1]!.url).toBe(calls[0]!.url);
+    expect(await calls[1]!.text()).toBe(await calls[0]!.text());
+    return await trip;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+it.each(["search", "deck"])("keeps a busy %s retry delay and makes no visit", async (step) => {
+  expect(await whenBusy(step, false)).toMatchObject({ step, refusal: "busy", retryAfter: "1" });
   expect(await clicks()).toEqual([]);
+});
+
+it.each(["search", "cards", "printings", "deck"])(
+  "resumes after a busy %s and counts one shop visit",
+  async (step) => {
+    expect(await whenBusy(step, true)).toMatchObject({ step: "visit", pricedSubtotalCents: "402" });
+    expect(await clicks()).toHaveLength(1);
+  },
+);
+
+const disconnected = () =>
+  new TypeError("fetch failed", { cause: Object.assign(new Error(), { code: "UND_ERR_SOCKET" }) });
+
+it("sends the same search once more after a dropped connection", async () => {
+  const send = fetch;
+  const searches: string[] = [];
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname === "/api/search") {
+      searches.push(String(url));
+      if (searches.length === 1) throw disconnected();
+    }
+    return send(url, init);
+  });
+  expect(await cardTrip(site, shop, "t:instant")).toMatchObject({ step: "visit" });
+  expect(searches).toEqual([searches[0], searches[0]]);
+  expect(new URL(searches[0]!).searchParams.get("q")).toContain("t:instant");
+  expect(await clicks()).toHaveLength(1);
+});
+
+it.each(["go", "deck"])("never repeats %s after losing the reply", async (step) => {
+  const send = fetch;
+  let calls = 0;
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    const response = await send(url, init);
+    if (new URL(url).pathname !== `/api/${step}`) return response;
+    calls++;
+    throw disconnected();
+  });
+  await expect(cardTrip(site, shop)).rejects.toThrow("fetch failed");
+  expect(calls).toBe(1);
+  expect(await clicks()).toHaveLength(step === "go" ? 1 : 0);
 });
 
 it("distinguishes a search outage from a full line", async () => {
