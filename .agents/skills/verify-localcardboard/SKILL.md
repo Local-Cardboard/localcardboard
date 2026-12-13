@@ -28,12 +28,14 @@ The dev site asks the daemon only when it started after the daemon. `launch --da
 
 Running `launch` again keeps the database and only migrates it. Run `cleanup` first for a fresh copy.
 
+Doctor and launch compare each applied migration's name and SQL hash, in order, with the checkout's. If the copy lacks only the checkout's later migrations, doctor says `STALE` and `launch` applies them. On `CHANGED`, `DIVERGED` or `AHEAD`, launch stops before migrating and keeps the copy. Go back to the migrations it applied, or run `cleanup`, then `launch` for a new copy. Add `--empty` if `localcardboard` has the same migrations.
+
 ## Doctor
 
 Check the copy's migrations, card date, row counts, commit and search path before trusting a result. Run `$V doctor` again after a failure.
 
-- For a stale database, run `$V launch` again. An empty copy cannot prove a card lookup.
-- If the production site is stale, run `$V web prod`.
+- For `STALE` migrations, run `$V launch` again. For `CHANGED`, `DIVERGED` or `AHEAD`, see [Launch](#launch). An empty copy cannot prove a card lookup.
+- If the running production site is stale, run `$V web prod`.
 - If the daemon build is stale, run `$V daemon stop` and `$V daemon start`. A stock refresh can leave the full build time unchanged. Check both times. Doctor checks the process and build. Use [health](features/health.md) to check the published generation.
 - On `NOT OURS`, leave the socket alone. On `DOWN`, check the log for the failed service. A search can still succeed through Postgres.
 
@@ -46,7 +48,7 @@ Choose a [feature recipe](features/README.md). Use `$V search` for searches, `$V
 Use the production site for HTTP checks and timings. Read the URL again after each restart. Use Bash and jq for the recipes. Use `curl -q` to ignore local settings such as following redirects. The dev site compiles on the first request and runs slower code.
 
 - `$V web prod` builds every time it runs. The build's output goes to `build.log` in the run folder.
-- `web prod` records the build ID and a hash of `src`, the hidden tags, land lists and build settings. If any change, even without a commit, `doctor` and `web status` say `STALE` and exit 1. An unknown build ID gives the same warning. `web start prod` refuses a stale build. Run `$V web prod` to rebuild. The dev site recompiles on demand.
+- `web prod` records the build ID and a hash of `src`, the hidden tags, land lists and build settings. If any change, even without a commit, `doctor` and `web status` say `STALE` and exit 1 while the production site runs. An unknown build ID gives the same warning. `web start prod` refuses a stale build, even with the site stopped. Run `$V web prod` to rebuild. The dev site recompiles on demand.
 - Both kinds of site write to `web.log` in the run folder, and each start empties it first.
 - A restart keeps the run's port while it is free. Otherwise the command prints the new one.
 - `$V web prod` and `npm run bench:suggest` both rewrite the checkout's `.next`. Run `$V web stop` before the bench, and `$V web prod` again after it.
