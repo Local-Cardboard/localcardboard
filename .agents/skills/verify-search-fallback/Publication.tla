@@ -4,11 +4,11 @@ EXTENDS Naturals, TLC
 CONSTANTS MaxChanges, MaxAttempts
 
 VARIABLES revision, full, published, generation, dated, confirmations,
-          stage, change, observed, attempt, disk, live,
+          stage, change, observed, attempt, disk, live, standby,
           client, permitted, used, off
 
 database == <<revision, full, published, generation, dated, confirmations>>
-publisher == <<stage, change, observed, attempt, disk, live>>
+publisher == <<stage, change, observed, attempt, disk, live, standby>>
 request == <<client, permitted, used, off>>
 vars == <<database, publisher, request>>
 
@@ -29,7 +29,7 @@ Init ==
     /\ confirmations = {}
     /\ stage = "idle" /\ observed = 0
     /\ change = [revision |-> 0, published |-> 0, full |-> 0, generation |-> 0]
-    /\ attempt = 0 /\ disk = Gen(0) /\ live = Gen(0)
+    /\ attempt = 0 /\ disk = Gen(0) /\ live = Gen(0) /\ standby = Gen(0)
     /\ client = "new" /\ permitted = {} /\ used = 0 /\ off \in BOOLEAN
 
 SaveImport ==
@@ -49,10 +49,17 @@ ReadChange ==
     /\ change' = [revision |-> revision, published |-> published,
                   full |-> full, generation |-> generation]
     /\ attempt' = attempt + 1 /\ stage' = "read"
-    /\ UNCHANGED <<database, observed, disk, live, request>>
+    /\ UNCHANGED <<database, observed, disk, live, standby, request>>
+
+ChooseStandby ==
+    /\ stage = "read"
+    /\ change.generation = standby /\ disk = standby
+    /\ live' = standby /\ standby' = live
+    /\ observed' = standby /\ stage' = "promoted"
+    /\ UNCHANGED <<database, change, attempt, disk, request>>
 
 CheckBase ==
-    /\ stage = "read"
+    /\ stage \in {"read", "promoted"}
     /\ observed' = live
     /\ LET compatible == change.generation = live /\ disk = live
            stock == compatible /\ change.full <= base
@@ -60,32 +67,32 @@ CheckBase ==
             stage' = IF compatible /\ target = base THEN "idle"
                      ELSE IF stock THEN "stock"
                      ELSE IF allowFull THEN "full" ELSE "idle"
-    /\ UNCHANGED <<database, change, attempt, disk, live, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, live, standby, request>>
 
 LoadCandidate ==
     /\ stage \in {"stock", "full"}
     /\ live' = candidate /\ stage' = "loaded"
-    /\ UNCHANGED <<database, change, observed, attempt, disk, request>>
+    /\ UNCHANGED <<database, change, observed, attempt, disk, standby, request>>
 
 CheckCandidate ==
     /\ stage = "loaded" /\ observed' = live /\ live = candidate
     /\ stage' = "checked"
-    /\ UNCHANGED <<database, change, attempt, disk, live, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, live, standby, request>>
 
 Install ==
     /\ stage = "checked"
     /\ disk' = candidate /\ stage' = "installed"
-    /\ UNCHANGED <<database, change, observed, attempt, live, request>>
+    /\ UNCHANGED <<database, change, observed, attempt, live, standby, request>>
 
 ReloadInstalled ==
     /\ stage = "installed"
     /\ live' = disk /\ stage' = "reloaded"
-    /\ UNCHANGED <<database, change, observed, attempt, disk, request>>
+    /\ UNCHANGED <<database, change, observed, attempt, disk, standby, request>>
 
 CheckInstalled ==
     /\ stage = "reloaded" /\ observed' = live /\ live = candidate
     /\ stage' = "verified"
-    /\ UNCHANGED <<database, change, attempt, disk, live, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, live, standby, request>>
 
 Acknowledge ==
     /\ stage = "verified" /\ published = base
@@ -96,22 +103,27 @@ Acknowledge ==
     /\ confirmations' = confirmations \cup
          {[rev |-> target, at |-> attempt, matched |-> published = base]}
     /\ stage' = "idle"
-    /\ UNCHANGED <<revision, full, change, observed, attempt, disk, live, request>>
+    /\ UNCHANGED <<revision, full, change, observed, attempt, disk, live, standby, request>>
 
 StopPublisher ==
     /\ stage # "idle"
     /\ stage' = "idle"
-    /\ UNCHANGED <<database, change, observed, attempt, disk, live, request>>
+    /\ UNCHANGED <<database, change, observed, attempt, disk, live, standby, request>>
 
 OwnerReload ==
     /\ live # Gen(0)
     /\ live' = Gen(0)
-    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, request>>
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, standby, request>>
 
 Restart ==
     /\ live # disk
     /\ live' = disk
-    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, request>>
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, standby, request>>
+
+RestartStandby ==
+    /\ standby # disk
+    /\ standby' = disk
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, live, request>>
 
 ReadPublication ==
     /\ client = "new"
@@ -122,7 +134,7 @@ ReadPublication ==
 
 UseTables ==
     /\ client = "ready"
-    /\ \E cached \in ({live} \cup permitted) :
+    /\ \E cached \in ({live, standby} \cup permitted) :
          /\ cached = used
          /\ used' = cached
     /\ client' = "compiled"
@@ -132,6 +144,12 @@ DaemonCall ==
     /\ client \in {"ready", "compiled"}
     /\ client' = IF used = live THEN "answered" ELSE Refused
     /\ used' = live
+    /\ UNCHANGED <<database, publisher, permitted, off>>
+
+StandbyCall ==
+    /\ client \in {"ready", "compiled"}
+    /\ client' = IF used = standby THEN "answered" ELSE Refused
+    /\ used' = standby
     /\ UNCHANGED <<database, publisher, permitted, off>>
 
 DaemonFailure ==
@@ -144,17 +162,19 @@ Finished ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ SaveImport \/ LegacyAdvance \/ ReadChange \/ CheckBase
+    \/ SaveImport \/ LegacyAdvance \/ ReadChange \/ ChooseStandby \/ CheckBase
     \/ LoadCandidate \/ CheckCandidate \/ Install \/ ReloadInstalled
     \/ CheckInstalled \/ Acknowledge \/ StopPublisher \/ Restart \/ OwnerReload
-    \/ ReadPublication \/ UseTables \/ DaemonCall \/ DaemonFailure \/ Finished
+    \/ RestartStandby
+    \/ ReadPublication \/ UseTables \/ DaemonCall \/ StandbyCall \/ DaemonFailure \/ Finished
 
 Spec == Init /\ [][Next]_vars
 
 ChartNext ==
-    \/ SaveImport \/ ReadChange \/ CheckBase \/ LoadCandidate \/ CheckCandidate
+    \/ SaveImport \/ ReadChange \/ ChooseStandby \/ CheckBase \/ LoadCandidate \/ CheckCandidate
     \/ Install \/ ReloadInstalled \/ CheckInstalled \/ Acknowledge
-    \/ ReadPublication \/ DaemonCall \/ DaemonFailure \/ Finished
+    \/ RestartStandby
+    \/ ReadPublication \/ DaemonCall \/ StandbyCall \/ DaemonFailure \/ Finished
 
 ChartSpec == (Init /\ generation = Gen(0) /\ ~off) /\ [][ChartNext]_vars
 
@@ -165,9 +185,13 @@ TypeOK ==
     /\ target \in 0..revision /\ base \in 0..target /\ change.full \in 0..target
     /\ change.generation \in Generations /\ observed \in Generations
     /\ attempt \in Attempts /\ disk \in Generations \ {0} /\ live \in Generations \ {0}
-    /\ stage \in {"idle","read","stock","full","loaded","checked","installed","reloaded","verified"}
+    /\ standby \in Generations \ {0}
+    /\ stage \in {"idle","read","promoted","stock","full","loaded","checked","installed","reloaded","verified"}
     /\ client \in {"new","ready","compiled","answered","postgres","unavailable"}
     /\ permitted \subseteq Generations /\ used \in Generations /\ off \in BOOLEAN
+
+AuthorizedPromotion ==
+    stage = "promoted" => observed = change.generation /\ observed = disk
 
 CompatibleStock ==
     stage = "stock" => change.full <= base /\ change.generation = disk /\ observed = disk

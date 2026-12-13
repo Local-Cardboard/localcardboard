@@ -48,7 +48,7 @@ CallsPerSearch: tags	src/db/search/daemon-search.ts	await this.send({ op: "tags"
 CallsPerSearch: distances	src/db/search/daemon-search.ts	await this.send({ op: "distances",
 CallsPerSearch: search	src/db/search/daemon-search.ts	const reply = await this.send({ op: "search",
 InstallsCandidate: preserve the loaded file and its generation	src/db/publish-search.ts	renameSync(candidate, out);
-InstallsCandidate: share the destination lock with Rust	src/db/publish-search.ts	const lock = openSync(`${target.out}.lock`, "a");
+InstallsCandidate: share the destination lock with Rust	src/db/publish-search.ts	const lock = openSync(`${configured.out}.lock`, "a");
 SaveImport: commit the change and run together	src/db/import-run.ts	db.transaction(async (tx) => { const { counts: saved, refresh } = await save(tx);
 SaveImport: only when a refresh is needed	src/db/import-run.ts	const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined; await logRun(tx, { ...run(), status, counts, searchRevision });
 SaveImport: next revision	src/db/import-run.ts	const next = sql`${searchPublication.revision} + 1`;
@@ -70,7 +70,7 @@ FirstPublication: date once through the confirmed revision	drizzle/2026121205080
 FirstPublication: require a different valid generation	drizzle/20261212050803_import_publication/migration.sql	AFTER UPDATE OF published_revision ON search_publication FOR EACH ROW WHEN (NEW.generation IS DISTINCT FROM OLD.generation AND NEW.generation ~ '^[0-9a-f]{64}$') EXECUTE FUNCTION date_published_imports();
 ReadPublication: require the latest revision	src/db/search/daemon-client.ts	tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision))
 ReadPublication: bypass without a daemon or in a transaction	src/db/search/daemon-client.ts	if (!settings || is(db, PgAsyncTransaction)) return undefined;
-ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); return await ask(daemon, settings.fallback === "postgres", generation);
+ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); const attempt = (socket: string) => ask(daemonAt(socket), settings.fallback === "postgres", generation);
 UseTables: pass the expected generation	src/db/search/daemon-search.ts	new Query(tables, send, hiddenTags, request.area).run(request), reserveFallback, generation,
 DaemonCall: carry gen on the wire	src/db/search/daemon-client.ts	...(generation !== undefined && { gen: generation })
 DaemonCall: suggest	src/db/search/suggest.ts	suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text)
@@ -84,3 +84,6 @@ SaveImport: columns used by the trigger	src/db/schema.ts	searchRevision: bigint(
 VerifiedRevision: database bounds	src/db/schema.ts	sql`${table.publishedRevision} BETWEEN 0 AND ${table.revision}`
 FallbackPolicy: valid settings	src/lib/env.ts	const SEARCH_FALLBACKS = ["postgres", "off"] as const;
 FallbackPolicy: default	src/lib/env.ts	(name) => name === (env.LCB_SEARCH_FALLBACK || "postgres")
+ChooseStandby: require the published generation on the reader and on disk	src/db/publish-search.ts	published && primary !== published && (await ping(standby)) === published && checkedGeneration(target.binary, target.out) === published
+RestartStandby: reload its own file	src/db/publish-search.ts	daemonGeneration(socket, { op: "reload" }, READER_PROBE_MS)
+StandbyCall: send the same generation	src/db/search/daemon-client.ts	withStandby(first, () => attempt(standby), deadline)

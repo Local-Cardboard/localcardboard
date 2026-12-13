@@ -19,8 +19,9 @@ A generation names a snapshot. It holds 32 random bytes from the operating syste
 - **NoOlderThanServed.** Each reply a search the daemon answers uses comes from a snapshot no older than the newest one the daemon had served from that reply's file path when the search began. Writes have an order only within one path. A path's newest snapshot stays counted while the daemon serves another path, and across a restart. If it breaks, a player sees stock that a newer snapshot at the same path had already replaced.
 - **GenerationNamesOneSnapshot.** Two snapshots with the same generation hold the same data, at any path, and even when a build can't read the old file. If it breaks, the daemon's stale-generation check lets a mixed search through, which breaks the first property.
 
-`Publication.tla` checks six more properties. [Decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md) explains which changes need a full build and when an import counts as published.
+`Publication.tla` checks seven more properties. [Decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md) explains which changes need a full build and when an import counts as published.
 
+- **AuthorizedPromotion.** A standby can take over publication only when the generation it reports matches both the saved generation and the installed file.
 - **CompatibleStock.** A stock refresh needs matching generations in Postgres, on disk and on the daemon. No full change can be pending at the revision the publisher read.
 - **ConfirmedReload.** The socket must confirm the candidate before the move and the installed file before the publisher can acknowledge it.
 - **VerifiedRevision.** An acknowledgement uses the revision the publisher read and checks that the previous published revision still matches. An old publisher advancing the revision alone clears the generation.
@@ -58,7 +59,7 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 | `SearchSnapshots.cfg` | Two searches share the tables cache while a build and a stock update write one path. | 37,516,821 |
 | `Paths.cfg` | One search across installs, path changes, missing files and owner reloads. | 5,676,213 |
 | `Mint.cfg` | Two builds and one stock update at two paths. No searches. | 716,937 |
-| `Publication.cfg` | Two changes, two publication attempts and one request with either fallback setting. | 118,940 |
+| `Publication.cfg` | Two changes, two publication attempts, two readers and one request with either fallback setting. | 249,482 |
 
 Allow several minutes on 16 threads. Use `LCB_VERIFY_CACHE` to choose another cache.
 
@@ -113,13 +114,15 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `SaveImport` | [Import transaction](../../../src/db/import-run.ts) saves the change, advances `revision`, sets `full_revision` for a full change and logs `search_revision` together. Runs without a change have no revision. |
 | `LegacyAdvance` | [Before-update trigger](../../../drizzle/20261212011052_published_generation/migration.sql) clears the generation when only the published revision advances. |
 | `ReadChange` | [Publisher](../../../src/db/publish-search.ts) holds the advisory lock and reads the row once. Later imports may advance it. |
+| `ChooseStandby` | If the first reader is unavailable or behind, check the standby and the installed file against the saved generation before switching. |
 | `CheckBase` | Under the path lock, compare the first socket reply with the captured generation and the file. Skip current work, refresh stock, rebuild or hold a full build. |
 | `LoadCandidate`, `CheckCandidate` | Build and load a private file. Check the reload report and ping the daemon before moving it. |
 | `Install`, `ReloadInstalled`, `CheckInstalled` | Rename, reload the permanent path, then confirm the generation again. |
 | `Acknowledge` | The guarded update and [after-update trigger](../../../drizzle/20261212050803_import_publication/migration.sql) commit together. The trigger dates only undated runs through the confirmed revision. |
 | `StopPublisher`, `Restart`, `OwnerReload` | Stop between stages without acknowledging. The daemon can restart on the installed file or switch to a copy of the initial file. |
+| `RestartStandby` | The other reader can restart or reload the installed file at any time. The publisher asks it to reload after confirmation or on an idle run. |
 | `ReadPublication` | [The client](../../../src/db/search/daemon-client.ts) reads the generation only when revisions match. A missing generation means no daemon call. |
-| `UseTables`, `DaemonCall` | `withTables` compares the tables with the expected generation. [Suggestions and `cardsAnswerReads`](../../../src/db/search/suggest.ts) skip tables. Both paths send `gen`. Rust compares it with the loaded generation. |
+| `UseTables`, `DaemonCall`, `StandbyCall` | `withTables` compares the tables with the expected generation. [Suggestions and `cardsAnswerReads`](../../../src/db/search/suggest.ts) skip tables. Both paths send `gen`. Rust compares it with the loaded generation. |
 | `DaemonFailure`, `Refused` | `throughDaemon` handles a failed call, exhausted retries or pending work. [Route error handling](../../../src/app/api/daemon-failure.ts) maps `DaemonUnavailable` to 503 with `no-store`. |
 
 ### Snapshot handoff
@@ -159,7 +162,7 @@ The definitions under "Code facts" at the top of the model hold the rules that a
 
 `confirmations` remembers each successful update's target and whether its prior revision matched. `permitted` remembers the generation allowed when the request read Postgres. Both are model history. A later commit cannot revoke an earlier read. A socket confirmation records what the daemon served at the ping. It can switch again before the next step.
 
-This model follows one request through its last attempt. It treats a build or reload error as stopping, and a final client failure as a fallback decision. It considers matching tables and tables from the live daemon. The snapshot model below explores the cache, retries, helper calls and deadlines in detail. The models run separately.
+This model follows one request through its last attempt. It treats a build or reload error as stopping, and a final client failure as a fallback decision. It considers tables from either reader. The two calls model the reply the client chooses. The model leaves out timing, which reader replies first and how many players can wait. After a switch, `live` names the reader the publisher chose and `standby` names the other one. The snapshot model below explores the cache, retries, helper calls and deadlines in detail. The models run separately.
 
 ### Snapshot handoff
 
