@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const [, , site, mode] = process.argv;
-if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(site) || !["both", "standby"].includes(mode)) {
-  throw new Error("Pass http://127.0.0.1:<port> and both or standby");
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(site) || !["both", "standby", "postgres"].includes(mode)) {
+  throw new Error("Pass http://127.0.0.1:<port> and both, standby or postgres");
 }
 
 const lines = (file) => readFileSync(`src/tools/bench/${file}.txt`, "utf8").trim().split(/\r?\n/);
@@ -22,11 +22,12 @@ async function checkReaders() {
   assert.equal(response.status, 200);
   const report = await response.json();
   const status = (name) => report.checks.find((check) => check.name === name)?.status;
-  assert.equal(report.searches, "daemon");
   assert.equal(status("postgres"), "ok");
-  assert.equal(status("standby"), "ok");
   const primary = mode === "both" ? "ok" : "failed";
+  const spare = mode === "postgres" ? "failed" : "ok";
   assert.equal(status("daemon"), primary, `Expected primary ${primary}, got ${status("daemon")}`);
+  assert.equal(status("standby"), spare, `Expected standby ${spare}, got ${status("standby")}`);
+  assert.equal(report.searches, mode === "postgres" ? "postgres" : "daemon");
   assert.equal(report.ok, mode === "both");
 }
 
@@ -91,6 +92,6 @@ for (const q of queries) {
   if (mode === "both") reference[q] = hash;
   else assert(hash === reference[q], `${q} answer changed before the rush`);
 }
-if (mode === "standby") await rush(reference);
+if (mode !== "both") await rush(reference);
 await checkReaders();
 if (mode === "both") console.log(JSON.stringify(reference));
