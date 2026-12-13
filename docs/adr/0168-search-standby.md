@@ -65,9 +65,15 @@ With both readers frozen on the two-CPU box, we mixed three names for every sear
 
 A search for `t:rogue` must find Tajuru Paragon. Its type line says Elf. Its text also makes it a Rogue. The [new index](../../drizzle/20261213183541_given_types/migration.sql) lists printings whose rules on any face might give them a type. [The full check](../../src/db/search/sql-helpers.ts) still rejects a type given only under a condition. The index held nine of 111,114 printings and took 16 KiB in the rehearsal.
 
-On Dec 13, 2026, seven alternating pairs on the development machine put the median query for `t:elf` at 32 ms, down from 165. A search by both name and type slowed down when Postgres checked all the cards of that type first. For a name that already narrows the search, use the type test on those matches. Across 40 combinations, the biggest remaining increase at the median was under 1 ms.
+On Dec 13, 2026, seven alternating pairs on the development machine put the median query for `t:elf` at 32 ms, down from 165. A search by both name and type slowed down when Postgres checked all the cards of that type first. For a name that already narrows the search, use the type test on those matches. With parallel query workers off, the biggest median increase across 40 name and type combinations was under 1 ms. This does not hold for every search. In a separate run with the default worker setting, `t:elf` fell from 71 to 32 ms, but `t:crea` rose from 178 to 191 ms. A name joined by OR, as in `(bolt or shock) t:instant`, still took about 4 ms longer.
 
 With both readers frozen, the box served 6,300 of 6,300 searches at 210 a second, with 150 visits counted. At 240 a second, 193 of 7,200 got a busy answer. The durations, mix of searches and other work on the machine matter. These runs lasted 30 seconds and used three names for each filter.
+
+### Compare a number on each face
+
+For a number such as `pow<3`, ask if 3 is greater than any of the stored powers. This saves expanding the faces into rows for each printing. In particular, `pow!=1` accepts a card with powers 1 and 4 because the second face qualifies. The same card fails `-pow=1` because the first face has power 1. Leave pairs of stats and odd or even values on their own paths.
+
+In five alternating pairs with parallel query workers off on Dec 13, 2026, the median Postgres query for `t:creature mv=3` went from 272 ms to 152 ms. For `pow=3` it went from 248 ms to 116 ms. The change alone made little difference to the whole rush with both readers paused at 240 searches a second. Postgres returned 14,059 of 14,400 pages, up from 14,021. All 600 shop visits across the four runs counted.
 
 ## When neither reader replies
 

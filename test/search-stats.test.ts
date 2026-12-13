@@ -261,6 +261,13 @@ describe("cards with two faces", () => {
     expect(await names('!"Invasion of Zendikar" pow=4')).toEqual([INVASION]);
   });
 
+  it("need a printed value on at least one face for a not-equal comparison", async () => {
+    expect(await names('!"Ulvenwald Captive" pow!=1')).toEqual([ULVENWALD]);
+    expect(await names('!"Ulvenwald Captive" -pow=1')).toEqual([]);
+    expect(await names('!"Westvale Abbey" pow!=9')).toEqual([]);
+    expect(await names('!"Westvale Abbey" -pow!=9')).toEqual([WESTVALE]);
+  });
+
   it("are rejected by a negated stat word when any face matches", async () => {
     expect(await names('!"Westvale Abbey" -pow=9')).toEqual([]);
     expect(await names('!"Ulvenwald Captive" -tou>5')).toEqual([]);
