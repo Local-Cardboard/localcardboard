@@ -29,6 +29,10 @@ Keep [the active limits](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.
 
 Two people waiting for the same page can share one read. The [search endpoint](../../src/db/search/search-endpoint.ts) checks the database handle, search text, page, page size, location, distance and time limit. Each request still takes a place and can leave on its own. The first one admitted closes the group **before** checking the publication and reading any price. Later requests get a fresh read, even when the first group is still running. Nothing keeps a completed answer.
 
+The read can use the time left for the last player still waiting. Earlier callers stop at their own deadlines. If a shared read loses its connection, the group can start one fresh read in the same place, with the same deadline. A second failure still affects the whole group. A slow query gets no extra time.
+
+We dropped the database connection during a search for cards with a death trigger. Before the recovery change, all 20 players received an error. After it, the site issued one replacement read and all 20 got the same page as a quiet search. That held in three trials on each build.
+
 We disconnected both readers on the same two-CPU box. Two runs of 2,400 searches each used the 32 searches from the rush test, 120 per second. Postgres answered 1,303 out of 4,800 before grouping. With grouping it answered all 4,800. Both runs had a median wait near 0.8 seconds and 99% finished within two seconds. We checked the whole page against a healthy answer. All 200 shop visits counted.
 
 Mixing 1,800 different names with 600 searches using eight filters exposed another wait. The last Postgres search used to release up to 24 places. When both readers were down, only four could get through. Some of the others went to the back of the line. Now a Postgres search releases places at the Postgres limit. A successful daemon read can open the line back up.
