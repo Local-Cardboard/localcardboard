@@ -5,14 +5,17 @@ export type Schedule = Pick<ShopEntry, "timeZone" | "hours" | "weeklyEvents">;
 export type DatedEvent = WeeklyEventEntry & { date: string };
 
 interface LocalMoment {
-  date: Date;
-  day: Weekday;
-  time: string;
+  readonly date: number;
+  readonly day: Weekday;
+  readonly time: string;
 }
 
-function localMoment(timeZone: string, moment: Date): LocalMoment {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(timeZone: string): Intl.DateTimeFormat {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -22,12 +25,20 @@ function localMoment(timeZone: string, moment: Date): LocalMoment {
       minute: "2-digit",
       second: "2-digit",
       hourCycle: "h23",
-    })
+    });
+    formatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+function localMoment(timeZone: string, moment: Date): LocalMoment {
+  const parts = Object.fromEntries(
+    formatterFor(timeZone)
       .formatToParts(moment)
       .map((part) => [part.type, part.value]),
   );
   return {
-    date: new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))),
+    date: Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)),
     day: parts.weekday!.toLowerCase() as Weekday,
     time: `${parts.hour}:${parts.minute}:${parts.second}`,
   };
@@ -98,9 +109,11 @@ export function fromStoredSchedule({ timeZone, hours, weeklyEvents }: StoredSche
 }
 
 export function eventsThisWeek(schedule: Schedule, moment: Date): DatedEvent[] {
+  const events = schedule.weeklyEvents;
+  if (!events?.length) return [];
   const today = localMoment(schedule.timeZone, moment);
   const todayIndex = weekdays.indexOf(today.day);
-  return (schedule.weeklyEvents ?? [])
+  return events
     .map((event) => {
       const daysOn = (weekdays.indexOf(event.day) - todayIndex + 7) % 7;
       const date = new Date(today.date);
