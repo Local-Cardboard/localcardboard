@@ -19,7 +19,7 @@ const deckSection = z.enum(DECK_SECTIONS);
 export type DeckSection = z.infer<typeof deckSection>;
 export type OptionalSection = (typeof OPTIONAL_SECTIONS)[number];
 
-const MAX_ENTRIES = 1_000;
+export const MAX_ENTRIES = 1_000;
 const MAX_COPIES = 999;
 export const MAX_TEXT_LENGTH = 200;
 

@@ -3,6 +3,7 @@ import { describeProblem } from "@/lib/parse";
 import {
   DECK_SECTIONS,
   deckListShape,
+  MAX_ENTRIES,
   MAX_TEXT_LENGTH,
   OPTIONAL_SECTIONS,
   type DeckEntry,
@@ -50,6 +51,7 @@ const NUMBER_CHARACTER = /[^\s*[\]^]/;
 const FINISH_LETTER = /[FfEe]/;
 
 const FINISHES: Record<string, Finish> = { f: "foil", e: "etched" };
+const MAX_CARDS_WITH_COMPANION_REPEATS = MAX_ENTRIES * 2;
 
 type Line =
   | { kind: "header"; section: DeckSection }
@@ -63,12 +65,16 @@ interface ReadLine {
   line: Line;
 }
 
+type Blocks = { ok: true; blocks: ReadLine[][] } | { ok: false; problem: string };
+
 type ReadPastedDeckResult =
   | { ok: true; deck: DeckList }
   | { ok: false; why: "shape"; message: string };
 
 export function readPastedDeck(text: string): ReadPastedDeckResult {
   if (text.includes("\0")) return refused("it holds a NUL character");
+  const read = blocksOf(text);
+  if (!read.ok) return refused(read.problem);
   const entries: DeckEntry[] = [];
   const leftOut: DeckLeftOut[] = [];
   let section: DeckSection = "main";
@@ -79,7 +85,7 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
     entries.push(entry);
     if (entry.section === "commander") hasCommander = true;
   };
-  for (const block of blocksOf(text)) {
+  for (const block of read.blocks) {
     let opened = false;
     for (const { number, written, line } of block) {
       if (line.kind === "skipped") continue;
@@ -126,24 +132,33 @@ function refused(problem: string): ReadPastedDeckResult {
 }
 
 // Arena's deck name is the line under its About.
-function blocksOf(text: string): ReadLine[][] {
+function blocksOf(text: string): Blocks {
   const blocks: ReadLine[][] = [[]];
   let underAbout = false;
-  text
-    .replace(/^\uFEFF/, "")
-    .split(/\r\n|\r|\n/)
-    .forEach((raw, index) => {
-      const written = raw.trim();
-      const block = blocks.at(-1)!;
-      if (written === "") {
-        if (block.length > 0) blocks.push([]);
-      } else {
-        const line = underAbout && /^Name\s/i.test(written) ? skipped : readLine(written);
-        block.push({ number: index + 1, written, line });
+  let cards = 0;
+  let unparsed = 0;
+  const lineBreak = /\r\n?|\n/g;
+  let start = 0;
+  for (let number = 1; ; number++) {
+    const match = lineBreak.exec(text);
+    const written = text.slice(start, match?.index).trim();
+    const block = blocks.at(-1)!;
+    if (written === "") {
+      if (block.length > 0) blocks.push([]);
+    } else {
+      const line = underAbout && /^Name\s/i.test(written) ? skipped : readLine(written);
+      if (line.kind === "card" && ++cards > MAX_CARDS_WITH_COMPANION_REPEATS) {
+        return { ok: false, problem: `it holds more than ${MAX_ENTRIES} entries` };
       }
-      underAbout = /^About$/i.test(written);
-    });
-  return blocks;
+      if (line.kind === "unparsed" && ++unparsed > MAX_ENTRIES) {
+        return { ok: false, problem: `it holds more than ${MAX_ENTRIES} unparsed lines` };
+      }
+      block.push({ number, written, line });
+    }
+    if (!match) return { ok: true, blocks };
+    underAbout = /^About$/i.test(written);
+    start = lineBreak.lastIndex;
+  }
 }
 
 const skipped: Line = { kind: "skipped" };

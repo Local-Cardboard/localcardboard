@@ -385,6 +385,53 @@ describe("a pasted deck list past the deck list's bounds", () => {
     expect(why(`1 ${"x".repeat(201)}`)).toBe("shape");
   });
 
+  const cards = Array.from({ length: 1_000 }, (_, i) => "1 c" + i);
+  const paired = ["Companion", ...cards, "Sideboard", ...cards];
+
+  it("counts 1,000 companion pairs once, whichever board comes first", () => {
+    const expected = cards.map((card) => "companion " + card);
+    expect(entries(read(...paired))).toEqual(expected);
+    expect(entries(read("Sideboard", ...cards, "Companion", ...cards))).toEqual(expected);
+    const interleaved = cards.flatMap((card) => ["SB: " + card, card + " [Companion]"]);
+    expect(entries(read(...interleaved))).toEqual(expected);
+  });
+
+  it("still checks each field and the final count after dropping companion repeats", () => {
+    const invalid = ["1000 Bad", ...cards.slice(1)];
+    expect(why(["Companion", ...invalid, "Sideboard", ...invalid].join("\n"))).toBe("shape");
+    expect(why(["Companion", ...cards, "Sideboard", ...cards.map(() => "1 Opt")].join("\n"))).toBe(
+      "shape",
+    );
+    expect(why(["Mainboard", ...cards, "Maybeboard", "1 Extra"].join("\n"))).toBe("shape");
+  });
+
+  it("refuses the first card past 1,000 pairs, but reports a NUL anywhere first", () => {
+    const tooMany = [...paired, "1 Extra"].join("\n");
+    expect(readPastedDeck(tooMany)).toEqual({
+      ok: false,
+      why: "shape",
+      message: "The pasted deck list can't be read: it holds more than 1000 entries",
+    });
+    expect(readPastedDeck(tooMany + "\n1 b\0ad")).toMatchObject({
+      ok: false,
+      message: "The pasted deck list can't be read: it holds a NUL character",
+    });
+  });
+
+  it("counts unparsed lines separately and skips Arena names, headings, comments and blanks", () => {
+    const noise = "About\r\nName Deck\r// comment\n\nSideboard\n".repeat(1_200);
+    const notes = Array.from({ length: 1_000 }, (_, i) => "note " + i);
+    const lines = [noise, ...paired, ...notes];
+    const deck = read(...lines);
+    expect(deck.entries).toHaveLength(1_000);
+    expect(deck.leftOut).toHaveLength(1_000);
+    expect(readPastedDeck([...lines, "another note"].join("\n"))).toEqual({
+      ok: false,
+      why: "shape",
+      message: "The pasted deck list can't be read: it holds more than 1000 unparsed lines",
+    });
+  });
+
   it("is refused for an unpaired surrogate in a card line, and reads a pair", () => {
     for (const half of ["\ud800", "\udc00"]) {
       expect(readPastedDeck(`1 Plains (abc) ${half}`)).toEqual({
