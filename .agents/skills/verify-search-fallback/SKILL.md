@@ -120,7 +120,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `Install`, `ReloadInstalled`, `CheckInstalled` | Rename, reload the permanent path, then confirm the generation again. |
 | `Acknowledge` | The guarded update and [after-update trigger](../../../drizzle/20261212050803_import_publication/migration.sql) commit together. The trigger dates only undated runs through the confirmed revision. |
 | `StopPublisher`, `Restart`, `OwnerReload` | Stop between stages without acknowledging. The daemon can restart on the installed file or switch to a copy of the initial file. |
-| `RestartStandby` | The other reader can restart or reload the installed file at any time. The publisher asks it to reload after confirmation or on an idle run. |
+| `RestartStandby` | The other reader can restart or reload the installed file at any time. The publisher supplies the permanent path after confirmation or on an idle run, even when the reader missed the first probe. |
 | `ReadPublication` | [The client](../../../src/db/search/daemon-client.ts) uses the generation only when revisions match. Model the final read. Earlier polls during a brief stock change send no daemon calls. A missing generation means no daemon call. |
 | `UseTables`, `DaemonCall`, `StandbyCall` | `withTables` compares the tables with the expected generation. [Suggestions and `cardsAnswerReads`](../../../src/db/search/suggest.ts) skip tables. Both paths send `gen`. Rust compares it with the loaded generation. |
 | `DaemonFailure`, `Refused` | `throughDaemon` handles a failed call, exhausted retries or pending work. [Route error handling](../../../src/app/api/daemon-failure.ts) maps `DaemonUnavailable` to 503 with `no-store`. |
@@ -218,7 +218,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 13, 2026. Checked product code at `513504f749cadadd7134a0c03e9fb625148401da`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 13, 2026. Checked product code at `ee5b0a9b2881f300d9dfb7ea8d521db9e0c5561f`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 18 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

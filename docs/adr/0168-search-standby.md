@@ -11,14 +11,14 @@ On Dec 13, 2026 the [two-CPU box](../agents/server.md#the-rehearsal-box) held 11
 | Postgres alone after the failure | 959 of 4,800 | 3,841 | 200 of 200 |
 | Second daemon beside the first | 4,800 of 4,800 | 0 | 200 of 200 |
 
-Postgres used about 37 of the 40 CPU seconds available in each run without a spare. With the spare, it used under one. Every page matched the healthy run byte for byte. We also stopped the primary partway through a run, then repeated with the process frozen. All 2,400 searches in each run matched. A second process costs memory and another reload. It cannot cover loss of the machine, the shared file or Postgres.
+Postgres used about 37 of the 40 CPU seconds available in each run without a spare. With the spare, it used about one. Every page matched the healthy run byte for byte. We also stopped the primary partway through a run, then repeated with the process frozen. All 2,400 searches in each run matched. A second process costs memory and another reload. It cannot cover loss of the machine, the shared file or Postgres.
 
 ## One approved price list
 
 - The [client](../../src/db/search/daemon-client.ts) asks Postgres which generation is published. Each reader must serve that generation throughout its own attempt. The first complete answer wins. A request never joins replies across readers.
 - Give the preferred reader up to 50 ms or a quarter of the remaining time, whichever is shorter. If it fails earlier, try the other right away. After a standby win, prefer it for a second. One request then tries the primary first. A slow primary need not delay every keystroke.
 - A [stock or shop change](0165-record-pending-search-changes-with-the-import.md) can finish publishing while a search waits. On a paired site, recheck about every 40 ms for up to 1.25 seconds per pending generation, only with at least 2.5 seconds left. A missing generation or pending full build gets no such wait. Suggestions have only 200 ms. Never serve the previous prices in place of a pending update.
-- One [publisher](../../src/db/publish-search.ts) handles both readers. It can use the standby for a build only if the standby and the file both match the recorded generation. Confirm the new file with that reader before acknowledging the revision. Ask the second reader to reload its own path. If it misses the reload, [repair it](../agents/database.md#publish-pending-imports) without undoing the good publication.
+- One [publisher](../../src/db/publish-search.ts) handles both readers. It can use the standby for a build only if the standby and the file both match the recorded generation. Confirm the new file with that reader before acknowledging the revision. Check the other reader again even if it missed the first probe. Give it the permanent path when it needs to reload. Its last path may have been a temporary file that disappeared after an interrupted build. If it misses the reload, [repair it](../agents/database.md#publish-pending-imports) without undoing the good publication.
 - When neither reader can answer, the existing Postgres fallback still applies. With `LCB_SEARCH_FALLBACK=off` the site can use either current reader but cannot fall back to a SQL search. Even then Postgres must confirm the publication.
 
 ## Wait within the player's deadline
