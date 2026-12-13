@@ -243,6 +243,50 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     }
   });
 
+  it("reads an identical page once for the players still waiting when a place opens", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", `@first-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@second-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = getDb("search");
+    const reads = vi.spyOn(db, "transaction");
+    const ask = (query: string, signal?: AbortSignal) =>
+      search(new Request("http://127.0.0.1/api/search?" + query, { signal }));
+    const variants = [
+      "q=bolt",
+      "q=bolt&page=2",
+      "q=bolt&pageSize=1",
+      "q=bolt&place=0,0&miles=10",
+      "q=bolt&place=36.154,-95.9928&miles=10",
+      "q=shock",
+    ];
+    const expected = [];
+    for (const q of variants) expected.push(await (await ask(q)).json());
+    const perRound = reads.mock.calls.length;
+    reads.mockClear();
+    const round = () => variants.map((q) => ask(q));
+    let replies: Promise<Response>[] = [];
+    const held = await whileBlocked(
+      "stock_line",
+      () => Array.from({ length: SEARCH_LINE }, () => ask("q=bolt")),
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        const controller = new AbortController();
+        const cancelled = ask(variants[0]!, controller.signal);
+        replies = [...round(), ...round(), ...round()];
+        controller.abort();
+        expect((await cancelled).status).toBe(503);
+      },
+    );
+    const pages = await Promise.all(replies.map(async (reply) => (await reply).json()));
+    expect(pages).toEqual([...expected, ...expected, ...expected]);
+    const together = reads.mock.calls.length;
+    reads.mockClear();
+    for (const response of held)
+      expect(await (await ask("q=bolt")).json()).toEqual(await response.json());
+    expect(together).toBe(reads.mock.calls.length + perRound);
+  });
+
   it("counts a shop click while card and printing requests fill their shared line", async () => {
     const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
     const byKey = () =>
