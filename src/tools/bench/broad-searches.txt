@@ -1,0 +1,14 @@
+is:spell
+-bolt
+game:paper include:unstocked
+shopprice<1
+t:creature
+c:r
+o:draw
+t:land
+mv>=3
+is:commander
+f:commander
+r:rare
+-t:creature
+a

@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { namesWithExtras as names, others, searchData } from "./search-data";
-import { typeRuleLines } from "./search-fixtures";
+import { database, namesWithExtras as names, others, searchData } from "./search-data";
+import { loadPrintings, markMissing, typeRuleLines } from "./search-fixtures";
+import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 
 // The is: words that follow the type line (#87, part of #43), on the rules Scryfall
 // publishes and as it was measured to apply them (research note §2, "Spells,
 // permanents, historic, party and outlaw"). Each expected list is worked out by hand
 // from the fixture printings' type lines and keywords (typeRuleLines).
 
-searchData({ printings: typeRuleLines, control: "Island" });
+const fixtures = searchData({ printings: typeRuleLines, control: "Island" });
 // Each search here shows the extras too (#98): the expected lists count tokens and the like.
 
 const VALAKUT = "Valakut Awakening // Valakut Stoneforge";
@@ -71,6 +72,67 @@ describe("is:spell", () => {
     expect(await names("is:party t:summon")).toEqual([]);
     expect(await names("is:spell")).not.toContain("Atinlay Igpay");
     expect(await names("is:permanent")).not.toContain("Atinlay Igpay");
+  });
+});
+
+describe("spell types on unusual faces", () => {
+  const spells = [
+    ["Single", "instant"],
+    ["Mixed", "lEgEnDaRy CrEaTuRe — ElF"],
+    ["Hyphen", "Artifact-Creature"],
+    ["Tight", "Creature—Human"],
+    ["Question", "Creature — Elemental?"],
+    ["Dashes", "Creature — Human — Wizard"],
+    ["Substring", "Creature — Lander"],
+    ["Accented", "Creature — Landé"],
+    ["Unicode", "Creature — Humané"],
+    ["Third", "Land // Artifact — Attraction // Sorcery", "split"],
+    ["Front", "Creature // Land // Token", "transform"],
+    ["Empty", " // Instant", "split"],
+  ] as const;
+  const nonSpells = [
+    ["Attraction", "artifact — attraction"],
+    ["Upper", "LAND Creature"],
+    ["Joined", "Creature-Land"],
+    ["Underscore", "Creature_1"],
+    ["Token", "Creature — Human — Token"],
+    ["Suffix", "Creatureé"],
+    ["Foreign", "Land — Château"],
+    ["None", "Land // Token Creature // Artifact — Contraption", "split"],
+    ["Back", "Land // Creature // Instant", "transform"],
+    ["Blank", " // Instant", "transform"],
+    ["Double", "Creature // Instant", "double_faced_token"],
+    ["Missing", ""],
+  ] as const;
+  const expected = spells.map(([name]) => `Edge ${name}`).sort();
+  const excluded = nonSpells.map(([name]) => `Edge ${name}`).sort();
+  const lines = [...spells, ...nonSpells].map(([name, type, layout = "normal"], i) =>
+    syntheticPrinting(500 + i, {
+      name: `Edge ${name}`,
+      oracle_id: syntheticId(600 + i),
+      layout,
+      type_line: type,
+    }),
+  );
+  fixtures.also(() => loadPrintings(database, lines));
+
+  it("matches whole words on the same castable face, ignoring case", async () => {
+    expect(await names("name:Edge is:spell")).toEqual(expected);
+    expect(await names("name:Edge -is:spell")).toEqual(excluded);
+    expect(await names("name:Edge not:spell")).toEqual(excluded);
+    expect(await names("name:Edge has:spell")).toEqual(expected);
+  });
+
+  it("combines a spell face with another filter and drops a missing printing", async () => {
+    expect(await names("name:Edge is:spell t:land")).toEqual(["Edge Front", "Edge Third"]);
+    expect(await names("name:Edge (is:spell or t:land)")).toEqual(
+      [...expected, "Edge Back", "Edge Foreign", "Edge None", "Edge Upper"].sort(),
+    );
+    await markMissing(database, [syntheticId(500)]);
+    expect(await names("name:Edge is:spell")).toEqual(
+      expected.filter((name) => name !== "Edge Single"),
+    );
+    expect(await names("name:Edge -is:spell")).toEqual(excluded);
   });
 });
 
