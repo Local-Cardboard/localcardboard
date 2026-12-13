@@ -257,9 +257,8 @@ function daemonAt(socket: string): SearchDaemon {
   return daemon;
 }
 
-export function daemonGeneration(waitMs: number) {
-  const settings = getSearchDaemon();
-  return settings && daemonAt(settings.socket).generation(waitMs);
+export function daemonGeneration(socket: string, waitMs: number) {
+  return daemonAt(socket).generation(waitMs);
 }
 
 // @internal

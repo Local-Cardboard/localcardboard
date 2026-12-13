@@ -80,11 +80,10 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
       ? [{ name: check.name, status: "unused" }]
       : results[k]!,
   );
-  const daemon = entries.find((entry) => entry.name === "daemon");
   return {
     report: {
       ok: entries.every((entry) => entry.status === "ok" || entry.status === "unused"),
-      searches: searchPath(postgresDown, daemon),
+      searches: searchPath(postgresDown, entries),
       checks: entries,
     },
     late,
@@ -95,10 +94,11 @@ function postgresFailed(entry: HealthEntry): boolean {
   return entry.name === "postgres" && entry.status === "failed";
 }
 
-function searchPath(postgresDown: boolean, daemon?: HealthEntry): HealthReport["searches"] {
+function searchPath(postgresDown: boolean, entries: HealthEntry[]): HealthReport["searches"] {
   if (postgresDown) return "unavailable";
-  if (daemon?.status === "ok") return "daemon";
-  if (!daemon || daemon.status === "unused") return "postgres";
+  const readers = entries.filter(({ name }) => name === "daemon" || name === "standby");
+  if (readers.some(({ status }) => status === "ok")) return "daemon";
+  if (readers.every(({ status }) => status === "unused")) return "postgres";
   try {
     return getSearchDaemon()?.fallback === "off" ? "unavailable" : "postgres";
   } catch {

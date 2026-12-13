@@ -111,6 +111,7 @@ app_env() {
   else
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="" LCB_SEARCH_SNAPSHOT="")
   fi
+  APP_ENV+=(LCB_SEARCH_STANDBY_SOCKET="")
 }
 
 daemon_ask() {
@@ -226,7 +227,7 @@ launch() {
   fi
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s db:migrate) >"$RUN_DIR/migrate.log" 2>&1 ||
     die "db:migrate failed: see $RUN_DIR/migrate.log"
-  unset LCB_SEARCH_SOCKET LCB_SEARCH_SNAPSHOT
+  unset LCB_SEARCH_SOCKET LCB_SEARCH_SNAPSHOT LCB_SEARCH_STANDBY_SOCKET
   local shops=- printings=-
   if [ "$mode" != clone ]; then rows shop shops; fi
   if [ "$shops" = 0 ]; then
