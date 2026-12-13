@@ -294,6 +294,22 @@ it.each(["go", "deck"])("never repeats %s after losing the reply", async (step) 
   expect(await clicks()).toHaveLength(step === "go" ? 1 : 0);
 });
 
+it.each([
+  { step: "suggest", status: 502, body: "<p>Offline</p>", message: "Suggestion failed (502)" },
+  { step: "search", status: 500, body: "", message: "Search failed (500)" },
+])("names the failed $step when there is no JSON", async ({ step, status, body, message }) => {
+  const send = fetch;
+  let calls = 0;
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname !== `/api/${step}`) return send(url, init);
+    calls++;
+    return new Response(body, { status });
+  });
+  await expect(cardTrip(site, shop)).rejects.toThrow(message);
+  expect(calls).toBe(1);
+  expect(await clicks()).toEqual([]);
+});
+
 it("distinguishes a search outage from a full line", async () => {
   const send = fetch;
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) =>
