@@ -64,19 +64,24 @@ const facts = read(".agents/skills/verify-search-fallback/code-facts.tsv")
   .split("\n")
   .filter((line) => line && !line.startsWith("#"))
   .map((line) => line.split("\t")[1]!);
-const imports = read("test/search-daemon.test.ts").matchAll(
-  /^import (?!type )[^;]* from "([@.])\/(.+)";$/gm,
-);
+const daemonTests = [
+  "test/search-daemon.test.ts",
+  "test/search-publication.test.ts",
+  "test/search-daemon-fixture.ts",
+];
+const imports = daemonTests.flatMap((file) => [
+  ...read(file).matchAll(/^import (?!type )[^;]* from "([@.])\/(.+)";$/gm),
+]);
 const daemonFiles = new Set([
   ...facts,
-  ...Array.from(imports, ([, prefix, name]) => (prefix === "@" ? "src/" : "test/") + name + ".ts"),
+  ...imports.map(([, prefix, name]) => (prefix === "@" ? "src/" : "test/") + name + ".ts"),
+  ...daemonTests,
   "data/hidden-tags.json",
   "data/land-lists.json",
   "src/lib/land-list-file.ts",
   "src/lib/health/index.ts",
   "src/app/api/health/route.ts",
   "src/db/search/résumé.ts",
-  "test/search-daemon.test.ts",
 ]);
 
 const all = ["dependencies", "rust_dependencies", "rust"];
