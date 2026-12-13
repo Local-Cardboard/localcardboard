@@ -811,6 +811,30 @@ describe("POST /api/deck with checks in progress", () => {
     }
   });
 
+  it("keeps a long moving line within each player's time limit", async () => {
+    const { free } = await holdSlots(SLOTS - 1);
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const earlier = {
+      transaction: () =>
+        new Promise<never>((_, fail) => setTimeout(() => fail(new Error("held")), 150)),
+    } as unknown as Db;
+    const done = Promise.allSettled(
+      Array.from({ length: 22 }, () => post(json({ list: LIST }), { db: earlier })),
+    );
+    const short = post(json({ list: LIST }), { timeLimitMs: 500 });
+    const next = post(json({ list: LIST }));
+    try {
+      await vi.advanceTimersByTimeAsync(22 * 150);
+      expect((await short).body.refusal).toBe("busy");
+      expect((await next).status).toBe(200);
+    } finally {
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+      await free();
+      await done;
+    }
+  });
+
   it("counts waiting players toward the two checks per client", async () => {
     vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
     const a = await holdSlots(2, clientHeaders("192.0.2.1"));
