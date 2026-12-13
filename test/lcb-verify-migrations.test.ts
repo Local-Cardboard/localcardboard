@@ -148,6 +148,15 @@ describe("lcb-verify's migration check", () => {
     refuses(`AHEAD: this copy applied 1 that this checkout lacks, from ${NAMES[2]}`);
   });
 
+  it.each(["empty", "fresh"])("keeps --%s in the recovery command", (mode) => {
+    writeFileSync(copy.state, `MODE=${mode}\nHEAD=abcdef\n`);
+    copyApplied([...journal().slice(0, 2), ` ${"0".repeat(64)}`]);
+    const result = copy.verify("doctor");
+    expect(result.code, result.out).toBe(1);
+    expect(result.out).toContain(`'cleanup', then 'launch --${mode}'`);
+    expect(result.out).toContain("DIVERGED: migration 3 has no recorded name");
+  });
+
   it("stops when psql can't read the applied migrations", () => {
     copyApplied(journal());
     writeFileSync(join(copy.pg, "fails"), "");

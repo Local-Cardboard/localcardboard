@@ -28,7 +28,7 @@ The dev site asks the daemon only when it started after the daemon. `launch --da
 
 Running `launch` again keeps the database and only migrates it. Run `cleanup` first for a fresh copy.
 
-Doctor and launch compare each applied migration's name and SQL hash, in order, with the checkout's. If the copy lacks only the checkout's later migrations, doctor says `STALE` and `launch` applies them. On `CHANGED`, `DIVERGED` or `AHEAD`, launch stops before migrating and keeps the copy. Go back to the migrations it applied, or run `cleanup`, then `launch` for a new copy. Add `--empty` if `localcardboard` has the same migrations.
+Doctor and launch compare each applied migration's name and SQL hash, in order, with the checkout's. If the copy lacks only the checkout's later migrations, doctor says `STALE` and `launch` applies them. On `CHANGED`, `DIVERGED` or `AHEAD`, launch stops before migrating and keeps the copy. Go back to the migrations it applied, or run `cleanup` and the printed launch command for a new copy. It keeps the original `--empty` or `--fresh` choice. If the source of a clone also differs, use `--empty`.
 
 ## Doctor
 

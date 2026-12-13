@@ -537,6 +537,8 @@ check_migrations() {
     if [ "$i" = "${#files[@]}" ] || [ "$1" = launch ]; then return 0; fi
     say "           STALE: $((${#files[@]} - i)) to apply: run 'launch' again to migrate"
     return 1
+  elif [ -z "${applied[i]%% *}" ]; then
+    say "           DIVERGED: migration $((i + 1)) has no recorded name"
   elif [ "$i" = "${#files[@]}" ]; then
     say "           AHEAD: this copy applied $((${#applied[@]} - i)) that this checkout lacks, from ${applied[i]%% *}"
   elif [ "${applied[i]%% *}" = "${files[i]%% *}" ]; then
@@ -544,10 +546,13 @@ check_migrations() {
   else
     say "           DIVERGED: migration $((i + 1)) is ${applied[i]%% *} in this copy but ${files[i]%% *} here"
   fi
-  local fresh=""
-  [ "$mode" != clone ] || fresh=" (with --empty if $SOURCE_DB has them too)"
-  say "           launch won't migrate it. To keep it, go back to the migrations it applied."
-  say "           For a new copy, run 'cleanup', then 'launch'$fresh."
+  local again="'launch' (with --empty if $SOURCE_DB has them too)"
+  case "$mode" in
+  empty) again="'launch --empty'" ;;
+  fresh) again="'launch --fresh' (downloads the card data)" ;;
+  esac
+  say "           launch won't migrate this copy. To keep it, use a checkout that matches its history."
+  say "           For a new copy, run 'cleanup', then $again."
   return 1
 }
 
