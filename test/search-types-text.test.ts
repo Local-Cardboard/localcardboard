@@ -364,6 +364,24 @@ describe("o: (rules text)", () => {
     expect(await names('o:"bat creature"')).toEqual([BLOODCASTER]);
   });
 
+  it("finds text on the last face without joining adjacent faces", async () => {
+    const five = [
+      "Haste",
+      "Flying",
+      "Sacrifice",
+      "this artifact",
+      "When this creature enters, draw 100%.",
+    ];
+    const faces = five.map((oracle_text, i) => ({ name: `Face ${i + 1}`, oracle_text }));
+    await database.rows(sql`UPDATE card_printing
+      SET data = jsonb_set(data, '{card_faces}', ${JSON.stringify(faces)}::text::jsonb)
+      WHERE name = ${RAVAGER}`);
+    expect(await names('o:"When ~ enters, draw 100%"')).toEqual([RAVAGER]);
+    expect(await names('o:"creature  Enters, draw 100%"')).toEqual([RAVAGER]);
+    expect(await names('o:"flying sacrifice"')).not.toContain(RAVAGER);
+    expect(await names('o:"sacrifice this artifact"')).not.toContain(RAVAGER);
+  });
+
   it("rejects a card when negated if any face matches", async () => {
     expect(await names('!"Fire // Ice" -o:draw')).toEqual([]);
     expect(await names('!"Fire // Ice" -o:fire')).toEqual([]);
