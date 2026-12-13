@@ -97,6 +97,13 @@ describe("tag names", () => {
     }
   });
 
+  it("keeps each spelling separate when a tag has several names", async () => {
+    expect(await names('otag:"NINJU\u0301TSU-MATTERS"')).toEqual(["Agents of HYDRA"]);
+    expect(await names('otag:"忍 術"')).toEqual(["Agents of HYDRA"]);
+    await expectIgnored("otag:matters忍術", 'no function tag is named "matters忍術"');
+    await expectIgnored('otag:"忍"', 'no function tag is named "忍"');
+  });
+
   it("finds a tag by its label or alias, with its child tags", async () => {
     for (const text of [
       'otag:"sacrifice matters"',
