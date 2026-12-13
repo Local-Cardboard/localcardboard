@@ -234,6 +234,33 @@ describe("an entry's set code and collector number", () => {
 });
 
 describe("an entry's name", () => {
+  it("matches an accented flavour name with and without the set and number", async () => {
+    const name = "Ǿrb of Ǽther";
+    const line = editedLine(shock, 345, {
+      flavor_name: name,
+      set: "mmq",
+      collector_number: "345",
+    });
+    await loadPrintings(database, [line]);
+    const printing = { setCode: "mmq", collectorNumber: "345" };
+    expect(await found({ name, ...printing })).toEqual(
+      card("Shock", "set-and-number", line, printing),
+    );
+    expect(await found({ name })).toEqual(card("Shock", "flavor-name", line, null));
+  });
+
+  it("prefers the full name of a split card to another card's face", async () => {
+    const fireAndIce = searchLine("Fire // Ice");
+    const other = editedLine(fireAndIce, 346, {
+      name: "Fire Ice // Snow",
+      oracle_id: syntheticId(347),
+    });
+    await loadPrintings(database, [other]);
+    expect(await found({ name: "Fire // Ice" })).toEqual(
+      card("Fire // Ice", "name", fireAndIce, null),
+    );
+  });
+
   it("finds a card by its whole name before one with a face of that name", async () => {
     expect(await found({ name: "Lightning Bolt" })).toEqual(
       card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null),
