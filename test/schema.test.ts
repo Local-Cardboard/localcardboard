@@ -5,6 +5,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rows } from "@/db/query";
 import * as schema from "@/db/schema";
+import { findWrittenCards } from "@/db/written-cards";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, printingId, searchLine } from "./search-fixtures";
 
@@ -80,6 +81,36 @@ describe("the migrated database", () => {
         `card_printing.${column_name}: add a migration with ALTER TABLE card_printing ALTER COLUMN ${column_name} SET STORAGE MAIN`,
     );
     expect(problems).toEqual([]);
+  });
+
+  it("leaves no pending pages in card_printing_exact_names_idx after printing writes", async () => {
+    await resetScryfall(database);
+    const pendingPages = async () => {
+      const [row] = await database.rows<{ pages: number }>(
+        sql`SELECT gin_clean_pending_list('card_printing_exact_names_idx'::regclass)::int AS pages`,
+      );
+      return row?.pages;
+    };
+    try {
+      await loadPrintings(database, [searchLine("Lightning Bolt", "m11"), searchLine("Shock")]);
+      expect(await pendingPages()).toBe(0);
+
+      await expect(
+        database.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`UPDATE card_printing SET data = jsonb_set(data, '{collector_number}', '"999"')`,
+          );
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect(await pendingPages()).toBe(0);
+
+      expect(
+        await findWrittenCards(database.db, [{ section: "main", name: "Lightning Bolt" }]),
+      ).toMatchObject([{ found: "card", by: "name", name: "Lightning Bolt" }]);
+    } finally {
+      await resetScryfall(database);
+    }
   });
 
   // drizzle-kit leaves NOT NULL off a generated column it adds or changes, while its

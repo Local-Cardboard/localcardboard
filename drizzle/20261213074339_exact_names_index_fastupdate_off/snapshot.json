@@ -1,0 +1,41 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "48603b0c-686a-4e67-a94d-06c885a55fc7",
+  "prevIds": [
+    "076f8876-6448-46f9-9aab-2c0a8e66a73b"
+  ],
+  "footprints": [
+    {
+      "statementType": "recreate_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_exact_names_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_exact_names_idx",
+        "n|idx|public.card_printing_exact_names_idx",
+        "e|idx|public.card_printing_exact_names_idx",
+        "n|rel|public.card_printing_exact_names_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ],
+      "sharedWrites": [],
+      "sqlHash": "b1eada36d0209d41"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"card_printing_exact_names_idx\"]",
+      "set": {
+        "with": "fastupdate=off"
+      }
+    }
+  ]
+}

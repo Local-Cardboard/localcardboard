@@ -29,6 +29,8 @@ export function buildSnapshot(
 ) {
   const databaseUrl = getDatabaseUrl();
   const socket = values.socket === undefined ? [] : ["--socket", values.socket];
+  // An online rebuild shares two CPUs with searches and deck checks (decision 164).
+  const readers = values.socket === undefined ? [] : ["--jobs", "1"];
   // Pass the plan through a temp file instead of stdin: if lcb-search exits early
   // (missing or damaged snapshot, bad flags) before reading stdin, spawnSync can hit EPIPE.
   const workDir = lock === undefined ? tmpdir() : dirname(values.out);
@@ -40,7 +42,10 @@ export function buildSnapshot(
           ["update-stock", "--stock-sql", planPath, "--snapshot", values.out, ...socket],
           stockPlan(),
         ]
-      : [["build", "--closed-sql", planPath, "--out", values.out, ...socket], snapshotPlan()];
+      : [
+          ["build", "--closed-sql", planPath, "--out", values.out, ...socket, ...readers],
+          snapshotPlan(),
+        ];
     writeFileSync(planPath, JSON.stringify(plan));
     const run = spawnSync(values.binary, args, {
       env: { ...process.env, DATABASE_URL: databaseUrl },

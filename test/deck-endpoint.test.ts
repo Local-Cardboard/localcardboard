@@ -689,7 +689,7 @@ describe("POST /api/deck through the request log", () => {
 });
 
 describe("POST /api/deck with every slot taken", () => {
-  const SLOTS = 16;
+  const SLOTS = 4;
 
   function heldPool() {
     let failHeld!: () => void;

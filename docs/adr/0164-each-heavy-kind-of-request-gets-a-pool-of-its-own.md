@@ -4,13 +4,31 @@
 
 The site uses up to 11 Postgres connections by default. Deck checks, searches and name suggestions each get 2. Card details, shop lists, Moxfield pacing and health checks each get 1. The main pool gets 1 for shop links and their clicks. Commands also use the main pool. Set its size with `DATABASE_POOL_MAX`. See [`POOL_SIZES`](../../src/db/client.ts) and the [pool tests](../../test/pools.test.ts).
 
-The deck line has 16 places, down from 40. A post that finds them full answers busy at once, before its body is read. Agents chose this on Dec 11, 2026, for LCB-307, under the rules Ronny set there.
+## Deck checks during a full build
+
+Four [deck checks](../../src/lib/deck/deck-endpoint.ts) can run or wait at once. Two use the database. A fifth gets `503 busy` and `Retry-After: 1` before the site reads its body. The original 16 places from LCB-307 let checks wait past their five-second limit during a full build.
+
+A [full build with a socket](../../src/tools/searchd-snapshot.ts) uses one database connection. A first build without a socket still uses four. With the site, one import, the [publication lock](../../src/db/publish-search.ts) and an online build, allow 14 connections. Stock-only refreshes are unchanged.
+
+[Exact-name lookups](../../src/db/written-cards.ts) can read the GIN index once per different deck line. Its pending pages cost time on each read, even after rolled-back printing writes. The [migration](../../drizzle/20261213074339_exact_names_index_fastupdate_off/migration.sql) updates just this index in place. It sends writes straight to the index and clears the pending pages once.
+
+On Dec 13, 2026, for LCB-314, five pairs of 6,000 printing updates on a disposable copy took a median 1,691 ms before the change and 1,725 ms after. Pending pages fell from 25 to zero. With a pending list, the query for 1,000 distinct names took a median 396 ms. After the migration it took 83 ms and returned the same matches.
+
+The two-CPU rehearsal server took 80 deck checks of 1,000 different cards, 60 searches, two shop visits and one shop list per second for 55 seconds. A full build and 6,000 staged printing changes ran alongside them. With four deck places, three trials each gave these medians. Times for the 99th percentile count successful answers only.
+
+| Build readers | Build time | Decks answered out of 4,400 | Deck p99 | Shop visit p99 |
+| --- | --- | --- | --- | --- |
+| 4 | 34 s | 348 | 2,192 ms | 692 ms |
+| 2 | 40 s | 399 | 1,212 ms | 299 ms |
+| 1 | 48 s | 405 | 902 ms | 209 ms |
+
+Extra deck checks got `busy`. None timed out. All 990 visits were counted. One reader costs about 14 more seconds per full build. Six deck places with one reader put the median deck p99 back above a second.
+
+We then ran four full [publications](0165-record-pending-search-changes-with-the-import.md) with 300 or 1,000 deck entries. Two started with a pending revision. All four ended on the new generation. Of 24,240 deck checks, 4,511 got results within 1.51 seconds and the rest got `busy` within 367 ms. All 606 visits counted. Even without a pending revision, 27 of 4,500 searches got `busy` around one reload. A new generation cannot answer until Postgres confirms it.
 
 ## Card details
 
 The [card and printing routes](../api/cards.md) share one connection. Both read a page of summaries, the selected printing and its market prices from one database snapshot. Card details raise the site default from 10 to 11 connections. That adds 32 MiB at the allowance used in the original rehearsal below.
-
-A full build uses four more connections. With one import at the same time, that makes 16. When the [publisher](../../src/db/publish-search.ts) runs the build, it also holds a session for the publication lock. Allow 17 connections if all three overlap.
 
 The [card endpoint](../../src/db/card-endpoint.ts) admits four requests across both routes, including the one using Postgres. A fifth gets `busy` immediately. An admitted request has one second including the wait for the connection. Four reads of 250 ms each leave no margin. A request that runs out of time gets `timed-out`. Both responses ask the player to retry after one second. The [pool test](../../test/pools.test.ts) blocks the market price table while a player follows a shop link. The redirect still has its own connection.
 
@@ -56,7 +74,7 @@ A shop can leave the list between the redirect lookup and the click insert. The 
 - **Postgres roles with a connection limit and their own statement timeout per kind.** These give the same split as pools, but add roles and settings that must be set up on the server. Each read already sets its own statement timeout from its time limit (`src/db/query.ts`).
 - **The shop link from memory, with clicks written in batches.** Not needed. The plain read and write in the main pool met the bar at every step. A batch would lose its clicks in a crash, and a website kept in memory can be stale.
 - **Fewer places alone, or busy before the body alone.** In the prototype runs of the two floods, 16 places with the body read first kept the shop link's p99 at 357 to 738 ms, and no check ran out of time. 40 places with busy before the body kept it at 417 to 858 ms, but let in 19 to 42 checks a run that then ran out of time. Together they gave 199 to 323 ms and none. A refused post no longer has its paste read and parsed on the site's one thread, which the shop link needs too: the site's CPU fell from 0.57 to 0.44. 16 places alone also met the bar. But the shop link comes first, and busy-first cut its p99 from 431 to 249 ms (medians of 5 runs) for three lines of code.
-- **A deck line that adapts to measured time, or skips waiters that can't finish in time.** The fixed 16 places let in no check that ran out of time in any deck or search flood, and deck throughput didn't drop: 7.35 checks a second in the two floods on the final build, the same as with 40 places. A line that measures time could do no better there, and it adds code to maintain. It would help during a snapshot build (LCB-314).
+- **A deck line that adapts to measured time, or skips waiters that can't finish in time.** The fixed 16 places let in no check that ran out of time in any deck or search flood, and deck throughput didn't drop: 7.35 checks a second in the two floods on the final build, the same as with 40 places. A line that measures time could do no better there, and it adds code to maintain. The [later build trials](#deck-checks-during-a-full-build) showed where 16 places were too many.
 - **Postgres at a lower CPU priority than the site.** In the two floods, with Postgres 5 nice levels below the site and the 40-place line, the shop link's p99 was still 0.69 to 1.42 s. So more CPU priority for the site did not fix it on the box. A CPU weight for the site's service on the server was not tested.
 - **A cheaper deck check.** EXPLAIN shows a deck-300 check is 300 index lookups plus a fixed 5 ms scan of `card_set`. Removing the scan saves at most 12%, which does not change who gets refused.
 - **The search daemon answers deck checks.** Not needed: without it, every shop link was forwarded in time, and deck checks answered busy rather than timing out, except during a snapshot build (below).
@@ -65,11 +83,11 @@ A shop can leave the list between the redirect lookup and the click insert. The 
 ## Consequences
 
 - **Who is refused first.** When its own line is full, a search or deck check answers busy. A deck link refused then makes no call to Moxfield. The rehearsal found no refusals for shop links or shop lists. The local shop-list runs above exposed a different case.
-- **Deck throughput.** A 300-card check tops out near 34 a second on this size, and a 1,000-card check near 14. Past that, a post either finishes in time or answers busy within milliseconds. In no deck or search flood did a check that got in run out of time. A snapshot build is the exception, below. The heaviest paste got its answer within 1.3 s at p99, against 3.1 s with 40 places. 16-entry checks peaked at 77 a second, against 82 with 40 places, in one ladder each.
+- **Original deck throughput with 16 places.** A 300-card check tops out near 34 a second on this size, and a 1,000-card check near 14. Past that, a post either finishes in time or answers busy within milliseconds. In no deck or search flood did a check that got in run out of time. A full build exposed the limit of that setting. The heaviest paste got its answer within 1.3 s at p99, against 3.1 s with 40 places. 16-entry checks peaked at 77 a second, against 82 with 40 places, in one ladder each.
 - **Original rehearsal budget.** Splitting the original 3 main connections across shop links, shop lists and Moxfield pacing kept the default at 10. A full daemon snapshot build added 4, and an import added 1, for 15 at the time. Postgres allows 97. In rehearsal, with 9 of the 15 working at once (2 main and 2 deck under 80 deck checks a second, 4 for a snapshot build, and 1 for a stand-in of an import's write), process memory peaked at 617 MiB of the 4 GB, and 2,712 MiB counting all file cache. Allowing 32 MiB for each of the other 6 and 197 MiB for a real importer, about 1 GB stays spare, so the 4 GB server stays. In earlier runs a warm connection held 4 MiB (main) to 14 MiB (deck).
-- **A snapshot build during a deck flood.** A full search snapshot build takes 4 connections for about 24 s. Over the whole build Postgres finished 4.3 to 5.8 deck checks a second, and in its slowest 10 s only 1.4 to 3.7, so the last of 16 places can wait past 5 s. In 1 of 3 runs, 25 checks got in and then ran out of time, and the slowest answer took 5.0 s. The shop link stayed at or under 285 ms and every click was stored. LCB-314 holds the choice of what to do.
+- **Before the online build limit (LCB-314).** A full build used four connections for about 24 seconds. In one of three trials, 25 admitted deck checks timed out. The [one-reader trials](#deck-checks-during-a-full-build) above include the cost of reserving more CPU for players.
 - **Before the search limit (LCB-311).** When the daemon was down, excess requests could wait five seconds and tell the player to narrow the search. Under that flood and the two floods, some successful searches reached the player up to 0.18 s after their limit (at most 5,181 ms), and the handler itself ran up to 0.12 s over: 748 successful searches ended past 5 s. With the 40-place line answers took up to 6.4 s.
-- **The site's own CPU.** All routes use the same Node thread. In rehearsal, more than about 370 shop lists a second filled that thread. At 600 a second, shop links, searches and deck checks took up to 36 s (LCB-312). Every player reached the shop and the site logged all 18 lost clicks in that run. In a 6 s check at that rate after review, every one of 60 shop links answered 302 within 240 ms and stored a click. Shop lists still queued for up to 4.63 s.
+- **The site's own CPU.** All routes share one Node thread. At 600 shop lists a second, shop links, searches and deck checks once took up to 36 seconds. After reusing [time zone formatters](../../src/lib/schedule.ts) for LCB-312, two 20-second trials at that rate served all 24,000 lists. Shop link p99 was 61 ms and 85 ms. All 200 visits counted.
 - **A new heavy kind needs a pool.** A new kind of request that reads Postgres heavily needs its own pool, or it shares the main pool with the shop link. `test/pools.test.ts` fails if the deck pool and the main pool are ever one again.
 - `npm run bench:deck` reads through the deck pool, so `--at-once` measures the line the site has.
 - Each connection shows up as `localcardboard-<pool>` in `pg_stat_activity`, even when `DATABASE_URL` sets `application_name`.

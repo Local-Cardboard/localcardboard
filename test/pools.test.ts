@@ -30,7 +30,7 @@ import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const BOLT = printingId("Lightning Bolt", "lea");
 // The deck route lets in this many checks at once (SLOTS in src/lib/deck/deck-endpoint.ts).
-const LINE = 16;
+const LINE = 4;
 const SEARCH_LINE = 4;
 
 let database: TestDatabase;
