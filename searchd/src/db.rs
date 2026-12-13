@@ -277,6 +277,40 @@ mod tests {
     const PGHOST: (&str, &str) = ("PGHOST", "/run/lcb");
 
     #[test]
+    fn an_empty_query_port_leaves_the_host_or_environment_port_in_effect() {
+        let settings = env(&[PGHOST, ("PGPORT", "5499")]);
+        for (url, host, port) in [
+            ("postgresql:///db?port=", unix("/run/lcb"), 5499),
+            ("postgresql://localhost/db?port=", tcp("localhost"), 5499),
+            (
+                "postgresql://localhost:5501/db?port=",
+                tcp("localhost"),
+                5501,
+            ),
+            (
+                "postgresql:///db?host=/run/other&%70ort=&application_name=probe",
+                unix("/run/other"),
+                5499,
+            ),
+        ] {
+            assert_eq!(dialed(url, &settings), [(host, port)], "{url}");
+        }
+        assert!(config_with("postgresql:///db?port=", env(&[("PGPORT", "bad")])).is_err());
+    }
+
+    #[test]
+    fn an_at_sign_after_the_host_is_part_of_the_database_or_setting() {
+        let settings = env(&[PGHOST, ("PGPORT", "5499")]);
+        for user in ["", "probe@"] {
+            let url = format!("postgresql://{user}localhost/db@lab?application_name=local@tool");
+            assert_eq!(dialed(&url, &settings), [(tcp("localhost"), 5499)]);
+            let config = config_with(&url, &settings).unwrap();
+            assert_eq!(config.get_dbname(), Some("db@lab"));
+            assert_eq!(config.get_application_name(), Some("local@tool"));
+        }
+    }
+
+    #[test]
     fn dials_pgport_when_the_url_names_no_port() {
         let env = env(&[PGHOST, ("PGPORT", "5499")]);
         for (url, want) in [
