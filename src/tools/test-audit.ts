@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import ts from "typescript";
+import { z } from "zod";
 
 const ROOT = process.cwd();
 
@@ -58,29 +59,41 @@ interface AuditEntry {
   runtime: RuntimeMetrics;
 }
 
-interface VitestAssertion {
-  fullName?: string;
-  title?: string;
-  status?: string;
-  duration?: number | null;
-}
+const testResult = z.object({
+  fullName: z.string().optional(),
+  title: z.string().optional(),
+  status: z.enum(["passed", "failed", "skipped", "pending", "todo"]),
+  duration: z.number().nonnegative().nullish(),
+});
 
-interface VitestFileResult {
-  name: string;
-  status: string;
-  message?: string;
-  startTime: number;
-  endTime: number;
-  assertionResults: VitestAssertion[];
-}
+const fileResult = z
+  .object({
+    name: z.string().refine(isAbsolute, "expected an absolute test file path"),
+    status: z.enum(["passed", "failed"]),
+    message: z.string().optional(),
+    startTime: z.number(),
+    endTime: z.number(),
+    assertionResults: z.array(testResult),
+  })
+  .refine((file) => file.endTime >= file.startTime, "file ended before it started");
 
-interface VitestReport {
-  success: boolean;
-  numTotalTests: number;
-  testResults: VitestFileResult[];
-}
+const vitestReportShape = z
+  .object({
+    success: z.boolean(),
+    numTotalTests: z.int().nonnegative(),
+    numFailedTests: z.int().nonnegative(),
+    numFailedTestSuites: z.int().nonnegative(),
+    testResults: z.array(fileResult),
+  })
+  .refine(
+    (run) =>
+      run.numTotalTests ===
+      run.testResults.reduce((total, file) => total + file.assertionResults.length, 0),
+    "test count differs from the recorded results",
+  );
 
-// A report the audit can't trust: it says why and how to get one it can.
+type VitestReport = z.infer<typeof vitestReportShape>;
+
 class AuditRefusal extends Error {}
 
 const SUBPROCESS_CALLEES = new Set([
@@ -282,11 +295,6 @@ function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics):
     reasons.push(`subprocess-heavy(${stat.subprocessCalls} calls, ${runtime.durationMs}ms)`);
   }
 
-  if (stat.repoScanSignals >= 3 && stat.productImports.length === 0) {
-    score += 15;
-    reasons.push(`repo-scan-fence(${stat.repoScanSignals} fs reads)`);
-  }
-
   if (runtime.durationMs >= 8_000) {
     score += 18;
     reasons.push(`very-slow(${(runtime.durationMs / 1000).toFixed(1)}s)`);
@@ -311,8 +319,6 @@ function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics):
     reasons.push(`skipped(${runtime.skippedCount}/${runtime.testCount})`);
   }
 
-  // Each signal is a cost or a smell to fix inside the file. None shows that the file's
-  // checks are worth losing, so no score advises deleting it: TRIM is the strongest verdict.
   let verdict: Verdict;
   if (score >= 30) verdict = "TRIM";
   else if (score >= 15) verdict = "REVIEW";
@@ -321,58 +327,25 @@ function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics):
   return { file, verdict, score, reasons, static: stat, runtime };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const isNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-// Checks only the fields the audit reads, so a report cut short or from another tool is
-// refused instead of read as zero tests.
-function reportProblem(report: unknown): string | undefined {
-  if (!isRecord(report)) return "it is not a JSON object";
-  if (typeof report.success !== "boolean") return "success is not true or false";
-  if (!isNumber(report.numTotalTests)) return "numTotalTests is not a number";
-  if (!Array.isArray(report.testResults)) return "testResults is not a list";
-  for (const [index, file] of report.testResults.entries()) {
-    const where = `testResults[${index}]`;
-    if (!isRecord(file)) return `${where} is not an object`;
-    if (typeof file.name !== "string" || !isAbsolute(file.name)) {
-      return `${where}.name is not an absolute path`;
-    }
-    if (!isNumber(file.startTime) || !isNumber(file.endTime) || file.endTime < file.startTime) {
-      return `${file.name} has no start and end time`;
-    }
-    if (typeof file.status !== "string") return `${file.name} has no status`;
-    if (file.message !== undefined && typeof file.message !== "string") {
-      return `${file.name} has a message that is not text`;
-    }
-    if (!Array.isArray(file.assertionResults)) return `${file.name} has no list of tests`;
-    for (const test of file.assertionResults) {
-      if (!isRecord(test) || typeof test.status !== "string") {
-        return `${file.name} has a test with no status`;
-      }
-      const duration = test.duration ?? 0;
-      if (!isNumber(duration) || duration < 0) return `${file.name} has a test with a bad duration`;
-    }
-  }
-  return undefined;
-}
-
 function readReport(path: string): VitestReport {
-  let report: unknown;
-  let problem: string | undefined;
-  try {
-    report = JSON.parse(readFileSync(path, "utf8"));
-    problem = reportProblem(report);
-  } catch (error) {
-    problem = error instanceof Error ? error.message : String(error);
-  }
-  if (problem !== undefined) {
+  function refuse(reason: string): never {
     throw new AuditRefusal(
-      `${path} is not a Vitest JSON report: ${problem}. Save one with vitest run --reporter=json --outputFile=<path>, or run the audit without --timings.`,
+      `Cannot use the Vitest report at ${path}. ${reason}. Save a new report with vitest run --reporter=json --outputFile=<path>, or run the audit without --timings.`,
     );
   }
-  return report as VitestReport;
+
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return refuse("Could not read the file as JSON");
+  }
+  const parsed = vitestReportShape.safeParse(json);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    return refuse(`${issue.path.join(".") || "report"}: ${issue.message}`);
+  }
+  return parsed.data;
 }
 
 function fileFailure(file: string, message: string, failedTests: number): string {
@@ -384,28 +357,25 @@ function fileFailure(file: string, message: string, failedTests: number): string
 function runVitestTimings(): {
   report: VitestReport;
   exitStatus: number;
-  cleanup: () => void;
 } {
   const workDir = mkdtempSync(join(tmpdir(), "lcb-test-audit-"));
   const jsonPath = join(workDir, "vitest.json");
   console.error("Running Vitest to capture per-test timings...");
-  const result = spawnSync(
-    resolve("node_modules/.bin/vitest"),
-    ["run", "--reporter=json", `--outputFile=${jsonPath}`],
-    {
-      cwd: ROOT,
-      stdio: ["ignore", "pipe", "inherit"],
-    },
-  );
-  if (!existsSync(jsonPath)) {
+  try {
+    const result = spawnSync(
+      resolve("node_modules/.bin/vitest"),
+      ["run", "--reporter=json", `--outputFile=${jsonPath}`],
+      { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] },
+    );
+    if (!existsSync(jsonPath)) {
+      throw new AuditRefusal(
+        `Vitest did not produce a JSON report (exit ${String(result.status)}).`,
+      );
+    }
+    return { report: readReport(jsonPath), exitStatus: result.status ?? 1 };
+  } finally {
     rmSync(workDir, { recursive: true, force: true });
-    throw new AuditRefusal(`Vitest did not produce a JSON report (exit ${String(result.status)}).`);
   }
-  return {
-    report: readReport(jsonPath),
-    exitStatus: result.status ?? 1,
-    cleanup: () => rmSync(workDir, { recursive: true, force: true }),
-  };
 }
 
 function printReport(entries: AuditEntry[], totalTests: number): void {
@@ -472,7 +442,6 @@ if (values.help) {
 const testFiles = globSync("test/**/*.test.{ts,tsx}").sort();
 let vitestReport: VitestReport | undefined;
 let vitestExitStatus = 0;
-let cleanup: (() => void) | undefined;
 
 try {
   if (values.timings) {
@@ -481,7 +450,6 @@ try {
     const run = runVitestTimings();
     vitestReport = run.report;
     vitestExitStatus = run.exitStatus;
-    cleanup = run.cleanup;
   }
 
   const runtimeByFile = new Map<string, RuntimeMetrics>();
@@ -495,7 +463,12 @@ try {
         unknownFiles.push(result.name);
         continue;
       }
-      const durationMs = Math.max(0, Math.round(result.endTime - result.startTime));
+      if (runtimeByFile.has(rel)) {
+        throw new AuditRefusal(
+          `${values.timings ?? "Vitest's report"} names ${rel} twice. Run the audit without --timings to measure each file once.`,
+        );
+      }
+      const durationMs = Math.round(result.endTime - result.startTime);
       const assertions = result.assertionResults;
       let passedCount = 0;
       let failedCount = 0;
@@ -505,7 +478,12 @@ try {
       for (const assertion of assertions) {
         if (assertion.status === "passed") passedCount++;
         if (assertion.status === "failed") failedCount++;
-        if (assertion.status === "pending" || assertion.status === "skipped") skippedCount++;
+        if (
+          assertion.status === "pending" ||
+          assertion.status === "skipped" ||
+          assertion.status === "todo"
+        )
+          skippedCount++;
         const ms = Math.round(assertion.duration ?? 0);
         if (ms > slowestTestMs) slowestTestMs = ms;
         if (ms >= 500) {
@@ -525,7 +503,7 @@ try {
         slowestTestMs,
         slowTests,
       });
-      if (result.status === "failed") {
+      if (result.status === "failed" || failedCount > 0) {
         failures.push(fileFailure(rel, result.message ?? "", failedCount));
       }
     }
@@ -534,7 +512,12 @@ try {
         `${values.timings ?? "Vitest's report"} times ${unknownFiles.length} test file(s) this checkout does not have, such as ${unknownFiles[0]}. It may come from another checkout, or the files moved since it was saved. Run the audit in the checkout that saved it, or run it without --timings to time this checkout.`,
       );
     }
-    if (failures.length === 0 && !vitestReport.success) {
+    if (
+      failures.length === 0 &&
+      (!vitestReport.success ||
+        vitestReport.numFailedTests > 0 ||
+        vitestReport.numFailedTestSuites > 0)
+    ) {
       failures.push("Vitest marked the run failed without naming a failed test file.");
     }
   }
@@ -576,6 +559,4 @@ try {
   if (!(error instanceof AuditRefusal)) throw error;
   console.error(error.message);
   process.exitCode = 1;
-} finally {
-  cleanup?.();
 }
