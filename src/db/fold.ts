@@ -135,25 +135,18 @@ const REPLACED = LETTERS_IN_SQL.filter((letter) => asRead(letter).length > 1).ma
 // together stay too, and no name holds them, so :: finds nothing where : finds every
 // card (#651).
 export function nameWordAsMatched(value: string): string {
-  const folded = [...value.normalize("NFC")]
-    .map((character) =>
-      /\p{L}/u.test(character)
-        ? nameLettersAsRead(character)
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-        : character,
+  const folded = value
+    .normalize("NFC")
+    .replace(/(?![a-zA-Z])\p{L}/gu, (letter) =>
+      nameLettersAsRead(letter)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, ""),
     )
-    .join("")
     .toLowerCase();
-  const characters = [...folded];
-  return characters
-    .filter(
-      (character, i) =>
-        (!DROPPED.has(character) ||
-          (character === ":" && (characters[i - 1] === ":" || characters[i + 1] === ":"))) &&
-        !/\s/.test(character),
-    )
-    .join("");
+  return folded.replace(/[^a-z0-9]/gu, (character, index: number) => {
+    if (character === ":" && (folded[index - 1] === ":" || folded[index + 1] === ":")) return ":";
+    return DROPPED.has(character) || /\s/.test(character) ? "" : character;
+  });
 }
 
 export function nameAsMatched(text: SQL): SQL {
