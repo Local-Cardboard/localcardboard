@@ -514,31 +514,86 @@ fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
     assert_eq!(bound.iter().filter(|b| b.is_ok()).count(), 1);
     let mode = fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
-    let mut left: Vec<String> = fs::read_dir(dir.path())
+    assert_eq!(names_in(dir.path()), ["lcb.sock", "lcb.sock.lock"]);
+}
+
+/// A path of exactly `len` bytes to a socket called `name`, in a new folder inside `dir`.
+fn socket_path(dir: &TempDir, len: usize, name: &str) -> PathBuf {
+    let pad = len
+        .checked_sub(dir.path().as_os_str().len() + 2 + name.len())
+        .filter(|&pad| pad > 0)
+        .expect("the temp folder's path is too long for this test");
+    let folder = dir.join("d".repeat(pad));
+    fs::create_dir(&folder).unwrap();
+    folder.join(name)
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
-    left.sort();
-    assert_eq!(left, ["lcb.sock", "lcb.sock.lock"]);
+    names.sort();
+    names
 }
 
 #[test]
-fn binds_a_long_socket_path_near_the_sun_path_limit() {
+fn serves_on_a_socket_path_of_107_bytes() {
     let dir = TempDir::new();
-    let pad = 88usize.saturating_sub(dir.path().to_str().unwrap().len() + 1);
-    let nested = dir.join("a".repeat(pad.max(1)));
-    fs::create_dir_all(&nested).unwrap();
-    let socket = nested.join("search.sock");
-    let path = socket.to_str().unwrap();
-    assert!(path.len() >= 99 && path.len() <= 105, "len={}", path.len());
-    let address = Address::parse(path);
-    let (_listener, made) = address.bind().unwrap();
+    let snapshot = dir.join("s.bin");
+    empty_snapshot(&snapshot, 5);
+    let socket = socket_path(&dir, 107, "search.sock");
+    let server = start(options(&snapshot, socket.to_str().unwrap().to_string()));
     assert_eq!(
         fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    address.remove(made);
-    assert!(!socket.exists());
+    assert!(pings(&mut connect(&server), 1));
+    stop(server);
+    assert_eq!(names_in(socket.parent().unwrap()), ["search.sock.lock"]);
+}
+
+#[test]
+fn refuses_a_socket_path_too_long_to_connect_to() {
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
+    empty_snapshot(&snapshot, 5);
+    let socket = socket_path(&dir, 108, "search.sock");
+    let started = serve(Options {
+        idle_exit: Duration::from_millis(300),
+        ..options(&snapshot, socket.to_str().unwrap().to_string())
+    });
+    let Err(Error(message)) = started else {
+        panic!("it served on a socket no client can reach: {started:?}");
+    };
+    assert!(message.contains("at most 107 bytes"), "{message}");
+    let left = names_in(socket.parent().unwrap());
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn keeps_a_listener_at_a_socket_path_too_long_to_connect_to() {
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
+    empty_snapshot(&snapshot, 5);
+    let socket = socket_path(&dir, 108, "search.sock");
+    let short = dir.join("s");
+    let listener = UnixListener::bind(&short).unwrap();
+    fs::rename(&short, &socket).unwrap();
+    let placed = fs::metadata(&socket).unwrap().ino();
+    let started = serve(Options {
+        idle_exit: Duration::from_millis(300),
+        ..options(&snapshot, socket.to_str().unwrap().to_string())
+    });
+    assert!(
+        started.is_err(),
+        "a second daemon took the socket: {started:?}"
+    );
+    assert_eq!(fs::metadata(&socket).unwrap().ino(), placed);
+    assert_eq!(names_in(socket.parent().unwrap()), ["search.sock"]);
+    fs::rename(&socket, &short).unwrap();
+    let _client = UnixStream::connect(&short).unwrap();
+    listener.accept().unwrap();
 }
 
 #[test]
