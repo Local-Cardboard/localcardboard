@@ -12,7 +12,7 @@ OLD_BOX="lcb-box-$FOLDER"
 NET="$BOX-net"
 LABEL="lcb.box=$BOX"
 HELPER=lcb.box.helper=yes
-IMAGE=localhost/lcb-box:26.04
+IMAGE_TAG=localhost/lcb-box:26.04
 NODE_IMAGE=docker.io/library/node:24
 CPUS=2
 MEMORY=4g
@@ -118,14 +118,14 @@ up() {
   ! podman container exists "$BOX" || die "box $BOX is already up: run deploy/check/box.sh down first"
   older_box
   start_report up
-  local from=$EPOCHREALTIME
-  podman build -q -t "$IMAGE" "$ROOT/deploy/check" >/dev/null
+  local from=$EPOCHREALTIME image_id
+  image_id=$(podman build -q -t "$IMAGE_TAG" "$ROOT/deploy/check")
   podman network exists "$NET" || podman network create --label "$LABEL" "$NET" >/dev/null
   # The checkout is a throwaway overlay (:O): the box may write to it, and the writes stay
   # out of the checkout and go at the next reboot or down.
   podman run -d --name "$BOX" --label "$LABEL" --hostname box --network "$NET" \
     --systemd=always --cpus="$CPUS" --memory="$MEMORY" --memory-swap="$MEMORY" \
-    --cap-add=NET_ADMIN -v "$ROOT:/checkout:O" "$IMAGE" >/dev/null
+    --cap-add=NET_ADMIN -v "$ROOT:/checkout:O" "$image_id" >/dev/null
   wait_running "$from"
   say "system: $(podman exec "$BOX" sh -c '. /etc/os-release && echo "$PRETTY_NAME"'), $(podman exec "$BOX" systemctl --version | head -1)"
   check_cap
