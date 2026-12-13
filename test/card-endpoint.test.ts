@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
+import type { Db } from "@/db/query";
 import type { CardResponse } from "@/lib/cards";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { FIXTURE_DATE } from "./mtgjson-fixtures";
@@ -219,4 +220,36 @@ describe("opening a card without shop stock", () => {
     expect(response.headers.get("Retry-After")).toBe("1");
     expect(await response.json()).toEqual({ ok: false, refusal: "timed-out" });
   });
+});
+
+it("waits while card reads finish and drops a request whose own deadline passed", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const readers: Array<() => void> = [];
+  const held = {
+    transaction: () =>
+      new Promise<CardResponse>((resolve) => {
+        readers.push(() => resolve({ ok: false, refusal: "not-found" }));
+      }),
+  } as unknown as Db;
+  const request = (ms?: number) =>
+    answerCard(held, new Request("http://127.0.0.1/api/cards/test"), card, ms);
+  const pending = Array.from({ length: 12 }, () => request());
+  try {
+    const short = request(275);
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(80);
+      expect(readers).toHaveLength(4);
+      readers.shift()!();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await (await short).response.json()).toEqual({ ok: false, refusal: "busy" });
+    expect(readers).toHaveLength(4);
+    for (const release of readers.splice(0)) release();
+    for (const answer of await Promise.all(pending)) expect(answer.response.status).toBe(404);
+  } finally {
+    await vi.runAllTimersAsync();
+    for (const release of readers) release();
+    await Promise.allSettled(pending);
+    vi.useRealTimers();
+  }
 });
