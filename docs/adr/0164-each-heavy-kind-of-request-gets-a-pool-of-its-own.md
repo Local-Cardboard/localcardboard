@@ -78,7 +78,7 @@ A shop can leave the list between the redirect lookup and the click insert. The 
 - **Postgres at a lower CPU priority than the site.** In the two floods, with Postgres 5 nice levels below the site and the 40-place line, the shop link's p99 was still 0.69 to 1.42 s. So more CPU priority for the site did not fix it on the box. A CPU weight for the site's service on the server was not tested.
 - **A cheaper deck check.** EXPLAIN shows a deck-300 check is 300 index lookups plus a fixed 5 ms scan of `card_set`. Removing the scan saves at most 12%, which does not change who gets refused.
 - **The search daemon answers deck checks.** Not needed: without it, every shop link was forwarded in time, and deck checks answered busy rather than timing out, except during a snapshot build (below).
-- **A limit per client on deck posts.** It works with a trusted key: during a one-script flood, with the site at idle priority, 215 of 215 simulated players were served with 2 checks in flight per key, against 31 of 215 with no limit. But the site has no client key it can trust yet. `X-Forwarded-For` keeps whatever the client sent. `CF-Connecting-IP` is one value for every player if the UI's server calls the API. A wrong key either does nothing or refuses ordinary traffic. LCB-310 holds it until Ronny settles how requests reach the backend.
+- **A limit per client on deck posts.** It works with a trusted key: during a one-script flood, with the site at idle priority, 215 of 215 simulated players were served with 2 checks in flight per key, against 31 of 215 with no limit. [Decision 166](0166-limit-concurrent-deck-checks-per-client.md) sets out when the site can trust a client address. The limit stays off until the tunnel is in place.
 
 ## Consequences
 

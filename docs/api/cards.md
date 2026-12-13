@@ -43,6 +43,7 @@ When several printings tie, the example asks for two copies of the first one. On
 | `refusal: "printing-unavailable"` | Show the other printings and wait for a choice. |
 | `step: "price"` with a changed or unavailable offer | Show the [new price or withdrawal](#open-a-picture-or-a-shop-price). |
 | `step: "deck"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the list. Wait at least one second before trying again. |
+| `step: "deck"`, `refusal: "unavailable"` | Keep the list and stop automatic retries. On a local copy, check the [deck client setting](../adr/0166-limit-concurrent-deck-checks-per-client.md#when-to-turn-it-on). |
 | `step: "deck"` with a different cover, or `step: "refresh"` | Check current stock before making a visit. |
 
 ## Switch printings

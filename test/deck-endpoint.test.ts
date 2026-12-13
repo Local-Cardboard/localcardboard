@@ -88,15 +88,18 @@ const ASKED_DECK = `/v3/decks/all/${DECK_ID}`;
 
 const ADDRESS = "http://127.0.0.1/api/deck";
 
-function request(body: BodyInit, address = ADDRESS) {
-  return new Request(address, { method: "POST", body, duplex: "half" } as RequestInit);
+function request(body: BodyInit, address = ADDRESS, headers?: Headers) {
+  return new Request(address, { method: "POST", headers, body, duplex: "half" } as RequestInit);
 }
+
+const clientHeaders = (ip: string) => new Headers({ "CF-Connecting-IP": ip });
 
 async function post(
   body: BodyInit,
-  { db = database.db as Db, search = "", timeLimitMs = 5_000 } = {},
+  { db = database.db as Db, search = "", timeLimitMs = 5_000, headers = new Headers() } = {},
 ) {
-  const { response, late } = await answerDeck(() => db, request(body, `${ADDRESS}${search}`), {
+  const asked = request(body, `${ADDRESS}${search}`, headers);
+  const { response, late } = await answerDeck(() => db, asked, {
     timeLimitMs,
     endpoint: standIn.endpoint,
   });
@@ -624,9 +627,9 @@ describe("POST /api/deck through the request log", () => {
       const handle = logged("/api/deck", (each) =>
         answerDeck(() => db, each, { endpoint: standIn.endpoint }),
       );
-      const statuses = [];
-      for (const each of asked) statuses.push((await handle(each)).status);
-      return { statuses, written: written.join("") };
+      const replies = [];
+      for (const each of asked) replies.push(await handle(each));
+      return { statuses: replies.map(({ status }) => status), replies, written: written.join("") };
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
@@ -641,6 +644,67 @@ describe("POST /api/deck through the request log", () => {
   ];
 
   beforeEach(() => standIn.answer(200, linkedDeck));
+
+  const unavailable = {
+    refusal: "unavailable",
+    message: "Deck checks are temporarily unavailable",
+  };
+
+  it.each([
+    ["an unknown", "wrong-source"],
+    ["a whitespace-only", " "],
+  ])("refuses %s client source without exposing its value", async (_, source) => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", source);
+    const linked = request(json({ link: DECK_LINK }), ADDRESS, clientHeaders("192.0.2.1"));
+    const { replies, written } = await postLogged([linked]);
+    expect(replies[0]!.status).toBe(503);
+    expect(replies[0]!.headers.get("Cache-Control")).toBe("no-store");
+    expect(await replies[0]!.json()).toEqual(unavailable);
+    expect(standIn.asked).toEqual([]);
+    expect(written).toContain("LCB_DECK_CLIENT_SOURCE");
+    expect(written).not.toContain("wrong-source");
+    expect(written).not.toContain("192.0.2.1");
+  });
+
+  it("requires a single plain CF-Connecting-IP in tunnel mode and keeps values out of logs", async () => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+    const values = [
+      undefined,
+      "",
+      "private-name",
+      "192.0.2.999",
+      "192.0.2.01",
+      "192.0.2",
+      "dead",
+      "192.0.2.1:80",
+      "192.0.2.1, 192.0.2.2",
+      "[2001:db8::1]:80",
+      "fe80::1%eth0",
+      "2001:db8::1/64",
+    ];
+    const invalid = values.map((ip) => {
+      const headers = ip === undefined ? new Headers() : clientHeaders(ip);
+      headers.set("X-Forwarded-For", "192.0.2.3");
+      headers.set("X-Real-IP", "192.0.2.4");
+      headers.set("Forwarded", "for=192.0.2.5");
+      return request(json({ list: LIST }), ADDRESS, headers);
+    });
+    const duplicate = clientHeaders("192.0.2.1");
+    duplicate.append("CF-Connecting-IP", "192.0.2.1");
+    invalid.push(request(json({ list: LIST }), ADDRESS, duplicate));
+    const valid = request(json({ list: LIST }), ADDRESS, clientHeaders("2001:db8::1"));
+    const { replies, written } = await postLogged([valid, ...invalid]);
+    expect(replies[0]!.status).toBe(200);
+    for (const refused of replies.slice(1)) {
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("Cache-Control")).toBe("no-store");
+      expect(await refused.json()).toEqual(unavailable);
+    }
+    expect(written).toContain("CF-Connecting-IP");
+    for (const value of ["192.0.2.", "2001:db8", "fe80", "private-name"]) {
+      expect(written).not.toContain(value);
+    }
+  });
 
   it("writes one line per request, holding no deck text, no link, no place and no query string", async () => {
     const { statuses, written } = await postLogged(asked());
@@ -688,7 +752,7 @@ describe("POST /api/deck through the request log", () => {
   });
 });
 
-describe("POST /api/deck with every slot taken", () => {
+describe("POST /api/deck with checks in progress", () => {
   const SLOTS = 4;
 
   function heldPool() {
@@ -713,9 +777,11 @@ describe("POST /api/deck with every slot taken", () => {
     return { db: db as unknown as Db, startedAll, failHeld };
   }
 
-  async function holdSlots(count: number) {
+  async function holdSlots(count: number, headers?: Headers) {
     const pool = heldPool();
-    const held = Array.from({ length: count }, () => post(json({ list: LIST }), { db: pool.db }));
+    const held = Array.from({ length: count }, () =>
+      post(json({ list: LIST }), { db: pool.db, headers }),
+    );
     await pool.startedAll(count);
     const free = async () => {
       pool.failHeld();
@@ -723,6 +789,82 @@ describe("POST /api/deck with every slot taken", () => {
     };
     return { pool, free };
   }
+
+  it.each([undefined, ""])("ignores client and proxy headers with source %j", async (source) => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", source);
+    const headers = clientHeaders("192.0.2.1");
+    headers.set("X-Forwarded-For", "192.0.2.2");
+    headers.set("Forwarded", "for=192.0.2.3");
+    const { free } = await holdSlots(2, headers);
+    try {
+      for (const value of ["192.0.2.1", "invalid"]) {
+        headers.set("CF-Connecting-IP", value);
+        const answer = await post(json({ list: LIST }), { headers });
+        expect(answer).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+      }
+    } finally {
+      await free();
+    }
+  });
+
+  it.each([
+    ["IPv4", "192.0.2.1", "192.0.2.1"],
+    ["IPv6", "2001:0DB8:0:0:0:0:0:1", "2001:db8::1"],
+    ["IPv4-mapped IPv6", "192.0.2.1", "::ffff:c000:201"],
+    ["IPv4-mapped dotted IPv6", "::ffff:192.0.2.1", "192.0.2.1"],
+  ])(
+    "refuses a third check from one %s client before reading its body, while another can check",
+    async (_, first, same) => {
+      vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+      const { free } = await holdSlots(2, clientHeaders(first));
+      const headers = clientHeaders(same);
+      headers.set("X-Forwarded-For", "192.0.2.2");
+      headers.set("Forwarded", "for=192.0.2.2");
+      try {
+        const asked = request(json({ list: LIST }), ADDRESS, headers);
+        const { response } = await answerDeck(() => database.db, asked);
+        expect(response.status).toBe(503);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        expect(response.headers.get("Retry-After")).toBe("1");
+        expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+        expect(asked.bodyUsed).toBe(false);
+        const other = await post(json({ list: LIST }), { headers: clientHeaders("192.0.2.2") });
+        expect(other).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+      } finally {
+        await free();
+      }
+      expect((await post(json({ list: LIST }), { headers })).status).toBe(200);
+    },
+  );
+
+  it("counts neither a slow upload nor a Moxfield wait, then checks the client's limit again", async () => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+    const headers = clientHeaders("192.0.2.1");
+    let upload!: ReadableStreamDefaultController<Uint8Array>;
+    const slow = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        upload = controller;
+      },
+    });
+    const listed = post(slow, { headers });
+    standIn.answer(200, linkedDeck);
+    const moxfield = standIn.hold();
+    const linked = post(json({ link: DECK_LINK }), { headers });
+    let held: Awaited<ReturnType<typeof holdSlots>> | undefined;
+    try {
+      await moxfield.reached;
+      held = await holdSlots(2, headers);
+      upload.enqueue(new TextEncoder().encode(json({ list: LIST })));
+      upload.close();
+      moxfield.release();
+      for (const reply of await Promise.all([listed, linked])) {
+        expect(reply).toMatchObject({ status: 503, body: { refusal: "busy" } });
+      }
+    } finally {
+      moxfield.release();
+      await held?.free();
+    }
+  });
 
   it("tells the next check busy at once, no-store with Retry-After, and starts no transaction for it", async () => {
     const { pool, free } = await holdSlots(SLOTS);
@@ -828,16 +970,23 @@ describe("POST /api/deck with every slot taken", () => {
     }
   });
 
-  it("gives the slot back when a check ends, is refused at a time limit of 0, or throws", async () => {
-    const failing = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
-    const { free } = await holdSlots(SLOTS - 1);
-    try {
-      expect((await post(json({ list: LIST }))).status).toBe(200);
-      expect((await post(json({ list: LIST }), { timeLimitMs: 0 })).body.refusal).toBe("timed-out");
-      await expect(post(json({ list: LIST }), { db: failing })).rejects.toThrow("down");
-      expect((await post(json({ list: LIST }))).status).toBe(200);
-    } finally {
-      await free();
-    }
-  });
+  it.each(["global", "client"])(
+    "gives the last %s slot back after success, timeout, or error",
+    async (limit) => {
+      const headers = clientHeaders("192.0.2.1");
+      if (limit === "client") vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+      const failing = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
+      const { free } = await holdSlots(limit === "client" ? 1 : SLOTS - 1, headers);
+      try {
+        expect((await post(json({ list: LIST }), { headers })).status).toBe(200);
+        expect((await post(json({ list: LIST }), { headers, timeLimitMs: 0 })).body.refusal).toBe(
+          "timed-out",
+        );
+        await expect(post(json({ list: LIST }), { headers, db: failing })).rejects.toThrow("down");
+        expect((await post(json({ list: LIST }), { headers })).status).toBe(200);
+      } finally {
+        await free();
+      }
+    },
+  );
 });

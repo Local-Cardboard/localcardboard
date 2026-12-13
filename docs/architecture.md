@@ -72,7 +72,7 @@ Postgres owns the data. The [daemon decision](adr/0159-rust-search-daemon.md) co
 
 **External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
 
-**Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. Deployment behind Cloudflare on Vultr and scheduled production imports are planned work.
+**Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. The pilot will route browser API calls through [Cloudflare Tunnel](adr/0166-limit-concurrent-deck-checks-per-client.md) to the Vultr server. The tunnel and scheduled production imports are planned work.
 
 ## 4. Stock ingestion (M4)
 

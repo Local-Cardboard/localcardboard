@@ -19,24 +19,45 @@ const CLIENT_LEFT = 499;
 // Two connections run checks. One more pair can wait within the five-second limit
 // even during a full snapshot build on the rehearsal server (decision 164).
 const SLOTS = 4;
+const SLOTS_PER_CLIENT = 2;
 
 const KEY = Symbol.for("localcardboard.deckSlots");
-type WithSlots = typeof globalThis & { [KEY]?: { taken: number } };
+interface Slots {
+  taken: number;
+  byClient: Map<string, number>;
+}
+type WithSlots = typeof globalThis & { [KEY]?: Slots };
 
-function processWideSlots(): { taken: number } {
+function processWideSlots(): Slots {
   const holder = globalThis as WithSlots;
-  holder[KEY] ??= { taken: 0 };
+  holder[KEY] ??= { taken: 0, byClient: new Map() };
   return holder[KEY];
 }
 
-async function checkInSlot(...asked: Parameters<typeof checkDeck>): Promise<DeckCheck | "busy"> {
-  const slots = processWideSlots();
-  if (slots.taken >= SLOTS) return "busy";
+function full(slots: Slots, client: string | undefined) {
+  return (
+    slots.taken >= SLOTS ||
+    (client !== undefined && (slots.byClient.get(client) ?? 0) >= SLOTS_PER_CLIENT)
+  );
+}
+
+async function checkInSlot(
+  slots: Slots,
+  client: string | undefined,
+  ...asked: Parameters<typeof checkDeck>
+): Promise<DeckCheck | "busy"> {
+  if (full(slots, client)) return "busy";
   slots.taken++;
+  if (client !== undefined) slots.byClient.set(client, (slots.byClient.get(client) ?? 0) + 1);
   try {
     return await checkDeck(...asked);
   } finally {
     slots.taken--;
+    if (client !== undefined) {
+      const left = slots.byClient.get(client)! - 1;
+      if (left === 0) slots.byClient.delete(client);
+      else slots.byClient.set(client, left);
+    }
   }
 }
 
@@ -101,6 +122,26 @@ const answer = (status: number, body: unknown, late = false): Answer => ({
 
 const badRequest = (message: string) => answer(400, { refusal: "bad-request", message });
 
+// Map IPv4 to IPv6 first, so URL gives both spellings of the same address one key.
+const clientAddress = z.union([z.ipv4().transform((ip) => `::ffff:${ip}`), z.ipv6()]);
+
+function deckClient(headers: Headers): string | undefined | Answer {
+  const source = process.env.LCB_DECK_CLIENT_SOURCE;
+  if (!source) return undefined;
+  if (source !== "cloudflare-tunnel") {
+    console.error("Invalid LCB_DECK_CLIENT_SOURCE for deck checks");
+  } else {
+    const address = clientAddress.safeParse(headers.get("CF-Connecting-IP"));
+    const key = address.success && URL.parse(`http://[${address.data}]`)?.hostname;
+    if (key) return key;
+    console.error("Deck checks need one valid CF-Connecting-IP from the tunnel");
+  }
+  return answer(503, {
+    refusal: "unavailable",
+    message: "Deck checks are temporarily unavailable",
+  });
+}
+
 function busyAnswer(): Answer {
   const message = "Too many deck checks are waiting: try again in a second";
   const busy = answer(503, { refusal: "busy", message });
@@ -154,12 +195,15 @@ export async function answerDeck(
   request: Request,
   { timeLimitMs, endpoint }: { timeLimitMs?: number; endpoint?: LoopbackEndpoint } = {},
 ): Promise<Answer> {
+  const client = deckClient(request.headers);
+  if (typeof client === "object") return client;
   if (new URL(request.url).search !== "") {
     return badRequest("The deck check takes nothing in its address: send the area in the body");
   }
   // A full line answers busy before the body is read. Reading and parsing a long paste
   // takes the site's one thread, which the shop link needs too (decision 164).
-  if (processWideSlots().taken >= SLOTS) return busyAnswer();
+  const slots = processWideSlots();
+  if (full(slots, client)) return busyAnswer();
   const body = await readJsonBody(request);
   if (body.kind === "left") {
     // 499 is the status nginx logs for a client that closed its request. It is
@@ -193,7 +237,12 @@ export async function answerDeck(
     return badRequest("The deck check's body holds either a list or a link");
   }
   const include = new Set(asked.data.include);
-  const check = await checkInSlot(dbFor("deck"), deck, { include, mode, area, timeLimitMs });
+  const check = await checkInSlot(slots, client, dbFor("deck"), deck, {
+    include,
+    mode,
+    area,
+    timeLimitMs,
+  });
   if (check === "busy") return busyAnswer();
   if (!check.ok) {
     const message = "The deck check took longer than its time limit";
