@@ -47,6 +47,15 @@ $B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
 - `suggest-load.mjs` types each card name the way a player does, one request per letter from 2 to 8 letters, with the given number of clients at once. It prints one JSON line with the times.
 - `flood.mjs` has many clients send new texts for some seconds, so no cache can help. It prints one JSON line with the times.
 
+## Time broad searches
+
+From the repository root, use a quiet box with the production build, the full catalog and enough generated offers to fill a page of 175 cards for each [search](../../src/tools/bench/broad-searches.txt) within 30 miles of Tulsa. Keep the data fixed. Try both paths with [the same site](../../deploy/check/broad-search.mjs).
+
+1. Start the site with the socket of a published daemon and `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs http://127.0.0.1:3000 daemon`.
+2. Restart the site with `LCB_SEARCH_SOCKET=` to force Postgres. Run `$B probe deploy/check/broad-search.mjs http://127.0.0.1:3000 postgres`.
+
+The probe checks health before and after. It warms each search once, then times 20 requests in turn, rotating which comes first. Each JSON line gives a search, its total, the response hash, p95 and maximum in milliseconds. Compare hashes across paths. A refusal, a short page, a changed answer or a miss of [either speed target](../adr/0167-broad-search-speed.md) makes the command fail. `npm run bench:search` times the engine alone and reports medians for the same list.
+
 ## What the box cannot show
 
 - A container is not Vultr's kernel, disk, network or vCPU. Times do not carry over.

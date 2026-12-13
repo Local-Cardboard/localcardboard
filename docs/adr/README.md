@@ -41,6 +41,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [73](0073-search-text-holds-the-search.md) | Share the search text and keep the search area separate. | [Area parameters](../../test/search-endpoint.test.ts) and [display options](../../test/display-options.test.ts) |
 | [120](0120-flavour-name-read-through-an-index.md) | Index flavour names only where present. | [Printing indexes](../../src/db/schema.ts) and [name tests](../../test/search-names.test.ts) |
 | [123](0123-exact-name-drops-what-a-name-word-drops.md) | Normalize exact names separately from quoted phrases. | [Name matching](../../test/search-names.test.ts) |
+| [167](0167-broad-search-speed.md) | Time each broad search on both paths. | [Rehearsal](../agents/server.md#time-broad-searches) |
 
 ## Refresh search and suggest names
 

@@ -13,18 +13,6 @@ import { daemonServed, describeSearchConfig, nearestRankPercentile } from "./sug
 const STATS_REPLY = 1;
 const JIT_READ_MS = 10_000;
 export const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
-const BROAD = [
-  "t:creature",
-  "c:r",
-  "o:draw",
-  "t:land",
-  "mv>=3",
-  "is:commander",
-  "f:commander",
-  "r:rare",
-  "-t:creature",
-  "a",
-];
 
 interface List {
   label: string;
@@ -49,12 +37,13 @@ function searchText({ query, unique, includeExtras }: ListedSearch): string {
 
 async function readLists(): Promise<List[]> {
   const read = (name: string) => readFile(new URL(name, import.meta.url), "utf8");
-  const names = (await read("./bench/card-names.txt")).split("\n").filter(Boolean);
+  const lines = async (file: string) => (await read(file)).split(/\r?\n/).filter(Boolean);
+  const names = await lines("./bench/card-names.txt");
   const syntax = readSearchList(await read("./side-by-side.txt"));
   return [
     { label: "card names", texts: names.map((name) => name.toLowerCase()) },
     { label: "syntax", texts: syntax.map(searchText) },
-    { label: "broad", texts: BROAD },
+    { label: "broad", texts: await lines("./bench/broad-searches.txt") },
   ];
 }
 
