@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { DeckEntry, DeckSection } from "@/lib/deck/deck-list";
-import { foldName, marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold";
+import { marksAsRead, nameAsMatched, nameWordAsMatched, onlyAsciiLettersAndDigits } from "./fold";
 import { rows, type Db } from "./query";
 import {
   cardPrinting,
@@ -221,7 +221,8 @@ const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 // lmar 3 has Colonel John Jameson // Man-Wolf.
 const flavorName = flavorNameOf(cardPrinting);
 const flavorNames = exactNamesOf({ name: flavorName.whole });
-const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${foldName(sql`entry.name`)} || '%'`;
+const matchedLetters = onlyAsciiLettersAndDigits(sql`entry.name`);
+const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${matchedLetters} || '%'`;
 const isFlavorNamed = sql`(${flavorName.present} AND ${inFlavorNameIndex}
   AND ${flavorNames} @> ARRAY[entry.name])`;
 

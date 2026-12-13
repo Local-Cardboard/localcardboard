@@ -43,7 +43,11 @@ export function foldName(text: SQL): SQL {
 }
 
 export function foldLettersAndDigits(text: SQL): SQL {
-  return sql`regexp_replace(${unaccentedLower(text)}, '[^a-z0-9]', '', 'g')`;
+  return onlyAsciiLettersAndDigits(unaccentedLower(text));
+}
+
+export function onlyAsciiLettersAndDigits(lowered: SQL): SQL {
+  return sql`regexp_replace(${lowered}, '[^a-z0-9]', '', 'g')`;
 }
 
 export function nameAsSpaced(text: SQL): SQL {
