@@ -5,7 +5,9 @@ mod pool;
 
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+#[cfg(test)]
+use std::os::unix::net::UnixStream;
+use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -93,7 +95,7 @@ impl Address {
                     if !meta.file_type().is_socket() {
                         bail!("{} exists and isn't a socket", path.display());
                     }
-                    match UnixStream::connect(path) {
+                    match crate::protocol::connect(path) {
                         Ok(_) => bail!("a daemon already answers on {}", path.display()),
                         Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
                             fs::remove_file(path)?

@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::Path;
@@ -30,11 +30,22 @@ pub fn read_frame(stream: &mut impl Read) -> Result<Value> {
     Ok(serde_json::from_slice(&body)?)
 }
 
-pub fn connect(socket: &Path) -> std::io::Result<UnixStream> {
-    match socket.to_str().and_then(|s| s.strip_prefix('@')) {
-        Some(name) => UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?),
-        None => UnixStream::connect(socket),
-    }
+/// Connects without waiting. On Linux a Unix socket connects at once or fails, and a
+/// listener whose connection queue is full gives `WouldBlock`.
+pub fn connect(socket: &Path) -> io::Result<UnixStream> {
+    let address = match socket.to_str().and_then(|s| s.strip_prefix('@')) {
+        Some(name) => SocketAddr::from_abstract_name(name)?,
+        None => SocketAddr::from_pathname(socket)?,
+    };
+    let stream = mio::net::UnixStream::connect_addr(&address).map_err(|e| match e.kind() {
+        io::ErrorKind::WouldBlock => {
+            io::Error::new(e.kind(), format!("its connection queue is full: {e}"))
+        }
+        _ => e,
+    })?;
+    let stream = UnixStream::from(stream);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 pub fn reload(socket: &Path, snapshot: &Path) -> Result<Value> {
