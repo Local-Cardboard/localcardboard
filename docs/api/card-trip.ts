@@ -36,7 +36,7 @@ function lostConnection(error: unknown) {
   return cause.code === "UND_ERR_SOCKET" || cause.code === "ECONNRESET" || cause.code === "EPIPE";
 }
 
-async function requestJson(url: string, paste?: string) {
+async function requestJson(step: string, url: string, paste?: string) {
   const send = async () => {
     const response = await fetch(url, {
       redirect: "error",
@@ -46,7 +46,14 @@ async function requestJson(url: string, paste?: string) {
         body: paste,
       }),
     });
-    return { response, body: await response.json() };
+    try {
+      return { response, body: await response.json() };
+    } catch (error) {
+      if (!response.ok && error instanceof SyntaxError) {
+        throw new Error(`${step} failed (${response.status})`);
+      }
+      throw error;
+    }
   };
   let first;
   try {
@@ -72,9 +79,12 @@ export async function cardTrip(site: string, shop: string, filters = "") {
     throw new Error("Use a local copy. The client requests a counted visit.");
   }
 
-  const get = (path: string, params: Record<string, string>) =>
-    requestJson(`${origin}/api/${path}?${new URLSearchParams(params)}`);
-  const { response: suggestion, body } = await get("suggest", { q: "lightnig bolt" });
+  const endpoint = (path: string, params: Record<string, string>) =>
+    `${origin}/api/${path}?${new URLSearchParams(params)}`;
+  const { response: suggestion, body } = await requestJson(
+    "Suggestion",
+    endpoint("suggest", { q: "lightnig bolt" }),
+  );
   if (!suggestion.ok) throw new Error(`Suggestion failed (${suggestion.status})`);
   const names: SuggestResponse = body;
   const choice = names.mode === "name" && names.names.find((n) => n.name === "Lightning Bolt");
@@ -82,7 +92,10 @@ export async function cardTrip(site: string, shop: string, filters = "") {
 
   const { name, cardKey } = choice;
   const q = `name:/^${name}$/ ${filters}`.trim();
-  const { response: search, body: found } = await get("search", { ...nearby, q });
+  const { response: search, body: found } = await requestJson(
+    "Search",
+    endpoint("search", { ...nearby, q }),
+  );
   const results: Search = found;
   if (search.status === 503 && results.ok === false && results.refusal === "busy") {
     return { step: "search", ...results, retryAfter: search.headers.get("Retry-After") };
@@ -92,7 +105,8 @@ export async function cardTrip(site: string, shop: string, filters = "") {
   const result = results.cards.find((r) => r.cardKey === cardKey);
   const shown = result?.printing.scryfallId;
   const card = async (path: string, params: Record<string, string>, id?: string) => {
-    const page: CardResponse = (await get(path, { ...nearby, ...params })).body;
+    const page: CardResponse = (await requestJson("Card", endpoint(path, { ...nearby, ...params })))
+      .body;
     if (page.ok && (page.card.cardKey !== cardKey || (id && page.printing.scryfallId !== id))) {
       throw new Error("The selected printing does not belong to this card");
     }
@@ -143,6 +157,7 @@ export async function cardTrip(site: string, shop: string, filters = "") {
 
   const list = `2 ${name} (${setCode.toUpperCase()}) ${collectorNumber}`;
   const { response, body: checked } = await requestJson(
+    "Deck",
     `${origin}/api/deck`,
     JSON.stringify({ list, mode: "exact", area }),
   );

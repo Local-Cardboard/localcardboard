@@ -18,6 +18,7 @@ Use the [standalone client](../../../../docs/api/cards.md#try-the-client). It ca
 Preconditions:
 
 - Start with a fresh copy and run `$V web prod`. Use Bash, jq and only made-up stock.
+- Run the example with Node 24. Bun can repeat a counted visit if the connection closes before the reply arrives.
 - Use the same shop throughout. The example expects two copies on one priced Lightning Bolt line at Board Wipe.
 - Count clicks before each run. A successful run adds one. Never follow the redirect.
 
@@ -47,6 +48,8 @@ For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, th
 ### Check interruptions
 
 Run `npx vitest run test/card-trip.test.ts`. The [client tests](../../../../test/card-trip.test.ts) interrupt the trip at the search, printing, price, deck and shop steps. After a brief refusal, the same request resumes and the shop gets one click. After a price change the client shows both prices and records no click. After a lost shop reply, the client sends no second visit. A failure on both attempts stops the trip.
+
+To check a live interruption, run the same command through a loopback proxy on the copy. Close the first search connection before sending its reply, then forward the rest. Keep redirects off in the proxy. Expect two identical search requests, the same price for two copies and one new click. Then drop the reply to the shop visit after forwarding it. The client should stop, with just one new click for that run.
 
 ### Reopen the original price
 

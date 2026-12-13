@@ -28,7 +28,7 @@ The [example](card-trip.ts) runs on its own. To typecheck it outside this reposi
 
 The client chooses Lightning Bolt for `lightnig bolt`. It uses the suggestion's key to find the search result. It opens the picture, switches to another printing if possible and checks the original shop price. It opens the first matching printing to read that shop's name, whether it is open now and its stock. The picture's shops can be different.
 
-The example keeps the exact request and makes at most one extra attempt per step. After a `503 busy` with `Retry-After: 1`, it waits one second. This includes a pasted deck that the site declined to check. If the connection breaks, it can repeat a suggestion, search, picture or price read. It never resends a deck after a lost reply or repeats a shop visit. A change in price still stops the trip.
+The example keeps the exact request and makes at most one extra attempt per step. After a `503 busy` with `Retry-After: 1`, it waits one second. This includes a pasted deck that the site declined to check. If the connection breaks, it can repeat any read, including a printing switch or a check of the exact copy behind a price. It never resends a deck after a lost reply or repeats a shop visit. A change in price still stops the trip.
 
 For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. The deck's exact mode fixes the printing. The client checks each deck line against the offer because another finish, condition or language can have the same price. It also checks the count, price per copy in cents and `pricedSubtotalCents: "3710"`. Only then does it request the returned `goPath` with the **matched printing**. Expect `step: "visit"`, `status: 302` and a `location`.
 
@@ -39,12 +39,12 @@ When several printings tie, the example asks for two copies of the first one. On
 | If the client stops earlier | What to do |
 | --- | --- |
 | `step: "search"`, `ok: false` with HTTP 200 | Show the refusal and warnings. For example, `cardTrip(BASE, shop, "(")` returns `unpaired-bracket`. |
-| `step: "search"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the search. The automatic retry also met a full line. |
+| `step: "search"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the search. The automatic retry also met a full line. Wait at least one second before trying again. |
 | `step: "no-match"` | This response had no match for the card and shop together. Check the search results, warnings and [coverage](#find-copies-of-the-selected-printing) before describing what the shop has. |
 | `step: "unpriced"` | Show stock without a price link. |
 | `refusal: "printing-unavailable"` | Show the other printings and wait for a choice. |
 | `step: "price"` with a changed or unavailable offer | Show the [new price or withdrawal](#open-a-picture-or-a-shop-price). |
-| `step: "deck"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the list. The automatic retry also met a full line. |
+| `step: "deck"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the list. The automatic retry also met a full line. Wait at least one second before trying again. |
 | `step: "deck"`, `refusal: "unavailable"` | Keep the list and stop automatic retries. On a local copy, check the [deck client setting](../adr/0166-limit-concurrent-deck-checks-per-client.md#when-to-turn-it-on). |
 | `step: "deck"` with a different cover, or `step: "refresh"` | Check current stock before making a visit. |
 
