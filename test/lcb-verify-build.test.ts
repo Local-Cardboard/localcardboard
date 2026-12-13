@@ -10,7 +10,10 @@ const FAKES: Record<string, string> = {
 [ "$1" = next ] || exit 1
 case $2 in
 build) mkdir -p .next && echo "$$" >.next/BUILD_ID ;;
-*) exec sleep 600 ;;
+*)
+  for port; do :; done
+  exec node -e 'require("node:http").createServer((_, res) => res.end()).listen(+process.argv[1], "127.0.0.1")' "$port"
+  ;;
 esac
 `,
 };

@@ -12,11 +12,11 @@ V=src/tools/lcb-verify.sh
 $V help
 ```
 
-Agents in the same checkout share a run. Start with `$V doctor`. Leave another agent's run alone.
+Each checkout has a run of its own, named for the checkout's whole path, so checkouts with the same folder name never share one. Agents in the same checkout share its run. Start with `$V doctor`. Its `run folder` line names the run's folder and its `database` line the copy. Leave another agent's run alone.
 
 ## Launch
 
-Launch needs Postgres on `/var/run/postgresql` with the `localcardboard` development database, `bun install --frozen-lockfile` done, and `cargo` for the daemon.
+Launch needs Postgres on `/var/run/postgresql` with the `localcardboard` development database and `bun install --frozen-lockfile` done. The daemon needs `cargo`. The site needs Linux `ss` from iproute2.
 
 ```sh
 $V launch --daemon --web
@@ -50,7 +50,7 @@ Use the production site for HTTP checks and timings. Read the URL again after ea
 - `$V web prod` builds every time it runs. The build's output goes to `build.log` in the run folder.
 - `web prod` records the build ID and a hash of `src`, the hidden tags, land lists and build settings. If any change, even without a commit, `doctor` and `web status` say `STALE` and exit 1 while the production site runs. An unknown build ID gives the same warning. `web start prod` refuses a stale build, even with the site stopped. Run `$V web prod` to rebuild. The dev site recompiles on demand.
 - Both kinds of site write to `web.log` in the run folder, and each start empties it first.
-- A restart keeps the run's port while it is free. Otherwise the command prints the new one.
+- A restart keeps the run's port while it is free. If another site takes it first, the command tries the next free port and prints the new URL. Both start and status check that the process listening there belongs to this run.
 - `$V web prod` and `npm run bench:suggest` both rewrite the checkout's `.next`. Run `$V web stop` before the bench, and `$V web prod` again after it.
 - `web start` passes each `NAME=value` pair to the site's process and nowhere else, so a value can be a secret. The state file, the doctor line, the command's output and the evidence hold its name only. The next start drops the pairs.
 - A start with pairs counts as up once the port answers with any status, since a broken setting may answer 500 on purpose. A plain start waits for `/api/suggest?q=` to answer 200.
@@ -72,7 +72,7 @@ Use the production site for HTTP checks and timings. Read the URL again after ea
 
 ## Evidence
 
-Cite the numbered files in `~/lcb-verify/<checkout>/evidence/`. Include the following evidence.
+Cite the numbered files in `evidence/` in doctor's run folder. Include the following evidence.
 
 - **The player's path.** Run the player's command or HTTP request. A direct module call, test route or internal setter cannot verify that path.
 - **The action and the result.** Keep the step that acted and a step that shows the state after it: a search after a write.
@@ -92,3 +92,9 @@ $V cleanup
 Remove any input files you made in the run folder. Cleanup drops the copy and removes the snapshot, socket, state and logs. It keeps the evidence.
 
 Run cleanup after every attempt, a failed one too. Read the logs in the run folder before cleanup when a step failed: `migrate.log`, `seed.log`, `searchd-build.log`, `snapshot.log`, `searchd.log`, `build.log` and `web.log`.
+
+### Older runs
+
+Earlier versions used just the checkout folder's name. Two checkouts with the same name could share a copy. Doctor lists any such copy or state file under `older run`. The current script leaves it alone.
+
+Clean up an older run only if it is yours and nobody else uses it. Check each `WEB_PID` and `DAEMON_PID` in its `state` file with `ps -o pid,pgid,args -p <pid>`. A PID can be reused. Stop only a process group you can identify as yours with `kill -TERM -- -<pgid>`. Drop only the older copy with `dropdb <database>`. Keep its `evidence/` when removing the old state and build files.

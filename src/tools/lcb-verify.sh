@@ -2,9 +2,14 @@
 set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-NAME=$(basename "$ROOT" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '_')
+FOLDER=$(printf %s "${ROOT##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c '[:lower:][:digit:]' _)
+NAME="${FOLDER:0:24}-$(printf %s "$ROOT" | sha256sum | cut -c1-16)"
 DB="lcb_verify_$NAME"
-RUN_DIR="${LCB_VERIFY_HOME:-$HOME/lcb-verify}/$NAME"
+VERIFY_HOME="${LCB_VERIFY_HOME:-$HOME/lcb-verify}"
+RUN_DIR="$VERIFY_HOME/$NAME"
+OLD_DB="lcb_verify_$FOLDER"
+OLD_DB="${OLD_DB:0:63}"
+OLD_STATE="$VERIFY_HOME/$FOLDER/state"
 EVIDENCE="$RUN_DIR/evidence"
 STATE="$RUN_DIR/state"
 SOURCE_DB="${LCB_VERIFY_SOURCE_DB:-localcardboard}"
@@ -237,31 +242,27 @@ start_web() {
 free_port() {
   node -e '
     const net = require("node:net");
-    const ports = [Number(process.argv[1]), ...Array.from({ length: 100 }, (_, i) => 3100 + i)];
+    const [preferred, ...tried] = process.argv.slice(1).map(Number);
+    const ports = [preferred, ...Array.from({ length: 100 }, (_, i) => 3100 + i)]
+      .filter(p => p && !tried.includes(p));
     const tryNext = () => {
       const p = ports.shift();
       if (p === undefined) { console.error("no free port in 3100-3199"); process.exit(1); }
-      if (!p) return tryNext();
       const s = net.createServer();
       s.once("error", tryNext);
       s.listen(p, "127.0.0.1", () => s.close(() => console.log(p)));
     };
-    tryNext();' "$1"
+    tryNext();' "$@"
 }
 
 start_site() {
+  command -v ss >/dev/null || die "checking the site's port needs ss from iproute2"
   local mode=$1 pair setting_names=()
   shift
   for pair in "$@"; do setting_names+=("${pair%%=*}"); done
-  local port old_port
-  old_port=$(state WEB_PORT)
-  port=$(free_port "$old_port")
-  [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
   local next=dev
   [ "$mode" = dev ] || next=start
   app_env
-  set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
-  set_state WEB_PORT "$port"
   set_state WEB_MODE "$mode"
   set_state WEB_SETTING_NAMES "${setting_names[*]}"
   if [[ " ${setting_names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
@@ -269,7 +270,20 @@ start_site() {
   else
     set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
   fi
-  site_answers "$port" 120 || die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
+  local port old_port tried=()
+  old_port=$(state WEB_PORT)
+  while :; do
+    port=$(free_port "$old_port" "${tried[@]}")
+    [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
+    set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
+    set_state WEB_PORT "$port"
+    site_answers "$port" 120 && break
+    if web_alive || ! grep -q EADDRINUSE "$RUN_DIR/web.log"; then
+      die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
+    fi
+    tried+=("$port")
+    old_port=$port
+  done
   say "$mode site ready at http://127.0.0.1:$port"
   [ ${#setting_names[@]} -eq 0 ] || say "           with ${setting_names[*]} set for this start only"
 }
@@ -298,11 +312,20 @@ stale_build() {
 
 any_answer_counts() { [ -n "$(state WEB_SETTING_NAMES)" ]; }
 
+site_listens_on() {
+  web_alive && ss -Hltnp "src 127.0.0.1:$1" | grep -o 'pid=[0-9]*' | cut -d= -f2 |
+    grep -xF -f <(pgrep -g "$(state WEB_PID)") >/dev/null
+}
+
 site_answers() {
   local port=$1 tries=${2:-1} code
   while :; do
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
-    if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then return 0; fi
+    if site_listens_on "$port"; then
+      code=$(curl -qs --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
+      if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then
+        site_listens_on "$port" && return 0
+      fi
+    fi
     tries=$((tries - 1))
     [ "$tries" -gt 0 ] && web_alive || return 1
     sleep 1
@@ -556,10 +579,21 @@ check_migrations() {
   return 1
 }
 
+older_run() {
+  local found=""
+  if db_exists "$OLD_DB"; then found="database $OLD_DB"; fi
+  if [ -f "$OLD_STATE" ]; then found="${found:+$found and }state file $OLD_STATE"; fi
+  [ -n "$found" ] || return 0
+  say "older run  $found"
+  say "           named by an older lcb-verify for any checkout called ${ROOT##*/}, so it may be another's."
+  say "           lcb-verify never uses or removes it: see 'Older runs' in .agents/skills/verify-localcardboard/SKILL.md"
+}
+
 doctor() {
   local bad=0
   say "checkout   $ROOT"
   say "run folder $RUN_DIR"
+  older_run
   if ! db_exists "$DB"; then
     say "database   MISSING: $DB (run 'launch')"
     return 1
