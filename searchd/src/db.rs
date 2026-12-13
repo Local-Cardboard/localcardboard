@@ -305,6 +305,39 @@ mod tests {
     const PGHOST: (&str, &str) = ("PGHOST", "/run/lcb");
 
     #[test]
+    fn socket_and_tcp_targets_do_not_fall_back_to_one_another() {
+        let settings = env(&[("PGPORT", "5499")]);
+        assert_eq!(
+            dialed("postgresql://%2Frun%2Fa:5502,b/db?port=5501", &settings),
+            [(unix("/run/a"), 5502)]
+        );
+        assert_eq!(
+            dialed("postgresql:///db?host=/run/a,/run/b:5501", &settings),
+            [(unix("/run/a"), 5499)]
+        );
+        assert_eq!(
+            dialed("postgresql://a,%2Frun%2Fb:5502,c:5501/db", &settings),
+            [(tcp("a"), 5499), (tcp("c"), 5501)]
+        );
+    }
+
+    #[test]
+    fn refuses_a_host_address_override_the_site_does_not_use() {
+        let url = "postgresql://localhost/db?host%61ddr=127.0.0.2";
+        let Err(Error(reason)) = config_with(url, env(&[])) else {
+            panic!("the builder could connect to a different server from the site");
+        };
+        assert!(reason.contains("hostaddr"));
+        assert!(!reason.contains("127.0.0.2"));
+    }
+
+    #[test]
+    fn an_at_sign_in_a_socket_folder_is_not_a_user_name() {
+        let url = "postgresql:///db?host=/run/a@b&port=5501";
+        assert_eq!(dialed(url, env(&[])), [(unix("/run/a@b"), 5501)]);
+    }
+
+    #[test]
     fn the_last_host_and_port_settings_win_even_when_empty() {
         let settings = env(&[PGHOST, ("PGPORT", "5499")]);
         for (query, host, port) in [
