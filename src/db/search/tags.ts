@@ -18,9 +18,8 @@ export const tagWords: WordGroup = {
 
 function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("function", term, hiddenTags);
-  return sql`EXISTS (SELECT FROM ${tagging}
-    WHERE ${tagging.oracleId} = ${cardPrinting.oracleId}
-      AND ${tagging.tagId} IN (${searched}))`;
+  return sql`(${cardPrinting.oracleId} IN (SELECT ${tagging.oracleId} FROM ${tagging}
+    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} IN (${searched}))) IS TRUE`;
 }
 
 // Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
