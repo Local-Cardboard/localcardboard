@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::format::{self, Counts, Generation};
 use crate::layout::META_JSON;
+use crate::protocol::tests::Backlog;
 use crate::protocol::{read_frame, write_frame};
 use crate::query::{Clock, Q, Stop, search};
 use crate::testing::{TempDir, empty_sections, unique};
@@ -624,6 +625,34 @@ fn keeps_a_datagram_socket_at_its_path() {
     let sender = UnixDatagram::unbound().unwrap();
     sender.send_to(b"x", &socket).unwrap();
     assert_eq!(other.recv(&mut [0; 1]).unwrap(), 1);
+}
+
+#[test]
+fn refuses_at_once_a_listener_whose_queue_is_full() {
+    let dir = TempDir::new();
+    let snapshot = dir.join("s.bin");
+    empty_snapshot(&snapshot, 5);
+    let socket = dir.join("lcb.sock");
+    let backlog = Backlog::fill(SocketAddr::from_pathname(&socket).unwrap());
+    let placed = fs::metadata(&socket).unwrap().ino();
+    let started = backlog
+        .run(|| {
+            serve(Options {
+                idle_exit: Duration::from_millis(300),
+                ..options(&snapshot, socket.to_str().unwrap().to_string())
+            })
+        })
+        .expect("a second daemon waited for a listener whose connection queue is full");
+    let Err(Error(message)) = started else {
+        panic!("a second daemon took the socket: {started:?}");
+    };
+    assert!(message.contains("queue is full"), "{message}");
+    assert_eq!(fs::metadata(&socket).unwrap().ino(), placed);
+    fs::File::open(dir.join("lcb.sock.lock"))
+        .unwrap()
+        .try_lock()
+        .unwrap();
+    backlog.drain();
 }
 
 #[test]
