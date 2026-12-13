@@ -94,6 +94,10 @@ export type SearchResult =
     }
   | { ok: false; refusal: Refusal; message: string; warnings: SearchWarning[] };
 
+export function lastPage({ total, pageSize }: { total: number; pageSize: number }): number {
+  return Math.max(1, Math.ceil(total / pageSize));
+}
+
 const DEFAULT_PAGE_SIZE = 175;
 
 export const TIME_LIMIT_MS = 5_000;

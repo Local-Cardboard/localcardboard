@@ -10,6 +10,12 @@ Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even 
 
 All IDs are UUIDs. A card's key is its oracle ID, or its printing ID if it has no oracle ID. Only [shown printings](../../GLOSSARY.md#cards) count. Both routes read Postgres and send `Cache-Control: no-store`. Neither calls the development asset server or an upstream service.
 
+## Open a saved search
+
+On a successful `GET /api/search`, compare `page` with `lastPage`. A saved link can ask for page 3 after the matches shrink to two pages. The reply keeps `page: 3`, gives `lastPage: 2` and has no cards. Offer a link that changes only `page` to 2. Keep the search words, sort, area and page size.
+
+With no matches, `total` is zero and `lastPage` is 1. Show any warnings and spelling suggestion. There is no page of cards to open.
+
 ## Try the client
 
 Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. **The client requests one counted visit and stops at the redirect.** Check the new `shop_click` row and look for `clickLost` in the request log to confirm the visit was recorded.

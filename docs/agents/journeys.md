@@ -8,6 +8,8 @@ For the trip below, set `V=src/tools/lcb-verify.sh` and run `$V doctor` first. L
 
 A player can [search](../../src/db/search/search-endpoint.ts) even when [suggestions](../../src/db/search/suggest-endpoint.ts) are empty. Check `ok` and read warnings. A refusal can return HTTP 200.
 
+Save page 3 of a search with five matches and `pageSize=2`. Reopen it after a shop runs out and only four cards still match. Expect `page: 3`, `lastPage: 2` and `cards: []`. When `page > lastPage`, offer the last page. If the player opens it, change only `page` in the URL. Check the two cards against the same filters, search area and sort order.
+
 Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for the suggested name. Keep the card key. The [picture](../adr/0069-representative-printing.md) can show a different printing from the one behind a [shop price](../adr/0068-shop-and-shopprice-words.md). Repeat with `shop:<slug> unique:prints` to see which printings the shop offers. To [follow a shop link](#follow-a-shop-link) from one of those printings, set `FROM=search`, `SHOP` to its shop slug and `PRINTING` to its `printing.scryfallId`.
 
 Open [card details](../api/cards.md) with the suggestion's key. Pick a printing from `printings`. Open its `scryfallId` by both routes and compare the selected printing and faces. A missing selection gives alternatives. Check the [endpoint tests](../../test/card-endpoint.test.ts). Keep the search area on both requests. Compare `shopCount` with the number of shops on the selected printing.

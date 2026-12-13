@@ -18,6 +18,8 @@ import {
 } from "./search-fixtures";
 
 const sol = idIn(suggestCardLines, "Sol Ring");
+const bolt = idIn(suggestCardLines, "Lightning Bolt");
+const downtownSol = { shop: "test-downtown", scryfallId: sol, shopPrice: "2.50" };
 const TULSA = { place: "36.154,-95.9928", miles: "10" };
 
 let database: TestDatabase;
@@ -29,9 +31,9 @@ beforeAll(async () => {
   await resetScryfall(database);
   await importSnapshot(database, { sets: suggestSetLines, printings: suggestCardLines });
   await loadStock(database, [
-    { shop: "test-downtown", scryfallId: sol, shopPrice: "2.50" },
+    downtownSol,
     { shop: "test-midtown", scryfallId: sol, quantity: 2, shopPrice: "1.75" },
-    { shop: "test-oklahoma-city", scryfallId: idIn(suggestCardLines, "Lightning Bolt") },
+    { shop: "test-oklahoma-city", scryfallId: bolt },
   ]);
 });
 
@@ -108,6 +110,72 @@ describe("GET /api/search", () => {
     expect(await names({ page: "2", pageSize: "2" })).toEqual(firstFour.slice(2));
   });
 
+  it("reports the new last page when a shop runs out and the old page is empty", async () => {
+    const link = { q: "lightning order:name direction:desc", ...TULSA, page: "3", pageSize: "2" };
+    const remaining = [
+      "Lightning Strike",
+      "Lightning Helix",
+      "Lightning Greaves",
+      "Chain Lightning",
+    ].map((name) => ({ shop: "test-downtown", scryfallId: idIn(suggestCardLines, name) }));
+    try {
+      await loadStock(database, [
+        downtownSol,
+        ...remaining,
+        { shop: "test-downtown", scryfallId: bolt },
+      ]);
+      const { body: before } = await get(link);
+      expect(before).toMatchObject({
+        total: 5,
+        page: 3,
+        lastPage: 3,
+        cards: [{ name: "Chain Lightning" }],
+      });
+
+      await loadStock(database, [downtownSol, ...remaining]);
+      const stale = await get(link);
+      expect(stale).toEqual(
+        answered({
+          ok: true,
+          page: 3,
+          pageSize: 2,
+          lastPage: 2,
+          total: 4,
+          leftOut: before.leftOut + 1,
+          cards: [],
+          warnings: [],
+        }),
+      );
+
+      const { body } = await get({ ...link, page: String(stale.body.lastPage) });
+      expect(body).toMatchObject({
+        page: 2,
+        lastPage: 2,
+        total: 4,
+        cards: [{ name: "Lightning Greaves" }, { name: "Chain Lightning" }],
+      });
+    } finally {
+      await loadStock(database, [downtownSol]);
+    }
+  });
+
+  it("reports page 1 as the last page for zero matches at the largest valid page number", async () => {
+    const page = Number.MAX_SAFE_INTEGER;
+    expect(await get({ q: "lightnig bolt", page: String(page) })).toEqual(
+      answered({
+        ok: true,
+        page,
+        pageSize: 175,
+        lastPage: 1,
+        total: 0,
+        leftOut: 0,
+        cards: [],
+        warnings: [],
+        didYouMean: { name: "Lightning Bolt", search: "lightning bolt" },
+      }),
+    );
+  });
+
   it.each([
     [
       { q: "sol ring", ...TULSA },
@@ -120,8 +188,11 @@ describe("GET /api/search", () => {
       { q: "mv<=9 include:unstocked", page: "2", pageSize: "3" },
       { text: "mv<=9 include:unstocked", page: 2, pageSize: 3 },
     ],
-  ])("answers %j with the engine's answer as it is", async (params, request) => {
-    expect(await get(params)).toEqual(answered(await sent(request)));
+  ])("adds only the last page to successful answers for %j", async (params, request) => {
+    const result = await sent(request);
+    expect(await get(params)).toEqual(
+      answered(result.ok ? { ...result, lastPage: expect.any(Number) } : result),
+    );
   });
 
   it("answers the engine's timed-out refusal, never no cards, when the time runs out", async () => {
