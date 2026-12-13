@@ -802,6 +802,15 @@ describe("POST /api/deck with checks in progress", () => {
     expect(await response.json()).toMatchObject({ shops: [{ covered: 2 }, {}, {}] });
   });
 
+  it("keeps a burst of pastes while the earlier checks finish", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const pastes = Array.from({ length: 12 }, () => post(json({ list: LIST })));
+    await free();
+    for (const answer of await Promise.all(pastes)) {
+      expect(answer).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+    }
+  });
+
   it("counts waiting players toward the two checks per client", async () => {
     vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
     const a = await holdSlots(2, clientHeaders("192.0.2.1"));
@@ -823,7 +832,7 @@ describe("POST /api/deck with checks in progress", () => {
     const { free } = await holdSlots(SLOTS);
     const cancel = new AbortController();
     const paste = request(json({ list: LIST }));
-    const queue = Array.from({ length: 4 }, () => {
+    const queue = Array.from({ length: 44 }, () => {
       const asked = new Request(paste.clone(), { signal: cancel.signal });
       return { asked, result: answerDeck(() => database.db, asked) };
     });
@@ -915,7 +924,7 @@ describe("POST /api/deck with checks in progress", () => {
     }
   });
 
-  it("tells the next check busy at once, no-store with Retry-After, and starts no transaction for it", async () => {
+  it("answers busy if no place opens, no-store with Retry-After, and starts no transaction for it", async () => {
     const { pool, free } = await holdSlots(SLOTS);
     try {
       const asked = answerDeck(() => pool.db, request(json({ list: LIST })));
