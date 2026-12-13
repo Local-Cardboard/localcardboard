@@ -6,6 +6,7 @@ A player chooses a shop price, checks two copies of the matched printing and fol
 
 - `card-picture` opens the suggestion's card key and the search result's printing, then [switches printings](cards.md).
 - `card-offer` checks the original shop price and matching copies.
+- `card-retry` can repeat a broken read or wait a second for a busy step. It never repeats the counted visit.
 - `card-visit` checks an exact deck and follows the returned link once.
 
 ## How to get to it (user POV)
@@ -42,6 +43,10 @@ $V sql after 'SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id,
 Check the first match against the cheapest line in `pre`, including finish, condition, language and quantity. Only search and suggestions use the daemon. Expect replies for them. Check the deck subtotal in cents against twice the quoted shop price. Compare the 302 location to the shop website. The new row must give the chosen slug, page `card`, the first offer match's ID and `stocked` true. Check `web.log` for no lost click, search text, coordinates or deck list. Save it before restarting the site.
 
 For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, then `$V daemon stop`. Repeat the count and client commands. Expect the same picture, warnings, offer, subtotal and redirect. Check the fallback warning. Run `$V daemon start` and `$V doctor`.
+
+### Check interruptions
+
+Run `npx vitest run test/card-trip.test.ts`. The [client tests](../../../../test/card-trip.test.ts) interrupt the trip at the search, printing, price, deck and shop steps. After a brief refusal, the same request resumes and the shop gets one click. After a price change the client shows both prices and records no click. After a lost shop reply, the client sends no second visit. A failure on both attempts stops the trip.
 
 ### Reopen the original price
 
@@ -84,7 +89,7 @@ rm "$RUN"/{restore,change,withdraw}.json
 
 Expect the same picture and previous price every time. Check `changed` with the new price, then `unavailable` with a null current price, no matches and no link, then `unchanged` with the restored line. Run `$V sql dates "SELECT status, search_revision, published_at FROM import_run WHERE source='stock:$SHOP' ORDER BY started_at,id"` and repeat the click count. Expect three [confirmed saves](stock-import.md#check-the-records) and no new clicks.
 
-While the shop is [hidden](search-daemon.md), run `$V run hidden-price -- curl -qsSi "$BASE$QUOTE"` and `$V run hidden-go -- curl -qsSi -A "$FIREFOX" "$BASE$GO"`. Use the [shop link user agent](go.md). Read `BASE` again if the site restarted. Expect 200 with `unavailable` and 404 respectively. Check that the click count stayed put. Finish the relist and replay steps before cleanup.
+Set `FIREFOX` as in the [visit recipe](go.md). While the shop is [hidden](search-daemon.md), run `$V run hidden-price -- curl -qsSi "$BASE$QUOTE"` and `$V run hidden-go -- curl -qsSi -A "$FIREFOX" "$BASE$GO"`. Use the [shop link user agent](go.md). Read `BASE` again if the site restarted. Expect 200 with `unavailable` and 404 respectively. Check that the click count stayed put. Finish the relist and replay steps before cleanup.
 
 ## Gotchas
 
