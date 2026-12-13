@@ -4,7 +4,13 @@ import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
-import { lastPage, searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from "./engine";
+import {
+  lastPage,
+  searchWithTimeLimit,
+  TIME_LIMIT_MS,
+  type SearchRequest,
+  type SearchResult,
+} from "./engine";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -51,30 +57,71 @@ export async function answerSearch(
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return answer(400, asked, false);
   const started = performance.now();
-  const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
   for (;;) {
-    if (!slots.line.take(activeLimit())) {
-      if (!getSearchDaemon()?.standby || !(await slots.line.wait(request.signal, until))) {
-        return busyAnswer();
-      }
-    }
-    let postgres = false;
-    try {
-      const left = started + timeLimitMs - performance.now();
-      const found = await searchWithTimeLimit(db, asked, left, () => {
-        if (slots.postgres >= POSTGRES_SLOTS) return "full" as const;
-        slots.postgres++;
-        postgres = true;
-        return undefined;
-      });
-      if (found === "full") continue;
-      if (!found.ok) return answer(200, found, found.refusal === "timed-out");
-      return answer(200, { ...found, lastPage: lastPage(found) }, false);
-    } finally {
-      if (postgres) slots.postgres--;
-      slots.line.release(activeLimit());
-    }
+    const found = slots.line.take(activeLimit())
+      ? await lookUp(db, asked, started + timeLimitMs)
+      : await waitForSearch(db, asked, request.signal, started, timeLimitMs);
+    if (found === "full") continue;
+    if (found === "busy") return busyAnswer();
+    if (!found.ok) return answer(200, found, found.refusal === "timed-out");
+    return answer(200, { ...found, lastPage: lastPage(found) }, false);
   }
+}
+
+async function lookUp(db: Db, asked: SearchRequest, deadline: number) {
+  let postgres = false;
+  try {
+    return await searchWithTimeLimit(db, asked, deadline - performance.now(), () => {
+      if (slots.postgres >= POSTGRES_SLOTS) return "full" as const;
+      slots.postgres++;
+      postgres = true;
+      return undefined;
+    });
+  } finally {
+    if (postgres) slots.postgres--;
+    slots.line.release(activeLimit());
+  }
+}
+
+interface WaitingSearch {
+  started: AbortController;
+  waiting: number;
+  result?: Promise<SearchResult | "full">;
+}
+
+const waiting = new WeakMap<Db, Map<string, WaitingSearch>>();
+
+async function waitForSearch(
+  db: Db,
+  asked: SearchRequest,
+  signal: AbortSignal,
+  started: number,
+  timeLimitMs: number,
+): Promise<SearchResult | "full" | "busy"> {
+  if (!getSearchDaemon()?.standby) return "busy";
+  let searches = waiting.get(db);
+  if (!searches) waiting.set(db, (searches = new Map()));
+  const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
+  const key = JSON.stringify([asked, timeLimitMs]);
+  const batch: WaitingSearch = searches.get(key) ?? { started: new AbortController(), waiting: 0 };
+  const place = slots.line.wait(AbortSignal.any([signal, batch.started.signal]), until);
+  if (!place) return "busy";
+  searches.set(key, batch);
+  batch.waiting++;
+  const admitted = await place;
+  batch.waiting--;
+  if (batch.result) {
+    if (admitted) slots.line.release(activeLimit());
+    return signal.aborted || performance.now() >= until ? "busy" : batch.result;
+  }
+  if (!admitted) {
+    if (!batch.waiting) searches.delete(key);
+    return "busy";
+  }
+  searches.delete(key);
+  batch.result = lookUp(db, asked, started + timeLimitMs);
+  batch.started.abort();
+  return batch.result;
 }
 
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {
