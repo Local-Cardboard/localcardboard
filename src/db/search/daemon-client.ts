@@ -20,8 +20,11 @@ const WARN_EVERY_MS = 60_000;
 const HEAD_START_MS = 50;
 const PUBLICATION_WAIT_MS = 1_250;
 const PUBLICATION_RECHECK_MS = 40;
-const TRY_PRIMARY_AGAIN_MS = 1_000;
+const TRY_READER_AGAIN_MS = 1_000;
+const CHECK_READER_AFTER_MS = 100;
+const READER_CHECK_MS = 50;
 const stillWaiting = new Error("first reader still answering");
+const silent = new Error("the search daemon stopped answering");
 
 export interface Tables {
   meta: Meta;
@@ -232,7 +235,11 @@ export async function throughDaemon<T extends object>(
       ask(reader, settings.fallback === "postgres", generation);
     const primary = daemonAt(settings.socket);
     if (!settings.standby) return await attempt(primary);
-    return await readPair(primary, daemonAt(settings.standby), attempt, deadline);
+    const read =
+      settings.fallback === "off"
+        ? attempt
+        : (reader: SearchDaemon) => whileResponsive(reader, attempt, deadline);
+    return await readPair(primary, daemonAt(settings.standby), read, deadline);
   } catch (error) {
     if (isTimedOut(error)) throw error;
     const reason = readingPublication
@@ -248,6 +255,37 @@ export async function throughDaemon<T extends object>(
 }
 
 const preferStandbyUntil = new WeakMap<SearchDaemon, number>();
+const silentUntil = new WeakMap<SearchDaemon, number>();
+
+async function whileResponsive<T extends object>(
+  reader: SearchDaemon,
+  attempt: (reader: SearchDaemon) => Promise<T>,
+  deadline: number,
+) {
+  const now = performance.now();
+  if (now >= deadline) throw new DeadlineExceeded();
+  const checkAfter = silentUntil.get(reader);
+  if (checkAfter !== undefined) {
+    if (now < checkAfter) throw silent;
+    silentUntil.set(reader, now + TRY_READER_AGAIN_MS);
+    await reader.generation(Math.min(READER_CHECK_MS, (deadline - now) / 4));
+    silentUntil.delete(reader);
+  }
+  const answer = attempt(reader);
+  if (deadline - performance.now() <= 2 * (CHECK_READER_AFTER_MS + READER_CHECK_MS)) return answer;
+  try {
+    return await within(answer, CHECK_READER_AFTER_MS, () => stillWaiting);
+  } catch (error) {
+    if (error !== stillWaiting) throw error;
+  }
+
+  const heartbeat = reader.generation(READER_CHECK_MS).catch(() => undefined);
+  if ((await Promise.race([answer, heartbeat])) === undefined) {
+    silentUntil.set(reader, performance.now() + TRY_READER_AGAIN_MS);
+    throw silent;
+  }
+  return answer;
+}
 
 async function readPair<T>(
   primary: SearchDaemon,
@@ -259,7 +297,7 @@ async function readPair<T>(
   const retryAt = preferStandbyUntil.get(primary);
   const preferStandby = retryAt !== undefined && now < retryAt;
   if (retryAt !== undefined && !preferStandby) {
-    preferStandbyUntil.set(primary, now + TRY_PRIMARY_AGAIN_MS);
+    preferStandbyUntil.set(primary, now + TRY_READER_AGAIN_MS);
   }
   const first = preferStandby ? standby : primary;
   const second = preferStandby ? primary : standby;
@@ -267,7 +305,7 @@ async function readPair<T>(
   const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
   if (reader === primary && retryAt !== undefined) preferStandbyUntil.delete(primary);
   if (reader === standby && !preferStandby) {
-    preferStandbyUntil.set(primary, performance.now() + TRY_PRIMARY_AGAIN_MS);
+    preferStandbyUntil.set(primary, performance.now() + TRY_READER_AGAIN_MS);
   }
   return answer;
 }

@@ -50,3 +50,13 @@ The [extras filter](../../src/db/search/extras.ts) needs to know whether **any**
 On Dec 13, 2026 the most common three-letter fragment appeared on 10,855 printings, against 3,414 for four letters. Asking by card slowed searches for `the` and `ing`, and doing it on all searches made `is:fetchland` take over a second. In nine alternating pairs on the development machine, the median time for the SQL that finds Lightning Bolt went from 6.72 ms to 3.21 ms. Both tests for extras agreed on all 111,114 printings.
 
 On the two-CPU box with both readers disconnected, the two runs with 1,800 different names now took 1.81 and 1.66 seconds at the median. All 4,800 answers matched. In a 90-second run we rotated 3,600 names and eight filters at 120 searches a second. All 10,800 answers matched, 99% took less than 2.2 seconds and all 450 visits counted.
+
+## When neither reader replies
+
+An open connection can outlive a working reader. In the [two-reader rehearsal](../agents/server.md#check-the-rush-with-both-readers-frozen), pausing both services left the first searches waiting about 2.5 seconds before trying Postgres. Only 288 of 2,400 searches finished. Disconnecting both had let all 2,400 finish.
+
+On a paired site with Postgres fallback, give a reader 100 ms before checking it with a small stats request. If the search finishes first, use its answer. If stats answers within 50 ms, let the search continue. Otherwise leave that reader alone for a second. One request checks for recovery while other players can use the other reader or Postgres. A reply to stats can never supply a search result. We still check the published generation on every search.
+
+Check each reader separately. A stale reader can answer stats while its partner is frozen. Skip the extra check with 300 ms or less remaining, since it could take half the remaining time. The pause can delay reuse of a recovered reader. In daemon-only mode both readers still get the chance to answer.
+
+With both frozen, all 2,400 pages matched the healthy site. Repeating recovery checks for every caller still lost 540 answers in the mix with 1,800 different names. Sending one check per reader instead finished that mix twice, 4,800 of 4,800. When the services resumed seven seconds into another run, all 2,400 searches finished and the median wait in the last five seconds was 2.8 ms.

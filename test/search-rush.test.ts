@@ -5,12 +5,11 @@ import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
-type Store = { primary: boolean; price: number };
+type Store = { primary: boolean; standby: boolean; price: number };
+type Probe = (reference?: string, mode?: "standby" | "postgres") => Promise<string>;
 
-async function withSite(
-  run: (store: Store, probe: (reference?: string) => Promise<string>) => Promise<void>,
-) {
-  const store = { primary: true, price: 4 };
+async function withSite(run: (store: Store, probe: Probe) => Promise<void>) {
+  const store = { primary: true, standby: true, price: 4 };
   const server = createServer((request, response) => {
     const path = new URL(request.url!, "http://127.0.0.1");
     response.setHeader("Cache-Control", "no-store");
@@ -18,9 +17,10 @@ async function withSite(
       const checks = [
         { name: "postgres", status: "ok" },
         { name: "daemon", status: store.primary ? "ok" : "failed" },
-        { name: "standby", status: "ok" },
+        { name: "standby", status: store.standby ? "ok" : "failed" },
       ];
-      response.end(JSON.stringify({ ok: store.primary, searches: "daemon", checks }));
+      const searches = store.primary || store.standby ? "daemon" : "postgres";
+      response.end(JSON.stringify({ ok: store.primary && store.standby, searches, checks }));
       return;
     }
     const cards = [{ name: "Lightning Bolt", shops: [{ lowestShopPrice: store.price }] }];
@@ -30,11 +30,11 @@ async function withSite(
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
   try {
-    await run(store, async (reference?: string) => {
+    await run(store, async (reference, mode = "standby") => {
       const probe = promisify(execFile)(process.execPath, [
         "deploy/check/search-rush.mjs",
         `http://127.0.0.1:${port}`,
-        reference ? "standby" : "both",
+        reference ? mode : "both",
       ]);
       probe.child.stdin!.end(reference);
       return (await probe).stdout;
@@ -51,13 +51,23 @@ it("refuses to measure the standby with the primary still up", () =>
     });
   }));
 
-it("compares shop prices with the healthy run before sending the rush", () =>
+it("refuses to measure Postgres with a standby still answering", () =>
+  withSite(async (store, probe) => {
+    store.primary = false;
+    await expect(probe("{}", "postgres")).rejects.toMatchObject({
+      stderr: expect.stringContaining("Expected standby failed, got ok"),
+    });
+  }));
+
+it.each(["standby", "postgres"] as const)("checks prices before sending the rush to %s", (mode) =>
   withSite(async (store, probe) => {
     const baseline = await probe();
     expect(Object.keys(JSON.parse(baseline))).toHaveLength(32);
     store.primary = false;
+    store.standby = mode === "standby";
     store.price++;
-    await expect(probe(baseline)).rejects.toMatchObject({
+    await expect(probe(baseline, mode)).rejects.toMatchObject({
       stderr: expect.stringContaining("answer changed before the rush"),
     });
-  }));
+  }),
+);

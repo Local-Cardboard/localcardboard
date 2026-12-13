@@ -95,6 +95,26 @@ Set `LCB_SEARCH_SOCKET=/run/lcb/search.sock` and `LCB_SEARCH_STANDBY_SOCKET=/run
 
 Expect `"matched":2400` from 120 searches a second for 20 seconds. The probe compares each complete page with its healthy answer, including shop prices and order. It reads health before and after. While paused, the primary must fail and the standby must be current. Check `/api/health` six seconds after resuming. Both readers should say `ok`. Restore the site's original fallback setting. Remove the standby setting from all three callers before retiring the second service.
 
+## Check the rush with both readers frozen
+
+Keep the same rehearsal data. Start the site with both readers and `LCB_SEARCH_FALLBACK=postgres`. In this example the two services inside the box are `lcb-searchd` and `lcb-standby`. Pause both after recording the healthy answers. Stopping the services would close the connections and miss the wait on a silent reader.
+
+```sh
+(
+  set -eu
+  B=deploy/check/box.sh
+  URL=http://127.0.0.1:3000
+  probe=deploy/check/search-rush.mjs
+  reference=$($B probe "$probe" "$URL" both)
+  trap '$B exec "systemctl kill -s CONT lcb-searchd lcb-standby"' EXIT
+  $B exec 'systemctl kill -s STOP lcb-searchd lcb-standby'
+  sleep 6
+  printf '%s\n' "$reference" | $B probe "$probe" "$URL" postgres
+)
+```
+
+Expect `"matched":2400`. Health must report both readers failed and searches on Postgres before and after the rush. Six seconds after the pause ends, check that both readers are back and the same site is searching on the daemon. Restore the site's original settings even if the probe failed.
+
 ## Time broad searches
 
 From the repository root, use a quiet box with the production build, the full catalog and enough generated offers to fill a page of 175 cards for each [search](../../src/tools/bench/broad-searches.txt) within 30 miles of Tulsa. Keep the data fixed. Try both paths with [the same site](../../deploy/check/broad-search.mjs).
