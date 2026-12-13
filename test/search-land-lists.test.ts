@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { landNamesMatchingNoCard } from "@/db/search/is-words";
 import { database, everyPrinting, expectNames, names, searchData } from "./search-data";
-import { landListLines } from "./search-fixtures";
+import {
+  editedLine,
+  landListLines,
+  loadPrintings,
+  searchLine,
+  twoCardReversibleLine,
+} from "./search-fixtures";
 
 // The land nicknames (#127): lists of card names in data/land-lists.json (decision 64),
 // as Scryfall answers them (research note §2, "Land nicknames"). has:x is is:x, and
@@ -53,6 +59,20 @@ describe("the land nicknames", () => {
       `${VENTS} // ${VENTS} ecl 348`,
       `${VENTS} gpt 164`,
     ]);
+  });
+
+  it("requires the listed spelling even when an exact-name search finds both cards", async () => {
+    const other = "Scalding tarn";
+    await loadPrintings(database, [editedLine(searchLine("Shock"), 990, { name: other })]);
+    expect(await names(`!"${TARN}"`)).toEqual(expect.arrayContaining([TARN, other]));
+    expect(await names("is:fetchland")).toEqual([TARN]);
+  });
+
+  it("keeps a reversible printing with no shared oracle ID when the player excludes fetch lands", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    expect(await names("-is:fetchland is:reversible include:extras")).toContain(
+      "Mechtitan // Mechtitan",
+    );
   });
 
   it("each find the cards on their list by every one of their aliases", async () => {
