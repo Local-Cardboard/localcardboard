@@ -222,26 +222,36 @@ let warnedAt = -Infinity;
 export async function throughDaemon<T extends object>(
   db: Db,
   deadline: number,
-  ask: (daemon: SearchDaemon, reserveFallback: boolean, generation: string) => Promise<T>,
+  ask: (
+    daemon: SearchDaemon,
+    reserveFallback: boolean,
+    generation: string,
+    until: number,
+  ) => Promise<T>,
+  pairedBudgetMs?: number,
 ): Promise<T | undefined> {
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   let readingPublication = true;
+  let until = deadline;
   try {
     const generation = await publishedGeneration(db, deadline, !!settings.standby);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
+    if (pairedBudgetMs !== undefined && settings.standby && settings.fallback === "postgres") {
+      until = Math.min(deadline, performance.now() + pairedBudgetMs);
+    }
     const attempt = (reader: SearchDaemon) =>
-      ask(reader, settings.fallback === "postgres", generation);
+      ask(reader, settings.fallback === "postgres", generation, until);
     const primary = daemonAt(settings.socket);
     if (!settings.standby) return await attempt(primary);
     const read =
       settings.fallback === "off"
         ? attempt
-        : (reader: SearchDaemon) => whileResponsive(reader, attempt, deadline);
-    return await readPair(primary, daemonAt(settings.standby), read, deadline);
+        : (reader: SearchDaemon) => whileResponsive(reader, attempt, until);
+    return await readPair(primary, daemonAt(settings.standby), read, until);
   } catch (error) {
-    if (isTimedOut(error)) throw error;
+    if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error;
     const reason = readingPublication
       ? "couldn't read the search publication"
       : errorMessage(error);

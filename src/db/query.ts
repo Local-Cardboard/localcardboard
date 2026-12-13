@@ -26,6 +26,12 @@ export function isTimedOut(error: unknown): boolean {
   return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
 }
 
+export function lostConnection(error: unknown) {
+  return ["57P01", "CONNECTION_CLOSED", "ECONNRESET", "EPIPE"].some((code) =>
+    causeWithCode(error, code),
+  );
+}
+
 // The error, or one of its causes, with the Postgres error code. Drizzle wraps the
 // driver's error in its own, so look through the causes.
 export function causeWithCode(error: unknown, code: string): Error | undefined {

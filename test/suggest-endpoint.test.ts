@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Db } from "@/db/query";
+import { DeadlineExceeded, type Db } from "@/db/query";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 import {
@@ -195,6 +195,26 @@ it("clears a waiting spelling if Postgres cannot start the read", async () => {
     expect(first((await ask()).body)?.name).toBe("Lightning Bolt");
     expect(reads).toHaveBeenCalledTimes(2);
   } finally {
+    reads.mockRestore();
+  }
+});
+
+it("gives the later player their remaining time if the first wait expires", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const reads = vi.spyOn(database.db, "transaction").mockImplementationOnce(async () => {
+    clock.mockReturnValue(200);
+    throw new DeadlineExceeded();
+  });
+  try {
+    const earlier = get(typed("lightnig bolt"));
+    clock.mockReturnValue(150);
+    const later = get(typed("lightnig bolt"));
+    const [oldest, newest] = await Promise.all([earlier, later]);
+    expect(oldest).toMatchObject({ late: true, caching: "no-store" });
+    expect(first(newest.body)?.name).toBe("Lightning Bolt");
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
     reads.mockRestore();
   }
 });

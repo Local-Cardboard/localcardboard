@@ -27,9 +27,14 @@ export function suggestFromDaemon(
   db: Db,
   text: string,
   deadline: number,
+  pairedBudgetMs?: number,
 ): Promise<SuggestResponse | undefined> {
-  return throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
-    suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text),
+  return throughDaemon(
+    db,
+    deadline,
+    (daemon, reserveFallback, generation, until) =>
+      suggestFrom(daemon.ranker(until, reserveFallback, generation), text),
+    pairedBudgetMs,
   );
 }
 
@@ -57,11 +62,15 @@ async function answerReadsFrom(ranker: Ranker, text: string): Promise<string[]> 
   return ranked.syntax ? [] : ranked.readKeys;
 }
 
-function postgresRanker(db: Db): Ranker {
+export function suggestWhileTyping(db: Db, text: string): Promise<SuggestResponse> {
+  return suggestFrom(postgresRanker(db, "typing"), text);
+}
+
+function postgresRanker(db: Db, use: "once" | "typing" = "once"): Ranker {
   return async (query, every) => {
     if (query.typedFolded.length < FEWEST_LETTERS) return NOTHING;
     const plan = planOf(query);
-    return rank(plan, await suggestCandidates(db, plan, every), every);
+    return rank(plan, await suggestCandidates(db, plan, every ? "all" : use), every);
   };
 }
 

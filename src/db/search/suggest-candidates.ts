@@ -100,10 +100,27 @@ function passes(plan: SuggestPlan, read: boolean): SQL {
 export async function suggestCandidates(
   db: Db,
   plan: SuggestPlan,
-  every: boolean,
+  use: "once" | "typing" | "all",
 ): Promise<Candidates> {
-  const found = await rows<FoundRow>(db, candidateQuery(plan, every));
-  return candidatesOf(found);
+  const query = candidateQuery(plan, use === "all");
+  if (use !== "typing" || !commonNameQuery(plan)) {
+    return candidatesOf(await rows<FoundRow>(db, query));
+  }
+  const found = await db
+    .select({ row: sql<FoundRow>`row_to_json(candidate)` })
+    .from(sql`(${query}) AS candidate`)
+    .prepare()
+    .execute();
+  return candidatesOf(found.map(({ row }) => row));
+}
+
+function commonNameQuery(plan: SuggestPlan) {
+  return (
+    plan.words.length <= 2 &&
+    plan.markedWords.length === 0 &&
+    !plan.joinedByOr &&
+    plan.readWords.length === 0
+  );
 }
 
 function candidateQuery(plan: SuggestPlan, every: boolean): SQL {
@@ -328,10 +345,9 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
       WHERE p.how = ${lit(how)} AND v.word ~>=~ p.text AND v.word ~<~ p.after${longer}
       ORDER BY v.word LIMIT p.most) AS h`;
   const longer = sql` AND length(v.word) > length(p.text)`;
-  // One kind of name probe, with its count, so Postgres knows how many a branch runs.
   const nameProbesOf = (how: NameProbeHow) => {
     const count = fuzzy.nameProbes.filter((probe) => probe.how === how).length;
-    return sql`(SELECT * FROM name_probe WHERE how = ${lit(how)} LIMIT ${lit(count)}) AS np`;
+    return sql`(SELECT * FROM name_probe WHERE how = ${lit(how)} LIMIT ${count}) AS np`;
   };
   return [
     sql`f_runs AS (SELECT ${runs} AS runs)`,
@@ -339,7 +355,7 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
         spelling int, how int, text text, after text, low bigint, high bigint, most int,
         strength int, strong boolean, unless_word boolean, strong_below int, stopword boolean,
         second boolean)
-      WHERE (SELECT runs FROM f_runs) LIMIT ${lit(probes.length)})`,
+      WHERE (SELECT runs FROM f_runs) LIMIT ${probes.length})`,
     sql`whole_word AS (SELECT p.word, p.spelling FROM probe AS p ${wordWhere(sql`v.word = p.text`)}
       WHERE p.how = ${lit(PROBE.word)} AND p.strength = ${lit(WHOLE_WORD_STRENGTH)})`,
     sql`ran AS (SELECT p.* FROM probe AS p
