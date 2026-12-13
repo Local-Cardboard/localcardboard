@@ -172,14 +172,36 @@ describe("lcb-verify's run for each checkout", () => {
     expect(new Set(names).size).toBe(checkouts.length);
     expect(new Set(folders).size).toBe(checkouts.length);
     for (const name of names) {
-      expect(name).toMatch(/^lcb_verify_[a-z0-9_]+$/);
+      expect(name).toMatch(/^lcb_verify_[a-z0-9_-]+$/);
       expect(Buffer.byteLength(name)).toBeLessThanOrEqual(63);
     }
     for (const folder of folders) {
       expect(dirname(folder)).toBe(home);
-      expect(folder.slice(home.length + 1)).toMatch(/^[a-z0-9_]+$/);
+      expect(folder.slice(home.length + 1)).toMatch(/^[a-z0-9_-]+$/);
     }
     expect(names[0]).toMatch(/^lcb_verify_same_name/);
+  });
+
+  it("never adopts a legacy run, even if the older checkout was named after this run", () => {
+    const copy = checkout("mix/my-api");
+    const legacyName = copy
+      .runFolder()
+      .slice(home.length + 1)
+      .replace(/[^a-z0-9_]/g, "_");
+    const legacyDb = join(pg, `lcb_verify_${legacyName}`);
+    const legacyRun = join(home, legacyName);
+    mkdirSync(legacyDb);
+    mkdirSync(legacyRun, { recursive: true });
+    writeFileSync(join(legacyRun, "state"), "MODE=empty\nHEAD=abcdef\n");
+
+    try {
+      copy.passes("cleanup");
+      expect(existsSync(legacyDb)).toBe(true);
+      expect(existsSync(join(legacyRun, "state"))).toBe(true);
+    } finally {
+      rmSync(legacyDb, { recursive: true, force: true });
+      rmSync(legacyRun, { recursive: true, force: true });
+    }
   });
 
   it("keeps the daemon's socket path within Linux's limit for a long name under a long home", () => {
