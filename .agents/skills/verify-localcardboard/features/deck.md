@@ -66,7 +66,7 @@ Preconditions:
 ## Gotchas
 
 - A pasted printing is written `(DMR) 45`, with the collector number after the bracket. `(dmr 45)` reads as part of the name and gives `not found`.
-- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. `--link` and `link` call Moxfield with the issued user-agent, at most one call a second for the whole site ([data sources](../../../../docs/agents/data-sources.md)). A link waits for Moxfield before it takes one of the 16 deck check places. When all 16 are taken as it arrives, it answers busy without calling Moxfield.
+- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. `--link` and `link` call Moxfield with the issued user-agent, at most one call a second for the whole site ([data sources](../../../../docs/agents/data-sources.md)). The deck route checks both the site limit and any client limit before calling Moxfield. If either is full, it answers `busy`. The link holds no place while it waits. The route checks both limits again when the list arrives.
 - No link, deck ID or deck is logged or kept. The request log holds only the route, the status, the time taken and whether it was late.
 - `--parse-only` prints the counted entries without checking stock or opening the database.
 - Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
