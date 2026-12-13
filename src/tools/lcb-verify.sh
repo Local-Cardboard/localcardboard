@@ -272,6 +272,31 @@ start_site() {
   [ ${#setting_names[@]} -eq 0 ] || say "           with ${setting_names[*]} set for this start only"
 }
 
+# A hash of every path and its content that the production build reads, so an edit, a new
+# file or a removed one changes it, committed or not.
+build_inputs() {
+  local input inputs=()
+  for input in src next.config.ts tsconfig.json package.json bun.lock; do
+    [ ! -e "$ROOT/$input" ] || inputs+=("$input")
+  done
+  (cd "$ROOT" && find "${inputs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |
+    sha256sum | cut -c1-64
+}
+
+# Why .next can't serve this checkout's source, or nothing when it can. Next names each
+# build at random, so another build in .next, by hand or by a bench, has another name.
+stale_build() {
+  local id
+  id=$(cat "$ROOT/.next/BUILD_ID" 2>/dev/null) || true
+  if [ -z "$id" ]; then
+    echo "there's no production build in $ROOT/.next"
+  elif [ "$id" != "$(state BUILD_ID)" ]; then
+    echo "the build in .next isn't the one 'web prod' made for this run"
+  elif [ "$(state BUILD_INPUTS)" != "$(build_inputs)" ]; then
+    echo "a file under src, or the build's settings, changed, appeared or went away after the build"
+  fi
+}
+
 any_answer_counts() { [ -n "$(state WEB_SETTING_NAMES)" ]; }
 
 site_answers() {
@@ -307,9 +332,14 @@ web() {
     need_launch
     stop_web
     say "building the production site"
+    set_state BUILD_ID ""
+    local inputs
+    inputs=$(build_inputs)
     app_env
     (cd "$ROOT" && env "${APP_ENV[@]}" npx next build) >"$RUN_DIR/build.log" 2>&1 ||
       die "next build failed: see $RUN_DIR/build.log"
+    set_state BUILD_ID "$(cat "$ROOT/.next/BUILD_ID")"
+    set_state BUILD_INPUTS "$inputs"
     start_site prod
     ;;
   dev)
@@ -320,11 +350,12 @@ web() {
     ;;
   start)
     shift
-    local mode=dev pair
+    local mode=dev pair stale
     if [ "${1:-}" = prod ]; then
       mode=prod
       shift
-      [ -f "$ROOT/.next/BUILD_ID" ] || die "no production build in $ROOT/.next: run 'web prod'"
+      stale=$(stale_build)
+      [ -z "$stale" ] || die "STALE: $stale: run 'web prod'"
     fi
     for pair in "$@"; do
       [[ "$pair" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "web start takes [prod], then NAME=value pairs only"
@@ -355,10 +386,19 @@ web_status() {
     return 1
   fi
   say "${mode}http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), searching on $(state WEB_SEARCH)$settings"
+  local bad=0 stale
   if uses_daemon && [ "$(state WEB_SEARCH)" = postgres ]; then
     say "           STARTED BEFORE THE DAEMON: it never asks it; start it again with 'web start [prod]'"
-    return 1
+    bad=1
   fi
+  if [ "$(state WEB_MODE)" = prod ]; then
+    stale=$(stale_build)
+    if [ -n "$stale" ]; then
+      say "           STALE: $stale: run 'web prod'"
+      bad=1
+    fi
+  fi
+  return $bad
 }
 
 start_daemon() {
