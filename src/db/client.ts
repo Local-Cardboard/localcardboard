@@ -4,6 +4,7 @@ import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
+import { forgetOfferPlans } from "./offer-plans";
 import { copyRows, type ImportDb } from "./staging";
 
 type Db = PostgresJsDatabase & { $client: Sql };
@@ -40,11 +41,13 @@ function openPool(name: PoolName): Db {
     // A batch of shop lists keeps Node busy formatting replies while shop links wait.
     max_pipeline: name === "shops" ? 1 : undefined,
     idle_timeout: IDLE_TIMEOUT_SECONDS,
+    onclose: name === "cards" ? () => forgetOfferPlans(db) : undefined,
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
     connection: { application_name: `localcardboard-${name}` },
   });
-  return drizzle({ client });
+  const db: Db = drizzle({ client });
+  return db;
 }
 
 // postgres.js lets the URL's query override the connection option, so an application_name

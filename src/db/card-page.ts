@@ -11,7 +11,8 @@ import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-det
 import { offerMatches, readOffer, type OfferSelection } from "./card-offer";
 import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
-import { rows, type Db } from "./query";
+import type { OfferPlans } from "./offer-plans";
+import type { Db } from "./query";
 import { cardPrinting, shop } from "./schema";
 import { defaultPickOrderAt, representativeColumns } from "./search/representative";
 import { countedShops, readFoundShop } from "./shops";
@@ -22,7 +23,7 @@ export type CardSubject = { cardKey: string; printingId?: string } | { printingI
 
 interface PageOptions {
   area?: Area;
-  offer?: OfferSelection;
+  offer?: OfferSelection & { plans: OfferPlans };
   cursor: string | null;
   pageSize: number;
   now: Date;
@@ -111,9 +112,7 @@ export async function readCardPage(
   const listed = sql`listed`;
   const stock = cardStockRows(sql`${cardPrinting.scryfallId} = ${selected}`, listed);
   const matches = offer ? sql`${offerMatches(offer, key, selected)} AS matches,` : sql``;
-  const [found] = await rows<PageRow>(
-    db,
-    sql`
+  const cardPage = sql`
       WITH candidates AS (
         SELECT ${cardKey} AS card_key, ${cardPrinting.name} AS name,
           ${cardPrinting.scryfallId} AS scryfall_id, ${representativeColumns}
@@ -141,9 +140,14 @@ export async function readCardPage(
         ) ORDER BY page.position), '[]'::json)
         FROM page JOIN ${cardPrinting} p USING (scryfall_id)) AS printings
       FROM ranked first WHERE first.position = 1
-    `,
-  );
-  if (!found) return { ok: false, refusal: "not-found" };
+    `;
+  const query = db
+    .select({ page: sql<PageRow>`row_to_json(card_page)` })
+    .from(sql`(${cardPage}) AS card_page`);
+  const reusable = !offer || offer.plans.reuse(query.toSQL().sql);
+  const [row] = await (reusable ? query.prepare() : query).execute();
+  if (!row) return { ok: false, refusal: "not-found" };
+  const { page: found } = row;
   const { printings } = found;
   if (!printings.length) return { ok: false, refusal: "invalid-cursor" };
   const more = printings.length > pageSize;
