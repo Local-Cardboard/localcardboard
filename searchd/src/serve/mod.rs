@@ -81,6 +81,13 @@ impl Address {
                 Ok((listener, None))
             }
             Address::Path(path) => {
+                SocketAddr::from_pathname(path).map_err(|e| {
+                    Error(format!(
+                        "can't use {} as a socket path ({} bytes): {e}. Use a path of at most 107 bytes, or @name for a Linux abstract socket",
+                        path.display(),
+                        path.as_os_str().len()
+                    ))
+                })?;
                 let _one_at_a_time = format::lock(path)?;
                 if let Ok(meta) = fs::symlink_metadata(path) {
                     if !meta.file_type().is_socket() {
@@ -118,8 +125,8 @@ impl Address {
     }
 }
 
-/// Creates a short owner-only directory beside `path` so `dir/s` stays within Linux's
-/// 107-byte sun_path limit for long worktree socket paths.
+/// Creates an owner-only directory beside `path`. Its name is short, so `dir/s` fits
+/// Linux's 107-byte socket path limit when `path` fits and its file name has 6 or more bytes.
 fn private_temp_dir(path: &Path) -> Result<PathBuf> {
     let parent = path
         .parent()
