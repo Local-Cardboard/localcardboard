@@ -12,6 +12,7 @@ import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { getDatabaseUrl } from "@/lib/env";
@@ -208,6 +209,39 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       }
     },
   );
+
+  it("holds a search through a brief pause with both readers configured and frees abandoned places", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", `@primary-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@other-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const url = "http://127.0.0.1/api/search?q=bolt";
+    const bolt = (signal?: AbortSignal) => search(new Request(url, { signal }));
+    const answers = await whileBlocked(
+      "stock_line",
+      () => Array.from({ length: SEARCH_LINE + 4 }, () => bolt()),
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        const cancel = new AbortController();
+        const queued = Array.from({ length: 480 - 4 }, () => bolt(cancel.signal));
+        const over = await bolt();
+        expect(over.status).toBe(503);
+        expect(over.headers.get("Retry-After")).toBe("1");
+        cancel.abort();
+        for (const result of await Promise.all(queued)) expect(result.status).toBe(503);
+        const short = await answerSearch(getDb("search"), new Request(url), 50);
+        expect(short.response.status).toBe(503);
+        expect(short.late).toBe(false);
+        expect((await search(new Request(url + "&page=0"))).status).toBe(400);
+        await expectForwardedAndCounted("search");
+        expect(await waiting("Lock")).toBe(2);
+      },
+    );
+    for (const answer of [...answers, await bolt()]) {
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
+    }
+  });
 
   it("counts a shop click while card and printing requests fill their shared line", async () => {
     const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";

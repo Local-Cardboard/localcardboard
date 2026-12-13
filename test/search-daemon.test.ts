@@ -465,6 +465,27 @@ describe.skipIf(daemonAvailability.skip)(
         });
       });
 
+      it("finishes a burst larger than the active line without making players resubmit", async () => {
+        const requests = Array.from(
+          { length: 60 },
+          (_, i) =>
+            new Request(
+              `http://127.0.0.1/api/search?q=counterspell+or+sol+ring&pageSize=1&page=${1 + (i % 2)}`,
+            ),
+        );
+        const answers = await Promise.all(
+          requests.map((request) => answerSearch(database.db, request)),
+        );
+        for (const [i, { response }] of answers.entries()) {
+          expect(response.status).toBe(200);
+          expect(await response.json()).toMatchObject({
+            ok: true,
+            page: 1 + (i % 2),
+            cards: [{ name: i % 2 ? "Sol Ring" : "Counterspell" }],
+          });
+        }
+      });
+
       it("starts over on the standby if the first daemon has different tables", async () => {
         await withSilentDaemon(TABLES_REPLY, async () => {
           expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
