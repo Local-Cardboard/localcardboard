@@ -69,6 +69,12 @@ On Dec 13, 2026, seven alternating pairs on the development machine put the medi
 
 With both readers frozen, the box served 6,300 of 6,300 searches at 210 a second, with 150 visits counted. At 240 a second, 193 of 7,200 got a busy answer. The durations, mix of searches and other work on the machine matter. These runs lasted 30 seconds and used three names for each filter.
 
+### Compare a number on each face
+
+For a number such as `pow<3`, ask if 3 is greater than any of the stored powers. This saves expanding the faces into rows for each printing. In particular, `pow!=1` accepts a card with powers 1 and 4 because the second face qualifies. The same card fails `-pow=1` because the first face has power 1. Leave pairs of stats and odd or even values on their own paths.
+
+In five alternating pairs on Dec 13, 2026, the median Postgres query for `t:creature mv=3` went from 272 ms to 152 ms. For `pow=3` it went from 248 ms to 116 ms. The change alone made little difference to the whole rush with both readers paused at 240 searches a second. Postgres returned 14,059 of 14,400 pages, up from 14,021. All 600 shop visits across the four runs counted.
+
 ## When neither reader replies
 
 An open connection can outlive a working reader. In the [two-reader rehearsal](../agents/server.md#check-the-rush-with-both-readers-frozen), pausing both services left the first searches waiting about 2.5 seconds before trying Postgres. Only 288 of 2,400 searches finished. Disconnecting both had let all 2,400 finish.
