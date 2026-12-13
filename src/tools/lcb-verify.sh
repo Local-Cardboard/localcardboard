@@ -258,15 +258,9 @@ start_site() {
   local mode=$1 pair setting_names=()
   shift
   for pair in "$@"; do setting_names+=("${pair%%=*}"); done
-  local port old_port
-  old_port=$(state WEB_PORT)
-  port=$(free_port "$old_port")
-  [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
   local next=dev
   [ "$mode" = dev ] || next=start
   app_env
-  set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
-  set_state WEB_PORT "$port"
   set_state WEB_MODE "$mode"
   set_state WEB_SETTING_NAMES "${setting_names[*]}"
   if [[ " ${setting_names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
@@ -274,7 +268,21 @@ start_site() {
   else
     set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
   fi
-  site_answers "$port" 120 || die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
+  local port old_port
+  old_port=$(state WEB_PORT)
+  while :; do
+    port=$(free_port "$old_port")
+    [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
+    set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
+    set_state WEB_PORT "$port"
+    site_answers "$port" 120 && break
+    # Another program, such as another checkout's site, can take the port after free_port
+    # finds it free. The site then exits, and the start moves on.
+    if web_alive || ! grep -q EADDRINUSE "$RUN_DIR/web.log"; then
+      die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
+    fi
+    old_port=$port
+  done
   say "$mode site ready at http://127.0.0.1:$port"
   [ ${#setting_names[@]} -eq 0 ] || say "           with ${setting_names[*]} set for this start only"
 }
@@ -303,10 +311,20 @@ stale_build() {
 
 any_answer_counts() { [ -n "$(state WEB_SETTING_NAMES)" ]; }
 
+# Whether a process of this checkout's site, rather than another program, listens on
+# 127.0.0.1:$1.
+site_holds() {
+  web_alive && ss -Hltnp "src 127.0.0.1:$1" | grep -o 'pid=[0-9]*' | cut -d= -f2 |
+    grep -xF -f <(pgrep -g "$(state WEB_PID)") >/dev/null
+}
+
 site_answers() {
   local port=$1 tries=${2:-1} code
   while :; do
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
+    code=000
+    if site_holds "$port"; then
+      code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
+    fi
     if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then return 0; fi
     tries=$((tries - 1))
     [ "$tries" -gt 0 ] && web_alive || return 1
