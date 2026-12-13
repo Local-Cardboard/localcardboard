@@ -83,7 +83,6 @@ describe("the migrated database", () => {
     expect(problems).toEqual([]);
   });
 
-  // With GIN fastupdate on, printing writes leave pending pages that every exact-name lookup scans.
   it("leaves no pending pages in card_printing_exact_names_idx after printing writes", async () => {
     await resetScryfall(database);
     const pendingPages = async () => {

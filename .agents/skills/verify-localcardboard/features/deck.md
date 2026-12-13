@@ -17,7 +17,7 @@ A player checks which shops have the cards in their deck, how many copies each s
 - `deck-route` answers a pasted deck list posted as JSON to `/api/deck`, with the search area in the body, never kept.
 - `deck-route-refused` refuses a body over 200,000 bytes with 413, and a wrong body or any query string with 400.
 - `deck-route-left` logs a post whose player left before sending the whole body as 499, not 500, and prints no error.
-- `deck-route-busy` answers `busy` with 503 at once while 16 deck checks run or wait, before it reads the body, with `Retry-After: 1` and `no-store` (decision 164).
+- `deck-route-busy` answers `busy` with 503 at once while four deck checks run or wait, before it reads the body, with `Retry-After: 1` and `no-store` (decision 164).
 - `deck-route-link-refused` answers a body with both `list` and `link`, or neither, or a link that is not a Moxfield deck's, with 400. A private or missing deck gets 404. Moxfield busy, paused or no `MOXFIELD_USER_AGENT` gets 503, with `Retry-After` when the pause has an end. Any other Moxfield trouble gets 502. Each holds the plain reason and `no-store`.
 
 ## How to get to it (user POV)

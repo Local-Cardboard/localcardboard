@@ -154,7 +154,7 @@ async function readAnswer({ response }: Answer) {
 }
 
 describe("runSnapshot", () => {
-  it("passes the plan in a cleaned-up temp file so an early refusal never hits EPIPE", () => {
+  it("limits only online builds to one reader and cleans up the plan on early refusal", () => {
     vi.stubEnv("DATABASE_URL", "postgresql:///lcb_unused");
     const dir = mkdtempSync(join(tmpdir(), "lcb-snapshot-epipe-"));
     try {
@@ -163,17 +163,22 @@ describe("runSnapshot", () => {
       const copied = join(dir, "copied.json");
       writeFileSync(
         probe,
-        `#!/bin/sh\nprintf '%s\\n' "$2" "$3" > "${seen}"\ncp "$3" "${copied}"\nexit 7\n`,
+        `#!/bin/sh\nprintf '%s\\n' "$@" > "${seen}"\ncp "$3" "${copied}"\nexit 7\n`,
       );
       chmodSync(probe, 0o755);
       const out = join(dir, "unused.bin");
-      for (const [extra, flag] of [
-        [[], "--closed-sql"],
-        [["--stock-only"], "--stock-sql"],
+      const online = ["--socket", join(dir, "search.sock")];
+      for (const [extra, flag, readers] of [
+        [[], "--closed-sql", []],
+        [online, "--closed-sql", ["--jobs", "1"]],
+        [["--stock-only"], "--stock-sql", []],
+        [["--stock-only", ...online], "--stock-sql", []],
       ] as const) {
         expect(runSnapshot(["--binary", probe, "--out", out, ...extra])).toBe(7);
-        const [seenFlag, planPath] = readFileSync(seen, "utf8").trim().split("\n");
+        const [, seenFlag, planPath, ...args] = readFileSync(seen, "utf8").trim().split("\n");
         expect(seenFlag).toBe(flag);
+        const jobs = args.indexOf("--jobs");
+        expect(jobs === -1 ? [] : args.slice(jobs, jobs + 2)).toEqual(readers);
         expect(planPath).not.toBe("-");
         expect(existsSync(planPath!)).toBe(false);
         expect(JSON.parse(readFileSync(copied, "utf8"))).toMatchObject({ version: 1 });

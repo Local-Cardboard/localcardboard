@@ -16,11 +16,9 @@ import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
 const CLIENT_LEFT = 499;
-// The deck pool runs 2 checks at a time. With deck checks and searches flooding together,
-// the rehearsal box finished about 7 checks of 1,000 cards a second, so the last of 16
-// places waits about 2.3 s, under half the 5 s time limit. A check past them answers busy
-// at once, instead of waiting until it runs out of time (decision 164).
-const SLOTS = 16;
+// Two connections run checks. One more pair can wait within the five-second limit
+// even during a full snapshot build on the rehearsal server (decision 164).
+const SLOTS = 4;
 
 const KEY = Symbol.for("localcardboard.deckSlots");
 type WithSlots = typeof globalThis & { [KEY]?: { taken: number } };
