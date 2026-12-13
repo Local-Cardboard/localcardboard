@@ -138,7 +138,7 @@ it("compares the old amount only after finding today's lowest priced copies", as
 });
 
 it.runIf(hasRealPostgres)(
-  "keeps at most twelve more plans for different price searches",
+  "keeps no plan for a one-off price search and at most twelve for repeat searches",
   async () => {
     await loadStock(database, [cheap]);
     const planCount = async () => {
@@ -147,10 +147,12 @@ it.runIf(hasRealPostgres)(
       );
       return count!.total;
     };
-    const before = await planCount();
     const colours = "w u b r g wu wb wr wg ub ur ug br bg rg".split(" ");
-    for (const colour of colours) {
-      const params = { ...selection, q: `c<=${colour}` };
+    const searches = colours.map((colour) => ({ ...selection, q: `c<=${colour}` }));
+    const before = await planCount();
+    for (const params of searches) await open(params);
+    expect(await planCount()).toBe(before);
+    for (const params of searches) {
       const first = await open(params);
       expect((await open(params)).offer).toEqual(first.offer);
     }
