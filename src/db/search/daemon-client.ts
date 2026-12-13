@@ -16,6 +16,8 @@ const MOST_ATTEMPTS = 3;
 const TABLES_TIME_LIMIT_MS = 5_000;
 
 const WARN_EVERY_MS = 60_000;
+const PRIMARY_HEAD_START_MS = 50;
+const primaryStillRunning = new Error("primary still answering");
 
 export interface Tables {
   meta: Meta;
@@ -204,13 +206,16 @@ export async function throughDaemon<T extends object>(
 ): Promise<T | undefined> {
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
-  const daemon = daemonAt(settings.socket);
   let readingPublication = true;
   try {
     const generation = await publishedGeneration(db, deadline);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
-    return await ask(daemon, settings.fallback === "postgres", generation);
+    const attempt = (socket: string) =>
+      ask(daemonAt(socket), settings.fallback === "postgres", generation);
+    const first = attempt(settings.socket);
+    const { standby } = settings;
+    return await (standby ? withStandby(first, () => attempt(standby), deadline) : first);
   } catch (error) {
     if (isTimedOut(error)) throw error;
     const reason = readingPublication
@@ -222,6 +227,27 @@ export async function throughDaemon<T extends object>(
       console.warn(`${reason}. Trying Postgres instead (said once a minute)`);
     }
     return undefined;
+  }
+}
+
+async function withStandby<T>(primary: Promise<T>, start: () => Promise<T>, deadline: number) {
+  const wait = Math.min(PRIMARY_HEAD_START_MS, (deadline - performance.now()) / 4);
+  if (wait <= 0) return primary;
+  try {
+    return await within(primary, wait, () => primaryStillRunning);
+  } catch (error) {
+    if (error !== primaryStillRunning) {
+      if (isTimedOut(error) || performance.now() >= deadline) throw error;
+      return start();
+    }
+    if (performance.now() >= deadline) return primary;
+  }
+
+  try {
+    return await Promise.any([primary, start()]);
+  } catch (error) {
+    if (!(error instanceof AggregateError)) throw error;
+    throw error.errors.find(isTimedOut) ?? error.errors[1];
   }
 }
 
