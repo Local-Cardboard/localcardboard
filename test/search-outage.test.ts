@@ -19,6 +19,7 @@ const SECRETS = ["s3cret", "lcb_private", "127.0.0.1", "nonexistent", "lcb_outag
 
 let written: string[];
 let errors: string[];
+let warnings: string[];
 
 async function resetSearchClients() {
   closeSearchDaemons();
@@ -29,6 +30,7 @@ beforeEach(async () => {
   await resetSearchClients();
   written = [];
   errors = [];
+  warnings = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     written.push(String(chunk));
     return true;
@@ -36,7 +38,9 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation((...parts: unknown[]) => {
     errors.push(parts.join(" "));
   });
-  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation((...parts: unknown[]) => {
+    warnings.push(parts.join(" "));
+  });
 });
 
 afterEach(async () => {
@@ -91,8 +95,9 @@ async function expectRefused(route: Route, reason: string | RegExp) {
   expect(errors).toEqual([
     typeof reason === "string" ? `search unavailable: ${reason}` : expect.stringMatching(reason),
   ]);
-  const seen = [JSON.stringify(answer.body), ...written, ...errors].join("\n");
+  const seen = [JSON.stringify(answer.body), ...written, ...errors, ...warnings].join("\n");
   for (const secret of [...SECRETS, "bolt"]) expect(seen).not.toContain(secret);
+  expect(seen).not.toContain("Postgres answers instead");
 }
 
 describe.each(routes)("GET $route with no way to reach Postgres", (route) => {
@@ -109,20 +114,22 @@ describe.each(routes)("GET $route with no way to reach Postgres", (route) => {
     await expectRefused(route, "DATABASE_URL must start with postgres:// or postgresql://");
   });
 
-  it("answers 503 when Postgres's socket is missing", async () => {
-    stub({
-      DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private?host=/nonexistent",
-      LCB_SEARCH_SOCKET: "",
+  describe.each(["", NO_DAEMON])("with LCB_SEARCH_SOCKET=%j", (socket) => {
+    it("answers 503 when Postgres's socket is missing", async () => {
+      stub({
+        DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private?host=/nonexistent",
+        LCB_SEARCH_SOCKET: socket,
+      });
+      await expectRefused(route, "Postgres can't be reached (ENOENT)");
     });
-    await expectRefused(route, "Postgres can't be reached (ENOENT)");
-  });
 
-  it("answers 503 when Postgres refuses the connection", async () => {
-    stub({
-      DATABASE_URL: "postgresql://lcb:s3cret@127.0.0.1:1/lcb_private",
-      LCB_SEARCH_SOCKET: "",
+    it("answers 503 when Postgres refuses the connection", async () => {
+      stub({
+        DATABASE_URL: "postgresql://lcb:s3cret@127.0.0.1:1/lcb_private",
+        LCB_SEARCH_SOCKET: socket,
+      });
+      await expectRefused(route, "Postgres can't be reached (ECONNREFUSED)");
     });
-    await expectRefused(route, "Postgres can't be reached (ECONNREFUSED)");
   });
 
   it("answers 503 when the fallback is invalid and Postgres can't be reached", async () => {
