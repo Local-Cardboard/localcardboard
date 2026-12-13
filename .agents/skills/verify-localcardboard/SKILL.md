@@ -24,6 +24,8 @@ $V launch --daemon --web
 
 Wait for `$V doctor` to show the copy, the daemon's generation and a site searching on that daemon. Omit `--web` or `--daemon` if the recipe allows it. Use `--empty` for shops without cards. Use `--fresh` only if the development database is missing. It downloads card data, shares the machine's Scryfall allowance and generates stock.
 
+The daemon needs card data to build a snapshot. For a new `--empty` copy, leave off `--daemon`.
+
 Linux limits the daemon's socket path to 107 bytes, including the run folder and `/search.sock`. If it is too long, choose a shorter absolute path for `LCB_VERIFY_HOME` and export it for the whole run. If you already launched a Postgres copy, finish it with `$V cleanup` before changing the folder.
 
 The dev site asks the daemon only when it started after the daemon. `launch --daemon --web` starts them in that order. Doctor flags a site that started first, and `$V web start [prod]` starts it again.

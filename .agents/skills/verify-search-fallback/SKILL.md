@@ -77,10 +77,12 @@ Use the pstack `/statechart` skill to read each model. From the repository root,
 
 | Model | Small config for a picture | View | What you see |
 | --- | --- | --- | --- |
-| `SearchSnapshots.tla` | `Chart.cfg` | `view.mjs` | One search while a stock update rewrites one path. |
+| `SearchSnapshots.tla` | `OneRead.cfg` | `view.mjs` | One search reads the tables once while a stock update rewrites one path. |
 | `Publication.tla` | `PublicationChart.cfg` | `publication-view.mjs` | One import and one direct suggestion with normal fallback and a verified initial file. |
 
-**Exit 0.** Use the small configs for pictures. The full configs exceed the drawing limit. A search can finish after the daemon leaves its snapshot if all replies already left the daemon. A request that read a generation before an import can finish afterward. The publication picture groups build and reload steps under pending work. It leaves out interruptions, owner reloads, legacy publishers and table reads.
+**Exit 0.** Use the small configs for pictures. The two table reads in `Chart.cfg` take the search model past the drawing limit of 500 states. The mutant checks still use both reads.
+
+The search picture shows how a full connection queue can leave the daemon on an earlier snapshot. A search can finish after the daemon leaves its snapshot if all replies already left the daemon. A request that read a generation before an import can finish afterward. The publication picture groups build and reload steps under pending work. It leaves out interruptions, owner reloads, legacy publishers and table reads.
 
 **Exit 1.** Give `/statechart` the model and view from the table with the **actual failing config**. Read the shortest path. Then decide whether the path is a real bug or a modeling error:
 
@@ -132,6 +134,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `MintFails` | `getrandom::fill` fails, and `Generation::mint()` returns the error before the writer opens its temporary file. Nothing is written. |
 | `ReleasesLock` | The lock guard drops when `build()` returns. `update()` drops it after its reload. |
 | `AsksReload` | `protocol::reload` with the path the writer wrote: from `main.rs` after `build()` returns, or inside `update()` with the lock held |
+| `ReloadNotSent` | [The connection fails](../../../searchd/src/protocol.rs) before the writer can send the request. The daemon can be down or its queue can be full. The new file stays on disk and a running daemon keeps its snapshot. |
 | `ReloadOpens` | `reload()` in `serve/mod.rs` takes `state.reloading` and runs `LoadedSnapshot::open` on the path the request names. The owner's reload (`DirectReload`, in `Paths.cfg`) can name any path, at any time. |
 | `ReloadFails` | `LoadedSnapshot::open` fails. The daemon replies `reload failed` and keeps its snapshot. |
 | `ReloadStores` | `state.current.store`, then the ok reply |
