@@ -57,10 +57,11 @@ export function coverDeck<S extends Shop>(
     mode === "exact"
       ? needs.reduce((sum, need) => sum + (need.printing === null ? need.entry.quantity : 0), 0)
       : 0;
+  const ordered = needsNamingAPrintingFirst(needs);
   const covers = shops.map((shop) =>
     coverAtShop(
       shop,
-      needs,
+      ordered,
       copies.filter((line) => line.shop === shop.slug),
       mode,
     ),
@@ -75,33 +76,29 @@ interface LineLeft {
 
 function coverAtShop<S extends Shop>(
   shop: S,
-  needs: readonly Need[],
+  ordered: { need: Need; place: number }[],
   lines: readonly CopiesAtShop[],
   mode: PrintingMode,
 ): ShopCover<S> {
   const pools = new Map<string, LineLeft[]>();
-  const poolOf = (need: Need): LineLeft[] => {
-    const key = mode === "exact" ? need.printing : need.cardKey;
-    if (key === null) return [];
-    let pool = pools.get(key);
-    if (!pool) {
-      const accepts = (line: CopiesAtShop) =>
-        mode === "exact" ? line.scryfallId === key : line.cardKey === key;
-      pool = lines.filter(accepts).map((line) => ({ line, left: line.quantity ?? 1 }));
-      pools.set(key, pool);
-    }
-    return pool;
-  };
-  const covers: NeedCover[] = Array.from({ length: needs.length });
+  for (const line of lines) {
+    const key = mode === "exact" ? line.scryfallId : line.cardKey;
+    const copies = { line, left: line.quantity ?? 1 };
+    const pool = pools.get(key);
+    if (pool) pool.push(copies);
+    else pools.set(key, [copies]);
+  }
+  const covers: NeedCover[] = Array.from({ length: ordered.length });
   let pricedSubtotalCents = 0n;
   let unpricedCopies = 0;
-  for (const place of needsNamingAPrintingFirst(needs)) {
-    const need = needs[place]!;
-    const pool = poolOf(need);
+  for (const { need, place } of ordered) {
+    const key = mode === "exact" ? need.printing : need.cardKey;
+    const pool = key === null ? [] : (pools.get(key) ?? []);
     const { quantity } = need.entry;
     let covered = 0;
     const takenLines: TakenLine[] = [];
-    for (const copies of pool.toSorted(cheapestFor(need.printing))) {
+    const cheapest = pool.length < 2 ? pool : pool.toSorted(cheapestFor(need.printing));
+    for (const copies of cheapest) {
       const taken = Math.min(copies.left, quantity - covered);
       if (taken === 0) continue;
       copies.left -= taken;
@@ -140,9 +137,10 @@ function coverAtShop<S extends Shop>(
   };
 }
 
-function needsNamingAPrintingFirst(needs: readonly Need[]): number[] {
-  const namesNone = (place: number) => Number(needs[place]!.printing === null);
-  return [...needs.keys()].sort((a, b) => namesNone(a) - namesNone(b));
+function needsNamingAPrintingFirst(needs: readonly Need[]) {
+  return needs
+    .map((need, place) => ({ need, place }))
+    .sort((a, b) => Number(a.need.printing === null) - Number(b.need.printing === null));
 }
 
 function cheapestFor(printing: string | null) {
