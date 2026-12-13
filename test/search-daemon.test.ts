@@ -465,6 +465,31 @@ describe.skipIf(daemonAvailability.skip)(
         });
       });
 
+      it("leaves a silent reader alone while the spare answers the next keystrokes", async () => {
+        await withSilentDaemon(undefined, async (received) => {
+          for (const text of ["sol", "sol r", "sol ri"]) {
+            expect(await suggest(database.db, text)).toHaveProperty("names.0.name", "Sol Ring");
+          }
+          expect(received).toEqual(["suggest"]);
+        });
+      });
+
+      it("still tries the first reader when the preferred spare fails", async () => {
+        const answer = vi
+          .fn()
+          .mockReturnValueOnce({ ok: false, error: "offline" })
+          .mockReturnValue({ syntax: false, names: [], confident: false, readKeys: [] });
+        await withSilentDaemon(
+          undefined,
+          async () => {
+            expect(await suggest(database.db, "sol")).toHaveProperty("names.0.name", "Sol Ring");
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@missing-${process.pid}`);
+            expect(await suggest(database.db, "sol ring")).toMatchObject({ names: [] });
+          },
+          { suggest: answer },
+        );
+      });
+
       it("finishes a burst larger than the active line without making players resubmit", async () => {
         const requests = Array.from(
           { length: 60 },
