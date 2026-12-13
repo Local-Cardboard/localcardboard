@@ -474,6 +474,22 @@ describe.skipIf(daemonAvailability.skip)(
         });
       });
 
+      it("sends one request to check for recovery while the others keep using the spare", async () => {
+        await withSilentDaemon(undefined, async (received) => {
+          const ask = () => suggest(database.db, "sol ring");
+          await ask();
+          const now = performance.now.bind(performance);
+          const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_000);
+          try {
+            const answers = await Promise.all(Array.from({ length: 8 }, ask));
+            for (const answer of answers) expect(answer).toHaveProperty("names.0.name", "Sol Ring");
+            expect(received).toEqual(["suggest", "suggest"]);
+          } finally {
+            clock.mockRestore();
+          }
+        });
+      });
+
       it("still tries the first reader when the preferred spare fails", async () => {
         const answer = vi
           .fn()
