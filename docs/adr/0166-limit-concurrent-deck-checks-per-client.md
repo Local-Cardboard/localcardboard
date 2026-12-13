@@ -4,7 +4,7 @@
 
 ## When to turn it on
 
-Leave `LCB_DECK_CLIENT_SOURCE` empty for development and on any server that accepts direct traffic. The [deck route](../../src/lib/deck/deck-endpoint.ts) then ignores client address headers. The global limit of four in [decision 164](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) still applies.
+Leave `LCB_DECK_CLIENT_SOURCE` empty for development and on any server that accepts direct traffic. The [deck route](../../src/lib/deck/deck-endpoint.ts) then ignores client address headers. The [global limit](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#when-a-group-checks-decks-together) still applies. Four checks can be in progress and 44 can wait.
 
 Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` only after verifying how traffic reaches the pilot.
 
@@ -16,11 +16,11 @@ The setting records the operator's choice. The app cannot verify the tunnel itse
 
 ## What the player sees
 
-Two checks per address can run or wait for Postgres in one site process. A third gets `503 busy` and `Retry-After: 1`. If the line is already full, the site refuses before reading a paste or asking Moxfield. A slow upload or a Moxfield wait takes no place. The site checks again just before a database check begins.
+Two checks per address can run or wait in one site process. A place in the waiting line counts. A third gets `503 busy` and `Retry-After: 1`. If the line is already full, the site refuses before reading a paste or asking Moxfield. A slow upload or a Moxfield wait takes no place. The site checks again just before a database check begins.
 
 The site keeps a count for each active address in memory. It drops the count when the last check ends, including on error. The app writes no address to logs, the database or the [shop click](0161-clicks-counted-by-our-own-redirect.md). IPv4 and its IPv4-mapped IPv6 spelling share a count.
 
-Players on one network can share an address and a limit. A client with several addresses can still take all four places. This protects a player on another connection during a burst from one address. It cannot identify a person or cap requests per minute.
+Players on one network can share an address and a limit. A client with enough addresses can still fill the line. This protects a player on another connection during a burst from one address. It cannot identify a person or cap requests per minute.
 
 ## Rehearsal
 

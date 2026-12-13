@@ -6,7 +6,7 @@ The site uses up to 11 Postgres connections by default. Deck checks, searches an
 
 ## Deck checks during a full build
 
-Four [deck checks](../../src/lib/deck/deck-endpoint.ts) can run or wait at once. Two use the database. A fifth gets `503 busy` and `Retry-After: 1` before the site reads its body. The original 16 places from LCB-307 let checks wait past their five-second limit during a full build.
+Four [deck checks](../../src/lib/deck/deck-endpoint.ts) can be in progress at once. Two use the database. Up to 44 more can wait in order [while the line moves](#when-a-group-checks-decks-together). The original 16 places from LCB-307 let checks wait past their five-second limit during a full build.
 
 A [full build with a socket](../../src/tools/searchd-snapshot.ts) uses one database connection. A first build without a socket still uses four. With the site, one import, the [publication lock](../../src/db/publish-search.ts) and an online build, allow 14 connections. Stock-only refreshes are unchanged.
 
@@ -40,6 +40,16 @@ On the two-CPU rehearsal server, each 20-second run also sent ten searches, two 
 | 300 | 60 | 3 | 2,118 of 3,600 | 3,118 of 3,600 | 131 ms | 88 ms |
 
 The other checks got `busy`. No check timed out. All 640 visits counted. We kept the four places and both database connections.
+
+## When a group checks decks together
+
+The fifth player used to get `503 busy` even when the first four would finish a moment later. Let up to 44 wait for one of the four places. Give the line four seconds of the five-second check limit. When no place opens for 200 ms, let everyone waiting go. A full or stopped line gives `busy` with `Retry-After: 1`. A player who leaves frees a waiting place.
+
+Check the line before reading the body and again when the deck is ready. Charge both waits to the same limit. Hold no place during an upload or a call to Moxfield. [Two per address](0166-limit-concurrent-deck-checks-per-client.md) still applies in tunnel mode, including those waiting.
+
+On the two-CPU rehearsal server we sent different decks in groups of 4 to 48. Each of two trials per build covered 432 checks of 16, 65 and 300 entries. The old site finished 84 per trial. The new one finished 432, with every answer matching its quiet run. All 84 shop visits counted. In a separate group of 48 different 1,000-entry decks, all 48 finished within 2.43 seconds, up from four.
+
+We repeated four groups of 48 large decks during a full catalog build, a stock refresh and a run without updates. All 576 finished within 3.92 seconds. All 1,152 searches, 384 suggestions and 144 price checks matched their quiet answers. All 252 visits counted. A search took up to 1.50 seconds during the stock refresh. A sustained flood can still fill the line.
 
 ## Card details
 
