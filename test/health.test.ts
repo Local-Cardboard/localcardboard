@@ -4,6 +4,9 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/health/route";
+import { GET as searchRoute } from "@/app/api/search/route";
+import { GET as suggestRoute } from "@/app/api/suggest/route";
+import { closeDbs } from "@/db/client";
 import type { Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { daemonCheck } from "@/lib/health/daemon";
@@ -186,6 +189,41 @@ describe("GET /api/health", () => {
       }
     });
   });
+
+  it.each(["of", "OFF", " postgres"])(
+    "reports searches unavailable when search and suggestions fail on LCB_SEARCH_FALLBACK=%j",
+    async (fallback) => {
+      vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
+      vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      await withStandInDaemon(true, async () => {
+        const health = createHealth({
+          checks: [postgresCheck(() => database.db), daemonCheck(() => database.db)],
+          wait: never,
+        });
+        try {
+          expect(await read(health)).toEqual({
+            status: 200,
+            caching: "no-store",
+            body: {
+              ok: false,
+              searches: "unavailable",
+              checks: [
+                { name: "postgres", status: "ok" },
+                { name: "daemon", status: "failed" },
+              ],
+            },
+            late: false,
+          });
+          const invalid = "LCB_SEARCH_FALLBACK must be postgres or off";
+          const ask = (path: string) => new Request(`http://127.0.0.1${path}`);
+          await expect(searchRoute(ask("/api/search?q=sol"))).rejects.toThrow(invalid);
+          await expect(suggestRoute(ask("/api/suggest?q=sol"))).rejects.toThrow(invalid);
+        } finally {
+          await closeDbs();
+        }
+      });
+    },
+  );
 
   it("answers 503 when Postgres can't be reached", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
