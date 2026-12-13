@@ -7,6 +7,8 @@ import { GET } from "@/app/api/go/route";
 import { GET as printing } from "@/app/api/printings/[printingId]/route";
 import { GET as search } from "@/app/api/search/route";
 import { GET as listShops } from "@/app/api/shops/route";
+import { GET as suggest } from "@/app/api/suggest/route";
+import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
@@ -29,8 +31,11 @@ const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefo
 const BOLT = printingId("Lightning Bolt", "lea");
 // The deck route lets in this many checks at once (SLOTS in src/lib/deck/deck-endpoint.ts).
 const LINE = 16;
+// The search route lets in this many searches at once (SLOTS in src/db/search/search-endpoint.ts).
+const SEARCH_LINE = 8;
 
 let database: TestDatabase;
+let loggedLines: string[] = [];
 
 beforeAll(async () => {
   database = await openTestDatabase();
@@ -39,15 +44,21 @@ beforeAll(async () => {
   const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
   await loadShops(database.db, shops);
   await loadPrintings(database, searchLines);
+  await refreshCardNames(database.db);
   await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT }]);
 });
 
 beforeEach(async () => {
   await database.rows(sql`TRUNCATE shop_click`);
-  vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  loggedLines = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    loggedLines.push(String(chunk));
+    return true;
+  });
 });
 
 afterEach(() => {
+  closeSearchDaemons();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -157,6 +168,99 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       expect(await answer.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
     }
   });
+
+  it.each([
+    [
+      "missing socket with postgres fallback",
+      () => {
+        vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-pools-nobody-${process.pid}`);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+      },
+    ],
+    [
+      "no socket",
+      () => {
+        vi.stubEnv("LCB_SEARCH_SOCKET", "");
+      },
+    ],
+  ])(
+    "answers a search busy at once once the search line is full (%s)",
+    async (_mode, configure) => {
+      configure();
+      const bolt = () => search(new Request("http://127.0.0.1/api/search?q=bolt"));
+      const answers = await whileBlocked(
+        "stock_line",
+        () => Array.from({ length: SEARCH_LINE }, bolt),
+        async () => {
+          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+
+          const beforeBusyLog = loggedLines.length;
+          const started = performance.now();
+          const busy = await bolt();
+          const elapsed = performance.now() - started;
+          const busyLogs = loggedLines
+            .slice(beforeBusyLog)
+            .join("")
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line));
+          const body = await busy.json();
+
+          expect({
+            status: busy.status,
+            caching: busy.headers.get("Cache-Control"),
+            retryAfter: busy.headers.get("Retry-After"),
+            body,
+          }).toEqual({
+            status: 503,
+            caching: "no-store",
+            retryAfter: "1",
+            body: {
+              ok: false,
+              refusal: "busy",
+              message: expect.stringMatching(/busy/i),
+              warnings: [],
+            },
+          });
+          expect(body.message).toMatch(/try again/i);
+          expect(body.message).not.toMatch(/narrow/i);
+          expect(elapsed).toBeLessThan(1_000);
+          expect(busyLogs).toEqual([
+            expect.objectContaining({ route: "/api/search", status: 503, late: false }),
+          ]);
+
+          const invalid = await search(new Request("http://127.0.0.1/api/search?q=bolt&miles=10"));
+          expect(invalid.status).toBe(400);
+          expect(invalid.headers.get("Cache-Control")).toBe("no-store");
+          expect(await invalid.json()).toEqual({ error: "miles needs place" });
+
+          const suggested = await suggest(new Request("http://127.0.0.1/api/suggest?q=light"));
+          expect(suggested.status).toBe(200);
+          expect(await suggested.json()).toMatchObject({
+            mode: "name",
+            names: expect.arrayContaining([expect.objectContaining({ name: "Lightning Bolt" })]),
+          });
+
+          await expectForwardedAndCounted("search");
+          expect(await waiting("Lock")).toBe(2);
+        },
+      );
+      for (const answer of answers) {
+        expect(await answer.json()).toMatchObject({
+          ok: true,
+          cards: [{ name: "Lightning Bolt" }],
+        });
+      }
+      const recovered = await bolt();
+      expect(recovered.status).toBe(200);
+      expect(await recovered.json()).toMatchObject({
+        ok: true,
+        cards: [{ name: "Lightning Bolt" }],
+      });
+    },
+    15_000,
+  );
 
   it("counts a shop click while card and printing requests fill their shared line", async () => {
     const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
