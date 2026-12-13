@@ -137,6 +137,27 @@ it("compares the old amount only after finding today's lowest priced copies", as
   });
 });
 
+it.runIf(hasRealPostgres)(
+  "keeps at most twelve more plans for different price searches",
+  async () => {
+    await loadStock(database, [cheap]);
+    const planCount = async () => {
+      const [count] = await database.rows<{ total: number }>(
+        sql`SELECT count(*)::int AS total FROM pg_prepared_statements`,
+      );
+      return count!.total;
+    };
+    const before = await planCount();
+    const colours = "w u b r g wu wb wr wg ub ur ug br bg rg".split(" ");
+    for (const colour of colours) {
+      const params = { ...selection, q: `c<=${colour}` };
+      const first = await open(params);
+      expect((await open(params)).offer).toEqual(first.offer);
+    }
+    expect((await planCount()) - before).toBeLessThanOrEqual(12);
+  },
+);
+
 it("applies finish, language, set and both kinds of price to the same copy", async () => {
   await loadStock(database, [
     cheap,
