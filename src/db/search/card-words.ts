@@ -227,7 +227,23 @@ function statCondition(stat: Stat, term: Term): SQL {
   return sideCondition(stat, value, term.comparison);
 }
 
+const NUMBER_ON_LEFT: Record<Comparison, Comparison> = {
+  ":": ":",
+  "=": "=",
+  "!=": "!=",
+  "<": ">",
+  ">": "<",
+  "<=": ">=",
+  ">=": "<=",
+};
+
 function sideCondition(side: Side, value: StatValue, comparison: Comparison): SQL {
+  if (value.kind === "number") {
+    return compared(sql`${value.number}::numeric`, NUMBER_ON_LEFT[comparison], {
+      kind: "stat",
+      stat: side,
+    });
+  }
   const faceMeets = compared(sql`one.stat`, comparison, value);
   return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat) WHERE ${faceMeets})`;
 }
