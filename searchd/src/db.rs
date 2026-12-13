@@ -1,3 +1,4 @@
+use std::env::VarError;
 use std::error::Error as StdError;
 
 use postgres::types::{FromSql, Type};
@@ -8,11 +9,18 @@ use crate::{Error, Result, bail};
 const DEFAULT_SOCKET_DIR: &str = "/var/run/postgresql";
 
 pub fn config(url: &str) -> Result<Config> {
+    config_with(url, |name| std::env::var(name))
+}
+
+fn config_with(
+    url: &str,
+    env: impl Fn(&str) -> std::result::Result<String, VarError>,
+) -> Result<Config> {
     let mut config: Config = url
         .parse()
         .map_err(|e| Error(format!("database URL: {e}")))?;
     if config.get_hosts().is_empty() {
-        let host = std::env::var("PGHOST").unwrap_or_else(|_| DEFAULT_SOCKET_DIR.to_owned());
+        let host = env("PGHOST").unwrap_or_else(|_| DEFAULT_SOCKET_DIR.to_owned());
         config.host(&host);
     }
     Ok(config)
@@ -155,15 +163,143 @@ pub fn number(text: Option<&str>) -> Result<f64> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    use postgres::config::Host;
+
     use super::*;
+
+    type Env = std::result::Result<String, VarError>;
+
+    fn env<'a>(vars: &'a [(&str, &str)]) -> impl Fn(&str) -> Env + 'a {
+        move |name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+                .ok_or(VarError::NotPresent)
+        }
+    }
+
+    /// Each host and the port the connection dials it on: no port means 5432, and one port
+    /// serves every host.
+    fn dialed(url: &str, env: impl Fn(&str) -> Env) -> Vec<(Host, u16)> {
+        let config = config_with(url, env).unwrap();
+        let ports = config.get_ports();
+        let port = |i| ports.get(i).or(ports.first()).copied().unwrap_or(5432);
+        config
+            .get_hosts()
+            .iter()
+            .cloned()
+            .zip((0..).map(port))
+            .collect()
+    }
+
+    fn unix(path: &str) -> Host {
+        Host::Unix(path.into())
+    }
+
+    fn tcp(name: &str) -> Host {
+        Host::Tcp(name.into())
+    }
+
+    const PGHOST: (&str, &str) = ("PGHOST", "/run/lcb");
+
+    #[test]
+    fn dials_pgport_when_the_url_names_no_port() {
+        let env = env(&[PGHOST, ("PGPORT", "5499")]);
+        for (url, want) in [
+            ("postgresql:///db", vec![(unix("/run/lcb"), 5499)]),
+            (
+                "postgresql:///db?host=/run/other",
+                vec![(unix("/run/other"), 5499)],
+            ),
+            (
+                "postgresql://%2Frun%2Fother/db",
+                vec![(unix("/run/other"), 5499)],
+            ),
+            (
+                "postgres://user:secret@localhost/db",
+                vec![(tcp("localhost"), 5499)],
+            ),
+            (
+                "postgresql://a,[::1]/db",
+                vec![(tcp("a"), 5499), (tcp("::1"), 5499)],
+            ),
+            (
+                "host=/run/other dbname=db",
+                vec![(unix("/run/other"), 5499)],
+            ),
+        ] {
+            assert_eq!(dialed(url, &env), want, "{url}");
+        }
+    }
+
+    #[test]
+    fn dials_the_port_the_url_names_over_pgport() {
+        for pgport in ["5499", "notaport"] {
+            let vars = [PGHOST, ("PGPORT", pgport)];
+            let env = env(&vars);
+            for (url, want) in [
+                ("postgresql:///db?port=5501", vec![(unix("/run/lcb"), 5501)]),
+                (
+                    "postgresql://localhost:5501/db",
+                    vec![(tcp("localhost"), 5501)],
+                ),
+                (
+                    "postgresql://localhost:5432/db",
+                    vec![(tcp("localhost"), 5432)],
+                ),
+                (
+                    "postgresql://%2Frun%2Fother:5501/db",
+                    vec![(unix("/run/other"), 5501)],
+                ),
+                ("postgresql://[::1]:5501/db", vec![(tcp("::1"), 5501)]),
+                (
+                    "host=/run/other port=5501",
+                    vec![(unix("/run/other"), 5501)],
+                ),
+            ] {
+                assert_eq!(dialed(url, &env), want, "{url} with PGPORT={pgport}");
+            }
+        }
+    }
+
+    #[test]
+    fn dials_5432_without_pgport() {
+        for vars in [&[PGHOST][..], &[PGHOST, ("PGPORT", "")]] {
+            assert_eq!(
+                dialed("postgresql:///db", env(vars)),
+                [(unix("/run/lcb"), 5432)]
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_malformed_pgport_without_repeating_it() {
+        for pgport in ["notaport", "0", "65536", "5432,5433", " 5432"] {
+            let Err(Error(message)) = config_with("postgresql:///db", env(&[("PGPORT", pgport)]))
+            else {
+                panic!("PGPORT={pgport:?} was accepted");
+            };
+            assert!(message.contains("PGPORT"), "{message}");
+            assert!(!message.contains(pgport.trim()), "{message}");
+        }
+        let not_unicode = |name: &str| match name {
+            "PGPORT" => Err(VarError::NotUnicode(OsString::from_vec(vec![0xff]))),
+            _ => Err(VarError::NotPresent),
+        };
+        assert!(config_with("postgresql:///db", not_unicode).is_err());
+    }
 
     #[test]
     fn reads_socket_and_tcp_urls() {
+        let config = |url| config_with(url, env(&[]));
         let socket = config("postgresql:///lcb_rust_dev?host=/var/run/postgresql").unwrap();
         assert_eq!(socket.get_dbname(), Some("lcb_rust_dev"));
         assert_eq!(socket.get_hosts().len(), 1);
         let defaulted = config("postgresql:///lcb_rust_dev").unwrap();
-        assert_eq!(defaulted.get_hosts().len(), 1);
+        assert_eq!(defaulted.get_hosts(), [unix(DEFAULT_SOCKET_DIR)]);
         let tcp = config("postgres://user:secret@db.example:5433/cards").unwrap();
         assert_eq!(tcp.get_user(), Some("user"));
         assert_eq!(tcp.get_ports(), [5433]);
