@@ -3,10 +3,8 @@ set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 FOLDER=$(printf %s "${ROOT##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c '[:lower:][:digit:]' _)
-# Git gives the checkout's path with links resolved. Its hash keeps apart checkouts with
-# the same folder name. The name fits Postgres's 63 bytes, and the run folder's socket
-# fits Linux's 107 under a home of up to 38.
-NAME="${FOLDER:0:24}_$(printf %s "$ROOT" | sha256sum | cut -c1-16)"
+# Older runs had no hyphens. A 41-byte name leaves 38 bytes for HOME in a Linux socket path.
+NAME="${FOLDER:0:24}-$(printf %s "$ROOT" | sha256sum | cut -c1-16)"
 DB="lcb_verify_$NAME"
 VERIFY_HOME="${LCB_VERIFY_HOME:-$HOME/lcb-verify}"
 RUN_DIR="$VERIFY_HOME/$NAME"

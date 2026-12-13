@@ -95,6 +95,6 @@ Run cleanup after every attempt, a failed one too. Read the logs in the run fold
 
 ### Older runs
 
-Before Dec 13, 2026, lcb-verify named a run for the checkout's folder name alone, so checkouts with the same folder name shared one. When such a run's copy or state file is left, doctor names it on an `older run` line. lcb-verify never uses, moves or drops it, since it may belong to another checkout with that folder name.
+Earlier versions used just the checkout folder's name. Two checkouts with the same name could share a copy. Doctor lists any such copy or state file under `older run`. The current script leaves it alone.
 
-Finish an older run only if it is yours and no agent still uses it. Stop the process groups its `state` file lists as `WEB_PID` and `DAEMON_PID` with `kill -TERM -- -<pid>`. Then run `dropdb <database>` with the name doctor gave. Delete everything in the state file's folder but `evidence`, where its evidence stays.
+Clean up an older run only if it is yours and nobody else uses it. Check each `WEB_PID` and `DAEMON_PID` in its `state` file with `ps -o pid,pgid,args -p <pid>`. A PID can be reused. Stop only a process group you can identify as yours with `kill -TERM -- -<pgid>`. Drop only the older copy with `dropdb <database>`. Keep its `evidence/` when removing the old state and build files.
