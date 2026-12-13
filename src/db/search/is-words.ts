@@ -1,8 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldLettersAndDigits } from "@/db/fold";
+import { foldLettersAndDigits, nameAsMatched } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting, type PresentField } from "@/db/schema";
-import { cardKey, isShown } from "@/db/shown-printings";
+import { cardPrinting, exactNamesOf, type PresentField } from "@/db/schema";
+import { cardKey, isOfCards, isShown } from "@/db/shown-printings";
 import { landLists, type LandList } from "@/lib/land-list-file";
 import { promoKinds } from "@/lib/search/words";
 import { cardsWhoseEveryGame, funnyCard, relatedCard, reprint, setCount } from "./card-printings";
@@ -146,8 +146,12 @@ const cardShapes: IsWords = {
 // name, then through all its printings, so is:shockland finds the reversible Steam Vents.
 function onList(names: readonly string[]): SQL {
   const nameList = inList([...names]);
-  return sql`${cardKey} IN (
-    SELECT ${cardKey} FROM ${cardPrinting} WHERE ${cardPrinting.name} IN (${nameList}))`;
+  const exact = sql`ARRAY(SELECT ${nameAsMatched(sql`listed.name`)}
+    FROM unnest(ARRAY[${nameList}]::text[]) AS listed(name))`;
+  return isOfCards(sql`ARRAY(
+    SELECT DISTINCT ${cardKey} FROM ${cardPrinting}
+    WHERE ${exactNamesOf(cardPrinting)} && ${exact}
+      AND ${cardPrinting.name} IN (${nameList}))`);
 }
 
 const landListWords: IsWords = Object.fromEntries(

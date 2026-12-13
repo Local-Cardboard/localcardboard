@@ -22,7 +22,7 @@ export function isOfCard(
 }
 
 export function isOfCards(list: SQL): SQL {
-  return sql`(${cardPrinting.oracleId} = ANY(${list})
+  return sql`((${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ANY(${list}))
     OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ANY(${list})))`;
 }
 
