@@ -255,19 +255,19 @@ const commanderRoles: IsWords = {
 
 // Old cards typed "Summon" count as creature spells and permanents, as on Scryfall, though
 // its t:creature doesn't find them (Ronny: copy Scryfall).
-const SPELL_TYPES = wholeWords([
-  "Artifact",
-  "Battle",
+const SPELL_TYPES = [
   "Creature",
-  "Enchantment",
   "Instant",
-  "Planeswalker",
   "Sorcery",
+  "Enchantment",
+  "Artifact",
+  "Planeswalker",
+  "Battle",
   "Summon",
-]);
+];
 // A land is played, not cast; Attractions and Contraptions come from decks of their own,
 // and tokens are made.
-const NEVER_CAST = wholeWords(["Attraction", "Contraption", "Land", "Token"]);
+const NEVER_CAST = ["Land", "Token", "Attraction", "Contraption"];
 const PERMANENT_TYPES = wholeWords([
   "Artifact",
   "Battle",
@@ -285,7 +285,19 @@ const OUTLAWS = ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"];
 // and every face of any other card.
 const castTypeLine = sql`CASE WHEN ${cardPrinting.layout} = 'transform'
   THEN ${frontTypeLine} ELSE ${cardPrinting.typeLine} END`;
-const castFaces = sql`unnest(string_to_array(${castTypeLine}, ' // '))`;
+
+const spellFace = `$[*] ? (@ like_regex ${JSON.stringify(wholeWords(SPELL_TYPES))} flag "i"
+  && !(@ like_regex ${JSON.stringify(wholeWords(NEVER_CAST))} flag "i"))`;
+const spellWords = inList(SPELL_TYPES.map((word) => `% ${word} %`));
+const excludedSpellWords = inList(NEVER_CAST.map((word) => `%${word.toLowerCase()}%`));
+const asciiExceptDash = sql`octet_length(replace(${cardPrinting.typeLine}, '—', '-')) = char_length(${cardPrinting.typeLine})`;
+const simpleSpell = sql`(' ' || ${castTypeLine} || ' ') LIKE ANY (ARRAY[${spellWords}])
+    AND lower(${cardPrinting.typeLine} COLLATE "C") NOT LIKE ALL (ARRAY[${excludedSpellWords}])
+    AND ${asciiExceptDash}`;
+const spell = sql`(NOT (${tokenLayout}) AND CASE
+  WHEN ${simpleSpell} THEN true
+  ELSE jsonb_path_exists(to_jsonb(string_to_array(${castTypeLine}, ' // ')), ${spellFace}::jsonpath)
+END)`;
 
 // A changeling is every creature type.
 const changeling = hasKeyword(["changeling"]);
@@ -296,10 +308,7 @@ const outlawType = hasType(OUTLAWS);
 const typeRules: IsWords = {
   // A face it is cast by has a spell type and no land. Tokens aren't cast, though some
   // tokens' type lines don't say "Token".
-  spell: () =>
-    sql`(NOT (${tokenLayout}) AND EXISTS (
-        SELECT 1 FROM ${castFaces} AS face
-        WHERE face ~* ${SPELL_TYPES} AND face !~* ${NEVER_CAST}))`,
+  spell: () => spell,
   permanent: () => typeLineHas(PERMANENT_TYPES),
   historic: () => typeLineHas(HISTORIC),
   // A party is creatures; an outlaw needn't be.
