@@ -222,7 +222,7 @@ describe("opening a card without shop stock", () => {
   });
 });
 
-it("waits while card reads finish and drops a request whose own deadline passed", async () => {
+it("charges the wait to each card request, even when a place opens in time", async () => {
   vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
   const readers: Array<() => void> = [];
   const held = {
@@ -233,7 +233,8 @@ it("waits while card reads finish and drops a request whose own deadline passed"
   } as unknown as Db;
   const request = (ms?: number) =>
     answerCard(held, new Request("http://127.0.0.1/api/cards/test"), card, ms);
-  const pending = Array.from({ length: 12 }, () => request());
+  const pending = Array.from({ length: 11 }, () => request());
+  const admitted = request(700);
   try {
     const short = request(275);
     for (let i = 0; i < 8; i++) {
@@ -244,12 +245,14 @@ it("waits while card reads finish and drops a request whose own deadline passed"
     await vi.advanceTimersByTimeAsync(0);
     expect(await (await short).response.json()).toEqual({ ok: false, refusal: "busy" });
     expect(readers).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(61);
     for (const release of readers.splice(0)) release();
+    expect(await (await admitted).response.json()).toEqual({ ok: false, refusal: "timed-out" });
     for (const answer of await Promise.all(pending)) expect(answer.response.status).toBe(404);
   } finally {
     await vi.runAllTimersAsync();
     for (const release of readers) release();
-    await Promise.allSettled(pending);
+    await Promise.allSettled([...pending, admitted]);
     vi.useRealTimers();
   }
 });

@@ -342,8 +342,8 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         expect(full.status).toBe(503);
         expect(full.headers.get("Retry-After")).toBe("1");
         cancel.abort();
-        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
         next = open();
+        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
       },
     );
     expect(await (await next).json()).toMatchObject({ ok: true, printing: { scryfallId: BOLT } });
