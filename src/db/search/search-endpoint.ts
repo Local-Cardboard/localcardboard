@@ -1,4 +1,5 @@
 import type { Db } from "@/db/query";
+import { RequestLine } from "@/db/request-line";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import type { Answer } from "@/lib/request-log";
@@ -12,43 +13,12 @@ const POSTGRES_SLOTS = 4;
 const MAX_WAIT_MS = 4_000;
 const MAX_WAITING = 480;
 
-const KEY = Symbol.for("localcardboard.searchSlots");
-type Waiting = (admit: boolean) => void;
-type Slots = { active: number; postgres: number; waiting: Set<Waiting> };
+const KEY = Symbol.for("localcardboard.searchRequests");
+type Slots = { line: RequestLine; postgres: number };
 const holder = globalThis as typeof globalThis & { [KEY]?: Slots };
-const slots = (holder[KEY] ??= { active: 0, postgres: 0, waiting: new Set<Waiting>() });
+const slots = (holder[KEY] ??= { line: new RequestLine(MAX_WAITING), postgres: 0 });
 
-function full() {
-  return slots.active >= (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
-}
-
-function waitForSlot(signal: AbortSignal, until: number) {
-  const left = until - performance.now();
-  if (left <= 0 || signal.aborted || slots.waiting.size >= MAX_WAITING) return false;
-  return new Promise<boolean>((resolve) => {
-    const cancel = () => finish(false);
-    const timer = setTimeout(cancel, left);
-    function finish(admit: boolean) {
-      slots.waiting.delete(finish);
-      clearTimeout(timer);
-      signal.removeEventListener("abort", cancel);
-      const ready = admit && performance.now() < until;
-      if (ready) slots.active++;
-      resolve(ready);
-    }
-    signal.addEventListener("abort", cancel, { once: true });
-    slots.waiting.add(finish);
-  });
-}
-
-function release(postgres: boolean) {
-  if (postgres) slots.postgres--;
-  slots.active--;
-  for (const wake of slots.waiting) {
-    if (full()) break;
-    wake(true);
-  }
-}
+const activeLimit = () => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
 
 const answer = (status: number, body: object, late: boolean): Answer => ({
   response: Response.json(body, {
@@ -83,12 +53,10 @@ export async function answerSearch(
   const started = performance.now();
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
   for (;;) {
-    if (full()) {
-      if (!getSearchDaemon()?.standby || !(await waitForSlot(request.signal, until))) {
+    if (!slots.line.take(activeLimit())) {
+      if (!getSearchDaemon()?.standby || !(await slots.line.wait(request.signal, until))) {
         return busyAnswer();
       }
-    } else {
-      slots.active++;
     }
     let postgres = false;
     try {
@@ -103,7 +71,8 @@ export async function answerSearch(
       if (!found.ok) return answer(200, found, found.refusal === "timed-out");
       return answer(200, { ...found, lastPage: lastPage(found) }, false);
     } finally {
-      release(postgres);
+      if (postgres) slots.postgres--;
+      slots.line.release(activeLimit());
     }
   }
 }
