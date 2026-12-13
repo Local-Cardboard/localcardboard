@@ -234,6 +234,24 @@ describe("when neither reader answers", () => {
     );
   });
 
+  it("does not let a stale standby hide that the primary is frozen", async () => {
+    const old = "cd".repeat(32);
+    const stale = { generation: old, meta: { ...TABLES, generation: old } };
+    await withSilentDaemon(
+      stale,
+      async () => {
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", process.env.LCB_SEARCH_SOCKET);
+        await withSilentDaemon(TABLES_REPLY, async () => {
+          const start = performance.now();
+          const found = await search(database.db, SOL_RING_HERE);
+          expect(found).toMatchObject({ ok: true, cards: [{ name: "Sol Ring" }] });
+          expect(performance.now() - start).toBeLessThan(1_500);
+        });
+      },
+      { stats: { generation: old } },
+    );
+  });
+
   it("lets a long search finish while a reader can still answer", async () => {
     await withSilentDaemon(
       undefined,
