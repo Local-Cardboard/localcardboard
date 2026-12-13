@@ -276,6 +276,17 @@ describe("an entry's name", () => {
     );
   });
 
+  it("matches alternate letters around a single colon and keeps a double colon", async () => {
+    const bolt = card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null);
+    const list = ["Ligĥtniŋ:BøLT", "Ligĥtniŋ::BøLT", "Lightning Bolt"];
+    expect(
+      await findWrittenCards(
+        database.db,
+        list.map((name) => entry({ name })),
+      ),
+    ).toEqual([bolt, { found: "none" }, bolt]);
+  });
+
   it("finds an extra only in the tokens, planes and schemes boards", async () => {
     expect(await found({ name: "All in Good Time" })).toEqual({ found: "none" });
     expect(await found({ name: "All in Good Time", section: "schemes" })).toMatchObject({

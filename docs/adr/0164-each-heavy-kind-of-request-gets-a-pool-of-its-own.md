@@ -61,6 +61,12 @@ We ran the builds in both orders on the two-CPU rehearsal server with synthetic 
 
 With the same two builds we sent 100 checks per second for the 16-entry deck and 60 for the 300-entry deck in separate 20-second rounds. All 4,000 short checks passed on each version. The two medians fell from 12.7 and 12.5 ms to 4.3 ms each. On the 300-entry deck, 2,377 of 2,400 checks finished, up from 1,998. The other 23 got `busy`. Each build counted all 160 shop visits.
 
+### Lists of card names
+
+For a [list of names](../../src/db/written-cards.ts), skip matching by ID, set or Arena code. A single entry with one of those clues needs the full lookup. Sort the [requests for specific printings](../../src/lib/deck/cover.ts) first just once per deck. Group each shop's copies by card or printing once, keeping a separate count of the copies left at each shop.
+
+We repeated the 300-entry deck in two 20-second rounds per version at each load, switching the order. At 60 checks a second, 2,382 of 2,400 finished, up from 2,278. At 75 a second, 2,697 of 3,000 finished, up from 2,407. The rest got `busy`. The gain varied. In one 60-per-second pair, 13 checks got `busy` where the old version answered every check. All answers matched. Each version served all 800 searches, returned all 160 shop lists and counted all 160 visits.
+
 ## Searches
 
 The [HTTP route](../../src/db/search/search-endpoint.ts) allows 24 searches at once in a site process. When Postgres is answering even one search, new arrivals see a limit of four. Two connections can run the queries and one more pair can wait. The command line has no queue.
