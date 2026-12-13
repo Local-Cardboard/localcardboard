@@ -2,7 +2,7 @@ import type { Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
-import { searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from "./engine";
+import { lastPage, searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from "./engine";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -22,7 +22,8 @@ export async function answerSearch(
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return answer(400, asked, false);
   const found = await searchWithTimeLimit(db, asked, timeLimitMs);
-  return answer(200, found, !found.ok && found.refusal === "timed-out");
+  if (!found.ok) return answer(200, found, found.refusal === "timed-out");
+  return answer(200, { ...found, lastPage: lastPage(found) }, false);
 }
 
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {

@@ -7,6 +7,7 @@ import { idLine } from "@/lib/scryfall/search";
 import { everyWordSearch } from "@/lib/search/words";
 import {
   isKeptWarning,
+  lastPage,
   search,
   TIME_LIMIT_MS,
   type SearchCard,
@@ -19,10 +20,6 @@ import { landNamesMatchingNoCard } from "./is-words";
 import { errorMessage } from "@/lib/error-message";
 
 const SLOW_MS = TIME_LIMIT_MS * 0.6;
-
-function lastPage({ total, pageSize }: { total: number; pageSize: number }): number {
-  return Math.max(1, Math.ceil(total / pageSize));
-}
 
 async function everyPage(db: Db, request: SearchRequest): Promise<SearchResult> {
   const first = await search(db, { ...request, page: 1 });
