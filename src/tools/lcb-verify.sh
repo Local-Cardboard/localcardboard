@@ -201,6 +201,12 @@ launch() {
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
     set_state MODE "$mode"
   fi
+  local drift=0
+  check_migrations >"$RUN_DIR/migrations.log" || drift=$?
+  if [ "$drift" -gt 1 ]; then
+    cat "$RUN_DIR/migrations.log" >&2
+    die "launch stopped before db:migrate: $DB's migrations differ from this checkout's (above)"
+  fi
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s db:migrate) >"$RUN_DIR/migrate.log" 2>&1 ||
     die "db:migrate failed: see $RUN_DIR/migrate.log"
   unset LCB_SEARCH_SOCKET LCB_SEARCH_SNAPSHOT
@@ -507,6 +513,45 @@ daemon_status() {
   fi
 }
 
+# Compares the copy's migrations with the checkout's, each a "name sha256" line in the order
+# db:migrate applies them. Drizzle records that pair for each migration, and it skips any
+# name it recorded, even with other SQL. Returns 0 when they match, 1 when only the
+# checkout's later migrations are left to apply and 2 when db:migrate mustn't run.
+check_migrations() {
+  local made list applied=() files=() dir i=0
+  made=$(in_db -c "SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL") ||
+    die "couldn't read the applied migrations in $DB (psql's error is above)"
+  if [ "$made" = t ]; then
+    list=$(in_db -c "SELECT name || ' ' || hash FROM drizzle.__drizzle_migrations ORDER BY id") ||
+      die "couldn't read the applied migrations in $DB (psql's error is above)"
+    [ -z "$list" ] || mapfile -t applied <<<"$list"
+  fi
+  while IFS= read -r dir; do
+    files+=("$dir $(sha256sum <"$ROOT/drizzle/$dir/migration.sql" | cut -c1-64)")
+  done < <(cd "$ROOT/drizzle" && find . -mindepth 2 -maxdepth 2 -name migration.sql -printf '%h\n' |
+    cut -c3- | LC_ALL=C sort)
+  say "database   $DB ($(state MODE)), migrations ${#applied[@]} applied of ${#files[@]} in this checkout"
+  while [ "$i" -lt "${#applied[@]}" ] && [ "$i" -lt "${#files[@]}" ] && [ "${applied[i]}" = "${files[i]}" ]; do
+    i=$((i + 1))
+  done
+  if [ "$i" = "${#applied[@]}" ]; then
+    [ "$i" != "${#files[@]}" ] || return 0
+    say "           STALE: $((${#files[@]} - i)) to apply: run 'launch' again to migrate"
+    return 1
+  elif [ "$i" = "${#files[@]}" ]; then
+    say "           AHEAD: this copy applied $((${#applied[@]} - i)) that this checkout lacks, from ${applied[i]%% *}"
+  elif [ "${applied[i]%% *}" = "${files[i]%% *}" ]; then
+    say "           CHANGED: ${files[i]%% *} isn't the SQL this copy applied"
+  else
+    say "           DIVERGED: migration $((i + 1)) is ${applied[i]%% *} in this copy but ${files[i]%% *} here"
+  fi
+  local fresh=""
+  [ "$(state MODE)" != clone ] || fresh=" (with --empty if $SOURCE_DB has them too)"
+  say "           launch won't migrate it. To keep it, go back to the migrations it applied."
+  say "           For a new copy, run 'cleanup', then 'launch'$fresh."
+  return 2
+}
+
 doctor() {
   local bad=0
   say "checkout   $ROOT"
@@ -515,13 +560,8 @@ doctor() {
     say "database   MISSING: $DB (run 'launch')"
     return 1
   fi
-  local applied files
-  rows_if_made drizzle.__drizzle_migrations applied
-  files=$(find "$ROOT/drizzle" -mindepth 1 -maxdepth 1 -type d | wc -l)
-  say "database   $DB ($(state MODE)), migrations $applied applied of $files in this checkout"
   local count_rows=rows
-  if [ "$applied" != "$files" ]; then
-    say "           STALE: run 'launch' again to migrate"
+  if ! check_migrations; then
     bad=1
     count_rows=rows_if_made
   fi

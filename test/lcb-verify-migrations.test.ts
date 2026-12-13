@@ -30,7 +30,7 @@ case "$*" in
 *to_regclass*__drizzle_migrations*) if [ -f "$FAKE_PG/applied" ]; then echo t; else echo f; fi ;;
 *__drizzle_migrations*)
   if [ -f "$FAKE_PG/fails" ]; then echo "server closed the connection unexpectedly" >&2; exit 2; fi
-  case "$*" in *"count(*)"*) wc -l <"$FAKE_PG/applied" ;; *) cat "$FAKE_PG/applied" ;; esac ;;
+  cat "$FAKE_PG/applied" ;;
 *to_regclass*) echo t ;;
 *) echo 1 ;;
 esac

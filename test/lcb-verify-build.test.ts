@@ -18,7 +18,7 @@ const SCRIPT = fileURLToPath(new URL("../src/tools/lcb-verify.sh", import.meta.u
 
 const FAKES: Record<string, string> = {
   git: '#!/bin/sh\ncase "$*" in *--show-toplevel) pwd ;; *HEAD) echo abcdef ;; *) exit 1 ;; esac\n',
-  psql: '#!/bin/sh\ncase "$*" in *to_regclass*) echo t ;; *) echo 1 ;; esac\n',
+  psql: '#!/bin/sh\ncase "$*" in *to_regclass*) echo t ;; *__drizzle_migrations*) ;; *) echo 1 ;; esac\n',
   node: "#!/bin/sh\necho 3100\n",
   curl: "#!/bin/sh\nprintf 200\n",
   npx: `#!/bin/sh
