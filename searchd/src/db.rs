@@ -58,6 +58,9 @@ fn url_config(body: &str, default_port: impl Fn() -> Result<u16>) -> Result<Conf
         match percent_decode_str(key).decode_utf8_lossy().as_ref() {
             "host" => host = (!value.is_empty()).then_some(value),
             "port" => port = (!value.is_empty()).then_some(pair),
+            "hostaddr" => bail!(
+                "hostaddr can send a snapshot to a different server from the site. Use host instead"
+            ),
             _ => rest.push(pair),
         }
     }
@@ -89,22 +92,24 @@ fn add_hosts(
     hosts: &str,
     default_port: impl Fn() -> Result<u16>,
 ) -> Result<()> {
-    for host in parsed.get_hosts() {
+    let query_port = !options.get_ports().is_empty();
+    let targets = parsed.get_hosts().iter().zip(parsed.get_ports());
+    for ((host, &port), address) in targets.zip(hosts.split(',')) {
         match host {
             Host::Tcp(name) => options.host(name),
-            Host::Unix(path) => options.host_path(path),
+            Host::Unix(path) if options.get_hosts().is_empty() => options.host_path(path),
+            Host::Unix(_) => continue,
         };
-    }
-    if !options.get_ports().is_empty() {
-        return Ok(());
-    }
-    for (host, &port) in hosts.split(',').zip(parsed.get_ports()) {
-        let port = if names_port(host) {
-            port
-        } else {
-            default_port()?
-        };
-        options.port(port);
+        if !query_port {
+            options.port(if names_port(address) {
+                port
+            } else {
+                default_port()?
+            });
+        }
+        if matches!(host, Host::Unix(_)) {
+            break;
+        }
     }
     Ok(())
 }
