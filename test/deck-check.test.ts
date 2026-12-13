@@ -205,6 +205,21 @@ describe("checking a deck", () => {
     ]);
   });
 
+  it("checks the current quantities and prices when the same deck comes back", async () => {
+    const list = deckOf([twoShock]);
+    const downtown = async () => {
+      const { cover } = await checked({}, database.db, list);
+      return cover.shops.find(({ shop }) => shop.slug === "test-downtown");
+    };
+    expect(await downtown()).toMatchObject({ covered: 1, pricedSubtotalCents: 100n });
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 2, shopPrice: "3.14" },
+    ]);
+    expect(await downtown()).toMatchObject({ covered: 2, pricedSubtotalCents: 628n });
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Firebolt") }]);
+    expect(await downtown()).toMatchObject({ covered: 0, pricedSubtotalCents: 0n });
+  });
+
   it("counts the optional boards only when the player includes them", async () => {
     expect(await shopsCovering({ include: new Set(["maybe"]) })).toEqual([
       "test-oklahoma-city 3",
@@ -358,12 +373,14 @@ function gatedAtStockRead(db: Db): Db {
           return (work: (tx: Db) => Promise<unknown>, config?: PgTransactionConfig) =>
             on.transaction((tx) => work(gating(tx)), config);
         }
-        if (key === "execute") {
-          return (query: SQL) => {
-            if (!dialect.sqlToQuery(query).sql.includes('"stock_line"')) return on.execute(query);
-            const gate = sql`(SELECT pg_advisory_xact_lock(${GATE}::bigint)) IS NOT NULL`;
-            return on.execute(sql`SELECT gated.* FROM (${query}) AS gated WHERE ${gate}`);
-          };
+        if (key === "select") {
+          return (fields: Record<string, SQL>) => ({
+            from(source: SQL) {
+              const query = on.select(fields).from(source);
+              if (!dialect.sqlToQuery(source).sql.includes('"stock_line"')) return query;
+              return query.where(sql`(SELECT pg_advisory_xact_lock(${GATE}::bigint)) IS NOT NULL`);
+            },
+          });
         }
         return Reflect.get(on, key, receiver);
       },

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
-import { isTimedOut, readsBefore, rows, type Db } from "@/db/query";
+import { isTimedOut, readsBefore, type Db } from "@/db/query";
 import { countedShopsJson, readCountedShops, type FoundShop } from "@/db/shops";
 import { cardsStockJson, stockArrivals, type NoStockYet } from "@/db/stock";
 import { readWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
@@ -62,16 +62,22 @@ export async function checkDeck(
     WHERE card_key IS NOT NULL)`;
   const stockJson = cardsStockJson(cardKeys, { area, most: mostStockLines });
   const shopsJson = countedShopsJson({ area });
+  const answer = sql`(WITH written AS MATERIALIZED (${written})
+    SELECT (SELECT COALESCE(json_agg(written ORDER BY place), '[]')::text FROM written) AS cards,
+      ${stockJson.json} AS stock, ${shopsJson} AS shops, ${stockArrivals.json} AS arrivals
+  ) AS answer`;
   try {
     const [found] = await read((tx) =>
-      rows<{ cards: string; stock: string; shops: string; arrivals: string }>(
-        tx,
-        sql`WITH written AS MATERIALIZED (${written})
-          SELECT (SELECT COALESCE(json_agg(written ORDER BY place), '[]')::text FROM written)
-              AS cards,
-            ${stockJson.json} AS stock, ${shopsJson} AS shops,
-            ${stockArrivals.json} AS arrivals`,
-      ),
+      tx
+        .select({
+          cards: sql<string>`cards`,
+          stock: sql<string>`stock`,
+          shops: sql<string>`shops`,
+          arrivals: sql<string>`arrivals`,
+        })
+        .from(answer)
+        .prepare()
+        .execute(),
     );
     const cards = readWrittenCards(found!.cards);
     const entries = counted.map((entry, place) => ({ entry, card: cards[place]! }));
