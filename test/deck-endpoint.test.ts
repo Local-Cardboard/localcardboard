@@ -822,13 +822,12 @@ describe("POST /api/deck with checks in progress", () => {
       Array.from({ length: 22 }, () => post(json({ list: LIST }), { db: earlier })),
     );
     const short = post(json({ list: LIST }), { timeLimitMs: 500 });
-    const next = post(json({ list: LIST }));
+    const next = Promise.allSettled([post(json({ list: LIST }), { db: earlier })]);
     try {
-      await vi.advanceTimersByTimeAsync(22 * 150);
+      await vi.advanceTimersByTimeAsync(23 * 150);
       expect((await short).body.refusal).toBe("busy");
-      expect((await next).status).toBe(200);
+      expect(await next).toEqual([{ status: "rejected", reason: new Error("held") }]);
     } finally {
-      await vi.runAllTimersAsync();
       vi.useRealTimers();
       await free();
       await done;
