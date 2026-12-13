@@ -18,8 +18,7 @@ Options:
   -h, --help         Show this help text.
 `;
 
-type TargetKind = "product" | "dev-tool" | "meta-no-product";
-type Verdict = "PURGE" | "TRIM" | "REVIEW" | "KEEP";
+type Verdict = "TRIM" | "REVIEW" | "KEEP";
 
 interface SlowTest {
   file: string;
@@ -30,8 +29,6 @@ interface SlowTest {
 interface StaticMetrics {
   lines: number;
   productImports: string[];
-  toolImports: string[];
-  targetKind: TargetKind;
   usesDb: boolean;
   subprocessCalls: number;
   realWaitSignals: number;
@@ -120,27 +117,6 @@ const DB_IDENTIFIERS = new Set([
   "resetTags",
   "hasRealPostgres",
 ]);
-
-const PRODUCT_TEST_HELPERS = new Set([
-  "./search-data",
-  "./search-set-data",
-  "./search-fixtures",
-  "./scryfall-fixtures",
-  "./tag-fixtures",
-  "./mtgjson-fixtures",
-  "./import-helpers",
-]);
-
-function classifyTarget(
-  productImports: string[],
-  toolImports: string[],
-  testHelperImports: string[],
-): TargetKind {
-  if (productImports.length > 0) return "product";
-  if (testHelperImports.some((spec) => PRODUCT_TEST_HELPERS.has(spec))) return "product";
-  if (toolImports.length > 0) return "dev-tool";
-  return "meta-no-product";
-}
 
 function analyzeStatic(file: string): StaticMetrics {
   const text = readFileSync(file, "utf8");
@@ -263,18 +239,11 @@ function analyzeStatic(file: string): StaticMetrics {
       (spec.startsWith("@/") && !spec.startsWith("@/tools/")) ||
       (spec.includes("/src/") && !spec.includes("/src/tools/")),
   );
-  const toolImports = imports.filter(
-    (spec) =>
-      spec.startsWith("@/tools/") || spec.includes("/src/tools/") || spec.includes("../.github/"),
-  );
-  const testHelperImports = imports.filter((spec) => spec.startsWith("./"));
-  if (testHelperImports.some((spec) => DB_HELPERS.has(spec))) usesDb = true;
+  if (imports.some((spec) => DB_HELPERS.has(spec))) usesDb = true;
 
   return {
     lines,
     productImports,
-    toolImports,
-    targetKind: classifyTarget(productImports, toolImports, testHelperImports),
     usesDb,
     subprocessCalls,
     realWaitSignals,
@@ -289,11 +258,6 @@ function analyzeStatic(file: string): StaticMetrics {
 function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics): AuditEntry {
   let score = 0;
   const reasons: string[] = [];
-
-  if (stat.targetKind !== "product") {
-    score += 45;
-    reasons.push(`non-product:${stat.targetKind}`);
-  }
 
   if (stat.emptyTestBodies > 0) {
     score += 25;
@@ -347,17 +311,14 @@ function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics):
     reasons.push(`skipped(${runtime.skippedCount}/${runtime.testCount})`);
   }
 
-  // A file exercising shipped product code is at most a TRIM candidate unless it has
-  // empty test bodies; timing/bloat flags mean optimize, not delete wholesale.
-  const cap = stat.targetKind === "product" && stat.emptyTestBodies === 0 ? 55 : 100;
-  const clamped = Math.min(cap, score);
+  // Each signal is a cost or a smell to fix inside the file. None shows that the file's
+  // checks are worth losing, so no score advises deleting it: TRIM is the strongest verdict.
   let verdict: Verdict;
-  if (clamped >= 60) verdict = "PURGE";
-  else if (clamped >= 30) verdict = "TRIM";
-  else if (clamped >= 15) verdict = "REVIEW";
+  if (score >= 30) verdict = "TRIM";
+  else if (score >= 15) verdict = "REVIEW";
   else verdict = "KEEP";
 
-  return { file, verdict, score: clamped, reasons, static: stat, runtime };
+  return { file, verdict, score, reasons, static: stat, runtime };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -452,7 +413,6 @@ function printReport(entries: AuditEntry[], totalTests: number): void {
   const totalMs = entries.reduce((sum, entry) => sum + entry.runtime.durationMs, 0);
   const dbFiles = entries.filter((entry) => entry.static.usesDb).length;
   const byVerdict = {
-    PURGE: entries.filter((entry) => entry.verdict === "PURGE"),
     TRIM: entries.filter((entry) => entry.verdict === "TRIM"),
     REVIEW: entries.filter((entry) => entry.verdict === "REVIEW"),
     KEEP: entries.filter((entry) => entry.verdict === "KEEP"),
