@@ -1,7 +1,7 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { foldAeLigature, marksAsRead } from "@/db/fold";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, mightGiveType } from "@/db/schema";
 import type { ColourValue } from "@/lib/search/colours";
 import { postgresPattern } from "@/lib/search/patterns";
 import { readValue } from "@/lib/search/read";
@@ -90,7 +90,10 @@ export const typeLineHas = (pattern: string): SQL => sql`${cardPrinting.typeLine
 const rulesTextGives = (types: string[]): SQL => {
   const pattern = typesGiven(types);
   const text = sql`array_to_string(${cardPrinting.faceTildeOracleText}, E'\\n')`;
-  return sql`(${text} LIKE '%~ is also a%' AND ${text} ~* ${pattern})`;
+  return sql`${cardPrinting.scryfallId} = ANY(ARRAY(
+    SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}
+    WHERE ${mightGiveType(cardPrinting)} AND ${text} ~* ${pattern}
+  ))`;
 };
 
 export const hasType = (types: string[]): SQL => {

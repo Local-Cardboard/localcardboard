@@ -38,7 +38,7 @@ function typeCondition(term: Term): SQL {
   const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
   const types = typesFoundBy(type);
   const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
-  return sql`(CASE WHEN ${known} THEN ${hasType(types)} ELSE ${inside} END)`;
+  return sql`((NOT ${known} AND ${inside}) OR (${known} AND ${hasType(types)}))`;
 }
 
 // `o:` and `fo:` match inside one face's rules text, `o:` without reminder text and `fo:`
