@@ -45,12 +45,13 @@ function edit(path: string) {
   git("commit", "-qm", path);
 }
 
-function checks(base = "HEAD^") {
+function checks(base = "HEAD^", head = "HEAD") {
   const output = join(cwd, "outputs");
   writeFileSync(output, "");
   execFileSync("bash", ["-ec", script], {
     cwd,
-    env: { ...env, BASE: base, GITHUB_SHA: "HEAD", GITHUB_OUTPUT: output, RUNNER_TEMP: cwd },
+    stdio: "pipe",
+    env: { ...env, BASE: base, GITHUB_SHA: head, GITHUB_OUTPUT: output, RUNNER_TEMP: cwd },
   });
   return read(output)
     .trim()
@@ -115,4 +116,8 @@ it.each([
 
 it.each(["", "0".repeat(40)])("runs all checks with missing base '%s'", (base) => {
   expect(checks(base)).toEqual(all);
+});
+
+it("fails the step when Git cannot read the commit under test", () => {
+  expect(() => checks("HEAD", "0".repeat(40))).toThrow();
 });
