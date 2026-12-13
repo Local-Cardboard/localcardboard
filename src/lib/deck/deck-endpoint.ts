@@ -63,7 +63,7 @@ function deckAccess(client: string | undefined, signal: AbortSignal, budget = DE
     }
   }
 
-  return { clientFull, mustWait: line.full(SLOTS), inSlot };
+  return { clientFull, mustWait: () => line.full(SLOTS), inSlot };
 }
 
 const deckRequest = z.strictObject({
@@ -120,10 +120,13 @@ async function readJsonBody(request: Request): Promise<Body> {
   }
 }
 
-const answer = (status: number, body: unknown, late = false): Answer => ({
-  response: Response.json(body, { status, headers: { "Cache-Control": "no-store" } }),
-  late,
-});
+function jsonAnswer(status: number, text: string, late = false): Answer {
+  const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
+  return { response: new Response(text, { status, headers }), late };
+}
+
+const answer = (status: number, body: object, late = false) =>
+  jsonAnswer(status, JSON.stringify(body), late);
 
 const badRequest = (message: string) => answer(400, { refusal: "bad-request", message });
 
@@ -195,6 +198,27 @@ export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true 
   };
 }
 
+interface WaitingPaste {
+  close(): void;
+  json?: string;
+}
+
+const waitingPastes = new WeakMap<Db, Map<string, WaitingPaste>>();
+
+function joinWaitingPastes(db: Db, key: string) {
+  let waiting = waitingPastes.get(db);
+  if (!waiting) waitingPastes.set(db, (waiting = new Map()));
+  const existing = waiting.get(key);
+  if (existing) return existing;
+  const group: WaitingPaste = {
+    close() {
+      if (waiting.get(key) === group) waiting.delete(key);
+    },
+  };
+  waiting.set(key, group);
+  return group;
+}
+
 export async function answerDeck(
   dbFor: (pool: "deck" | "moxfield") => Db,
   request: Request,
@@ -209,7 +233,7 @@ export async function answerDeck(
   // takes the site's one thread, which the shop link needs too (decision 164).
   const access = deckAccess(client, request.signal, timeLimitMs);
   if (access.clientFull()) return busyAnswer();
-  if (access.mustWait && !(await access.inSlot(() => true))) return busyAnswer();
+  if (access.mustWait() && !(await access.inSlot(() => true))) return busyAnswer();
   const body = await readJsonBody(request);
   if (body.kind === "left") {
     // 499 is the status nginx logs for a client that closed its request. It is
@@ -242,19 +266,31 @@ export async function answerDeck(
   } else {
     return badRequest("The deck check's body holds either a list or a link");
   }
-  const include = new Set(asked.data.include);
-  const check = await access.inSlot((timeLeftMs) =>
-    checkDeck(dbFor("deck"), deck, {
-      include,
-      mode,
-      area,
-      timeLimitMs: timeLeftMs,
-    }),
-  );
-  if (!check) return busyAnswer();
-  if (!check.ok) {
-    const message = "The deck check took longer than its time limit";
-    return answer(503, { refusal: check.refusal, message }, true);
+  const db = dbFor("deck");
+  const group =
+    list !== undefined && access.mustWait()
+      ? joinWaitingPastes(db, JSON.stringify(asked.data))
+      : undefined;
+  try {
+    const checked = await access.inSlot(async (timeLeftMs) => {
+      group?.close();
+      if (group?.json) return jsonAnswer(200, group.json);
+      const check = await checkDeck(db, deck, {
+        include: new Set(asked.data.include),
+        mode,
+        area,
+        timeLimitMs: timeLeftMs,
+      });
+      if (!check.ok) {
+        const message = "The deck check took longer than its time limit";
+        return answer(503, { refusal: check.refusal, message }, true);
+      }
+      const text = JSON.stringify(deckAnswer(deck, check));
+      if (group) group.json = text;
+      return jsonAnswer(200, text);
+    });
+    return checked ?? busyAnswer();
+  } finally {
+    group?.close();
   }
-  return answer(200, deckAnswer(deck, check));
 }
