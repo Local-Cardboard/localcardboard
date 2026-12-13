@@ -272,19 +272,16 @@ start_site() {
   [ ${#setting_names[@]} -eq 0 ] || say "           with ${setting_names[*]} set for this start only"
 }
 
-# A hash of every path and its content that the production build reads, so an edit, a new
-# file or a removed one changes it, committed or not.
 build_inputs() {
-  local input inputs=()
-  for input in src next.config.ts tsconfig.json package.json bun.lock; do
+  local input inputs=(src)
+  for input in data/hidden-tags.json data/land-lists.json next.config.ts tsconfig.json package.json bun.lock; do
     [ ! -e "$ROOT/$input" ] || inputs+=("$input")
   done
   (cd "$ROOT" && find "${inputs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |
     sha256sum | cut -c1-64
 }
 
-# Why .next can't serve this checkout's source, or nothing when it can. Next names each
-# build at random, so another build in .next, by hand or by a bench, has another name.
+# Next assigns each build a random ID, including builds made outside this script.
 stale_build() {
   local id
   id=$(cat "$ROOT/.next/BUILD_ID" 2>/dev/null) || true
@@ -293,7 +290,7 @@ stale_build() {
   elif [ "$id" != "$(state BUILD_ID)" ]; then
     echo "the build in .next isn't the one 'web prod' made for this run"
   elif [ "$(state BUILD_INPUTS)" != "$(build_inputs)" ]; then
-    echo "a file under src, or the build's settings, changed, appeared or went away after the build"
+    echo "the source, bundled search data or build settings changed"
   fi
 }
 

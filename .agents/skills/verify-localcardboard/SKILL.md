@@ -46,10 +46,10 @@ Choose a [feature recipe](features/README.md). Use `$V search` for searches, `$V
 Use the production site for HTTP checks and timings. Read the URL again after each restart. Use Bash and jq for the recipes. Use `curl -q` to ignore local settings such as following redirects. The dev site compiles on the first request and runs slower code.
 
 - `$V web prod` builds every time it runs. The build's output goes to `build.log` in the run folder.
-- `web prod` records the build's name and a hash of `src` and the build settings. After any change there, committed or not, doctor and `$V web status` say `STALE` and exit 1, and `web start prod` refuses the build. They do the same for a build that `web prod` didn't make in this run. Run `$V web prod` again. The dev site recompiles, so it is never stale.
+- `web prod` records the build ID and a hash of `src`, the hidden tags, land lists and build settings. If any change, even without a commit, `doctor` and `web status` say `STALE` and exit 1. An unknown build ID gives the same warning. `web start prod` refuses a stale build. Run `$V web prod` to rebuild. The dev site recompiles on demand.
 - Both kinds of site write to `web.log` in the run folder, and each start empties it first.
 - A restart keeps the run's port while it is free. Otherwise the command prints the new one.
-- `$V web prod` and `npm run bench:suggest` both rewrite the checkout's `.next`. Run `$V web stop` before the bench, and `$V web prod` again after it. Doctor says `STALE` until you do.
+- `$V web prod` and `npm run bench:suggest` both rewrite the checkout's `.next`. Run `$V web stop` before the bench, and `$V web prod` again after it.
 - `web start` passes each `NAME=value` pair to the site's process and nowhere else, so a value can be a secret. The state file, the doctor line, the command's output and the evidence hold its name only. The next start drops the pairs.
 - A start with pairs counts as up once the port answers with any status, since a broken setting may answer 500 on purpose. A plain start waits for `/api/suggest?q=` to answer 200.
 
