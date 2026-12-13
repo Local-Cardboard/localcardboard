@@ -70,7 +70,7 @@ FirstPublication: date once through the confirmed revision	drizzle/2026121205080
 FirstPublication: require a different valid generation	drizzle/20261212050803_import_publication/migration.sql	AFTER UPDATE OF published_revision ON search_publication FOR EACH ROW WHEN (NEW.generation IS DISTINCT FROM OLD.generation AND NEW.generation ~ '^[0-9a-f]{64}$') EXECUTE FUNCTION date_published_imports();
 ReadPublication: require the latest revision	src/db/search/daemon-client.ts	tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision))
 ReadPublication: bypass without a daemon or in a transaction	src/db/search/daemon-client.ts	if (!settings || is(db, PgAsyncTransaction)) return undefined;
-ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); const attempt = (socket: string) => ask(daemonAt(socket), settings.fallback === "postgres", generation);
+ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); const attempt = (reader: SearchDaemon) => ask(reader, settings.fallback === "postgres", generation);
 UseTables: pass the expected generation	src/db/search/daemon-search.ts	new Query(tables, send, hiddenTags, request.area).run(request), reserveFallback, generation,
 DaemonCall: carry gen on the wire	src/db/search/daemon-client.ts	...(generation !== undefined && { gen: generation })
 DaemonCall: suggest	src/db/search/suggest.ts	suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text)
@@ -86,4 +86,4 @@ FallbackPolicy: valid settings	src/lib/env.ts	const SEARCH_FALLBACKS = ["postgre
 FallbackPolicy: default	src/lib/env.ts	(name) => name === (env.LCB_SEARCH_FALLBACK || "postgres")
 ChooseStandby: require the published generation on the reader and on disk	src/db/publish-search.ts	published && primary !== published && (await ping(standby)) === published && checkedGeneration(target.binary, target.out) === published
 RestartStandby: reload its own file	src/db/publish-search.ts	daemonGeneration(socket, { op: "reload" }, READER_PROBE_MS)
-StandbyCall: send the same generation	src/db/search/daemon-client.ts	withStandby(first, () => attempt(standby), deadline)
+StandbyCall: send the same generation	src/db/search/daemon-client.ts	const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) }); const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);

@@ -16,8 +16,9 @@ const MOST_ATTEMPTS = 3;
 const TABLES_TIME_LIMIT_MS = 5_000;
 
 const WARN_EVERY_MS = 60_000;
-const PRIMARY_HEAD_START_MS = 50;
-const primaryStillRunning = new Error("primary still answering");
+const HEAD_START_MS = 50;
+const TRY_PRIMARY_AGAIN_MS = 1_000;
+const stillWaiting = new Error("first reader still answering");
 
 export interface Tables {
   meta: Meta;
@@ -211,11 +212,11 @@ export async function throughDaemon<T extends object>(
     const generation = await publishedGeneration(db, deadline);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
-    const attempt = (socket: string) =>
-      ask(daemonAt(socket), settings.fallback === "postgres", generation);
-    const first = attempt(settings.socket);
-    const { standby } = settings;
-    return await (standby ? withStandby(first, () => attempt(standby), deadline) : first);
+    const attempt = (reader: SearchDaemon) =>
+      ask(reader, settings.fallback === "postgres", generation);
+    const primary = daemonAt(settings.socket);
+    if (!settings.standby) return await attempt(primary);
+    return await readPair(primary, daemonAt(settings.standby), attempt, deadline);
   } catch (error) {
     if (isTimedOut(error)) throw error;
     const reason = readingPublication
@@ -230,24 +231,46 @@ export async function throughDaemon<T extends object>(
   }
 }
 
-async function withStandby<T>(primary: Promise<T>, start: () => Promise<T>, deadline: number) {
-  const wait = Math.min(PRIMARY_HEAD_START_MS, (deadline - performance.now()) / 4);
-  if (wait <= 0) return primary;
+const preferStandbyUntil = new WeakMap<SearchDaemon, number>();
+
+async function readPair<T>(
+  primary: SearchDaemon,
+  standby: SearchDaemon,
+  attempt: (reader: SearchDaemon) => Promise<T>,
+  deadline: number,
+) {
+  const preferStandby = performance.now() < (preferStandbyUntil.get(primary) ?? 0);
+  const first = preferStandby ? standby : primary;
+  const second = preferStandby ? primary : standby;
+  const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) });
+  const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
+  if (reader !== first) {
+    if (reader === standby)
+      preferStandbyUntil.set(primary, performance.now() + TRY_PRIMARY_AGAIN_MS);
+    else preferStandbyUntil.delete(primary);
+  }
+  return answer;
+}
+
+async function firstAnswer<T>(first: Promise<T>, start: () => Promise<T>, deadline: number) {
+  const wait = Math.min(HEAD_START_MS, (deadline - performance.now()) / 4);
+  if (wait <= 0) return first;
   try {
-    return await within(primary, wait, () => primaryStillRunning);
+    return await within(first, wait, () => stillWaiting);
   } catch (error) {
-    if (error !== primaryStillRunning) {
-      if (isTimedOut(error) || performance.now() >= deadline) throw error;
-      return start();
-    }
-    if (performance.now() >= deadline) return primary;
+    if (isTimedOut(error)) throw error;
+    if (performance.now() >= deadline) return first;
   }
 
   try {
-    return await Promise.any([primary, start()]);
+    return await Promise.any([first, start()]);
   } catch (error) {
     if (!(error instanceof AggregateError)) throw error;
-    throw error.errors.find(isTimedOut) ?? error.errors[1];
+    throw (
+      error.errors.find(isTimedOut) ??
+      error.errors.find((cause) => cause instanceof StaleGeneration) ??
+      error.errors[1]
+    );
   }
 }
 
