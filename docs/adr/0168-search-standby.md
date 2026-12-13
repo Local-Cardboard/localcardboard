@@ -33,6 +33,8 @@ We disconnected both readers on the same two-CPU box. Two runs of 2,400 searches
 
 Mixing 1,800 different names with 600 searches using eight filters exposed another wait. The last Postgres search used to release up to 24 places. When both readers were down, only four could get through. Some of the others went to the back of the line. Now a Postgres search releases places at the Postgres limit. A successful daemon read can open the line back up.
 
-The first run of that mix finished 525 out of 2,400. Grouping alone finished 2,188. With both changes, two runs finished all 4,800. Median waits were 2.44 and 2.54 seconds. All 200 visits counted. One run of 2,400 different names without the filters also passed, both before and after. Grouping cannot help when every search needs a different expensive read. The limits above still apply.
+The first run of that mix finished 525 out of 2,400. Grouping alone finished 2,188. With both changes, two runs finished all 4,800. Median waits were 2.44 and 2.54 seconds. All 200 visits counted. In a third run during other work on the host, 2,300 finished and 100 got busy. Every completed page matched the healthy site.
+
+One run of 2,400 different names without the filters also passed, both before and after. Grouping cannot help when every search needs a different expensive read. The limits above still apply.
 
 Use the [standby rehearsal](../agents/server.md#check-the-search-standby) after changing the readers, publication or admission limits.
