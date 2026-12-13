@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -531,6 +532,26 @@ describe.skipIf(daemonAvailability.skip)(
         await withSilentDaemon(TABLES_REPLY, async () => {
           expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
         });
+      });
+
+      it("keeps searches in the same request while a short stock change is published", async () => {
+        const current = running.checkedGeneration();
+        const approve = async () => {
+          await delay(100);
+          await database.db.execute(sql`
+            UPDATE search_publication SET published_revision = revision, generation = ${current}`);
+        };
+        await verified(database, "de".repeat(32));
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        const searches = Array.from({ length: 36 }, () =>
+          answerSearch(database.db, new Request("http://localhost/api/search?q=sol%20ring")),
+        );
+        const [answers] = await Promise.all([Promise.allSettled(searches), approve()]);
+        for (const result of answers) {
+          if (result.status === "rejected") throw result.reason;
+          expect(result.value.response.status).toBe(200);
+          expect(await result.value.response.json()).toMatchObject({ ok: true, total: 1 });
+        }
       });
 
       it("never uses a warm standby after the publication changes", async () => {
