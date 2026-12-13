@@ -165,6 +165,56 @@ it("reads a spelling once for players waiting together and again for the next pl
   }
 });
 
+it("starts a fresh lookup once the previous player has read the names", async () => {
+  const db = database.db;
+  const transaction = db.transaction.bind(db);
+  const ask = () => get(typed("lightnig bolt"));
+  let next: ReturnType<typeof ask> | undefined;
+  const reads = vi.spyOn(db, "transaction").mockImplementationOnce((read) =>
+    transaction(async (tx) => {
+      const answer = await read(tx);
+      next = ask();
+      return answer;
+    }),
+  );
+  try {
+    const firstAnswer = await ask();
+    expect(await next).toEqual(firstAnswer);
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it("clears a waiting spelling if Postgres cannot start the read", async () => {
+  const reads = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(new Error("offline"));
+  const ask = () => get(typed("lightnig bolt"));
+  try {
+    const replies = await Promise.allSettled([ask(), ask()]);
+    expect(replies.map((reply) => reply.status)).toEqual(["rejected", "rejected"]);
+    expect(first((await ask()).body)?.name).toBe("Lightning Bolt");
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it("replaces one lost read for everyone waiting for the same name", async () => {
+  const lost = Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
+  const reads = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(lost);
+  const ask = () => get(typed("lightnig bolt"));
+  try {
+    const answers = await Promise.all([ask(), ask(), ask()]);
+    expect(reads).toHaveBeenCalledTimes(2);
+    for (const answer of answers) expect(first(answer.body)?.name).toBe("Lightning Bolt");
+    reads.mockRejectedValue(lost);
+    await expect(ask()).rejects.toThrow("closed");
+    expect(reads).toHaveBeenCalledTimes(4);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
 // PGlite doesn't enforce statement timeouts.
 describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
   async function whileHeld<T>(statement: string, work: () => Promise<T>): Promise<T> {

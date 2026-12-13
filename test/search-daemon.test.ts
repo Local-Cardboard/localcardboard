@@ -215,6 +215,18 @@ describe("when neither reader answers", () => {
     );
   });
 
+  it("uses the rest of a suggestion's time after a reader runs out of its share", async () => {
+    await withSilentDaemon(
+      undefined,
+      async () => {
+        const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+        expect(answer.caching).toBe("public, max-age=3600");
+        expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+      },
+      { suggest: { ok: false, timedOut: true } },
+    );
+  });
+
   it("spends no time checking a silent reader on a short request", async () => {
     await withSilentDaemon(undefined, async (received) => {
       expect(await suggestFromDaemon(database.db, "sol", performance.now() + 280)).toBeUndefined();
