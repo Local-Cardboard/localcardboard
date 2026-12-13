@@ -444,6 +444,7 @@ dependencies = [
  "memchr",
  "memmap2",
  "mio",
+ "percent-encoding",
  "postgres",
  "regex",
  "serde",

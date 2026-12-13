@@ -16,7 +16,9 @@ Each checkout has a run of its own, named for the checkout's whole path, so chec
 
 ## Launch
 
-Launch needs Postgres on `/var/run/postgresql` with the `localcardboard` development database and `bun install --frozen-lockfile` done. The daemon needs `cargo`. The site needs Linux `ss` from iproute2.
+Run `bun install --frozen-lockfile` first. Launch normally copies the `localcardboard` development database from Postgres on `/var/run/postgresql`, port 5432. To use a private Postgres server, export its socket directory as `PGHOST` and its port as `PGPORT`. Keep both set through cleanup so the site, the snapshot builder and the database commands all use the same server.
+
+The daemon needs `cargo`. The site needs Linux `ss` from iproute2.
 
 ```sh
 $V launch --daemon --web
