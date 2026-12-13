@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const HOOK = fileURLToPath(new URL("../src/tools/pre-push.ts", import.meta.url));
 const NO_COMMIT = "0".repeat(40);
@@ -75,7 +75,7 @@ function codeChecks(...formatted: string[]): string[] {
   ].sort();
 }
 
-beforeEach(() => {
+beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "lcb-pre-push-"));
   checkout = join(dir, "checkout");
   log = join(dir, "tools.log");
@@ -103,10 +103,13 @@ beforeEach(() => {
   git("commit", "-qm", "start");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-  git("checkout", "-qb", "feature");
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+beforeEach(() => {
+  git("switch", "--discard-changes", "-C", "feature", "main");
+});
+
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the pre-push hook", () => {
   it.each([
