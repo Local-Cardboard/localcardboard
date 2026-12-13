@@ -1,9 +1,10 @@
-import type { Db } from "@/db/query";
+import { causeWithCode, DeadlineExceeded, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
+import { within } from "./daemon-connection";
 import {
   lastPage,
   searchWithTimeLimit,
@@ -11,6 +12,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from "./engine";
+import { timedOut } from "./refusals";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -68,25 +70,57 @@ export async function answerSearch(
   }
 }
 
-async function lookUp(db: Db, asked: SearchRequest, deadline: number) {
+function lostConnection(error: unknown) {
+  return ["57P01", "CONNECTION_CLOSED", "ECONNRESET", "EPIPE"].some((code) =>
+    causeWithCode(error, code),
+  );
+}
+
+async function lookUp(db: Db, asked: SearchRequest, deadline: number, shared = false) {
   let postgres = false;
-  try {
-    return await searchWithTimeLimit(db, asked, deadline - performance.now(), () => {
+  const read = () =>
+    searchWithTimeLimit(db, asked, deadline - performance.now(), () => {
+      if (postgres) return undefined;
       if (slots.postgres >= POSTGRES_SLOTS) return "full" as const;
       slots.postgres++;
       postgres = true;
       return undefined;
     });
+  try {
+    return await read();
+  } catch (error) {
+    if (!shared || !lostConnection(error) || performance.now() >= deadline) throw error;
+    return await read();
   } finally {
     slots.line.release(activeLimit());
     if (postgres) slots.postgres--;
   }
 }
 
+interface SharedRead {
+  deadline: number;
+  result: Promise<SearchResult | "full">;
+}
+
+async function answerBy(read: SharedRead, deadline: number) {
+  if (deadline === read.deadline) return read.result;
+  try {
+    const result = await within(
+      read.result,
+      Math.ceil(deadline - performance.now()),
+      () => new DeadlineExceeded(),
+    );
+    return performance.now() >= deadline ? timedOut([]) : result;
+  } catch (error) {
+    if (error instanceof DeadlineExceeded) return timedOut([]);
+    throw error;
+  }
+}
+
 interface WaitingSearch {
   started: AbortController;
-  waiting: number;
-  result?: Promise<SearchResult | "full">;
+  waiting: Set<{ deadline: number }>;
+  read?: SharedRead;
 }
 
 const waiting = new WeakMap<Db, Map<string, WaitingSearch>>();
@@ -102,26 +136,34 @@ async function waitForSearch(
   let searches = waiting.get(db);
   if (!searches) waiting.set(db, (searches = new Map()));
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
+  const caller = { deadline: started + timeLimitMs };
   const key = JSON.stringify([asked, timeLimitMs]);
-  const batch: WaitingSearch = searches.get(key) ?? { started: new AbortController(), waiting: 0 };
+  const batch: WaitingSearch = searches.get(key) ?? {
+    started: new AbortController(),
+    waiting: new Set(),
+  };
   const place = slots.line.wait(AbortSignal.any([signal, batch.started.signal]), until);
   if (!place) return "busy";
   searches.set(key, batch);
-  batch.waiting++;
+  batch.waiting.add(caller);
   const admitted = await place;
-  batch.waiting--;
-  if (batch.result) {
+  batch.waiting.delete(caller);
+  if (batch.read) {
     if (admitted) slots.line.release(activeLimit());
-    return signal.aborted || performance.now() >= until ? "busy" : batch.result;
-  }
-  if (!admitted) {
-    if (!batch.waiting) searches.delete(key);
+    if (signal.aborted || performance.now() >= until) return "busy";
+  } else if (!admitted) {
+    if (!batch.waiting.size) searches.delete(key);
     return "busy";
+  } else {
+    searches.delete(key);
+    const deadline = Math.max(
+      caller.deadline,
+      ...Array.from(batch.waiting, (other) => other.deadline),
+    );
+    batch.read = { deadline, result: lookUp(db, asked, deadline, batch.waiting.size > 0) };
+    batch.started.abort();
   }
-  searches.delete(key);
-  batch.result = lookUp(db, asked, started + timeLimitMs);
-  batch.started.abort();
-  return batch.result;
+  return answerBy(batch.read, caller.deadline);
 }
 
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {
