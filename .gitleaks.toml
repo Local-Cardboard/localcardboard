@@ -74,6 +74,16 @@ regexTarget = "match"
 regexes = ['''^postgresql://shop:hunter2@$''']
 paths = ['''^test/error-message\.test\.ts$''']
 
+[[rules.allowlists]]
+description = "The outage tests use two unreachable local addresses to check that search logs omit the test password."
+condition = "AND"
+regexTarget = "line"
+regexes = [
+  '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private\?host=/nonexistent",$''',
+  '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@127\.0\.0\.1:1/lcb_private",$''',
+]
+paths = ['''^test/search-outage\.test\.ts$''']
+
 # No entry for postgres://localcardboard:x@, which test/search-stock.test.ts held until b5ecacf:
 # gitleaks' own allowlist already passes a password that is one letter, or one letter repeated.
 
@@ -104,3 +114,13 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 regexes = ['''^076f934b-a244-45f1-bcb3-7c5e882e9911$''']
 paths = ['''^test/scryfall-fixtures\.ts$''']
+
+[[allowlists]]
+description = "Lightning Bolt's public Oracle ID appears as a card key in the API guide and these tests."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^4457ed35-7c10-48c8-9776-456485fdf070$''']
+paths = [
+  '''^docs/api/cards\.md$''',
+  '''^test/(card-details|card-endpoint|card-offer|card-stock|pools)\.test\.ts$''',
+]
