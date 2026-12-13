@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import ts from "typescript";
 
@@ -13,7 +13,7 @@ Audits test/**/*.test.{ts,tsx} for timing bottlenecks, flakiness risks, and stat
 
 Options:
   --static-only      Skip running Vitest; score static AST signals only.
-  --timings <path>   Read an existing Vitest JSON report instead of running Vitest.
+  --timings <path>   Read a Vitest JSON report saved in this checkout instead of running Vitest.
   --json <path>      Write the full machine-readable audit report to <path>.
   -h, --help         Show this help text.
 `;
@@ -70,18 +70,21 @@ interface VitestAssertion {
 
 interface VitestFileResult {
   name: string;
+  status: string;
+  message?: string;
   startTime: number;
   endTime: number;
   assertionResults: VitestAssertion[];
 }
 
 interface VitestReport {
+  success: boolean;
   numTotalTests: number;
-  numPassedTests: number;
-  numFailedTests: number;
-  numPendingTests: number;
   testResults: VitestFileResult[];
 }
+
+// A report the audit can't trust: it says why and how to get one it can.
+class AuditRefusal extends Error {}
 
 const SUBPROCESS_CALLEES = new Set([
   "execFile",
@@ -357,6 +360,66 @@ function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics):
   return { file, verdict, score: clamped, reasons, static: stat, runtime };
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+// Checks only the fields the audit reads, so a report cut short or from another tool is
+// refused instead of read as zero tests.
+function reportProblem(report: unknown): string | undefined {
+  if (!isRecord(report)) return "it is not a JSON object";
+  if (typeof report.success !== "boolean") return "success is not true or false";
+  if (!isNumber(report.numTotalTests)) return "numTotalTests is not a number";
+  if (!Array.isArray(report.testResults)) return "testResults is not a list";
+  for (const [index, file] of report.testResults.entries()) {
+    const where = `testResults[${index}]`;
+    if (!isRecord(file)) return `${where} is not an object`;
+    if (typeof file.name !== "string" || !isAbsolute(file.name)) {
+      return `${where}.name is not an absolute path`;
+    }
+    if (!isNumber(file.startTime) || !isNumber(file.endTime) || file.endTime < file.startTime) {
+      return `${file.name} has no start and end time`;
+    }
+    if (typeof file.status !== "string") return `${file.name} has no status`;
+    if (file.message !== undefined && typeof file.message !== "string") {
+      return `${file.name} has a message that is not text`;
+    }
+    if (!Array.isArray(file.assertionResults)) return `${file.name} has no list of tests`;
+    for (const test of file.assertionResults) {
+      if (!isRecord(test) || typeof test.status !== "string") {
+        return `${file.name} has a test with no status`;
+      }
+      const duration = test.duration ?? 0;
+      if (!isNumber(duration) || duration < 0) return `${file.name} has a test with a bad duration`;
+    }
+  }
+  return undefined;
+}
+
+function readReport(path: string): VitestReport {
+  let report: unknown;
+  let problem: string | undefined;
+  try {
+    report = JSON.parse(readFileSync(path, "utf8"));
+    problem = reportProblem(report);
+  } catch (error) {
+    problem = error instanceof Error ? error.message : String(error);
+  }
+  if (problem !== undefined) {
+    throw new AuditRefusal(
+      `${path} is not a Vitest JSON report: ${problem}. Save one with vitest run --reporter=json --outputFile=<path>, or run the audit without --timings.`,
+    );
+  }
+  return report as VitestReport;
+}
+
+function fileFailure(file: string, message: string, failedTests: number): string {
+  const parts = [message.split("\n")[0]!.trim()].filter(Boolean);
+  if (failedTests > 0) parts.push(`${failedTests} failed test${failedTests === 1 ? "" : "s"}`);
+  return `${file}: ${parts.length > 0 ? parts.join("; ") : "failed"}`;
+}
+
 function runVitestTimings(): {
   report: VitestReport;
   exitStatus: number;
@@ -375,11 +438,10 @@ function runVitestTimings(): {
   );
   if (!existsSync(jsonPath)) {
     rmSync(workDir, { recursive: true, force: true });
-    throw new Error(`Vitest did not produce a JSON report (exit ${String(result.status)}).`);
+    throw new AuditRefusal(`Vitest did not produce a JSON report (exit ${String(result.status)}).`);
   }
-  const report = JSON.parse(readFileSync(jsonPath, "utf8")) as VitestReport;
   return {
-    report,
+    report: readReport(jsonPath),
     exitStatus: result.status ?? 1,
     cleanup: () => rmSync(workDir, { recursive: true, force: true }),
   };
@@ -454,7 +516,7 @@ let cleanup: (() => void) | undefined;
 
 try {
   if (values.timings) {
-    vitestReport = JSON.parse(readFileSync(values.timings, "utf8")) as VitestReport;
+    vitestReport = readReport(values.timings);
   } else if (!values["static-only"]) {
     const run = runVitestTimings();
     vitestReport = run.report;
@@ -463,9 +525,16 @@ try {
   }
 
   const runtimeByFile = new Map<string, RuntimeMetrics>();
+  const failures: string[] = [];
   if (vitestReport) {
+    const knownFiles = new Set(testFiles);
+    const unknownFiles: string[] = [];
     for (const result of vitestReport.testResults) {
       const rel = relative(ROOT, result.name).replaceAll("\\", "/");
+      if (!knownFiles.has(rel)) {
+        unknownFiles.push(result.name);
+        continue;
+      }
       const durationMs = Math.max(0, Math.round(result.endTime - result.startTime));
       const assertions = result.assertionResults;
       let passedCount = 0;
@@ -496,7 +565,21 @@ try {
         slowestTestMs,
         slowTests,
       });
+      if (result.status === "failed") {
+        failures.push(fileFailure(rel, result.message ?? "", failedCount));
+      }
     }
+    if (unknownFiles.length > 0) {
+      throw new AuditRefusal(
+        `${values.timings ?? "Vitest's report"} times ${unknownFiles.length} test file(s) this checkout does not have, such as ${unknownFiles[0]}. It may come from another checkout, or the files moved since it was saved. Run the audit in the checkout that saved it, or run it without --timings to time this checkout.`,
+      );
+    }
+    if (failures.length === 0 && !vitestReport.success) {
+      failures.push("Vitest marked the run failed without naming a failed test file.");
+    }
+  }
+  if (failures.length === 0 && vitestExitStatus !== 0) {
+    failures.push(`Vitest exited with status ${vitestExitStatus}.`);
   }
 
   const emptyRuntime: RuntimeMetrics = {
@@ -517,14 +600,22 @@ try {
   if (values.json) {
     writeFileSync(
       values.json,
-      JSON.stringify({ totalFiles: entries.length, totalTests, entries }, null, 2),
+      JSON.stringify({ totalFiles: entries.length, totalTests, failures, entries }, null, 2),
     );
   }
   printReport(entries, totalTests);
 
-  if (vitestExitStatus !== 0 || (vitestReport?.numFailedTests ?? 0) > 0) {
+  if (failures.length > 0) {
+    const lines = failures.map((failure) => `  ${failure}`);
+    console.error(
+      `\nVitest reported a failed run. Fix it and audit again before trusting these timings:\n${lines.join("\n")}`,
+    );
     process.exitCode = 1;
   }
+} catch (error) {
+  if (!(error instanceof AuditRefusal)) throw error;
+  console.error(error.message);
+  process.exitCode = 1;
 } finally {
   cleanup?.();
 }
