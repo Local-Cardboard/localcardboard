@@ -55,9 +55,9 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 
 | Config | What it explores | Distinct states |
 | --- | --- | ---: |
-| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and a stock update write one path. | 34,163,545 |
-| `Paths.cfg` | One search across installs, path changes, missing files and owner reloads. | 5,605,395 |
-| `Mint.cfg` | Two builds and one stock update at two paths. No searches. | 693,153 |
+| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and a stock update write one path. | 37,516,821 |
+| `Paths.cfg` | One search across installs, path changes, missing files and owner reloads. | 5,676,213 |
+| `Mint.cfg` | Two builds and one stock update at two paths. No searches. | 716,937 |
 | `Publication.cfg` | Two changes, two publication attempts and one request with either fallback setting. | 118,940 |
 
 Allow several minutes on 16 threads. Use `LCB_VERIFY_CACHE` to choose another cache.
@@ -215,7 +215,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 13, 2026. Checked product code at `cea9384ceaf432d4c1677151163b3da89bb9d6b7`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 13, 2026. Checked product code at `c1246c9fd066296057b08dfd52c316b2a4af7e51`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 15 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 
