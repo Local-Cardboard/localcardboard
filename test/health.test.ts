@@ -251,6 +251,34 @@ describe("GET /api/health", () => {
     }
   });
 
+  it("answers 503 with searches unavailable when Postgres is down and the fallback is invalid", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "of");
+    const nowhere = withNowherePool();
+    try {
+      await withStandInDaemon(true, async () => {
+        const health = createHealth({
+          checks: [postgresCheck(() => nowhere.db), daemonCheck(() => nowhere.db)],
+          wait: never,
+        });
+        expect(await read(health)).toEqual({
+          status: 503,
+          caching: "no-store",
+          body: {
+            ok: false,
+            searches: "unavailable",
+            checks: [
+              { name: "postgres", status: "failed" },
+              { name: "daemon", status: "failed" },
+            ],
+          },
+          late: false,
+        });
+      });
+    } finally {
+      await nowhere.close();
+    }
+  });
+
   it("reports a reachable daemon as stale while the publication read is blocked", async () => {
     await withStandInDaemon(true, async () => {
       const pool = heldPool();
