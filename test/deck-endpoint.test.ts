@@ -790,6 +790,55 @@ describe("POST /api/deck with checks in progress", () => {
     return { pool, free };
   }
 
+  it("checks a paste when a place opens just after the player sends it", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const asked = request(json({ list: LIST }));
+    const next = answerDeck(() => database.db, asked);
+    const readEarly = asked.bodyUsed;
+    await free();
+    expect(readEarly).toBe(false);
+    const { response } = await next;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ shops: [{ covered: 2 }, {}, {}] });
+  });
+
+  it("counts waiting players toward the two checks per client", async () => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+    const a = await holdSlots(2, clientHeaders("192.0.2.1"));
+    const b = await holdSlots(2, clientHeaders("192.0.2.2"));
+    const send = (ip: string) => post(json({ list: LIST }), { headers: clientHeaders(ip) });
+    const pending = [send("192.0.2.3"), send("192.0.2.3"), send("192.0.2.4")];
+    try {
+      const extra = request(json({ list: LIST }), ADDRESS, clientHeaders("::ffff:192.0.2.3"));
+      const { response } = await answerDeck(() => database.db, extra);
+      expect(response.status).toBe(503);
+      expect(extra.bodyUsed).toBe(false);
+    } finally {
+      await Promise.all([a.free(), b.free()]);
+    }
+    expect((await Promise.all(pending)).map((answer) => answer.status)).toEqual([200, 200, 200]);
+  });
+
+  it("gives up an abandoned wait without reading the body", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const cancel = new AbortController();
+    const paste = request(json({ list: LIST }));
+    const queue = Array.from({ length: 8 }, () => {
+      const asked = new Request(paste.clone(), { signal: cancel.signal });
+      return { asked, result: answerDeck(() => database.db, asked) };
+    });
+    const full = post(json({ list: LIST }));
+    cancel.abort();
+    const next = post(json({ list: LIST }));
+    await free();
+    expect((await full).status).toBe(503);
+    for (const { asked, result } of queue) {
+      expect((await result).response.status).toBe(503);
+      expect(asked.bodyUsed).toBe(false);
+    }
+    expect((await next).status).toBe(200);
+  });
+
   it.each([undefined, ""])("ignores client and proxy headers with source %j", async (source) => {
     vi.stubEnv("LCB_DECK_CLIENT_SOURCE", source);
     const headers = clientHeaders("192.0.2.1");
