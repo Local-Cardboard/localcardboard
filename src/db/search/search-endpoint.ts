@@ -6,7 +6,7 @@ import { lastPage, searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from
 
 const MOST_CARDS_A_PAGE = 175;
 
-const SLOTS = 16;
+const DAEMON_SLOTS = 24;
 const POSTGRES_SLOTS = 4;
 
 const KEY = Symbol.for("localcardboard.searchSlots");
@@ -43,7 +43,8 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return answer(400, asked, false);
-  if (slots.active >= SLOTS || slots.postgres >= POSTGRES_SLOTS) return busyAnswer();
+  const capacity = slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS;
+  if (slots.active >= capacity) return busyAnswer();
   slots.active++;
   let postgres = false;
   try {

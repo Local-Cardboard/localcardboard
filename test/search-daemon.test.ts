@@ -526,11 +526,11 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
     it("allows a larger burst on the daemon than on Postgres", async () => {
       const ask = () =>
         answerSearch(database.db, new Request("http://127.0.0.1/api/search?q=sol+ring"));
-      const burst = () => Promise.all(Array.from({ length: 17 }, ask));
+      const burst = () => Promise.all(Array.from({ length: 25 }, ask));
       const onDaemon = await burst();
       const onPostgres = await fromPostgres(burst);
       for (const [answers, places] of [
-        [onDaemon, 16],
+        [onDaemon, 24],
         [onPostgres, 4],
       ] as const) {
         const served = answers.filter(({ response }) => response.ok);
