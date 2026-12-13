@@ -60,6 +60,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [125](0125-moxfield-postgres-pace-and-monotonic-gate.md) | Pace Moxfield calls across processes and share pauses. | [Pacing tests](../../test/moxfield-read-deck.test.ts) and [pool isolation](../../test/pools.test.ts) |
 | [126](0126-moxfield-unlisted-and-post-only.md) | Read public and unlisted links only on submission. Never save the deck. | [Deck requests](../../test/deck-endpoint.test.ts) and [request log](../../src/lib/request-log.ts) |
 | [127](0127-deck-matching-existing-tables.md) | Resolve deck entries against the existing catalogue. | [Deck matching](../../test/deck-check.test.ts) |
+| [166](0166-limit-concurrent-deck-checks-per-client.md) | In tunnel mode, allow two deck checks per client address. | [Deck tests](../../test/deck-endpoint.test.ts). The pilot tunnel is planned. |
 
 ## Run an import
 
