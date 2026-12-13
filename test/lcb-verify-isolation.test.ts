@@ -1,0 +1,253 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gitFixtureEnv } from "./git-fixture";
+
+// One Postgres cluster for every checkout: a database is a folder in $FAKE_PG.
+const FAKES: Record<string, string> = {
+  psql: `#!/bin/sh
+db=
+prev=
+for arg; do
+  [ "$prev" = -d ] && db=$arg
+  prev=$arg
+  sql=$arg
+done
+if [ "$db" != postgres ] && [ ! -d "$FAKE_PG/$db" ]; then
+  echo "psql: error: database \\"$db\\" does not exist" >&2
+  exit 2
+fi
+case "$sql" in
+*"FROM pg_database WHERE datname = '"*)
+  name=\${sql#*"datname = '"}
+  [ ! -d "$FAKE_PG/\${name%"'"}" ] || echo 1 ;;
+*to_regclass*) echo f ;;
+*"count(*)"*) echo 0 ;;
+esac
+exit 0
+`,
+  createdb: `#!/bin/sh
+for name; do :; done
+[ "\${#name}" -le 63 ] || { echo "createdb: $name is over Postgres's 63 bytes" >&2; exit 1; }
+mkdir "$FAKE_PG/$name" 2>/dev/null || { echo "createdb: error: database \\"$name\\" already exists" >&2; exit 1; }
+`,
+  dropdb: `#!/bin/sh
+[ -d "$FAKE_PG/$1" ] || { echo "dropdb: error: database \\"$1\\" does not exist" >&2; exit 1; }
+rm -r "$FAKE_PG/$1"
+`,
+  npm: "#!/bin/sh\n",
+};
+
+const LINUX_SOCKET_PATH_BYTES = 107;
+
+let root: string;
+let pg: string;
+let home: string;
+let bin: string;
+
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "lcb-verify-")));
+  pg = join(root, "pg");
+  home = join(root, "runs");
+  bin = join(root, "bin");
+  mkdirSync(pg);
+  mkdirSync(bin);
+  for (const [name, body] of Object.entries(FAKES)) {
+    writeFileSync(join(bin, name), body, { mode: 0o755 });
+  }
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+type Options = { cwd?: string; script?: string; env?: Record<string, string | undefined> };
+
+function checkout(path: string) {
+  const folder = join(root, path);
+  mkdirSync(join(folder, "src/tools"), { recursive: true });
+  mkdirSync(join(folder, "drizzle"));
+  copyFileSync(
+    new URL("../src/tools/lcb-verify.sh", import.meta.url),
+    join(folder, "src/tools/lcb-verify.sh"),
+  );
+  symlinkSync(new URL("../node_modules", import.meta.url), join(folder, "node_modules"), "dir");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: folder, env: gitFixtureEnv(), stdio: "ignore" });
+  git("init", "-q", "--template=");
+  git("commit", "-q", "--allow-empty", "-m", "fixture");
+
+  function verify(args: string[], options: Options = {}) {
+    const result = spawnSync("bash", [options.script ?? "src/tools/lcb-verify.sh", ...args], {
+      cwd: options.cwd ?? folder,
+      env: {
+        ...gitFixtureEnv(),
+        PATH: `${bin}:${process.env.PATH}`,
+        LCB_VERIFY_HOME: home,
+        FAKE_PG: pg,
+        ...options.env,
+      },
+      encoding: "utf8",
+    });
+    return { code: result.status, out: result.stdout + result.stderr };
+  }
+  function passes(...args: string[]) {
+    const result = verify(args);
+    expect(result.code, result.out).toBe(0);
+    return result.out;
+  }
+  function database(options?: Options) {
+    const { code, out } = verify(["env"], options);
+    expect(code, out).toBe(0);
+    return /DATABASE_URL=postgresql:\/\/\/(\S+)/.exec(out)![1]!;
+  }
+  function runFolder(options?: Options) {
+    const { out } = verify(["doctor"], options);
+    return /^run folder (.+)$/m.exec(out)![1]!;
+  }
+  return { folder, verify, passes, database, runFolder };
+}
+
+function databases() {
+  return readdirSync(pg).sort();
+}
+
+describe("lcb-verify's run for each checkout", () => {
+  it("keeps two checkouts with the same folder name apart through launch, doctor and cleanup", () => {
+    const first = checkout("primary/Same-name");
+    const second = checkout("sibling/Same-name");
+
+    first.passes("launch", "--empty");
+    const firstDb = first.database();
+    const firstRun = first.runFolder();
+    writeFileSync(join(pg, firstDb, "marker"), "keep me");
+
+    const before = second.verify(["doctor"]);
+    expect(before.code, before.out).toBe(1);
+    expect(before.out).toContain("MISSING");
+    expect(second.runFolder()).not.toBe(firstRun);
+
+    second.passes("launch", "--empty");
+    const secondDb = second.database();
+    expect(secondDb).not.toBe(firstDb);
+    expect(existsSync(join(pg, secondDb, "marker"))).toBe(false);
+
+    second.passes("cleanup");
+    expect(existsSync(join(pg, firstDb, "marker"))).toBe(true);
+    expect(existsSync(join(firstRun, "state"))).toBe(true);
+    expect(existsSync(join(firstRun, "migrate.log"))).toBe(true);
+    expect(first.passes("doctor")).toContain(`database   ${firstDb} (empty)`);
+
+    first.passes("cleanup");
+    expect(databases()).toEqual([]);
+  });
+
+  it("names each copy and run folder for the whole path, case and punctuation included", () => {
+    const long = "Long-Checkout-Name".repeat(11);
+    const checkouts = [
+      "a/Same-name",
+      "b/Same-name",
+      "a/same_name",
+      "a/same-name",
+      "a/SAME.NAME",
+      "a/same name",
+      `a/${long}-1`,
+      `a/${long}-2`,
+    ].map(checkout);
+    const names = checkouts.map((copy) => copy.database());
+    const folders = checkouts.map((copy) => copy.runFolder());
+
+    expect(new Set(names).size).toBe(checkouts.length);
+    expect(new Set(folders).size).toBe(checkouts.length);
+    for (const name of names) {
+      expect(name).toMatch(/^lcb_verify_[a-z0-9_]+$/);
+      expect(Buffer.byteLength(name)).toBeLessThanOrEqual(63);
+    }
+    for (const folder of folders) {
+      expect(dirname(folder)).toBe(home);
+      expect(folder.slice(home.length + 1)).toMatch(/^[a-z0-9_]+$/);
+    }
+    expect(names[0]).toMatch(/^lcb_verify_same_name/);
+  });
+
+  it("keeps the daemon's socket path within Linux's limit for a long name under a long home", () => {
+    const copy = checkout(`c/${"x".repeat(200)}`);
+    const longHome = { LCB_VERIFY_HOME: undefined, HOME: `/home/${"u".repeat(32)}` };
+    const folder = copy.runFolder({ env: longHome });
+    expect(folder.startsWith(`${longHome.HOME}/lcb-verify/`), folder).toBe(true);
+    expect(Buffer.byteLength(`${folder}/search.sock`)).toBeLessThanOrEqual(LINUX_SOCKET_PATH_BYTES);
+  });
+
+  it("finds the same run from any folder, link and locale, and launches it again in place", () => {
+    const copy = checkout("d/Mixed-Case.Name");
+    const link = join(root, "d/link");
+    symlinkSync(copy.folder, link);
+    const name = copy.database();
+    const elsewhere: Options[] = [
+      { cwd: join(copy.folder, "src"), script: "tools/lcb-verify.sh" },
+      { cwd: "/", script: join(copy.folder, "src/tools/lcb-verify.sh") },
+      { cwd: link, script: join(link, "src/tools/lcb-verify.sh") },
+      { env: { LC_ALL: "C" } },
+      { env: { LC_ALL: "C.UTF-8" } },
+      { env: { LC_ALL: "tr_TR.UTF-8" } },
+    ];
+    for (const options of elsewhere)
+      expect(copy.database(options), JSON.stringify(options)).toBe(name);
+
+    copy.passes("launch", "--empty");
+    const folder = copy.runFolder();
+    writeFileSync(join(pg, name, "marker"), "keep me");
+    expect(copy.passes("launch", "--empty")).toContain(`database ${name} is already there`);
+    expect(existsSync(join(pg, name, "marker"))).toBe(true);
+    expect(copy.runFolder()).toBe(folder);
+    copy.passes("cleanup");
+  });
+
+  it.each([
+    ["e/Same-name", "same_name"],
+    [`f/${"Old-Run".repeat(9)}`, "old_run".repeat(9)],
+  ])(
+    "leaves a run the older folder-only naming made for %s alone, and says where it is",
+    (path, folder) => {
+      const oldDb = `lcb_verify_${folder}`.slice(0, 63);
+      const oldRun = join(home, folder);
+      mkdirSync(join(pg, oldDb));
+      writeFileSync(join(pg, oldDb, "marker"), "keep me");
+      mkdirSync(join(oldRun, "evidence"), { recursive: true });
+      writeFileSync(join(oldRun, "state"), "MODE=empty\nHEAD=abcdef\n");
+      writeFileSync(join(oldRun, "evidence/01-search.txt"), "kept");
+      const copy = checkout(path);
+      const other = checkout(join(dirname(path), "Other-name"));
+
+      const before = copy.verify(["doctor"]);
+      expect(before.code, before.out).toBe(1);
+      expect(before.out).toContain("MISSING");
+      expect(before.out).toContain(oldDb);
+      expect(before.out).toContain(join(oldRun, "state"));
+      expect(other.verify(["doctor"]).out).not.toContain(oldDb);
+
+      const launch = copy.passes("launch", "--empty");
+      expect(copy.database()).not.toBe(oldDb);
+      expect(launch).toContain(oldDb);
+      copy.passes("cleanup");
+
+      expect(existsSync(join(pg, oldDb, "marker"))).toBe(true);
+      expect(existsSync(join(oldRun, "state"))).toBe(true);
+      expect(existsSync(join(oldRun, "evidence/01-search.txt"))).toBe(true);
+      rmSync(join(pg, oldDb), { recursive: true });
+      rmSync(oldRun, { recursive: true });
+    },
+  );
+});

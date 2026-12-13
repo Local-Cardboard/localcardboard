@@ -12,7 +12,7 @@ V=src/tools/lcb-verify.sh
 $V help
 ```
 
-Agents in the same checkout share a run. Start with `$V doctor`. Leave another agent's run alone.
+Each checkout has a run of its own, named for the checkout's whole path, so checkouts with the same folder name never share one. Agents in the same checkout share its run. Start with `$V doctor`. Its `run folder` line names the run's folder and its `database` line the copy. Leave another agent's run alone.
 
 ## Launch
 
@@ -72,7 +72,7 @@ Use the production site for HTTP checks and timings. Read the URL again after ea
 
 ## Evidence
 
-Cite the numbered files in `~/lcb-verify/<checkout>/evidence/`. Include the following evidence.
+Cite the numbered files in `evidence/` in doctor's run folder. Include the following evidence.
 
 - **The player's path.** Run the player's command or HTTP request. A direct module call, test route or internal setter cannot verify that path.
 - **The action and the result.** Keep the step that acted and a step that shows the state after it: a search after a write.
@@ -92,3 +92,9 @@ $V cleanup
 Remove any input files you made in the run folder. Cleanup drops the copy and removes the snapshot, socket, state and logs. It keeps the evidence.
 
 Run cleanup after every attempt, a failed one too. Read the logs in the run folder before cleanup when a step failed: `migrate.log`, `seed.log`, `searchd-build.log`, `snapshot.log`, `searchd.log`, `build.log` and `web.log`.
+
+### Older runs
+
+Before Dec 13, 2026, lcb-verify named a run for the checkout's folder name alone, so checkouts with the same folder name shared one. When such a run's copy or state file is left, doctor names it on an `older run` line. lcb-verify never uses, moves or drops it, since it may belong to another checkout with that folder name.
+
+Finish an older run only if it is yours and no agent still uses it. Stop the process groups its `state` file lists as `WEB_PID` and `DAEMON_PID` with `kill -TERM -- -<pid>`. Then run `dropdb <database>` with the name doctor gave. Delete everything in the state file's folder but `evidence`, where its evidence stays.

@@ -2,9 +2,17 @@
 set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-NAME=$(basename "$ROOT" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '_')
+FOLDER=$(printf %s "${ROOT##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c '[:lower:][:digit:]' _)
+# Git gives the checkout's path with links resolved. Its hash keeps apart checkouts with
+# the same folder name. The name fits Postgres's 63 bytes, and the run folder's socket
+# fits Linux's 107 under a home of up to 38.
+NAME="${FOLDER:0:24}_$(printf %s "$ROOT" | sha256sum | cut -c1-16)"
 DB="lcb_verify_$NAME"
-RUN_DIR="${LCB_VERIFY_HOME:-$HOME/lcb-verify}/$NAME"
+VERIFY_HOME="${LCB_VERIFY_HOME:-$HOME/lcb-verify}"
+RUN_DIR="$VERIFY_HOME/$NAME"
+OLD_DB="lcb_verify_$FOLDER"
+OLD_DB="${OLD_DB:0:63}"
+OLD_STATE="$VERIFY_HOME/$FOLDER/state"
 EVIDENCE="$RUN_DIR/evidence"
 STATE="$RUN_DIR/state"
 SOURCE_DB="${LCB_VERIFY_SOURCE_DB:-localcardboard}"
@@ -556,10 +564,21 @@ check_migrations() {
   return 1
 }
 
+older_run() {
+  local found=""
+  if db_exists "$OLD_DB"; then found="database $OLD_DB"; fi
+  if [ -f "$OLD_STATE" ]; then found="${found:+$found and }state file $OLD_STATE"; fi
+  [ -n "$found" ] || return 0
+  say "older run  $found"
+  say "           named by an older lcb-verify for any checkout called ${ROOT##*/}, so it may be another's."
+  say "           lcb-verify never uses or removes it: see 'Older runs' in .agents/skills/verify-localcardboard/SKILL.md"
+}
+
 doctor() {
   local bad=0
   say "checkout   $ROOT"
   say "run folder $RUN_DIR"
+  older_run
   if ! db_exists "$DB"; then
     say "database   MISSING: $DB (run 'launch')"
     return 1
