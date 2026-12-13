@@ -42,7 +42,13 @@ async function send({ path, options }) {
     signal: AbortSignal.timeout(12_000),
   });
   const text = await response.text();
-  return { status: response.status, location: response.headers.get("location"), text };
+  return {
+    status: response.status,
+    location: response.headers.get("location"),
+    retryAfter: response.headers.get("retry-after"),
+    caching: response.headers.get("cache-control"),
+    text,
+  };
 }
 
 log({ list, area, queries, shop, printing, stock });
@@ -139,13 +145,24 @@ function outcome(request, answer, row) {
       return "ok";
     }
   }
-  const { ok, refusal } = JSON.parse(text);
+  const { ok, refusal, warnings, message } = JSON.parse(text);
   if (request.selection) {
     return status === 503 && ok === false && ["busy", "timed-out"].includes(refusal)
       ? refusal
       : "unexpected";
   }
   if (request === deck && status === 503 && refusal === "busy") return "busy";
+  if (request.q && status === 503 && refusal === "busy") {
+    return ok === false &&
+      typeof message === "string" &&
+      message.trim() &&
+      Array.isArray(warnings) &&
+      warnings.length === 0 &&
+      answer.retryAfter === "1" &&
+      answer.caching === "no-store"
+      ? "busy"
+      : "unexpected";
+  }
   if (status === (request === deck ? 503 : 200) && refusal === "timed-out") return "timed-out";
   return "unexpected";
 }

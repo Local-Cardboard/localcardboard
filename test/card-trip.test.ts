@@ -182,20 +182,28 @@ it("does not visit when only damaged copies remain at the same price", async () 
   expect(await clicks()).toEqual([]);
 });
 
-it("keeps the retry delay from a busy deck and makes no visit", async () => {
+it.each(["search", "deck"])("keeps a busy %s retry delay and makes no visit", async (step) => {
   const send = fetch;
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-    if (new URL(url).pathname !== "/api/deck") return send(url, init);
+    if (new URL(url).pathname !== `/api/${step}`) return send(url, init);
+    const extra = step === "search" ? { ok: false, warnings: [] } : {};
     return Response.json(
-      { refusal: "busy", message: "Try again in a second" },
+      { ...extra, refusal: "busy", message: "Try again in a second" },
       { status: 503, headers: { "Retry-After": "1" } },
     );
   });
-  expect(await cardTrip(site, shop)).toMatchObject({
-    step: "deck",
-    refusal: "busy",
-    retryAfter: "1",
-  });
+  expect(await cardTrip(site, shop)).toMatchObject({ step, refusal: "busy", retryAfter: "1" });
+  expect(await clicks()).toEqual([]);
+});
+
+it("distinguishes a search outage from a full line", async () => {
+  const send = fetch;
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) =>
+    new URL(url).pathname === "/api/search"
+      ? Response.json({ error: "search unavailable" }, { status: 503 })
+      : send(url, init),
+  );
+  await expect(cardTrip(site, shop)).rejects.toThrow("Search failed (503)");
   expect(await clicks()).toEqual([]);
 });
 

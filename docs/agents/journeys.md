@@ -6,7 +6,7 @@ For the trip below, set `V=src/tools/lcb-verify.sh` and run `$V doctor` first. L
 
 ## Find a card
 
-A player can [search](../../src/db/search/search-endpoint.ts) even when [suggestions](../../src/db/search/suggest-endpoint.ts) are empty. Check `ok` and read warnings. A refusal can return HTTP 200.
+A player can [search](../../src/db/search/search-endpoint.ts) even when [suggestions](../../src/db/search/suggest-endpoint.ts) are empty. Check `ok` and read warnings. A refusal can return HTTP 200. When the search line is full, `/api/search` returns HTTP 503 with `Retry-After: 1` and `refusal: "busy"`.
 
 Save page 3 of a search with five matches and `pageSize=2`. Reopen it after a shop runs out and only four cards still match. Expect `page: 3`, `lastPage: 2` and `cards: []`. When `page > lastPage`, offer the last page. If the player opens it, change only `page` in the URL. Check the two cards against the same filters, search area and sort order.
 

@@ -6,6 +6,11 @@ import { lastPage, searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from
 
 const MOST_CARDS_A_PAGE = 175;
 
+const SLOTS = 8;
+
+const KEY = Symbol.for("localcardboard.searchSlots");
+const holder = globalThis as typeof globalThis & { [KEY]?: number };
+
 const answer = (status: number, body: object, late: boolean): Answer => ({
   response: Response.json(body, {
     status,
@@ -14,6 +19,21 @@ const answer = (status: number, body: object, late: boolean): Answer => ({
   late,
 });
 
+function busyAnswer(): Answer {
+  const busy = answer(
+    503,
+    {
+      ok: false,
+      refusal: "busy",
+      message: "The site is busy right now. Try again in a second.",
+      warnings: [],
+    },
+    false,
+  );
+  busy.response.headers.set("Retry-After", "1");
+  return busy;
+}
+
 export async function answerSearch(
   db: Db,
   request: Request,
@@ -21,9 +41,16 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return answer(400, asked, false);
-  const found = await searchWithTimeLimit(db, asked, timeLimitMs);
-  if (!found.ok) return answer(200, found, found.refusal === "timed-out");
-  return answer(200, { ...found, lastPage: lastPage(found) }, false);
+  holder[KEY] ??= 0;
+  if (holder[KEY] >= SLOTS) return busyAnswer();
+  holder[KEY]++;
+  try {
+    const found = await searchWithTimeLimit(db, asked, timeLimitMs);
+    if (!found.ok) return answer(200, found, found.refusal === "timed-out");
+    return answer(200, { ...found, lastPage: lastPage(found) }, false);
+  } finally {
+    holder[KEY]--;
+  }
 }
 
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {
