@@ -23,7 +23,9 @@ $B down
 - `outside <command...>` runs a command line in a second container on the box's network, the way another machine reaches the server. The box's address is in `$BOX_ADDRESS`.
 - `down` removes the box, any `probe` or `outside` container still running and the box's network. It removes nothing else.
 
-Each checkout gets its own box, `lcb-box-<folder>-<path hash>`, on a podman network of its own. `<folder>` is up to 24 characters of the checkout's folder name, in lower case with `_` for anything but letters and digits. `<path hash>` is 16 hex characters from the checkout's whole path, so two checkouts with the same folder name stay apart. `box.sh help` prints the name. `up` and `reboot` keep their report as a numbered file in `~/lcb-box/<folder>-<path hash>/evidence/`.
+Each checkout has its own box and network. `$B help` prints the box name and evidence folder. The name starts with `lcb-box-` and up to 24 characters of the checkout's folder name. A hash of the full path keeps checkouts with the same folder name apart. Run `$B down` before moving a checkout.
+
+`up` starts the image by the ID its build returned. A concurrent build can move the shared tag without changing which image starts. `up` and `reboot` keep numbered reports in the evidence folder.
 
 Inside the box, the checkout is at `/checkout`. It is a throwaway overlay: the box may write to it, and the writes stay out of the checkout. They go at the next `reboot`, not only at `down`, so a file the box must keep across a reboot lives outside `/checkout`, for example under `/srv`. `probe` and `outside` see the checkout read-only at `/checkout` and start there, so a path means the same thing on both sides. They run the official `node:24` image, which podman pulls on first use. It carries bash, curl, openssl and an ssh client.
 
@@ -37,16 +39,16 @@ This machine has a 32 GB swap device. The box is started with no swap, so a unit
 
 ### Older boxes
 
-Earlier versions named the box after the checkout's folder alone, `lcb-box-<folder>`. Two checkouts with the same folder name shared one box, also when the names differed only in case or punctuation. Either one's `down` removed it. `box.sh` never uses or removes such a box. It names one on `up`, on `down` and when this checkout's box is not up. Its evidence stays in `~/lcb-box/<folder>/evidence/`.
+Earlier versions used the folder name alone. Two checkouts could share a box even when the names differed in case or punctuation. Either checkout's `down` removed it. The current script leaves these boxes alone. It reports an older box on `up`, on `down` and when this checkout's box is missing. The old evidence stays in `~/lcb-box/<folder>/evidence/`.
 
-Finish an older box only if it is yours and nobody else uses it. Do it with the commands below, not an older `box.sh`, which acts on whichever box has that name. Check which checkout the box mounts:
+Use the name from the warning in place of `lcb-box-example`. Check which checkout the box mounts.
 
 ```sh
-OLD=lcb-box-<folder>
+OLD=lcb-box-example
 podman inspect -f '{{range .Config.CreateCommand}}{{println .}}{{end}}' "$OLD" | grep :/checkout:
 ```
 
-Copy out anything you need with `podman cp`. Then remove any `probe` or `outside` container still running, the box and its network:
+Only remove the box if it is yours and nobody else uses it. Copy out anything you need with `podman cp`. These commands remove its helpers, the box and its network. An older `box.sh` can remove a sibling's box, so use Podman directly.
 
 ```sh
 podman ps -aq --filter "label=lcb.box=$OLD" --filter label=lcb.box.helper=yes | xargs -r podman rm -f -t 0
