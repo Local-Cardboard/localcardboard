@@ -38,7 +38,7 @@ RejectsGeneration: clears the cache	src/db/search/daemon-client.ts	if (!(error i
 MostAttempts	src/db/search/daemon-client.ts	const MOST_ATTEMPTS = 3;
 ClientSocketCloses: clears the cache	src/db/search/daemon-client.ts	this.connection = new DaemonConnection(address, () => (this.tables = undefined));
 ClientSocketCloses: fails waiting calls	src/db/search/daemon-connection.ts	for (const id of [...this.waiting.keys()]) this.settle(id)?.reject(error); this.onClose();
-FallsBack: Postgres answers	src/db/search/daemon-client.ts	if (isTimedOut(error)) throw error; if (settings.fallback === "off") throw new DaemonUnavailable(errorMessage(error));
+FallsBack: Postgres answers	src/db/search/daemon-client.ts	if (isTimedOut(error)) throw error; const reason = readingPublication ? "couldn't read the search publication" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason);
 RejectsGeneration: reject unpublished tables	src/db/search/daemon-client.ts	if (generation !== expected) throw new StaleGeneration();
 GetsTables: a fresh Query per attempt	src/db/search/daemon-search.ts	(tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
 CallsPerSearch: regex_check	src/db/search/daemon-search.ts	await this.send({ op: "regex_check",
@@ -68,7 +68,7 @@ FirstPublication: date once through the confirmed revision	drizzle/2026121205080
 FirstPublication: require a different valid generation	drizzle/20261212050803_import_publication/migration.sql	AFTER UPDATE OF published_revision ON search_publication FOR EACH ROW WHEN (NEW.generation IS DISTINCT FROM OLD.generation AND NEW.generation ~ '^[0-9a-f]{64}$') EXECUTE FUNCTION date_published_imports();
 ReadPublication: require the latest revision	src/db/search/daemon-client.ts	tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision))
 ReadPublication: bypass without a daemon or in a transaction	src/db/search/daemon-client.ts	if (!settings || is(db, PgAsyncTransaction)) return undefined;
-ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); if (!generation) throw new Error("search publication is pending or unverified"); return await ask(daemon, settings.fallback === "postgres", generation);
+ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); return await ask(daemon, settings.fallback === "postgres", generation);
 UseTables: pass the expected generation	src/db/search/daemon-search.ts	new Query(tables, send, hiddenTags, request.area).run(request), reserveFallback, generation,
 DaemonCall: carry gen on the wire	src/db/search/daemon-client.ts	...(generation !== undefined && { gen: generation })
 DaemonCall: suggest	src/db/search/suggest.ts	suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text)
