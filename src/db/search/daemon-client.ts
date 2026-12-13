@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { eq, is } from "drizzle-orm";
+import { is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import { DeadlineExceeded, isTimedOut, readsBefore, type Db } from "@/db/query";
 import { searchPublication } from "@/db/schema";
@@ -43,30 +43,26 @@ class StaleGeneration extends Error {
 
 export class DaemonUnavailable extends Error {}
 
-export async function publishedGeneration(db: Db, deadline: number) {
-  const { revision, publishedRevision, generation } = searchPublication;
+const pendingStock = new WeakMap<Db, { generation: string; until: number }>();
+
+export async function publishedGeneration(db: Db, deadline: number, waitForStock = false) {
   const read = readsBefore(db, deadline);
-  const [current] = await read((tx) =>
-    tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision)),
-  );
-  return current?.generation;
-}
+  for (;;) {
+    const [row] = await read((tx) => tx.select().from(searchPublication));
+    if (!row?.generation) return undefined;
+    if (row.revision === row.publishedRevision) return row.generation;
+    if (!waitForStock || row.fullRevision > row.publishedRevision) return undefined;
 
-const pendingUntil = new WeakMap<Db, number>();
-
-async function latestGeneration(db: Db, deadline: number, paired: boolean) {
-  let generation = await publishedGeneration(db, deadline);
-  if (!paired) return generation;
-  if (generation === undefined && deadline - performance.now() >= 2 * PUBLICATION_WAIT_MS) {
-    const until = pendingUntil.get(db) ?? performance.now() + PUBLICATION_WAIT_MS;
-    pendingUntil.set(db, until);
-    while (generation === undefined && performance.now() < until) {
-      await delay(PUBLICATION_RECHECK_MS);
-      generation = await publishedGeneration(db, deadline);
+    const now = performance.now();
+    if (deadline - now < 2 * PUBLICATION_WAIT_MS) return undefined;
+    const pending = pendingStock.get(db);
+    if (pending?.generation !== row.generation) {
+      pendingStock.set(db, { generation: row.generation, until: now + PUBLICATION_WAIT_MS });
+    } else if (now >= pending.until) {
+      return undefined;
     }
+    await delay(PUBLICATION_RECHECK_MS);
   }
-  if (generation !== undefined) pendingUntil.delete(db);
-  return generation;
 }
 
 export class SearchDaemon {
@@ -229,7 +225,7 @@ export async function throughDaemon<T extends object>(
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   let readingPublication = true;
   try {
-    const generation = await latestGeneration(db, deadline, !!settings.standby);
+    const generation = await publishedGeneration(db, deadline, !!settings.standby);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
     const attempt = (reader: SearchDaemon) =>
