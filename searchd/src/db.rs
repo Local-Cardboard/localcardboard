@@ -12,18 +12,78 @@ pub fn config(url: &str) -> Result<Config> {
     config_with(url, |name| std::env::var(name))
 }
 
+/// Reads `url` as psql and postgres.js do: PGHOST stands in for the host and PGPORT for the
+/// port when the URL names none.
 fn config_with(
     url: &str,
     env: impl Fn(&str) -> std::result::Result<String, VarError>,
 ) -> Result<Config> {
-    let mut config: Config = url
-        .parse()
-        .map_err(|e| Error(format!("database URL: {e}")))?;
+    let parse = |url: &str| -> Result<Config> {
+        url.parse().map_err(|e| Error(format!("database URL: {e}")))
+    };
+    let mut config = parse(url)?;
+    // postgres::Config gives 5432 to a host written without a port, so only the URL's text
+    // shows whether it names one.
+    let (head, hosts, tail) = split_hosts(url);
+    let portless = hosts.iter().filter(|host| !names_port(host)).count();
+    if config.get_ports().len() == portless
+        && let Some(port) = pgport(env("PGPORT"))?
+    {
+        if hosts.is_empty() {
+            config.port(port);
+        } else {
+            let hosts: Vec<_> = hosts.iter().map(|host| format!("{host}:{port}")).collect();
+            config = parse(&format!("{head}{}{tail}", hosts.join(",")))?;
+        }
+    }
     if config.get_hosts().is_empty() {
         let host = env("PGHOST").unwrap_or_else(|_| DEFAULT_SOCKET_DIR.to_owned());
         config.host(&host);
     }
     Ok(config)
+}
+
+/// A postgres:// URL cut where postgres::Config reads its hosts: after the first `@`, up to
+/// the path or query.
+fn split_hosts(url: &str) -> (&str, Vec<&str>, &str) {
+    let Some(scheme) = ["postgres://", "postgresql://"]
+        .into_iter()
+        .find(|scheme| url.starts_with(scheme))
+    else {
+        return (url, Vec::new(), "");
+    };
+    let start = url[scheme.len()..]
+        .find('@')
+        .map_or(scheme.len(), |at| scheme.len() + at + 1);
+    let end = url[start..]
+        .find(['/', '?'])
+        .map_or(url.len(), |end| start + end);
+    let hosts = match &url[start..end] {
+        "" => Vec::new(),
+        hosts => hosts.split(',').collect(),
+    };
+    (&url[..start], hosts, &url[end..])
+}
+
+fn names_port(host: &str) -> bool {
+    match host.strip_prefix('[') {
+        Some(ipv6) => ipv6
+            .split_once(']')
+            .is_some_and(|(_, rest)| rest.starts_with(':')),
+        None => host.contains(':'),
+    }
+}
+
+/// PGPORT, with empty meaning unset. The error leaves out the value, which may not be a port.
+fn pgport(var: std::result::Result<String, VarError>) -> Result<Option<u16>> {
+    match var {
+        Err(VarError::NotPresent) => Ok(None),
+        Ok(port) if port.is_empty() => Ok(None),
+        var => match var.ok().and_then(|port| port.parse().ok()) {
+            Some(port) if port != 0 => Ok(Some(port)),
+            _ => bail!("PGPORT isn't a port number"),
+        },
+    }
 }
 
 pub fn connect(url: &str) -> Result<Client> {

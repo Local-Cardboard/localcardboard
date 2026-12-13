@@ -23,7 +23,8 @@ enum Command {
     /// Build a snapshot from Postgres and put it in place atomically.
     Build {
         /// Postgres URL: postgresql:///db (Unix socket, PGHOST or /var/run/postgresql),
-        /// postgresql:///db?host=/dir, or postgres://user:pass@host:5432/db.
+        /// postgresql:///db?host=/dir, or postgres://user:pass@host:5432/db. Without a
+        /// port, PGPORT or 5432.
         #[arg(long, env = "DATABASE_URL")]
         db: String,
         /// The plan `npm run searchd:closed-sql` prints, or - to read it from stdin.
