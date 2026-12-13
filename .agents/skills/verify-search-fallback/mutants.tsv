@@ -1,4 +1,4 @@
-# Each line: a name, the invariant TLC must then report broken, text in SearchSnapshots.tla, what replaces it,
+# Each line: a name, the invariant TLC must then report broken, text in the model, what replaces it,
 # and the config to check it under. check.sh --mutants applies each one to a scratch copy.
 no gen check in work()	OneSnapshotPerAnswer	DaemonChecksGen == TRUE	DaemonChecksGen == FALSE	Chart.cfg
 search call sent without gen	OneSnapshotPerAnswer	CarriesGen(k) == TRUE	CarriesGen(k) == (k = 1)	Chart.cfg
@@ -9,3 +9,18 @@ build counts only this file path	GenerationNamesOneSnapshot	BuildGeneration(w, n
 build uses the clock on unreadable header	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == IF header = "unreadable" THEN MutantGen(now) ELSE Mint(w)	Mint.cfg
 build uses the clock on missing header	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == IF header = "missing" THEN MutantGen(now) ELSE Mint(w)	Mint.cfg
 reloads run at once	NoOlderThanServed	ReloadsOneAtATime == TRUE	ReloadsOneAtATime == FALSE	Paths.cfg
+stock refresh after a full change	CompatibleStock	stock == compatible /\ change.full <= base	stock == compatible	Publication.cfg
+stock from an unverified base	CompatibleStock	change.generation = live /\ disk = live	disk = live	Publication.cfg
+move an unconfirmed candidate	ConfirmedReload	stage = "loaded" /\ observed' = live /\ live = candidate	stage = "loaded" /\ observed' = live	Publication.cfg
+accept an unconfirmed installation	ConfirmedReload	stage = "reloaded" /\ observed' = live /\ live = candidate	stage = "reloaded" /\ observed' = live	Publication.cfg
+acknowledge a concurrent import	VerifiedRevision	published' = target	published' = revision	Publication.cfg
+overwrite another publisher	VerifiedRevision	stage = "verified" /\ published = base	stage = "verified"	Publication.cfg
+reuse an old generation on a legacy advance	VerifiedRevision	generation' = 0	generation' = generation	Publication.cfg
+date a later import too soon	FirstPublication	i <= published'	i <= revision	Publication.cfg
+rewrite the first publication time	FirstPublication	dated[i] = 0 THEN attempt	TRUE THEN attempt	Publication.cfg
+skip the latest confirmed import	FirstPublication	i <= published'	i < published'	Publication.cfg
+allow pending changes	AuthorizedAnswer	used' = IF published = revision THEN generation ELSE 0	used' = generation	Publication.cfg
+allow an unverified generation	AuthorizedAnswer	IF used' = 0 THEN Refused ELSE "ready"	"ready"	Publication.cfg
+compile against another generation	AuthorizedAnswer	cached = used	TRUE	Publication.cfg
+accept a stale reply	AuthorizedAnswer	IF used = live THEN "answered" ELSE Refused	"answered"	Publication.cfg
+fall back when disabled	FallbackPolicy	IF off THEN "unavailable" ELSE "postgres"	"postgres"	Publication.cfg

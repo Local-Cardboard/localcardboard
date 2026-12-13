@@ -8,7 +8,9 @@ A player opens a shop's website. Local Cardboard counts the visit for that shop.
 - `go-count` adds one `shop_click` row per player click, with `from` as its page and `printing` as its printing.
 - `go-page-none` stores a `from` outside `search`, `card`, `deck` and `shop` as no page.
 - `go-printing-none` stores a `printing` that is not a stored printing as no printing, and still counts the click.
-- `go-not-counted` forwards a crawler, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`), a Next.js router fetch (`RSC: 1`) and a `HEAD` request, and counts none of them.
+- `go-not-counted` forwards a crawler, plain curl, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`), a Next.js router fetch with any `RSC` header and a `HEAD` request, and counts none of them.
+- `go-timeout` gives 503 when the shop lookup runs out of time.
+- `go-lost` still redirects and logs `clickLost` if the write times out.
 - `go-unknown` answers an unknown or unlisted slug, or one with a NUL byte (`%00`), with `404` and `cache-control: no-store`, and counts nothing.
 - `go-path` gives each shop in `/api/shops` a `goPath`, `/api/go?shop=<slug>`.
 - `go-during-search` forwards the player in under one second and counts one click while both Postgres searches wait for stock.
@@ -24,17 +26,18 @@ Preconditions:
 
 - `$V launch --web`, then `$V web prod`, and `$V doctor` exits 0. Read `<port>` from doctor's `prod site` line.
 - The route reads Postgres only, so the daemon is not needed.
-- curl does not follow a 302, so no request leaves the machine.
+- Use `curl -q` without `-L` so the redirect stays on the copy.
 - Run `FIREFOX='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'` in your shell. Every step sends it with `-A "$FIREFOX"` unless the step names another `User-Agent`.
 
 - **Count first.** Run `$V sql clicks "SELECT count(*) FROM shop_click"`. Run it again after each step.
-- **Forward and count.** Run `$V run go -- curl -s -i -A "$FIREFOX" 'http://127.0.0.1:<port>/api/go?shop=board-wipe-owasso&from=search'`. Expect `HTTP/1.1 302 Found`, `location: https://boardwipe.com/` and `cache-control: no-store`. The count is up by 1. `$V sql last "SELECT page, scryfall_id FROM shop_click ORDER BY clicked_at DESC LIMIT 1"` shows `search` and no printing.
+- **Forward and count.** Run `$V run go -- curl -qs -i -A "$FIREFOX" 'http://127.0.0.1:<port>/api/go?shop=board-wipe-owasso&from=search'`. Expect `HTTP/1.1 302 Found`, `location: https://boardwipe.com/` and `cache-control: no-store`. The count is up by 1. `$V sql last "SELECT page, scryfall_id FROM shop_click ORDER BY clicked_at DESC LIMIT 1"` shows `search` and no printing.
+- **Script and router.** Repeat the request without `-A "$FIREFOX"`, then with it and `-H 'RSC: 0'`. Both give 302 and neither adds a click.
 - **Crawler.** The same request with `-A 'Googlebot/2.1'`. Expect `302` and the count unchanged.
 - **Prefetch.** The same request with `-H 'Sec-Purpose: prefetch'` added. Expect `302` and the count unchanged.
 - **HEAD.** The same request with `-I` in place of `-i`. Expect `302` and the count unchanged.
 - **Unknown shop.** The same request with `shop=nope`. Expect `HTTP/1.1 404 Not Found`, `cache-control: no-store` and the count unchanged.
 - **Page and printing dropped.** The same request with `from=search` replaced by `from=nonsense&printing=00000000-0000-4000-8000-000000000001`. Expect `302`, and one new row with no page and no printing.
-- **goPath.** Run `$V run shops -- curl -s 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso`.
+- **goPath.** Run `$V run shops -- curl -qs 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso`.
 - **Log.** Run `grep -c '"route":"/api/go"' <run folder>/web.log`. Expect the number of requests sent to `/api/go`. Run `grep -c 'shop=' <run folder>/web.log`. Expect 0.
 
 **While searches wait.** Start from `$V launch --daemon --web` and `$V web prod` for this check. Use a copy with synthetic Lightning Bolt stock at Board Wipe. Stop the daemon after reading the production URL. Keep the default fallback.
@@ -51,6 +54,28 @@ BASE=$($V doctor | awk '/^prod site / {print $3}')
 ```
 
 Expect the same two waiting sessions before and after the 302 to `https://boardwipe.com/`. Check that the click count rose by one. The last click should match the probe's shop, page and printing. All four searches for `bolt` should finish after the lock lifts. Check `web.log` for the Postgres fallback warning and no `"clickLost":true`.
+
+**Lookup and write timeouts.** On the disposable production copy, run these after the other log checks. Each transaction holds a lock only during one request. Use the same `FIREFOX` value as above.
+
+```sh
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+RUN=$($V doctor | awk '/^run folder / {print $3}')
+$V sql clicks 'SELECT count(*) FROM shop_click'
+$V run go-locks -- env BASE="$BASE" FIREFOX="$FIREFOX" bash -c 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1' <<'SQL'
+BEGIN;
+LOCK TABLE shop IN ACCESS EXCLUSIVE MODE NOWAIT;
+\! curl -qsSi --max-time 5 -A "$FIREFOX" "$BASE/api/go?shop=board-wipe-owasso"
+ROLLBACK;
+BEGIN;
+LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE NOWAIT;
+\! curl -qsSi --max-time 5 -A "$FIREFOX" "$BASE/api/go?shop=board-wipe-owasso"
+ROLLBACK;
+SQL
+$V run go-errors -- grep '"route":"/api/go"' "$RUN/web.log"
+$V sql clicks 'SELECT count(*) FROM shop_click'
+```
+
+Check both responses even if psql exits 0. Expect 503 with `late: true` for the blocked lookup, then 302 to Board Wipe with `clickLost: true` for the blocked write. The count stays the same. Keep this log separate from successful [card visits](card-trip.md).
 
 **Under load.** Use the [rehearsal box](../../../../docs/agents/server.md) with a production site on port 3000. The probe reads the box's `rehearsal` database as its `rehearsal` user and the site's request log at `/srv/logs/web.log`. Use the same stock and deck for each run. Run `deploy/check/mixed-load.sh <synthetic-deck-file>` once with the daemon answering and once with it stopped. The file needs 1,000 distinct names, one `1 <name>` per line.
 

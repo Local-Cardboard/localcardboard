@@ -1,6 +1,6 @@
 # Card search
 
-A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards no shop has. The search command and the site's `/api/search` give the same answer.
+A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards no shop has. The command and `/api/search` agree on the cards. They handle a page past the last differently.
 
 ## Sub-features
 
@@ -23,7 +23,7 @@ A player types a search in Scryfall's search syntax. Each card gets one line wit
 - Add `--page <n>` or `--page all` for other pages, and `--ids` for Scryfall IDs.
 - Run `npm run search -- --each '<search>' '<search>'` for one line per search.
 - Run `npm run search -- --place <latitude>,<longitude> --miles <n> '<search>'` for a search area.
-- Open `/api/search?q=<search>` on the site. Add `page`, `pageSize`, `place` and `miles` as the command's flags.
+- Open `/api/search?q=<search>` on the site. Add `page`, `place` and `miles` as query parameters. Only the site accepts `pageSize`.
 
 ## Driving it with lcb-verify
 
@@ -37,6 +37,7 @@ Preconditions:
 - **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and one Lightning Bolt line. Exact names also match card faces, so the set restriction keeps this example to one card.
 - **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Expect exit 0 and a card count. Run `$V search 't:goblin c:r mv<=2 -t:goblin'`. Expect `0 cards, page 1 of 1`.
 - **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Expect three lines. The third count is at most the sum of the first two and at least the larger one.
+- **Printing IDs.** Run `$V search --page all --ids 'name:/^Lightning Bolt$/'`. Expect `1 card, every page` and the representative printing's Scryfall ID, set, number and name. Open the [printing](cards.md).
 - **Second page.** Run `$V search t:creature` and read P from `page 1 of P`. Run `$V search --page 2 t:creature`. The first line reads `page 2 of P` with the same total, and no card line repeats one from page 1.
 - **Past the last page.** Run `$V search --page <P+1> t:creature`. Expect exit 1, no card lines, and `search: page <P+1> isn't a page; the last is page <P>`. Run `$V search --page 0 t:creature`. Expect exit 1 and `search: page 0 of 175 cards isn't a page`.
 - **Did you mean.** Run `$V search 'lightnig bolt'`. Expect `0 cards, page 1 of 1`, then `Did you mean Lightning Bolt? Search: lightning bolt`.
@@ -44,7 +45,7 @@ Preconditions:
 - **Matches nothing.** Run `$V search 'shop:nosuchshop bolt'`. Expect `0 cards`, then `Matches nothing:` and `  shop:nosuchshop: no shop matches "nosuchshop"`.
 - **Refused.** Run `$V search '(order:cmc bolt)'`. Expect exit 1 and `Refused: order: may not be used inside brackets.` Run `$V search '(t:elf'`. Expect exit 1 and `Refused: This search has a ( that no ) closes.` Run `$V search 't:elf)'`. Expect exit 1, `Refused: This search has a ) that closes no bracket.`, and `  ): has no opening bracket` under `Ignored:`.
 - **In stock only.** Run `$V search bolt` and read M from the line `M more no shop has; add include:unstocked to see them`. Run `$V search 'bolt include:unstocked'`. Its total is the first total plus M, and M of its lines end with `not in stock`.
-- **Stored stock agrees.** Run `$V search 'name:/^Lightning Bolt$/'` and note its shops and shop prices. Run `$V sql bolt-stock "SELECT s.slug, min(l.shop_price) FROM stock_line l JOIN shop s ON s.id = l.shop_id JOIN card_printing p ON p.scryfall_id = l.scryfall_id WHERE p.name = 'Lightning Bolt' AND NOT p.content_warning AND p.missing_since IS NULL AND l.in_stock AND s.listed GROUP BY s.slug ORDER BY s.slug"`. The slugs and lowest shop prices match the search line.
+- **Stored stock agrees.** Include extras because the SQL counts their stock too. Run `$V search 'name:/^Lightning Bolt$/ include:extras'` and note its shops and shop prices. Run `$V sql bolt-stock "SELECT s.slug, min(l.shop_price) FROM stock_line l JOIN shop s ON s.id = l.shop_id JOIN card_printing p ON p.scryfall_id = l.scryfall_id WHERE p.name = 'Lightning Bolt' AND NOT p.content_warning AND p.missing_since IS NULL AND l.in_stock AND s.listed GROUP BY s.slug ORDER BY s.slug"`. The slugs and lowest shop prices match the search line.
 - **Search area.** Run `$V search --place 36.154,-95.9928 --miles 10 'name:/^Lightning Bolt$/'`. Each shop ends with a distance such as `3.8 mi`, at most `10.0 mi`, and the distances never decrease along the line.
 - **Area needs both flags.** Run `$V search --place 36.154,-95.9928 bolt`, then `$V search --miles 10 bolt`. Each exits 1, with `search: --place needs --miles` and `search: --miles needs --place`.
 - **Area out of range.** Run `$V search --place 999,999 --miles 10 bolt`. Expect exit 1 and an error that starts `search: --place takes a latitude from -90 to 90 and a longitude from -180 to 180`. Run `$V search --place 36.154,-95.9928 --miles 0 bolt`. Expect exit 1 and `search: --miles takes a distance above 0, not 0`.
@@ -52,7 +53,9 @@ Preconditions:
 - **Shop outside the area.** Run `$V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'`. Expect `0 cards` and `  shop:"board wipe": Board Wipe is 12.5 miles away, outside the 1-mile search area` under `Matches nothing:`.
 - **Endpoint.** Run `$V run endpoint-search -- curl -s -i 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&place=36.154,-95.9928&miles=30'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, `content-type: application/json`, and a body that starts `{"ok":true,"cards":[`. Its `"total"` is the total that `$V search --place 36.154,-95.9928 --miles 30 'lightning bolt'` prints.
 - **Endpoint page cap.** Run the same address with `&pageSize=5000` added. Expect `HTTP/1.1 400 Bad Request`, `cache-control: no-store`, and `{"error":"pageSize takes a whole number from 1 to 175, not 5000"}`.
-- **Endpoint log.** Run `$V run endpoint-log -- grep -c '"route":"/api/search"' <run folder>/web.log`. Expect one line per request. Run `$V run endpoint-log-text -- grep -c lightning <run folder>/web.log`. Expect `0`, as the log holds no typed text and no place.
+- **Empty page.** Run `$V run past -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&page=99'`. Expect 200, `ok: true`, an empty list and the original total.
+- **Refusal.** Run `$V run refused -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=%28'`. Expect 200, `ok: false` and `unpaired-bracket`. Repeat with `?q=bolt&miles=10`. Expect 400 and `miles needs place`. Check `no-store` on both. For a 503, see [pending work](search-daemon.md#check-a-pending-publication).
+- **Endpoint log.** Run `$V run endpoint-log -- grep -c '"route":"/api/search"' <run folder>/web.log`. Expect one line per request. Run `$V run endpoint-log-text -- grep -c lightning <run folder>/web.log`. Expect `0` and exit 1 from grep. The log holds no typed text and no place.
 
 ## Gotchas
 
@@ -61,6 +64,6 @@ Preconditions:
 - `--place 36.154,-95.9928` is downtown Tulsa. With `--miles 3` it can hold no shop that stocks a given card, so `0 cards` with a `more no shop has` line is correct there.
 - `npm run dev-stock` makes up the stock until shops send real stock (M4). It proves how stock is read and shown, not how a shop's file matches printings.
 - Searches and their warnings share a five-second limit. Run a timed-out search again on its own before you report it.
-- A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a land-list name that matches no card.
+- A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a missed land-list or exact name. It includes unstocked cards. A zero result counts in the summary and does not fail the check by itself.
 - A count can differ from Scryfall's because the run's database holds an older day's cards. Compare on data loaded the same day before you call a difference a search bug.
 - `/api/search` answers a refusal, and a search that ran out of time, with `200` and `"ok":false`. Read `refusal`, not the status. Only a bad `page`, `pageSize`, `place` or `miles` gets `400`.

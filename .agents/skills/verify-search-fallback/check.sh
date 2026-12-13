@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Model-checks how a search reaches the search daemon's snapshots.
 #
-#   check.sh            check the model under each config in CONFIGS, and that the code it
-#                       describes hasn't moved
+#   check.sh            check both models under CONFIGS and compare their facts with the code
 #   check.sh --mutants  check that each config mutants.tsv names passes, then that each break
 #                       in mutants.tsv makes TLC fail under its config
-#   check.sh --chart D  write the model, its configs and a view module to new folder D for /statechart
+#   check.sh --chart D  write both models, their configs and views to new folder D for /statechart
 #
 # Exit 0: every property holds and every code fact matches the code (or every mutant failed).
 # Exit 1: TLC found a broken property or a deadlock (or a config failed unmutated, or a mutant passed).
@@ -16,7 +15,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 cache="${LCB_VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback}"
-CONFIGS=(SearchSnapshots.cfg Paths.cfg Mint.cfg)
+CONFIGS=(SearchSnapshots.cfg Paths.cfg Mint.cfg Publication.cfg)
 
 # v1.8.0 of tla2tools.jar is a rolling build, so this stays on v1.7.4.
 TLA_VERSION=1.7.4
@@ -68,16 +67,23 @@ install_tools() {
   fi
 }
 
+model_for() {
+  case "$1" in
+    Publication*.cfg) echo Publication.tla ;;
+    *) echo SearchSnapshots.tla ;;
+  esac
+}
+
 tlc() {
   local dir=$1 config=$2 out=$3
   (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
-    -metadir "$dir/states" -config "$config" SearchSnapshots.tla) >"$out" 2>&1 || true
+    -metadir "$dir/states" -config "$config" "$(model_for "$config")") >"$out" 2>&1 || true
 }
 
 scratch_copy() {
   local dir
   dir=$(mktemp -d "$work/model.XXXXXX")
-  cp "$here/SearchSnapshots.tla" "$here"/*.cfg "$dir/"
+  cp "$here"/*.tla "$here"/*.cfg "$dir/"
   echo "$dir"
 }
 
@@ -91,9 +97,10 @@ install_tools
 if [ "${1:-}" = "--chart" ]; then
   out="${2:?check.sh --chart needs a new folder outside the repo}"
   mkdir "$out"
-  cp "$here/SearchSnapshots.tla" "$here"/*.cfg "$out/"
+  cp "$here"/*.tla "$here"/*.cfg "$out/"
   cp "$repo/src/tools/search-snapshots-view.mjs" "$out/view.mjs"
-  echo "Wrote SearchSnapshots.tla, $(cd "$here" && echo *.cfg) and view.mjs to $out"
+  cp "$here/publication-view.mjs" "$out/"
+  echo "Wrote both models, configs and views to $out"
   echo "Java: $java"
   echo "tla2tools.jar: $jar"
   exit 0
@@ -120,14 +127,15 @@ if [ "${1:-}" = "--mutants" ]; then
       continue
     fi
     dir=$(scratch_copy)
+    model=$(model_for "$config")
     if ! node -e '
       const fs = require("node:fs");
       const [file, old, replacement] = process.argv.slice(1);
       const text = fs.readFileSync(file, "utf8");
       if (text.split(old).length !== 2) process.exit(1);
       fs.writeFileSync(file, text.replace(old, () => replacement));
-    ' "$dir/SearchSnapshots.tla" "$old" "$new"; then
-      echo "  STALE   $name: SearchSnapshots.tla doesn't hold \"$old\" exactly once"
+    ' "$dir/$model" "$old" "$new"; then
+      echo "  STALE   $name: $model doesn't hold \"$old\" exactly once"
       missed=1
       continue
     fi
@@ -148,7 +156,7 @@ squash() { tr -s '[:space:]' ' '; }
 drift=0
 while IFS=$'\t' read -r part file snippet; do
   [ -z "$part" ] || [ "${part:0:1}" = "#" ] && continue
-  if [ ! -f "$repo/$file" ] || ! squash <"$repo/$file" | grep -qF -- "$(printf '%s' "$snippet" | squash)"; then
+  if [ ! -f "$repo/$file" ] || ! squash <"$repo/$file" | grep -F -- "$(printf '%s' "$snippet" | squash)" >/dev/null; then
     [ "$drift" = 1 ] || echo "Code facts that no longer match the code:"
     echo "  $part: $file no longer has: $snippet"
     drift=1
@@ -169,18 +177,18 @@ else
     echo "Sync commit: ${sync:0:12}. No commit since changed a covered file."
   else
     echo "Sync commit: ${sync:0:12}. Commits since that changed covered files:"
-    sed 's/^/  /' <<<"$since"
+    awk '{ print "  " $0 }' <<<"$since"
   fi
 fi
 uncommitted=$(git -C "$repo" status --porcelain -- "${covered[@]}")
 if [ -n "$uncommitted" ]; then
   echo "Uncommitted changes to covered files:"
-  sed 's/^/  /' <<<"$uncommitted"
+  awk '{ print "  " $0 }' <<<"$uncommitted"
 fi
 
 for config in "${CONFIGS[@]}"; do
   log="$cache/last-tlc-${config%.cfg}.out"
-  echo "Running TLC $TLA_VERSION on SearchSnapshots.tla with $config (full output: $log)"
+  echo "Running TLC $TLA_VERSION on $(model_for "$config") with $config (full output: $log)"
   started=$SECONDS
   tlc "$(scratch_copy)" "$config" "$log"
   seconds=$((SECONDS - started))

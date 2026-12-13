@@ -1,6 +1,6 @@
 # Health
 
-The site answers `/api/health` with JSON that says whether Postgres and the search daemon answer, and which path answers searches. It answers 503 when Postgres can't be read, and 200 otherwise. A stopped daemon gives 200 with the daemon check failed, with Postgres answering searches by default. No proxy or browser may keep the answer.
+The site answers `/api/health` with JSON that says whether Postgres and the search daemon answer, and which path answers searches. It answers 503 when Postgres can't be read, and 200 otherwise. A stopped daemon gives 200 with the daemon check failed, with Postgres answering searches by default. With fallback off, a stopped or stale daemon leaves searches unavailable. No proxy or browser may keep the answer.
 
 ## Sub-features
 
@@ -25,13 +25,14 @@ Preconditions:
 - The answer is kept for 5 s. Wait 6 s after each change below before you ask again.
 
 - **Every part up.** Run `$V run health -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store` and `{"ok":true,"searches":"daemon","checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"ok"}]}`.
-- **Pending import.** Follow the [failed publication and replay](search-daemon.md#driving-it-with-lcb-verify) steps. Expect 200 with `"ok":false` and `stale` before the replay, then `ok` after it.
+- **Pending import.** Follow the [failed publication and replay](search-daemon.md#check-a-pending-publication) steps. Expect 200 with `"ok":false` and `stale` before the replay, then `ok` after it.
 - **Daemon down.** Run `$V daemon stop`, wait 6 s, and run `$V run health-daemon-down -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 200, the `daemon` check `failed` and `"searches":"postgres"`. Run `$V daemon start`, wait 6 s, and ask again. Expect every check `ok`.
+- **No socket.** Run `$V web start prod LCB_SEARCH_SOCKET=`. Read the new port. Run `$V run health-unused -- curl -qsSi http://127.0.0.1:<port>/api/health`. Expect 200, `ok: true`, `searches: "postgres"` and daemon `unused`. Run `$V web start prod` to restore the socket.
 - **Postgres down.** Run `$V web start prod DATABASE_URL=postgresql:///lcb_missing`, then `$V run health-postgres-down -- curl -sS -i -w '%{time_total}\n' http://127.0.0.1:<port>/api/health`. Expect `HTTP/1.1 503 Service Unavailable`, the `postgres` check `failed`, and a time under 3 s.
-- **No database setting.** Run `$V web start prod DATABASE_URL=`, then `$V run health-no-url -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 503 with the health JSON, not 500.
+- **No database setting.** Run `$V web start prod DATABASE_URL=`, then `$V run health-no-url -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 503 with the health JSON. In both database failure cases, a reachable daemon reads `stale` because health cannot verify its generation.
 - **Back up.** Run `$V web start prod`, then ask again. Expect 200.
 - **50 at once.** Run `$V run burst -- sh -c "seq 50 | xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://127.0.0.1:<port>/api/health"`. Expect 50 lines, each `200`.
-- **Log.** Run `grep -c '"route":"/api/health"' <run folder>/web.log`. Expect one line for each ask since the last `web start`.
+- **Log.** Run `grep -c '"route":"/api/health"' <run folder>/web.log`. Expect one line for each ask since the last `web start`. Healthy replies show `late: false`.
 
 ## Gotchas
 

@@ -4,7 +4,7 @@ A player chooses a shop price, checks two copies of the matched printing and fol
 
 ## Sub-features
 
-- `card-picture` opens the suggestion's card key and the search result's printing, then switches printings.
+- `card-picture` opens the suggestion's card key and the search result's printing, then [switches printings](cards.md).
 - `card-offer` checks the original shop price and matching copies.
 - `card-visit` checks an exact deck and follows the returned link once.
 
@@ -16,32 +16,78 @@ Use the [standalone client](../../../../docs/api/cards.md#try-the-client). It ca
 
 Preconditions:
 
-- Start with a fresh copy and run `$V web prod`. Use only made-up stock.
+- Start with a fresh copy and run `$V web prod`. Use Bash, jq and only made-up stock.
 - Use the same shop throughout. The example expects two copies on one priced Lightning Bolt line at Board Wipe.
 - Count clicks before each run. A successful run adds one. Never follow the redirect.
 
 ```sh
 SHOP=board-wipe-owasso
+RUN=$($V doctor | awk '/^run folder / {print $3}')
+$V sql pre "SELECT p.scryfall_id, l.finish, l.condition, l.lang, l.quantity, l.shop_price
+  FROM stock_line l JOIN card_printing p USING (scryfall_id) JOIN shop s ON s.id=l.shop_id
+  WHERE s.slug='$SHOP' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"
 $V web start prod LCB_SEARCH_FALLBACK=off
 BASE=$($V doctor | awk '/^prod site / {print $3}')
 $V sql before 'SELECT count(*) FROM shop_click'
-$V run trip -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
-  node docs/api/card-trip.ts "$BASE" "$SHOP"
+trip=$($V run trip -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
+  node docs/api/card-trip.ts "$BASE" "$SHOP")
+jq -e '.step=="visit" and .status==302 and .other!=.picture and .other!=null' <<<"$trip"
+jq . <<<"$trip"
 $V sql after 'SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id,
   c.scryfall_id IN (SELECT l.scryfall_id FROM stock_line l
     WHERE l.shop_id = s.id AND l.in_stock AND l.quantity >= 2) AS stocked
   FROM shop_click c JOIN shop s ON s.id = c.shop_id ORDER BY c.clicked_at DESC LIMIT 1'
 ```
 
-Expect daemon replies, a different `other` printing and `step: "visit"`. Check the deck subtotal in cents against twice the quoted shop price. Compare the 302 location to the shop website. The new row must give the chosen slug, page `card`, the first offer match's ID and `stocked` true. Check `web.log` for no lost click, search text, coordinates or deck list. Save it before restarting the site.
+Check the first match against the cheapest line in `pre`, including finish, condition, language and quantity. Only search and suggestions use the daemon. Expect replies for them. Check the deck subtotal in cents against twice the quoted shop price. Compare the 302 location to the shop website. The new row must give the chosen slug, page `card`, the first offer match's ID and `stocked` true. Check `web.log` for no lost click, search text, coordinates or deck list. Save it before restarting the site.
 
-For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, then `$V daemon stop`. Repeat the count and client commands. Expect the same picture, warnings, offer, subtotal and redirect. Check the fallback warning. Run `$V daemon start`.
+For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, then `$V daemon stop`. Repeat the count and client commands. Expect the same picture, warnings, offer, subtotal and redirect. Check the fallback warning. Run `$V daemon start` and `$V doctor`.
 
-Before a [new arrival](stock-import.md), save both the [price URL](../../../../docs/api/cards.md#open-a-picture-or-a-shop-price) and the shop link from `offer.goPath`. Change the shop price, then withdraw the line. Open the saved price URL after each import. Expect `changed`, then `unavailable` with no link.
+### Reopen the original price
 
-Restore the stock and [hide the shop](../../../../docs/agents/journeys.md#publish-stock). The saved price URL still returns HTTP 200 with `offer.status` set to `unavailable`. The saved shop link returns 404. Check that none of these requests added a click. Run `$V cleanup` after the checks.
+Keep the successful client output in `trip`. Rebuild the link with the client's original search, picture and area. Keep the path when the site changes ports.
+
+```sh
+KEY=$(jq -er .cardKey <<<"$trip")
+PICTURE=$(jq -er .picture <<<"$trip")
+PRICE=$(jq -er .offer.previousPrice <<<"$trip")
+GO=$(jq -er .offer.goPath <<<"$trip")
+PATH_TO_CARD="/api/cards/$KEY?printing=$PICTURE&place=36.154,-95.9928&miles=30"
+QUOTE="$PATH_TO_CARD&shop=$SHOP&price=$PRICE&q=name%3A%2F%5ELightning%20Bolt%24%2F"
+$V run quote -- curl -qfsS "$BASE$QUOTE" | jq .offer
+$V run incomplete-price -- curl -qsSi "$BASE$PATH_TO_CARD&shop=$SHOP&q=bolt"
+$V run refused-price -- curl -qsSi "$BASE$PATH_TO_CARD&shop=$SHOP&price=$PRICE&q=%28"
+```
+
+Expect `unchanged` with the original matches. Missing the price gives 400 `bad-request`. The unmatched bracket gives 200 with `ok: false`, `search-refused` and `search.refusal: "unpaired-bracket"`.
+
+On a copy with just one Lightning Bolt line at this shop and no earlier `import-stock` arrival there, take over that line. Other made-up lines stay in place. If several printings qualify, use the [whole list](stock-import.md) and withdraw every matching printing.
+
+```sh
+jq '[.offer.matches[0] | {scryfallId, finish, condition, lang: .language, shopPrice, quantity}]' \
+  <<<"$trip" > "$RUN/restore.json"
+jq '.[0].shopPrice = (if .[0].shopPrice=="1.23" then "1.24" else "1.23" end)' \
+  "$RUN/restore.json" > "$RUN/change.json"
+printf '[]\n' > "$RUN/withdraw.json"
+(
+set -eo pipefail
+for step in change withdraw restore; do
+  touch "$RUN/$step.json"
+  $V run "$step" -- npm run -s import:stock -- "$SHOP" "$RUN/$step.json"
+  $V run "quote-$step" -- curl -qfsS "$BASE$QUOTE" | jq '.printing.scryfallId, .offer'
+  $V sql "lines-$step" "SELECT scryfall_id, shop_price, quantity, updated_at FROM stock_line
+    WHERE shop_id=(SELECT id FROM shop WHERE slug='$SHOP') AND source='import-stock'"
+done
+)
+rm "$RUN"/{restore,change,withdraw}.json
+```
+
+Expect the same picture and previous price every time. Check `changed` with the new price, then `unavailable` with a null current price, no matches and no link, then `unchanged` with the restored line. Run `$V sql dates "SELECT status, search_revision, published_at FROM import_run WHERE source='stock:$SHOP' ORDER BY started_at,id"` and repeat the click count. Expect three [confirmed saves](stock-import.md#check-the-records) and no new clicks.
+
+While the shop is [hidden](search-daemon.md), run `$V run hidden-price -- curl -qsSi "$BASE$QUOTE"` and `$V run hidden-go -- curl -qsSi -A "$FIREFOX" "$BASE$GO"`. Use the [shop link user agent](go.md). Read `BASE` again if the site restarted. Expect 200 with `unavailable` and 404 respectively. Check that the click count stayed put. Finish the relist and replay steps before cleanup.
 
 ## Gotchas
 
 - A new client run starts a new search. It cannot test an old quote.
-- To repeat the trip after a restore in the [rehearsal box](../../../../docs/agents/server.md), run `deploy/check/box.sh probe docs/api/card-trip.ts http://127.0.0.1:3000 "$SHOP"`. Run the queries above against the restored database in the box. Compare the result with the saved stock and clicks before the visit.
+- A stock restore changes the arrival time. Run `$V cleanup` for a new copy.
+- The [restore rehearsal](../../../../docs/agents/server.md#rehearse-a-restore) uses its own `check_card_visit`, shop `rehearsal-1` and database in the box.

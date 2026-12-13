@@ -1,4 +1,4 @@
-# Each line: the part of SearchSnapshots.tla, the file, and code that must still be in that file.
+# Each line: the model action or property, the file, and code that must still be in that file.
 # check.sh squashes runs of whitespace before it compares, so line breaks and indents can differ.
 SendsCall: one load of State.current per call	searchd/src/serve/handle.rs	let loaded = state.current.load_full(); if let Err(stop) = run(&loaded, req, queued, &mut out) {
 DaemonChecksGen	searchd/src/serve/handle.rs	check_generation(loaded, req)?;
@@ -47,4 +47,37 @@ CallsPerSearch: distances	src/db/search/daemon-search.ts	await this.send({ op: "
 CallsPerSearch: search	src/db/search/daemon-search.ts	const reply = await this.send({ op: "search",
 InstallsCandidate: preserve the loaded file and its generation	src/db/publish-search.ts	renameSync(candidate, out);
 InstallsCandidate: share the destination lock with Rust	src/db/publish-search.ts	const lock = openSync(`${target.out}.lock`, "a");
-InstallsCandidate: check the serving socket before the move	src/db/publish-search.ts	(await daemonGeneration(socket)) !== built.generation
+SaveImport: commit the change and run together	src/db/import-run.ts	db.transaction(async (tx) => { const { counts: saved, refresh } = await save(tx);
+SaveImport: only when a refresh is needed	src/db/import-run.ts	const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined; await logRun(tx, { ...run(), status, counts, searchRevision });
+SaveImport: next revision	src/db/import-run.ts	const next = sql`${searchPublication.revision} + 1`;
+SaveImport: remember the latest full change	src/db/import-run.ts	revision = ${next}, full_revision = ${refresh === "full" ? next : searchPublication.fullRevision} RETURNING revision::text
+SaveImport: record the revision	src/db/import-run.ts	searchRevision: run.searchRevision,
+LegacyAdvance: clear a reused generation	drizzle/20261212011052_published_generation/migration.sql	NEW.generation := NULL;
+LegacyAdvance: before the update	drizzle/20261212011052_published_generation/migration.sql	BEFORE UPDATE OF published_revision ON search_publication FOR EACH ROW WHEN (OLD.published_revision <> NEW.published_revision AND OLD.generation IS NOT DISTINCT FROM NEW.generation) EXECUTE FUNCTION clear_unconfirmed_search_generation();
+ReadChange: one automatic publisher	src/db/publish-search.ts	SELECT pg_advisory_lock(${key})
+ReadChange: one manual publisher	src/db/publish-search.ts	SELECT pg_try_advisory_lock(${key}) AS acquired
+ReadChange: one row	src/db/publish-search.ts	const [change] = await db.select().from(searchPublication);
+CheckBase: confirm both generations	src/db/publish-search.ts	const compatible = change.generation === before && checkedGeneration(binary, out) === before;
+CheckBase: skip or refresh stock	src/db/publish-search.ts	if (compatible && change.revision === change.publishedRevision) return undefined; const stock = compatible && change.fullRevision <= change.publishedRevision; if (!stock && !allowFull)
+LoadCandidate: new snapshot	src/db/publish-search.ts	const run = buildSnapshot({ out: candidate, socket, binary, "stock-only": stock }, lock);
+CheckCandidate: build, reload and ping	src/db/publish-search.ts	built.generation === before || built.reloaded.generation !== built.generation || (await daemonGeneration(socket)) !== built.generation
+ReloadInstalled, CheckInstalled: reload and ping	src/db/publish-search.ts	const installed = await daemonGeneration(socket, { op: "reload", path: out }); if (installed !== built.generation || (await daemonGeneration(socket)) !== built.generation)
+Acknowledge: use the captured revision	src/db/publish-search.ts	const { revision, publishedRevision } = change; const built = await replaceSnapshot(target, change, lock, allowFull);
+Acknowledge: compare the previous revision	src/db/publish-search.ts	.set({ publishedRevision: revision, generation: built.generation }) .where(eq(searchPublication.publishedRevision, publishedRevision))
+FirstPublication: date once through the confirmed revision	drizzle/20261212050803_import_publication/migration.sql	UPDATE import_run SET published_at = statement_timestamp() WHERE search_revision <= NEW.published_revision AND published_at IS NULL;
+FirstPublication: require a different valid generation	drizzle/20261212050803_import_publication/migration.sql	AFTER UPDATE OF published_revision ON search_publication FOR EACH ROW WHEN (NEW.generation IS DISTINCT FROM OLD.generation AND NEW.generation ~ '^[0-9a-f]{64}$') EXECUTE FUNCTION date_published_imports();
+ReadPublication: require the latest revision	src/db/search/daemon-client.ts	tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision))
+ReadPublication: bypass without a daemon or in a transaction	src/db/search/daemon-client.ts	if (!settings || is(db, PgAsyncTransaction)) return undefined;
+ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline); if (!generation) throw new Error("search publication is pending or unverified"); return await ask(daemon, settings.fallback === "postgres", generation);
+UseTables: pass the expected generation	src/db/search/daemon-search.ts	new Query(tables, send, hiddenTags, request.area).run(request), reserveFallback, generation,
+DaemonCall: carry gen on the wire	src/db/search/daemon-client.ts	...(generation !== undefined && { gen: generation })
+DaemonCall: suggest	src/db/search/suggest.ts	suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text)
+DaemonCall: cardsAnswerReads	src/db/search/suggest.ts	answerReadsFrom(daemon.ranker(deadline, reserveFallback, generation), text)
+DaemonCall: rank names	src/db/search/daemon-client.ts	{ op: "suggest", ...query, every }, deadline, reserveFallback, generation,
+FallbackPolicy: search	src/app/api/search/route.ts	answerSearch(getDb("search"), request).catch(daemonFailure)
+FallbackPolicy: suggestions	src/app/api/suggest/route.ts	answerSuggest(getDb("suggest"), request).catch(daemonFailure)
+FallbackPolicy: refuse both routes	src/app/api/daemon-failure.ts	{ error: "search daemon unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } }
+SaveImport: columns used by the trigger	src/db/schema.ts	searchRevision: bigint("search_revision", { mode: "bigint" }), publishedAt: timestamp("published_at", { withTimezone: true }),
+VerifiedRevision: database bounds	src/db/schema.ts	sql`${table.publishedRevision} BETWEEN 0 AND ${table.revision}`
+FallbackPolicy: valid settings	src/lib/env.ts	const SEARCH_FALLBACKS = ["postgres", "off"] as const;
+FallbackPolicy: default	src/lib/env.ts	(name) => name === (env.LCB_SEARCH_FALLBACK || "postgres")
