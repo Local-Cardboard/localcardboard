@@ -1,0 +1,123 @@
+import { execFileSync } from "node:child_process";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { gitFixtureEnv } from "./git-fixture";
+
+const read = (path: string) => readFileSync(path, "utf8");
+
+function changesScript() {
+  const workflow = read(".github/workflows/ci.yml");
+  const changes = workflow.split(/^ {6}- /m).find((step) => /^ {8}id: changes$/m.test(step));
+  const block = changes?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
+  if (!block) throw new Error("Read the changes step's Bash from .github/workflows/ci.yml");
+  return block.replace(/^ {10}/gm, "");
+}
+
+const script = changesScript();
+const env = gitFixtureEnv();
+let cwd: string;
+
+function git(...args: string[]) {
+  execFileSync("git", args, { cwd, env });
+}
+
+beforeAll(() => {
+  cwd = mkdtempSync(join(tmpdir(), "lcb-ci-changes-"));
+  git("init", "-q", "-b", "main", "--template=");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+});
+
+afterAll(() => rmSync(cwd, { recursive: true, force: true }));
+
+function edit(path: string) {
+  mkdirSync(dirname(join(cwd, path)), { recursive: true });
+  appendFileSync(join(cwd, path), "edit\n");
+  git("add", path);
+  git("commit", "-qm", path);
+}
+
+function checks(base = "HEAD^", head = "HEAD") {
+  const output = join(cwd, "outputs");
+  writeFileSync(output, "");
+  execFileSync("bash", ["-ec", script], {
+    cwd,
+    stdio: "pipe",
+    env: { ...env, BASE: base, GITHUB_SHA: head, GITHUB_OUTPUT: output, RUNNER_TEMP: cwd },
+  });
+  return read(output)
+    .trim()
+    .split("\n")
+    .filter((line) => line.endsWith("=true"))
+    .map((line) => line.split("=")[0]);
+}
+
+const facts = read(".agents/skills/verify-search-fallback/code-facts.tsv")
+  .split("\n")
+  .filter((line) => line && !line.startsWith("#"))
+  .map((line) => line.split("\t")[1]!);
+const imports = read("test/search-daemon.test.ts").matchAll(
+  /^import (?!type )[^;]* from "([@.])\/(.+)";$/gm,
+);
+const daemonFiles = new Set([
+  ...facts,
+  ...Array.from(imports, ([, prefix, name]) => (prefix === "@" ? "src/" : "test/") + name + ".ts"),
+  "data/hidden-tags.json",
+  "data/land-lists.json",
+  "src/lib/land-list-file.ts",
+  "src/lib/health/index.ts",
+  "src/app/api/health/route.ts",
+  "src/db/search/résumé.ts",
+  "test/search-daemon.test.ts",
+]);
+
+const all = ["dependencies", "rust_dependencies", "rust"];
+
+it.each([...daemonFiles])("runs the daemon checks for %s", (path) => {
+  edit(path);
+  expect(checks()).toEqual(["rust"]);
+});
+
+it.each([
+  ["src/app/api/daemon-failure.ts", "docs/daemon-failure.ts", ["rust"]],
+  ["docs/daemon.ts", "src/lib/health/daemon.ts", ["rust"]],
+  ["docs/old.md", "docs/new.md", []],
+] as const)("checks both names when moving %s to %s", (from, to, expected) => {
+  edit(from);
+  mkdirSync(dirname(join(cwd, to)), { recursive: true });
+  git("mv", from, to);
+  git("commit", "-qm", "move");
+  expect(checks()).toEqual(expected);
+});
+
+it.each([
+  ["docs/agents/git.md", []],
+  ["AGENTS.md", []],
+  [".agents/skills/verify-search-fallback/SKILL.md", []],
+  ["docs/api/card-trip.ts", []],
+  ["src/lib/deck/command.ts", []],
+  ["bun.lock", ["dependencies"]],
+  ["bunfig.toml", ["dependencies"]],
+  ["searchd/Cargo.lock", ["rust_dependencies", "rust"]],
+  ["searchd/Cargo.toml", ["rust_dependencies", "rust"]],
+  [".github/workflows/ci.yml", all],
+] as const)("selects the checks for %s", (path, expected) => {
+  edit(path);
+  expect(checks()).toEqual(expected);
+});
+
+it.each(["", "0".repeat(40)])("runs all checks with missing base '%s'", (base) => {
+  expect(checks(base)).toEqual(all);
+});
+
+it("fails the step when Git cannot read the commit under test", () => {
+  expect(() => checks("HEAD", "0".repeat(40))).toThrow();
+});

@@ -167,9 +167,7 @@ jobs:
       # filter would stop it reporting on a PR the filter skips, and that PR
       # could not merge. The audit runs on a PR when the change touches bun.lock,
       # bunfig.toml or this workflow. The Rust advisory check runs on a PR when it
-      # touches searchd/Cargo.lock, searchd/Cargo.toml or this workflow. The search
-      # daemon's checks run when it touches searchd/, the search and suggest code or
-      # this workflow. All three run when there is no base to compare with.
+      # touches searchd/Cargo.lock, searchd/Cargo.toml or this workflow.
       - name: Detect what changed
         id: changes
         env:
@@ -189,29 +187,26 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed="$RUNNER_TEMP/changed"
-          # --no-renames lists a moved file under its old path too, so code moved
-          # out of a filter's folders still runs its checks.
-          git diff --no-renames --name-only "$BASE" "$GITHUB_SHA" > "$changed"
-          # bun.lock lists every installed package, and the frozen install fails
-          # unless it matches package.json. bunfig.toml can name another registry.
-          if grep -qE '^(bun\.lock$|bunfig\.toml$|\.github/workflows/ci\.yml$)' "$changed"; then
-            echo "dependencies=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "dependencies=false" >> "$GITHUB_OUTPUT"
-          fi
-          # Cargo.lock lists every crate the search daemon builds with, and
-          # Cargo.toml decides what goes in it.
-          if grep -qE '^(searchd/Cargo\.(lock|toml)$|\.github/workflows/ci\.yml$)' "$changed"; then
-            echo "rust_dependencies=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "rust_dependencies=false" >> "$GITHUB_OUTPUT"
-          fi
-          if grep -qE '^(searchd/|drizzle/|src/db/search/|src/lib/search/|src/db/(fold|shown-printings|prices|shops|card-names|schema|stock|geography|query)\.ts$|src/lib/(env|hidden-tag-file)\.ts$|src/lib/scryfall/languages\.ts$|data/hidden-tags\.json$|src/tools/searchd-snapshot\.ts$|test/search-daemon\.test\.ts$|\.github/workflows/ci\.yml$)' "$changed"; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-          fi
+          # --no-renames counts both paths of a move.
+          check_paths() {
+            local check=$1
+            shift
+            if git diff --quiet --no-renames "$BASE" "$GITHUB_SHA" -- .github/workflows/ci.yml "$@"; then
+              echo "$check=false" >> "$GITHUB_OUTPUT"
+            else
+              [ "$?" -eq 1 ] || exit 1
+              echo "$check=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          # The frozen install fails if package.json and bun.lock disagree.
+          check_paths dependencies bun.lock bunfig.toml
+          check_paths rust_dependencies searchd/Cargo.lock searchd/Cargo.toml
+          check_paths rust \
+            searchd/ drizzle/ src/db/ src/tools/searchd-snapshot.ts \
+            src/app/api/search/ src/app/api/suggest/ src/app/api/health/ src/app/api/daemon-failure.ts \
+            src/lib/search/ src/lib/health/ src/lib/env.ts src/lib/scryfall/languages.ts \
+            data/hidden-tags.json src/lib/hidden-tag-file.ts data/land-lists.json src/lib/land-list-file.ts \
+            test/search-daemon.test.ts test/db.ts test/search-fixtures.ts test/scryfall-fixtures.ts
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { gitFixtureEnv } from "./git-fixture";
 
 const HOOK = fileURLToPath(new URL("../src/tools/pre-push.ts", import.meta.url));
 const NO_COMMIT = "0".repeat(40);
@@ -33,11 +34,7 @@ let log: string;
 let env: NodeJS.ProcessEnv;
 
 function git(...args: string[]): string {
-  return execFileSync(
-    "git",
-    ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", ...args],
-    { cwd: checkout, env, encoding: "utf8" },
-  ).trim();
+  return execFileSync("git", args, { cwd: checkout, env, encoding: "utf8" }).trim();
 }
 
 function edit(...paths: string[]): void {
@@ -79,14 +76,7 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "lcb-pre-push-"));
   checkout = join(dir, "checkout");
   log = join(dir, "tools.log");
-  // A git hook that runs the tests sets GIT_DIR and the like, which would point git here.
-  env = { ...process.env };
-  for (const name of Object.keys(env)) if (name.startsWith("GIT_")) delete env[name];
-  Object.assign(env, {
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    PRE_PUSH_TEST_LOG: log,
-  });
+  env = { ...gitFixtureEnv(), PRE_PUSH_TEST_LOG: log };
   for (const path of FILES) {
     mkdirSync(dirname(join(checkout, path)), { recursive: true });
     writeFileSync(join(checkout, path), "start\n");
