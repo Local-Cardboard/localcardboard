@@ -114,6 +114,7 @@ daemon_ask() {
     const head = Buffer.alloc(4);
     head.writeUInt32LE(body.length);
     let got = Buffer.alloc(0);
+    process.exitCode = 1;
     const socket = require("node:net").connect({ path });
     socket.setTimeout(2000, () => socket.destroy(new Error("no answer in 2 s")));
     socket.on("error", (error) => {
@@ -129,8 +130,10 @@ daemon_ask() {
         console.error(reply.error);
         process.exit(1);
       }
+      if (fields.includes("pid") && !Number.isSafeInteger(reply.pid)) process.exit(1);
       console.log(fields.map((field) => reply[field]).join(" "));
-      socket.end();
+      process.exitCode = 0;
+      socket.destroy();
     });' "$SOCKET" "$@"
 }
 
@@ -430,11 +433,20 @@ web_status() {
   return $bad
 }
 
+our_daemon() {
+  if [ "$1" = "$(state DAEMON_PID)" ] && daemon_alive; then return 0; fi
+  say "search     NOT OURS: pid $1 answers on $SOCKET" >&2
+  return 1
+}
+
 start_daemon() {
-  if daemon_alive; then
+  local answered
+  if [ -S "$SOCKET" ] && answered=$(daemon_ask stats pid 2>/dev/null); then
+    our_daemon "$answered" || die "leaving the other daemon alone"
     say "search daemon already running on $SOCKET"
     return
   fi
+  if daemon_alive; then die "the search daemon isn't answering: see $RUN_DIR/searchd.log"; fi
   mkdir -p "$RUN_DIR"
   # Keep the fractions of a second. In whole seconds, a file saved earlier in the
   # same second would count as changed after the build, and doctor would say STALE.
@@ -448,16 +460,16 @@ start_daemon() {
   set_state DAEMON_PID "$(spawn "$RUN_DIR/searchd.log" \
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
   set_state DAEMON_SINCE "$since"
-  local waited=0 answered
+  local waited=0
   until answered=$(daemon_ask stats pid 2>/dev/null); do
     daemon_alive || die "the search daemon stopped: see $RUN_DIR/searchd.log"
     sleep 0.2
     waited=$((waited + 1))
     [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
-  if [ "$answered" != "$(state DAEMON_PID)" ]; then
+  if ! our_daemon "$answered"; then
     stop_daemon
-    die "NOT OURS: pid $answered answers on $SOCKET, so this run's daemon can't listen there; nothing was published"
+    die "this run's daemon can't listen there. Nothing was published"
   fi
   set_state SEARCH_VIA daemon
   run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
@@ -476,18 +488,25 @@ stop_daemon() {
   remove_dead_socket
 }
 
-# Another program can take the socket once this run's daemon has left. So, like the
-# daemon, remove it only under its lock and only when connecting is refused.
 remove_dead_socket() {
   [ -S "$SOCKET" ] || return 0
-  local lock
-  exec {lock}>"$SOCKET.lock"
-  if flock -w 2 "$lock" && [ "$(daemon_ask ping 2>&1 >/dev/null)" = ECONNREFUSED ]; then
-    rm -f "$SOCKET"
-  else
-    say "left $SOCKET in place: another program may listen there"
-  fi
-  exec {lock}>&-
+  flock -n "$SOCKET.lock" node -e '
+    const { lstatSync, unlinkSync } = require("node:fs");
+    const path = process.argv[1];
+    const entry = () => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    const before = entry();
+    if (!before?.isSocket()) process.exit(1);
+    process.exitCode = 1;
+    const socket = require("node:net").connect({ path });
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.on("connect", () => socket.destroy());
+    socket.on("error", ({ code }) => {
+      if (code !== "ECONNREFUSED") return;
+      const after = entry();
+      if (after?.dev !== before.dev || after.ino !== before.ino) return;
+      unlinkSync(path);
+      process.exitCode = 0;
+    });' "$SOCKET" || say "left $SOCKET in place: another program may listen there"
 }
 
 daemon() {
@@ -510,7 +529,9 @@ daemon() {
   snapshot)
     [ $# -le 2 ] && [ "${2:---stock-only}" = --stock-only ] ||
       die "daemon snapshot takes only --stock-only"
-    daemon_alive || die "the search daemon isn't running: 'daemon start'"
+    local answered
+    answered=$(daemon_ask stats pid 2>/dev/null) || die "the search daemon isn't answering: 'daemon start'"
+    our_daemon "$answered" || die "nothing was published"
     if [ "${2:-}" = --stock-only ]; then
       sql mark-stock 'UPDATE search_publication SET revision = revision + 1'
     else
@@ -537,15 +558,12 @@ daemon_status() {
     return 0
   fi
   local stats pid generation bytes served built stock
-  if ! daemon_alive || ! stats=$(daemon_ask stats pid generation snapshotBytes served builtAtMs stockAtMs 2>/dev/null); then
+  if ! stats=$(daemon_ask stats pid generation snapshotBytes served builtAtMs stockAtMs 2>/dev/null); then
     say "search     daemon DOWN: nothing answers on $SOCKET, so Postgres answers with a warning ('daemon start' starts it)"
     return 1
   fi
   read -r pid generation bytes served built stock <<<"$stats"
-  if [ "$pid" != "$(state DAEMON_PID)" ]; then
-    say "search     NOT OURS: pid $pid answers on $SOCKET, but this run started pid $(state DAEMON_PID)"
-    return 1
-  fi
+  our_daemon "$pid" || return 1
   say "search     daemon pid $pid on $SOCKET, snapshot generation $generation ($((bytes / 1048576)) MiB), $served requests served"
   say "           stock read from Postgres at $(read_time "$stock"), full build read at $(read_time "$built")"
   local changed
@@ -725,7 +743,6 @@ cleanup() {
     say "dropped $DB"
   fi
   rm -f "$STATE" "$RUN_DIR"/*.log "$SNAPSHOT" "$SNAPSHOT".*
-  [ -S "$SOCKET" ] || rm -f "$SOCKET".lock
   if [ -d "$EVIDENCE" ]; then say "evidence kept in $EVIDENCE"; fi
 }
 
