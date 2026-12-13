@@ -166,8 +166,6 @@ launch() {
   done
   mkdir -p "$EVIDENCE"
   if db_exists "$DB"; then
-    [ -n "$(state MODE)" ] ||
-      die "database $DB is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'"
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
   else
     if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
@@ -201,9 +199,7 @@ launch() {
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
     set_state MODE "$mode"
   fi
-  local drift=0
-  check_migrations >"$RUN_DIR/migrations.log" || drift=$?
-  if [ "$drift" -gt 1 ]; then
+  if ! check_migrations launch >"$RUN_DIR/migrations.log"; then
     cat "$RUN_DIR/migrations.log" >&2
     die "launch stopped before db:migrate: $DB's migrations differ from this checkout's (above)"
   fi
@@ -513,29 +509,32 @@ daemon_status() {
   fi
 }
 
-# Compares the copy's migrations with the checkout's, each a "name sha256" line in the order
-# db:migrate applies them. Drizzle records that pair for each migration, and it skips any
-# name it recorded, even with other SQL. Returns 0 when they match, 1 when only the
-# checkout's later migrations are left to apply and 2 when db:migrate mustn't run.
+# Drizzle skips migration names it recorded, even if the SQL changed.
 check_migrations() {
-  local made list applied=() files=() dir i=0
+  local mode made list applied=() files=() i=0
+  mode=$(state MODE)
+  [ -n "$mode" ] ||
+    die "database $DB is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'"
   made=$(in_db -c "SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL") ||
     die "couldn't read the applied migrations in $DB (psql's error is above)"
   if [ "$made" = t ]; then
-    list=$(in_db -c "SELECT name || ' ' || hash FROM drizzle.__drizzle_migrations ORDER BY id") ||
+    list=$(in_db -c "SELECT concat(name, ' ', hash) FROM drizzle.__drizzle_migrations ORDER BY id") ||
       die "couldn't read the applied migrations in $DB (psql's error is above)"
     [ -z "$list" ] || mapfile -t applied <<<"$list"
   fi
-  while IFS= read -r dir; do
-    files+=("$dir $(sha256sum <"$ROOT/drizzle/$dir/migration.sql" | cut -c1-64)")
-  done < <(cd "$ROOT/drizzle" && find . -mindepth 2 -maxdepth 2 -name migration.sql -printf '%h\n' |
-    cut -c3- | LC_ALL=C sort)
-  say "database   $DB ($(state MODE)), migrations ${#applied[@]} applied of ${#files[@]} in this checkout"
+  list=$(cd "$ROOT" && node --input-type=module -e '
+    import { readMigrationFiles } from "drizzle-orm/migrator";
+    for (const { name, hash } of readMigrationFiles({ migrationsFolder: "drizzle" })) {
+      console.log(name + " " + hash);
+    }
+  ') || die "couldn't read this checkout's migrations (Drizzle's error is above)"
+  [ -z "$list" ] || mapfile -t files <<<"$list"
+  say "database   $DB ($mode), migrations ${#applied[@]} applied of ${#files[@]} in this checkout"
   while [ "$i" -lt "${#applied[@]}" ] && [ "$i" -lt "${#files[@]}" ] && [ "${applied[i]}" = "${files[i]}" ]; do
     i=$((i + 1))
   done
   if [ "$i" = "${#applied[@]}" ]; then
-    [ "$i" != "${#files[@]}" ] || return 0
+    if [ "$i" = "${#files[@]}" ] || [ "$1" = launch ]; then return 0; fi
     say "           STALE: $((${#files[@]} - i)) to apply: run 'launch' again to migrate"
     return 1
   elif [ "$i" = "${#files[@]}" ]; then
@@ -546,10 +545,10 @@ check_migrations() {
     say "           DIVERGED: migration $((i + 1)) is ${applied[i]%% *} in this copy but ${files[i]%% *} here"
   fi
   local fresh=""
-  [ "$(state MODE)" != clone ] || fresh=" (with --empty if $SOURCE_DB has them too)"
+  [ "$mode" != clone ] || fresh=" (with --empty if $SOURCE_DB has them too)"
   say "           launch won't migrate it. To keep it, go back to the migrations it applied."
   say "           For a new copy, run 'cleanup', then 'launch'$fresh."
-  return 2
+  return 1
 }
 
 doctor() {
@@ -561,7 +560,7 @@ doctor() {
     return 1
   fi
   local count_rows=rows
-  if ! check_migrations; then
+  if ! check_migrations doctor; then
     bad=1
     count_rows=rows_if_made
   fi
@@ -590,7 +589,7 @@ doctor() {
   local head
   head=$(git -C "$ROOT" rev-parse HEAD)
   [ "$(state HEAD)" = "$head" ] ||
-    say "commit     moved since launch ($(state HEAD) -> $head): run 'launch' again if it added a migration"
+    say "commit     moved since launch ($(state HEAD) -> $head)"
   daemon_status || bad=1
   web_status || bad=1
   return $bad

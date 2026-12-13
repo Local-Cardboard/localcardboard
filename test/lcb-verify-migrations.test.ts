@@ -1,30 +1,19 @@
-import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
-  chmodSync,
-  copyFileSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { verificationCheckout } from "./verify-checkout";
 
-const SCRIPT = fileURLToPath(new URL("../src/tools/lcb-verify.sh", import.meta.url));
 const NAMES = ["20260101000000_first", "20260102000000_second", "20260103000000_third"] as const;
 
-// Postgres as the script sees it. The lines of `applied` are the copy's migrations in the
-// order Drizzle recorded them, and a missing file is a copy with no migrations table.
-// db:migrate records what Drizzle would for the checkout's migrations.
 const FAKES: Record<string, string> = {
-  git: '#!/bin/sh\ncase "$*" in *--show-toplevel) pwd ;; *HEAD) echo abcdef ;; *) exit 1 ;; esac\n',
   psql: `#!/bin/sh
 case "$*" in
 *to_regclass*__drizzle_migrations*) if [ -f "$FAKE_PG/applied" ]; then echo t; else echo f; fi ;;
@@ -42,96 +31,68 @@ case "$*" in *db:migrate*) cp "$FAKE_PG/journal" "$FAKE_PG/applied" ;; esac
   dropdb: '#!/bin/sh\necho "dropdb $*" >>"$FAKE_PG/calls"\n',
 };
 
-let root: string;
-let checkout: string;
-let pg: string;
-
-function verify(...args: string[]) {
-  const result = spawnSync("bash", [join(checkout, "src/tools/lcb-verify.sh"), ...args], {
-    cwd: checkout,
-    env: {
-      ...process.env,
-      PATH: `${join(root, "bin")}:${process.env.PATH}`,
-      LCB_VERIFY_HOME: join(root, "runs"),
-      FAKE_PG: pg,
-    },
-    encoding: "utf8",
-  });
-  return { code: result.status, out: result.stdout + result.stderr };
-}
+let copy: ReturnType<typeof verificationCheckout>;
 
 function folder(name: string) {
-  return join(checkout, "drizzle", name);
+  return join(copy.checkout, "drizzle", name);
 }
 
-// What Drizzle records for the checkout's migrations, read with Drizzle's own reader.
 function journal() {
-  return readMigrationFiles({ migrationsFolder: join(checkout, "drizzle") }).map(
+  return readMigrationFiles({ migrationsFolder: join(copy.checkout, "drizzle") }).map(
     ({ name, hash }) => `${name} ${hash}`,
   );
 }
 
 function copyApplied(lines: string[]) {
-  writeFileSync(join(pg, "applied"), lines.map((line) => `${line}\n`).join(""));
+  writeFileSync(join(copy.pg, "applied"), lines.map((line) => `${line}\n`).join(""));
 }
 
 function calls() {
   try {
-    return readFileSync(join(pg, "calls"), "utf8");
+    return readFileSync(join(copy.pg, "calls"), "utf8");
   } catch {
     return "";
   }
 }
 
 beforeAll(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "lcb-verify-migrations-")));
-  checkout = join(root, "checkout");
-  pg = join(root, "pg");
-  mkdirSync(join(checkout, "src/tools"), { recursive: true });
-  mkdirSync(join(root, "bin"));
-  mkdirSync(join(root, "runs/checkout"), { recursive: true });
-  copyFileSync(SCRIPT, join(checkout, "src/tools/lcb-verify.sh"));
-  for (const [name, body] of Object.entries(FAKES)) {
-    writeFileSync(join(root, "bin", name), body);
-    chmodSync(join(root, "bin", name), 0o755);
-  }
+  copy = verificationCheckout(FAKES);
 });
 
 beforeEach(() => {
-  rmSync(join(checkout, "drizzle"), { recursive: true, force: true });
+  rmSync(join(copy.checkout, "drizzle"), { recursive: true, force: true });
   for (const [i, name] of NAMES.entries()) {
     mkdirSync(folder(name), { recursive: true });
     writeFileSync(join(folder(name), "migration.sql"), `CREATE TABLE t${i} ();\n`);
   }
-  rmSync(pg, { recursive: true, force: true });
-  mkdirSync(pg);
-  writeFileSync(join(pg, "journal"), journal().join("\n") + "\n");
-  writeFileSync(join(root, "runs/checkout/state"), "MODE=clone\nHEAD=abcdef\n");
+  rmSync(copy.pg, { recursive: true, force: true });
+  mkdirSync(copy.pg);
+  writeFileSync(join(copy.pg, "journal"), journal().join("\n") + "\n");
+  writeFileSync(copy.state, "MODE=clone\nHEAD=abcdef\n");
 });
 
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+  copy.cleanup();
 });
 
 function sendsToLaunch(toApply: number) {
-  const doctor = verify("doctor");
+  const doctor = copy.verify("doctor");
   expect(doctor.code, doctor.out).toBe(1);
   expect(doctor.out).toContain(`STALE: ${toApply} to apply: run 'launch' again to migrate`);
-  const launch = verify("launch");
+  const launch = copy.verify("launch");
   expect(launch.code, launch.out).toBe(0);
   expect(calls()).toBe("npm run -s db:migrate\n");
   expect(launch.out).toContain(`migrations ${NAMES.length} applied of ${NAMES.length}`);
 }
 
-// Launch must neither migrate nor drop a copy whose migrations differ from the checkout's.
 function refuses(reason: string) {
-  writeFileSync(join(root, "runs/checkout/state"), "MODE=clone\nHEAD=other-branch\n");
-  const doctor = verify("doctor");
+  writeFileSync(copy.state, "MODE=clone\nHEAD=other-branch\n");
+  const doctor = copy.verify("doctor");
   expect(doctor.code, doctor.out).toBe(1);
   expect(doctor.out).toContain(reason);
   expect(doctor.out).not.toContain("run 'launch' again");
   expect(doctor.out).toContain("'cleanup', then 'launch'");
-  const launch = verify("launch");
+  const launch = copy.verify("launch");
   expect(launch.code, launch.out).toBe(1);
   expect(launch.out).toContain(reason);
   expect(calls()).toBe("");
@@ -140,7 +101,7 @@ function refuses(reason: string) {
 describe("lcb-verify's migration check", () => {
   it("passes a copy that applied this checkout's migrations", () => {
     copyApplied(journal());
-    const doctor = verify("doctor");
+    const doctor = copy.verify("doctor");
     expect(doctor.code, doctor.out).toBe(0);
     expect(doctor.out).toContain("migrations 3 applied of 3 in this checkout");
   });
@@ -150,7 +111,7 @@ describe("lcb-verify's migration check", () => {
     mkdirSync(extra);
     writeFileSync(join(extra, "migration.sql"), "CREATE TABLE z ();\n");
     copyApplied(journal());
-    const doctor = verify("doctor");
+    const doctor = copy.verify("doctor");
     expect(doctor.code, doctor.out).toBe(0);
     expect(doctor.out).toContain("migrations 4 applied of 4");
   });
@@ -189,9 +150,9 @@ describe("lcb-verify's migration check", () => {
 
   it("stops when psql can't read the applied migrations", () => {
     copyApplied(journal());
-    writeFileSync(join(pg, "fails"), "");
+    writeFileSync(join(copy.pg, "fails"), "");
     for (const command of ["doctor", "launch"]) {
-      const result = verify(command);
+      const result = copy.verify(command);
       expect(result.code, result.out).toBe(1);
       expect(result.out).toContain("server closed the connection unexpectedly");
       expect(result.out).toContain("couldn't read the applied migrations");
@@ -200,9 +161,9 @@ describe("lcb-verify's migration check", () => {
   });
 
   it("gives the same recovery for an interrupted launch in both commands", () => {
-    writeFileSync(join(root, "runs/checkout/state"), "");
+    writeFileSync(copy.state, "");
     for (const command of ["doctor", "launch"]) {
-      const result = verify(command);
+      const result = copy.verify(command);
       expect(result.code, result.out).toBe(1);
       expect(result.out).toContain("didn't finish: run 'cleanup', then 'launch'");
     }
