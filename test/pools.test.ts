@@ -283,7 +283,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       () => Array.from({ length: 4 }, () => open()),
       async () => {
         const cancel = new AbortController();
-        const queued = Array.from({ length: 20 }, () => open(cancel.signal));
+        const queued = Array.from({ length: 44 }, () => open(cancel.signal));
         const full = await open();
         expect(full.status).toBe(503);
         expect(full.headers.get("Retry-After")).toBe("1");

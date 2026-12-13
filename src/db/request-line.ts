@@ -2,7 +2,12 @@ export class RequestLine {
   private active = 0;
   private readonly waiting = new Set<(admit: boolean) => void>();
 
-  constructor(private readonly maxWaiting: number) {}
+  private stalled?: ReturnType<typeof setTimeout>;
+
+  constructor(
+    private readonly maxWaiting: number,
+    private readonly maxStallMs?: number,
+  ) {}
 
   take(limit: number) {
     if (this.active >= limit) return false;
@@ -18,6 +23,7 @@ export class RequestLine {
       const timer = setTimeout(cancel, left);
       const finish = (admit: boolean) => {
         this.waiting.delete(finish);
+        if (!this.waiting.size) clearTimeout(this.stalled);
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         const ready = admit && performance.now() < until;
@@ -26,6 +32,7 @@ export class RequestLine {
       };
       signal.addEventListener("abort", cancel, { once: true });
       this.waiting.add(finish);
+      if (this.waiting.size === 1) this.watchProgress();
     });
   }
 
@@ -35,5 +42,14 @@ export class RequestLine {
       if (this.active >= limit) break;
       wake(true);
     }
+    this.watchProgress();
+  }
+
+  private watchProgress() {
+    if (this.maxStallMs === undefined || !this.waiting.size) return;
+    clearTimeout(this.stalled);
+    this.stalled = setTimeout(() => {
+      for (const wake of this.waiting) wake(false);
+    }, this.maxStallMs);
   }
 }

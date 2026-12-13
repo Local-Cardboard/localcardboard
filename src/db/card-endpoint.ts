@@ -55,11 +55,12 @@ function readQuote(params: URLSearchParams, subject: CardSubject) {
 }
 
 const SLOTS = 4;
-const MAX_WAITING = 20;
-const MAX_WAIT_MS = 200;
+const MAX_WAITING = 44;
+const MAX_WAIT_MS = 750;
+const MAX_STALL_MS = 200;
 const KEY = Symbol.for("localcardboard.cardRequests");
 const holder = globalThis as typeof globalThis & { [KEY]?: RequestLine };
-const line = (holder[KEY] ??= new RequestLine(MAX_WAITING));
+const line = (holder[KEY] ??= new RequestLine(MAX_WAITING, MAX_STALL_MS));
 
 export async function answerCard(
   db: Db,
