@@ -23,7 +23,7 @@ $B down
 - `outside <command...>` runs a command line in a second container on the box's network, the way another machine reaches the server. The box's address is in `$BOX_ADDRESS`.
 - `down` removes the box, any `probe` or `outside` container still running and the box's network. It removes nothing else.
 
-Each checkout gets its own box, `lcb-box-<checkout>`, on a podman network of its own. `up` and `reboot` keep their report as a numbered file in `~/lcb-box/<checkout>/evidence/`.
+Each checkout gets its own box, `lcb-box-<folder>-<path hash>`, on a podman network of its own. `<folder>` is up to 24 characters of the checkout's folder name, in lower case with `_` for anything but letters and digits. `<path hash>` is 16 hex characters from the checkout's whole path, so two checkouts with the same folder name stay apart. `box.sh help` prints the name. `up` and `reboot` keep their report as a numbered file in `~/lcb-box/<folder>-<path hash>/evidence/`.
 
 Inside the box, the checkout is at `/checkout`. It is a throwaway overlay: the box may write to it, and the writes stay out of the checkout. They go at the next `reboot`, not only at `down`, so a file the box must keep across a reboot lives outside `/checkout`, for example under `/srv`. `probe` and `outside` see the checkout read-only at `/checkout` and start there, so a path means the same thing on both sides. They run the official `node:24` image, which podman pulls on first use. It carries bash, curl, openssl and an ssh client.
 
@@ -34,6 +34,25 @@ The image holds `openssh-server`, and a package starts its service at install, a
 `up` reads the cap from the host and exits 1 when it did not apply. It checks what `podman inspect` asked for and the box's cgroup files: `memory.max` 4294967296, `memory.swap.max` 0 and `cpu.max` `200000 100000`. Inside the box, `nproc` and `free` show the host's CPUs and memory, not the cap. Rootless podman applies the cap only when the user's slice has the cpu and memory controllers. This machine has them.
 
 This machine has a 32 GB swap device. The box is started with no swap, so a unit over its limit is killed, as on the real server.
+
+### Older boxes
+
+Earlier versions named the box after the checkout's folder alone, `lcb-box-<folder>`. Two checkouts with the same folder name shared one box, also when the names differed only in case or punctuation. Either one's `down` removed it. `box.sh` never uses or removes such a box. It names one on `up`, on `down` and when this checkout's box is not up. Its evidence stays in `~/lcb-box/<folder>/evidence/`.
+
+Finish an older box only if it is yours and nobody else uses it. Do it with the commands below, not an older `box.sh`, which acts on whichever box has that name. Check which checkout the box mounts:
+
+```sh
+OLD=lcb-box-<folder>
+podman inspect -f '{{range .Config.CreateCommand}}{{println .}}{{end}}' "$OLD" | grep :/checkout:
+```
+
+Copy out anything you need with `podman cp`. Then remove any `probe` or `outside` container still running, the box and its network:
+
+```sh
+podman ps -aq --filter "label=lcb.box=$OLD" --filter label=lcb.box.helper=yes | xargs -r podman rm -f -t 0
+podman rm -f -t 10 "$OLD"
+podman network rm "$OLD-net"
+```
 
 ## Load probes
 
