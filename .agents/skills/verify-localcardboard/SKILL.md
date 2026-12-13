@@ -1,6 +1,6 @@
 ---
 name: verify-localcardboard
-description: Verify search, suggestions, shops, stock, decks, migrations and API changes on a disposable copy of Local Cardboard. Use the player commands or HTTP routes and save evidence.
+description: Verify search, suggestions, card details, shop prices, clicks, shops, stock, decks, health, migrations and API changes on a disposable copy of Local Cardboard. Use the player commands or HTTP routes and save evidence.
 ---
 
 # Verify Local Cardboard
@@ -33,7 +33,7 @@ Running `launch` again keeps the database and only migrates it. Run `cleanup` fi
 Check the copy's migrations, card date, row counts, commit and search path before trusting a result. Run `$V doctor` again after a failure.
 
 - For a stale database, run `$V launch` again. An empty copy cannot prove a card lookup.
-- If the daemon build is stale, run `$V daemon stop` and `$V daemon start`. A stock refresh can leave the full build time unchanged. Check both times.
+- If the daemon build is stale, run `$V daemon stop` and `$V daemon start`. A stock refresh can leave the full build time unchanged. Check both times. Doctor checks the process and build. Use [health](features/health.md) to check the published generation.
 - On `NOT OURS`, leave the socket alone. On `DOWN`, check the log for the failed service. A search can still succeed through Postgres.
 
 ## Drive
@@ -42,7 +42,7 @@ Choose a [feature recipe](features/README.md). Use `$V search` for searches, `$V
 
 ### Production site
 
-Use the production site for HTTP checks and timings. The dev site compiles on the first request and runs slower code.
+Use the production site for HTTP checks and timings. Read the URL again after each restart. Use Bash and jq for the recipes. Use `curl -q` to ignore local settings such as following redirects. The dev site compiles on the first request and runs slower code.
 
 - `$V web prod` builds every time it runs. After a code change, run it again: `web start prod` serves the old build. The build's output goes to `build.log` in the run folder.
 - Both kinds of site write to `web.log` in the run folder, and each start empties it first.
@@ -54,13 +54,13 @@ Use the production site for HTTP checks and timings. The dev site compiles on th
 ### Tell which search path answered
 
 - Every evidence file from `run`, `search` and `sql` has a `search daemon:` line. `none in this run` means Postgres answers everything. `sent N replies during this command (counts busy and error replies too)` records how many replies the daemon sent (including `busy` or error replies that fell back to Postgres, and excluding `reload` replies). Pair it with `LCB_SEARCH_FALLBACK=off` or check stderr and `web.log` for fallback warnings to prove the daemon supplied the result. `not answering on <socket>` means Postgres answered.
-- A fallback writes `can't reach the search daemon at <socket> (<code>); Postgres answers instead (said once a minute)` to stderr. For a command, it is in the evidence file. For the site, it is in `web.log` in the run folder, at most once a minute.
-- `LCB_SEARCH_FALLBACK=off` in front of a command turns a daemon failure into an error. With a socket configured, a successful search then proves the daemon answered. For the production site, use `$V web start prod LCB_SEARCH_FALLBACK=off`.
+- A socket failure writes `can't reach the search daemon at <socket> (<code>); Postgres answers instead (said once a minute)` to stderr. Pending work can give `sent 0 replies` with `search publication is pending or unverified`. The app checks Postgres before it asks the daemon. For a command, the warning is in the evidence file. For the site, it is in `web.log` in the run folder, at most once a minute.
+- `LCB_SEARCH_FALLBACK=off` in front of a command turns a daemon failure into an error. Use a valid search that needs the daemon and check for replies. A refusal before search or a Postgres-only route such as card details cannot prove this. For the production site, use `$V web start prod LCB_SEARCH_FALLBACK=off`.
 - A site request can land in the next command's count. Read `$V daemon` before and after it. The second served count, minus the first, minus 1 for the first read itself, is what the daemon answered.
 
 ### Rules for driving
 
-- Imports through `$V run` use the run's daemon and snapshot. Check the [publication result](../../../docs/agents/database.md#refresh-search-after-an-import). Replay the file after a failed stock refresh if the generations still match. A held full build exits 1 after commit. It needs an explicit [publication](../../../docs/agents/database.md#publish-pending-imports) or one import with `LCB_SEARCH_FULL_BUILD=allow`. Use `$V daemon snapshot` after direct SQL edits.
+- Imports through `$V run` use the run's daemon and snapshot. Check the [publication result](../../../docs/agents/database.md#refresh-search-after-an-import). Replay the file after a failed stock refresh if the generations still match. A held full build exits 1 after commit. It needs an explicit [publication](../../../docs/agents/database.md#publish-pending-imports) or one import with `LCB_SEARCH_FULL_BUILD=allow`. After direct SQL edits or `dev-stock`, use `$V daemon snapshot --stock-only` for shops or stock and `$V daemon snapshot` for other search data.
 - `$V run` refuses `npm test`, because tests reset the tables they touch ([testing](../../../docs/agents/testing.md)). Run the tests outside lcb-verify.
 - Never drive `localcardboard` itself, the dev site on port 3000, or a daemon that this run didn't start.
 - Put a whole search in single quotes, so the shell keeps `!`, quotes, brackets and `>`.
@@ -85,6 +85,6 @@ When the data lacks something a journey needs, report the failure and add the re
 $V cleanup
 ```
 
-Cleanup drops the copy and removes the snapshot, socket, state and logs. It keeps the evidence.
+Remove any input files you made in the run folder. Cleanup drops the copy and removes the snapshot, socket, state and logs. It keeps the evidence.
 
 Run cleanup after every attempt, a failed one too. Read the logs in the run folder before cleanup when a step failed: `migrate.log`, `seed.log`, `searchd-build.log`, `snapshot.log`, `searchd.log`, `build.log` and `web.log`.

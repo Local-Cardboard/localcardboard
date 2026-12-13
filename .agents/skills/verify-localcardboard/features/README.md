@@ -14,9 +14,9 @@ For a change that crosses features, use the [player journeys](../../../../docs/a
 ## Driving conventions
 
 - Start every recipe from the baseline unless its preconditions say otherwise. A recipe that writes says how to put the baseline back. Otherwise run `$V cleanup` and launch again.
-- Treat every command as literal. Keep quotes and flags unchanged.
-- Card data changes daily. A count or a name in this map is an example from Dec 7, 2026. Where a recipe needs an exact value, it reads it from the database first.
-- Imports use the run's daemon and [publish after commit](../../../../docs/agents/database.md#refresh-search-after-an-import). Check the search result before rebuilding anything. For a direct SQL edit, use `$V daemon snapshot`.
+- Keep quotes and flags unchanged. Replace placeholders such as `<port>` with the values from doctor. Use the same Bash shell for steps that share variables.
+- Card data changes daily. Names and counts are examples. Check the card file date in doctor. Where a recipe needs an exact value, it reads it from the database first.
+- Imports use the run's daemon and [publish after commit](../../../../docs/agents/database.md#refresh-search-after-an-import). Check the search result before rebuilding anything. After direct SQL edits, [refresh the snapshot](../SKILL.md#rules-for-driving) before searching.
 
 Cite the feature ID and entry point with each evidence file. For a skipped check, give the command and what was missing.
 
@@ -25,6 +25,7 @@ When writing a recipe, cover every player entry point. Pair each action with the
 ## Features
 
 - [Card search](search.md)
+- [Card details, printings and stock coverage](cards.md)
 - [Picture, shop price and counted visit](card-trip.md)
 - [Search daemon, reload and fallback](search-daemon.md)
 - [Name suggestions](suggest.md)
