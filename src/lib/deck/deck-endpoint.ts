@@ -17,8 +17,6 @@ import { readPastedDeck } from "./read-paste";
 
 const MOST_BODY_BYTES = 200_000;
 const CLIENT_LEFT = 499;
-// Two connections run checks. One more pair can wait within the five-second limit
-// even during a full snapshot build on the rehearsal server (decision 164).
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
 const MAX_WAIT_MS = 4_000;
