@@ -195,6 +195,45 @@ describe("when neither reader answers", () => {
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@no-spare-${process.pid}`);
   });
 
+  it("leaves most of the 200 ms for Postgres when both readers miss a suggestion", async () => {
+    const limits: number[] = [];
+    const reply = (_path: unknown, timeLimitMs: number) => {
+      limits.push(timeLimitMs);
+      return { syntax: false, names: [], confident: false, readKeys: [] };
+    };
+    await withSilentDaemon(
+      undefined,
+      async () => {
+        const ask = () => answerSuggest(database.db, suggestRequest("sol"));
+        await ask();
+        expect(limits[0]).toBeLessThan(40);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        await ask();
+        expect(limits[1]).toBeGreaterThan(90);
+      },
+      { suggest: reply },
+    );
+  });
+
+  it("uses the rest of a suggestion's time after a reader runs out of its share", async () => {
+    await withSilentDaemon(
+      undefined,
+      async () => {
+        const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+        expect(answer.caching).toBe("public, max-age=3600");
+        expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+      },
+      { suggest: { ok: false, timedOut: true } },
+    );
+  });
+
+  it("spends no time checking a silent reader on a short request", async () => {
+    await withSilentDaemon(undefined, async (received) => {
+      expect(await suggestFromDaemon(database.db, "sol", performance.now() + 280)).toBeUndefined();
+      expect(received).toEqual(["suggest"]);
+    });
+  });
+
   it("goes to Postgres before the stalled pair can hold up the line", async () => {
     const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
     await withSilentDaemon(TABLES_REPLY, async (received) => {

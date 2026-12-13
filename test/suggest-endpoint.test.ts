@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@/db/query";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { DeadlineExceeded, type Db } from "@/db/query";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 import {
@@ -116,6 +116,123 @@ describe("GET /api/suggest", () => {
       await client.end();
     }
   });
+});
+
+it.runIf(hasRealPostgres)(
+  "reuses one plan for short names and leaves other reads alone",
+  async () => {
+    const client = postgres(process.env.DATABASE_URL!, { max: 1 });
+    const db = drizzle({ client });
+    try {
+      const before = await client`SHOW plan_cache_mode`;
+      for (const text of [
+        "lightnig bolt",
+        "lightning b",
+        "Black Lotu",
+        "Scalding tarn",
+        "Birds of Paradise",
+      ]) {
+        expect((await get(typed(text), db)).late).toBe(false);
+      }
+      const plans = await client`
+        SELECT generic_plans::int AS uses FROM pg_prepared_statements
+        WHERE strpos(statement, ${"card_name_index"}) > 0`;
+      expect([...plans]).toEqual([{ uses: 4 }]);
+      expect([...(await client`SHOW plan_cache_mode`)]).toEqual([...before]);
+    } finally {
+      await client.end();
+    }
+  },
+);
+
+it("reads a spelling once for players waiting together and again for the next player", async () => {
+  const reads = vi.spyOn(database.db, "transaction");
+  try {
+    const names = ["lightnig bolt", "sol ring", "lightnig bolt", "sol ring"];
+    const answers = await Promise.all(names.map((name) => get(typed(name))));
+    expect(answers.map(({ body }) => body.query)).toEqual(names);
+    expect(answers.map(({ body }) => first(body)?.name)).toEqual([
+      "Lightning Bolt",
+      "Sol Ring",
+      "Lightning Bolt",
+      "Sol Ring",
+    ]);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(await get(typed("lightnig bolt"))).toEqual(answers[0]);
+    expect(reads).toHaveBeenCalledTimes(3);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it("starts a fresh lookup once the previous player has read the names", async () => {
+  const db = database.db;
+  const transaction = db.transaction.bind(db);
+  const ask = () => get(typed("lightnig bolt"));
+  let next: ReturnType<typeof ask> | undefined;
+  const reads = vi.spyOn(db, "transaction").mockImplementationOnce((read) =>
+    transaction(async (tx) => {
+      const answer = await read(tx);
+      next = ask();
+      return answer;
+    }),
+  );
+  try {
+    const firstAnswer = await ask();
+    expect(await next).toEqual(firstAnswer);
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it("clears a waiting spelling if Postgres cannot start the read", async () => {
+  const reads = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(new Error("offline"));
+  const ask = () => get(typed("lightnig bolt"));
+  try {
+    const replies = await Promise.allSettled([ask(), ask()]);
+    expect(replies.map((reply) => reply.status)).toEqual(["rejected", "rejected"]);
+    expect(first((await ask()).body)?.name).toBe("Lightning Bolt");
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it("gives the later player their remaining time if the first wait expires", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const reads = vi.spyOn(database.db, "transaction").mockImplementationOnce(async () => {
+    clock.mockReturnValue(200);
+    throw new DeadlineExceeded();
+  });
+  try {
+    const earlier = get(typed("lightnig bolt"));
+    clock.mockReturnValue(150);
+    const later = get(typed("lightnig bolt"));
+    const [oldest, newest] = await Promise.all([earlier, later]);
+    expect(oldest).toMatchObject({ late: true, caching: "no-store" });
+    expect(first(newest.body)?.name).toBe("Lightning Bolt");
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+    reads.mockRestore();
+  }
+});
+
+it("replaces one lost read for everyone waiting for the same name", async () => {
+  const lost = Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
+  const reads = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(lost);
+  const ask = () => get(typed("lightnig bolt"));
+  try {
+    const answers = await Promise.all([ask(), ask(), ask()]);
+    expect(reads).toHaveBeenCalledTimes(2);
+    for (const answer of answers) expect(first(answer.body)?.name).toBe("Lightning Bolt");
+    reads.mockRejectedValue(lost);
+    await expect(ask()).rejects.toThrow("closed");
+    expect(reads).toHaveBeenCalledTimes(4);
+  } finally {
+    reads.mockRestore();
+  }
 });
 
 // PGlite doesn't enforce statement timeouts.
