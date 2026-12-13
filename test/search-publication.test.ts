@@ -1,0 +1,354 @@
+import { execFile, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { sql } from "drizzle-orm";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { publishImports } from "@/db/publish-search";
+import { search } from "@/db/search/engine";
+import { suggest } from "@/db/search/suggest";
+import { runSnapshot } from "@/tools/searchd-snapshot";
+import type { TestDatabase } from "./db";
+import {
+  closeDaemonDatabase,
+  daemonTestGate,
+  openDaemonDatabase,
+  SOL_RING_HERE,
+  startSearchDaemon,
+  verified,
+  waitingOnStockLine,
+  withSilentDaemon,
+  type RunningDaemon,
+} from "./search-daemon-fixture";
+
+const daemonAvailability = daemonTestGate("test/search-publication.test.ts");
+
+describe.skipIf(daemonAvailability.skip)(
+  "with a daemon serving a snapshot of the test database",
+  () => {
+    let database: TestDatabase;
+    let running: RunningDaemon;
+
+    beforeAll(async () => {
+      const binary = daemonAvailability.requireBinary();
+      database = await openDaemonDatabase();
+      running = await startSearchDaemon(binary, "lcb-search-publication-");
+    });
+
+    afterAll(async () => {
+      try {
+        await running?.stop();
+      } finally {
+        await closeDaemonDatabase(database);
+      }
+    });
+
+    beforeEach(async () => {
+      await verified(database, running.checkedGeneration());
+      vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+      vi.stubEnv("NODE_COMPILE_CACHE", join(running.folder, "compile-cache"));
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    describe("search publication", () => {
+      const state = () =>
+        database.rows(
+          sql`SELECT revision, full_revision, published_revision FROM search_publication`,
+        );
+      const publish = (...args: string[]) =>
+        promisify(execFile)(process.execPath, [
+          "--import",
+          "tsx",
+          "src/db/publish-search.ts",
+          "--out",
+          running.snapshot,
+          "--socket",
+          running.socket,
+          "--binary",
+          running.binary,
+          ...args,
+        ]);
+
+      beforeEach(async () => {
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+      });
+
+      it("leaves publication disabled without a target and refuses incomplete settings", async () => {
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", "");
+        await expect(publishImports(running.binary)).rejects.toThrow(/set both/);
+        vi.stubEnv("LCB_SEARCH_SOCKET", "");
+        expect(await publishImports(running.binary)).toBeUndefined();
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+        await expect(publishImports(running.binary)).rejects.toThrow(/set both/);
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "7" },
+        ]);
+      });
+
+      it("rejects the old generation when a previous publisher advances only the revision", async () => {
+        await database.db.execute(sql`UPDATE search_publication SET published_revision = 8`);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/publication/);
+        await expect(suggest(database.db, "sol ring")).rejects.toThrow(/publication/);
+        expect(JSON.parse((await publish()).stdout)).toMatchObject({
+          revision: "8",
+          refresh: "full",
+          pending: false,
+        });
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+      });
+
+      it("holds a full build until allowed, then publishes stock automatically", async () => {
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+        vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+        await database.db.execute(sql`UPDATE search_publication SET full_revision = 8`);
+        await expect(publishImports(running.binary)).rejects.toThrow(/full build held/);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
+        vi.stubEnv("LCB_SEARCH_FULL_BUILD", "allow");
+        expect(await publishImports(running.binary)).toMatchObject({
+          revision: "8",
+          refresh: "full",
+        });
+        vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+        await database.db.execute(sql`UPDATE search_publication SET revision = 9`);
+        expect(await publishImports(running.binary)).toMatchObject({
+          revision: "9",
+          refresh: "stock",
+        });
+        expect(await publishImports(running.binary)).toEqual({ status: "idle" });
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+      });
+
+      it("publishes stock once and verifies the generation on disk and on the socket", async () => {
+        const before = await running.ask({ op: "stats" });
+        const { stdout } = await publish();
+        const after = await running.ask({ op: "stats" });
+        expect(after.builtAtMs).toBe(before.builtAtMs);
+        expect(after.generation).not.toBe(before.generation);
+        expect(running.checkedGeneration()).toBe(after.generation);
+        expect((await running.ask({ op: "reload" })).generation).toBe(after.generation);
+        expect(JSON.parse(stdout)).toMatchObject({
+          revision: "8",
+          refresh: "stock",
+          generation: after.generation,
+        });
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "8" },
+        ]);
+        expect(JSON.parse((await publish()).stdout)).toMatchObject({ status: "idle" });
+        expect((await running.ask({ op: "ping" })).generation).toBe(after.generation);
+      });
+
+      it.each(["missing", "damaged", "different"] as const)(
+        "builds in full when the base is %s",
+        async (base) => {
+          const before = await running.ask({ op: "stats" });
+          rmSync(running.snapshot);
+          if (base === "damaged") writeFileSync(running.snapshot, "old format");
+          if (base === "different")
+            expect(runSnapshot(["--binary", running.binary, "--out", running.snapshot])).toBe(0);
+          const { stdout } = await publish();
+          const after = await running.ask({ op: "stats" });
+          expect(JSON.parse(stdout)).toMatchObject({
+            refresh: "full",
+            generation: after.generation,
+          });
+          expect(after.builtAtMs).not.toBe(before.builtAtMs);
+          expect(running.checkedGeneration()).toBe(after.generation);
+        },
+      );
+
+      it.each(["stock", "full"] as const)(
+        "excludes another publisher and leaves a later %s change pending",
+        async (later) => {
+          const first = later === "stock" ? "full" : "stock";
+          if (first === "full")
+            await database.db.execute(sql`UPDATE search_publication SET published_revision = 6`);
+          const other = postgres(process.env.DATABASE_URL!, { max: 1 });
+          let runningPublish: ReturnType<typeof publish> | undefined;
+          try {
+            await other.begin(async (tx) => {
+              await tx.unsafe("LOCK TABLE stock_line IN ACCESS EXCLUSIVE MODE");
+              runningPublish = publish();
+              await waitingOnStockLine(tx, runningPublish);
+              expect(spawnSync("flock", ["-n", `${running.snapshot}.lock`, "true"]).status).toBe(1);
+              await expect(publish()).rejects.toThrow(/another search publisher/);
+              await database.db.execute(
+                sql`UPDATE search_publication SET revision = 9, full_revision = ${later === "full" ? 9 : 7}`,
+              );
+            });
+          } finally {
+            await other.end();
+          }
+          const published = await runningPublish;
+          expect(JSON.parse(published!.stdout)).toMatchObject({
+            revision: "8",
+            refresh: first,
+            pending: true,
+          });
+          expect(await state()).toEqual([
+            { revision: "9", full_revision: later === "full" ? "9" : "7", published_revision: "8" },
+          ]);
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({
+            revision: "9",
+            refresh: later,
+            pending: false,
+          });
+        },
+        15_000,
+      );
+
+      it("leaves a committed revision pending if killed after reload and before acknowledgement", async () => {
+        const before = running.checkedGeneration();
+        const fail = join(running.folder, "interrupt.sh");
+        writeFileSync(
+          fail,
+          `#!/bin/sh
+if [ "$1" = check ]; then exec "${running.binary}" "$@"; fi
+"${running.binary}" "$@" || exit 1
+kill -KILL "$PPID"
+`,
+          { mode: 0o755 },
+        );
+        vi.stubEnv("TMPDIR", running.folder);
+        await expect(publish("--binary", fail)).rejects.toMatchObject({ signal: "SIGKILL" });
+        expect((await running.ask({ op: "ping" })).generation).not.toBe(before);
+        expect(running.checkedGeneration()).toBe(before);
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "7" },
+        ]);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
+        await expect(suggest(database.db, "sol")).rejects.toThrow(/pending/);
+        expect(JSON.parse((await publish()).stdout)).toMatchObject({
+          revision: "8",
+          pending: false,
+        });
+        expect(running.checkedGeneration()).toBe((await running.ask({ op: "ping" })).generation);
+        const leftovers = readdirSync(running.folder).filter(
+          (name) => name.includes(".publish") || name.startsWith("lcb-snapshot-plan-"),
+        );
+        expect(leftovers).toEqual([]);
+      }, 15_000);
+
+      it("uses the filesystem parent for the build, lock and permanent reload", async () => {
+        const aliases = join(running.folder, "aliases");
+        const current = join(aliases, "current");
+        const release = join(running.folder, "release");
+        const other = join(aliases, "search.lcb-snap.bin.publish");
+        const saved = join(other, "snapshot");
+        mkdirSync(other, { recursive: true });
+        mkdirSync(release);
+        symlinkSync(release, current);
+        writeFileSync(saved, "keep");
+        await database.db.execute(sql`UPDATE search_publication SET full_revision = revision`);
+        try {
+          const result = await publish("--out", `${current}/../search.lcb-snap.bin`);
+          const generation = running.checkedGeneration();
+          expect(JSON.parse(result.stdout)).toMatchObject({ generation, refresh: "full" });
+          expect((await running.ask({ op: "reload" })).generation).toBe(generation);
+          expect(readFileSync(saved, "utf8")).toBe("keep");
+          expect(readdirSync(other)).toEqual(["snapshot"]);
+        } finally {
+          rmSync(aliases, { recursive: true });
+          rmSync(release, { recursive: true });
+        }
+      });
+
+      it("refuses a symlink in place of the snapshot", async () => {
+        const alias = join(running.folder, "alias");
+        symlinkSync(running.snapshot, alias);
+        const before = running.checkedGeneration();
+        await expect(publish("--out", alias)).rejects.toThrow(/not a snapshot file/);
+        expect(running.checkedGeneration()).toBe(before);
+        expect((await running.ask({ op: "ping" })).generation).toBe(before);
+      });
+
+      it("retries after interrupted setup and cleanup without touching unrelated files", async () => {
+        const prefix = join(running.folder, ".search.lcb-snap.bin.publish-");
+        const empty = mkdtempSync(prefix);
+        const foreign = mkdtempSync(prefix);
+        const interrupted = mkdtempSync(prefix);
+        writeFileSync(join(foreign, "owner"), "different owner");
+        writeFileSync(join(foreign, "snapshot"), "keep");
+        linkSync(`${running.snapshot}.lock`, join(interrupted, "owner"));
+        mkdirSync(join(interrupted, "build"));
+        writeFileSync(join(interrupted, "build", "snapshot.lock"), "");
+        try {
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({ revision: "8" });
+          expect(existsSync(interrupted)).toBe(false);
+          expect(readdirSync(empty)).toEqual([]);
+          expect(readFileSync(join(foreign, "snapshot"), "utf8")).toBe("keep");
+        } finally {
+          for (const path of [empty, foreign, interrupted]) {
+            rmSync(path, { recursive: true, force: true });
+          }
+        }
+      });
+
+      it("will not acknowledge an unconfigured socket even when the daemon is live", async () => {
+        const before = running.checkedGeneration();
+        vi.stubEnv("LCB_SEARCH_SOCKET", undefined);
+        await expect(publish()).rejects.toThrow(/LCB_SEARCH_SOCKET/);
+        expect(running.checkedGeneration()).toBe(before);
+        expect((await running.ask({ op: "ping" })).generation).toBe(before);
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "7" },
+        ]);
+      });
+
+      it("keeps the file and pending revision on a failed build or wrong socket", async () => {
+        const before = running.checkedGeneration();
+        await expect(publish("--binary", "/bin/false")).rejects.toThrow(/build or reload failed/);
+        await expect(publish("--socket", "@wrong")).rejects.toThrow(/LCB_SEARCH_SOCKET/);
+        expect(running.checkedGeneration()).toBe(before);
+        expect(await state()).toEqual([
+          { revision: "8", full_revision: "7", published_revision: "7" },
+        ]);
+      });
+
+      it.each(["refusal", "wrong reload generation", "wrong serving generation"])(
+        "keeps the last file and pending revision after a %s",
+        async (failure) => {
+          const before = running.checkedGeneration();
+          let serving = before;
+          await withSilentDaemon(
+            undefined,
+            async () => {
+              await expect(publish("--socket", process.env.LCB_SEARCH_SOCKET!)).rejects.toThrow(
+                failure === "refusal" ? /refused the reload/ : /did not confirm generation/,
+              );
+            },
+            {
+              ping: () => ({ generation: serving }),
+              reload: (path: string) => {
+                if (failure === "refusal") return { ok: false, error: "refused" };
+                const generation = running.checkedGeneration(path);
+                if (failure === "wrong serving generation") return { generation };
+                serving = generation;
+                return { generation: "f".repeat(64) };
+              },
+            },
+          );
+          expect(running.checkedGeneration()).toBe(before);
+          expect(await state()).toEqual([
+            { revision: "8", full_revision: "7", published_revision: "7" },
+          ]);
+        },
+      );
+    });
+  },
+);
