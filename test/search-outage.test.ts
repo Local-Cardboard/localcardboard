@@ -7,26 +7,26 @@ import { causeWithCode, DeadlineExceeded } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { hasRealPostgres } from "./db";
 
-// The two player routes that need a search path. Each asks for Lightning Bolt.
 const routes = [
   { route: "/api/search", GET: search, answered: { ok: true, page: 1 } },
   { route: "/api/suggest", GET: suggest, answered: { mode: "name", query: "bolt" } },
 ] as const;
 type Route = (typeof routes)[number];
 
-// A socket where no daemon listens.
 const NO_DAEMON = `@lcb-outage-test-${process.pid}`;
 
-// Parts of a setting that must never reach a player or a log.
 const SECRETS = ["s3cret", "lcb_private", "127.0.0.1", "nonexistent", "lcb_outage_missing", "OFF"];
 
 let written: string[];
 let errors: string[];
 
-beforeEach(async () => {
-  // Pools and daemon clients from an earlier file would hide the settings each test makes.
+async function resetSearchClients() {
   closeSearchDaemons();
   await closeDbs();
+}
+
+beforeEach(async () => {
+  await resetSearchClients();
   written = [];
   errors = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -42,8 +42,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  closeSearchDaemons();
-  await closeDbs();
+  await resetSearchClients();
 });
 
 function stub(settings: Record<string, string | undefined>) {
@@ -75,14 +74,13 @@ const logLine = (route: string, status: number) => ({
   late: false,
 });
 
-// The worker's database URL with one part changed.
 function workerUrl(change: (url: URL) => void): string {
   const url = new URL(process.env.DATABASE_URL!);
   change(url);
   return url.href;
 }
 
-const MISSING_DATABASE = () => workerUrl((url) => (url.pathname = "/lcb_outage_missing"));
+const missingDatabase = () => workerUrl((url) => (url.pathname = "/lcb_outage_missing"));
 
 const REFUSED = { status: 503, caching: "no-store", body: { error: "search unavailable" } };
 
@@ -104,6 +102,11 @@ describe.each(routes)("GET $route with no way to reach Postgres", (route) => {
   ])("answers 503 when DATABASE_URL is %s", async (_, settings) => {
     stub(settings);
     await expectRefused(route, /^search unavailable: DATABASE_URL is missing/);
+  });
+
+  it("keeps a malformed database address out of the response and logs", async () => {
+    stub({ DATABASE_URL: "lcb:s3cret@127.0.0.1/lcb_private", LCB_SEARCH_SOCKET: "" });
+    await expectRefused(route, "DATABASE_URL must start with postgres:// or postgresql://");
   });
 
   it("answers 503 when Postgres's socket is missing", async () => {
@@ -142,13 +145,13 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
   );
 
   it("answers 503 when DATABASE_URL names a database that doesn't exist", async () => {
-    stub({ DATABASE_URL: MISSING_DATABASE(), LCB_SEARCH_SOCKET: NO_DAEMON });
+    stub({ DATABASE_URL: missingDatabase(), LCB_SEARCH_SOCKET: NO_DAEMON });
     await expectRefused(route, "Postgres can't be reached (3D000)");
   });
 
   it("answers 503 when the fallback is invalid and the database doesn't exist", async () => {
     stub({
-      DATABASE_URL: MISSING_DATABASE(),
+      DATABASE_URL: missingDatabase(),
       LCB_SEARCH_SOCKET: NO_DAEMON,
       LCB_SEARCH_FALLBACK: "OFF",
     });
@@ -196,7 +199,7 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
 
   it("answers again after a restart with the right database", async () => {
     const url = process.env.DATABASE_URL;
-    stub({ DATABASE_URL: MISSING_DATABASE(), LCB_SEARCH_SOCKET: "" });
+    stub({ DATABASE_URL: missingDatabase(), LCB_SEARCH_SOCKET: "" });
     expect(await ask(route)).toEqual(REFUSED);
     stub({ DATABASE_URL: url });
     await closeDbs();
@@ -209,7 +212,6 @@ describe("a failure that isn't an outage", () => {
     code: "ENOENT",
     syscall: "open",
   });
-  // postgres.js gives up opening a connection with this.
   const connectTimedOut = Object.assign(new Error("write CONNECT_TIMEOUT 10.0.0.1:5432"), {
     code: "CONNECT_TIMEOUT",
   });
