@@ -1,6 +1,7 @@
 use std::env::VarError;
 use std::error::Error as StdError;
 
+use postgres::config::Host;
 use postgres::types::{FromSql, Type};
 use postgres::{Client, Config, IsolationLevel, NoTls, Row, Transaction};
 
@@ -12,8 +13,6 @@ pub fn config(url: &str) -> Result<Config> {
     config_with(url, |name| std::env::var(name))
 }
 
-/// Reads `url` as psql and postgres.js do: PGHOST stands in for the host and PGPORT for the
-/// port when the URL names none.
 fn config_with(
     url: &str,
     env: impl Fn(&str) -> std::result::Result<String, VarError>,
@@ -21,20 +20,19 @@ fn config_with(
     let parse = |url: &str| -> Result<Config> {
         url.parse().map_err(|e| Error(format!("database URL: {e}")))
     };
+    let default_port = || pgport(env("PGPORT"));
     let mut config = parse(url)?;
-    // postgres::Config gives 5432 to a host written without a port, so only the URL's text
-    // shows whether it names one.
-    let (head, hosts, tail) = split_hosts(url);
-    let portless = hosts.iter().filter(|host| !names_port(host)).count();
-    if config.get_ports().len() == portless
-        && let Some(port) = pgport(env("PGPORT"))?
-    {
-        if hosts.is_empty() {
-            config.port(port);
-        } else {
-            let hosts: Vec<_> = hosts.iter().map(|host| format!("{host}:{port}")).collect();
-            config = parse(&format!("{head}{}{tail}", hosts.join(",")))?;
+    // The driver adds 5432 for every portless host, then appends the query ports. Parse
+    // the query without those hosts so its port can override them as it does on the site.
+    if let Some((without_hosts, hosts)) = split_hosts(url) {
+        let mut options = parse(&without_hosts)?;
+        if options.get_hosts().is_empty() {
+            add_hosts(&mut options, &config, hosts, default_port)?;
         }
+        config = options;
+    }
+    if config.get_ports().is_empty() {
+        config.port(default_port()?);
     }
     if config.get_hosts().is_empty() {
         let host = env("PGHOST").unwrap_or_else(|_| DEFAULT_SOCKET_DIR.to_owned());
@@ -43,44 +41,57 @@ fn config_with(
     Ok(config)
 }
 
-/// A postgres:// URL cut where postgres::Config reads its hosts: after the first `@`, up to
-/// the path or query.
-fn split_hosts(url: &str) -> (&str, Vec<&str>, &str) {
-    let Some(scheme) = ["postgres://", "postgresql://"]
-        .into_iter()
-        .find(|scheme| url.starts_with(scheme))
-    else {
-        return (url, Vec::new(), "");
-    };
-    let start = url[scheme.len()..]
-        .find('@')
-        .map_or(scheme.len(), |at| scheme.len() + at + 1);
-    let end = url[start..]
-        .find(['/', '?'])
-        .map_or(url.len(), |end| start + end);
-    let hosts = match &url[start..end] {
-        "" => Vec::new(),
-        hosts => hosts.split(',').collect(),
-    };
-    (&url[..start], hosts, &url[end..])
+fn add_hosts(
+    options: &mut Config,
+    parsed: &Config,
+    hosts: &str,
+    default_port: impl Fn() -> Result<u16>,
+) -> Result<()> {
+    for host in parsed.get_hosts() {
+        match host {
+            Host::Tcp(name) => options.host(name),
+            Host::Unix(path) => options.host_path(path),
+        };
+    }
+    if !options.get_ports().is_empty() {
+        return Ok(());
+    }
+    for (host, &port) in hosts.split(',').zip(parsed.get_ports()) {
+        let port = if names_port(host) {
+            port
+        } else {
+            default_port()?
+        };
+        options.port(port);
+    }
+    Ok(())
+}
+
+fn split_hosts(url: &str) -> Option<(String, &str)> {
+    let rest = url
+        .strip_prefix("postgres://")
+        .or_else(|| url.strip_prefix("postgresql://"))?;
+    let rest = rest.split_once('@').map_or(rest, |(_, rest)| rest);
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (hosts, tail) = rest.split_at(end);
+    if hosts.is_empty() {
+        return None;
+    }
+    let head = &url[..url.len() - rest.len()];
+    Some((format!("{head}{tail}"), hosts))
 }
 
 fn names_port(host: &str) -> bool {
-    match host.strip_prefix('[') {
-        Some(ipv6) => ipv6
-            .split_once(']')
-            .is_some_and(|(_, rest)| rest.starts_with(':')),
-        None => host.contains(':'),
-    }
+    host.rsplit_once(':')
+        .is_some_and(|(_, port)| !port.is_empty() && !port.ends_with(']'))
 }
 
-/// PGPORT, with empty meaning unset. The error leaves out the value, which may not be a port.
-fn pgport(var: std::result::Result<String, VarError>) -> Result<Option<u16>> {
+fn pgport(var: std::result::Result<String, VarError>) -> Result<u16> {
     match var {
-        Err(VarError::NotPresent) => Ok(None),
-        Ok(port) if port.is_empty() => Ok(None),
+        Err(VarError::NotPresent) => Ok(5432),
+        Ok(port) if port.is_empty() => Ok(5432),
         var => match var.ok().and_then(|port| port.parse().ok()) {
-            Some(port) if port != 0 => Ok(Some(port)),
+            Some(port) if port != 0 => Ok(port),
             _ => bail!("PGPORT isn't a port number"),
         },
     }
@@ -226,8 +237,6 @@ mod tests {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    use postgres::config::Host;
-
     use super::*;
 
     type Env = std::result::Result<String, VarError>;
@@ -241,8 +250,6 @@ mod tests {
         }
     }
 
-    /// Each host and the port the connection dials it on: no port means 5432, and one port
-    /// serves every host.
     fn dialed(url: &str, env: impl Fn(&str) -> Env) -> Vec<(Host, u16)> {
         let config = config_with(url, env).unwrap();
         let ports = config.get_ports();
