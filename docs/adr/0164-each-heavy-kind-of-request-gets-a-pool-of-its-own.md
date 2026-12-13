@@ -26,6 +26,21 @@ Extra deck checks got `busy`. None timed out. All 990 visits were counted. One r
 
 We then ran four full [publications](0165-record-pending-search-changes-with-the-import.md) with 300 or 1,000 deck entries. Two started with a pending revision. All four ended on the new generation. Of 24,240 deck checks, 4,511 got results within 1.51 seconds and the rest got `busy` within 367 ms. All 606 visits counted. Even without a pending revision, 27 of 4,500 searches got `busy` around one reload. A new generation cannot answer until Postgres confirms it.
 
+## Checking a pasted deck
+
+A list of names has no printing IDs or set codes. [Name lookup](../../src/db/written-cards.ts) skips those lookups unless an entry supplies the information. It checks for joke printings of a matching card instead of reading the whole index of joke printings. A whole card name still takes precedence over the name of a face.
+
+On Dec 13, 2026, we compared both queries on a disposable Postgres 18 copy with 111,114 printings and synthetic stock. In nine alternating pairs, median time for the 16-entry query fell from 17.73 to 8.18 ms. The plan reported 796 shared buffer hits, down from 6,182. Planning alone took 4.2 ms on both. All nine lists gave the same answers, including lists with set codes, repeated names and digital IDs.
+
+On the two-CPU rehearsal server, each 20-second run also sent ten searches, two shop lists and two visits per second. We alternated the builds. The table shows answers across all runs and the median of the runs' 95th-percentile times for answered checks.
+
+| Entries | Checks per second | Runs per build | Answers before | Answers after | Before | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| 16 | 100 | 5 | 7,636 of 10,000 | 10,000 of 10,000 | 56 ms | 14 ms |
+| 300 | 60 | 3 | 2,118 of 3,600 | 3,118 of 3,600 | 131 ms | 88 ms |
+
+The other checks got `busy`. No check timed out. All 640 visits counted. We kept the four places and both database connections.
+
 ## Card details
 
 The [card and printing routes](../api/cards.md) share one connection. Both read a page of summaries, the selected printing and its market prices from one database snapshot. Card details raise the site default from 10 to 11 connections. That adds 32 MiB at the allowance used in the original rehearsal below.
@@ -76,7 +91,7 @@ A shop can leave the list between the redirect lookup and the click insert. The 
 - **Fewer places alone, or busy before the body alone.** In the prototype runs of the two floods, 16 places with the body read first kept the shop link's p99 at 357 to 738 ms, and no check ran out of time. 40 places with busy before the body kept it at 417 to 858 ms, but let in 19 to 42 checks a run that then ran out of time. Together they gave 199 to 323 ms and none. A refused post no longer has its paste read and parsed on the site's one thread, which the shop link needs too: the site's CPU fell from 0.57 to 0.44. 16 places alone also met the bar. But the shop link comes first, and busy-first cut its p99 from 431 to 249 ms (medians of 5 runs) for three lines of code.
 - **A deck line that adapts to measured time, or skips waiters that can't finish in time.** The fixed 16 places let in no check that ran out of time in any deck or search flood, and deck throughput didn't drop: 7.35 checks a second in the two floods on the final build, the same as with 40 places. A line that measures time could do no better there, and it adds code to maintain. The [later build trials](#deck-checks-during-a-full-build) showed where 16 places were too many.
 - **Postgres at a lower CPU priority than the site.** In the two floods, with Postgres 5 nice levels below the site and the 40-place line, the shop link's p99 was still 0.69 to 1.42 s. So more CPU priority for the site did not fix it on the box. A CPU weight for the site's service on the server was not tested.
-- **A cheaper deck check.** EXPLAIN shows a deck-300 check is 300 index lookups plus a fixed 5 ms scan of `card_set`. Removing the scan saves at most 12%, which does not change who gets refused.
+- **Dropping just the set scan.** The first plan for 300 entries spent 5 ms on `card_set`. [Later measurements](#checking-a-pasted-deck) found more work we could skip, especially on short lists.
 - **The search daemon answers deck checks.** Not needed: without it, every shop link was forwarded in time, and deck checks answered busy rather than timing out, except during a snapshot build (below).
 - **A limit per client on deck posts.** It works with a trusted key: during a one-script flood, with the site at idle priority, 215 of 215 simulated players were served with 2 checks in flight per key, against 31 of 215 with no limit. [Decision 166](0166-limit-concurrent-deck-checks-per-client.md) sets out when the site can trust a client address. The limit stays off until the tunnel is in place.
 

@@ -92,6 +92,13 @@ function jokeCards(which: SQL): SQL {
 const everyJokeCard = jokeCards(jokePrinting);
 export const funnyPrinting: SQL = sql`${cardPrinting.oracleId} IN (${everyJokeCard})`;
 
+export function hasJokePrinting(when: SQL): SQL {
+  return sql`SELECT true AS funny FROM ${cardPrinting} AS joke
+    WHERE ${when} AND ${cardPrinting.oracleId} IS NOT NULL
+      AND ${joke.oracleId} = ${cardPrinting.oracleId} AND ${jokePrinting}
+    LIMIT 1`;
+}
+
 // is:funny's test, never null: false for a printing with no oracle ID (decision 47),
 // and no null in the list, so -is:funny keeps every other printing. The IN can then be
 // a join on the oracle ID index, which COALESCE around it rules out.

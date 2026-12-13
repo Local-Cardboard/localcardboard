@@ -298,13 +298,18 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
 }
 
 const FACE_BREAK = sql.raw("E'\\x1f'");
+const FACE_SEPARATOR = sql.raw("' // '");
+
+export function hasOnlyWholeName(name: SQL): SQL {
+  return sql`strpos(${name}, ${FACE_SEPARATOR}) = 0 AND strpos(${name}, ${FACE_BREAK}) = 0`;
+}
 
 // A face can itself contain " // " on a printing with more than one face.
 // Read the face JSON only for names with at least two separators, so scans for
 // negated exact names usually need only the stored name.
 export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }): SQL {
   const { name, data } = printing;
-  const parts = sql`replace(${name}, ' // ', ${FACE_BREAK})`;
+  const parts = sql`replace(${name}, ${FACE_SEPARATOR}, ${FACE_BREAK})`;
   const recordedFaces = data
     ? Array.from({ length: MOST_FACES }, (_, number) => {
         const face = sql.raw(String(number));

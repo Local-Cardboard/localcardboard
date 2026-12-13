@@ -242,4 +242,25 @@ describe("a printing stored with no set ID", () => {
     expect(await names("legacy")).toEqual(["Legacy Relic"]);
     expect(await names("legacy st:expansion include:extras")).toEqual([]);
   });
+
+  it("matches a deck entry by an alias code while no other set has held the code, and not once one has", async () => {
+    const heldAloneLegacy = legacy(23, "Held Alone Relic", "apc");
+    await database.rows(
+      sql`INSERT INTO card_printing (data) VALUES (${heldAloneLegacy}::text::jsonb)`,
+    );
+    try {
+      const [sharedAlias, aloneAlias] = await findWrittenCards(database.db, [
+        entry("Legacy Relic", "NTR", "s22"),
+        entry("Held Alone Relic", "AP", "s23"),
+      ]);
+      expect(sharedAlias).toMatchObject({ found: "card", by: "name", printing: null });
+      expect(aloneAlias).toMatchObject({
+        found: "card",
+        by: "set-and-number",
+        printing: { scryfallId: syntheticId(23), setCode: "apc", collectorNumber: "s23" },
+      });
+    } finally {
+      await database.rows(sql`DELETE FROM card_printing WHERE name = 'Held Alone Relic'`);
+    }
+  });
 });

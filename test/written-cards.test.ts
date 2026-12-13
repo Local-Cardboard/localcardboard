@@ -9,7 +9,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
-import { syntheticId } from "./scryfall-fixtures";
+import { ids, line as fixtureLine, syntheticId } from "./scryfall-fixtures";
 import {
   criteriaLines,
   digitalKeywordLines,
@@ -222,10 +222,45 @@ describe("an entry's set code and collector number", () => {
         collectorNumber: "387",
       }),
     );
+    expect(
+      await found({ name: "Dracula, Lord of Bats", setCode: "VOW", collectorNumber: "338" }),
+    ).toEqual(
+      card("Voldaren Bloodcaster // Bloodbat Summoner", "set-and-number", dracula, {
+        setCode: "vow",
+        collectorNumber: "338",
+      }),
+    );
   });
 });
 
 describe("an entry's name", () => {
+  it("matches an accented flavour name with and without the set and number", async () => {
+    const name = "Ǿrb of Ǽther";
+    const line = editedLine(shock, 345, {
+      flavor_name: name,
+      set: "mmq",
+      collector_number: "345",
+    });
+    await loadPrintings(database, [line]);
+    const printing = { setCode: "mmq", collectorNumber: "345" };
+    expect(await found({ name, ...printing })).toEqual(
+      card("Shock", "set-and-number", line, printing),
+    );
+    expect(await found({ name })).toEqual(card("Shock", "flavor-name", line, null));
+  });
+
+  it("prefers the full name of a split card to another card's face", async () => {
+    const fireAndIce = searchLine("Fire // Ice");
+    const other = editedLine(fireAndIce, 346, {
+      name: "Fire Ice // Snow",
+      oracle_id: syntheticId(347),
+    });
+    await loadPrintings(database, [other]);
+    expect(await found({ name: "Fire // Ice" })).toEqual(
+      card("Fire // Ice", "name", fireAndIce, null),
+    );
+  });
+
   it("finds a card by its whole name before one with a face of that name", async () => {
     expect(await found({ name: "Lightning Bolt" })).toEqual(
       card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null),
@@ -247,6 +282,49 @@ describe("an entry's name", () => {
       found: "card",
       by: "name",
     });
+  });
+
+  it("hides a joke promo outside extras boards but keeps the ordinary printing", async () => {
+    expect(await found({ name: "Gifts Given" })).toEqual({ found: "none" });
+    expect(await found({ name: "Gifts Given", section: "tokens" })).toMatchObject({
+      found: "card",
+      by: "name",
+      name: "Gifts Given",
+    });
+    expect(await found({ name: "Rules Lawyer" })).toMatchObject({
+      found: "card",
+      by: "name",
+      name: "Rules Lawyer",
+    });
+  });
+
+  it("finds a reversible printing whose faces have different oracle IDs", async () => {
+    const jinnie = JSON.parse(fixtureLine(ids.reversible)) as { card_faces: object[] };
+    const [front, back] = jinnie.card_faces;
+    const reversible = editedLine(fixtureLine(ids.reversible), 342, {
+      card_faces: [front, { ...back, oracle_id: syntheticId(343) }],
+    });
+    await loadPrintings(database, [reversible]);
+    expect(
+      await found({ name: "Jinnie Fay, Jetmir's Second // Jinnie Fay, Jetmir's Second" }),
+    ).toEqual({
+      found: "card",
+      by: "name",
+      cardKey: idOf(reversible),
+      name: "Jinnie Fay, Jetmir's Second // Jinnie Fay, Jetmir's Second",
+      printing: null,
+    });
+  });
+
+  it("breaks a name tie by an entry's Arena or Magic Online set code without a collector number", async () => {
+    const mmqAttraction = editedLine(superlatorium, 340, {
+      oracle_id: syntheticId(341),
+      set: "mmq",
+    });
+    await loadPrintings(database, [mmqAttraction]);
+    expect(
+      await found({ name: "The Superlatorium", section: "attractions", setCode: "MM" }),
+    ).toEqual(card("The Superlatorium", "name", mmqAttraction, null));
   });
 
   it("names several cards when none comes first, unless the entry's set picks one", async () => {
