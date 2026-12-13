@@ -50,9 +50,8 @@ function rulesTextCondition(term: Term, { narrowedByName }: SearchContext): SQL 
   if (narrowedByName || term.negated || term.word !== "o" || term.form === "regex") return matches;
   const { value, minus } = textValue(term);
   if (minus) return matches;
-  const literal = escapesAsRead(value)
-    ?.replace(/\s+/g, " ")
-    .split("~")
+  const literal = literalText(value)
+    ?.split("~")
     .find((piece) => /[a-z0-9]{3}/i.test(piece));
   if (!literal) return matches;
   return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${likeEscaped(literal)}%`} AND ${matches})`;
@@ -95,6 +94,11 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
     ELSE EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match}) END)`;
 }
 
+function literalText(value: string): string | null {
+  const typed = escapesAsRead(value);
+  return typed === null ? null : typed.replace(/\s+/g, " ");
+}
+
 // A pattern runs over the text as written. A word or phrase matches inside it, whatever
 // its capitals, a run of spaces counting as one, with its escapes read after its marks
 // (escapesAsRead): o:dr\aw is o:draw.
@@ -102,9 +106,9 @@ function textMatches(text: SQLWrapper, term: Term): SQL {
   const { value, minus } = textValue(term);
   const searched = minus ? sql`replace(${text}, '−', '-')` : text;
   if (term.form === "regex") return sql`${searched} ~ ${value}`;
-  const typed = escapesAsRead(value);
+  const typed = literalText(value);
   if (typed === null) return sql`false`;
-  const inside = `%${likeEscaped(typed.replace(/\s+/g, " "))}%`;
+  const inside = `%${likeEscaped(typed)}%`;
   return sql`${searched} ILIKE ${inside}`;
 }
 
