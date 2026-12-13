@@ -66,4 +66,4 @@ Preconditions:
 - Searches and their warnings share a five-second limit. Run a timed-out search again on its own before you report it.
 - A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a missed land-list or exact name. It includes unstocked cards. A zero result counts in the summary and does not fail the check by itself.
 - A count can differ from Scryfall's because the run's database holds an older day's cards. Compare on data loaded the same day before you call a difference a search bug.
-- `/api/search` answers a refusal, and a search that ran out of time, with `200` and `"ok":false`. Read `refusal`, not the status. Only a bad `page`, `pageSize`, `place` or `miles` gets `400`.
+- `/api/search` answers a syntax refusal, an empty search, or a search that ran out of time with `200` and `"ok":false`. Read `refusal`, not the status. When the search line is full, `/api/search` returns `503` with `Retry-After: 1` and `refusal: "busy"`. Only a bad `page`, `pageSize`, `place` or `miles` gets `400`.

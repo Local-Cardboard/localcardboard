@@ -7,6 +7,8 @@ import { GET } from "@/app/api/go/route";
 import { GET as printing } from "@/app/api/printings/[printingId]/route";
 import { GET as search } from "@/app/api/search/route";
 import { GET as listShops } from "@/app/api/shops/route";
+import { GET as suggest } from "@/app/api/suggest/route";
+import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
@@ -29,8 +31,10 @@ const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefo
 const BOLT = printingId("Lightning Bolt", "lea");
 // The deck route lets in this many checks at once (SLOTS in src/lib/deck/deck-endpoint.ts).
 const LINE = 16;
+const SEARCH_LINE = 4;
 
 let database: TestDatabase;
+const loggedLines: string[] = [];
 
 beforeAll(async () => {
   database = await openTestDatabase();
@@ -39,15 +43,21 @@ beforeAll(async () => {
   const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
   await loadShops(database.db, shops);
   await loadPrintings(database, searchLines);
+  await refreshCardNames(database.db);
   await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT }]);
 });
 
 beforeEach(async () => {
   await database.rows(sql`TRUNCATE shop_click`);
-  vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  loggedLines.length = 0;
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    loggedLines.push(String(chunk));
+    return true;
+  });
 });
 
 afterEach(() => {
+  closeSearchDaemons();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -139,24 +149,65 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     );
   });
 
-  it("forwards and counts a click while both Postgres searches wait for stock", async () => {
-    vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-pools-nobody-${process.pid}`);
-    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const bolt = () => search(new Request("http://127.0.0.1/api/search?q=bolt"));
-    const answers = await whileBlocked(
-      "stock_line",
-      () => Array.from({ length: 4 }, bolt),
-      async () => {
-        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
-        await expectForwardedAndCounted("search");
-        expect(await waiting("Lock")).toBe(2);
-      },
-    );
-    for (const answer of answers) {
-      expect(await answer.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
-    }
-  });
+  it.each(["no daemon", "Postgres fallback"])(
+    "refuses extra searches while suggestions and visits still work (%s)",
+    async (mode) => {
+      const bolt = () => search(new Request("http://127.0.0.1/api/search?q=bolt"));
+      vi.stubEnv("LCB_SEARCH_SOCKET", "");
+      if (mode === "Postgres fallback") {
+        vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-pools-nobody-${process.pid}`);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        const unavailable = await bolt();
+        expect(unavailable.status).toBe(503);
+        expect(unavailable.headers.has("Retry-After")).toBe(false);
+        expect(await unavailable.json()).toEqual({ error: "search daemon unavailable" });
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+      }
+      const answers = await whileBlocked(
+        "stock_line",
+        () => Array.from({ length: SEARCH_LINE }, bolt),
+        async () => {
+          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+          const start = performance.now();
+          const busy = await bolt();
+          expect(performance.now() - start).toBeLessThan(1_000);
+          expect(busy.status).toBe(503);
+          expect(busy.headers.get("Cache-Control")).toBe("no-store");
+          expect(busy.headers.get("Retry-After")).toBe("1");
+          expect(await busy.json()).toEqual({
+            ok: false,
+            refusal: "busy",
+            message: "The site is busy right now. Try again in a second.",
+            warnings: [],
+          });
+          expect(JSON.parse(loggedLines.at(-1)!)).toMatchObject({
+            route: "/api/search",
+            status: 503,
+            late: false,
+          });
+          const invalid = await search(new Request("http://127.0.0.1/api/search?q=bolt&miles=10"));
+          expect(invalid.status).toBe(400);
+          expect(await invalid.json()).toEqual({ error: "miles needs place" });
+          const suggested = await suggest(new Request("http://127.0.0.1/api/suggest?q=light"));
+          expect(suggested.status).toBe(200);
+          expect(await suggested.json()).toMatchObject({
+            mode: "name",
+            names: expect.arrayContaining([expect.objectContaining({ name: "Lightning Bolt" })]),
+          });
+          await expectForwardedAndCounted("search");
+          expect(await waiting("Lock")).toBe(2);
+        },
+      );
+      for (const answer of [...answers, await bolt()]) {
+        expect(answer.status).toBe(200);
+        expect(await answer.json()).toMatchObject({
+          ok: true,
+          cards: [{ name: "Lightning Bolt" }],
+        });
+      }
+    },
+  );
 
   it("counts a shop click while card and printing requests fill their shared line", async () => {
     const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";

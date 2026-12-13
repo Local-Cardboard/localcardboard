@@ -6,6 +6,13 @@ import { lastPage, searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from
 
 const MOST_CARDS_A_PAGE = 175;
 
+const DAEMON_SLOTS = 24;
+const POSTGRES_SLOTS = 4;
+
+const KEY = Symbol.for("localcardboard.searchSlots");
+const holder = globalThis as typeof globalThis & { [KEY]?: { active: number; postgres: number } };
+const slots = (holder[KEY] ??= { active: 0, postgres: 0 });
+
 const answer = (status: number, body: object, late: boolean): Answer => ({
   response: Response.json(body, {
     status,
@@ -14,6 +21,21 @@ const answer = (status: number, body: object, late: boolean): Answer => ({
   late,
 });
 
+function busyAnswer(): Answer {
+  const busy = answer(
+    503,
+    {
+      ok: false,
+      refusal: "busy",
+      message: "The site is busy right now. Try again in a second.",
+      warnings: [],
+    },
+    false,
+  );
+  busy.response.headers.set("Retry-After", "1");
+  return busy;
+}
+
 export async function answerSearch(
   db: Db,
   request: Request,
@@ -21,9 +43,24 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return answer(400, asked, false);
-  const found = await searchWithTimeLimit(db, asked, timeLimitMs);
-  if (!found.ok) return answer(200, found, found.refusal === "timed-out");
-  return answer(200, { ...found, lastPage: lastPage(found) }, false);
+  const capacity = slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS;
+  if (slots.active >= capacity) return busyAnswer();
+  slots.active++;
+  let postgres = false;
+  try {
+    const found = await searchWithTimeLimit(db, asked, timeLimitMs, () => {
+      if (slots.postgres >= POSTGRES_SLOTS) return busyAnswer();
+      slots.postgres++;
+      postgres = true;
+      return undefined;
+    });
+    if ("response" in found) return found;
+    if (!found.ok) return answer(200, found, found.refusal === "timed-out");
+    return answer(200, { ...found, lastPage: lastPage(found) }, false);
+  } finally {
+    if (postgres) slots.postgres--;
+    slots.active--;
+  }
 }
 
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {

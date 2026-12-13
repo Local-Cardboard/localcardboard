@@ -37,6 +37,7 @@ When several printings tie, the example asks for two copies of the first one. On
 | If the client stops earlier | What to do |
 | --- | --- |
 | `step: "search"`, `ok: false` with HTTP 200 | Show the refusal and warnings. For example, `cardTrip(BASE, shop, "(")` returns `unpaired-bracket`. |
+| `step: "search"`, `refusal: "busy"`, `retryAfter: "1"` | Keep the search. Wait at least one second before trying again. |
 | `step: "no-match"` | This response had no match for the card and shop together. Check the search results, warnings and [coverage](#find-copies-of-the-selected-printing) before describing what the shop has. |
 | `step: "unpriced"` | Show stock without a price link. |
 | `refusal: "printing-unavailable"` | Show the other printings and wait for a choice. |

@@ -523,6 +523,28 @@ describe.skipIf(cannotRun !== undefined && !daemonRequired)(
       expect(result.ok && result.didYouMean?.name).toBe(name);
     });
 
+    it("allows a larger burst on the daemon than on Postgres", async () => {
+      const ask = () =>
+        answerSearch(database.db, new Request("http://127.0.0.1/api/search?q=sol+ring"));
+      const burst = () => Promise.all(Array.from({ length: 25 }, ask));
+      const onDaemon = await burst();
+      const onPostgres = await fromPostgres(burst);
+      for (const [answers, places] of [
+        [onDaemon, 24],
+        [onPostgres, 4],
+      ] as const) {
+        const served = answers.filter(({ response }) => response.ok);
+        expect(served).toHaveLength(places);
+        for (const { response } of served) {
+          expect(await response.json()).toMatchObject({ ok: true, cards: [{ name: "Sol Ring" }] });
+        }
+        for (const { response } of answers.filter(({ response }) => !response.ok)) {
+          expect(response.status).toBe(503);
+          expect(await response.json()).toMatchObject({ refusal: "busy" });
+        }
+      }
+    });
+
     it("answers /api/search as Postgres does", async () => {
       const address =
         "http://127.0.0.1/api/search?q=counterspell+or+sol+ring&place=36.154,-95.9928&miles=10&page=2&pageSize=1";

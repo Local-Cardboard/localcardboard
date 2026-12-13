@@ -47,6 +47,12 @@ export async function cardTrip(site: string, shop: string, filters = "") {
   const { name, cardKey } = choice;
   const q = `name:/^${name}$/ ${filters}`.trim();
   const search = await get("search", { ...nearby, q });
+  if (search.status === 503) {
+    const body: Search | { error: string } = await search.json();
+    if ("ok" in body && !body.ok && body.refusal === "busy") {
+      return { step: "search", ...body, retryAfter: search.headers.get("Retry-After") };
+    }
+  }
   if (!search.ok) throw new Error(`Search failed (${search.status})`);
   const results: Search = await search.json();
   if (!results.ok) return { step: "search", ...results };

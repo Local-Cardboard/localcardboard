@@ -26,7 +26,7 @@ A generation names a snapshot. It holds 32 random bytes from the operating syste
 - **VerifiedRevision.** An acknowledgement uses the revision the publisher read and checks that the previous published revision still matches. An old publisher advancing the revision alone clears the generation.
 - **FirstPublication.** Each import that changed search gets its date from the first verified publication covering it. A failure, a later revision outside the build or a replay must never give it a false date.
 - **AuthorizedAnswer.** A request can use the daemon only with the generation it read while the published revision matched the latest revision. This applies to tables, search replies and direct name lookups.
-- **FallbackPolicy.** A pending publication or a daemon failure before the deadline sends the request to Postgres with normal fallback. With `LCB_SEARCH_FALLBACK=off` it raises `DaemonUnavailable`. The search and suggestion routes return 503.
+- **FallbackPolicy.** A pending publication or a daemon failure before the deadline selects Postgres with normal fallback. With `LCB_SEARCH_FALLBACK=off` it raises `DaemonUnavailable`. The search and suggestion routes return 503.
 
 Both models check `TypeOK` and that no state gets stuck. The HTTP status and headers are source checks. Test them against the [live site](../verify-localcardboard/features/search-daemon.md#check-a-pending-publication).
 
@@ -187,6 +187,7 @@ The model assumes:
 - Which cards, shops or warnings a search returns. `test/search-daemon.test.ts` covers that against Postgres.
 - Which saves need a refresh, wall-clock times, missed delivery alerts or the contents of a snapshot. Follow a [real import through failure and replay](../verify-localcardboard/features/search-daemon.md). Check dates with `test/import-stock.test.ts` and alerts with `test/check-stock.test.ts`.
 - Suggestion ranking, HTTP bodies and request logs. The drift check pins the route handlers. Exercise both routes with the [search](../verify-localcardboard/features/search.md) and [suggestion](../verify-localcardboard/features/suggest.md) recipes.
+- Whether a search gets a place in the [HTTP queue](../../../docs/adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#searches). A full line can give `busy` even after the client selects Postgres.
 - How often Postgres answers. Clearing `this.tables` on a stale reply or a closed socket only saves later searches from retrying. Removing either clear breaks no property here.
 - That a search ever gets an answer. The model checks safety, not progress.
 - An older file put back at a path by hand: renamed over it, or restored from a backup. That is a rollback. The daemon serves what the path holds, and its generation still keeps each search on one snapshot.
