@@ -63,7 +63,7 @@ Use a published daemon and a production build (`$V web prod`). Each search needs
 
 1. Run `$V web start prod LCB_SEARCH_FALLBACK=off`, then `$V run broad-daemon -- node deploy/check/broad-search.mjs http://127.0.0.1:<port> daemon`.
 2. Run `$V web start prod LCB_SEARCH_SOCKET=`, then `$V run broad-postgres -- node deploy/check/broad-search.mjs http://127.0.0.1:<port> postgres`.
-3. Restore the daemon with `$V web start prod`. Check that `$V doctor` says `searching on daemon`. Compare the hashes for each search across the two evidence files.
+3. Even if a check failed, restore the daemon with `$V web start prod`. Check that `$V doctor` says `searching on daemon`. Compare the hashes for each search across the two evidence files.
 
 The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the [rehearsal box](../../../../docs/agents/server.md#time-broad-searches).
 

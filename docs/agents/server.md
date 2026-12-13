@@ -68,6 +68,33 @@ $B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
 - `suggest-load.mjs` types each card name the way a player does, one request per letter from 2 to 8 letters, with the given number of clients at once. It prints one JSON line with the times.
 - `flood.mjs` has many clients send new texts for some seconds, so no cache can help. It prints one JSON line with the times.
 
+## Check the search standby
+
+Use a production build in a disposable box with a [published snapshot](database.md#publish-pending-imports) and generated stock. Start two copies of the same binary as the site user. Both must use the permanent file, never a copy of it. For example, in separate services inside the box run these commands with the same absolute `LCB_SEARCH_SNAPSHOT` path.
+
+```sh
+lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/search.sock --threads 2
+lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/standby.sock --threads 2
+```
+
+Set `LCB_SEARCH_SOCKET=/run/lcb/search.sock` and `LCB_SEARCH_STANDBY_SOCKET=/run/lcb/standby.sock` on the site, importers and publisher. For this check, give the site `LCB_SEARCH_FALLBACK=off` so a SQL search cannot hide a reader failure. Leave the data unchanged. The following commands assume the primary service is `lcb-searchd`. The pause ends even if the probe fails.
+
+```sh
+(
+  set -eu
+  B=deploy/check/box.sh
+  URL=http://127.0.0.1:3000
+  probe=deploy/check/search-rush.mjs
+  reference=$($B probe "$probe" "$URL" both)
+  trap '$B exec "systemctl kill -s CONT lcb-searchd"' EXIT
+  $B exec 'systemctl kill -s STOP lcb-searchd'
+  sleep 6
+  printf '%s\n' "$reference" | $B probe "$probe" "$URL" standby
+)
+```
+
+Expect `"matched":2400` from 120 searches a second for 20 seconds. The probe compares each complete page with its healthy answer, including shop prices and order. It reads health before and after. While paused, the primary must fail and the standby must be current. Check `/api/health` six seconds after resuming. Both readers should say `ok`. Restore the site's original fallback setting. Remove the standby setting from all three callers before retiring the second service.
+
 ## Time broad searches
 
 From the repository root, use a quiet box with the production build, the full catalog and enough generated offers to fill a page of 175 cards for each [search](../../src/tools/bench/broad-searches.txt) within 30 miles of Tulsa. Keep the data fixed. Try both paths with [the same site](../../deploy/check/broad-search.mjs).
