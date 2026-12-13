@@ -1,0 +1,56 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "2f26ef13-15d1-4891-92e3-51c08282b1df",
+  "prevIds": [
+    "7873d48c-fc54-4825-9b9d-369845bb7178"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "tag",
+        "tag_names_idx"
+      ],
+      "writes": [
+        "s|idx|public.tag_names_idx",
+        "n|idx|public.tag_names_idx",
+        "e|idx|public.tag_names_idx",
+        "n|rel|public.tag_names_idx"
+      ],
+      "reads": [
+        "n|tbl|public.tag",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tag",
+        "name": "tag_names_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "tag_search_names(ARRAY[\"slug\", \"label\"] || \"aliases\") COLLATE pg_c_utf8",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { holdsControlCharacter } from "@/db/fold";
-import { cardPrinting, tag, tagging } from "@/db/schema";
+import { cardPrinting, tag, tagNamesOf, tagging } from "@/db/schema";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
 import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
@@ -56,16 +56,13 @@ function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]):
 // Hidden tags are left out (#122), so of tags that
 // share a name only the others are searched.
 function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQL {
-  const value = squashed(sql`${term.value}::text`);
-  const name = squashed(sql`name`);
   const shown = notHidden(tag.id, hiddenTags);
   const nameable = holdsControlCharacter(term.value) ? sql`FALSE` : sql`TRUE`;
   return sql`SELECT ${tag.id} FROM ${tag}
     WHERE ${tag.kind} = ${kind}
       AND ${nameable}
       AND ${shown}
-      AND ${value} IN (
-        SELECT ${name} FROM unnest(ARRAY[${tag.slug}, ${tag.label}] || ${tag.aliases}) AS name)`;
+      AND ${tagNamesOf(tag)} @> tag_search_names(ARRAY[${term.value}::text])`;
 }
 
 function notHidden(id: SQL | typeof tag.id, hiddenTags: readonly string[]): SQL {
@@ -75,14 +72,6 @@ function notHidden(id: SQL | typeof tag.id, hiddenTags: readonly string[]): SQL 
     sql`, `,
   );
   return sql`${id} NOT IN (${hidden})`;
-}
-
-// A name lower-cased, its accents dropped and everything but letters and digits removed,
-// letters in any alphabet: "Doppelgänger" and "doppel-ganger" are both "doppelganger",
-// and 絶対領域 stays as it is. pg_c_utf8 gives every database Unicode's letters and case,
-// whatever its locale (PGlite's is C), and NFD splits each accent off its letter.
-export function squashed(name: SQL): SQL {
-  return sql`regexp_replace(lower(normalize(${name} COLLATE pg_c_utf8, NFD)), '[^[:alnum:]]', '', 'g')`;
 }
 
 function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): ValueCheck[] {

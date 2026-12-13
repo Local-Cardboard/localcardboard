@@ -944,6 +944,10 @@ export const droppedStockLine = pgTable(
 
 const tagKindList = quoted(TAG_KINDS);
 
+export function tagNamesOf(row: { slug: SQLWrapper; label: SQLWrapper; aliases: SQLWrapper }): SQL {
+  return sql`tag_search_names(ARRAY[${row.slug}, ${row.label}] || ${row.aliases}) COLLATE pg_c_utf8`;
+}
+
 // Scryfall's function tags and art tags, from its two tag files, keyed by Scryfall's
 // tag ID because slugs change (decision 57). Each file loads only its own kind.
 export const tag = pgTable(
@@ -960,7 +964,10 @@ export const tag = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check("tag_kind", sql`${table.kind} IN (${tagKindList})`)],
+  (table) => [
+    index("tag_names_idx").using("gin", tagNamesOf(table)),
+    check("tag_kind", sql`${table.kind} IN (${tagKindList})`),
+  ],
 );
 
 export const tagging = pgTable(
