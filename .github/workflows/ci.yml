@@ -207,7 +207,8 @@ jobs:
             src/lib/search/ src/lib/health/ src/lib/env.ts src/lib/scryfall/languages.ts \
             data/hidden-tags.json src/lib/hidden-tag-file.ts data/land-lists.json src/lib/land-list-file.ts \
             test/search-daemon.test.ts test/search-publication.test.ts test/search-daemon-fixture.ts \
-            test/db.ts test/search-fixtures.ts test/scryfall-fixtures.ts
+            test/db.ts test/search-fixtures.ts test/scryfall-fixtures.ts \
+            test/fixtures/suggest-cards.jsonl test/fixtures/suggest-sets.jsonl
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
