@@ -5,9 +5,36 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// npm run audit:tests, run on a checkout of two test files and reports shaped like Vitest
+// npm run audit:tests, run on a checkout of these test files and reports shaped like Vitest
 // 5's JSON reporter's. The tool only reads the files; no test here starts Vitest.
 const TOOL = fileURLToPath(new URL("../src/tools/test-audit.ts", import.meta.url));
+const FIXTURES = {
+  one: `import { expect, it } from "vitest";\nit("one", () => expect(1).toBe(1));\n`,
+  two: `import { expect, it } from "vitest";\nit("two", () => expect(2).toBe(2));\n`,
+  hook: `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it("refuses a push with a broken example", () => {
+  expect(spawnSync("git", ["push"]).status).toBe(1);
+  expect(spawnSync("git", ["status"]).status).toBe(0);
+});
+`,
+  tool: `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+import { HOOK } from "../src/tools/pre-push";
+it("runs the hook", () => {
+  expect(spawnSync(HOOK, ["origin"]).status).toBe(0);
+  expect(spawnSync(HOOK, ["upstream"]).status).toBe(1);
+});
+`,
+  waits: `import { expect, it } from "vitest";
+it("answers after a second", async () => {
+  await new Promise((done) => setTimeout(done, 1_000));
+  expect(1).toBe(1);
+});
+it("placeholder", () => {});
+it.skip("later", () => {});
+`,
+};
 
 let checkout: string;
 let reportPath: string;
@@ -18,11 +45,8 @@ beforeAll(() => {
   reportPath = join(checkout, "report.json");
   auditPath = join(checkout, "audit.json");
   mkdirSync(join(checkout, "test"));
-  for (const name of ["one", "two"]) {
-    writeFileSync(
-      join(checkout, `test/${name}.test.ts`),
-      `import { expect, it } from "vitest";\nit("${name}", () => expect(1).toBe(1));\n`,
-    );
+  for (const [name, text] of Object.entries(FIXTURES)) {
+    writeFileSync(join(checkout, `test/${name}.test.ts`), text);
   }
 });
 
@@ -86,6 +110,19 @@ function auditReport(report: string | object) {
   return audit("--timings", reportPath, "--json", auditPath);
 }
 
+interface AuditJson {
+  failures: string[];
+  entries: {
+    file: string;
+    verdict: string;
+    reasons: string[];
+    runtime: { durationMs: number; testCount: number };
+  }[];
+}
+
+const auditJson = () => JSON.parse(readFileSync(auditPath, "utf8")) as AuditJson;
+const auditEntry = (file: string) => auditJson().entries.find((entry) => entry.file === file)!;
+
 describe("a saved Vitest report", () => {
   it.each([
     ["fails to load", "Collection failed before the tests could run", []],
@@ -97,7 +134,7 @@ describe("a saved Vitest report", () => {
 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain(`test/one.test.ts: ${message}`);
-    expect(JSON.parse(readFileSync(auditPath, "utf8")).failures).toHaveLength(1);
+    expect(auditJson().failures).toHaveLength(1);
   });
 
   it("fails the audit when Vitest marked the run failed with no test file", () => {
@@ -145,14 +182,52 @@ describe("a saved Vitest report", () => {
 
     expect(run.status).toBe(0);
     expect(run.stderr).toBe("");
-    const { entries, failures } = JSON.parse(readFileSync(auditPath, "utf8")) as {
-      entries: { file: string; runtime: { durationMs: number; testCount: number } }[];
-      failures: string[];
-    };
-    expect(failures).toEqual([]);
-    const runtime = (file: string) => entries.find((entry) => entry.file === file)?.runtime;
+    expect(auditJson().failures).toEqual([]);
+    const runtime = (file: string) => auditEntry(file).runtime;
     expect(runtime("test/one.test.ts")).toMatchObject({ durationMs: 1_500, testCount: 1 });
     expect(runtime("test/two.test.ts")).toMatchObject({ durationMs: 0, testCount: 0 });
+  });
+});
+
+describe("the audit's advice", () => {
+  let entries: AuditJson["entries"];
+
+  beforeAll(() => {
+    const slow = [outcome("runs", "passed", 1_400)];
+    const waits = [
+      outcome("answers after a second", "passed", 1_000),
+      outcome("placeholder"),
+      outcome("later", "skipped", 0),
+    ];
+    auditReport(
+      vitestReport([
+        fileResult(join(checkout, "test/hook.test.ts"), "passed", "", slow, 1_500),
+        fileResult(join(checkout, "test/tool.test.ts"), "passed", "", slow, 1_500),
+        fileResult(join(checkout, "test/waits.test.ts"), "passed", "", waits, 2_100),
+      ]),
+    );
+    entries = auditJson().entries;
+  });
+
+  const entry = (file: string) => entries.find((candidate) => candidate.file === file)!;
+
+  it.each([
+    ["runs commands", "test/hook.test.ts"],
+    ["tests a tool by running it", "test/tool.test.ts"],
+  ])("flags a slow file that %s for its cost, not for deletion", (_, file) => {
+    expect(entry(file).verdict).not.toBe("PURGE");
+    expect(entry(file).reasons).toContain("subprocess-heavy(2 calls, 1500ms)");
+  });
+
+  it("still reports measured waits, skipped tests and empty tests", () => {
+    expect(entry("test/waits.test.ts").verdict).not.toBe("PURGE");
+    expect(entry("test/waits.test.ts").reasons).toEqual(
+      expect.arrayContaining([
+        "empty-test-body(1)",
+        "real-clock-wait(1 signals, 2100ms)",
+        "skipped(1/3)",
+      ]),
+    );
   });
 });
 
