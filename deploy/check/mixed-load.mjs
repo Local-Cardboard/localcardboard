@@ -9,16 +9,7 @@ const list = readFileSync(0, "utf8").trim();
 const area = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const browser = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const names = readFileSync("src/tools/bench/card-names.txt", "utf8").split("\n").slice(0, 24);
-const syntax = [
-  "id<=bg t:pest",
-  "bolt",
-  "t:goblin or t:elf c:r",
-  "t:creature mv=3",
-  "id:bg",
-  "is:fetchland",
-  "otag:death-trigger",
-  'o:"~ enters tapped"',
-];
+const syntax = readFileSync("src/tools/bench/rush-syntax.txt", "utf8").trim().split(/\r?\n/);
 const queries = names.flatMap((name, i) => (i % 3 === 0 ? [name, syntax[i / 3]] : [name]));
 const deck = {
   path: "/api/deck",

@@ -42,6 +42,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [120](0120-flavour-name-read-through-an-index.md) | Index flavour names only where present. | [Printing indexes](../../src/db/schema.ts) and [name tests](../../test/search-names.test.ts) |
 | [123](0123-exact-name-drops-what-a-name-word-drops.md) | Normalize exact names separately from quoted phrases. | [Name matching](../../test/search-names.test.ts) |
 | [167](0167-broad-search-speed.md) | Time each broad search on both paths. | [Rehearsal](../agents/server.md#time-broad-searches) |
+| [168](0168-search-standby.md) | Let a second daemon answer from the same approved snapshot. | [Reader tests](../../test/search-daemon.test.ts), [publication](../../test/search-publication.test.ts) and [rush hour](../agents/server.md#check-the-search-standby) |
 
 ## Refresh search and suggest names
 

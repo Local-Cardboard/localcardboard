@@ -68,7 +68,7 @@ flowchart LR
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
 | [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres answers and the daemon serves the published generation | Database reads and a daemon stats request |
 
-Postgres owns the data. The [daemon decision](adr/0159-rust-search-daemon.md) covers search and fallback. For a stale result, check [publication after import](agents/database.md#refresh-search-after-an-import). Health can lag behind requests.
+Postgres owns the data. The [daemon decision](adr/0159-rust-search-daemon.md) covers search and fallback. An [optional second reader](adr/0168-search-standby.md) can serve the same snapshot when the first stops. For a stale result, check [publication after import](agents/database.md#refresh-search-after-an-import). Health can lag behind requests.
 
 **External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
 

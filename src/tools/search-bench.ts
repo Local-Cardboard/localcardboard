@@ -8,9 +8,13 @@ import { readSearchList, type ListedSearch } from "@/db/search/side-by-side";
 import { getSearchDaemon } from "@/lib/env";
 import { unclosedOf } from "@/lib/search/reader";
 import { errorMessage } from "@/lib/error-message";
-import { daemonServed, describeSearchConfig, nearestRankPercentile } from "./suggest-bench";
+import {
+  countReplies,
+  readerCounts,
+  describeSearchConfig,
+  nearestRankPercentile,
+} from "./suggest-bench";
 
-const STATS_REPLY = 1;
 const JIT_READ_MS = 10_000;
 export const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 
@@ -72,8 +76,8 @@ export function timesSummary(times: number[]): string {
 }
 
 async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
-  const socket = getSearchDaemon()?.socket;
-  const servedBefore = socket ? await daemonServed(socket) : null;
+  const daemon = getSearchDaemon();
+  const servedBefore = await readerCounts(daemon);
   const perText: number[][] = texts.map(() => []);
   const errors: string[] = [];
   let timedOut = 0;
@@ -93,12 +97,11 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
       }
     }
   }
-  const servedAfter = socket ? await daemonServed(socket) : null;
+  const servedAfter = await readerCounts(daemon);
   const medians = perText
     .filter((times) => times.length > 0)
     .map((times) => nearestRankPercentile({ times }, 50));
-  const replies =
-    servedBefore === null || servedAfter === null ? null : servedAfter - servedBefore - STATS_REPLY;
+  const replies = countReplies(servedBefore, servedAfter);
   return { medians, errors, timedOut, refused, noCards, replies };
 }
 
@@ -111,6 +114,7 @@ function answeredBy({ replies }: Timed): string {
       ? "daemon stats unavailable (LCB_SEARCH_FALLBACK=off)"
       : "daemon stats unavailable (stderr shows any fallback)";
   }
+  if (daemon.standby) return `${replies} daemon replies observed across both addresses`;
   if (replies === 0)
     return off ? "the daemon sent 0 replies" : "the daemon sent 0 replies, so Postgres answered";
   if (off) return `answered by the daemon, ${replies} replies`;

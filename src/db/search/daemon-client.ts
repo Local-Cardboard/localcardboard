@@ -1,4 +1,5 @@
-import { eq, is } from "drizzle-orm";
+import { setTimeout as delay } from "node:timers/promises";
+import { is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import { DeadlineExceeded, isTimedOut, readsBefore, type Db } from "@/db/query";
 import { searchPublication } from "@/db/schema";
@@ -16,6 +17,11 @@ const MOST_ATTEMPTS = 3;
 const TABLES_TIME_LIMIT_MS = 5_000;
 
 const WARN_EVERY_MS = 60_000;
+const HEAD_START_MS = 50;
+const PUBLICATION_WAIT_MS = 1_250;
+const PUBLICATION_RECHECK_MS = 40;
+const TRY_PRIMARY_AGAIN_MS = 1_000;
+const stillWaiting = new Error("first reader still answering");
 
 export interface Tables {
   meta: Meta;
@@ -37,13 +43,26 @@ class StaleGeneration extends Error {
 
 export class DaemonUnavailable extends Error {}
 
-export async function publishedGeneration(db: Db, deadline: number) {
-  const { revision, publishedRevision, generation } = searchPublication;
+const pendingStock = new WeakMap<Db, { generation: string; until: number }>();
+
+export async function publishedGeneration(db: Db, deadline: number, waitForStock = false) {
   const read = readsBefore(db, deadline);
-  const [current] = await read((tx) =>
-    tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision)),
-  );
-  return current?.generation;
+  for (;;) {
+    const [row] = await read((tx) => tx.select().from(searchPublication));
+    if (!row?.generation) return undefined;
+    if (row.revision === row.publishedRevision) return row.generation;
+    if (!waitForStock || row.fullRevision > row.publishedRevision) return undefined;
+
+    const now = performance.now();
+    if (deadline - now < 2 * PUBLICATION_WAIT_MS) return undefined;
+    const pending = pendingStock.get(db);
+    if (pending?.generation !== row.generation) {
+      pendingStock.set(db, { generation: row.generation, until: now + PUBLICATION_WAIT_MS });
+    } else if (now >= pending.until) {
+      return undefined;
+    }
+    await delay(PUBLICATION_RECHECK_MS);
+  }
 }
 
 export class SearchDaemon {
@@ -204,13 +223,16 @@ export async function throughDaemon<T extends object>(
 ): Promise<T | undefined> {
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
-  const daemon = daemonAt(settings.socket);
   let readingPublication = true;
   try {
-    const generation = await publishedGeneration(db, deadline);
+    const generation = await publishedGeneration(db, deadline, !!settings.standby);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
-    return await ask(daemon, settings.fallback === "postgres", generation);
+    const attempt = (reader: SearchDaemon) =>
+      ask(reader, settings.fallback === "postgres", generation);
+    const primary = daemonAt(settings.socket);
+    if (!settings.standby) return await attempt(primary);
+    return await readPair(primary, daemonAt(settings.standby), attempt, deadline);
   } catch (error) {
     if (isTimedOut(error)) throw error;
     const reason = readingPublication
@@ -225,15 +247,61 @@ export async function throughDaemon<T extends object>(
   }
 }
 
+const preferStandbyUntil = new WeakMap<SearchDaemon, number>();
+
+async function readPair<T>(
+  primary: SearchDaemon,
+  standby: SearchDaemon,
+  attempt: (reader: SearchDaemon) => Promise<T>,
+  deadline: number,
+) {
+  const now = performance.now();
+  const retryAt = preferStandbyUntil.get(primary);
+  const preferStandby = retryAt !== undefined && now < retryAt;
+  if (retryAt !== undefined && !preferStandby) {
+    preferStandbyUntil.set(primary, now + TRY_PRIMARY_AGAIN_MS);
+  }
+  const first = preferStandby ? standby : primary;
+  const second = preferStandby ? primary : standby;
+  const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) });
+  const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
+  if (reader === primary && retryAt !== undefined) preferStandbyUntil.delete(primary);
+  if (reader === standby && !preferStandby) {
+    preferStandbyUntil.set(primary, performance.now() + TRY_PRIMARY_AGAIN_MS);
+  }
+  return answer;
+}
+
+async function firstAnswer<T>(first: Promise<T>, start: () => Promise<T>, deadline: number) {
+  const wait = Math.min(HEAD_START_MS, (deadline - performance.now()) / 4);
+  if (wait <= 0) return first;
+  try {
+    return await within(first, wait, () => stillWaiting);
+  } catch (error) {
+    if (isTimedOut(error)) throw error;
+    if (performance.now() >= deadline) return first;
+  }
+
+  try {
+    return await Promise.any([first, start()]);
+  } catch (error) {
+    if (!(error instanceof AggregateError)) throw error;
+    throw (
+      error.errors.find(isTimedOut) ??
+      error.errors.find((cause) => cause instanceof StaleGeneration) ??
+      error.errors[1]
+    );
+  }
+}
+
 function daemonAt(socket: string): SearchDaemon {
   let daemon = daemons.get(socket);
   if (!daemon) daemons.set(socket, (daemon = new SearchDaemon(socket)));
   return daemon;
 }
 
-export function daemonGeneration(waitMs: number) {
-  const settings = getSearchDaemon();
-  return settings && daemonAt(settings.socket).generation(waitMs);
+export function daemonGeneration(socket: string, waitMs: number) {
+  return daemonAt(socket).generation(waitMs);
 }
 
 // @internal

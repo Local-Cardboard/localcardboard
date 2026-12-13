@@ -3,7 +3,9 @@ import { daemonCheck } from "./daemon";
 import { createHealth, healthStatus, type HealthAnswer } from "./index";
 import { postgresCheck } from "./postgres";
 
-const siteHealth = createHealth({ checks: [postgresCheck(), daemonCheck()] });
+const siteHealth = createHealth({
+  checks: [postgresCheck(), daemonCheck(), daemonCheck(undefined, "standby")],
+});
 
 // The answer is worked out on the site's side, so no proxy or browser may keep it.
 export async function answerHealth(

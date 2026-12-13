@@ -163,11 +163,12 @@ export async function startSearchDaemon(
 // A daemon that answers only meta, with `tables`, and the ops in `answers`.
 export async function withSilentDaemon(
   tables: object | undefined,
-  work: () => Promise<void>,
+  work: (received: readonly string[]) => Promise<void>,
   answers: Record<string, object> = {},
 ) {
   const socket = `@lcb-search-test-silent-${process.pid}-${randomUUID().slice(0, 8)}`;
   const connections = new Set<Socket>();
+  const received: string[] = [];
   const server = createServer((connection) => {
     connections.add(connection);
     let held = Buffer.alloc(0);
@@ -181,6 +182,7 @@ export async function withSilentDaemon(
           path: string;
         };
         held = held.subarray(end);
+        received.push(op);
         const answer = op === "meta" ? tables : answers[op];
         if (answer) {
           const body = typeof answer === "function" ? answer(path) : answer;
@@ -196,7 +198,7 @@ export async function withSilentDaemon(
   vi.stubEnv("LCB_SEARCH_SOCKET", socket);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    await work();
+    await work(received);
   } finally {
     warn.mockRestore();
     closeSearchDaemons();

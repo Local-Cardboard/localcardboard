@@ -53,7 +53,9 @@ The [HTTP route](../../src/db/search/search-endpoint.ts) allows 24 searches at o
 
 Even a daemon search reads the published generation through these connections. Check the line before that read. If several searches then need Postgres at once, check again before starting the SQL search. The [fallback rule](0165-record-pending-search-changes-with-the-import.md) still decides which engine to use.
 
-On a full line the server returns `503 busy`, `Retry-After: 1` and `Cache-Control: no-store`. Keep the search and try again. Invalid URL parameters still give 400. An admitted search that runs past five seconds still gives `200` with `timed-out` (decision 71).
+With one daemon or Postgres alone, a full line returns `503 busy`, `Retry-After: 1` and `Cache-Control: no-store`. Keep the search and try again. Invalid URL parameters still give 400. An admitted search that runs past five seconds still gives `200` with `timed-out` (decision 71).
+
+With a [standby](0168-search-standby.md), the same limits apply to active work. Up to 480 more requests can wait for a place for at most four of their five seconds.
 
 On Dec 13, 2026, we sent the two-CPU rehearsal server 120 searches a second in two 20-second runs per version. With the daemon down, the old site answered 2,920 of 4,800 searches, only 80 within one second. The other 1,880 timed out. The new site answered fewer searches, 1,033, all within one second. The rest got `busy` within 69 ms. With the daemon up, all 4,800 succeeded within 19 ms.
 

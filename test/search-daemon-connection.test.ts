@@ -93,6 +93,31 @@ function nestedRequest(levels: number): Record<string, unknown> {
 const tooDeep = /^the search daemon can't read a request nested over 127 levels$/;
 
 describe("a DaemonConnection", () => {
+  it("stops writing while the socket is full and resumes on the same connection", async () => {
+    await withStandIn(async (daemon) => {
+      const onClose = vi.fn();
+      const connection = new DaemonConnection(daemon.address, onClose);
+      try {
+        const large = connection.call({ op: "search", text: "x".repeat(2 ** 20) }, 30_000);
+        const second = connection.call({ op: "ping" }, 1_000).catch((error: unknown) => error);
+        await daemon.read(1);
+        daemon.answerHeld();
+        expect(await large).toMatchObject({ ok: true });
+        expect(await second).toHaveProperty(
+          "message",
+          "the connection to the search daemon is full",
+        );
+        const next = connection.call({ op: "ping" }, 30_000);
+        await daemon.read(2);
+        daemon.answerHeld();
+        expect(await next).toMatchObject({ ok: true });
+        expect(onClose).not.toHaveBeenCalled();
+      } finally {
+        connection.close();
+      }
+    });
+  });
+
   it("refuses a search nested deeper than the daemon reads, and keeps other searches", async () => {
     await withStandIn(async (daemon) => {
       const onClose = vi.fn();

@@ -1,11 +1,12 @@
 # Search daemon and fallback
 
-The Rust search daemon answers a player's searches and name suggestions when the app is pointed at it, and Postgres answers them when the daemon is down. Both paths should give the same cards, shops and warnings. The app checks the published generation before using the daemon. The daemon answers from a snapshot of the database, so a change to shops or stock reaches it only after a snapshot reload.
+The Rust search daemon answers a player's searches and name suggestions when the app is pointed at it, and Postgres answers by default when no configured daemon can. An optional standby can answer from the same published file. Both paths should give the same cards, shops and warnings. The app checks the published generation before using the daemon. The daemon answers from a snapshot of the database, so a change to shops or stock reaches it only after a snapshot reload.
 
 ## Sub-features
 
 - `daemon-search` answers the search command from the daemon.
 - `daemon-suggest` answers the suggest command from the daemon.
+- `daemon-standby` keeps a search on the verified generation when the primary stops.
 - `daemon-site` answers the site's `/api/suggest` and `/api/search` from the daemon.
 - `daemon-same` gives the same answer from the daemon and from Postgres.
 - `daemon-fallback` answers from Postgres, with a warning, when the daemon is down.
@@ -21,6 +22,7 @@ The Rust search daemon answers a player's searches and name suggestions when the
 - Start or stop the daemon with `$V daemon start` and `$V daemon stop`, as a crash or a deploy would.
 - Set `LCB_SEARCH_FALLBACK=off` in front of a command to refuse the fallback.
 - Use `$V run` for imports so the command gets the same socket and snapshot as this run.
+- The tool runs one daemon and clears `LCB_SEARCH_STANDBY_SOCKET`. For two daemons use the [standby rehearsal](../../../../docs/agents/server.md#check-the-search-standby).
 
 ## Driving it with lcb-verify
 
@@ -39,6 +41,7 @@ Preconditions:
 - **The dev site falls back.** Run `$V run endpoint-postgres -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=sol%20ri'`. Expect a body with `"name":"Sol Ring"` and `search daemon: not answering` in the evidence file. Run `$V run site-warning -- grep -n 'Trying Postgres instead' <run folder>/web.log`. Expect exit 0 and at least one `can't reach the search daemon` line.
 - **The site's search falls back.** Run `$V run search-endpoint-postgres -- curl -s 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&place=36.154,-95.9928&miles=30'`. Expect the same body as `search-endpoint-daemon` and `search daemon: not answering` in the evidence file. Compare the two with the **Same answer** step's `diff`.
 - **Daemon back.** Run `$V daemon start`. Expect `search daemon ready on <run folder>/search.sock (snapshot generation <generation>)`. Run `$V run endpoint-daemon-again -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=sol%20rin'`. Expect `search daemon: sent 1 replies during this command` and no new fallback warning in `web.log`, with no restart of the dev site.
+
 ### Check a pending publication
 
 Use `$V web prod` for the HTTP checks. Keep the daemon running. Do only the hide step of the [shop import](../../../../docs/agents/journeys.md#publish-stock) with `SHOP=board-wipe-owasso`. Expect a published stock refresh. Run `LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL=hidden $V search 'shop:board-wipe-owasso !"Lightning Bolt"'`. Expect no cards and a warning about the shop. Check the saved [price and shop links](card-trip.md#reopen-the-original-price) before relisting.
@@ -87,4 +90,4 @@ Expect `stale` with searches on Postgres before retry. The unchanged file publis
 - The dev site warns about a fallback at most once a minute. A second fallback within the minute leaves no new line in `web.log`. Use the `search daemon:` line or `$V daemon` counts instead.
 - `/api/suggest` answers with `Cache-Control: public, max-age=3600`. A browser can answer a repeated query from its cache without asking the site. Use a new query for each step that must reach the site.
 - A dev site request can land in the next command's count. Read `$V daemon` before and after it and subtract 1 for the first read.
-- A change under `searchd/` or `src/db/search/` makes doctor print `STALE`. Run `$V daemon stop`, then `$V daemon start`, which rebuilds the binary and the snapshot.
+- A change under `searchd/src/` or `src/db/search/`, or to `searchd/Cargo.toml` or `searchd/Cargo.lock`, makes doctor print `STALE`. Run `$V daemon stop`, then `$V daemon start`, which rebuilds the binary and the snapshot.

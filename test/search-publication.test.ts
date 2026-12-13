@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -151,6 +152,154 @@ describe.skipIf(daemonAvailability.skip)(
         ]);
         expect(JSON.parse((await publish()).stdout)).toMatchObject({ status: "idle" });
         expect((await running.ask({ op: "ping" })).generation).toBe(after.generation);
+      });
+
+      it("keeps a standby on the installed file for stock and full builds, and repairs it on idle", async () => {
+        const standby = await startSearchDaemon(running.binary, "lcb-standby-");
+        try {
+          await standby.ask({ op: "reload", path: running.snapshot });
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+          const stock = JSON.parse((await publish()).stdout);
+          expect(stock.refresh).toBe("stock");
+          expect((await standby.ask({ op: "ping" })).generation).toBe(stock.generation);
+          await database.db.execute(
+            sql`UPDATE search_publication SET revision = 9, full_revision = 9`,
+          );
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
+          const full = JSON.parse((await publish()).stdout);
+          expect(full.refresh).toBe("full");
+          expect((await standby.ask({ op: "ping" })).generation).toBe(stock.generation);
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({ status: "idle" });
+          expect((await standby.ask({ op: "ping" })).generation).toBe(full.generation);
+          vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+          expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+          expect(await suggest(database.db, "sol ring")).toMatchObject({
+            mode: "name",
+            names: expect.arrayContaining([expect.objectContaining({ name: "Sol Ring" })]),
+          });
+        } finally {
+          await standby.stop();
+        }
+      });
+
+      it("repairs a reader left on a deleted candidate after an interrupted publication", async () => {
+        const standby = await startSearchDaemon(running.binary, "lcb-repair-");
+        try {
+          await standby.ask({ op: "reload", path: running.snapshot });
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+          await running.ask({ op: "reload", path: standby.snapshot });
+          rmSync(standby.snapshot);
+          await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
+          const { stdout, stderr } = await publish();
+          expect(JSON.parse(stdout)).toEqual({ status: "idle" });
+          expect((await running.ask({ op: "ping" })).generation).toBe(running.checkedGeneration());
+          expect(stderr).toBe("");
+          expect((await running.ask({ op: "reload" })).generation).toBe(
+            running.checkedGeneration(),
+          );
+        } finally {
+          await running.ask({ op: "reload", path: running.snapshot });
+          await standby.stop();
+        }
+      });
+
+      it("brings a primary that missed the first probe up to date in the same run", async () => {
+        const before = running.checkedGeneration();
+        let first = true;
+        let loaded: string | undefined;
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", running.socket);
+        await withSilentDaemon(
+          undefined,
+          async () => {
+            const { stdout } = await publish("--socket", process.env.LCB_SEARCH_SOCKET!);
+            expect(JSON.parse(stdout)).toMatchObject({ refresh: "stock" });
+            expect(loaded).toBe(running.checkedGeneration());
+          },
+          {
+            ping: () => {
+              if (!first) return { generation: before };
+              first = false;
+              return { ok: false, error: "unavailable" };
+            },
+            reload: (path: string) => {
+              loaded = running.checkedGeneration(path);
+              return { generation: loaded };
+            },
+          },
+        );
+      });
+
+      it("sends only the installed file to the standby when the primary is current", async () => {
+        const before = running.checkedGeneration();
+        const paths: string[] = [];
+        await withSilentDaemon(
+          undefined,
+          async () => {
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", process.env.LCB_SEARCH_SOCKET);
+            vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+            expect(JSON.parse((await publish()).stdout)).toMatchObject({ refresh: "stock" });
+            expect(paths).toEqual([running.snapshot]);
+          },
+          {
+            ping: { generation: before },
+            reload: (path: string) => {
+              paths.push(path);
+              return { generation: running.checkedGeneration(path) };
+            },
+          },
+        );
+      });
+
+      it("refuses promotion when the standby matches the record but the file is missing", async () => {
+        const saved = join(running.folder, "saved");
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_SOCKET", absent);
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", running.socket);
+        renameSync(running.snapshot, saved);
+        try {
+          await expect(publish("--socket", absent)).rejects.toThrow(/standby/);
+          expect(existsSync(running.snapshot)).toBe(false);
+          expect(await state()).toMatchObject([{ revision: "8", published_revision: "7" }]);
+        } finally {
+          renameSync(saved, running.snapshot);
+        }
+      });
+
+      it("publishes through the standby when the primary is down", async () => {
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_SOCKET", absent);
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", running.socket);
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+        const result = await publishImports(running.binary);
+        expect(result).toMatchObject({ revision: "8", refresh: "stock", pending: false });
+        expect((await running.ask({ op: "ping" })).generation).toBe(running.checkedGeneration());
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+      });
+
+      it("leaves a standby on an unrelated file alone when the primary is down", async () => {
+        const other = await startSearchDaemon(running.binary, "lcb-unrelated-");
+        const before = other.checkedGeneration();
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_SOCKET", absent);
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", other.socket);
+        try {
+          await expect(publish("--socket", absent)).rejects.toThrow(/standby/);
+          expect((await other.ask({ op: "ping" })).generation).toBe(before);
+          expect(await state()).toMatchObject([{ revision: "8", published_revision: "7" }]);
+        } finally {
+          await other.stop();
+        }
+      });
+
+      it("warns without undoing the publication or exposing a missing standby address", async () => {
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", absent);
+        const { stdout, stderr } = await publish();
+        expect(stderr).toContain("standby");
+        expect(stderr).not.toContain(absent);
+        expect(JSON.parse(stdout)).toMatchObject({ revision: "8", pending: false });
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
       });
 
       it.each(["missing", "damaged", "different"] as const)(

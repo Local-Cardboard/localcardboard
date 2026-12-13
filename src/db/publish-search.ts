@@ -19,6 +19,7 @@ import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { BINARY, buildSnapshot } from "@/tools/searchd-snapshot";
 import { connectForImport } from "./client";
@@ -30,18 +31,61 @@ const generation = z.string().regex(/^[0-9a-f]{64}$/);
 const acknowledgement = z.object({ ok: z.literal(true), generation });
 const report = z.object({ generation, reloaded: acknowledgement });
 type Target = { out: string; socket: string; binary: string };
+type Reader = Target & { before: string; other?: string };
+const READER_PROBE_MS = 500;
+const PRIMARY_PROBE_MS = 100;
 
 async function daemonGeneration(
   socket: string,
-  request: { op: "ping" } | { op: "reload"; path: string } = { op: "ping" },
+  request: { op: "ping" } | { op: "reload"; path?: string } = { op: "ping" },
+  waitMs = request.op === "reload" ? 30_000 : 5_000,
 ) {
   const connection = new DaemonConnection(socket, () => {});
   try {
-    const reply = await connection.call(request, request.op === "reload" ? 30_000 : 5_000);
+    const reply = await connection.call(request, waitMs);
     if (!reply.ok) throw new Error(`the daemon at ${socket} refused: ${reply.error}`);
     return generation.parse(reply.generation);
   } finally {
     connection.close();
+  }
+}
+
+async function publicationReader(target: Target, published: string | null): Promise<Reader> {
+  const { socket } = target;
+  const standby = getSearchDaemon()?.standby;
+  if (!standby) return { ...target, before: await daemonGeneration(socket) };
+  const ping = (address: string, waitMs = READER_PROBE_MS) =>
+    daemonGeneration(address, { op: "ping" }, waitMs).catch(() => undefined);
+  const primary = await ping(socket, PRIMARY_PROBE_MS);
+  if (
+    published &&
+    primary !== published &&
+    (await ping(standby)) === published &&
+    checkedGeneration(target.binary, target.out) === published
+  ) {
+    if (!primary)
+      console.warn("Primary search daemon unavailable. Publishing through the standby.");
+    return { ...target, socket: standby, before: published, other: socket };
+  }
+  if (!primary) throw new Error("primary search daemon unavailable and no verified standby");
+  return { ...target, before: primary, other: standby };
+}
+
+async function catchUp({ other, out }: Reader, expected: string) {
+  if (!other) return;
+  try {
+    if ((await daemonGeneration(other, { op: "ping" }, READER_PROBE_MS)) === expected) return;
+    if (
+      (await daemonGeneration(other, { op: "reload", path: out }, READER_PROBE_MS)) !== expected
+    ) {
+      console.warn(
+        "The two search daemons loaded different files. Check the primary and standby snapshot paths.",
+      );
+    }
+  } catch {
+    console.warn(
+      "Only one search daemon confirmed this snapshot. Check the primary and standby, then run searchd:publish again.",
+    );
   }
 }
 
@@ -74,14 +118,13 @@ function prepareBuildDirectory(out: string, lock: number) {
 }
 
 async function replaceSnapshot(
-  { out, socket, binary }: Target,
+  { out, socket, binary, before }: Reader,
   change: typeof searchPublication.$inferSelect,
   lock: number,
   allowFull: boolean,
 ) {
   const base = lstatSync(out, { throwIfNoEntry: false });
   if (base && !base.isFile()) throw new Error(`not a snapshot file: ${out}`);
-  const before = await daemonGeneration(socket);
   const compatible = change.generation === before && checkedGeneration(binary, out) === before;
   if (compatible && change.revision === change.publishedRevision) return undefined;
   const stock = compatible && change.fullRevision <= change.publishedRevision;
@@ -139,7 +182,7 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
   if (out.endsWith("/") || name === "." || name === "..") {
     throw new Error(`not a snapshot file: ${out}`);
   }
-  const target = { out: join(realpathSync.native(dirname(out)), name), socket, binary };
+  const configured = { out: join(realpathSync.native(dirname(out)), name), socket, binary };
   const allowFull = !automatic || process.env.LCB_SEARCH_FULL_BUILD === "allow";
   return connectForImport().withSession(async (db) => {
     const key = sql`'search_publication'::regclass::int, 1`;
@@ -160,22 +203,27 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
     if (!change) throw new Error("missing search publication");
 
     // Share Rust's path lock with the child so it survives a killed publisher.
-    const lock = openSync(`${target.out}.lock`, "a");
+    const lock = openSync(`${configured.out}.lock`, "a");
     try {
       const acquired = spawnSync("flock", ["-n", "3"], {
         stdio: ["ignore", "ignore", "inherit", lock],
       });
       if (acquired.error) throw acquired.error;
-      if (acquired.status !== 0) throw new Error(`snapshot in use: ${target.out}`);
+      if (acquired.status !== 0) throw new Error(`snapshot in use: ${configured.out}`);
+      const target = await publicationReader(configured, change.generation);
       const { revision, publishedRevision } = change;
       const built = await replaceSnapshot(target, change, lock, allowFull);
-      if (!built) return { status: "idle" };
+      if (!built) {
+        await catchUp(target, target.before);
+        return { status: "idle" };
+      }
       const [saved] = await db
         .update(searchPublication)
         .set({ publishedRevision: revision, generation: built.generation })
         .where(eq(searchPublication.publishedRevision, publishedRevision))
         .returning({ latest: searchPublication.revision });
       if (!saved) throw new Error(`could not acknowledge revision ${revision}`);
+      await catchUp(target, built.generation);
       return {
         status: "published",
         revision: String(revision),

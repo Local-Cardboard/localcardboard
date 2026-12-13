@@ -24,3 +24,6 @@ allow an unverified generation	AuthorizedAnswer	IF used' = 0 THEN Refused ELSE "
 compile against another generation	AuthorizedAnswer	cached = used	TRUE	Publication.cfg
 accept a stale reply	AuthorizedAnswer	IF used = live THEN "answered" ELSE Refused	"answered"	Publication.cfg
 fall back when disabled	FallbackPolicy	IF off THEN "unavailable" ELSE "postgres"	"postgres"	Publication.cfg
+promote an unconfirmed standby	AuthorizedPromotion	change.generation = standby /\ disk = standby	disk = standby	Publication.cfg
+promote a standby on another file	AuthorizedPromotion	change.generation = standby /\ disk = standby	change.generation = standby	Publication.cfg
+accept a stale standby answer	AuthorizedAnswer	IF used = standby THEN "answered" ELSE Refused	"answered"	Publication.cfg

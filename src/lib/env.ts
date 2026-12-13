@@ -36,6 +36,7 @@ const SEARCH_FALLBACKS = ["postgres", "off"] as const;
 
 export interface SearchDaemonSettings {
   socket: string;
+  standby?: string;
   fallback: (typeof SEARCH_FALLBACKS)[number];
 }
 
@@ -48,5 +49,9 @@ export function getSearchDaemon(
     (name) => name === (env.LCB_SEARCH_FALLBACK || "postgres"),
   );
   if (!fallback) throw new InvalidSetting("LCB_SEARCH_FALLBACK must be postgres or off");
-  return { socket, fallback };
+  const standby = env.LCB_SEARCH_STANDBY_SOCKET;
+  if (standby === socket) {
+    throw new InvalidSetting("LCB_SEARCH_STANDBY_SOCKET must differ from LCB_SEARCH_SOCKET");
+  }
+  return { socket, fallback, standby: standby || undefined };
 }

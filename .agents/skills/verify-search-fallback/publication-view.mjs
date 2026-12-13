@@ -20,6 +20,8 @@ const labels = {
   SaveImport: "an import commits",
   LegacyAdvance: "an older publisher advances without a new generation",
   ReadChange: "the publisher reads the revision",
+  ChooseStandby: "the spare matches the published file and takes over",
+  RestartStandby: "the other reader loads the installed file",
   CheckBase: "the publisher checks the old snapshot",
   LoadCandidate: "the daemon loads the candidate",
   CheckCandidate: "the publisher checks the candidate on the socket",
@@ -37,6 +39,9 @@ const labels = {
 };
 
 export const step = (action, _from, to) => {
+  if (action === "StandbyCall") {
+    return to.client === "answered" ? "the spare matches" : "the spare rejects the generation";
+  }
   if (action === "DaemonCall") {
     return to.client === "answered" ? "the generation matches" : "the daemon rejects the generation";
   }

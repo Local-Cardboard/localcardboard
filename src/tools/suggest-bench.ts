@@ -96,19 +96,44 @@ type SearchDaemon = NonNullable<ReturnType<typeof getSearchDaemon>>;
 export function describeSearchConfig(daemon: SearchDaemon | undefined = getSearchDaemon()): string {
   if (!daemon) return "Postgres alone (LCB_SEARCH_SOCKET is unset or empty)";
   const fallback = daemon.fallback === "off" ? "no fallback" : "Postgres as its fallback";
-  return `the search daemon at ${daemon.socket}, with ${fallback}`;
+  const standby = daemon.standby ? `, standby at ${daemon.standby}` : "";
+  return `the search daemon at ${daemon.socket}${standby}, with ${fallback}`;
 }
 
-export async function daemonServed(socket: string): Promise<number | null> {
+type Counter = { pid: number; served: number } | null;
+
+async function daemonServed(socket: string): Promise<Counter> {
   const connection = new DaemonConnection(socket, () => undefined);
   try {
     const reply = await connection.call({ op: "stats" }, 1_000);
-    return reply.ok && typeof reply.served === "number" ? reply.served : null;
+    const { ok, pid, served } = reply;
+    return ok && typeof pid === "number" && typeof served === "number" ? { pid, served } : null;
   } catch {
     return null;
   } finally {
     connection.close();
   }
+}
+
+export async function readerCounts(daemon: SearchDaemon | undefined) {
+  if (!daemon) return [];
+  const sockets = daemon.standby ? [daemon.socket, daemon.standby] : [daemon.socket];
+  return Promise.all(sockets.map(daemonServed));
+}
+
+export function countReplies(before: Counter[], after: Counter[]): number | null {
+  let total = 0;
+  const seen = new Set<number>();
+  for (const [i, start] of before.entries()) {
+    const end = after[i];
+    if (!start && !end) continue;
+    if (!start || !end || start.pid !== end.pid || seen.has(start.pid)) return null;
+    if (end.served <= start.served) return null;
+    seen.add(start.pid);
+    const afterFirstStatsRequest = start.served + 1;
+    total += end.served - afterFirstStatsRequest;
+  }
+  return total === 0 && seen.size < before.length ? null : total;
 }
 
 async function indexScans(db: Db): Promise<number> {
@@ -129,8 +154,7 @@ export interface ObservedEngine {
 
 export function describeObservedEngine(
   daemon: SearchDaemon | undefined,
-  before: number | null,
-  after: number | null,
+  replies: number | null,
   pgScans: number,
   nameAnswers: number,
 ): ObservedEngine {
@@ -141,20 +165,12 @@ export function describeObservedEngine(
       unexpectedFallback: false,
     };
   }
-  if (before === null || after === null) {
+  if (replies === null) {
     return {
-      line: `Postgres fallback (daemon at ${daemon.socket} was unreachable; ${thousands(pgScans)} card_name_index scans)`,
+      line: `daemon stats unavailable or changed (${thousands(pgScans)} card_name_index scans)`,
       unexpectedFallback: true,
     };
   }
-  if (after <= before) {
-    return {
-      line: `daemon counter did not advance (before ${before}, after ${after}; ${thousands(pgScans)} card_name_index scans)`,
-      unexpectedFallback: true,
-    };
-  }
-  // The before stats call itself increments the daemon's served count by 1.
-  const replies = after - before - 1;
   if (pgScans > 0) {
     return {
       line:
@@ -529,7 +545,7 @@ async function main(): Promise<number> {
     );
     console.log(`machine  ${availableParallelism()} cores`);
     build();
-    const servedBefore = daemon ? await daemonServed(daemon.socket) : null;
+    const servedBefore = await readerCounts(daemon);
     const scansBefore = await indexScans(db);
     const runs: Run[] = [];
     const header = ["run", "kind  ", "   p50", "   p95", "   p99", "    max", "  first", "late"]
@@ -560,7 +576,7 @@ async function main(): Promise<number> {
     printSummary(` for the ${fewCount} texts under ${FEW_LETTERS} letters`, timesOf(true));
     printSummary(` for the other ${texts.length - fewCount}`, timesOf(false));
     const hard = await timeHardTextsInRounds(sendToSuggest(db));
-    const servedAfter = daemon ? await daemonServed(daemon.socket) : null;
+    const servedAfter = await readerCounts(daemon);
     const scansAfter = await indexScans(db);
     printHardTexts(hard);
 
@@ -569,8 +585,7 @@ async function main(): Promise<number> {
       .filter((outcome) => "answer" in outcome && outcome.answer.mode === "name").length;
     const observed = describeObservedEngine(
       daemon,
-      servedBefore,
-      servedAfter,
+      countReplies(servedBefore, servedAfter),
       Math.max(0, scansAfter - scansBefore),
       nameAnswers,
     );

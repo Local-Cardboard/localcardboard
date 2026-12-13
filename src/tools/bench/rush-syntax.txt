@@ -1,0 +1,8 @@
+id<=bg t:pest
+bolt
+t:goblin or t:elf c:r
+t:creature mv=3
+id:bg
+is:fetchland
+otag:death-trigger
+o:"~ enters tapped"

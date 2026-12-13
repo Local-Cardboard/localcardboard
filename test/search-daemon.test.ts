@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -443,6 +444,160 @@ describe.skipIf(daemonAvailability.skip)(
     }
 
     it.each(SUGGESTIONS)("suggests for %j as Postgres does", expectSuggestsAsPostgres);
+
+    describe("with a standby", () => {
+      beforeEach(() => {
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", running.socket);
+        vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+      });
+
+      it("keeps search, suggestions and the cards a suggestion reads on the published copy", async () => {
+        await expectSuggestsAsPostgres("lightnig bolt");
+        const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
+      });
+
+      it("still answers if the first daemon stops replying", async () => {
+        await withSilentDaemon(undefined, async () => {
+          const found = await searchWithTimeLimit(database.db, SOL_RING_HERE, 800);
+          expect(found).toMatchObject({ ok: true, cards: [{ name: "Sol Ring" }] });
+          const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+          expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+        });
+      });
+
+      it("leaves a silent reader alone while the spare answers the next keystrokes", async () => {
+        await withSilentDaemon(undefined, async (received) => {
+          for (const text of ["sol", "sol r", "sol ri"]) {
+            expect(await suggest(database.db, text)).toHaveProperty("names.0.name", "Sol Ring");
+          }
+          expect(received).toEqual(["suggest"]);
+        });
+      });
+
+      it("sends one request to check for recovery while the others keep using the spare", async () => {
+        await withSilentDaemon(undefined, async (received) => {
+          const ask = () => suggest(database.db, "sol ring");
+          await ask();
+          const now = performance.now.bind(performance);
+          const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_000);
+          try {
+            const answers = await Promise.all(Array.from({ length: 8 }, ask));
+            for (const answer of answers) expect(answer).toHaveProperty("names.0.name", "Sol Ring");
+            expect(received).toEqual(["suggest", "suggest"]);
+          } finally {
+            clock.mockRestore();
+          }
+        });
+      });
+
+      it("still tries the first reader when the preferred spare fails", async () => {
+        const answer = vi
+          .fn()
+          .mockReturnValueOnce({ ok: false, error: "offline" })
+          .mockReturnValue({ syntax: false, names: [], confident: false, readKeys: [] });
+        await withSilentDaemon(
+          undefined,
+          async () => {
+            expect(await suggest(database.db, "sol")).toHaveProperty("names.0.name", "Sol Ring");
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@missing-${process.pid}`);
+            expect(await suggest(database.db, "sol ring")).toMatchObject({ names: [] });
+          },
+          { suggest: answer },
+        );
+      });
+
+      it("finishes a burst larger than the active line without making players resubmit", async () => {
+        const requests = Array.from(
+          { length: 60 },
+          (_, i) =>
+            new Request(
+              `http://127.0.0.1/api/search?q=counterspell+or+sol+ring&pageSize=1&page=${1 + (i % 2)}`,
+            ),
+        );
+        const answers = await Promise.all(
+          requests.map((request) => answerSearch(database.db, request)),
+        );
+        for (const [i, { response }] of answers.entries()) {
+          expect(response.status).toBe(200);
+          expect(await response.json()).toMatchObject({
+            ok: true,
+            page: 1 + (i % 2),
+            cards: [{ name: i % 2 ? "Sol Ring" : "Counterspell" }],
+          });
+        }
+      });
+
+      it("starts over on the standby if the first daemon has different tables", async () => {
+        await withSilentDaemon(TABLES_REPLY, async () => {
+          expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+        });
+      });
+
+      it("keeps searches in the same request while a short stock change is published", async () => {
+        const current = running.checkedGeneration();
+        const approve = async () => {
+          await delay(100);
+          await database.db.execute(sql`
+            UPDATE search_publication SET published_revision = revision, generation = ${current}`);
+        };
+        await verified(database, "de".repeat(32));
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        const searches = Array.from({ length: 36 }, () =>
+          answerSearch(database.db, new Request("http://localhost/api/search?q=sol%20ring")),
+        );
+        const [answers] = await Promise.all([Promise.allSettled(searches), approve()]);
+        for (const result of answers) {
+          if (result.status === "rejected") throw result.reason;
+          expect(result.value.response.status).toBe(200);
+          expect(await result.value.response.json()).toMatchObject({ ok: true, total: 1 });
+        }
+      });
+
+      it("returns suggestions from Postgres while a stock update is pending", async () => {
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+          expect(answer.caching).toBe("public, max-age=3600");
+          expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it("checks a pending full build once without polling for stock", async () => {
+        await database.db.execute(
+          sql`UPDATE search_publication SET revision = 8, full_revision = 8`,
+        );
+        const reads = vi.spyOn(database.db, "transaction");
+        try {
+          await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
+          expect(reads).toHaveBeenCalledOnce();
+        } finally {
+          reads.mockRestore();
+        }
+      });
+
+      it("never uses a warm standby after the publication changes", async () => {
+        const before = await search(database.db, SOL_RING_HERE);
+        expect(before).toMatchObject({ ok: true, total: 1 });
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/publication/);
+        await expect(suggest(database.db, "sol")).rejects.toThrow(/publication/);
+        await verified(database, "de".repeat(32));
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/published/);
+        await expect(suggest(database.db, "sol")).rejects.toThrow(/published/);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          expect(await search(database.db, SOL_RING_HERE)).toEqual(before);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+    });
 
     // The did-you-mean bar, as on Postgres (test/search-names.test.ts). Not `thrax`, as
     // Thraximundar has it in its name here.

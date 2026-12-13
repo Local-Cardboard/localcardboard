@@ -36,6 +36,19 @@ describe("getDatabasePoolMax", () => {
 });
 
 describe("getSearchDaemon", () => {
+  it("uses a standby only with a separate primary", () => {
+    const standby = { LCB_SEARCH_STANDBY_SOCKET: "@second" };
+    expect(getSearchDaemon(standby)).toBeUndefined();
+    expect(getSearchDaemon({ ...standby, LCB_SEARCH_SOCKET: "@first" })).toEqual({
+      socket: "@first",
+      standby: "@second",
+      fallback: "postgres",
+    });
+    expect(() => getSearchDaemon({ ...standby, LCB_SEARCH_SOCKET: "@second" })).toThrow(
+      "LCB_SEARCH_STANDBY_SOCKET must differ from LCB_SEARCH_SOCKET",
+    );
+  });
+
   it.each([{}, { LCB_SEARCH_SOCKET: "" }, { LCB_SEARCH_FALLBACK: "off" }])(
     "leaves searches to Postgres with no socket: %j",
     (env) => {
