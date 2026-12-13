@@ -30,7 +30,7 @@ function tryGit(...args: string[]): string | undefined {
 }
 
 function isCode(path: string): boolean {
-  return !path.endsWith(".md") && !path.startsWith("docs/");
+  return !path.endsWith(".md");
 }
 
 function stop(message: string): never {
