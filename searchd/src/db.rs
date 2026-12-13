@@ -288,6 +288,59 @@ mod tests {
     const PGHOST: (&str, &str) = ("PGHOST", "/run/lcb");
 
     #[test]
+    fn the_last_host_and_port_settings_win_even_when_empty() {
+        let settings = env(&[PGHOST, ("PGPORT", "5499")]);
+        for (query, host, port) in [
+            ("port=5501&port=", tcp("localhost"), 5499),
+            ("port=5501&%70ort=5502", tcp("localhost"), 5502),
+            ("port=5501&port", tcp("localhost"), 5499),
+            ("&port=5501&", tcp("localhost"), 5501),
+            ("host=/run/other&%68ost=", tcp("localhost"), 5499),
+            ("host=a&host=b&port=5502", tcp("b"), 5502),
+        ] {
+            let url = format!("postgresql://localhost/db?{query}");
+            assert_eq!(dialed(&url, &settings), [(host, port)], "{url}");
+        }
+        assert_eq!(
+            dialed("postgresql://localhost:5432/db?port=5501&port=", settings),
+            [(tcp("localhost"), 5432)]
+        );
+    }
+
+    #[test]
+    fn a_host_in_the_query_can_name_a_port() {
+        let settings = env(&[PGHOST, ("PGPORT", "5499")]);
+        for (host, want) in [
+            ("localhost:5501", tcp("localhost")),
+            ("%2Frun%2Fother%3A5501", unix("/run/other")),
+            ("/run/other:5501", unix("/run/other")),
+            ("%5B::1%5D:5501", tcp("::1")),
+        ] {
+            let url = format!("postgresql://unused:5432/db?host={host}");
+            assert_eq!(dialed(&url, &settings), [(want, 5501)], "{url}");
+        }
+    }
+
+    #[test]
+    fn the_site_builds_its_socket_path_from_the_explicit_socket_port() {
+        for url in [
+            "postgresql://%2Frun%2Fother:5502/db?port=5501",
+            "postgresql:///db?host=/run/other:5502&port=5501",
+        ] {
+            assert_eq!(dialed(url, env(&[])), [(unix("/run/other"), 5502)]);
+        }
+    }
+
+    #[test]
+    fn the_last_at_sign_in_the_authority_ends_the_credentials() {
+        let url = "postgres://user:secret@example@localhost/db@lab";
+        let config = config_with(url, env(&[])).unwrap();
+        assert_eq!(config.get_hosts(), &[tcp("localhost")]);
+        assert_eq!(config.get_password(), Some(b"secret@example".as_slice()));
+        assert_eq!(config.get_dbname(), Some("db@lab"));
+    }
+
+    #[test]
     fn an_empty_query_port_leaves_the_host_or_environment_port_in_effect() {
         let settings = env(&[PGHOST, ("PGPORT", "5499")]);
         for (url, host, port) in [
