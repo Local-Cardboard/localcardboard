@@ -3,7 +3,8 @@ import type { DeckEntry, DeckSection } from "@/lib/deck/deck-list";
 import { foldName, marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold";
 import { rows, type Db } from "./query";
 import { cardPrinting, cardSet, digitalPrinting, exactNamesOf, flavorNameOf } from "./schema";
-import { extraPrinting } from "./search/extras";
+import { hasJokePrinting } from "./search/card-printings";
+import { extraPrintingWith } from "./search/extras";
 import { heldAlone, isCurrent } from "./search/set-lookup";
 import { cardKey, cardKeyOf, isOfCard, isShown } from "./shown-printings";
 
@@ -213,19 +214,25 @@ const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
 // lmar 3 has Colonel John Jameson // Man-Wolf.
 const flavorName = flavorNameOf(cardPrinting);
 const flavorNames = exactNamesOf({ name: flavorName.whole });
-const isFlavorNamed = sql`(${flavorName.present} AND ${flavorNames} @> ARRAY[entry.name])`;
+const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${foldName(sql`entry.name`)} || '%'`;
+const isFlavorNamed = sql`(${flavorName.present} AND ${inFlavorNameIndex}
+  AND ${flavorNames} @> ARRAY[entry.name])`;
 
 const answeredById = sql`by_id.scryfall_id IS NOT NULL`;
 const answeredByDigitalId = sql`by_digital.card_key IS NOT NULL`;
 
 const byId = sql`SELECT ${printingFound}, ${cardPrinting.contentWarning} AS content_warning,
     ${isShown} AS shown
-  FROM ${cardPrinting} WHERE ${cardPrinting.scryfallId} = entry.scryfall_id`;
+  FROM ${cardPrinting}
+  WHERE entry.scryfall_id IS NOT NULL AND ${cardPrinting.scryfallId} = entry.scryfall_id
+  LIMIT 1`;
 
 const digitalCardKey = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
 const byDigitalId = sql`SELECT ${digitalCardKey}::text AS card_key
   FROM ${digitalPrinting}
-  WHERE NOT ${answeredById} AND ${digitalPrinting.scryfallId} = entry.scryfall_id`;
+  WHERE NOT ${answeredById} AND entry.scryfall_id IS NOT NULL
+    AND ${digitalPrinting.scryfallId} = entry.scryfall_id
+  LIMIT 1`;
 
 const ofFoundCard = isOfCard(sql`COALESCE(by_id.card_key, by_digital.card_key)`);
 const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
@@ -237,22 +244,31 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
 // being mm on both. A missing set's codes name nothing, and a set's code
 // names its own printings alone: a dropped set's printings keep the code the new set
 // took, so they are told apart by their own set (decision 145).
+const hasSetAlias = sql`${isCurrent(cardSet)} AND (${cardSet.data}->>'arena_code' <> ${cardSet.code}
+  OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code})`;
+const aloneAlias = sql`SELECT ${cardSet.scryfallId} AS set_id FROM ${cardSet}
+  WHERE ${hasSetAlias} AND ${heldAlone(cardSet)}`;
 const setAliases = sql`SELECT ${cardSet.code} AS code, ${cardSet.scryfallId} AS set_id,
-    ${heldAlone(cardSet)} AS held_alone, ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
+    alone.set_id IS NOT NULL AS held_alone,
+    ${cardSet.data}->>'arena_code' AS arena_code, ${cardSet.data}->>'mtgo_code' AS mtgo_code
   FROM ${cardSet}
-  WHERE ${isCurrent(cardSet)} AND (${cardSet.data}->>'arena_code' <> ${cardSet.code}
-    OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code})`;
+  LEFT JOIN (${aloneAlias}) AS alone ON alone.set_id = ${cardSet.scryfallId}
+  WHERE ${hasSetAlias}`;
 
 // dd1's Arena and Magic Online codes are evg, Duel Decks Anthology's own code, so a set's
 // own code comes first. A code as entered finds every printing that carries it, as s:
 // does; one an alias gives finds that set's own printings.
 const enteredCode = sql`lower(entry.set_code)`;
 const aliasOrder = sql`ORDER BY (arena_code = ${enteredCode}) DESC NULLS LAST, set_id`;
+const needsSet = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId} AND entry.set_code IS NOT NULL`;
 const entrySets = sql`SELECT array_agg(set_id ${aliasOrder}) AS alias_ids,
     array_agg(CASE WHEN held_alone THEN code END ${aliasOrder}) AS legacy_codes,
-    (SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${isCurrent(cardSet)}
-      AND ${cardSet.code} = ${enteredCode}) AS literal_id
-  FROM set_alias WHERE code <> ${enteredCode} AND ${enteredCode} IN (arena_code, mtgo_code)`;
+    CASE WHEN ${needsSet} THEN
+      (SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${isCurrent(cardSet)}
+        AND ${cardSet.code} = ${enteredCode})
+    END AS literal_id
+  FROM set_alias
+  WHERE ${needsSet} AND code <> ${enteredCode} AND ${enteredCode} IN (arena_code, mtgo_code)`;
 const inAliasSet = sql`(${cardPrinting.setId} = ANY(entry_set.alias_ids)
   OR (${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ANY(entry_set.legacy_codes)))`;
 const literalCode = sql`${cardPrinting.setCode} = ${enteredCode}`;
@@ -265,21 +281,29 @@ const aliasPosition = sql`CASE
   WHEN ${cardPrinting.setId} IS NULL THEN array_position(entry_set.legacy_codes, ${cardPrinting.setCode})
   ELSE array_position(entry_set.alias_ids, ${cardPrinting.setId}) END`;
 const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
-  WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId} AND ${inEntrySets}
+  WHERE ${needsSet} AND entry.collector_number IS NOT NULL AND ${inEntrySets}
     AND (${sameNumber} OR lower(${cardPrinting.collectorNumber}) = lower(entry.collector_number))
     AND ${isShown} AND (${isNamed} OR ${isFlavorNamed})
   ORDER BY ${aliasPosition},
     ${sameNumber} DESC, (${cardPrinting.setId} = entry_set.literal_id) DESC NULLS LAST
   LIMIT 1`;
 
+const extraPrinting = extraPrintingWith(sql`COALESCE(joke_card.funny, false)`);
+const jokeCard = hasJokePrinting(sql`NOT entry.extras`);
+
 // A whole name before a face's (Swords to Plowshares is a face of Emeritus of Truce too),
 // then a printing in one of the entry's sets. Extras only on a board that takes them:
 // Plains has 23 art-series printings.
 function cardsNamed(name: SQL, { names, whole }: { names: SQL; whole: SQL }, when: SQL): SQL {
   const inEntrySet = sql`COALESCE(${inEntrySets}, false)`;
+  // exactNamesOf splits only on " // " (or the internal face break), so once
+  // names @> ARRAY[name] holds, a single-face whole name already equals name.
+  const isWholeName = sql`(strpos(${whole}, ' // ') = 0 AND strpos(${whole}, E'\\x1f') = 0
+    OR ${nameAsMatched(whole)} = ${name})`;
   const named = sql`SELECT ${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
-      rank() OVER (ORDER BY ${nameAsMatched(whole)} = ${name} DESC, ${inEntrySet} DESC) AS rank
+      rank() OVER (ORDER BY ${isWholeName} DESC, ${inEntrySet} DESC) AS rank
     FROM ${cardPrinting}
+    LEFT JOIN LATERAL (${jokeCard}) AS joke_card ON true
     WHERE ${when} AND ${names} @> ARRAY[${name}] AND ${isShown}
       AND (entry.extras OR NOT ${extraPrinting})`;
   return sql`SELECT jsonb_agg(jsonb_build_object('cardKey', card_key, 'name', name)
@@ -293,7 +317,6 @@ const unanswered = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
   AND by_number.card_key IS NULL`;
 const byName = cardsNamed(sql`entry.name`, cardNames, unanswered);
 
-const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${foldName(sql`entry.name`)} || '%'`;
 const byFlavorName = cardsNamed(
   sql`entry.name`,
   { names: flavorNames, whole: flavorName.whole },

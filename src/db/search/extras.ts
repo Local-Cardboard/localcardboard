@@ -49,18 +49,22 @@ const stickerSheet = typedAs("Stickers", "(^|// )Stickers( |$)");
 // A joke printing outside the Un-sets is hidden, unless it is silver-bordered and not
 // a promo: the Secret Lair Ponies show, the joke promos (Rules Lawyer j17, Booster
 // Tutor pal04) and Blacker Lotus's Secret Lair printing don't.
-const jokeElsewhere = sql`${funnyPrinting}
+const jokeElsewhere = (funny: SQL): SQL => sql`${funny}
   AND NOT (${cardPrinting.borderColor} = 'silver' AND NOT ${cardPrinting.promo})`;
 
-// Whether a printing is an extra, left out unless the search names extras. Never null:
-// a reversible card has no oracle ID for funnyPrinting to read.
-export const extraPrinting: SQL = sql`COALESCE(NOT (${dungeon}) AND (
+export function extraPrintingWith(funny: SQL): SQL {
+  return sql`COALESCE(NOT (${dungeon}) AND (
   ${token}
   OR ${extraLayout}
   OR ${helperCard}
   OR ${inExtraSet}
-  OR (${cardPrinting.setCode} NOT IN (${UN_SETS}) AND (${inFunnySet} OR ${jokeElsewhere} OR ${stickerSheet}))),
+  OR (${cardPrinting.setCode} NOT IN (${UN_SETS}) AND (${inFunnySet} OR ${jokeElsewhere(funny)} OR ${stickerSheet}))),
   false)`;
+}
+
+// Whether a printing is an extra, left out unless the search names extras. Never null:
+// a reversible card has no oracle ID for funnyPrinting to read.
+export const extraPrinting: SQL = extraPrintingWith(funnyPrinting);
 
 // The type words that show extras: t:token, emblem, plane, phenomenon, scheme, vanguard
 // and card, whatever their capitals, but not negated, as a pattern, or as part of a
