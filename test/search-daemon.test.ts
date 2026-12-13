@@ -218,7 +218,7 @@ describe("with a socket no daemon listens on", () => {
       });
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]?.[0]).toMatch(cantReach);
-      expect(warn.mock.calls[0]?.[0]).toMatch(/; Postgres answers instead \(said once a minute\)$/);
+      expect(warn.mock.calls[0]?.[0]).toMatch(/\. Trying Postgres instead \(said once a minute\)$/);
     } finally {
       warn.mockRestore();
     }
