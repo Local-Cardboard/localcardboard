@@ -3,6 +3,7 @@ mod handle;
 mod peer;
 mod pool;
 
+use std::os::fd::AsRawFd;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 #[cfg(test)]
@@ -107,14 +108,7 @@ impl Address {
                     }
                 }
                 let dir = private_temp_dir(path)?;
-                let tmp = dir.join("s");
-                let bound = UnixListener::bind(&tmp)
-                    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))
-                    .and_then(|listener| {
-                        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-                        fs::rename(&tmp, path)?;
-                        Ok(listener)
-                    });
+                let bound = bind_private(&dir, path);
                 let _ = fs::remove_dir_all(&dir);
                 let listener = bound?;
                 let meta = fs::metadata(path)?;
@@ -133,8 +127,22 @@ impl Address {
     }
 }
 
-/// Creates an owner-only directory beside `path`. Its name is short, so `dir/s` fits
-/// Linux's 107-byte socket path limit when `path` fits and its file name has 6 or more bytes.
+fn bind_private(dir: &Path, path: &Path) -> Result<UnixListener> {
+    let tmp = dir.join("s");
+    let listener = match SocketAddr::from_pathname(&tmp) {
+        Ok(address) => UnixListener::bind_addr(&address),
+        // The private path can exceed Linux's limit even when the final path fits.
+        Err(_) => {
+            let folder = fs::File::open(dir)?;
+            UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd()))
+        }
+    }
+    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+    fs::rename(&tmp, path)?;
+    Ok(listener)
+}
+
 fn private_temp_dir(path: &Path) -> Result<PathBuf> {
     let parent = path
         .parent()

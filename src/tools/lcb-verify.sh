@@ -158,6 +158,12 @@ template_copy() {
   return 1
 }
 
+check_socket_path() {
+  local LC_ALL=C
+  [ "${#SOCKET}" -le 107 ] ||
+    die "the daemon socket path is ${#SOCKET} bytes, over Linux's 107-byte limit. Set a shorter LCB_VERIFY_HOME before launch"
+}
+
 launch() {
   local mode=clone web=0 daemon=0
   for arg in "$@"; do
@@ -169,6 +175,7 @@ launch() {
     *) die "launch takes --empty, --fresh, --daemon and --web, not $arg" ;;
     esac
   done
+  if [ "$daemon" = 1 ]; then check_socket_path; fi
   mkdir -p "$EVIDENCE"
   if db_exists "$DB"; then
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
@@ -473,6 +480,7 @@ daemon() {
     daemon_status
     ;;
   start)
+    check_socket_path
     need_launch
     start_daemon
     ;;
