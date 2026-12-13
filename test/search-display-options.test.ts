@@ -83,7 +83,6 @@ describe("display options inside brackets", () => {
     });
     expect(await search(database.db, { text: "(t:goblin) order:usd" })).toMatchObject({ ok: true });
 
-    // These fixtures have no Goblins, so the Wizards show the search finds cards.
     const found = await names("(t:wizard) order:usd");
     expect(found.length).toBeGreaterThan(1);
     expect(found).toEqual(await names("t:wizard order:usd"));
