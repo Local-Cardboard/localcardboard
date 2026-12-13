@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { eq, is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import { DeadlineExceeded, isTimedOut, readsBefore, type Db } from "@/db/query";
@@ -17,6 +18,8 @@ const TABLES_TIME_LIMIT_MS = 5_000;
 
 const WARN_EVERY_MS = 60_000;
 const HEAD_START_MS = 50;
+const PUBLICATION_WAIT_MS = 1_250;
+const PUBLICATION_RECHECK_MS = 40;
 const TRY_PRIMARY_AGAIN_MS = 1_000;
 const stillWaiting = new Error("first reader still answering");
 
@@ -47,6 +50,23 @@ export async function publishedGeneration(db: Db, deadline: number) {
     tx.select({ generation }).from(searchPublication).where(eq(revision, publishedRevision)),
   );
   return current?.generation;
+}
+
+const pendingUntil = new WeakMap<Db, number>();
+
+async function latestGeneration(db: Db, deadline: number, paired: boolean) {
+  let generation = await publishedGeneration(db, deadline);
+  if (!paired) return generation;
+  if (generation === undefined && deadline - performance.now() >= 2 * PUBLICATION_WAIT_MS) {
+    const until = pendingUntil.get(db) ?? performance.now() + PUBLICATION_WAIT_MS;
+    pendingUntil.set(db, until);
+    while (generation === undefined && performance.now() < until) {
+      await delay(PUBLICATION_RECHECK_MS);
+      generation = await publishedGeneration(db, deadline);
+    }
+  }
+  if (generation !== undefined) pendingUntil.delete(db);
+  return generation;
 }
 
 export class SearchDaemon {
@@ -209,7 +229,7 @@ export async function throughDaemon<T extends object>(
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   let readingPublication = true;
   try {
-    const generation = await publishedGeneration(db, deadline);
+    const generation = await latestGeneration(db, deadline, !!settings.standby);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
     const attempt = (reader: SearchDaemon) =>

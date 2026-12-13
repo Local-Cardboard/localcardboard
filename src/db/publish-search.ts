@@ -33,6 +33,7 @@ const report = z.object({ generation, reloaded: acknowledgement });
 type Target = { out: string; socket: string; binary: string };
 type Reader = Target & { before: string; other?: string };
 const READER_PROBE_MS = 500;
+const PRIMARY_PROBE_MS = 100;
 
 async function daemonGeneration(
   socket: string,
@@ -53,9 +54,9 @@ async function publicationReader(target: Target, published: string | null): Prom
   const { socket } = target;
   const standby = getSearchDaemon()?.standby;
   if (!standby) return { ...target, before: await daemonGeneration(socket) };
-  const ping = (address: string) =>
-    daemonGeneration(address, { op: "ping" }, READER_PROBE_MS).catch(() => undefined);
-  const primary = await ping(socket);
+  const ping = (address: string, waitMs = READER_PROBE_MS) =>
+    daemonGeneration(address, { op: "ping" }, waitMs).catch(() => undefined);
+  const primary = await ping(socket, PRIMARY_PROBE_MS);
   if (
     published &&
     primary !== published &&
