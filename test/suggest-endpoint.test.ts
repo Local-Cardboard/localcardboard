@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
@@ -116,6 +116,53 @@ describe("GET /api/suggest", () => {
       await client.end();
     }
   });
+});
+
+it.runIf(hasRealPostgres)(
+  "reuses one plan for short names and leaves other reads alone",
+  async () => {
+    const client = postgres(process.env.DATABASE_URL!, { max: 1 });
+    const db = drizzle({ client });
+    try {
+      const before = await client`SHOW plan_cache_mode`;
+      for (const text of [
+        "lightnig bolt",
+        "lightning b",
+        "Black Lotu",
+        "Scalding tarn",
+        "Birds of Paradise",
+      ]) {
+        expect((await get(typed(text), db)).late).toBe(false);
+      }
+      const plans = await client`
+        SELECT generic_plans::int AS uses FROM pg_prepared_statements
+        WHERE strpos(statement, ${"card_name_index"}) > 0`;
+      expect([...plans]).toEqual([{ uses: 4 }]);
+      expect([...(await client`SHOW plan_cache_mode`)]).toEqual([...before]);
+    } finally {
+      await client.end();
+    }
+  },
+);
+
+it("reads a spelling once for players waiting together and again for the next player", async () => {
+  const reads = vi.spyOn(database.db, "transaction");
+  try {
+    const names = ["lightnig bolt", "sol ring", "lightnig bolt", "sol ring"];
+    const answers = await Promise.all(names.map((name) => get(typed(name))));
+    expect(answers.map(({ body }) => body.query)).toEqual(names);
+    expect(answers.map(({ body }) => first(body)?.name)).toEqual([
+      "Lightning Bolt",
+      "Sol Ring",
+      "Lightning Bolt",
+      "Sol Ring",
+    ]);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(await get(typed("lightnig bolt"))).toEqual(answers[0]);
+    expect(reads).toHaveBeenCalledTimes(3);
+  } finally {
+    reads.mockRestore();
+  }
 });
 
 // PGlite doesn't enforce statement timeouts.
