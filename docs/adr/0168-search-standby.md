@@ -31,6 +31,8 @@ Two people waiting for the same page can share one read. The [search endpoint](.
 
 We disconnected both readers on the same two-CPU box. Two runs of 2,400 searches each used the 32 searches from the rush test, 120 per second. Postgres answered 1,303 out of 4,800 before grouping. With grouping it answered all 4,800. Both runs had a median wait near 0.8 seconds and 99% finished within two seconds. We checked the whole page against a healthy answer. All 200 shop visits counted.
 
-One run of 2,400 different card names also passed, both before and after. With 1,800 different names mixed with 600 searches using eight filters, grouping took us from 525 to 2,188 out of 2,400. The remaining 212 got busy. Grouping cannot help when every search needs a different expensive read. The limits above still apply.
+Mixing 1,800 different names with 600 searches using eight filters exposed another wait. The last Postgres search used to release up to 24 places. When both readers were down, only four could get through. Some of the others went to the back of the line. Now a Postgres search releases places at the Postgres limit. A successful daemon read can open the line back up.
+
+The first run of that mix finished 525 out of 2,400. Grouping alone finished 2,188. With both changes, two runs finished all 4,800. Median waits were 2.44 and 2.54 seconds. All 200 visits counted. One run of 2,400 different names without the filters also passed, both before and after. Grouping cannot help when every search needs a different expensive read. The limits above still apply.
 
 Use the [standby rehearsal](../agents/server.md#check-the-search-standby) after changing the readers, publication or admission limits.
