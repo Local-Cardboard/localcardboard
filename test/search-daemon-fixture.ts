@@ -176,16 +176,17 @@ export async function withSilentDaemon(
       held = Buffer.concat([held, chunk]);
       while (held.length >= 4 && held.length >= 4 + held.readUInt32LE(0)) {
         const end = 4 + held.readUInt32LE(0);
-        const { id, op, path } = JSON.parse(held.toString("utf8", 4, end)) as {
+        const { id, op, path, timeLimitMs } = JSON.parse(held.toString("utf8", 4, end)) as {
           id: number;
           op: string;
           path: string;
+          timeLimitMs?: number;
         };
         held = held.subarray(end);
         received.push(op);
         const answer = op === "meta" ? tables : answers[op];
         if (answer) {
-          const body = typeof answer === "function" ? answer(path) : answer;
+          const body = typeof answer === "function" ? answer(path, timeLimitMs) : answer;
           const reply = Buffer.from(JSON.stringify({ id, ok: true, ...body }));
           const head = Buffer.alloc(4);
           head.writeUInt32LE(reply.length, 0);
