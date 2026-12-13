@@ -2,7 +2,8 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
-import { search, type SearchRequest } from "@/db/search/engine";
+import * as engine from "@/db/search/engine";
+import { timedOut } from "@/db/search/refusals";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { logged } from "@/lib/request-log";
@@ -56,8 +57,8 @@ async function get(params: Params | string, db: Db = database.db, timeLimitMs?: 
   };
 }
 
-const sent = async (request: SearchRequest) =>
-  JSON.parse(JSON.stringify(await search(database.db, request)));
+const sent = async (request: engine.SearchRequest) =>
+  JSON.parse(JSON.stringify(await engine.search(database.db, request)));
 
 const answered = (body: unknown) => ({ status: 200, caching: "no-store", late: false, body });
 
@@ -306,8 +307,108 @@ describe("GET /api/search without the database", () => {
 
   it("answers a text over 1,000 characters with the engine's refusal", async () => {
     const text = "sol ring".padEnd(1_001);
-    const refused = await search(nowhere, { text });
+    const refused = await engine.search(nowhere, { text });
     expect(refused).toMatchObject({ ok: false, refusal: "too-long" });
     expect(await get({ q: text }, nowhere)).toEqual(answered(refused));
+  });
+});
+
+describe("players waiting for the same search", () => {
+  const empty: engine.SearchResult = {
+    ok: true,
+    cards: [],
+    leftOut: 0,
+    page: 1,
+    pageSize: 175,
+    total: 0,
+    warnings: [],
+  };
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  async function together(read: (ms: number) => Promise<engine.SearchResult>) {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    const lookup = vi
+      .spyOn(engine, "searchWithTimeLimit")
+      .mockImplementation(async (_, asked, ms, admit) => {
+        const full = admit?.();
+        if (full !== undefined) return full;
+        if (asked.text !== "held") return read(ms);
+        await delay(400);
+        return empty;
+      });
+    try {
+      const ask = (q: string) =>
+        get({ q }, database.db, 1_000).then(({ body, late }) => ({
+          body,
+          late,
+          at: performance.now(),
+        }));
+      const held = Array.from({ length: 4 }, () => ask("held"));
+      const first = ask("bolt");
+      await vi.advanceTimersByTimeAsync(300);
+      const next = ask("bolt");
+      const replies = Promise.allSettled([first, next]);
+      await vi.advanceTimersByTimeAsync(50);
+      const leaving = searchRequest({ q: "bolt" });
+      const cancel = new AbortController();
+      const gone = answerSearch(
+        database.db,
+        new Request(leaving, { signal: cancel.signal }),
+        1_000,
+      );
+      cancel.abort();
+      expect((await gone).response.status).toBe(503);
+      await vi.advanceTimersByTimeAsync(1_050);
+      await Promise.all(held);
+      return await replies;
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  }
+
+  it("lets each player wait up to their own limit for one shared read", async () => {
+    const read = vi.fn(async (ms: number) => {
+      await delay(Math.min(ms, 700));
+      return ms >= 700 ? empty : timedOut([]);
+    });
+    const answers = await together(read);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith(900);
+    expect(answers).toMatchObject([
+      { status: "fulfilled", value: { at: 1_000, late: true, body: { refusal: "timed-out" } } },
+      { status: "fulfilled", value: { at: 1_100, late: false, body: { ok: true } } },
+    ]);
+  });
+
+  it("recovers one dropped connection for the group without restarting the clock", async () => {
+    const read = vi
+      .fn(async () => empty)
+      .mockImplementationOnce(async () => {
+        await delay(200);
+        throw new Error("lost read", { cause: Object.assign(new Error(), { code: "57P01" }) });
+      });
+    const answers = await together(read);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith(700);
+    for (const answer of answers)
+      expect(answer).toMatchObject({ status: "fulfilled", value: { body: { ok: true } } });
+  });
+
+  it.each([
+    ["CONNECTION_CLOSED", 2],
+    ["57014", 1],
+    ["unexpected", 1],
+  ] as const)("stops after %s", async (code, attempts) => {
+    const error = Object.assign(new Error(), { code });
+    const read = vi.fn(async () => {
+      throw error;
+    });
+    const answers = await together(read);
+    expect(read).toHaveBeenCalledTimes(attempts);
+    for (const answer of answers) expect(answer).toEqual({ status: "rejected", reason: error });
   });
 });

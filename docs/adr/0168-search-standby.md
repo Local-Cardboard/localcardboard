@@ -25,4 +25,20 @@ Postgres used about 37 of the 40 CPU seconds available in each run without a spa
 
 Keep [the active limits](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md). With a standby, the HTTP route can hold up to four seconds of arrivals at the tested rate, 480 requests per site process. Give each at most four seconds to start. Count the wait against the original five seconds. Release its place on cancellation or expiry. A full waiting line or an expired wait still returns `503 busy` with `Retry-After: 1`. Never promise a result from stale data.
 
+### Ask once for people already waiting
+
+Two people waiting for the same page can share one read. The [search endpoint](../../src/db/search/search-endpoint.ts) checks the database handle, search text, page, page size, location, distance and time limit. Each request still takes a place and can leave on its own. The first one admitted closes the group **before** checking the publication and reading any price. Later requests get a fresh read, even when the first group is still running. Nothing keeps a completed answer.
+
+The read can use the time left for the last player still waiting. Earlier callers stop at their own deadlines. If a shared read loses its connection, the group can start one fresh read in the same place, with the same deadline. A second failure still affects the whole group. A slow query gets no extra time.
+
+We dropped the database connection during a search for cards with a death trigger. Before the recovery change, all 20 players received an error. After it, the site issued one replacement read and all 20 got the same page as a quiet search. That held in three trials on each build.
+
+We disconnected both readers on the same two-CPU box. Two runs of 2,400 searches each used the 32 searches from the rush test, 120 per second. Postgres answered 1,303 out of 4,800 before grouping. With grouping it answered all 4,800. Both runs had a median wait near 0.8 seconds and 99% finished within two seconds. We checked the whole page against a healthy answer. All 200 shop visits counted.
+
+Mixing 1,800 different names with 600 searches using eight filters exposed another wait. The last Postgres search used to release up to 24 places. When both readers were down, only four could get through. Some of the others went to the back of the line. Now a Postgres search releases places at the Postgres limit. A successful daemon read can open the line back up.
+
+The first run of that mix finished 525 out of 2,400. Grouping alone finished 2,188. With both changes, two runs finished all 4,800. Median waits were 2.44 and 2.54 seconds. All 200 visits counted. In a third run during other work on the host, 2,300 finished and 100 got busy. Every completed page matched the healthy site.
+
+One run of 2,400 different names without the filters also passed, both before and after. Grouping cannot help when every search needs a different expensive read. The limits above still apply.
+
 Use the [standby rehearsal](../agents/server.md#check-the-search-standby) after changing the readers, publication or admission limits.

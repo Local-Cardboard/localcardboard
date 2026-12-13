@@ -243,6 +243,60 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     }
   });
 
+  it.each([
+    {
+      kind: "more pages than Postgres places",
+      pages: Array.from({ length: 24 }, (_, i) => `q=bolt&page=${i + 1}&pageSize=1`),
+    },
+    {
+      kind: "different queries and page sizes",
+      pages: ["q=bolt", "q=shock", "q=bolt&page=2", "q=bolt&pageSize=1"],
+    },
+    {
+      kind: "different locations and distances",
+      pages: [
+        "q=bolt",
+        "q=bolt&place=0,0&miles=10",
+        "q=bolt&place=36.154,-95.9928&miles=10",
+        "q=bolt&place=36.154,-95.9928&miles=1",
+      ],
+    },
+  ])("does one round of reads for waiting groups with $kind", async ({ pages }) => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", `@first-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@second-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = getDb("search");
+    const reads = vi.spyOn(db, "transaction");
+    const ask = (query: string, signal?: AbortSignal) =>
+      search(new Request("http://127.0.0.1/api/search?" + query, { signal }));
+    const expected = [];
+    for (const q of pages) expected.push(await (await ask(q)).json());
+    const perRound = reads.mock.calls.length;
+    reads.mockClear();
+    const round = () => pages.map((q) => ask(q));
+    let replies: Promise<Response>[] = [];
+    const held = await whileBlocked(
+      "stock_line",
+      () => Array.from({ length: SEARCH_LINE }, () => ask("q=bolt")),
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        const controller = new AbortController();
+        const cancelled = ask(pages[0]!, controller.signal);
+        replies = [...round(), ...round(), ...round()];
+        controller.abort();
+        expect((await cancelled).status).toBe(503);
+      },
+    );
+    const answers = await Promise.all(replies.map(async (reply) => (await reply).json()));
+    expect(answers).toEqual([...expected, ...expected, ...expected]);
+    const together = reads.mock.calls.length;
+    reads.mockClear();
+    for (const response of held)
+      expect(await (await ask("q=bolt")).json()).toEqual(await response.json());
+    expect(together).toBe(reads.mock.calls.length + perRound);
+  });
+
   it("counts a shop click while card and printing requests fill their shared line", async () => {
     const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
     const byKey = () =>
