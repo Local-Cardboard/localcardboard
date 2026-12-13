@@ -125,6 +125,7 @@ function sendsToLaunch(toApply: number) {
 
 // Launch must neither migrate nor drop a copy whose migrations differ from the checkout's.
 function refuses(reason: string) {
+  writeFileSync(join(root, "runs/checkout/state"), "MODE=clone\nHEAD=other-branch\n");
   const doctor = verify("doctor");
   expect(doctor.code, doctor.out).toBe(1);
   expect(doctor.out).toContain(reason);
@@ -142,6 +143,16 @@ describe("lcb-verify's migration check", () => {
     const doctor = verify("doctor");
     expect(doctor.code, doctor.out).toBe(0);
     expect(doctor.out).toContain("migrations 3 applied of 3 in this checkout");
+  });
+
+  it("uses Drizzle's order for migrations made in the same second", () => {
+    const extra = folder("20260103000000_Z");
+    mkdirSync(extra);
+    writeFileSync(join(extra, "migration.sql"), "CREATE TABLE z ();\n");
+    copyApplied(journal());
+    const doctor = verify("doctor");
+    expect(doctor.code, doctor.out).toBe(0);
+    expect(doctor.out).toContain("migrations 4 applied of 4");
   });
 
   it("sends a copy that applied the first migrations to launch, which migrates it", () => {
@@ -188,11 +199,13 @@ describe("lcb-verify's migration check", () => {
     expect(calls()).toBe("");
   });
 
-  it("refuses to launch over a copy whose launch didn't finish", () => {
+  it("gives the same recovery for an interrupted launch in both commands", () => {
     writeFileSync(join(root, "runs/checkout/state"), "");
-    const launch = verify("launch");
-    expect(launch.code, launch.out).toBe(1);
-    expect(launch.out).toContain("didn't finish: run 'cleanup', then 'launch'");
+    for (const command of ["doctor", "launch"]) {
+      const result = verify(command);
+      expect(result.code, result.out).toBe(1);
+      expect(result.out).toContain("didn't finish: run 'cleanup', then 'launch'");
+    }
     expect(calls()).toBe("");
   });
 });
