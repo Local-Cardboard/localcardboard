@@ -15,7 +15,6 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
 
-// One Postgres cluster for every checkout: a database is a folder in $FAKE_PG.
 const FAKES: Record<string, string> = {
   psql: `#!/bin/sh
 db=
@@ -206,7 +205,7 @@ describe("lcb-verify's run for each checkout", () => {
 
   it("keeps the daemon's socket path within Linux's limit for a long name under a long home", () => {
     const copy = checkout(`c/${"x".repeat(200)}`);
-    const longHome = { LCB_VERIFY_HOME: undefined, HOME: `/home/${"u".repeat(32)}` };
+    const longHome = { LCB_VERIFY_HOME: undefined, HOME: `/home/${"u".repeat(36)}` };
     const folder = copy.runFolder({ env: longHome });
     expect(folder.startsWith(`${longHome.HOME}/lcb-verify/`), folder).toBe(true);
     expect(Buffer.byteLength(`${folder}/search.sock`)).toBeLessThanOrEqual(LINUX_SOCKET_PATH_BYTES);
