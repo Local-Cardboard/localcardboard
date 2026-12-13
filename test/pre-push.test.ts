@@ -13,9 +13,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// Runs the hook on pushes from a throwaway repository whose node_modules/.bin holds stand-ins
-// for the tools, each of which writes its name and arguments to a log.
-
 const HOOK = fileURLToPath(new URL("../src/tools/pre-push.ts", import.meta.url));
 const NO_COMMIT = "0".repeat(40);
 const TOOLS = ["oxfmt", "oxlint", "tsrs", "knip", "next"];
@@ -27,7 +24,6 @@ const LINT_STEPS = (
 ).scripts.lint
   .split("&&")
   .map((step) => step.trim());
-// The runnable card example: tsconfig includes it and Knip reads it as an entry.
 const EXAMPLE = "docs/api/card-trip.ts";
 const FILES = [EXAMPLE, "docs/guide.md", "README.md", "src/lib/cards.ts"];
 
@@ -53,7 +49,6 @@ function commit(...paths: string[]): void {
   git("commit", "-qam", "change");
 }
 
-// Pushes HEAD as the new branch feature.
 function push() {
   writeFileSync(log, "");
   const hook = spawnSync(process.execPath, [HOOK, "origin"], {
@@ -72,8 +67,6 @@ function commandsStartedByPush(): string[] {
   return started;
 }
 
-// The hook's checks for a code change: each step of npm run lint, with formatting checked on
-// the paths given, and its type check.
 function codeChecks(...formatted: string[]): string[] {
   return [
     ...LINT_STEPS.filter((step) => !step.startsWith("oxfmt ")),
