@@ -193,6 +193,7 @@ The model assumes:
 - More than two paths, a second build or an `update-stock` while the daemon moves between paths, and two searches while files go missing. Each config covers a part of this, not all of it at once.
 - That a newer snapshot holds newer Postgres rows. Two exports can read different transactions and finish in either order.
 - Invalid settings, a missing socket setting and requests inside transactions. Without a configured daemon or inside a transaction the client uses Postgres directly. This includes the shop price read on the card route.
+- Whether Postgres answers after the client chooses it. The model's `postgres` state records the choice. [Route tests](../../../test/search-outage.test.ts) check the separate 503 for bad settings and connection failures.
 - More than one Node process. Each has its own cache, and they share only the daemon. One process with two searches shares more state.
 - How long publication takes or whether anyone retries. Imports can publish automatically after commit. See [decision 159](../../../docs/adr/0159-rust-search-daemon.md).
 
@@ -210,7 +211,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 12, 2026. Checked product code at `ccbab0db4fd5f12acbc568090d7fa5ed5d9899c6`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. A health check reads the generation but never authorizes a search.
+- Synced: Dec 13, 2026. Checked product code at `955008e05d376b89c5fb1e7295a8634f97fbe721`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 15 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

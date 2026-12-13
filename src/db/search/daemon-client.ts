@@ -205,16 +205,21 @@ export async function throughDaemon<T extends object>(
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   const daemon = daemonAt(settings.socket);
+  let readingPublication = true;
   try {
     const generation = await publishedGeneration(db, deadline);
+    readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
     return await ask(daemon, settings.fallback === "postgres", generation);
   } catch (error) {
     if (isTimedOut(error)) throw error;
-    if (settings.fallback === "off") throw new DaemonUnavailable(errorMessage(error));
+    const reason = readingPublication
+      ? "couldn't read the search publication"
+      : errorMessage(error);
+    if (settings.fallback === "off") throw new DaemonUnavailable(reason);
     if (performance.now() - warnedAt >= WARN_EVERY_MS) {
       warnedAt = performance.now();
-      console.warn(`${errorMessage(error)}; Postgres answers instead (said once a minute)`);
+      console.warn(`${reason}. Trying Postgres instead (said once a minute)`);
     }
     return undefined;
   }

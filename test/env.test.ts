@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getDatabasePoolMax, getDatabaseUrl, getSearchDaemon } from "@/lib/env";
+import { getDatabasePoolMax, getDatabaseUrl, getSearchDaemon, InvalidSetting } from "@/lib/env";
 
 describe("getDatabaseUrl", () => {
   it("names the variable when it is missing", () => {
@@ -61,4 +61,12 @@ describe("getSearchDaemon", () => {
       "LCB_SEARCH_FALLBACK must be postgres or off",
     );
   });
+});
+
+it("throws InvalidSetting for each bad setting, so search can answer 503", () => {
+  expect(() => getDatabaseUrl({ DATABASE_URL: "" })).toThrow(InvalidSetting);
+  expect(() => getDatabasePoolMax({ DATABASE_POOL_MAX: "0" })).toThrow(InvalidSetting);
+  expect(() => getSearchDaemon({ LCB_SEARCH_SOCKET: "@s", LCB_SEARCH_FALLBACK: "of" })).toThrow(
+    InvalidSetting,
+  );
 });
