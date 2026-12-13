@@ -828,6 +828,46 @@ describe("POST /api/deck with checks in progress", () => {
     }
   });
 
+  it("checks a paste that finishes uploading after a price change against the new price", async () => {
+    const input = json({ list: "1 Lightning Bolt" });
+    let finishUpload!: () => void;
+    const slow = new ReadableStream<Uint8Array>({
+      start(controller) {
+        finishUpload = () => {
+          controller.enqueue(new TextEncoder().encode(input));
+          controller.close();
+        };
+      },
+    });
+    let checks = 0;
+    const db = {
+      async transaction(read: (tx: Db) => Promise<unknown>) {
+        const result = await database.db.transaction(read);
+        if (++checks === 2) {
+          await loadStock(database, [
+            {
+              shop: "test-downtown",
+              scryfallId: printingId("Lightning Bolt", "m11"),
+              shopPrice: "3.14",
+            },
+          ]);
+          finishUpload();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        return result;
+      },
+    } as unknown as Db;
+    const { free } = await holdSlots(SLOTS - 1);
+    try {
+      const later = post(slow, { db });
+      const earlier = await Promise.all([post(input, { db }), post(input, { db })]);
+      for (const reply of earlier) expect(reply.body.shops[0].pricedSubtotalCents).toBe("100");
+      expect((await later).body.shops[0].pricedSubtotalCents).toBe("314");
+    } finally {
+      await free();
+    }
+  });
+
   it("keeps each waiting paste's area, mode, quantities and optional sections", async () => {
     const list = "2 Shock\n1 Lightning Bolt (lea) 161\n\nMaybeboard\n1 Firebolt";
     const different = [
