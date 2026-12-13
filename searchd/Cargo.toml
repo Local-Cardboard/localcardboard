@@ -24,7 +24,7 @@ memmap2 = "0.9.12"
 mio = { version = "1.2.5", features = ["net", "os-poll"] }
 postgres = "0.19.15"
 regex = "1.13.2"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 # float_roundtrip: request numbers (an area's place, a typed price) parse to the exact double JavaScript sent.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
