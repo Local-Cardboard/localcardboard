@@ -25,7 +25,7 @@ enum Command {
         /// Postgres URL: postgresql:///db (Unix socket, PGHOST or /var/run/postgresql),
         /// postgresql:///db?host=/dir, or postgres://user:pass@host:5432/db. Without a
         /// port, PGPORT or 5432.
-        #[arg(long, env = "DATABASE_URL")]
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         db: String,
         /// The plan `npm run searchd:closed-sql` prints, or - to read it from stdin.
         #[arg(long = "closed-sql")]
@@ -45,7 +45,7 @@ enum Command {
     },
     /// Rewrite a snapshot's shops and stock from Postgres, keeping its card part.
     UpdateStock {
-        #[arg(long, env = "DATABASE_URL")]
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         db: String,
         #[arg(long)]
         snapshot: PathBuf,
