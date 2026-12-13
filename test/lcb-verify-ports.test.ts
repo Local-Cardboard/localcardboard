@@ -3,11 +3,6 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { verificationCheckout } from "./verify-checkout";
 
-// Plays Next: serves "ours" on the port it's given, or exits once FAKE_PG/crash is there.
-// Until another program holds a port, a start first starts one, in a session of its own,
-// to take that port just after lcb-verify found it free, as a second checkout starting at
-// the same moment can. A second later this one finds the port in use and exits, as Next
-// does. It exits so at once if the other program found the port in use too.
 const NPX = `#!/usr/bin/env node
 const { spawn } = require("node:child_process");
 const { existsSync, writeFileSync } = require("node:fs");
@@ -73,6 +68,32 @@ afterAll(() => {
 });
 
 describe("lcb-verify's site port", () => {
+  it("moves past a port even when the process that took it has already left", () => {
+    const site = verificationCheckout({
+      psql: "#!/bin/sh\necho 1\n",
+      npx: `#!/usr/bin/env node
+const fs = require("node:fs");
+const port = process.argv.at(-1);
+const tried = process.env.FAKE_PG;
+if (!fs.existsSync(tried)) {
+  fs.writeFileSync(tried, port);
+  console.error("Error: listen EADDRINUSE");
+  process.exit(1);
+}
+if (fs.readFileSync(tried, "utf8") === port) process.exit(1);
+require("node:http").createServer((_, res) => res.end()).listen(+port, "127.0.0.1");
+`,
+    });
+    try {
+      const start = site.verify("web", "dev");
+      expect(start.code, start.out).toBe(0);
+      expect(readyPort(start.out)).not.toBe(Number(readFileSync(site.pg, "utf8")));
+    } finally {
+      site.verify("web", "stop");
+      site.cleanup();
+    }
+  });
+
   it("moves on when another program takes the port as the site starts", async () => {
     const start = copy.verify("web", "dev");
     expect(start.code, start.out).toBe(0);
