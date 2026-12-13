@@ -77,9 +77,11 @@ In five alternating pairs with parallel query workers off on Dec 13, 2026, the m
 
 ### Find a phrase before reading the faces
 
-For `o:"~ enters tapped"`, [look up](../../drizzle/20261213190608_rules_text_lookup/migration.sql) the words after the tilde before checking each face. Replacing a card's own name with `~` leaves those words intact. A printing can still have "enters" and "tapped" on different faces. Only the original test on one face can decide the match. Keep that test alone for patterns, minus signs, negated terms, a narrow name and phrases without three consecutive ASCII letters or digits.
+For `o:"~ enters tapped"`, [look up](../../drizzle/20261213190608_rules_text_lookup/migration.sql) the words after the tilde before checking each face. Replacing a card's own name with `~` leaves those words intact. A printing can still have "enters" and "tapped" on different faces. Only the original test on one face can decide the match. Keep that test alone for `fo:`, patterns, minus signs, negated terms, a narrow name and phrases without three consecutive ASCII letters or digits.
 
-On Dec 13, 2026, five alternating pairs with parallel query workers off gave median times of 280 to 56 ms for `o:"~ enters tapped"` and 295 to 81 ms for `o:"draw a card"`. The index took 24 MiB for 111,114 printings. Rewriting 6,000 catalog rows on the development machine rose from 1.83 to 2.08 seconds including flushing the pending entries. The index adds no work to a stock-only write.
+On Dec 13, 2026, five alternating pairs with parallel query workers off gave median times of 280 to 56 ms for `o:"~ enters tapped"` and 295 to 81 ms for `o:"draw a card"`. The index took 24 MiB for 111,114 printings. Rewriting 6,000 catalog rows on the development machine rose from 1.83 to 2.08 seconds including flushing the pending entries. In a separate run, rewriting all 111,114 rows rose from 36.7 to 40.4 seconds. The index adds no work to a stock-only write.
+
+A very common word can make the extra lookup cost more than it saves. In a second set of five alternating pairs, 47 of 55 searches got at least 10% faster. After updating the database statistics, `s:lea o:the`, `cmc=3 o:you` and `is:split o:card` still took 20 to 46 ms longer each.
 
 At 240 searches a second with both readers frozen, Postgres turned away 176 of 28,800 searches, down from 924. We ran four 30-second trials per version, switching the order halfway through. All returned pages matched the reference and all 1,200 shop links counted.
 
