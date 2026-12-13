@@ -21,8 +21,9 @@ const CLIENT_LEFT = 499;
 // even during a full snapshot build on the rehearsal server (decision 164).
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
-const MAX_WAIT_MS = 75;
-const MAX_WAITING = 4;
+const MAX_WAIT_MS = 1_500;
+const MAX_STALL_MS = 200;
+const MAX_WAITING = 44;
 
 const KEY = Symbol.for("localcardboard.deckRequests");
 interface Slots {
@@ -33,7 +34,7 @@ type WithSlots = typeof globalThis & { [KEY]?: Slots };
 
 function processWideSlots(): Slots {
   const holder = globalThis as WithSlots;
-  holder[KEY] ??= { line: new RequestLine(MAX_WAITING), byClient: new Map() };
+  holder[KEY] ??= { line: new RequestLine(MAX_WAITING, MAX_STALL_MS), byClient: new Map() };
   return holder[KEY];
 }
 
