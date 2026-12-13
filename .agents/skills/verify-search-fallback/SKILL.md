@@ -123,7 +123,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `RestartStandby` | The other reader can restart or reload the installed file at any time. The publisher supplies the permanent path after confirmation or on an idle run, even when the reader missed the first probe. |
 | `ReadPublication` | [The client](../../../src/db/search/daemon-client.ts) uses the generation only when revisions match. Model the final read. Earlier polls during a brief stock change send no daemon calls. A missing generation means no daemon call. |
 | `UseTables`, `DaemonCall`, `StandbyCall` | `withTables` compares the tables with the expected generation. [Suggestions and `cardsAnswerReads`](../../../src/db/search/suggest.ts) skip tables. Both paths send `gen`. Rust compares it with the loaded generation. |
-| `DaemonFailure`, `Refused` | `throughDaemon` handles a failed call, exhausted retries or pending work. [Route error handling](../../../src/app/api/daemon-failure.ts) maps `DaemonUnavailable` to 503 with `no-store`. |
+| `DaemonFailure`, `Refused` | `throughDaemon` handles a failed call, exhausted retries or pending work. A paired reader that misses a check can be skipped for one second when Postgres fallback is on. Only an actual search or suggestion reply can answer the player. [Route error handling](../../../src/app/api/daemon-failure.ts) maps `DaemonUnavailable` to 503 with `no-store`. |
 
 ### Snapshot handoff
 

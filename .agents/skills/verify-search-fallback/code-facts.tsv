@@ -88,3 +88,4 @@ ChooseStandby: require the published generation on the reader and on disk	src/db
 RestartStandby: use the installed path even after an interrupted build	src/db/publish-search.ts	daemonGeneration(other, { op: "reload", path: out }, READER_PROBE_MS)
 StandbyCall: send the same generation	src/db/search/daemon-client.ts	const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) }); const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
 ReadPublication: wait only on a stock refresh	src/db/search/daemon-client.ts	if (!waitForStock || row.fullRevision > row.publishedRevision) return undefined;
+FallbackPolicy: do not skip a silent reader in daemon-only mode	src/db/search/daemon-client.ts	const read = settings.fallback === "off" ? attempt : (reader: SearchDaemon) => whileResponsive(reader, attempt, deadline);
