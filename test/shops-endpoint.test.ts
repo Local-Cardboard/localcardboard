@@ -235,6 +235,36 @@ describe("GET /api/shops", () => {
     ]);
   });
 
+  it("reuses the clock format but checks the local time again after a daylight saving change", async () => {
+    const slug = lateNight.slug;
+    expect((await shopAt(slug, "2026-03-07T16:30:00Z")).openNow).toBe("closed");
+    const formats = vi.spyOn(Intl, "DateTimeFormat");
+    expect((await shopAt(slug, "2026-03-14T16:30:00Z")).openNow).toBe("open");
+    expect((await shopAt(slug, "2026-10-31T16:30:00Z")).openNow).toBe("open");
+    expect((await shopAt(slug, "2026-11-07T16:30:00Z")).openNow).toBe("closed");
+    expect(formats).not.toHaveBeenCalled();
+  });
+
+  it("shows a shop's new time zone, hours and events on the next request", async () => {
+    const moment = "2026-11-05T00:30:00Z";
+    const original = await shopAt(lateNight.slug, moment);
+    expect(original.openNow).toBe("closed");
+    const { timeZone, hours, weeklyEvents } = phoenix;
+    try {
+      await loadShops(database.db, [{ ...lateNight, timeZone, hours, weeklyEvents }]);
+      expect(await shopAt(lateNight.slug, moment)).toMatchObject({
+        timeZone: "America/Phoenix",
+        openNow: "open",
+        eventsThisWeek: [
+          { date: "2026-11-04", day: "wed", startsAt: "19:00", format: "commander" },
+        ],
+      });
+    } finally {
+      await loadShops(database.db, [lateNight]);
+    }
+    expect(await shopAt(lateNight.slug, moment)).toEqual(original);
+  });
+
   it("says open now is unknown for a shop with no hours", async () => {
     expect(await shopAt("test-pop-up", "2026-11-07T21:00:00Z")).toMatchObject({
       hours: null,
