@@ -46,7 +46,12 @@ case "$1 \${2-}" in
 "network rm") names "\${@:3}" | while read -r name; do rm -r "$S/networks/$name"; done ;;
 "ps -aq") list containers "$@" ;;
 "rm -f") names "\${@:3}" | while read -r name; do rm -r "$S/containers/$name"; done ;;
-build*) ;;
+build*)
+  if [[ -n \${FAKE_PODMAN_RETAG:-} ]]; then
+    for arg; do [[ $arg != -t ]] || echo "$2" >"$S/retagged"; shift; done
+  fi
+  echo built-here
+  ;;
 run*)
   shift
   name="helper-$$" labels=() network= checkout= detach=
@@ -67,6 +72,11 @@ run*)
   esac || { echo "Error: no network $network" >&2; exit 125; }
   mkdir "$S/containers/$name" || { echo "Error: the name $name is in use" >&2; exit 125; }
   mkdir "$S/containers/$name/root"
+  if [ -n "$detach" ]; then
+    image=$1
+    if [[ -e $S/retagged && $image == "$(cat "$S/retagged")" ]]; then image=sibling; fi
+    echo "$image" >"$S/containers/$name/root/image"
+  fi
   for label in "\${labels[@]}"; do echo "$label"; done >"$S/containers/$name/labels"
   ln -s "$checkout" "$S/containers/$name/root/checkout"
   [ -n "$detach" ] || [ -n "\${FAKE_PODMAN_HELPER_STAYS:-}" ] || rm -r "$S/containers/$name"
@@ -172,6 +182,13 @@ const containers = () => readdirSync(join(state, "containers")).sort();
 const networks = () => readdirSync(join(state, "networks")).sort();
 
 describe("box.sh's box for each checkout", () => {
+  it("runs its own build if a sibling changes the tag before the box starts", () => {
+    const own = checkout("retagged");
+    own.passes(["up"], { env: { FAKE_PODMAN_RETAG: "1" } });
+    expect(own.passes(["exec", "cat image"])).toBe("built-here\n");
+    own.passes(["down"]);
+  });
+
   it("keeps two checkouts with the same folder name apart through up, exec, outside and down", () => {
     const first = checkout("primary/Same-name");
     const second = checkout("sibling/Same-name");
