@@ -92,8 +92,6 @@ function jokeCards(which: SQL): SQL {
 const everyJokeCard = jokeCards(jokePrinting);
 export const funnyPrinting: SQL = sql`${cardPrinting.oracleId} IN (${everyJokeCard})`;
 
-// The same check for one printing's card, looking up its oracle ID on
-// card_printing_joke_idx instead of building the list of every joke card.
 export function hasJokePrinting(when: SQL): SQL {
   return sql`SELECT true AS funny FROM ${cardPrinting} AS joke
     WHERE ${when} AND ${cardPrinting.oracleId} IS NOT NULL

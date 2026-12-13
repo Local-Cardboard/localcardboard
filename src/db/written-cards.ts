@@ -2,7 +2,14 @@ import { sql, type SQL } from "drizzle-orm";
 import type { DeckEntry, DeckSection } from "@/lib/deck/deck-list";
 import { foldName, marksAsRead, nameAsMatched, nameWordAsMatched } from "./fold";
 import { rows, type Db } from "./query";
-import { cardPrinting, cardSet, digitalPrinting, exactNamesOf, flavorNameOf } from "./schema";
+import {
+  cardPrinting,
+  cardSet,
+  digitalPrinting,
+  exactNamesOf,
+  flavorNameOf,
+  hasOnlyWholeName,
+} from "./schema";
 import { hasJokePrinting } from "./search/card-printings";
 import { extraPrintingWith } from "./search/extras";
 import { heldAlone, isCurrent } from "./search/set-lookup";
@@ -296,10 +303,7 @@ const jokeCard = hasJokePrinting(sql`NOT entry.extras`);
 // Plains has 23 art-series printings.
 function cardsNamed(name: SQL, { names, whole }: { names: SQL; whole: SQL }, when: SQL): SQL {
   const inEntrySet = sql`COALESCE(${inEntrySets}, false)`;
-  // exactNamesOf splits only on " // " (or the internal face break), so once
-  // names @> ARRAY[name] holds, a single-face whole name already equals name.
-  const isWholeName = sql`(strpos(${whole}, ' // ') = 0 AND strpos(${whole}, E'\\x1f') = 0
-    OR ${nameAsMatched(whole)} = ${name})`;
+  const isWholeName = sql`(${hasOnlyWholeName(whole)} OR ${nameAsMatched(whole)} = ${name})`;
   const named = sql`SELECT ${cardKey}::text AS card_key, ${cardPrinting.name} AS name,
       rank() OVER (ORDER BY ${isWholeName} DESC, ${inEntrySet} DESC) AS rank
     FROM ${cardPrinting}
