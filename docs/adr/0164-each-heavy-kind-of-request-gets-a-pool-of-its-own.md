@@ -24,6 +24,8 @@ The two-CPU rehearsal server took 80 deck checks of 1,000 different cards, 60 se
 
 Extra deck checks got `busy`. None timed out. All 990 visits were counted. One reader costs about 14 more seconds per full build. Six deck places with one reader put the median deck p99 back above a second.
 
+We then ran four full [publications](0165-record-pending-search-changes-with-the-import.md) with 300 or 1,000 deck entries. Two started with a pending revision. All four ended on the new generation. Of 24,240 deck checks, 4,511 got results within 1.51 seconds and the rest got `busy` within 367 ms. All 606 visits counted. Even without a pending revision, 27 of 4,500 searches got `busy` around one reload. A new generation cannot answer until Postgres confirms it.
+
 ## Card details
 
 The [card and printing routes](../api/cards.md) share one connection. Both read a page of summaries, the selected printing and its market prices from one database snapshot. Card details raise the site default from 10 to 11 connections. That adds 32 MiB at the allowance used in the original rehearsal below.
