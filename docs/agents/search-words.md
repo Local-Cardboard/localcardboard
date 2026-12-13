@@ -5,7 +5,7 @@
 1. **Measure on Scryfall** with `npm run scryfall:search`. Measure each comparison, a bad value, a pattern (`/…/`), negation, and every value the ticket names. Measure a rule that drops or folds characters for every kind of character the data holds, not just the examples' (#167 dropped every mark, though Scryfall keeps brackets). Look up each card you name in the `localcardboard` database first.
 2. **Record the measurements** in `docs/research/scryfall-search.md` §2, as a bold-titled block with the date. Write what we do differently under "What we do" or "Not followed", with the reason. A field value Scryfall silently answers with nothing can still be ignored here with a warning (Ronny, Nov 1, 2026). Follow Scryfall when the comparison makes the term a name word (LCB-168, Ronny, Dec 1, 2026): read `is>land` as `island`.
 3. **Write the tests first**, in the word group's test file.
-4. **Add the word** in `src/lib/search/words.ts` and its condition in the group file for its kind under `src/db/search/`: `card-words.ts`, `printing-words.ts`, `copy-words.ts`, `sets.ts`, `is-words.ts`, `text.ts` or `names.ts`. A word of a new kind gets its own group file, routed in `WORD_GROUPS`. Put a helper that Postgres and the search daemon both use in `sql-helpers.ts`.
+4. Register the [word](../../src/lib/search/words.ts) in its group. Route a new kind through `WORD_GROUPS`. Put helpers shared by Postgres and the daemon in [sql-helpers.ts](../../src/db/search/sql-helpers.ts).
 5. **Show it on the full card database** with `npm run search`, every search you measured in one `--each` call. When the change touches what every search runs, also run `npm run search -- --every-word`, which must end with 0 slow and 0 refused. It runs each word on `include:unstocked`, so it finds cards with no shop stock, and counts the searches that found 0 cards. On the full card database those are words with no paper card, such as `st:alchemy`. Compare counts like for like: ours with `include:unstocked` (and `include:extras` when Scryfall's side has `--extras`), Scryfall's with `game:paper`, because our database holds paper printings and no real stock yet.
 
 ## Check both search paths
@@ -16,9 +16,7 @@ Build with `npm run searchd:build`. Run `LCB_SEARCH_DAEMON_TESTS=required npm te
 
 ## Copy words
 
-- A copy word (`finishes`, `lang:`, `usd`, `shopprice`, `shop:`) lives in `copy-words.ts` and returns two conditions: one for `(printing, copy)` pairs and one for printings without a fitting copy (decisions 65, 68 and 73).
-- A word that can't be met without a copy, such as `shop:` or `shopprice`, answers the printing side with `NEEDS_A_COPY`.
-- A copy word changes no shared code in `copies.ts` or `engine.ts`.
+- Add [copy words](../../src/db/search/copy-words.ts) without changing `copies.ts` or `engine.ts`. Use [NEEDS_A_COPY](../../src/db/search/word-group.ts) when a printing alone cannot match.
 - To count on the printings alone, as Scryfall does, pass `--place 0,0 --miles 1` to `npm run search`.
 
 ## Comparing printings with Scryfall's

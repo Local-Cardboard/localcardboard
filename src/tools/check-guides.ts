@@ -3,6 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const INDEX = "docs/adr/README.md";
+const RECIPES = ".agents/skills/verify-localcardboard/features";
+const SECTIONS = [
+  "Sub-features",
+  "How to get to it (user POV)",
+  "Driving it with lcb-verify",
+  "Gotchas",
+];
 const RECORD = /^docs\/adr\/(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
@@ -100,6 +107,38 @@ function checkCitations(
   }
 }
 
+function checkRecipe(file: string, text: string, errors: string[]) {
+  const [intro = "", ...sections] = text.trim().split(/^ {0,3}##[ \t]+/gm);
+  const [title, ...summary] = intro.split("\n");
+  if (!/^# +\S/.test(title!) || (text.match(/^ {0,3}#[ \t]+/gm) ?? []).length !== 1) {
+    errors.push(`${file} must start with one # title`);
+  }
+  const paragraph = summary.join("\n").trim();
+  if (!paragraph || /\n\s*\n/.test(paragraph)) {
+    errors.push(`${file} needs one paragraph about the player's action after the title`);
+  }
+  const bodies = sections.map((section, i) => {
+    const [heading, ...lines] = section.split("\n");
+    return heading!.trim() === SECTIONS[i] ? lines.join("\n").trim() : "";
+  });
+  if (bodies.length !== SECTIONS.length || bodies.includes("")) {
+    errors.push(`${file} needs these nonempty ## sections in order: ${SECTIONS.join(", ")}`);
+    return;
+  }
+  const [features, , driving] = bodies;
+  for (const line of features!.split("\n")) {
+    if (line.trim() && !/^- `[^\s`]+`\s+\S/.test(line)) {
+      errors.push(
+        `${file} needs one line per sub-feature, such as "- \`ID\` describes the behavior"`,
+      );
+      break;
+    }
+  }
+  if (!driving!.startsWith("Preconditions:")) {
+    errors.push(`${file} must start the driving section with Preconditions:`);
+  }
+}
+
 function checkIndex(records: Map<number, string>, docs: Map<string, string>, errors: string[]) {
   function replacement(file: string, text: string) {
     const plain = text.replaceAll("**", "").replaceAll("__", "");
@@ -183,6 +222,9 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
       }
     }
     const prose = text.replace(/^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1 *$/gm, "");
+    if (dirname(file) === RECIPES && file !== `${RECIPES}/README.md`) {
+      checkRecipe(file, prose, errors);
+    }
     anchors.set(file, headings(prose));
     docs.set(file, resolveReferences(file, prose.replace(/`[^`\n]*`/g, ""), errors));
   }

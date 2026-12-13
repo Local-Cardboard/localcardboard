@@ -2,8 +2,6 @@
 
 Read the command's usage notes in [src/imports](../../src/imports/) and its test before changing an import. Keep the notes current. Cite any decision the code departs from. Never label the live database as a development one.
 
-Each source holds a [lock](../adr/0085-import-runs-wait-for-the-same-source.md) through its save. The [run log](../../src/db/import-run.ts) records skipped and failed runs too.
-
 ## Cards, tags and market prices
 
 - Before changing the [card import](../../src/imports/scryfall.ts), read the [catalogue decisions](../adr/README.md#update-the-catalogue-and-tags) and [import rules](../adr/README.md#run-an-import), especially 33, 34, 35, 36 and 39. Check the [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson).
@@ -12,12 +10,12 @@ Each source holds a [lock](../adr/0085-import-runs-wait-for-the-same-source.md) 
 
 ## Shops and stock
 
-- [Shop imports](../../src/imports/shops.ts) update shops by slug. Omitting a shop leaves it alone. Set `listed` to `false` to hide it. Read the [warnings](data-sources.md#shops-and-images).
-- [Stock imports](../../src/imports/stock.ts) replace one source's list for one shop. Preserve the file's modified time with `cp -p`. An accepted empty list withdraws that source's lines. A refused first arrival leaves stock unknown. See the [arrival rules](../adr/README.md#read-stock-and-accept-a-delivery).
+- To hide a shop, set `listed` to `false`. Omitting it leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
+- Preserve the [stock file's modified time](../adr/0163-a-stock-arrivals-time-is-its-files-modified-time.md) with `cp -p`. An [accepted empty list](../adr/README.md#read-stock-and-accept-a-delivery) withdraws that source's stock.
 
 ## Refresh search after an import
 
-Every import records what changed in the same transaction as its data. After a successful commit the command tries to [publish the changes](../../src/db/publish-search.ts). It also retries on an unchanged file. The two tag files commit separately. If one fails, the command publishes the other file's changes and still exits with an error. A dry run never publishes.
+Check [publication](../../src/db/publish-search.ts) even on a replay. A failed tag import can publish the other tag file because the two commit separately. A dry run never publishes.
 
 - For Postgres alone, leave both `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset.
 - For the daemon, give the importer the site's database and socket. Set `LCB_SEARCH_SNAPSHOT` to the absolute path of the permanent snapshot. Use the daemon's operating system user, with `flock` and a built `lcb-search`. Only the owner can reload the daemon. A missing setting in the pair fails publication after commit.

@@ -1,6 +1,6 @@
 # Shop links
 
-A player who follows a shop link goes through `/api/go?shop=<slug>`. The site answers with a 302 to the website stored for that listed shop and counts one click, with the page the link was on and the printing the player looked at. A crawler, a link preview, a prefetch or a `HEAD` request is forwarded too, but not counted.
+A player opens a shop's website. Local Cardboard counts the visit for that shop.
 
 ## Sub-features
 
