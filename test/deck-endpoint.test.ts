@@ -834,6 +834,29 @@ describe("POST /api/deck with checks in progress", () => {
     }
   });
 
+  it("charges the wait before reading a paste to the same clock as the database check", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const pool = heldPool();
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const next = post(json({ list: LIST }), { db: pool.db, timeLimitMs: 250 });
+    try {
+      await vi.advanceTimersByTimeAsync(140);
+      await free();
+      await vi.advanceTimersByTimeAsync(109);
+      expect(await Promise.race([next, Promise.resolve("pending")])).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await Promise.race([next, Promise.resolve("pending")])).toMatchObject({
+        status: 503,
+        late: true,
+        body: { refusal: "timed-out" },
+      });
+    } finally {
+      vi.useRealTimers();
+      pool.failHeld();
+      await Promise.allSettled([next, free()]);
+    }
+  });
+
   it("counts waiting players toward the two checks per client", async () => {
     vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
     const a = await holdSlots(2, clientHeaders("192.0.2.1"));
