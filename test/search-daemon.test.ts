@@ -554,6 +554,32 @@ describe.skipIf(daemonAvailability.skip)(
         }
       });
 
+      it("returns suggestions from Postgres while a stock update is pending", async () => {
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
+          expect(answer.caching).toBe("public, max-age=3600");
+          expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it("checks a pending full build once without polling for stock", async () => {
+        await database.db.execute(
+          sql`UPDATE search_publication SET revision = 8, full_revision = 8`,
+        );
+        const reads = vi.spyOn(database.db, "transaction");
+        try {
+          await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
+          expect(reads).toHaveBeenCalledOnce();
+        } finally {
+          reads.mockRestore();
+        }
+      });
+
       it("never uses a warm standby after the publication changes", async () => {
         const before = await search(database.db, SOL_RING_HERE);
         expect(before).toMatchObject({ ok: true, total: 1 });
