@@ -323,6 +323,14 @@ export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }):
   return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
 }
 
+export function indexedRulesText(printing: { faceOracleText: SQLWrapper }): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const index = sql.raw(String(number + 1));
+    return sql`coalesce((${printing.faceOracleText})[${index}], '')`;
+  });
+  return sql`(${sql.join(faces, sql` || ' ' || `)})`;
+}
+
 export function mightGiveType(printing: { faceTildeOracleText: SQLWrapper }): SQL {
   const faces = Array.from({ length: MOST_FACES }, (_, number) => {
     const index = sql.raw(String(number + 1));
@@ -582,6 +590,10 @@ export const cardPrinting = pgTable(
     index("card_printing_watermarks_idx").using("gin", table.watermarks),
     index("card_printing_present_fields_idx").using("gin", table.presentFields),
     index("card_printing_type_line_idx").using("gin", table.typeLine.op("gin_trgm_ops")),
+    index("card_printing_rules_text_idx").using(
+      "gin",
+      sql`${indexedRulesText(table)} gin_trgm_ops`,
+    ),
     index("card_printing_given_type_idx").on(table.scryfallId).where(mightGiveType(table)),
     index("card_printing_folded_keywords_idx").using(
       "gin",

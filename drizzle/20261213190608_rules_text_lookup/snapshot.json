@@ -1,0 +1,56 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "7873d48c-fc54-4825-9b9d-369845bb7178",
+  "prevIds": [
+    "49b003d2-c604-427a-b719-5fa1142a1162"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_rules_text_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_rules_text_idx",
+        "n|idx|public.card_printing_rules_text_idx",
+        "e|idx|public.card_printing_rules_text_idx",
+        "n|rel|public.card_printing_rules_text_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_rules_text_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(coalesce((\"face_oracle_text\")[1], '') || ' ' || coalesce((\"face_oracle_text\")[2], '') || ' ' || coalesce((\"face_oracle_text\")[3], '') || ' ' || coalesce((\"face_oracle_text\")[4], '') || ' ' || coalesce((\"face_oracle_text\")[5], '')) gin_trgm_ops",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

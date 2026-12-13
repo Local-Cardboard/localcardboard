@@ -7,7 +7,7 @@ import {
   marksAsRead,
   nameLettersAsRead,
 } from "@/db/fold";
-import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
+import { cardKeyword, cardPrinting, cardType, indexedRulesText } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { hasType, textValue, typesFoundBy } from "./sql-helpers";
 import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
@@ -45,8 +45,17 @@ function typeCondition(term: Term, { narrowedByName }: SearchContext): SQL {
 
 // `o:` and `fo:` match inside one face's rules text, `o:` without reminder text and `fo:`
 // with it, so a pattern can't run from one face into the other.
-function rulesTextCondition(term: Term): SQL {
-  return someFaceMatches(rulesTextFaces(term), term);
+function rulesTextCondition(term: Term, { narrowedByName }: SearchContext): SQL {
+  const matches = someFaceMatches(rulesTextFaces(term), term);
+  if (narrowedByName || term.negated || term.word !== "o" || term.form === "regex") return matches;
+  const { value, minus } = textValue(term);
+  if (minus) return matches;
+  const literal = escapesAsRead(value)
+    ?.replace(/\s+/g, " ")
+    .split("~")
+    .find((piece) => /[a-z0-9]{3}/i.test(piece));
+  if (!literal) return matches;
+  return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${likeEscaped(literal)}%`} AND ${matches})`;
 }
 
 // A value holding ~ reads the text with the card itself written ~ (the schema's
