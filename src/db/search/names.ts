@@ -21,6 +21,12 @@ import { exactNameCondition, exactNameInput } from "./exact-name-check";
 import { hasTrigram } from "./sql-helpers";
 import type { WordGroup } from "./word-group";
 
+export function requiresNameFragment(part: Part): boolean {
+  if (part.negated) return false;
+  if (part.type === "group") return part.join === "and" && part.parts.some(requiresNameFragment);
+  return part.word === "name" && part.form !== "regex" && /[a-z0-9]{4}/i.test(part.value);
+}
+
 export const nameWords: WordGroup = {
   conditions: { name: nameCondition },
 };
