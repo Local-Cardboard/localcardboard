@@ -111,6 +111,15 @@ describe("extras", () => {
     expect(await printingsOf(`!"Blacker Lotus"`)).toEqual(["Blacker Lotus ugl 70"]);
   });
 
+  it("hides the joke promo when listing each printing by name", async () => {
+    const query = "rules lawyer unique:prints";
+    expect(await printingsOf(query)).toEqual(["Rules Lawyer ust 20"]);
+    expect((await printingsOf(query + " include:extras")).sort()).toEqual([
+      "Rules Lawyer j17 9",
+      "Rules Lawyer ust 20",
+    ]);
+  });
+
   it("show when the search names their type, for the whole search", async () => {
     const types = ["token", "TOKEN", "emblem", "plane", "phenomenon", "scheme", "vanguard", "card"];
     for (const type of types) {

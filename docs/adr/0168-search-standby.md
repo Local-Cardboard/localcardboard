@@ -42,3 +42,11 @@ The first run of that mix finished 525 out of 2,400. Grouping alone finished 2,1
 One run of 2,400 different names without the filters also passed, both before and after. Grouping cannot help when every search needs a different expensive read. The limits above still apply.
 
 Use the [standby rehearsal](../agents/server.md#check-the-search-standby) after changing the readers, publication or admission limits.
+
+### Spend less time on names in Postgres
+
+The [extras filter](../../src/db/search/extras.ts) needs to know whether **any** printing of a card is a joke printing. For a search that requires four letters or digits together in a name, it can [ask that question by card](../../src/db/search/card-printings.ts) for the few matches. Otherwise keep checking membership in the full list. This changes how Postgres looks for the joke printing. The rule for which printings to show stays the same.
+
+On Dec 13, 2026 the most common three-letter fragment appeared on 10,855 printings, against 3,414 for four letters. Asking by card slowed searches for `the` and `ing`, and doing it on all searches made `is:fetchland` take over a second. In nine alternating pairs on the development machine, the median time for the SQL that finds Lightning Bolt went from 6.72 ms to 3.21 ms. Both tests for extras agreed on all 111,114 printings.
+
+On the two-CPU box with both readers disconnected, the two runs with 1,800 different names now took 1.81 and 1.66 seconds at the median. All 4,800 answers matched. In a 90-second run we rotated 3,600 names and eight filters at 120 searches a second. All 10,800 answers matched, 99% took less than 2.2 seconds and all 450 visits counted.
