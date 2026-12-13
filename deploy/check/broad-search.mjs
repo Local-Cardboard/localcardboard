@@ -27,11 +27,9 @@ async function timePage(get, { q, path }) {
   assert.equal(response.headers.get("cache-control"), "no-store");
   const result = JSON.parse(text);
   assert(result.ok, `${q} refused: ${result.refusal}`);
+  assert.equal(result.page, 1, `${q} returned page ${result.page} instead of page 1`);
   assert(
-    result.page === 1 &&
-      result.pageSize === PAGE_SIZE &&
-      result.cards.length === PAGE_SIZE &&
-      result.total >= PAGE_SIZE,
+    result.pageSize === PAGE_SIZE && result.cards.length === PAGE_SIZE && result.total >= PAGE_SIZE,
     `${q} returned less than a full page`,
   );
   return { hash: createHash("sha256").update(text).digest("hex"), total: result.total, ms };

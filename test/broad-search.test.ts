@@ -57,6 +57,13 @@ it("requires all 175 cards even if the site lowers the page size", async () => {
   });
 });
 
+it("identifies an unexpected page even when the page is full", async () => {
+  const run = runProbe(() => ({ ...page, page: 2 }));
+  await expect(run).rejects.toMatchObject({
+    stderr: expect.stringContaining("is:spell returned page 2 instead of page 1"),
+  });
+});
+
 it("reports one slow search even when the other searches hide it in the overall p95", async () => {
   const run = runProbe(() => page, [2, 21]);
   await expect(run).rejects.toMatchObject({

@@ -57,9 +57,18 @@ Preconditions:
 - **Refusal.** Run `$V run refused -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=%28'`. Expect 200, `ok: false` and `unpaired-bracket`. Repeat with `?q=bolt&miles=10`. Expect 400 and `miles needs place`. Check `no-store` on both. For a 503, see [pending work](search-daemon.md#check-a-pending-publication).
 - **Endpoint log.** Run `$V run endpoint-log -- grep -c '"route":"/api/search"' <run folder>/web.log`. Expect one line per request. Run `$V run endpoint-log-text -- grep -c lightning <run folder>/web.log`. Expect `0` and exit 1 from grep. The log holds no typed text and no place.
 
+### Time broad searches
+
+Use a published daemon and a production build (`$V web prod`). Each search needs 175 matches within 30 miles of Tulsa. Read the port from `$V doctor` after each start.
+
+1. Run `$V web start prod LCB_SEARCH_FALLBACK=off`, then `$V run broad-daemon -- node deploy/check/broad-search.mjs http://127.0.0.1:<port> daemon`.
+2. Run `$V web start prod LCB_SEARCH_SOCKET=`, then `$V run broad-postgres -- node deploy/check/broad-search.mjs http://127.0.0.1:<port> postgres`.
+3. Restore the daemon with `$V web start prod`. Check that `$V doctor` says `searching on daemon`. Compare the hashes for each search across the two evidence files.
+
+The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the [rehearsal box](../../../../docs/agents/server.md#time-broad-searches).
+
 ## Gotchas
 
-- To [time broad searches](../../../../docs/agents/server.md#time-broad-searches) on the copy, run `$V web start prod LCB_SEARCH_FALLBACK=off` with a published daemon. Run `node deploy/check/broad-search.mjs http://127.0.0.1:<port> daemon`. Repeat with `$V web start prod LCB_SEARCH_SOCKET=` and `postgres` in place of `daemon`. The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the rehearsal box.
 - A card missing from the output may only be out of stock. Add `include:unstocked` before you call it a search bug.
 - The search command has no `--help`. An unknown flag exits 1 with one `search:` line.
 - `--place 36.154,-95.9928` is downtown Tulsa. With `--miles 3` it can hold no shop that stocks a given card, so `0 cards` with a `more no shop has` line is correct there.
