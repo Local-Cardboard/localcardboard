@@ -75,6 +75,14 @@ For a number such as `pow<3`, ask if 3 is greater than any of the stored powers.
 
 In five alternating pairs with parallel query workers off on Dec 13, 2026, the median Postgres query for `t:creature mv=3` went from 272 ms to 152 ms. For `pow=3` it went from 248 ms to 116 ms. The change alone made little difference to the whole rush with both readers paused at 240 searches a second. Postgres returned 14,059 of 14,400 pages, up from 14,021. All 600 shop visits across the four runs counted.
 
+### Find a phrase before reading the faces
+
+For `o:"~ enters tapped"`, [look up](../../drizzle/20261213190608_rules_text_lookup/migration.sql) the words after the tilde before checking each face. Replacing a card's own name with `~` leaves those words intact. A printing can still have "enters" and "tapped" on different faces. Only the original test on one face can decide the match. Keep that test alone for patterns, minus signs, negated terms, a narrow name and phrases without three consecutive ASCII letters or digits.
+
+On Dec 13, 2026, five alternating pairs with parallel query workers off gave median times of 280 to 56 ms for `o:"~ enters tapped"` and 295 to 81 ms for `o:"draw a card"`. The index took 24 MiB for 111,114 printings. Rewriting 6,000 catalog rows on the development machine rose from 1.83 to 2.08 seconds including flushing the pending entries. The index adds no work to a stock-only write.
+
+At 240 searches a second with both readers frozen, Postgres turned away 176 of 28,800 searches, down from 924. We ran four 30-second trials per version, switching the order halfway through. All returned pages matched the reference and all 1,200 shop links counted.
+
 ## When neither reader replies
 
 An open connection can outlive a working reader. In the [two-reader rehearsal](../agents/server.md#check-the-rush-with-both-readers-frozen), pausing both services left the first searches waiting about 2.5 seconds before trying Postgres. Only 288 of 2,400 searches finished. Disconnecting both had let all 2,400 finish.

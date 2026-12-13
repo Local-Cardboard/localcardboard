@@ -1,0 +1,1 @@
+CREATE INDEX "card_printing_rules_text_idx" ON "card_printing" USING gin ((coalesce(("face_oracle_text")[1], '') || ' ' || coalesce(("face_oracle_text")[2], '') || ' ' || coalesce(("face_oracle_text")[3], '') || ' ' || coalesce(("face_oracle_text")[4], '') || ' ' || coalesce(("face_oracle_text")[5], '')) gin_trgm_ops);

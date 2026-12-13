@@ -7,7 +7,7 @@ import {
   marksAsRead,
   nameLettersAsRead,
 } from "@/db/fold";
-import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
+import { cardKeyword, cardPrinting, cardType, indexedRulesText } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { hasType, textValue, typesFoundBy } from "./sql-helpers";
 import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
@@ -45,8 +45,16 @@ function typeCondition(term: Term, { narrowedByName }: SearchContext): SQL {
 
 // `o:` and `fo:` match inside one face's rules text, `o:` without reminder text and `fo:`
 // with it, so a pattern can't run from one face into the other.
-function rulesTextCondition(term: Term): SQL {
-  return someFaceMatches(rulesTextFaces(term), term);
+function rulesTextCondition(term: Term, { narrowedByName }: SearchContext): SQL {
+  const matches = someFaceMatches(rulesTextFaces(term), term);
+  if (narrowedByName || term.negated || term.word !== "o" || term.form === "regex") return matches;
+  const { value, minus } = textValue(term);
+  if (minus) return matches;
+  const literal = literalText(value)
+    ?.split("~")
+    .find((piece) => /[a-z0-9]{3}/i.test(piece));
+  if (!literal) return matches;
+  return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${likeEscaped(literal)}%`} AND ${matches})`;
 }
 
 // A value holding ~ reads the text with the card itself written ~ (the schema's
@@ -86,6 +94,11 @@ function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
     ELSE EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match}) END)`;
 }
 
+function literalText(value: string): string | null {
+  const typed = escapesAsRead(value);
+  return typed === null ? null : typed.replace(/\s+/g, " ");
+}
+
 // A pattern runs over the text as written. A word or phrase matches inside it, whatever
 // its capitals, a run of spaces counting as one, with its escapes read after its marks
 // (escapesAsRead): o:dr\aw is o:draw.
@@ -93,9 +106,9 @@ function textMatches(text: SQLWrapper, term: Term): SQL {
   const { value, minus } = textValue(term);
   const searched = minus ? sql`replace(${text}, '−', '-')` : text;
   if (term.form === "regex") return sql`${searched} ~ ${value}`;
-  const typed = escapesAsRead(value);
+  const typed = literalText(value);
   if (typed === null) return sql`false`;
-  const inside = `%${likeEscaped(typed.replace(/\s+/g, " "))}%`;
+  const inside = `%${likeEscaped(typed)}%`;
   return sql`${searched} ILIKE ${inside}`;
 }
 
