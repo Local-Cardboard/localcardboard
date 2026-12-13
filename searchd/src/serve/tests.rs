@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::UnixDatagram;
 use std::thread;
 
 use serde_json::{Value, json};
@@ -571,16 +572,12 @@ fn refuses_a_socket_path_too_long_to_connect_to() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-#[test]
-fn keeps_a_listener_at_a_socket_path_too_long_to_connect_to() {
+/// Starts a daemon on `socket` and asserts it refuses, leaving the socket file in place.
+fn refuses_to_take(socket: &Path) {
     let dir = TempDir::new();
     let snapshot = dir.join("s.bin");
     empty_snapshot(&snapshot, 5);
-    let socket = socket_path(&dir, 108, "search.sock");
-    let short = dir.join("s");
-    let listener = UnixListener::bind(&short).unwrap();
-    fs::rename(&short, &socket).unwrap();
-    let placed = fs::metadata(&socket).unwrap().ino();
+    let placed = fs::metadata(socket).unwrap().ino();
     let started = serve(Options {
         idle_exit: Duration::from_millis(300),
         ..options(&snapshot, socket.to_str().unwrap().to_string())
@@ -589,11 +586,44 @@ fn keeps_a_listener_at_a_socket_path_too_long_to_connect_to() {
         started.is_err(),
         "a second daemon took the socket: {started:?}"
     );
-    assert_eq!(fs::metadata(&socket).unwrap().ino(), placed);
+    assert_eq!(fs::metadata(socket).unwrap().ino(), placed);
+}
+
+#[test]
+fn keeps_a_listener_at_a_socket_path_too_long_to_connect_to() {
+    let dir = TempDir::new();
+    let socket = socket_path(&dir, 108, "search.sock");
+    let short = dir.join("s");
+    let listener = UnixListener::bind(&short).unwrap();
+    fs::rename(&short, &socket).unwrap();
+    refuses_to_take(&socket);
     assert_eq!(names_in(socket.parent().unwrap()), ["search.sock"]);
     fs::rename(&socket, &short).unwrap();
     let _client = UnixStream::connect(&short).unwrap();
     listener.accept().unwrap();
+}
+
+#[test]
+fn keeps_a_listener_it_may_not_connect_to() {
+    let dir = TempDir::new();
+    let socket = dir.join("lcb.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o000)).unwrap();
+    refuses_to_take(&socket);
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    let _client = UnixStream::connect(&socket).unwrap();
+    listener.accept().unwrap();
+}
+
+#[test]
+fn keeps_a_datagram_socket_at_its_path() {
+    let dir = TempDir::new();
+    let socket = dir.join("lcb.sock");
+    let other = UnixDatagram::bind(&socket).unwrap();
+    refuses_to_take(&socket);
+    let sender = UnixDatagram::unbound().unwrap();
+    sender.send_to(b"x", &socket).unwrap();
+    assert_eq!(other.recv(&mut [0; 1]).unwrap(), 1);
 }
 
 #[test]
