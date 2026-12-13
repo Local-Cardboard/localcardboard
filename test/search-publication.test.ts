@@ -153,6 +153,71 @@ describe.skipIf(daemonAvailability.skip)(
         expect((await running.ask({ op: "ping" })).generation).toBe(after.generation);
       });
 
+      it("keeps a standby on the installed file for stock and full builds, and repairs it on idle", async () => {
+        const standby = await startSearchDaemon(running.binary, "lcb-standby-");
+        try {
+          await standby.ask({ op: "reload", path: running.snapshot });
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+          const stock = JSON.parse((await publish()).stdout);
+          expect(stock.refresh).toBe("stock");
+          expect((await standby.ask({ op: "ping" })).generation).toBe(stock.generation);
+          await database.db.execute(
+            sql`UPDATE search_publication SET revision = 9, full_revision = 9`,
+          );
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
+          const full = JSON.parse((await publish()).stdout);
+          expect(full.refresh).toBe("full");
+          expect((await standby.ask({ op: "ping" })).generation).toBe(stock.generation);
+          vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({ status: "idle" });
+          expect((await standby.ask({ op: "ping" })).generation).toBe(full.generation);
+          vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+          expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+          expect(await suggest(database.db, "sol ring")).toMatchObject({
+            mode: "name",
+            names: expect.arrayContaining([expect.objectContaining({ name: "Sol Ring" })]),
+          });
+        } finally {
+          await standby.stop();
+        }
+      });
+
+      it("publishes through the standby when the primary is down", async () => {
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_SOCKET", absent);
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", running.socket);
+        vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+        const result = await publishImports(running.binary);
+        expect(result).toMatchObject({ revision: "8", refresh: "stock", pending: false });
+        expect((await running.ask({ op: "ping" })).generation).toBe(running.checkedGeneration());
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+      });
+
+      it("leaves a standby on an unrelated file alone when the primary is down", async () => {
+        const other = await startSearchDaemon(running.binary, "lcb-unrelated-");
+        const before = other.checkedGeneration();
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_SOCKET", absent);
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", other.socket);
+        try {
+          await expect(publish("--socket", absent)).rejects.toThrow(/standby/);
+          expect((await other.ask({ op: "ping" })).generation).toBe(before);
+          expect(await state()).toMatchObject([{ revision: "8", published_revision: "7" }]);
+        } finally {
+          await other.stop();
+        }
+      });
+
+      it("warns without undoing the publication or exposing a missing standby address", async () => {
+        const absent = `@absent-${process.pid}`;
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", absent);
+        const { stdout, stderr } = await publish();
+        expect(stderr).toContain("standby");
+        expect(stderr).not.toContain(absent);
+        expect(JSON.parse(stdout)).toMatchObject({ revision: "8", pending: false });
+        expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+      });
+
       it.each(["missing", "damaged", "different"] as const)(
         "builds in full when the base is %s",
         async (base) => {
