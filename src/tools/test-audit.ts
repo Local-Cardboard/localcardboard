@@ -41,6 +41,7 @@ interface StaticMetrics {
 }
 
 interface RuntimeMetrics {
+  timed: boolean;
   durationMs: number;
   testCount: number;
   passedCount: number;
@@ -378,9 +379,10 @@ function runVitestTimings(): {
   }
 }
 
-function printReport(entries: AuditEntry[], totalTests: number): void {
+function printReport(entries: AuditEntry[], totalTests: number | undefined): void {
   const totalLines = entries.reduce((sum, entry) => sum + entry.static.lines, 0);
   const totalMs = entries.reduce((sum, entry) => sum + entry.runtime.durationMs, 0);
+  const timed = entries.filter((entry) => entry.runtime.timed).length;
   const dbFiles = entries.filter((entry) => entry.static.usesDb).length;
   const byVerdict = {
     TRIM: entries.filter((entry) => entry.verdict === "TRIM"),
@@ -388,16 +390,23 @@ function printReport(entries: AuditEntry[], totalTests: number): void {
     KEEP: entries.filter((entry) => entry.verdict === "KEEP"),
   };
 
-  console.log("=== LOCAL CARDBOARD TEST AUDIT (TIMING + STATIC SIGNALS) ===");
-  console.log(
-    `Files: ${entries.length} (${dbFiles} DB) | Tests: ${totalTests} | Lines: ${totalLines} | Sum worker time: ${(totalMs / 1000).toFixed(1)}s`,
-  );
+  console.log("=== LOCAL CARDBOARD TEST AUDIT ===");
+  console.log(`Files: ${entries.length} (${dbFiles} DB) | Lines: ${totalLines}`);
+  if (totalTests === undefined) console.log("Static checks only");
+  else
+    console.log(
+      `Timed ${timed} of ${entries.length} files | Tests: ${totalTests} | Sum worker time: ${(totalMs / 1000).toFixed(1)}s`,
+    );
   for (const [verdict, list] of Object.entries(byVerdict)) {
     const tests = list.reduce((sum, entry) => sum + entry.runtime.testCount, 0);
     const lines = list.reduce((sum, entry) => sum + entry.static.lines, 0);
     const ms = list.reduce((sum, entry) => sum + entry.runtime.durationMs, 0);
+    const timing =
+      totalTests === undefined
+        ? ""
+        : ` | ${String(tests).padStart(4)} tests | ${(ms / 1000).toFixed(1).padStart(5)}s`;
     console.log(
-      `  ${verdict.padEnd(6)}: ${String(list.length).padStart(3)} files | ${String(tests).padStart(4)} tests | ${String(lines).padStart(5)} lines | ${(ms / 1000).toFixed(1).padStart(5)}s`,
+      `  ${verdict.padEnd(6)}: ${String(list.length).padStart(3)} files | ${String(lines).padStart(5)} lines${timing}`,
     );
   }
 
@@ -406,8 +415,10 @@ function printReport(entries: AuditEntry[], totalTests: number): void {
   );
   for (const entry of entries) {
     const dbCol = entry.static.usesDb ? "yes" : "no ";
+    const time = entry.runtime.timed ? `${entry.runtime.durationMs}ms` : "untimed";
+    const tests = entry.runtime.timed ? String(entry.runtime.testCount) : "-";
     console.log(
-      `${String(entry.score).padStart(5)} ${entry.verdict.padEnd(6)} ${String(entry.runtime.durationMs).padStart(6)}ms ${String(entry.runtime.testCount).padStart(5)} ${String(entry.static.lines).padStart(5)} ${dbCol} ${entry.file.padEnd(39)} ${entry.reasons.join("; ")}`,
+      `${String(entry.score).padStart(5)} ${entry.verdict.padEnd(6)} ${time.padStart(8)} ${tests.padStart(5)} ${String(entry.static.lines).padStart(5)} ${dbCol} ${entry.file.padEnd(39)} ${entry.reasons.join("; ")}`,
     );
   }
 
@@ -495,6 +506,7 @@ try {
         }
       }
       runtimeByFile.set(rel, {
+        timed: true,
         durationMs,
         testCount: assertions.length,
         passedCount,
@@ -526,6 +538,7 @@ try {
   }
 
   const emptyRuntime: RuntimeMetrics = {
+    timed: false,
     durationMs: 0,
     testCount: 0,
     passedCount: 0,
@@ -546,7 +559,7 @@ try {
       JSON.stringify({ totalFiles: entries.length, totalTests, failures, entries }, null, 2),
     );
   }
-  printReport(entries, totalTests);
+  printReport(entries, vitestReport?.numTotalTests);
 
   if (failures.length > 0) {
     const lines = failures.map((failure) => `  ${failure}`);

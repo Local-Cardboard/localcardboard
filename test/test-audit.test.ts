@@ -19,7 +19,7 @@ it("checks all three paths", () => {
   hook: `import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
 it("refuses a push with a broken example", () => {
-  expect(spawnSync("git", ["push"]).status).toBe(1);
+  expect(spawnSync("git", ["diff", "--exit-code"]).status).toBe(1);
   expect(spawnSync("git", ["status"]).status).toBe(0);
 });
 `,
@@ -57,23 +57,7 @@ beforeAll(() => {
 
 afterAll(() => rmSync(checkout, { recursive: true, force: true }));
 
-interface Outcome {
-  title: string;
-  fullName: string;
-  status: string;
-  duration?: number;
-}
-
-interface FileResult {
-  name: string;
-  status: "passed" | "failed";
-  message: string;
-  startTime: number;
-  endTime: number;
-  assertionResults: Outcome[];
-}
-
-const outcome = (title: string, status = "passed", duration = 1): Outcome => ({
+const outcome = (title: string, status = "passed", duration = 1) => ({
   title,
   fullName: title,
   status,
@@ -82,15 +66,15 @@ const outcome = (title: string, status = "passed", duration = 1): Outcome => ({
 
 function fileResult(
   name: string,
-  status: FileResult["status"],
+  status: "passed" | "failed",
   message: string,
-  assertionResults: Outcome[],
+  assertionResults: ReturnType<typeof outcome>[],
   ms = 2,
-): FileResult {
+) {
   return { name, status, message, startTime: 1_000, endTime: 1_000 + ms, assertionResults };
 }
 
-function vitestReport(testResults: FileResult[]) {
+function vitestReport(testResults: ReturnType<typeof fileResult>[]) {
   const tests = testResults.flatMap((result) => result.assertionResults);
   const numFailedTests = tests.filter((test) => test.status === "failed").length;
   const numFailedTestSuites = testResults.filter((result) => result.status === "failed").length;
@@ -104,8 +88,11 @@ function vitestReport(testResults: FileResult[]) {
 }
 
 function audit(...args: string[]) {
-  const run = spawnSync(process.execPath, [TOOL, ...args], { cwd: checkout, encoding: "utf8" });
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
+  return spawnSync(process.execPath, [TOOL, ...args], {
+    cwd: checkout,
+    encoding: "utf8",
+    env: { ...process.env, NODE_COMPILE_CACHE: join(checkout, "cache") },
+  });
 }
 
 function auditReport(report: string | object) {
@@ -121,7 +108,7 @@ interface AuditJson {
     verdict: string;
     reasons: string[];
     static: { repoScanSignals: number };
-    runtime: { durationMs: number; testCount: number };
+    runtime: { timed: boolean; durationMs: number; testCount: number };
   }[];
 }
 
@@ -226,8 +213,14 @@ describe("a saved Vitest report", () => {
     expect(run.stderr).toBe("");
     expect(auditJson().failures).toEqual([]);
     const runtime = (file: string) => auditEntry(file).runtime;
-    expect(runtime("test/one.test.ts")).toMatchObject({ durationMs: 1_500, testCount: 1 });
-    expect(runtime("test/two.test.ts")).toMatchObject({ durationMs: 0, testCount: 0 });
+    expect(runtime("test/one.test.ts")).toMatchObject({
+      timed: true,
+      durationMs: 1_500,
+      testCount: 1,
+    });
+    expect(runtime("test/two.test.ts").timed).toBe(false);
+    expect(run.stdout).toContain("Timed 1 of 6 files");
+    expect(run.stdout).toMatch(/untimed\s+-\s+\d+\s+no\s+test\/two\.test\.ts/);
   });
 });
 
@@ -283,6 +276,7 @@ it("scores the test files without timings", () => {
   const run = audit("--static-only");
 
   expect(run.status).toBe(0);
+  expect(run.stdout).toContain("Static checks only");
   expect(run.stdout).toContain("test/one.test.ts");
   expect(run.stdout).toContain("test/two.test.ts");
 });
