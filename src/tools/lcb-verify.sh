@@ -758,11 +758,10 @@ launch | doctor | run | search | sql | daemon | web | cleanup)
   "$command" "$@"
   ;;
 env)
-  if uses_daemon; then
-    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET=$SOCKET LCB_SEARCH_SNAPSHOT=$SNAPSHOT"
-  else
-    say "export PGHOST=$PGHOST DATABASE_URL=$URL LCB_SEARCH_SOCKET= LCB_SEARCH_SNAPSHOT="
-  fi
+  app_env
+  printf 'export PGHOST=%q\n' "$PGHOST"
+  if [ -n "${PGPORT+set}" ]; then printf 'export PGPORT=%q\n' "$PGPORT"; else say "unset PGPORT"; fi
+  for pair in "${APP_ENV[@]}"; do printf 'export %s=%q\n' "${pair%%=*}" "${pair#*=}"; done
   ;;
 *)
   cat <<'EOF'

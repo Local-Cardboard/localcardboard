@@ -59,7 +59,7 @@ Expect the same two waiting sessions before and after the 302 to `https://boardw
 
 ```sh
 BASE=$($V doctor | awk '/^prod site / {print $3}')
-RUN=$($V doctor | awk '/^run folder / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
 $V sql clicks 'SELECT count(*) FROM shop_click'
 $V run go-locks -- env BASE="$BASE" FIREFOX="$FIREFOX" bash -c 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1' <<'SQL'
 BEGIN;

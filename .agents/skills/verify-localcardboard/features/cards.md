@@ -69,7 +69,7 @@ Compare the two counts with `countedShops` and `shopsWithArrivals`. Expect `all-
 Run this last on a copy with made-up stock only at 2d6 Games. Use the [shop list](shops.md) to check the coordinates. The small area must contain only that shop.
 
 ```sh
-RUN=$($V doctor | awk '/^run folder / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
 NEAR='place=36.061585,-95.89937&miles=0.1'
 $V run one -- curl -qfsS "$BASE/api/shops?$NEAR" | jq '.shops[].slug'
 $V sql remove-lines "DELETE FROM stock_line WHERE shop_id=(SELECT id FROM shop WHERE slug='2d6-games-tulsa')"

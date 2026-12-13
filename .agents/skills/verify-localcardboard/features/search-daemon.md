@@ -46,7 +46,7 @@ Use `$V web prod` for the HTTP checks. Keep the daemon running. Do only the hide
 Run `$V run relist -- env LCB_SEARCH_SNAPSHOT= npm run -s import:shops -- data/shops.json`. Expect exit 1 after the database commit. Run `$V doctor` and keep the pending work in place. A healthy process can still serve an older generation.
 
 ```sh
-RUN=$($V doctor | awk '/^run folder / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
 REVISIONS="SELECT status, search_revision, published_at, revision, published_revision
   FROM import_run CROSS JOIN search_publication WHERE source='shops'
   ORDER BY started_at DESC, import_run.id DESC LIMIT 3"

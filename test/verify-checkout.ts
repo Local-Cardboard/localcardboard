@@ -26,19 +26,21 @@ export function verificationCheckout(commands: Record<string, string>) {
   for (const [name, body] of Object.entries({ git, ...commands })) {
     writeFileSync(join(bin, name), body, { mode: 0o755 });
   }
-  function verify(...args: string[]) {
+  function verifyWith(env: Record<string, string | undefined>, ...args: string[]) {
     const result = spawnSync("bash", [script, ...args], {
       cwd: checkout,
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
-        LCB_VERIFY_HOME: join(root, "runs"),
+        LCB_VERIFY_HOME: join(root, "run's home $(printf wrong) &;"),
         FAKE_PG: pg,
+        ...env,
       },
       encoding: "utf8",
     });
-    return { code: result.status, out: result.stdout + result.stderr };
+    return { code: result.status, out: result.stdout + result.stderr, stdout: result.stdout };
   }
+  const verify = (...args: string[]) => verifyWith({}, ...args);
   const runFolder = /^run folder (.+)$/m.exec(verify("doctor").out)![1]!;
   const state = join(runFolder, "state");
   mkdirSync(runFolder, { recursive: true });
@@ -48,6 +50,7 @@ export function verificationCheckout(commands: Record<string, string>) {
     pg,
     state,
     verify,
+    verifyWith,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 }

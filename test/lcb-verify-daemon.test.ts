@@ -274,3 +274,75 @@ describe("lcb-verify's search daemon socket", () => {
     }, 30_000);
   });
 });
+
+const READ_SETTINGS =
+  'console.log(JSON.stringify(process.env, ["PGHOST","PGPORT","DATABASE_URL","LCB_SEARCH_SOCKET","LCB_SEARCH_SNAPSHOT"]))';
+const HOST = "/srv/.lcb proof/pg's $(printf wrong) & `printf wrong`;";
+
+function shellAfter(output: string) {
+  const shell = spawnSync(
+    "bash",
+    ["-c", 'eval "$1" && node -e "$2"', "bash", output, READ_SETTINGS],
+    {
+      env: {
+        NODE_ENV: "test",
+        PATH: process.env.PATH,
+        PGHOST: "/elsewhere",
+        PGPORT: "6543",
+        DATABASE_URL: "postgresql:///localcardboard",
+        LCB_SEARCH_SOCKET: "/elsewhere/search.sock",
+        LCB_SEARCH_SNAPSHOT: "/elsewhere/search.lcb-snap.bin",
+      },
+      encoding: "utf8",
+    },
+  );
+  expect(shell.status, shell.stderr).toBe(0);
+  return JSON.parse(shell.stdout);
+}
+
+function handedOver(source: Record<string, string | undefined>) {
+  const env = copy.verifyWith(source, "env");
+  expect(env.code, env.out).toBe(0);
+  const command = copy.verifyWith(source, "run", "vars", "--", "node", "-e", READ_SETTINGS);
+  expect(command.code, command.out).toBe(0);
+  const received = shellAfter(env.stdout);
+  expect(received).toEqual(JSON.parse(command.stdout));
+  return received;
+}
+
+describe("lcb-verify env", () => {
+  it.each(["down", "running"])(
+    "hands another shell the run's port and paths while the run's daemon is %s",
+    (status) => {
+      if (status === "down") daemonLeft();
+      else expect(copy.verify("daemon", "start").code).toBe(0);
+      expect(handedOver({ PGHOST: HOST, PGPORT: "5499" })).toMatchObject({
+        PGHOST: HOST,
+        PGPORT: "5499",
+        LCB_SEARCH_SOCKET: socket,
+        LCB_SEARCH_SNAPSHOT: join(dirname(socket), "search.lcb-snap.bin"),
+      });
+    },
+    30_000,
+  );
+
+  it("drops the other shell's port when the run used Postgres's default", () => {
+    const received = handedOver({ PGHOST: "/srv/pg", PGPORT: undefined });
+    expect(received).not.toHaveProperty("PGPORT");
+    expect(received).toMatchObject({ LCB_SEARCH_SOCKET: "", LCB_SEARCH_SNAPSHOT: "" });
+  });
+
+  it("preserves an empty port and a multiline socket directory", () => {
+    const source = { PGHOST: "/srv/québec\nfolder", PGPORT: "" };
+    expect(handedOver(source)).toMatchObject(source);
+  });
+
+  it("prints nothing to evaluate and fails while another daemon answers", async () => {
+    daemonLeft();
+    const other = await anotherDaemon();
+    const env = copy.verifyWith({ PGHOST: HOST, PGPORT: "5499" }, "env");
+    expect(env.code, env.out).toBe(1);
+    expect(env.stdout).toBe("");
+    expect(env.out).toContain(`NOT OURS: pid ${other.pid}`);
+  });
+});
