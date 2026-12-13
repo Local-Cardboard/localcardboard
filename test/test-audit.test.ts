@@ -5,12 +5,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// npm run audit:tests, run on a checkout of these test files and reports shaped like Vitest
-// 5's JSON reporter's. The tool only reads the files; no test here starts Vitest.
 const TOOL = fileURLToPath(new URL("../src/tools/test-audit.ts", import.meta.url));
 const FIXTURES = {
   one: `import { expect, it } from "vitest";\nit("one", () => expect(1).toBe(1));\n`,
   two: `import { expect, it } from "vitest";\nit("two", () => expect(2).toBe(2));\n`,
+  files: `import { existsSync } from "node:fs";
+import { expect, it } from "vitest";
+it("checks all three paths", () => {
+  expect(existsSync("one")).toBe(true);
+  expect(existsSync("two")).toBe(true);
+  expect(existsSync("three")).toBe(true);
+});`,
   hook: `import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
 it("refuses a push with a broken example", () => {
@@ -85,7 +90,6 @@ function fileResult(
   return { name, status, message, startTime: 1_000, endTime: 1_000 + ms, assertionResults };
 }
 
-// The counts and success flag as Vitest works them out: each file is a suite.
 function vitestReport(testResults: FileResult[]) {
   const tests = testResults.flatMap((result) => result.assertionResults);
   const numFailedTests = tests.filter((test) => test.status === "failed").length;
@@ -116,6 +120,7 @@ interface AuditJson {
     file: string;
     verdict: string;
     reasons: string[];
+    static: { repoScanSignals: number };
     runtime: { durationMs: number; testCount: number };
   }[];
 }
@@ -144,6 +149,25 @@ describe("a saved Vitest report", () => {
     expect(run.stderr).toMatch(/failed/);
   });
 
+  it.each(["numFailedTests", "numFailedTestSuites"])(
+    "checks %s even if the report claims success",
+    (counter) => {
+      const file = fileResult(join(checkout, "test/one.test.ts"), "passed", "", [outcome("one")]);
+      const run = auditReport({ ...vitestReport([file]), [counter]: 1 });
+      expect(run.status).toBe(1);
+      expect(run.stderr).toMatch(/failed/i);
+    },
+  );
+
+  it("names a failed test file even if the file summary claims success", () => {
+    const file = fileResult(join(checkout, "test/one.test.ts"), "passed", "", [
+      outcome("one", "failed"),
+    ]);
+    const run = auditReport(vitestReport([file]));
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("test/one.test.ts: 1 failed test");
+  });
+
   it.each([
     ["another checkout", () => join(`${checkout}-sibling`, "test/one.test.ts")],
     ["a test file this checkout lacks", () => join(checkout, "test/gone.test.ts")],
@@ -158,6 +182,24 @@ describe("a saved Vitest report", () => {
 
   it.each([
     ["cut short", () => '{"numTotalTests":1,"testResults":['],
+    ["missing its only result", () => ({ ...vitestReport([]), numTotalTests: 1, success: true })],
+    [
+      "counting the same file twice",
+      () => {
+        const file = fileResult(join(checkout, "test/one.test.ts"), "passed", "", [outcome("one")]);
+        return vitestReport([file, file]);
+      },
+    ],
+    [
+      "with a number for a slow test's title",
+      () => {
+        const file = fileResult(join(checkout, "test/one.test.ts"), "passed", "", [
+          outcome("one", "passed", 1_000),
+        ]);
+        const assertionResults = [{ ...file.assertionResults[0], fullName: 1 }];
+        return { ...vitestReport([file]), testResults: [{ ...file, assertionResults }] };
+      },
+    ],
     [
       "with a file that has no end time",
       () => {
@@ -211,10 +253,16 @@ describe("the audit's advice", () => {
 
   const entry = (file: string) => entries.find((candidate) => candidate.file === file)!;
 
+  it("counts filesystem calls without assuming the test scans the repository", () => {
+    const files = entry("test/files.test.ts");
+    expect(files.static.repoScanSignals).toBe(3);
+    expect(files.verdict).toBe("KEEP");
+  });
+
   it.each([
     ["runs commands", "test/hook.test.ts"],
     ["tests a tool by running it", "test/tool.test.ts"],
-  ])("flags a slow file that %s for its cost, not for deletion", (_, file) => {
+  ])("flags the measured cost of a slow file that %s", (_, file) => {
     expect(entry(file).verdict).not.toBe("PURGE");
     expect(entry(file).reasons).toContain("subprocess-heavy(2 calls, 1500ms)");
   });
