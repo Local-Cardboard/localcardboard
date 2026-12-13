@@ -51,6 +51,16 @@ On the two-CPU rehearsal server we opened 4, 8, 16, 24, 32 and 48 different card
 
 A sustained flood still fills the line. In two 12-second runs at 75 offers plus 32 other card opens per second, 2,568 of 2,568 finished, up from 2,545. At 140 offers plus the same 32 opens, 3,306 of 4,128 finished, up from 3,102. With the longer line, some players waited about half a second in that flood. All 360 shop visits in the three load steps counted on each version. The searches, shop lists and short deck checks also worked.
 
+## Reusing plans for deck and card reads
+
+Postgres can reuse the plan for a [deck check](../../src/lib/deck/check.ts) or a [card page](../../src/db/card-page.ts). Each request still reads the current rows. A price check can contain a whole search, so two different filters can require different plans. Keep a plan only when the same statement comes up twice in a row among eligible statements. Limit these offer plans to 12 per site process and 24 KiB of SQL each. Use ordinary reads for other offers.
+
+Preparing every price lookup grew one Postgres session from 2.24 to 115.67 MiB over 140 different colour filters. With the limits, the same run ended at 3.86 MiB with no offer plans. A separate run repeating each of 64 filters seven times kept 12 plans and ended at 19.58 MiB.
+
+We ran the builds in both orders on the two-CPU rehearsal server with synthetic stock. Each 12-second round requested 140 offers, 16 card pages and 16 printings per second for Lightning Bolt. We also sent 120 searches, 12 short deck checks, five shop visits and two shop lists per second. Preparing repeated reads took the card answers from 3,455 to 4,128 of 4,128. All 120 visits counted on each build. Different cards and less frequent searches may see smaller gains.
+
+With the same two builds we sent 100 checks per second for the 16-entry deck and 60 for the 300-entry deck in separate 20-second rounds. All 4,000 short checks passed on each version. The two medians fell from 12.7 and 12.5 ms to 4.3 ms each. On the 300-entry deck, 2,377 of 2,400 checks finished, up from 1,998. The other 23 got `busy`. Each build counted all 160 shop visits.
+
 ## Searches
 
 The [HTTP route](../../src/db/search/search-endpoint.ts) allows 24 searches at once in a site process. When Postgres is answering even one search, new arrivals see a limit of four. Two connections can run the queries and one more pair can wait. The command line has no queue.
