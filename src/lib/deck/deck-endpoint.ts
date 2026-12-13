@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isDistance, isOnEarth } from "@/db/geography";
 import type { Db } from "@/db/query";
+import { RequestLine } from "@/db/request-line";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
 import {
   getMoxfieldDeck,
@@ -9,7 +10,7 @@ import {
 } from "@/lib/moxfield/deck";
 import { describeProblem } from "@/lib/parse";
 import type { Answer } from "@/lib/request-log";
-import { checkDeck, type DeckCheck } from "./check";
+import { checkDeck, DECK_TIME_LIMIT_MS, type DeckCheck } from "./check";
 import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
@@ -20,45 +21,50 @@ const CLIENT_LEFT = 499;
 // even during a full snapshot build on the rehearsal server (decision 164).
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
+const MAX_WAIT_MS = 75;
+const MAX_WAITING = 4;
 
-const KEY = Symbol.for("localcardboard.deckSlots");
+const KEY = Symbol.for("localcardboard.deckRequests");
 interface Slots {
-  taken: number;
+  line: RequestLine;
   byClient: Map<string, number>;
 }
 type WithSlots = typeof globalThis & { [KEY]?: Slots };
 
 function processWideSlots(): Slots {
   const holder = globalThis as WithSlots;
-  holder[KEY] ??= { taken: 0, byClient: new Map() };
+  holder[KEY] ??= { line: new RequestLine(MAX_WAITING), byClient: new Map() };
   return holder[KEY];
 }
 
-function full(slots: Slots, client: string | undefined) {
-  return (
-    slots.taken >= SLOTS ||
-    (client !== undefined && (slots.byClient.get(client) ?? 0) >= SLOTS_PER_CLIENT)
-  );
-}
+function deckAccess(client: string | undefined, signal: AbortSignal, budget = DECK_TIME_LIMIT_MS) {
+  const { line, byClient } = processWideSlots();
+  const clientFull = () => client !== undefined && (byClient.get(client) ?? 0) >= SLOTS_PER_CLIENT;
+  let waited = 0;
 
-async function checkInSlot(
-  slots: Slots,
-  client: string | undefined,
-  ...asked: Parameters<typeof checkDeck>
-): Promise<DeckCheck | "busy"> {
-  if (full(slots, client)) return "busy";
-  slots.taken++;
-  if (client !== undefined) slots.byClient.set(client, (slots.byClient.get(client) ?? 0) + 1);
-  try {
-    return await checkDeck(...asked);
-  } finally {
-    slots.taken--;
-    if (client !== undefined) {
-      const left = slots.byClient.get(client)! - 1;
-      if (left === 0) slots.byClient.delete(client);
-      else slots.byClient.set(client, left);
+  async function inSlot<T>(work: (timeLeftMs: number) => T | Promise<T>): Promise<T | undefined> {
+    if (clientFull()) return;
+    if (client !== undefined) byClient.set(client, (byClient.get(client) ?? 0) + 1);
+    let admitted = line.take(SLOTS);
+    try {
+      if (!admitted) {
+        const start = performance.now();
+        admitted = await line.wait(signal, start + Math.min(budget, MAX_WAIT_MS) - waited);
+        if (!admitted) return;
+        waited += performance.now() - start;
+      }
+      return await work(budget - waited);
+    } finally {
+      if (admitted) line.release(SLOTS);
+      if (client !== undefined) {
+        const left = byClient.get(client)! - 1;
+        if (left === 0) byClient.delete(client);
+        else byClient.set(client, left);
+      }
     }
   }
+
+  return { clientFull, mustWait: line.full(SLOTS), inSlot };
 }
 
 const deckRequest = z.strictObject({
@@ -202,8 +208,9 @@ export async function answerDeck(
   }
   // A full line answers busy before the body is read. Reading and parsing a long paste
   // takes the site's one thread, which the shop link needs too (decision 164).
-  const slots = processWideSlots();
-  if (full(slots, client)) return busyAnswer();
+  const access = deckAccess(client, request.signal, timeLimitMs);
+  if (access.clientFull()) return busyAnswer();
+  if (access.mustWait && !(await access.inSlot(() => true))) return busyAnswer();
   const body = await readJsonBody(request);
   if (body.kind === "left") {
     // 499 is the status nginx logs for a client that closed its request. It is
@@ -237,13 +244,15 @@ export async function answerDeck(
     return badRequest("The deck check's body holds either a list or a link");
   }
   const include = new Set(asked.data.include);
-  const check = await checkInSlot(slots, client, dbFor("deck"), deck, {
-    include,
-    mode,
-    area,
-    timeLimitMs,
-  });
-  if (check === "busy") return busyAnswer();
+  const check = await access.inSlot((timeLeftMs) =>
+    checkDeck(dbFor("deck"), deck, {
+      include,
+      mode,
+      area,
+      timeLimitMs: timeLeftMs,
+    }),
+  );
+  if (!check) return busyAnswer();
   if (!check.ok) {
     const message = "The deck check took longer than its time limit";
     return answer(503, { refusal: check.refusal, message }, true);

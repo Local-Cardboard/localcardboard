@@ -823,7 +823,7 @@ describe("POST /api/deck with checks in progress", () => {
     const { free } = await holdSlots(SLOTS);
     const cancel = new AbortController();
     const paste = request(json({ list: LIST }));
-    const queue = Array.from({ length: 8 }, () => {
+    const queue = Array.from({ length: 4 }, () => {
       const asked = new Request(paste.clone(), { signal: cancel.signal });
       return { asked, result: answerDeck(() => database.db, asked) };
     });
