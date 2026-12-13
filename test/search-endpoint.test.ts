@@ -44,11 +44,16 @@ afterAll(async () => {
 
 type Params = Record<string, string>;
 
-const searchRequest = (params: Params | string) =>
-  new Request(`http://127.0.0.1/api/search?${new URLSearchParams(params)}`);
+const searchRequest = (params: Params | string, signal?: AbortSignal) =>
+  new Request(`http://127.0.0.1/api/search?${new URLSearchParams(params)}`, { signal });
 
-async function get(params: Params | string, db: Db = database.db, timeLimitMs?: number) {
-  const { response, late } = await answerSearch(db, searchRequest(params), timeLimitMs);
+async function get(
+  params: Params | string,
+  db: Db = database.db,
+  timeLimitMs?: number,
+  signal?: AbortSignal,
+) {
+  const { response, late } = await answerSearch(db, searchRequest(params, signal), timeLimitMs);
   return {
     status: response.status,
     caching: response.headers.get("Cache-Control"),
@@ -366,7 +371,10 @@ describe("players waiting for the same search", () => {
   };
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-  async function together(read: (ms: number) => Promise<engine.SearchResult>) {
+  async function together(
+    read: (ms: number) => Promise<engine.SearchResult>,
+    { firstSignal, alone = false }: { firstSignal?: AbortSignal; alone?: boolean } = {},
+  ) {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
@@ -380,17 +388,16 @@ describe("players waiting for the same search", () => {
         return empty;
       });
     try {
-      const ask = (q: string) =>
-        get({ q }, database.db, 1_000).then(({ body, late }) => ({
+      const ask = (q: string, signal?: AbortSignal) =>
+        get({ q }, database.db, 1_000, signal).then(({ body, late }) => ({
           body,
           late,
           at: performance.now(),
         }));
       const held = Array.from({ length: 4 }, () => ask("held"));
-      const first = ask("bolt");
+      const first = ask("bolt", firstSignal);
       await vi.advanceTimersByTimeAsync(300);
-      const next = ask("bolt");
-      const replies = Promise.allSettled([first, next]);
+      const replies = Promise.allSettled(alone ? [first] : [first, ask("bolt")]);
       await vi.advanceTimersByTimeAsync(50);
       const leaving = searchRequest({ q: "bolt" });
       const cancel = new AbortController();
@@ -437,6 +444,38 @@ describe("players waiting for the same search", () => {
     expect(read).toHaveBeenLastCalledWith(700);
     for (const answer of answers)
       expect(answer).toMatchObject({ status: "fulfilled", value: { body: { ok: true } } });
+  });
+
+  it("retries only if another player needs the page after the first player leaves", async () => {
+    for (const alone of [true, false]) {
+      const leaving = new AbortController();
+      const lost = Object.assign(new Error("lost connection"), { code: "EPIPE" });
+      const read = vi
+        .fn(async () => empty)
+        .mockImplementationOnce(async () => {
+          leaving.abort();
+          throw lost;
+        });
+      const answers = await together(read, { firstSignal: leaving.signal, alone });
+      if (alone) {
+        expect(read).toHaveBeenCalledOnce();
+        expect(answers).toEqual([{ status: "rejected", reason: lost }]);
+      } else {
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(answers[1]).toMatchObject({ status: "fulfilled", value: { body: { ok: true } } });
+      }
+    }
+  });
+
+  it("gives up when the connection drops at the last player's time limit", async () => {
+    const lost = Object.assign(new Error("lost connection"), { code: "ECONNRESET" });
+    const read = vi.fn(async (ms: number) => {
+      await delay(ms);
+      throw lost;
+    });
+    const answers = await together(read);
+    expect(read).toHaveBeenCalledOnce();
+    expect(answers[1]).toEqual({ status: "rejected", reason: lost });
   });
 
   it.each([
