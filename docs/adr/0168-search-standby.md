@@ -53,13 +53,21 @@ On the two-CPU box with both readers disconnected, the two runs with 1,800 diffe
 
 ### Look up lands and tagged cards once
 
-The [land lists](../../src/db/search/is-words.ts) use the exact-name index to find possible matches. Only a whole name spelled as listed qualifies. Then we look up every printing of each matching card, including reversible ones. A printing with no shared oracle ID goes by its own ID, so excluding a land list still keeps unrelated reversible cards.
+The [land lists](../../src/db/search/is-words.ts) use the exact-name index to find possible matches. Only a whole name spelled as listed qualifies. Then we look up every printing of each matching card, including reversible ones. A printing with no shared oracle ID goes by its own ID, so excluding a land list still keeps unrelated reversible cards. The [stock lookup for a deck](../../src/db/stock.ts) uses this same ID check.
 
 For a [function tag](../../src/db/search/tags.ts), Postgres can build a list of matching card IDs once. A direct join could walk the same tags for each printing. Checking each ID against an array helped small tags but made excluding a large tag slower.
 
 On Dec 13, 2026, we alternated seven pairs on a copy with 111,114 printings. The median query for `is:fetchland` took 8.6 ms, down from 195 ms. For `otag:removal or otag:death-trigger` it took 225 ms, down from 4,485 ms. An exact name that already narrowed the search, `is:fetchland !Flooded`, went from 2.4 to 3.1 ms.
 
-With both readers frozen on the two-CPU box, we mixed three names for every search using one of eight filters. At 150 searches a second for 24 seconds, the two runs before this change took 2.06 and 2.26 seconds at the median. The two runs in between took 1.70 and 1.73 seconds and finished all 7,200 searches. In a separate 30-second trial at 210 a second, 31 of 6,300 searches still got a busy reply.
+With both readers frozen on the two-CPU box, we mixed three names for every search using one of eight filters. At 150 searches a second for 24 seconds, the two runs before this change took 1.99 and 2.27 seconds at the median. The two runs in between took 1.65 and 1.78 seconds. All 14,400 answers matched and all 480 visits counted. These runs used the separate deadlines for waiting players. In an earlier 30-second trial at 210 a second, 31 of 6,300 searches still got a busy reply.
+
+### Read the rules of cards that give themselves a type
+
+A search for `t:rogue` must find Tajuru Paragon. Its type line says Elf. Its text also makes it a Rogue. The [new index](../../drizzle/20261213183541_given_types/migration.sql) lists printings whose rules on any face might give them a type. [The full check](../../src/db/search/sql-helpers.ts) still rejects a type given only under a condition. The index held nine of 111,114 printings and took 16 KiB in the rehearsal.
+
+On Dec 13, 2026, seven alternating pairs on the development machine put the median query for `t:elf` at 32 ms, down from 165. A search by both name and type slowed down when Postgres checked all the cards of that type first. For a name that already narrows the search, use the type test on those matches. Across 40 combinations, the biggest remaining increase at the median was under 1 ms.
+
+With both readers frozen, the box served 6,300 of 6,300 searches at 210 a second, with 150 visits counted. At 240 a second, 193 of 7,200 got a busy answer. The durations, mix of searches and other work on the machine matter. These runs lasted 30 seconds and used three names for each filter.
 
 ## When neither reader replies
 

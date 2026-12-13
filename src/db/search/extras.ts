@@ -122,22 +122,16 @@ const SET_WORDS: Record<ExtrasSetTerm["kind"], (term: Term) => SQL> = {
 // A set word's term, which shows extras when a set it names has an extra printing.
 export type ExtrasSetTerm = { kind: "s" | "b" | "g"; term: Term };
 
-function requiresNameFragment(part: Part): boolean {
-  if (part.negated) return false;
-  if (part.type === "group") return part.join === "and" && part.parts.some(requiresNameFragment);
-  return part.word === "name" && part.form !== "regex" && /[a-z0-9]{4}/i.test(part.value);
-}
-
 const extraByName = extraPrintingWith(sql`EXISTS (${hasJokePrinting(sql`TRUE`)})`);
 
 // The condition that leaves extras out of the part's results, unless the part names
 // them. One term that names them anywhere shows them for the whole search, as on
 // Scryfall (t:pest (t:token or t:creature) finds the playtest Pest too).
-export function extrasCondition(part: Part): SQL {
+export function extrasCondition(part: Part, narrowedByName: boolean): SQL {
   const check = extrasCheck(part);
   if (check === true) return sql`true`;
   const shows = check.map(({ kind, term }) => SET_WORDS[kind](term));
-  const extra = requiresNameFragment(part) ? extraByName : extraPrinting;
+  const extra = narrowedByName ? extraByName : extraPrinting;
   const shown = [sql`NOT ${extra}`, ...shows];
   return sql`(${sql.join(shown, sql` OR `)})`;
 }

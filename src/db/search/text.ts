@@ -10,7 +10,7 @@ import {
 import { cardKeyword, cardPrinting, cardType } from "@/db/schema";
 import type { Term } from "@/lib/search/reader";
 import { hasType, textValue, typesFoundBy } from "./sql-helpers";
-import type { ValueCheck, WordGroup } from "./word-group";
+import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
 
 // The type line and text words, as Scryfall matches them (research note §1.3, §2 and §6).
 // Each test is "some face matches", never "every face": the engine's NOT around it then
@@ -30,7 +30,7 @@ export const textWords: WordGroup = {
 // or phrase that names a type Scryfall knows matches only that whole type, in the type
 // line or given by the rules text (#101, #102). The known types are Scryfall's type
 // catalogs, which each Scryfall import stores in card_type (decision 58).
-function typeCondition(term: Term): SQL {
+function typeCondition(term: Term, { narrowedByName }: SearchContext): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
   const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
@@ -38,7 +38,9 @@ function typeCondition(term: Term): SQL {
   const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
   const types = typesFoundBy(type);
   const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
-  return sql`(CASE WHEN ${known} THEN ${hasType(types)} ELSE ${inside} END)`;
+  const whole = hasType(types);
+  if (narrowedByName) return sql`(CASE WHEN ${known} THEN ${whole} ELSE ${inside} END)`;
+  return sql`((NOT ${known} AND ${inside}) OR (${known} AND ${whole}))`;
 }
 
 // `o:` and `fo:` match inside one face's rules text, `o:` without reminder text and `fo:`

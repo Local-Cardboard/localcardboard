@@ -278,6 +278,24 @@ describe("t: with a type the card's rules text gives it (#102)", () => {
     expect(await names("t:wizard include:extras")).toEqual([]);
   });
 
+  it("reads a type on the fifth face and drops it when the text changes", async () => {
+    async function writeLastFace(text: string) {
+      const faces = ["Flying", "Vigilance", "Haste", "Trample", text].map((oracle_text, i) => ({
+        name: `Face ${i + 1}`,
+        oracle_text,
+      }));
+      await database.rows(sql`UPDATE card_printing
+        SET data = jsonb_set(data, '{card_faces}', ${JSON.stringify(faces)}::text::jsonb)
+        WHERE name = ${PARAGON}`);
+    }
+    const query = '!"Tajuru Paragon" t:wizard include:extras';
+    await writeLastFace("This creature is also a Wizard.");
+    expect(await names(query)).toEqual([PARAGON]);
+    await writeLastFace("If you control a Rogue, this creature is also a Wizard.");
+    expect(await names(query)).toEqual([]);
+    expect(await names('!"Tajuru Paragon" -t:wizard include:extras')).toEqual([PARAGON]);
+  });
+
   it("gives a type only as a whole type, not to part of a word, a phrase or a pattern", async () => {
     expect(await names("t:rog include:extras")).not.toContain(PARAGON);
     expect(await names(`t:"elf rogue" include:extras`)).not.toContain(PARAGON);

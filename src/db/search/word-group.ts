@@ -53,6 +53,7 @@ export interface CopyCondition {
 export const NEEDS_A_COPY = "needs a copy";
 
 export interface SearchContext {
+  narrowedByName?: boolean;
   hiddenTags: readonly string[];
   area?: Area | undefined;
 }

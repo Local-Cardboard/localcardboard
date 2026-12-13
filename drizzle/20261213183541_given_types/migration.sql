@@ -1,0 +1,1 @@
+CREATE INDEX "card_printing_given_type_idx" ON "card_printing" ("scryfall_id") WHERE (("face_tilde_oracle_text")[1] LIKE '%~ is also a%' OR ("face_tilde_oracle_text")[2] LIKE '%~ is also a%' OR ("face_tilde_oracle_text")[3] LIKE '%~ is also a%' OR ("face_tilde_oracle_text")[4] LIKE '%~ is also a%' OR ("face_tilde_oracle_text")[5] LIKE '%~ is also a%');

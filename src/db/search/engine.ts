@@ -27,7 +27,7 @@ import { copyWords } from "./copy-words";
 import { searchWithDaemon } from "./daemon-search";
 import { extrasCondition } from "./extras";
 import { isWords } from "./is-words";
-import { nameWords, suggestCorrection, type DidYouMean } from "./names";
+import { nameWords, requiresNameFragment, suggestCorrection, type DidYouMean } from "./names";
 import { resultOrder, type ResultOrder } from "./order";
 import { printingNicknameWords } from "./printing-nicknames";
 import { printingWords } from "./printing-words";
@@ -177,9 +177,12 @@ export async function prepareSqlSearch(read: TimedRead, text: string, context: S
     const order = resultOrder(displayOptions.order, displayOptions.direction);
     const preference = displayOptions.prefer ?? order.pick;
 
-    const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter);
-    const printing = condition(filter, "printing", context);
-    const pair = hasCopyWord(filter) ? condition(filter, "pair", context) : undefined;
+    const match = { ...context, narrowedByName: requiresNameFragment(filter) };
+    const extras = displayOptions.extrasShown
+      ? sql`true`
+      : extrasCondition(filter, match.narrowedByName);
+    const printing = condition(filter, "printing", match);
+    const pair = hasCopyWord(filter) ? condition(filter, "pair", match) : undefined;
     return {
       ok: true as const,
       printing,

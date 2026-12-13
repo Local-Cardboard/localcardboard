@@ -1,0 +1,57 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "49b003d2-c604-427a-b719-5fa1142a1162",
+  "prevIds": [
+    "48603b0c-686a-4e67-a94d-06c885a55fc7"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_given_type_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_given_type_idx",
+        "n|idx|public.card_printing_given_type_idx",
+        "e|idx|public.card_printing_given_type_idx",
+        "n|rel|public.card_printing_given_type_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_given_type_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "((\"face_tilde_oracle_text\")[1] LIKE '%~ is also a%' OR (\"face_tilde_oracle_text\")[2] LIKE '%~ is also a%' OR (\"face_tilde_oracle_text\")[3] LIKE '%~ is also a%' OR (\"face_tilde_oracle_text\")[4] LIKE '%~ is also a%' OR (\"face_tilde_oracle_text\")[5] LIKE '%~ is also a%')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}
