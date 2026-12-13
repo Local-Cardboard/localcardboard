@@ -115,7 +115,12 @@ function lookupsOf(entries: readonly WrittenEntry[]): (Lookup & { places: number
 }
 
 export function writtenCards(entries: readonly WrittenEntry[]): SQL {
-  const written = JSON.stringify(lookupsOf(entries));
+  const lookups = lookupsOf(entries);
+  const written = JSON.stringify(lookups);
+  const namesOnly = lookups.every(
+    (entry) => entry.scryfall_id === null && entry.set_code === null && entry.unrebalanced === null,
+  );
+  const checkIdsSetsAndArena = namesOnly ? sql`false` : sql`true`;
   return sql`WITH set_alias AS MATERIALIZED (${setAliases}),
     looked_up AS MATERIALIZED (SELECT entry.places, ${countedCardKey} AS card_key,
       to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
@@ -126,14 +131,14 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
       places integer[], scryfall_id uuid, set_code text, collector_number text, name text,
       unrebalanced text, extras boolean
     )
-    LEFT JOIN LATERAL (${byId}) AS by_id ON true
-    LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON true
-    LEFT JOIN LATERAL (${shownCard}) AS shown_card ON true
-    LEFT JOIN LATERAL (${entrySets}) AS entry_set ON true
-    LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
+    LEFT JOIN LATERAL (${byId}) AS by_id ON ${checkIdsSetsAndArena}
+    LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON ${checkIdsSetsAndArena}
+    LEFT JOIN LATERAL (${shownCard}) AS shown_card ON ${checkIdsSetsAndArena}
+    LEFT JOIN LATERAL (${entrySets}) AS entry_set ON ${checkIdsSetsAndArena}
+    LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON ${checkIdsSetsAndArena}
     LEFT JOIN LATERAL (${byName}) AS by_name ON true
     LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
-    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true)
+    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON ${checkIdsSetsAndArena})
     SELECT place, card_key, by_id, by_digital, shown_name, by_number, by_name,
       by_flavor_name, by_rebalanced_name
     FROM looked_up CROSS JOIN LATERAL unnest(looked_up.places) AS place
