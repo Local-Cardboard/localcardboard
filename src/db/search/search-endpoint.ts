@@ -61,7 +61,7 @@ export async function answerSearch(
   const started = performance.now();
   for (;;) {
     const found = slots.line.take(activeLimit())
-      ? await lookUp(db, asked, started + timeLimitMs)
+      ? await lookUp(db, asked, started + timeLimitMs, request.signal)
       : await waitForSearch(db, asked, request.signal, started, timeLimitMs);
     if (found === "full") continue;
     if (found === "busy") return busyAnswer();
@@ -76,7 +76,7 @@ function lostConnection(error: unknown) {
   );
 }
 
-async function lookUp(db: Db, asked: SearchRequest, deadline: number, shared = false) {
+async function lookUp(db: Db, asked: SearchRequest, deadline: number, soleCaller?: AbortSignal) {
   let postgres = false;
   const read = () =>
     searchWithTimeLimit(db, asked, deadline - performance.now(), () => {
@@ -89,7 +89,7 @@ async function lookUp(db: Db, asked: SearchRequest, deadline: number, shared = f
   try {
     return await read();
   } catch (error) {
-    if (!shared || !lostConnection(error) || performance.now() >= deadline) throw error;
+    if (soleCaller?.aborted || !lostConnection(error) || performance.now() >= deadline) throw error;
     return await read();
   } finally {
     slots.line.release(activeLimit());
@@ -160,7 +160,8 @@ async function waitForSearch(
       caller.deadline,
       ...Array.from(batch.waiting, (other) => other.deadline),
     );
-    batch.read = { deadline, result: lookUp(db, asked, deadline, batch.waiting.size > 0) };
+    const soleCaller = batch.waiting.size === 0 ? signal : undefined;
+    batch.read = { deadline, result: lookUp(db, asked, deadline, soleCaller) };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);
