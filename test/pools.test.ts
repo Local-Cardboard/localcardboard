@@ -244,8 +244,16 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   });
 
   it.each([
-    { pages: ["q=bolt", "q=shock", "q=bolt&page=2", "q=bolt&pageSize=1"] },
     {
+      kind: "more pages than Postgres places",
+      pages: Array.from({ length: 24 }, (_, i) => `q=bolt&page=${i + 1}&pageSize=1`),
+    },
+    {
+      kind: "different queries and page sizes",
+      pages: ["q=bolt", "q=shock", "q=bolt&page=2", "q=bolt&pageSize=1"],
+    },
+    {
+      kind: "different locations and distances",
       pages: [
         "q=bolt",
         "q=bolt&place=0,0&miles=10",
@@ -253,7 +261,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         "q=bolt&place=36.154,-95.9928&miles=1",
       ],
     },
-  ])("does one round of reads for three waiting groups asking for $pages", async ({ pages }) => {
+  ])("does one round of reads for waiting groups with $kind", async ({ pages }) => {
     vi.stubEnv("LCB_SEARCH_SOCKET", `@first-${process.pid}`);
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@second-${process.pid}`);
     vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
