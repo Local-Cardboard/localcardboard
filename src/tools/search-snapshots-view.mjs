@@ -46,6 +46,7 @@ const labels = {
   MintFails: "the random source fails, so the writer stops",
   ReleasesLock: "the writer releases the lock",
   AsksReload: "the writer asks the daemon to reload its path",
+  ReloadNotSent: "the writer cannot connect, so the daemon keeps its snapshot",
   ReloadOpens: "the daemon opens the file at the path it was asked for",
   ReloadFails: "the file doesn't open, so the daemon keeps its snapshot",
   ReloadStores: "the daemon swaps to the file it opened",
