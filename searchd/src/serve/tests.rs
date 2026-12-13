@@ -544,15 +544,17 @@ fn serves_on_a_socket_path_of_107_bytes() {
     let dir = TempDir::new();
     let snapshot = dir.join("s.bin");
     empty_snapshot(&snapshot, 5);
-    let socket = socket_path(&dir, 107, "search.sock");
-    let server = start(options(&snapshot, socket.to_str().unwrap().to_string()));
-    assert_eq!(
-        fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    assert!(pings(&mut connect(&server), 1));
-    stop(server);
-    assert_eq!(names_in(socket.parent().unwrap()), ["search.sock.lock"]);
+    for name in ["search.sock", "s"] {
+        let socket = socket_path(&dir, 107, name);
+        let server = start(options(&snapshot, socket.to_str().unwrap().to_string()));
+        assert_eq!(
+            fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(pings(&mut connect(&server), 1));
+        stop(server);
+        assert_eq!(names_in(socket.parent().unwrap()), [format!("{name}.lock")]);
+    }
 }
 
 #[test]
