@@ -350,7 +350,17 @@ describe("players waiting for the same search", () => {
       await vi.advanceTimersByTimeAsync(300);
       const next = ask("bolt");
       const replies = Promise.allSettled([first, next]);
-      await vi.advanceTimersByTimeAsync(1_100);
+      await vi.advanceTimersByTimeAsync(50);
+      const leaving = searchRequest({ q: "bolt" });
+      const cancel = new AbortController();
+      const gone = answerSearch(
+        database.db,
+        new Request(leaving, { signal: cancel.signal }),
+        1_000,
+      );
+      cancel.abort();
+      expect((await gone).response.status).toBe(503);
+      await vi.advanceTimersByTimeAsync(1_050);
       await Promise.all(held);
       return await replies;
     } finally {
@@ -367,6 +377,7 @@ describe("players waiting for the same search", () => {
     });
     const answers = await together(read);
     expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith(900);
     expect(answers).toMatchObject([
       { status: "fulfilled", value: { at: 1_000, late: true, body: { refusal: "timed-out" } } },
       { status: "fulfilled", value: { at: 1_100, late: false, body: { ok: true } } },
