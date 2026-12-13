@@ -47,11 +47,12 @@ MISSING=00000000-0000-4000-8000-000000000001
 $V run gone -- curl -qsSi "$BASE/api/printings/$MISSING?$AREA"
 $V run alternatives -- curl -qsSi "$CARD?$AREA&printing=$MISSING&pageSize=1"
 $V run bad-cursor -- curl -qsSi "$CARD?$AREA&cursor=no"
+$V run stale-cursor -- curl -qsSi "$CARD?$AREA&cursor=$MISSING"
 $V run bad-size -- curl -qsSi "$CARD?$AREA&pageSize=49"
 $V run incomplete -- curl -qsSi "$CARD?miles=30"
 ```
 
-Expect 404 `not-found` for the printing alone. Expect 409 `printing-unavailable` on the card, with coverage and alternatives but no selected printing. Open the first alternative with `$V run recover -- curl -qfsS "$CARD?$AREA&printing=$ID"`. Expect the original selection. A bad cursor gives 400 `invalid-cursor`. The last two requests give 400 `bad-request`.
+Expect 404 `not-found` for the printing alone. Expect 409 `printing-unavailable` on the card, with coverage and alternatives but no selected printing. Open the first alternative with `$V run recover -- curl -qfsS "$CARD?$AREA&printing=$ID"`. Expect the original selection. Both a malformed cursor and a printing ID missing from this card give 400 `invalid-cursor` with `Cache-Control: no-store`. The last two requests give 400 `bad-request`.
 
 ### Read stock coverage
 

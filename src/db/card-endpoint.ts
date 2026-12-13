@@ -6,6 +6,7 @@ import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
 import { readCardPage, type CardSubject } from "./card-page";
 import { isTimedOut, readsBefore, type Db } from "./query";
+import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
 
 const STATUS = {
@@ -53,9 +54,13 @@ function readQuote(params: URLSearchParams, subject: CardSubject) {
   return { shop, previousPrice, text };
 }
 
-const KEY = Symbol.for("localcardboard.cardSlots");
-const holder = globalThis as typeof globalThis & { [KEY]?: number };
 const SLOTS = 4;
+const MAX_WAITING = 44;
+const MAX_WAIT_MS = 750;
+const MAX_STALL_MS = 200;
+const KEY = Symbol.for("localcardboard.cardRequests");
+const holder = globalThis as typeof globalThis & { [KEY]?: RequestLine };
+const line = (holder[KEY] ??= new RequestLine(MAX_WAITING, MAX_STALL_MS));
 
 export async function answerCard(
   db: Db,
@@ -82,11 +87,15 @@ export async function answerCard(
   }
   const quote = readQuote(params, subject);
   if (quote === null) return answer({ ok: false, refusal: "bad-request" });
-  holder[KEY] ??= 0;
-  if (holder[KEY] >= SLOTS) return answer({ ok: false, refusal: "busy" });
-  holder[KEY]++;
+  const start = performance.now();
+  if (
+    !line.take(SLOTS) &&
+    !(await line.wait(request.signal, start + Math.min(MAX_WAIT_MS, timeLimitMs)))
+  ) {
+    return answer({ ok: false, refusal: "busy" });
+  }
   try {
-    const deadline = performance.now() + timeLimitMs;
+    const deadline = start + timeLimitMs;
     const read = readsBefore(db, deadline, quote && "repeatable read");
     const options = { ...asked, cursor, pageSize: Number(size), now: new Date() };
     if (!quote) return answer(await read((tx) => readCardPage(tx, subject, options)));
@@ -123,6 +132,6 @@ export async function answerCard(
     if (!isTimedOut(error)) throw error;
     return answer({ ok: false, refusal: "timed-out" });
   } finally {
-    holder[KEY]--;
+    line.release(SLOTS);
   }
 }

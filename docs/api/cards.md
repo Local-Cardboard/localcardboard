@@ -122,7 +122,7 @@ Check `ok` before displaying a printing. Each error has `ok: false` and a `refus
 | 409 | `printing-unavailable` | Keep the card open. Ask the player to choose from `printings`. The requested ID may have disappeared or belong to another card. The reply contains no substitute. |
 | 503 | `busy` or `timed-out` | Keep the selection. Wait at least the `Retry-After` delay of one second before retrying. |
 
-The [two routes share one connection](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#card-details). Four requests can be in progress, including waits for that connection. A fifth gets `busy`. The read deadline is one second including the wait. A late read returns `timed-out`.
+The [two routes share one connection](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#card-details). Four requests can be in progress, including waits for that connection. Up to 44 more can wait for a place for up to 750 ms. If the line fills or stops moving for 200 ms, extra requests get `busy`. The one-second deadline includes both waits. A late read returns `timed-out`.
 
 ## Response sizes
 

@@ -45,7 +45,11 @@ The other checks got `busy`. No check timed out. All 640 visits counted. We kept
 
 The [card and printing routes](../api/cards.md) share one connection. Both read a page of summaries, the selected printing and its market prices from one database snapshot. Card details raise the site default from 10 to 11 connections. That adds 32 MiB at the allowance used in the original rehearsal below.
 
-The [card endpoint](../../src/db/card-endpoint.ts) admits four requests across both routes, including the one using Postgres. A fifth gets `busy` immediately. An admitted request has one second including the wait for the connection. Four reads of 250 ms each leave no margin. A request that runs out of time gets `timed-out`. Both responses ask the player to retry after one second. The [pool test](../../test/pools.test.ts) blocks the market price table while a player follows a shop link. The redirect still has its own connection.
+The [card endpoint](../../src/db/card-endpoint.ts) admits four reads across both routes, including the one using Postgres. Another 44 requests can wait in order. They have up to 750 ms to get a place. This leaves 250 ms for the four admitted requests to share. The one-second deadline includes both waits. When no read finishes for 200 ms, let everyone waiting go. A full line, stalled line or expired wait gives `busy`. A late read gives `timed-out`. Both ask for a one-second delay before trying again. Leaving the page frees a waiting place. The [pool test](../../test/pools.test.ts) blocks the market price table and checks that a shop link still counts.
+
+On the two-CPU rehearsal server we opened 4, 8, 16, 24, 32 and 48 different cards together. We asked for pictures, printings, offers and a mix of the three, twice each. We compared every answer with the same request sent alone. With immediate refusal, 193 of 1,056 requests got the right page on the first attempt. A fixed 320 ms wait got 1,016 through. Waiting while the line moved got all 1,056 through. The slowest of 48 different offers together took 569 ms.
+
+A sustained flood still fills the line. In two 12-second runs at 75 offers plus 32 other card opens per second, 2,568 of 2,568 finished, up from 2,545. At 140 offers plus the same 32 opens, 3,306 of 4,128 finished, up from 3,102. With the longer line, some players waited about half a second in that flood. All 360 shop visits in the three load steps counted on each version. The searches, shop lists and short deck checks also worked.
 
 ## Searches
 
