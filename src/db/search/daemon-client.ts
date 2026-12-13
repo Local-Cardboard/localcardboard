@@ -239,15 +239,19 @@ async function readPair<T>(
   attempt: (reader: SearchDaemon) => Promise<T>,
   deadline: number,
 ) {
-  const preferStandby = performance.now() < (preferStandbyUntil.get(primary) ?? 0);
+  const now = performance.now();
+  const retryAt = preferStandbyUntil.get(primary);
+  const preferStandby = retryAt !== undefined && now < retryAt;
+  if (retryAt !== undefined && !preferStandby) {
+    preferStandbyUntil.set(primary, now + TRY_PRIMARY_AGAIN_MS);
+  }
   const first = preferStandby ? standby : primary;
   const second = preferStandby ? primary : standby;
   const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) });
   const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
-  if (reader !== first) {
-    if (reader === standby)
-      preferStandbyUntil.set(primary, performance.now() + TRY_PRIMARY_AGAIN_MS);
-    else preferStandbyUntil.delete(primary);
+  if (reader === primary && retryAt !== undefined) preferStandbyUntil.delete(primary);
+  if (reader === standby && !preferStandby) {
+    preferStandbyUntil.set(primary, performance.now() + TRY_PRIMARY_AGAIN_MS);
   }
   return answer;
 }

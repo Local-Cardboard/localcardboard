@@ -40,6 +40,7 @@ export class DaemonConnection {
     const late = () => new Error(`the search daemon didn't answer in ${Math.round(waitMs)} ms`);
     const socket = await within((this.opening ??= this.open()), waitMs, late);
     if (socket !== this.socket) throw new Error("the search daemon closed the connection");
+    if (socket.writableNeedDrain) throw new Error("the connection to the search daemon is full");
     const leftMs = until - performance.now();
     if (leftMs <= 0) throw late();
     const id = this.nextId++;
