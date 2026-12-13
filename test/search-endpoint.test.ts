@@ -313,6 +313,47 @@ describe("GET /api/search without the database", () => {
   });
 });
 
+describe("a single search that loses its connection", () => {
+  const lost = Object.assign(new Error("lost read"), { code: "ECONNRESET" });
+
+  it("still gives the player the full page, including current shop prices", async () => {
+    const asked = { q: "sol ring", ...TULSA };
+    const expected = await get(asked);
+    const read = vi.spyOn(engine, "searchWithTimeLimit").mockRejectedValueOnce(lost);
+    try {
+      expect(await get(asked)).toEqual(expected);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("stops after a second loss", async () => {
+    const read = vi.spyOn(engine, "searchWithTimeLimit").mockRejectedValue(lost);
+    try {
+      await expect(get({ q: "sol ring" })).rejects.toBe(lost);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("does not start another read for a player who left", async () => {
+    const cancel = new AbortController();
+    const request = new Request(searchRequest({ q: "sol ring" }), { signal: cancel.signal });
+    const read = vi.spyOn(engine, "searchWithTimeLimit").mockImplementationOnce(async () => {
+      cancel.abort();
+      throw lost;
+    });
+    try {
+      await expect(answerSearch(database.db, request)).rejects.toBe(lost);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+});
+
 describe("players waiting for the same search", () => {
   const empty: engine.SearchResult = {
     ok: true,
