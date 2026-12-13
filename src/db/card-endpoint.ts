@@ -5,6 +5,7 @@ import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
 import { readCardPage, type CardSubject } from "./card-page";
+import { offerPlansFor } from "./offer-plans";
 import { isTimedOut, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
@@ -117,6 +118,7 @@ export async function answerCard(
         }
         const { pair, printing, result, extras, preference, warnings } = prepared;
         const offer = {
+          plans: offerPlansFor(db),
           shop: quote.shop,
           previousPrice: quote.previousPrice,
           condition: pair ?? printing,

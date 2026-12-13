@@ -158,16 +158,23 @@ it.runIf(hasRealPostgres)(
     const searches = colours.map((colour) => ({ ...selection, q: `c<=${colour}` }));
     for (const params of searches) await open(params, cards);
     expect(await planCount()).toBe(0);
+
     const large = { ...selection, q: Array(18).fill("t:instant").join(" or ") };
     const offer = (await open(large, cards)).offer;
     expect(offer?.status).toBe("unchanged");
     expect((await open(large, cards)).offer).toEqual(offer);
     expect(await planCount()).toBe(0);
+
     for (const params of searches) {
       const first = await open(params, cards);
       expect((await open(params, cards)).offer).toEqual(first.offer);
     }
     expect(await planCount()).toBe(12);
+
+    await cards.$client.close();
+    await open(searches[0]!, cards);
+    await open(selection, cards);
+    expect(await planCount()).toBe(0);
     await cards.$client.close();
     await open(selection, cards);
     expect(await planCount()).toBe(0);

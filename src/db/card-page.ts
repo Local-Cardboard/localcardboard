@@ -11,6 +11,7 @@ import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-det
 import { offerMatches, readOffer, type OfferSelection } from "./card-offer";
 import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
+import type { OfferPlans } from "./offer-plans";
 import type { Db } from "./query";
 import { cardPrinting, shop } from "./schema";
 import { defaultPickOrderAt, representativeColumns } from "./search/representative";
@@ -22,7 +23,7 @@ export type CardSubject = { cardKey: string; printingId?: string } | { printingI
 
 interface PageOptions {
   area?: Area;
-  offer?: OfferSelection;
+  offer?: OfferSelection & { plans: OfferPlans };
   cursor: string | null;
   pageSize: number;
   now: Date;
@@ -84,24 +85,6 @@ function isCardImage(url: string | null): boolean {
   return url !== null && url.startsWith("https://cards.scryfall.io/");
 }
 
-const MAX_OFFER_PLANS = 12;
-const MAX_OFFER_SQL_BYTES = 24 * 1024;
-const offerPlans = new Set<string>();
-let lastUnprepared: string | undefined;
-
-function reuseOfferPlan(statement: string): boolean {
-  if (offerPlans.has(statement)) return true;
-  if (offerPlans.size >= MAX_OFFER_PLANS || Buffer.byteLength(statement) > MAX_OFFER_SQL_BYTES) {
-    return false;
-  }
-  if (lastUnprepared !== statement) {
-    lastUnprepared = statement;
-    return false;
-  }
-  offerPlans.add(statement);
-  return true;
-}
-
 export async function readCardPage(
   db: Db,
   subject: CardSubject,
@@ -161,7 +144,7 @@ export async function readCardPage(
   const query = db
     .select({ page: sql<PageRow>`row_to_json(card_page)` })
     .from(sql`(${cardPage}) AS card_page`);
-  const reusable = !offer || reuseOfferPlan(query.toSQL().sql);
+  const reusable = !offer || offer.plans.reuse(query.toSQL().sql);
   const [row] = await (reusable ? query.prepare() : query).execute();
   if (!row) return { ok: false, refusal: "not-found" };
   const { page: found } = row;

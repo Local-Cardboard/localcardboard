@@ -53,7 +53,9 @@ A sustained flood still fills the line. In two 12-second runs at 75 offers plus 
 
 ## Reusing plans for deck and card reads
 
-Postgres can reuse the plan for a [deck check](../../src/lib/deck/check.ts) or a [card page](../../src/db/card-page.ts). Each request still reads the current rows. A price check can contain a whole search, so two different filters can require different plans. Keep a plan only when the same statement comes up twice in a row among eligible statements. Limit these offer plans to 12 per site process and 24 KiB of SQL each. Use ordinary reads for other offers.
+Postgres can reuse the plan for a [deck check](../../src/lib/deck/check.ts) or a [card page](../../src/db/card-page.ts). Each request still reads the current rows. A price check can contain a whole search, so two different filters can require different plans.
+
+The [offer plan list](../../src/db/offer-plans.ts) tracks the single connection for card pages. A statement must fit in 24 KiB of SQL and appear twice in a row among eligible statements. Keep the first 12 that qualify. Use ordinary reads for other offers. When the connection closes, Postgres drops its plans and the site clears the list. The next connection can learn a different mix of searches. Replacing entries while the connection stays open would leave the old plans in Postgres.
 
 Preparing every price lookup grew one Postgres session from 2.24 to 115.67 MiB over 140 different colour filters. With the limits, the same run ended at 3.86 MiB with no offer plans. A separate run repeating each of 64 filters seven times kept 12 plans and ended at 19.58 MiB.
 
