@@ -78,6 +78,8 @@ const daemonFiles = new Set([
   ...daemonTests,
   "data/hidden-tags.json",
   "data/land-lists.json",
+  "test/fixtures/suggest-cards.jsonl",
+  "test/fixtures/suggest-sets.jsonl",
   "src/lib/land-list-file.ts",
   "src/lib/health/index.ts",
   "src/app/api/health/route.ts",
@@ -94,8 +96,13 @@ it.each([...daemonFiles])("runs the daemon checks for %s", (path) => {
 it.each([
   ["src/app/api/daemon-failure.ts", "docs/daemon-failure.ts", ["rust"]],
   ["docs/daemon.ts", "src/lib/health/daemon.ts", ["rust"]],
+  ["test/fixtures/suggest-cards.jsonl", "docs/suggest-cards.jsonl", ["rust"]],
+  ["docs/cards.jsonl", "test/fixtures/suggest-cards.jsonl", ["rust"]],
+  ["test/fixtures/suggest-sets.jsonl", "docs/suggest-sets.jsonl", ["rust"]],
+  ["docs/sets.jsonl", "test/fixtures/suggest-sets.jsonl", ["rust"]],
   ["docs/old.md", "docs/new.md", []],
 ] as const)("checks both names when moving %s to %s", (from, to, expected) => {
+  git("rm", "-q", "--ignore-unmatch", to);
   edit(from);
   mkdirSync(dirname(join(cwd, to)), { recursive: true });
   git("mv", from, to);
@@ -109,6 +116,9 @@ it.each([
   [".agents/skills/verify-search-fallback/SKILL.md", []],
   ["docs/api/card-trip.ts", []],
   ["src/lib/deck/command.ts", []],
+  ["test/fixtures/moxfield-deck.json", []],
+  ["test/fixtures/suggest-golden.json", []],
+  [".agents/skills/verify-localcardboard/features/suggest.md", []],
   ["bun.lock", ["dependencies"]],
   ["bunfig.toml", ["dependencies"]],
   ["searchd/Cargo.lock", ["rust_dependencies", "rust"]],

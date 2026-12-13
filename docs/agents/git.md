@@ -26,3 +26,4 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 - When `bun audit` fails on `main` or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - When choosing checks for a renamed file, consider both its old and new paths.
+- Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
