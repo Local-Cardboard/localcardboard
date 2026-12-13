@@ -12,11 +12,10 @@ import {
 } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { dirname, join } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { verificationCheckout } from "./verify-checkout";
 
-// Answers like lcb-search serve: ping gives the generation, and stats the pid too. It
-// won't listen where something answers, and SIGTERM leaves its socket behind.
 const DAEMON = `#!/usr/bin/env node
 const fs = require("node:fs");
 const net = require("node:net");
@@ -59,37 +58,21 @@ function published() {
     .filter((line) => line.includes("searchd:publish")).length;
 }
 
-// The pid in a stats reply, or what kept one from coming.
-function statsPid() {
-  return new Promise<number | string>((resolve) => {
-    const conn = connect({ path: socket });
-    conn.setTimeout(1000, () => {
-      conn.destroy();
-      resolve("no answer");
-    });
-    conn.on("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
-    conn.on("connect", () => {
-      const body = Buffer.from(JSON.stringify({ id: 1, op: "stats" }));
-      const head = Buffer.alloc(4);
-      head.writeUInt32LE(body.length);
-      conn.write(Buffer.concat([head, body]));
-    });
-    conn.on("data", (got) => {
-      resolve(JSON.parse(got.toString("utf8", 4)).pid);
-      conn.end();
-    });
-  });
+async function statsPid(): Promise<number> {
+  const conn = connect({ path: socket });
+  conn.setTimeout(1000, () => conn.destroy(new Error("no stats reply")));
+  const body = Buffer.from(JSON.stringify({ id: 1, op: "stats" }));
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE(body.length);
+  conn.end(Buffer.concat([head, body]));
+  const reply = await buffer(conn);
+  return JSON.parse(reply.toString("utf8", 4)).pid;
 }
 
-function connects() {
-  return new Promise<boolean>((resolve) => {
-    const conn = connect({ path: socket });
-    conn.on("error", () => resolve(false));
-    conn.on("connect", () => {
-      conn.destroy();
-      resolve(true);
-    });
-  });
+async function checkConnection() {
+  const conn = connect({ path: socket });
+  await once(conn, "connect");
+  conn.destroy();
 }
 
 async function anotherDaemon(pingError = "") {
@@ -103,8 +86,6 @@ async function anotherDaemon(pingError = "") {
   return other;
 }
 
-// Each takes the run's socket after the run's daemon left, and returns a check that it
-// still listens there.
 const LISTENERS = {
   "another daemon": async () => {
     const other = await anotherDaemon();
@@ -118,7 +99,7 @@ const LISTENERS = {
     const server = createServer().listen(socket);
     servers.push(server);
     await once(server, "listening");
-    return async () => expect(await connects()).toBe(true);
+    return checkConnection;
   },
 };
 
@@ -159,7 +140,7 @@ fi
   socket = join(dirname(copy.state), "search.sock");
 });
 
-afterEach(async () => {
+afterEach(() => {
   for (const other of others) process.kill(-other.pid!, "SIGKILL");
   for (const server of servers) server.close();
   others = [];
