@@ -22,13 +22,14 @@ import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import {
   closeSearchDaemons,
   SearchDaemon,
+  throughDaemon,
   type Send,
   type Tables,
 } from "@/db/search/daemon-client";
 import { daemonWords } from "@/db/search/daemon-search";
 import { search, searchWithTimeLimit, WORD_GROUPS, type SearchRequest } from "@/db/search/engine";
 import { answerSearch } from "@/db/search/search-endpoint";
-import { cardsAnswerReads, suggest } from "@/db/search/suggest";
+import { cardsAnswerReads, suggest, suggestFromDaemon } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { Answer } from "@/lib/request-log";
 import { runSnapshot } from "@/tools/searchd-snapshot";
@@ -186,6 +187,65 @@ describe("with a socket no daemon listens on", () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     const found = await database.db.transaction((tx) => search(tx, { text: "sol ring" }));
     expect(found).toMatchObject({ ok: true, total: 1 });
+  });
+});
+
+describe("when neither reader answers", () => {
+  beforeEach(() => {
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@no-spare-${process.pid}`);
+  });
+
+  it("goes to Postgres before the stalled pair can hold up the line", async () => {
+    const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
+    await withSilentDaemon(TABLES_REPLY, async (received) => {
+      const start = performance.now();
+      expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
+      expect(performance.now() - start).toBeLessThan(1_500);
+      expect(received).toContain("search");
+      const sent = received.length;
+      const result = await suggest(database.db, "sol");
+      expect(result).toHaveProperty("names.0.name", "Sol Ring");
+      expect(received).toHaveLength(sent);
+    });
+  });
+
+  it("tries the readers again and respects a change to daemon only", async () => {
+    const answers: Record<string, object> = {};
+    await withSilentDaemon(
+      undefined,
+      async (received) => {
+        const read = () => suggestFromDaemon(database.db, "sol", performance.now() + 1_200);
+        expect(await read()).toBeUndefined();
+        const sent = received.length;
+        answers.suggest = { syntax: false, names: [], confident: false, readKeys: [] };
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        await expect(read()).resolves.toMatchObject({ names: [] });
+        expect(received.length).toBeGreaterThan(sent);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+        const now = performance.now.bind(performance);
+        const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_000);
+        try {
+          await expect(read()).resolves.toMatchObject({ names: [] });
+        } finally {
+          clock.mockRestore();
+        }
+      },
+      answers,
+    );
+  });
+
+  it("lets a long search finish while a reader can still answer", async () => {
+    await withSilentDaemon(
+      undefined,
+      async () => {
+        const result = await throughDaemon(database.db, performance.now() + 2_000, async () => {
+          await delay(400);
+          return { current: true };
+        });
+        expect(result).toEqual({ current: true });
+      },
+      { stats: { generation: TABLES_REPLY.generation } },
+    );
   });
 });
 
