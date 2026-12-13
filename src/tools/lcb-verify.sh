@@ -242,19 +242,21 @@ start_web() {
 free_port() {
   node -e '
     const net = require("node:net");
-    const ports = [Number(process.argv[1]), ...Array.from({ length: 100 }, (_, i) => 3100 + i)];
+    const [preferred, ...tried] = process.argv.slice(1).map(Number);
+    const ports = [preferred, ...Array.from({ length: 100 }, (_, i) => 3100 + i)]
+      .filter(p => p && !tried.includes(p));
     const tryNext = () => {
       const p = ports.shift();
       if (p === undefined) { console.error("no free port in 3100-3199"); process.exit(1); }
-      if (!p) return tryNext();
       const s = net.createServer();
       s.once("error", tryNext);
       s.listen(p, "127.0.0.1", () => s.close(() => console.log(p)));
     };
-    tryNext();' "$1"
+    tryNext();' "$@"
 }
 
 start_site() {
+  command -v ss >/dev/null || die "checking the site's port needs ss from iproute2"
   local mode=$1 pair setting_names=()
   shift
   for pair in "$@"; do setting_names+=("${pair%%=*}"); done
@@ -268,19 +270,18 @@ start_site() {
   else
     set_state WEB_SEARCH "$(uses_daemon && echo daemon || echo postgres)"
   fi
-  local port old_port
+  local port old_port tried=()
   old_port=$(state WEB_PORT)
   while :; do
-    port=$(free_port "$old_port")
+    port=$(free_port "$old_port" "${tried[@]}")
     [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
     set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
     set_state WEB_PORT "$port"
     site_answers "$port" 120 && break
-    # Another program, such as another checkout's site, can take the port after free_port
-    # finds it free. The site then exits, and the start moves on.
     if web_alive || ! grep -q EADDRINUSE "$RUN_DIR/web.log"; then
       die "the $mode site didn't answer on port $port: see $RUN_DIR/web.log"
     fi
+    tried+=("$port")
     old_port=$port
   done
   say "$mode site ready at http://127.0.0.1:$port"
@@ -311,9 +312,7 @@ stale_build() {
 
 any_answer_counts() { [ -n "$(state WEB_SETTING_NAMES)" ]; }
 
-# Whether a process of this checkout's site, rather than another program, listens on
-# 127.0.0.1:$1.
-site_holds() {
+site_listens_on() {
   web_alive && ss -Hltnp "src 127.0.0.1:$1" | grep -o 'pid=[0-9]*' | cut -d= -f2 |
     grep -xF -f <(pgrep -g "$(state WEB_PID)") >/dev/null
 }
@@ -321,11 +320,12 @@ site_holds() {
 site_answers() {
   local port=$1 tries=${2:-1} code
   while :; do
-    code=000
-    if site_holds "$port"; then
-      code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
+    if site_listens_on "$port"; then
+      code=$(curl -qs --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
+      if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then
+        site_listens_on "$port" && return 0
+      fi
     fi
-    if [ "$code" = 200 ] || { any_answer_counts && [ "$code" != 000 ]; }; then return 0; fi
     tries=$((tries - 1))
     [ "$tries" -gt 0 ] && web_alive || return 1
     sleep 1
