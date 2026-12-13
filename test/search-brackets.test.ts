@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
-import { setDisplayOption } from "@/lib/search/display-options";
 import { database, expectNames, expectPlaced, names, searchData } from "./search-data";
 import { searchLines } from "./search-fixtures";
 
@@ -92,22 +91,18 @@ describe("brackets that don't pair", () => {
     );
   });
 
-  it("are closed by a display option the selector writes at the end, and the search runs", async () => {
-    const sorted = setDisplayOption("(t:instant", "order", "usd");
-    expect(sorted).toBe("(t:instant) order:usd");
-    expect(await names(sorted)).toEqual(await names("t:instant order:usd"));
-    const shown = setDisplayOption("t:instant (shock or bolt", "include", "unstocked");
-    expect(shown).toBe("t:instant (shock or bolt) include:unstocked");
-    expect((await search(database.db, { text: shown })).ok).toBe(true);
-    // Writing over a term already there leaves the rest as typed, so the search stays
-    // refused.
-    const rewritten = setDisplayOption("order:name (t:instant", "order", "usd");
-    expect(rewritten).toBe("order:usd (t:instant");
-    expect(await search(database.db, { text: rewritten })).toMatchObject(LEFT_OPEN);
+  it("still refuse a search when the sort comes before the open bracket", async () => {
+    expect(await search(database.db, { text: "order:usd (t:instant" })).toMatchObject(LEFT_OPEN);
   });
 });
 
 describe("brackets that pair", () => {
+  it("allow display options after the closing bracket", async () => {
+    expect(await names("(t:instant) order:usd")).toEqual(await names("t:instant order:usd"));
+    const text = "t:instant (shock or bolt) include:unstocked";
+    expect((await search(database.db, { text })).ok).toBe(true);
+  });
+
   // Scryfall, each after game:paper t:dragon date<2026-11-01: (t:legendary) gives t:legendary's
   // 137, dra(gon dragon's 151, o:"(", o:/\)/ and (o:'flying) nothing, with no refusal, and ()
   // "All of your terms were ignored.".

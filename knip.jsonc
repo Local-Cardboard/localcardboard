@@ -59,6 +59,5 @@
     // verify-search-fallback/check.sh --chart copies this module out for /statechart,
     // which imports title, state and step dynamically.
     "src/tools/search-snapshots-view.mjs": ["exports"],
-    "src/lib/search/writer.ts": ["files"],
   },
 }

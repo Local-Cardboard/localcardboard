@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  clearDisplayOption,
   defaultDirection,
   displayOptionsOf,
-  setDisplayOption,
   withoutDisplayOptions,
 } from "@/lib/search/display-options";
 import { readAnyLength, SHORTHANDS } from "@/lib/search/reader";
@@ -39,6 +37,10 @@ describe("include:unstocked", () => {
     ]) {
       expect(readDisplayOptions(text).unstockedShown, text).toBe(true);
     }
+  });
+
+  it("reads a Kelvin sign as the k in unstocked", () => {
+    expect(readDisplayOptions("bolt include:unstoc\u212Aed").unstockedShown).toBe(true);
   });
 
   it("is off when negated", () => {
@@ -79,7 +81,7 @@ describe("include:extras", () => {
   });
 });
 
-describe("include: with another comparison than :", () => {
+describe("include: comparisons", () => {
   const typedOtherwise = ["=", "!=", "<", "<=", ">", ">="].flatMap((comparison) =>
     ["unstocked", "extras"].map((value) => `include${comparison}${value}`),
   );
@@ -95,20 +97,24 @@ describe("include: with another comparison than :", () => {
     }
   });
 
-  it("is still a term of the switch for setting and clearing it, which writes it with a colon", () => {
-    for (const value of ["unstocked", "extras"]) {
-      const shown = (text: string) =>
-        value === "unstocked"
-          ? readDisplayOptions(text).unstockedShown
-          : readDisplayOptions(text).extrasShown;
-      const typed = `t:goblin include=${value}`;
-      const set = setDisplayOption(typed, "include", value);
-      expect(set).toBe(`t:goblin include:${value}`);
-      expect(shown(set), set).toBe(true);
-      const cleared = clearDisplayOption(`${typed} include:${value}`, "include", value);
-      expect(cleared).toBe("t:goblin");
-      expect(shown(cleared), cleared).toBe(false);
-    }
+  it("shows the requested cards only with a colon", () => {
+    expect(readDisplayOptions("t:goblin include:unstocked").unstockedShown).toBe(true);
+    expect(readDisplayOptions("t:goblin include:extras").extrasShown).toBe(true);
+    expect(readDisplayOptions("t:goblin")).toMatchObject({
+      unstockedShown: false,
+      extrasShown: false,
+    });
+  });
+});
+
+it("reads unsupported display option comparisons as names", () => {
+  expect(readDisplayOptions("f>ire order:cmc order>name")).toMatchObject({
+    order: "cmc",
+    replaced: [],
+  });
+  expect(readDisplayOptions("f>ire unique>art include>extras")).toMatchObject({
+    unique: "cards",
+    extrasShown: false,
   });
 });
 
@@ -146,6 +152,10 @@ describe("order:", () => {
     ]) {
       expect(readDisplayOptions(text).order, text).toBe("cmc");
     }
+  });
+
+  it("reads the order between a filter and a negated filter", () => {
+    expect(readDisplayOptions("t:elf order:usd -t:warrior").order).toBe("usd");
   });
 
   it("counts the last one, and a later one replaces the ones before it", () => {
@@ -254,6 +264,8 @@ describe("unique:", () => {
 
   it("counts wherever it sits, with a minus sign, an alias or a shorthand too", () => {
     expect(readDisplayOptions("bolt -unique:prints").unique).toBe("prints");
+    expect(readDisplayOptions("bolt not:foil++").unique).toBe("prints");
+    expect(readDisplayOptions("bolt not:foil unique:art").unique).toBe("art");
     expect(readDisplayOptions("bolt unique:printings or t:goblin").unique).toBe("prints");
     expect(readDisplayOptions("bolt ++").unique).toBe("prints");
     expect(readDisplayOptions("bolt @@").unique).toBe("art");
@@ -330,179 +342,5 @@ describe("what's left to search", () => {
       type: "group",
       parts: [{ word: "t" }, { type: "group", join: "or", parts: [{ word: "c" }, { word: "c" }] }],
     });
-  });
-});
-
-describe("turning the switch on", () => {
-  const on = (text: string) => setDisplayOption(text, "include", "unstocked");
-
-  it("adds include:unstocked at the end, or leaves a search that has it alone", () => {
-    expect(on("bolt")).toBe("bolt include:unstocked");
-    expect(on("bolt include:unstocked")).toBe("bolt include:unstocked");
-    expect(on("")).toBe("include:unstocked");
-  });
-
-  it("takes the minus sign off -include:unstocked", () => {
-    expect(on("bolt -include:unstocked")).toBe("bolt include:unstocked");
-    expect(on("bolt -include:unstocked include:unstocked")).toBe("bolt include:unstocked");
-  });
-
-  it("leaves include:extras alone", () => {
-    expect(on("bolt include:extras")).toBe("bolt include:extras include:unstocked");
-  });
-
-  it("keeps the text straight after a quoted include:unstocked a term of its own", () => {
-    expect(on('include:"unstocked"t:goblin')).toBe("include:unstocked t:goblin");
-  });
-});
-
-describe("turning the switch off", () => {
-  const off = (text: string) => clearDisplayOption(text, "include", "unstocked");
-
-  it("removes every include:unstocked, with a minus sign or without", () => {
-    expect(off("bolt include:unstocked -include:unstocked t:goblin")).toBe("bolt t:goblin");
-    expect(off("bolt INCLUDE:Unstocked")).toBe("bolt");
-  });
-
-  it("removes one typed with a Kelvin sign for its k, which reads as unstocked", () => {
-    expect(readDisplayOptions("bolt include:unstoc\u212Aed").unstockedShown).toBe(true);
-    expect(off("bolt include:unstoc\u212Aed")).toBe("bolt");
-  });
-
-  it("leaves include:extras alone", () => {
-    expect(off("bolt include:extras include:unstocked")).toBe("bolt include:extras");
-  });
-
-  it("changes only the stretch of text it removes, with what joined it", () => {
-    expect(off("bolt include:unstocked t:goblin")).toBe("bolt t:goblin");
-    expect(off("bolt   include:unstocked   t:goblin")).toBe("bolt   t:goblin");
-    expect(off("include:unstocked bolt")).toBe("bolt");
-    expect(off("bolt include:unstocked")).toBe("bolt");
-    expect(off("include:unstocked")).toBe("");
-    expect(off("(bolt or include:unstocked) t:goblin")).toBe("(bolt) t:goblin");
-    expect(off("(include:unstocked or bolt) t:goblin")).toBe("(bolt) t:goblin");
-  });
-});
-
-describe("setting the sort", () => {
-  const sort = (text: string, order = "usd") => setDisplayOption(text, "order", order);
-
-  it("keeps a name search made with an unsupported comparison", () => {
-    const names = '(order>"" or dir>e)';
-    expect(sort(`${names} order:cmc`)).toBe(`${names} order:usd`);
-    expect(clearDisplayOption(`${names} order:cmc`, "order")).toBe(names);
-    expect(readDisplayOptions("f>ire order:cmc order>name")).toMatchObject({
-      order: "cmc",
-      replaced: [],
-    });
-    expect(readDisplayOptions("f>ire unique>art include>extras")).toMatchObject({
-      unique: "cards",
-      extrasShown: false,
-    });
-    expect(clearDisplayOption("f>ire include>extras include:extras", "include", "extras")).toBe(
-      "f>ire include>extras",
-    );
-  });
-
-  it("rewrites the first order: as word:value, with a colon and no minus sign", () => {
-    expect(sort("bolt order=cmc")).toBe("bolt order:usd");
-    expect(sort("bolt -order:cmc")).toBe("bolt order:usd");
-    expect(sort("bolt order:name t:creature")).toBe("bolt order:usd t:creature");
-  });
-
-  it("keeps the word as the player typed it", () => {
-    expect(sort("sort:cmc")).toBe("sort:usd");
-    expect(sort("bolt sort:name")).toBe("bolt sort:usd");
-    expect(sort("bolt SORT:name")).toBe("bolt SORT:usd");
-  });
-
-  it("writes the value in its canonical spelling", () => {
-    expect(sort("bolt order:name", "mv")).toBe("bolt order:cmc");
-  });
-
-  it("removes the word's other terms, negated ones too", () => {
-    expect(sort("order:name t:goblin order:cmc")).toBe("order:usd t:goblin");
-    expect(sort("order:name bolt order:set")).toBe("order:usd bolt");
-    expect(sort("order:name bolt -sort:set")).toBe("order:usd bolt");
-  });
-
-  it("takes a bracketed order: out, and writes the new one at the end", () => {
-    expect(sort("(t:goblin order:cmc)")).toBe("(t:goblin) order:usd");
-    expect(sort("bolt (order:cmc)")).toBe("bolt order:usd");
-    expect(sort("(order:cmc)")).toBe("order:usd");
-    expect(sort("(t:goblin order:cmc) order:name")).toBe("(t:goblin) order:usd");
-  });
-
-  it("adds order: at the end without one, closing what the text leaves open", () => {
-    expect(sort("bolt t:creature")).toBe("bolt t:creature order:usd");
-    expect(sort("bolt   order:name  ", "cmc")).toBe("bolt   order:cmc  ");
-    expect(sort("")).toBe("order:usd");
-    expect(sort('"lightning bolt')).toBe('"lightning bolt" order:usd');
-    expect(sort("'lightning bolt")).toBe("'lightning bolt order:usd");
-    expect(sort("(“lightning bolt")).toBe("(“lightning bolt) order:usd");
-    expect(sort("(bolt or shock")).toBe("(bolt or shock) order:usd");
-    expect(sort("(bolt or shock order:cmc")).toBe("(bolt or shock) order:usd");
-  });
-
-  it("sets direction: the same way", () => {
-    expect(setDisplayOption("bolt order:name direction:asc", "direction", "desc")).toBe(
-      "bolt order:name direction:desc",
-    );
-    expect(setDisplayOption("bolt dir:asc", "direction", "desc")).toBe("bolt dir:desc");
-  });
-
-  it("writes unique: in place of a shorthand", () => {
-    expect(setDisplayOption("bolt ++", "unique", "art")).toBe("bolt unique:art");
-  });
-
-  it("sets the term apart from a value it follows with no space (#608)", () => {
-    // An is: value ends at a `+`, so `not:foil++` is not:foil and ++ (reader.ts, IS_VALUE),
-    // and a number word's at its number's end.
-    const set = setDisplayOption("bolt not:foil++", "unique", "art");
-    expect(set).toBe("bolt not:foil unique:art");
-    expect(readDisplayOptions(set).unique).toBe("art");
-    expect(setDisplayOption("cn:8@@", "unique", "prints")).toBe("cn:8 unique:prints");
-    expect(setDisplayOption('o:"a"++', "unique", "art")).toBe('o:"a"unique:art');
-  });
-
-  it("keeps the text straight after a quoted value or a pattern a term of its own", () => {
-    expect(sort('t:elf order:"cmc"-t:warrior')).toBe("t:elf order:usd -t:warrior");
-    expect(readDisplayOptions(sort('t:elf order:"cmc"-t:warrior')).order).toBe("usd");
-    expect(sort('order:"cmc"goblin')).toBe("order:usd goblin");
-    expect(sort('order:"cmc""lightning bolt"')).toBe('order:usd "lightning bolt"');
-    expect(sort("order:/cmc/t:goblin")).toBe("order:usd t:goblin");
-    expect(sort('order:"cmc"t:goblin order:name')).toBe("order:usd t:goblin");
-  });
-
-  it("adds no space where a space or a bracket already ends the term", () => {
-    expect(sort('order:"cmc" t:goblin')).toBe("order:usd t:goblin");
-    expect(sort('order:"cmc"(t:goblin)')).toBe("order:usd(t:goblin)");
-    expect(sort('order:"cmc"')).toBe("order:usd");
-    expect(sort('"lightning bolt"order:cmc')).toBe('"lightning bolt"order:usd');
-  });
-});
-
-describe("going back to name order", () => {
-  it("removes every term for the word", () => {
-    expect(clearDisplayOption("bolt order:usd t:goblin sort:cmc", "order")).toBe("bolt t:goblin");
-  });
-});
-
-describe("taking out a display option in brackets", () => {
-  it("leaves a space between neighbours it would otherwise join, and none beside brackets", () => {
-    expect(clearDisplayOption("t:a(order:cmc)b", "order")).toBe("t:a b");
-    expect(clearDisplayOption("a or(order:cmc)b", "order")).toBe("a or b");
-    expect(clearDisplayOption("a(order:cmc)b", "order")).toBe("a(order:cmc)b");
-    expect(clearDisplayOption("!( (order:cmc)b", "order")).toBe("!( b");
-    expect(setDisplayOption("t:a(order:cmc)b", "order", "usd")).toBe("t:a b order:usd");
-    expect(clearDisplayOption("(t:a(order:cmc))b", "order")).toBe("(t:a)b");
-  });
-});
-
-describe("writing a display option", () => {
-  it("refuses a word that isn't one, or a value it doesn't list", () => {
-    expect(() => setDisplayOption("bolt", "t", "goblin")).toThrow();
-    expect(() => setDisplayOption("bolt", "order", "foo")).toThrow();
-    expect(() => clearDisplayOption("bolt", "include")).toThrow();
   });
 });

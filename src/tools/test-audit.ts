@@ -18,7 +18,7 @@ Options:
   -h, --help         Show this help text.
 `;
 
-type TargetKind = "product" | "dev-tool" | "unshipped" | "meta-no-product";
+type TargetKind = "product" | "dev-tool" | "meta-no-product";
 type Verdict = "PURGE" | "TRIM" | "REVIEW" | "KEEP";
 
 interface SlowTest {
@@ -104,8 +104,6 @@ const REPO_SCAN_CALLEES = new Set([
   "readRepoFile",
 ]);
 
-const UNSHIPPED_IMPORTS = new Set(["@/lib/search/writer"]);
-
 const DB_HELPERS = new Set(["./db", "./search-data", "./search-set-data", "./import-helpers"]);
 
 const DB_IDENTIFIERS = new Set([
@@ -135,11 +133,7 @@ function classifyTarget(
   toolImports: string[],
   testHelperImports: string[],
 ): TargetKind {
-  const shippedProductImports = productImports.filter((spec) => !UNSHIPPED_IMPORTS.has(spec));
-  if (shippedProductImports.length > 0) return "product";
-  if (productImports.length > 0 && productImports.every((spec) => UNSHIPPED_IMPORTS.has(spec))) {
-    return "unshipped";
-  }
+  if (productImports.length > 0) return "product";
   if (testHelperImports.some((spec) => PRODUCT_TEST_HELPERS.has(spec))) return "product";
   if (toolImports.length > 0) return "dev-tool";
   return "meta-no-product";

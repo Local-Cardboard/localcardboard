@@ -59,7 +59,7 @@ interface SyntaxGroup {
   span: Span;
 }
 
-export type SyntaxPart = SyntaxTerm | SyntaxGroup;
+type SyntaxPart = SyntaxTerm | SyntaxGroup;
 
 export interface SyntaxReading {
   ok: true;
@@ -81,7 +81,7 @@ export interface SearchReading {
   unclosed: string;
 }
 
-export interface Refused {
+interface Refused {
   ok: false;
   reason: "too-long" | "nul-character";
   message: string;
@@ -132,9 +132,9 @@ export function readSyntax(text: string): SyntaxReading {
   return readInternal(text, false);
 }
 
-// What closes the quote and brackets the text leaves open up to `end`.
-export function unclosedOf(text: string, end = text.length): string {
-  return readSyntax(text.slice(0, end)).unclosed;
+// What closes the quote and brackets the text leaves open.
+export function unclosedOf(text: string): string {
+  return readSyntax(text).unclosed;
 }
 
 function readInternal(text: string, withTreatment: true): SearchReading;
@@ -178,8 +178,7 @@ export const SHORTHANDS: ReadonlyMap<string, { readonly word: string; readonly v
 
 // A space: what `\s` matches, and a zero-width space (U+200B), which Scryfall reads as
 // a space: bo U+200B lt finds the 60 cards of bo lt (LOC-31). Not U+0085, which Scryfall
-// reads as one too (Ronny, Nov 24, 2026; #633, not followed). The display options module
-// reads spaces with it.
+// reads as one too (Ronny, Nov 24, 2026; #633, not followed).
 export const SPACE = /[\s\u200b]/;
 // What ends a plain value: a space or a bracket.
 const PLAIN_END = /[\s\u200b()]/;
@@ -283,7 +282,7 @@ function comparedNameEnd(
   return valueEnd < end ? valueEnd : nameWordEnd(text, end, true);
 }
 
-export function isNegatingWord(typed: string, comparison: Comparison): boolean {
+function isNegatingWord(typed: string, comparison: Comparison): boolean {
   return (comparison === ":" || comparison === "=") && /^not$/i.test(typed);
 }
 
