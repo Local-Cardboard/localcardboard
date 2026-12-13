@@ -100,7 +100,13 @@ stop_group() {
 }
 
 app_env() {
+  SERVED_BEFORE=""
   if uses_daemon; then
+    local stats pid
+    if stats=$(daemon_ask stats pid served 2>/dev/null); then
+      read -r pid SERVED_BEFORE <<<"$stats"
+      our_daemon "$pid" || die "leaving the other daemon alone"
+    fi
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="$SOCKET" LCB_SEARCH_SNAPSHOT="$SNAPSHOT")
   else
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="" LCB_SEARCH_SNAPSHOT="")
@@ -114,6 +120,7 @@ daemon_ask() {
     const head = Buffer.alloc(4);
     head.writeUInt32LE(body.length);
     let got = Buffer.alloc(0);
+    process.exitCode = 1;
     const socket = require("node:net").connect({ path });
     socket.setTimeout(2000, () => socket.destroy(new Error("no answer in 2 s")));
     socket.on("error", (error) => {
@@ -129,8 +136,10 @@ daemon_ask() {
         console.error(reply.error);
         process.exit(1);
       }
+      if (fields.includes("pid") && !Number.isSafeInteger(reply.pid)) process.exit(1);
       console.log(fields.map((field) => reply[field]).join(" "));
-      socket.end();
+      process.exitCode = 0;
+      socket.destroy();
     });' "$SOCKET" "$@"
 }
 
@@ -430,11 +439,20 @@ web_status() {
   return $bad
 }
 
+our_daemon() {
+  if [ "$1" = "$(state DAEMON_PID)" ] && daemon_alive; then return 0; fi
+  say "search     NOT OURS: pid $1 answers on $SOCKET" >&2
+  return 1
+}
+
 start_daemon() {
-  if daemon_alive; then
+  local answered
+  if [ -S "$SOCKET" ] && answered=$(daemon_ask stats pid 2>/dev/null); then
+    our_daemon "$answered" || die "leaving the other daemon alone"
     say "search daemon already running on $SOCKET"
     return
   fi
+  if daemon_alive; then die "the search daemon isn't answering: see $RUN_DIR/searchd.log"; fi
   mkdir -p "$RUN_DIR"
   # Keep the fractions of a second. In whole seconds, a file saved earlier in the
   # same second would count as changed after the build, and doctor would say STALE.
@@ -449,12 +467,16 @@ start_daemon() {
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
   set_state DAEMON_SINCE "$since"
   local waited=0
-  until daemon_ask ping >/dev/null 2>&1; do
+  until answered=$(daemon_ask stats pid 2>/dev/null); do
     daemon_alive || die "the search daemon stopped: see $RUN_DIR/searchd.log"
     sleep 0.2
     waited=$((waited + 1))
     [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
+  if ! our_daemon "$answered"; then
+    stop_daemon
+    die "this run's daemon can't listen there. Nothing was published"
+  fi
   set_state SEARCH_VIA daemon
   run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
     die "initial publication failed"
@@ -464,13 +486,33 @@ start_daemon() {
 stop_daemon() {
   local pid
   pid=$(state DAEMON_PID)
-  [ -n "$pid" ] || return 0
   if daemon_alive; then
     stop_group "$pid"
     say "stopped the search daemon (process group $pid)"
   fi
-  set_state DAEMON_PID ""
-  rm -f "$SOCKET"
+  [ -z "$pid" ] || set_state DAEMON_PID ""
+  remove_dead_socket
+}
+
+remove_dead_socket() {
+  [ -S "$SOCKET" ] || return 0
+  flock -n "$SOCKET.lock" node -e '
+    const { lstatSync, unlinkSync } = require("node:fs");
+    const path = process.argv[1];
+    const entry = () => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    const before = entry();
+    if (!before?.isSocket()) process.exit(1);
+    process.exitCode = 1;
+    const socket = require("node:net").connect({ path });
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.on("connect", () => socket.destroy());
+    socket.on("error", ({ code }) => {
+      if (code !== "ECONNREFUSED") return;
+      const after = entry();
+      if (after?.dev !== before.dev || after.ino !== before.ino) return;
+      unlinkSync(path);
+      process.exitCode = 0;
+    });' "$SOCKET" || say "left $SOCKET in place: another program may listen there"
 }
 
 daemon() {
@@ -486,14 +528,16 @@ daemon() {
     ;;
   stop)
     stop_daemon
-    if uses_daemon; then
+    if uses_daemon && [ ! -S "$SOCKET" ]; then
       say "this run still sends searches to $SOCKET, so Postgres answers them with a warning ('daemon start' starts it again)"
     fi
     ;;
   snapshot)
     [ $# -le 2 ] && [ "${2:---stock-only}" = --stock-only ] ||
       die "daemon snapshot takes only --stock-only"
-    daemon_alive || die "the search daemon isn't running: 'daemon start'"
+    local answered
+    answered=$(daemon_ask stats pid 2>/dev/null) || die "the search daemon isn't answering: 'daemon start'"
+    our_daemon "$answered" || die "nothing was published"
     if [ "${2:-}" = --stock-only ]; then
       sql mark-stock 'UPDATE search_publication SET revision = revision + 1'
     else
@@ -520,15 +564,12 @@ daemon_status() {
     return 0
   fi
   local stats pid generation bytes served built stock
-  if ! daemon_alive || ! stats=$(daemon_ask stats pid generation snapshotBytes served builtAtMs stockAtMs 2>/dev/null); then
+  if ! stats=$(daemon_ask stats pid generation snapshotBytes served builtAtMs stockAtMs 2>/dev/null); then
     say "search     daemon DOWN: nothing answers on $SOCKET, so Postgres answers with a warning ('daemon start' starts it)"
     return 1
   fi
   read -r pid generation bytes served built stock <<<"$stats"
-  if [ "$pid" != "$(state DAEMON_PID)" ]; then
-    say "search     NOT OURS: pid $pid answers on $SOCKET, but this run started pid $(state DAEMON_PID)"
-    return 1
-  fi
+  our_daemon "$pid" || return 1
   say "search     daemon pid $pid on $SOCKET, snapshot generation $generation ($((bytes / 1048576)) MiB), $served requests served"
   say "           stock read from Postgres at $(read_time "$stock"), full build read at $(read_time "$built")"
   local changed
@@ -650,16 +691,15 @@ run() {
   node "$ROOT/src/tools/card-database-tests.mjs" "$@" ||
     die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
   need_launch
-  local file code=0 before="" answered answered_by
+  app_env
+  local file code=0 answered answered_by
   file="$(next_stem "$label").txt"
-  if uses_daemon; then before=$(daemon_ask stats served 2>/dev/null) || before=""; fi
   local out err
   out=$(mktemp) err=$(mktemp)
-  app_env
   (cd "$ROOT" && exec env "${APP_ENV[@]}" "$@") >"$out" 2>"$err" || code=$?
   if ! uses_daemon; then
     answered_by="none in this run, so Postgres answers every search"
-  elif [ -n "$before" ] && answered=$(served_since "$before"); then
+  elif [ -n "$SERVED_BEFORE" ] && answered=$(served_since "$SERVED_BEFORE"); then
     answered_by="sent $answered replies during this command (counts busy and error replies too)"
   else
     answered_by="not answering on $SOCKET, so Postgres answered any search (or it failed, with LCB_SEARCH_FALLBACK=off)"
@@ -707,7 +747,7 @@ cleanup() {
     dropdb "$DB"
     say "dropped $DB"
   fi
-  rm -f "$STATE" "$RUN_DIR"/*.log "$SOCKET" "$SOCKET".lock "$SNAPSHOT" "$SNAPSHOT".*
+  rm -f "$STATE" "$RUN_DIR"/*.log "$SNAPSHOT" "$SNAPSHOT".*
   if [ -d "$EVIDENCE" ]; then say "evidence kept in $EVIDENCE"; fi
 }
 

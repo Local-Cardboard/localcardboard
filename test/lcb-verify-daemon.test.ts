@@ -1,0 +1,276 @@
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { connect, createServer, type Server } from "node:net";
+import { dirname, join } from "node:path";
+import { buffer } from "node:stream/consumers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { verificationCheckout } from "./verify-checkout";
+
+const DAEMON = `#!/usr/bin/env node
+const fs = require("node:fs");
+const net = require("node:net");
+const path = process.argv[process.argv.indexOf("--socket") + 1];
+let served = 0;
+const serve = () => net.createServer((conn) => {
+  let got = Buffer.alloc(0);
+  conn.on("data", (chunk) => {
+    got = Buffer.concat([got, chunk]);
+    while (got.length >= 4 && got.length >= 4 + got.readUInt32LE(0)) {
+      const req = JSON.parse(got.toString("utf8", 4, 4 + got.readUInt32LE(0)));
+      got = got.subarray(4 + got.readUInt32LE(0));
+      const fields = req.op === "stats" ? { pid: process.pid, served } : {};
+      const reply = req.op === "ping" && process.env.PING_ERROR
+        ? { id: req.id, ok: false, error: process.env.PING_ERROR }
+        : { id: req.id, ok: true, ...fields, generation: "g1" };
+      const body = Buffer.from(JSON.stringify(reply));
+      const head = Buffer.alloc(4);
+      head.writeUInt32LE(body.length);
+      served++;
+      conn.write(Buffer.concat([head, body]));
+    }
+  });
+}).listen(path);
+net.connect({ path })
+  .on("connect", () => { console.error("a daemon already answers on " + path); process.exit(1); })
+  .on("error", () => { fs.rmSync(path, { force: true }); serve(); });
+`;
+
+let copy: ReturnType<typeof verificationCheckout>;
+let socket: string;
+let daemon: string;
+let others: ChildProcess[] = [];
+let servers: Server[] = [];
+
+function published() {
+  if (!existsSync(copy.pg)) return 0;
+  return readFileSync(copy.pg, "utf8")
+    .split("\n")
+    .filter((line) => line.includes("searchd:publish")).length;
+}
+
+async function statsPid(): Promise<number> {
+  const conn = connect({ path: socket });
+  conn.setTimeout(1000, () => conn.destroy(new Error("no stats reply")));
+  const body = Buffer.from(JSON.stringify({ id: 1, op: "stats" }));
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE(body.length);
+  conn.end(Buffer.concat([head, body]));
+  const reply = await buffer(conn);
+  return JSON.parse(reply.toString("utf8", 4)).pid;
+}
+
+async function checkConnection() {
+  const conn = connect({ path: socket });
+  await once(conn, "connect");
+  conn.destroy();
+}
+
+async function anotherDaemon(pingError = "") {
+  const other = spawn(process.execPath, [daemon, "serve", "--socket", socket], {
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env, PING_ERROR: pingError },
+  });
+  others.push(other);
+  await vi.waitFor(async () => expect(await statsPid()).toBe(other.pid));
+  return other;
+}
+
+const LISTENERS = {
+  "another daemon": async () => {
+    const other = await anotherDaemon();
+    return async () => expect(await statsPid()).toBe(other.pid);
+  },
+  "a program that replies with the text ECONNREFUSED": async () => {
+    const other = await anotherDaemon("ECONNREFUSED");
+    return async () => expect(await statsPid()).toBe(other.pid);
+  },
+  "a program that never answers": async () => {
+    const server = createServer().listen(socket);
+    servers.push(server);
+    await once(server, "listening");
+    return checkConnection;
+  },
+};
+
+function daemonLeft() {
+  writeFileSync(copy.state, "MODE=clone\nHEAD=abcdef\nDAEMON_PID=2147483647\nSEARCH_VIA=daemon\n");
+}
+
+// A socket whose program was killed, so connecting to it is refused.
+function deadSocket() {
+  const killed = `require("node:net").createServer().listen(${JSON.stringify(socket)},
+    () => process.kill(process.pid, "SIGKILL"))`;
+  spawnSync(process.execPath, ["-e", killed]);
+  expect(existsSync(socket), "the killed program's socket").toBe(true);
+}
+
+beforeEach(() => {
+  copy = verificationCheckout({
+    psql: "#!/bin/sh\necho 1\n",
+    dropdb: "#!/bin/sh\n",
+    npm: `#!/bin/sh
+echo "$*" >>"$FAKE_PG"
+if [ "$3" = searchd:snapshot ]; then
+  path=$(dirname "$6")/search.sock
+  if [ -S "$path.next" ]; then mv "$path.next" "$path"; fi
+fi
+`,
+    npx: "#!/bin/sh\nexit 1\n",
+  });
+  for (const file of ["card-database-tests.mjs", "call.mjs"]) {
+    copyFileSync(
+      new URL(`../src/tools/${file}`, import.meta.url),
+      join(copy.checkout, "src/tools", file),
+    );
+  }
+  daemon = join(copy.checkout, "searchd/target/release/lcb-search");
+  mkdirSync(dirname(daemon), { recursive: true });
+  writeFileSync(daemon, DAEMON, { mode: 0o755 });
+  socket = join(dirname(copy.state), "search.sock");
+});
+
+afterEach(() => {
+  for (const other of others) process.kill(-other.pid!, "SIGKILL");
+  for (const server of servers) server.close();
+  others = [];
+  servers = [];
+  copy.verify("daemon", "stop");
+  copy.cleanup();
+});
+
+describe("lcb-verify's search daemon socket", () => {
+  it("publishes to the daemon it started, and stops and starts it again", () => {
+    for (const round of [1, 2]) {
+      const start = copy.verify("daemon", "start");
+      expect(start.code, start.out).toBe(0);
+      expect(start.out).toContain(`search daemon ready on ${socket}`);
+      expect(published()).toBe(round);
+
+      const again = copy.verify("daemon", "start");
+      expect(again.code, again.out).toBe(0);
+      expect(again.out).toContain("already running");
+      expect(published()).toBe(round);
+
+      const stop = copy.verify("daemon", "stop");
+      expect(stop.code, stop.out).toBe(0);
+      expect(stop.out).toContain("stopped the search daemon");
+      expect(existsSync(socket), "the stopped daemon's socket").toBe(false);
+    }
+  }, 30_000);
+
+  it("won't start or publish while another daemon answers on the run's socket", async () => {
+    const other = await anotherDaemon();
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(1);
+    expect(start.out).toContain(`NOT OURS: pid ${other.pid}`);
+    expect(start.out).not.toContain("search daemon ready");
+    expect(published()).toBe(0);
+    expect(await statsPid()).toBe(other.pid);
+    expect(existsSync(copy.pg), "no build or snapshot should run").toBe(false);
+  }, 30_000);
+
+  it("identifies the answering daemon even after this run's daemon left", async () => {
+    daemonLeft();
+    const other = await anotherDaemon();
+    const status = copy.verify("daemon", "status");
+    expect(status.code, status.out).toBe(1);
+    expect(status.out).toContain(`NOT OURS: pid ${other.pid}`);
+  });
+
+  it("checks the owner again if another daemon claims the socket during the build", async () => {
+    const other = await anotherDaemon();
+    renameSync(socket, socket + ".next");
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(1);
+    expect(start.out).toContain(`NOT OURS: pid ${other.pid}`);
+    expect(published()).toBe(0);
+    expect(await statsPid()).toBe(other.pid);
+  });
+
+  it("won't point a command or a new site at a replacement daemon", async () => {
+    daemonLeft();
+    const other = await anotherDaemon();
+    const commands = [
+      ["run", "publish", "--", "npm", "run", "-s", "searchd:publish"],
+      ["web", "start"],
+    ];
+    for (const args of commands) {
+      const result = copy.verify(...args);
+      expect.soft(result.code, result.out).toBe(1);
+      expect.soft(result.out).toContain(`NOT OURS: pid ${other.pid}`);
+    }
+    expect(published()).toBe(0);
+  });
+
+  it("refuses to reuse or refresh a replacement while the original process is still alive", async () => {
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(0);
+    unlinkSync(socket);
+    const other = await anotherDaemon();
+    for (const command of ["start", "snapshot"]) {
+      const result = copy.verify("daemon", command);
+      expect.soft(result.code, result.out).toBe(1);
+      expect.soft(result.out).toContain(`NOT OURS: pid ${other.pid}`);
+    }
+    expect(published()).toBe(1);
+    expect(await statsPid()).toBe(other.pid);
+  });
+
+  describe.each([[["daemon", "stop"]], [["cleanup"]]])("%j", (command) => {
+    it.each(Object.keys(LISTENERS) as (keyof typeof LISTENERS)[])(
+      "leaves the socket alone when %s took it after the run's daemon left",
+      async (listener) => {
+        daemonLeft();
+        const stillListens = await LISTENERS[listener]();
+        const before = statSync(socket).ino;
+
+        const result = copy.verify(...command);
+        expect(result.code, result.out).toBe(0);
+        expect(existsSync(socket), result.out).toBe(true);
+        expect(statSync(socket).ino).toBe(before);
+        await stillListens();
+      },
+      30_000,
+    );
+
+    it("removes a socket nothing listens on", () => {
+      daemonLeft();
+      deadSocket();
+
+      const result = copy.verify(...command);
+      expect(result.code, result.out).toBe(0);
+      expect(existsSync(socket), result.out).toBe(false);
+    });
+
+    it("preserves an unrelated file on the socket path", () => {
+      daemonLeft();
+      writeFileSync(socket, "unrelated");
+      const result = copy.verify(...command);
+      expect(result.code, result.out).toBe(0);
+      expect(readFileSync(socket, "utf8")).toBe("unrelated");
+    });
+
+    it("leaves the socket alone while a daemon holds its lock to replace it", async () => {
+      daemonLeft();
+      deadSocket();
+      const lock = `${socket}.lock`;
+      others.push(spawn("flock", ["-o", lock, "sleep", "60"], { detached: true, stdio: "ignore" }));
+      await vi.waitFor(() => expect(spawnSync("flock", ["-n", lock, "true"]).status).toBe(1));
+
+      const result = copy.verify(...command);
+      expect(result.code, result.out).toBe(0);
+      expect(existsSync(socket), result.out).toBe(true);
+    }, 30_000);
+  });
+});
