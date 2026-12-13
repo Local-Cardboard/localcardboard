@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
@@ -28,7 +29,10 @@ const serve = () => net.createServer((conn) => {
       const req = JSON.parse(got.toString("utf8", 4, 4 + got.readUInt32LE(0)));
       got = got.subarray(4 + got.readUInt32LE(0));
       const fields = req.op === "stats" ? { pid: process.pid, served } : {};
-      const body = Buffer.from(JSON.stringify({ id: req.id, ok: true, ...fields, generation: "g1" }));
+      const reply = req.op === "ping" && process.env.PING_ERROR
+        ? { id: req.id, ok: false, error: process.env.PING_ERROR }
+        : { id: req.id, ok: true, ...fields, generation: "g1" };
+      const body = Buffer.from(JSON.stringify(reply));
       const head = Buffer.alloc(4);
       head.writeUInt32LE(body.length);
       served++;
@@ -87,10 +91,11 @@ function connects() {
   });
 }
 
-async function anotherDaemon() {
+async function anotherDaemon(pingError = "") {
   const other = spawn(process.execPath, [daemon, "serve", "--socket", socket], {
     detached: true,
     stdio: "ignore",
+    env: { ...process.env, PING_ERROR: pingError },
   });
   others.push(other);
   await vi.waitFor(async () => expect(await statsPid()).toBe(other.pid));
@@ -102,6 +107,10 @@ async function anotherDaemon() {
 const LISTENERS = {
   "another daemon": async () => {
     const other = await anotherDaemon();
+    return async () => expect(await statsPid()).toBe(other.pid);
+  },
+  "a program that replies with the text ECONNREFUSED": async () => {
+    const other = await anotherDaemon("ECONNREFUSED");
     return async () => expect(await statsPid()).toBe(other.pid);
   },
   "a program that never answers": async () => {
@@ -159,6 +168,11 @@ describe("lcb-verify's search daemon socket", () => {
       expect(start.out).toContain(`search daemon ready on ${socket}`);
       expect(published()).toBe(round);
 
+      const again = copy.verify("daemon", "start");
+      expect(again.code, again.out).toBe(0);
+      expect(again.out).toContain("already running");
+      expect(published()).toBe(round);
+
       const stop = copy.verify("daemon", "stop");
       expect(stop.code, stop.out).toBe(0);
       expect(stop.out).toContain("stopped the search daemon");
@@ -174,7 +188,30 @@ describe("lcb-verify's search daemon socket", () => {
     expect(start.out).not.toContain("search daemon ready");
     expect(published()).toBe(0);
     expect(await statsPid()).toBe(other.pid);
+    expect(existsSync(copy.pg), "no build or snapshot should run").toBe(false);
   }, 30_000);
+
+  it("identifies the answering daemon even after this run's daemon left", async () => {
+    daemonLeft();
+    const other = await anotherDaemon();
+    const status = copy.verify("daemon", "status");
+    expect(status.code, status.out).toBe(1);
+    expect(status.out).toContain(`NOT OURS: pid ${other.pid}`);
+  });
+
+  it("refuses to reuse or refresh a replacement while the original process is still alive", async () => {
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(0);
+    unlinkSync(socket);
+    const other = await anotherDaemon();
+    for (const command of ["start", "snapshot"]) {
+      const result = copy.verify("daemon", command);
+      expect.soft(result.code, result.out).toBe(1);
+      expect.soft(result.out).toContain(`NOT OURS: pid ${other.pid}`);
+    }
+    expect(published()).toBe(1);
+    expect(await statsPid()).toBe(other.pid);
+  });
 
   describe.each([[["daemon", "stop"]], [["cleanup"]]])("%j", (command) => {
     it.each(Object.keys(LISTENERS) as (keyof typeof LISTENERS)[])(
@@ -200,6 +237,14 @@ describe("lcb-verify's search daemon socket", () => {
       const result = copy.verify(...command);
       expect(result.code, result.out).toBe(0);
       expect(existsSync(socket), result.out).toBe(false);
+    });
+
+    it("preserves an unrelated file on the socket path", () => {
+      daemonLeft();
+      writeFileSync(socket, "unrelated");
+      const result = copy.verify(...command);
+      expect(result.code, result.out).toBe(0);
+      expect(readFileSync(socket, "utf8")).toBe("unrelated");
     });
 
     it("leaves the socket alone while a daemon holds its lock to replace it", async () => {
