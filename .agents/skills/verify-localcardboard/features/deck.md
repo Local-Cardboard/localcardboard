@@ -1,6 +1,6 @@
 # Deck check
 
-A player brings a deck list, pasted as text, read from a saved Moxfield deck or read from its Moxfield link, and checks it. Local Cardboard lists the entries it counted and how it found each card, then ranks the counted shops by how many of the deck's copies each has in stock, with the total shop price. Under each shop it can list the stock lines it took for each entry, each with its last updated time. A search area limits the counted shops and adds their distance. The site answers the same check as JSON at `POST /api/deck`.
+A player checks which shops have the cards in their deck, how many copies each shop has and what those copies cost.
 
 ## Sub-features
 

@@ -6,7 +6,7 @@ For the trip below, set `V=src/tools/lcb-verify.sh` and run `$V doctor` first. L
 
 ## Find a card
 
-[GET /api/suggest](../../src/db/search/suggest-endpoint.ts) looks up names in the [name indexes](../adr/0160-compact-autocomplete-index-and-weighted-scorer.md). A player can search even when suggestions are empty. [GET /api/search](../../src/db/search/search-endpoint.ts) matches `card_printing` against the listed shops' `stock_line` rows. Check `ok` and read warnings. A refusal can return HTTP 200.
+A player can [search](../../src/db/search/search-endpoint.ts) even when [suggestions](../../src/db/search/suggest-endpoint.ts) are empty. Check `ok` and read warnings. A refusal can return HTTP 200.
 
 Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for the suggested name. Keep the card key. The [picture](../adr/0069-representative-printing.md) can show a different printing from the one behind a [shop price](../adr/0068-shop-and-shopprice-words.md). Repeat with `shop:<slug> unique:prints` to see which printings the shop offers. To [follow a shop link](#follow-a-shop-link) from one of those printings, set `FROM=search`, `SHOP` to its shop slug and `PRINTING` to its `printing.scryfallId`.
 
@@ -22,9 +22,9 @@ Check [suggestions](../../test/suggest-endpoint.test.ts), [search replies](../..
 
 ## Check a deck
 
-[POST /api/deck](../../src/lib/deck/deck-endpoint.ts) [matches a paste](../../src/lib/deck/check.ts) to `card_printing` and [counts copies](../../src/lib/deck/cover.ts) from each listed shop's stock. Keep unresolved entries visible. Check `shopsLeftOut` and `mayHaveMore` before describing a shortfall. See [decision 127](../adr/0127-deck-matching-existing-tables.md), [deck tests](../../test/deck-check.test.ts) and [route tests](../../test/deck-endpoint.test.ts).
+Keep unresolved entries visible in [deck replies](../../src/lib/deck/deck-endpoint.ts). Check `shopsLeftOut` and `mayHaveMore` before describing a shortfall. See [matching](../adr/0127-deck-matching-existing-tables.md), [deck tests](../../test/deck-check.test.ts) and [route tests](../../test/deck-endpoint.test.ts).
 
-Use the [pasted deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md) with one stocked card. From a shop that covers it, keep the slug and the printing the shop supplied. Use Bash and jq for these examples.
+Try the [pasted deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md) with one stocked card. These examples use Bash and jq.
 
 ```sh
 FROM=deck
@@ -38,9 +38,9 @@ If there is no covered copy, choose another card from search. Use the same name 
 
 ## Follow a shop link
 
-Find `SHOP` in [GET /api/shops](../../src/db/shops-endpoint.ts) and check its `goPath`. From a card, follow the link the card returned. From search or a deck, use the shop list link. If the shop disappeared or the links differ, refresh the results. [GET /api/go](../../src/db/go-endpoint.ts) checks the current `shop` record. It returns 404 for a hidden shop. A redirect can still succeed when a [click write](../../src/db/clicks.ts) fails. Check `clickLost` in the [request log](../../src/lib/request-log.ts).
+Refresh the results if the shop disappeared from the [shop list](../../src/db/shops-endpoint.ts) or the links differ. A [redirect](../../src/db/go-endpoint.ts) can succeed when a [click write](../../src/db/clicks.ts) fails. Check `clickLost` in the [request log](../../src/lib/request-log.ts).
 
-Follow the [shops](../../.agents/skills/verify-localcardboard/features/shops.md) and [shop link](../../.agents/skills/verify-localcardboard/features/go.md) recipes. Set `FIREFOX` as in the link recipe. Count `shop_click` rows before and after. Never follow the redirect off the copy.
+Set `FIREFOX` as in the [shop link recipe](../../.agents/skills/verify-localcardboard/features/go.md). Never follow the redirect off the copy.
 
 ```sh
 (
@@ -64,7 +64,7 @@ Expect 302 to that shop and one new row with the slug, the page you came from (`
 
 ## Publish stock
 
-[Stock imports](../../src/imports/stock.ts) write `stock_arrival` and `stock_line`. [Shop imports](../../src/imports/shops.ts) control which shops appear. A first accepted empty list means the source offers no copies. Without an accepted delivery, `noStockYet` means the stock is unknown. See the [arrival decisions](../adr/README.md#read-stock-and-accept-a-delivery), [stock tests](../../test/stock.test.ts), [shop import tests](../../test/import-shops.test.ts) and [shop list tests](../../test/shops-endpoint.test.ts).
+Distinguish a [first empty delivery](../adr/README.md#read-stock-and-accept-a-delivery) from unknown stock. Check [arrivals](../../test/stock.test.ts), [shop imports](../../test/import-shops.test.ts) and [shop listings](../../test/shops-endpoint.test.ts).
 
 Use the [stock recipe](../../.agents/skills/verify-localcardboard/features/stock-import.md) for deliveries. To check a listing change on the copy, first search for `shop:<slug> name:/^Lightning Bolt$/ unique:prints` and find the deck's printing. Then hide that shop using a temporary copy of the shop file.
 

@@ -4,7 +4,7 @@ Start with the [player journey](journeys.md) and its endpoint tests. Then run th
 
 ## Running tests
 
-- Run `npm run check:guides` after changing instructions, decisions or linked files. Stage new files so the check can see them. It reads the root instructions, follows local Markdown links and checks headings. It checks decision numbers in guides and source comments against the records, their index and replacement links. CI warns on a failure. A reviewer still checks that the guidance matches what players see.
+- Stage new guides and link targets so the guide check can see them. Check the instructions against what players see.
 - `TEST_DATABASE=pglite` runs on PGlite instead of local Postgres, needs about 10.5 GB of RAM for a full run, and takes about four times as long.
 - Two runs at once in one checkout need a throwaway `DATABASE_URL` each.
 - The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.

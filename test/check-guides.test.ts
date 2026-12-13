@@ -22,6 +22,45 @@ function example() {
 }
 
 describe("check:guides", () => {
+  describe("verification recipes", () => {
+    const folder = ".agents/skills/verify-localcardboard/features";
+    const path = `${folder}/shops.md`;
+    const recipe = [
+      "# Shops",
+      "Players find shops nearby.",
+      "## Sub-features",
+      "- `shops-area` limits the list to nearby shops.",
+      "## How to get to it (user POV)",
+      "Open /api/shops.",
+      "## Driving it with lcb-verify",
+      "Preconditions:",
+      "Start the site.",
+      "```sh\n## A shell comment\n$V doctor\n```",
+      "## Gotchas",
+      "Keep the same search area.",
+    ].join("\n\n");
+
+    it("ignores the index and headings in shell examples", () => {
+      const files = example().set(`${folder}/README.md`, "# Recipes").set(path, recipe);
+      expect(checkGuides(files)).toEqual([]);
+    });
+
+    it.each([
+      ["# Shops", "Shops", "title"],
+      ["Players find shops nearby.", "", "paragraph"],
+      ["Players find shops nearby.", "One.\n\nTwo.", "paragraph"],
+      ["## Gotchas", "## Notes", "Gotchas"],
+      ["## Gotchas", "## More\n\n## Gotchas", "Gotchas"],
+      ["## Sub-features", "## Gotchas", "Sub-features"],
+      ["- `shops-area`", "-", "ID"],
+      ["Open /api/shops.", "", "How to get to it"],
+      ["Preconditions:", "Launch first.", "Preconditions:"],
+    ])("reports a malformed recipe after replacing %s", (before, after, hint) => {
+      const errors = checkGuides(example().set(path, recipe.replace(before, after)));
+      expect(errors.some((error) => error.includes(path) && error.includes(hint))).toBe(true);
+    });
+  });
+
   it("allows gaps, pinned history and examples that are not instructions", () => {
     const files = example();
     files.set(

@@ -68,11 +68,7 @@ flowchart LR
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
 | [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres answers and the daemon serves the published generation | Database reads and a daemon stats request |
 
-**Search.** Postgres owns the data. With `LCB_SEARCH_SOCKET` set, searches and suggestions check the published revision in Postgres and ask the daemon for that generation. If the daemon is stale, unreachable or busy, Postgres takes over by default. With `LCB_SEARCH_FALLBACK=off` the site returns 503 instead. See the proposed change to [decision 159](adr/0159-rust-search-daemon.md).
-
-**Freshness.** A configured import [publishes](agents/database.md#refresh-search-after-an-import) after commit. A shop or stock refresh can use a verified snapshot. Full builds wait for a quiet window by default. Health reports a reachable daemon as `stale` during a pending or unverified revision. Its five-second cache never decides which path answers a request.
-
-**Imports.** The [card](../src/imports/scryfall.ts), [tag](../src/imports/tags.ts), [market price](../src/imports/prices.ts), [shop](../src/imports/shops.ts) and [stock](../src/imports/stock.ts) commands share [runImport](../src/db/import-run.ts). It serializes runs for the same source and commits the changes with the run record. A failed run rolls back its changes and logs the failure separately.
+Postgres owns the data. The [daemon decision](adr/0159-rust-search-daemon.md) covers search and fallback. For a stale result, check [publication after import](agents/database.md#refresh-search-after-an-import). Health can lag behind requests.
 
 **External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
 
@@ -80,7 +76,7 @@ flowchart LR
 
 ## 4. Stock ingestion (M4)
 
-[`npm run import:stock`](../src/imports/stock.ts) loads one shop's [JSON file](../src/lib/stock-file.ts) by hand. Each line already needs a Scryfall printing ID. The file's modified time supplies last updated ([decision 163](adr/0163-a-stock-arrivals-time-is-its-files-modified-time.md)). The [stock module](../src/db/stock.ts) applies a whole arrival per shop and source. An accepted empty file [withdraws the source's previous lines](adr/0142-a-sources-latest-stock-is-the-one-that-arrived-last.md). It also [clears `noStockYet`](adr/0162-listed-shops-with-no-stock-arrival-are-marked.md). A refused first arrival leaves that mark in place.
+The [stock importer](../src/imports/stock.ts) expects a [file](../src/lib/stock-file.ts) with exact printing IDs. The [arrival decisions](adr/README.md#read-stock-and-accept-a-delivery) cover freshness, empty lists and unknown stock.
 
 The pilot will take real stock only through a route the shop agrees to. Shop replies decide which route to connect first.
 
@@ -129,7 +125,7 @@ The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. 
 | Domain (already owned) | paid |
 | **Total** | **about $28.80** |
 
-The site defaults to [eleven Postgres connections](../src/db/client.ts). Deck checks, searches and name suggestions each get two. Card details, shop links, shop lists, Moxfield pacing and health checks each get one. A shop link has one second for the lookup and click together. The deck line holds 16 requests. When full, it returns busy before reading the body. [Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests and remaining limits.
+[Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests behind the [connection limits](../src/db/client.ts).
 
 Scale up only when testing or traffic calls for it, cheapest first:
 

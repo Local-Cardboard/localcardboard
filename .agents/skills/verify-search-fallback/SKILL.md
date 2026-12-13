@@ -48,11 +48,7 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 
 The three runs took 195 seconds on 16 threads on Dec 11, 2026.
 
-`check.sh` prints three things:
-
-1. Whether each line in `code-facts.tsv` is still in its file.
-2. Which commits since the sync commit changed those files, and which of them have uncommitted changes. The sync commit is the last commit that changed the `- Synced:` line under [Coverage record](#coverage-record).
-3. The TLC result for each config: `PASS`, or `FAIL` with the shortest path to the broken property, one action per line. It stops at the first `FAIL`. The full output is in `~/.cache/lcb-verify-search-fallback/last-tlc-<config>.out`.
+Read the code drift report before trusting TLC. The sync commit last changed the `- Synced:` line in the [coverage record](#coverage-record). Full results are in `~/.cache/lcb-verify-search-fallback/last-tlc-<config>.out`.
 
 | Exit | Meaning |
 | --- | --- |
