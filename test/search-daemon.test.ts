@@ -218,6 +218,7 @@ describe("when neither reader answers", () => {
         expect(await read()).toBeUndefined();
         const sent = received.length;
         answers.suggest = { syntax: false, names: [], confident: false, readKeys: [] };
+        answers.stats = { generation: TABLES_REPLY.generation };
         vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
         await expect(read()).resolves.toMatchObject({ names: [] });
         expect(received.length).toBeGreaterThan(sent);
@@ -232,6 +233,24 @@ describe("when neither reader answers", () => {
       },
       answers,
     );
+  });
+
+  it("lets just one request check a silent reader for recovery", async () => {
+    await withSilentDaemon(undefined, async (received) => {
+      const read = () => suggestFromDaemon(database.db, "sol", performance.now() + 1_200);
+      expect(await read()).toBeUndefined();
+      const before = received.length;
+      const now = performance.now.bind(performance);
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_000);
+      try {
+        expect(await Promise.all(Array.from({ length: 8 }, read))).toEqual(
+          Array(8).fill(undefined),
+        );
+        expect(received.slice(before)).toHaveLength(1);
+      } finally {
+        clock.mockRestore();
+      }
+    });
   });
 
   it("does not let a stale standby hide that the primary is frozen", async () => {
