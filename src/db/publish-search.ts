@@ -65,16 +65,19 @@ async function publicationReader(target: Target, published: string | null): Prom
   ) {
     if (!primary)
       console.warn("Primary search daemon unavailable. Publishing through the standby.");
-    return { ...target, socket: standby, before: published, other: primary ? socket : undefined };
+    return { ...target, socket: standby, before: published, other: socket };
   }
   if (!primary) throw new Error("primary search daemon unavailable and no verified standby");
   return { ...target, before: primary, other: standby };
 }
 
-async function catchUp(socket: string, expected: string) {
+async function catchUp({ other, out }: Reader, expected: string) {
+  if (!other) return;
   try {
-    if ((await daemonGeneration(socket, { op: "ping" }, READER_PROBE_MS)) === expected) return;
-    if ((await daemonGeneration(socket, { op: "reload" }, READER_PROBE_MS)) !== expected) {
+    if ((await daemonGeneration(other, { op: "ping" }, READER_PROBE_MS)) === expected) return;
+    if (
+      (await daemonGeneration(other, { op: "reload", path: out }, READER_PROBE_MS)) !== expected
+    ) {
       console.warn(
         "The two search daemons loaded different files. Check the primary and standby snapshot paths.",
       );
@@ -211,7 +214,7 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
       const { revision, publishedRevision } = change;
       const built = await replaceSnapshot(target, change, lock, allowFull);
       if (!built) {
-        if (target.other) await catchUp(target.other, target.before);
+        await catchUp(target, target.before);
         return { status: "idle" };
       }
       const [saved] = await db
@@ -220,7 +223,7 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
         .where(eq(searchPublication.publishedRevision, publishedRevision))
         .returning({ latest: searchPublication.revision });
       if (!saved) throw new Error(`could not acknowledge revision ${revision}`);
-      if (target.other) await catchUp(target.other, built.generation);
+      await catchUp(target, built.generation);
       return {
         status: "published",
         revision: String(revision),
