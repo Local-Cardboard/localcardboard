@@ -22,7 +22,7 @@ Preconditions:
 
 ```sh
 SHOP=board-wipe-owasso
-RUN=$($V doctor | awk '/^run folder / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
 $V sql pre "SELECT p.scryfall_id, l.finish, l.condition, l.lang, l.quantity, l.shop_price
   FROM stock_line l JOIN card_printing p USING (scryfall_id) JOIN shop s ON s.id=l.shop_id
   WHERE s.slug='$SHOP' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"

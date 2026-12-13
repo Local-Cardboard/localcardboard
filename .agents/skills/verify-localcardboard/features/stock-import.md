@@ -29,7 +29,7 @@ Preconditions:
 ### Choose a card
 
 ```sh
-RUN=$($V doctor | awk '/^run folder / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
 SHOP=trade-routes-tulsa
 $V sql sources "SELECT source, arrived_at FROM stock_arrival WHERE shop_id=(SELECT id FROM shop WHERE slug='$SHOP')"
 $V sql one-shop "SELECT p.name FROM stock_line l JOIN card_printing p USING (scryfall_id)
@@ -52,7 +52,8 @@ Create each file when needed so its time is later than the previous arrival. Che
 
 ```sh
 (
-  eval "$($V env)"
+  vars=$($V env) || exit
+  eval "$vars"
   psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT json_agg(json_build_object(
     'scryfallId', l.scryfall_id, 'finish', l.finish, 'condition', l.condition, 'lang', l.lang,
     'shopPrice', l.shop_price::text, 'quantity', l.quantity, 'name', p.name))
