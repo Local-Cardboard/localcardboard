@@ -166,8 +166,6 @@ launch() {
   done
   mkdir -p "$EVIDENCE"
   if db_exists "$DB"; then
-    [ -n "$(state MODE)" ] ||
-      die "database $DB is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'"
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
   else
     if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
@@ -200,6 +198,10 @@ launch() {
     fi
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
     set_state MODE "$mode"
+  fi
+  if ! check_migrations launch >"$RUN_DIR/migrations.log"; then
+    cat "$RUN_DIR/migrations.log" >&2
+    die "launch stopped before db:migrate: $DB's migrations differ from this checkout's (above)"
   fi
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s db:migrate) >"$RUN_DIR/migrate.log" 2>&1 ||
     die "db:migrate failed: see $RUN_DIR/migrate.log"
@@ -507,6 +509,53 @@ daemon_status() {
   fi
 }
 
+# Drizzle skips migration names it recorded, even if the SQL changed.
+check_migrations() {
+  local mode made list applied=() files=() i=0
+  mode=$(state MODE)
+  [ -n "$mode" ] ||
+    die "database $DB is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'"
+  made=$(in_db -c "SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL") ||
+    die "couldn't read the applied migrations in $DB (psql's error is above)"
+  if [ "$made" = t ]; then
+    list=$(in_db -c "SELECT concat(name, ' ', hash) FROM drizzle.__drizzle_migrations ORDER BY id") ||
+      die "couldn't read the applied migrations in $DB (psql's error is above)"
+    [ -z "$list" ] || mapfile -t applied <<<"$list"
+  fi
+  list=$(cd "$ROOT" && node --input-type=module -e '
+    import { readMigrationFiles } from "drizzle-orm/migrator";
+    for (const { name, hash } of readMigrationFiles({ migrationsFolder: "drizzle" })) {
+      console.log(name + " " + hash);
+    }
+  ') || die "couldn't read this checkout's migrations (Drizzle's error is above)"
+  [ -z "$list" ] || mapfile -t files <<<"$list"
+  say "database   $DB ($mode), migrations ${#applied[@]} applied of ${#files[@]} in this checkout"
+  while [ "$i" -lt "${#applied[@]}" ] && [ "$i" -lt "${#files[@]}" ] && [ "${applied[i]}" = "${files[i]}" ]; do
+    i=$((i + 1))
+  done
+  if [ "$i" = "${#applied[@]}" ]; then
+    if [ "$i" = "${#files[@]}" ] || [ "$1" = launch ]; then return 0; fi
+    say "           STALE: $((${#files[@]} - i)) to apply: run 'launch' again to migrate"
+    return 1
+  elif [ -z "${applied[i]%% *}" ]; then
+    say "           DIVERGED: migration $((i + 1)) has no recorded name"
+  elif [ "$i" = "${#files[@]}" ]; then
+    say "           AHEAD: this copy applied $((${#applied[@]} - i)) that this checkout lacks, from ${applied[i]%% *}"
+  elif [ "${applied[i]%% *}" = "${files[i]%% *}" ]; then
+    say "           CHANGED: ${files[i]%% *} isn't the SQL this copy applied"
+  else
+    say "           DIVERGED: migration $((i + 1)) is ${applied[i]%% *} in this copy but ${files[i]%% *} here"
+  fi
+  local again="'launch' (with --empty if $SOURCE_DB has them too)"
+  case "$mode" in
+  empty) again="'launch --empty'" ;;
+  fresh) again="'launch --fresh' (downloads the card data)" ;;
+  esac
+  say "           launch won't migrate this copy. To keep it, use a checkout that matches its history."
+  say "           For a new copy, run 'cleanup', then $again."
+  return 1
+}
+
 doctor() {
   local bad=0
   say "checkout   $ROOT"
@@ -515,13 +564,8 @@ doctor() {
     say "database   MISSING: $DB (run 'launch')"
     return 1
   fi
-  local applied files
-  rows_if_made drizzle.__drizzle_migrations applied
-  files=$(find "$ROOT/drizzle" -mindepth 1 -maxdepth 1 -type d | wc -l)
-  say "database   $DB ($(state MODE)), migrations $applied applied of $files in this checkout"
   local count_rows=rows
-  if [ "$applied" != "$files" ]; then
-    say "           STALE: run 'launch' again to migrate"
+  if ! check_migrations doctor; then
     bad=1
     count_rows=rows_if_made
   fi
@@ -550,7 +594,7 @@ doctor() {
   local head
   head=$(git -C "$ROOT" rev-parse HEAD)
   [ "$(state HEAD)" = "$head" ] ||
-    say "commit     moved since launch ($(state HEAD) -> $head): run 'launch' again if it added a migration"
+    say "commit     moved since launch ($(state HEAD) -> $head)"
   daemon_status || bad=1
   web_status || bad=1
   return $bad
