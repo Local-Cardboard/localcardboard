@@ -243,7 +243,17 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     }
   });
 
-  it("reads an identical page once for the players still waiting when a place opens", async () => {
+  it.each([
+    { pages: ["q=bolt", "q=shock", "q=bolt&page=2", "q=bolt&pageSize=1"] },
+    {
+      pages: [
+        "q=bolt",
+        "q=bolt&place=0,0&miles=10",
+        "q=bolt&place=36.154,-95.9928&miles=10",
+        "q=bolt&place=36.154,-95.9928&miles=1",
+      ],
+    },
+  ])("does one round of reads for three waiting groups asking for $pages", async ({ pages }) => {
     vi.stubEnv("LCB_SEARCH_SOCKET", `@first-${process.pid}`);
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@second-${process.pid}`);
     vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
@@ -252,19 +262,11 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     const reads = vi.spyOn(db, "transaction");
     const ask = (query: string, signal?: AbortSignal) =>
       search(new Request("http://127.0.0.1/api/search?" + query, { signal }));
-    const variants = [
-      "q=bolt",
-      "q=bolt&page=2",
-      "q=bolt&pageSize=1",
-      "q=bolt&place=0,0&miles=10",
-      "q=bolt&place=36.154,-95.9928&miles=10",
-      "q=shock",
-    ];
     const expected = [];
-    for (const q of variants) expected.push(await (await ask(q)).json());
+    for (const q of pages) expected.push(await (await ask(q)).json());
     const perRound = reads.mock.calls.length;
     reads.mockClear();
-    const round = () => variants.map((q) => ask(q));
+    const round = () => pages.map((q) => ask(q));
     let replies: Promise<Response>[] = [];
     const held = await whileBlocked(
       "stock_line",
@@ -272,14 +274,14 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       async () => {
         await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
         const controller = new AbortController();
-        const cancelled = ask(variants[0]!, controller.signal);
+        const cancelled = ask(pages[0]!, controller.signal);
         replies = [...round(), ...round(), ...round()];
         controller.abort();
         expect((await cancelled).status).toBe(503);
       },
     );
-    const pages = await Promise.all(replies.map(async (reply) => (await reply).json()));
-    expect(pages).toEqual([...expected, ...expected, ...expected]);
+    const answers = await Promise.all(replies.map(async (reply) => (await reply).json()));
+    expect(answers).toEqual([...expected, ...expected, ...expected]);
     const together = reads.mock.calls.length;
     reads.mockClear();
     for (const response of held)
