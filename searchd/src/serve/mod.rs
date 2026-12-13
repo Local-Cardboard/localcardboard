@@ -93,10 +93,16 @@ impl Address {
                     if !meta.file_type().is_socket() {
                         bail!("{} exists and isn't a socket", path.display());
                     }
-                    if UnixStream::connect(path).is_ok() {
-                        bail!("a daemon already answers on {}", path.display());
+                    match UnixStream::connect(path) {
+                        Ok(_) => bail!("a daemon already answers on {}", path.display()),
+                        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                            fs::remove_file(path)?
+                        }
+                        Err(e) => bail!(
+                            "can't tell whether something answers on {} ({e}), so it stays. Stop what owns it or use another path",
+                            path.display()
+                        ),
                     }
-                    fs::remove_file(path)?;
                 }
                 let dir = private_temp_dir(path)?;
                 let tmp = dir.join("s");
