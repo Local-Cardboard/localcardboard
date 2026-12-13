@@ -40,6 +40,7 @@ export default defineConfig(async () => {
       // fake network or a stand-in server instead.
       env: {
         REFUSE_SCRYFALL: "1",
+        LCB_DECK_CLIENT_SOURCE: "",
         // Every Node process a test starts with its environment, and each worker, loads this
         // before anything else, so one that sends past the client, as a script with a fetch
         // of its own, can't look up a Scryfall host either (LOC-203).

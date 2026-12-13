@@ -61,7 +61,6 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   resetMoxfieldGate();
-  vi.stubEnv("LCB_DECK_CLIENT_SOURCE", undefined);
   vi.stubEnv("MOXFIELD_USER_AGENT", "LocalCardboardTest/1.0");
   standIn.asked.length = 0;
   await writes.loadUnlessHeld(load);
