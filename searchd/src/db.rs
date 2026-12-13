@@ -1,6 +1,7 @@
 use std::env::VarError;
 use std::error::Error as StdError;
 
+use percent_encoding::percent_decode_str;
 use postgres::config::Host;
 use postgres::types::{FromSql, Type};
 use postgres::{Client, Config, IsolationLevel, NoTls, Row, Transaction};
@@ -21,16 +22,18 @@ fn config_with(
         url.parse().map_err(|e| Error(format!("database URL: {e}")))
     };
     let default_port = || pgport(env("PGPORT"));
-    let mut config = parse(url)?;
     // The driver adds 5432 for every portless host, then appends the query ports. Parse
     // the query without those hosts so its port can override them as it does on the site.
-    if let Some((without_hosts, hosts)) = split_hosts(url) {
+    let mut config = if let Some((without_hosts, hosts)) = split_hosts(url) {
         let mut options = parse(&without_hosts)?;
-        if options.get_hosts().is_empty() {
-            add_hosts(&mut options, &config, hosts, default_port)?;
+        if !hosts.is_empty() && options.get_hosts().is_empty() {
+            let parsed = parse(&format!("postgresql://{hosts}"))?;
+            add_hosts(&mut options, &parsed, hosts, default_port)?;
         }
-        config = options;
-    }
+        options
+    } else {
+        parse(url)?
+    };
     if config.get_ports().is_empty() {
         config.port(default_port()?);
     }
@@ -71,14 +74,22 @@ fn split_hosts(url: &str) -> Option<(String, &str)> {
     let rest = url
         .strip_prefix("postgres://")
         .or_else(|| url.strip_prefix("postgresql://"))?;
-    let rest = rest.split_once('@').map_or(rest, |(_, rest)| rest);
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
-    let (hosts, tail) = rest.split_at(end);
-    if hosts.is_empty() {
-        return None;
-    }
-    let head = &url[..url.len() - rest.len()];
-    Some((format!("{head}{tail}"), hosts))
+    let (authority, tail) = rest.split_at(end);
+    let (credentials, hosts) = authority.split_at(authority.rfind('@').map_or(0, |i| i + 1));
+    let tail = tail.replace('@', "%40");
+    let (path, query) = tail.split_once('?').unwrap_or((&tail, ""));
+    let query = query
+        .split('&')
+        .filter(|pair| !empty_port(pair))
+        .collect::<Vec<_>>()
+        .join("&");
+    Some((format!("postgresql://{credentials}{path}?{query}"), hosts))
+}
+
+fn empty_port(pair: &str) -> bool {
+    pair.strip_suffix('=')
+        .is_some_and(|key| percent_decode_str(key).eq("port".bytes()))
 }
 
 fn names_port(host: &str) -> bool {
