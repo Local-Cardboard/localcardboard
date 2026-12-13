@@ -133,6 +133,48 @@ const postgresOk = {
 } satisfies HealthCheck;
 
 describe("GET /api/health", () => {
+  it("reports the broken primary even when the standby can serve the latest searches", async () => {
+    await withStandInDaemon(true, async (standby) => {
+      vi.stubEnv("LCB_SEARCH_SOCKET", daemonSocket());
+      vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby);
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+      const check = () =>
+        read(
+          createHealth({
+            checks: [
+              postgresOk,
+              daemonCheck(() => database.db),
+              daemonCheck(() => database.db, "standby"),
+            ],
+            wait: never,
+          }),
+        );
+      expect(await check()).toMatchObject({
+        status: 200,
+        body: {
+          ok: false,
+          searches: "daemon",
+          checks: [
+            { name: "postgres", status: "ok" },
+            { name: "daemon", status: "failed" },
+            { name: "standby", status: "ok" },
+          ],
+        },
+      });
+      try {
+        await database.db.execute(sql`UPDATE search_publication SET revision = 2`);
+        expect(await check()).toMatchObject({
+          body: {
+            searches: "unavailable",
+            checks: expect.arrayContaining([{ name: "standby", status: "stale" }]),
+          },
+        });
+      } finally {
+        await database.db.execute(sql`UPDATE search_publication SET revision = 1`);
+      }
+    });
+  });
+
   it("answers 200, no-store and every check ok when Postgres and the daemon answer", async () => {
     await withStandInDaemon(true, async () => {
       const health = createHealth({
