@@ -15,6 +15,7 @@ Audits test/**/*.test.{ts,tsx} for timing bottlenecks, flakiness risks, and stat
 Options:
   --static-only      Skip running Vitest; score static AST signals only.
   --timings <path>   Read a Vitest JSON report saved in this checkout instead of running Vitest.
+                     Check Vitest's exit status too. Its report can omit global teardown errors.
   --json <path>      Write the full machine-readable audit report to <path>.
   -h, --help         Show this help text.
 `;
@@ -311,9 +312,8 @@ function scoreEntry(file: string, stat: StaticMetrics, runtime: RuntimeMetrics):
 
   if (runtime.testCount >= 80 || stat.lines >= 900 || stat.tableExpansions >= 6) {
     score += 12;
-    reasons.push(
-      `bloat(${runtime.testCount} tests, ${stat.lines} lines, ${stat.tableExpansions} tables)`,
-    );
+    const tests = runtime.timed ? `${runtime.testCount} tests, ` : "";
+    reasons.push(`bloat(${tests}${stat.lines} lines, ${stat.tableExpansions} tables)`);
   }
 
   if (runtime.skippedCount > 0) {
@@ -476,7 +476,7 @@ try {
       }
       if (runtimeByFile.has(rel)) {
         throw new AuditRefusal(
-          `${values.timings ?? "Vitest's report"} names ${rel} twice. Run the audit without --timings to measure each file once.`,
+          `${values.timings ?? "Vitest's report"} names ${rel} twice. Use a report that measures each file once.`,
         );
       }
       const durationMs = Math.round(result.endTime - result.startTime);

@@ -8,7 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const TOOL = fileURLToPath(new URL("../src/tools/test-audit.ts", import.meta.url));
 const FIXTURES = {
   one: `import { expect, it } from "vitest";\nit("one", () => expect(1).toBe(1));\n`,
-  two: `import { expect, it } from "vitest";\nit("two", () => expect(2).toBe(2));\n`,
+  two:
+    `import { expect, it } from "vitest";\n` +
+    `it.each([2])("two", (n) => expect(n).toBe(2));\n`.repeat(6),
   files: `import { existsSync } from "node:fs";
 import { expect, it } from "vitest";
 it("checks all three paths", () => {
@@ -221,6 +223,9 @@ describe("a saved Vitest report", () => {
     expect(runtime("test/two.test.ts").timed).toBe(false);
     expect(run.stdout).toContain("Timed 1 of 6 files");
     expect(run.stdout).toMatch(/untimed\s+-\s+\d+\s+no\s+test\/two\.test\.ts/);
+    expect(auditEntry("test/two.test.ts").reasons).toEqual([
+      expect.stringMatching(/^bloat\(\d+ lines, 6 tables\)$/),
+    ]);
   });
 });
 
@@ -279,4 +284,5 @@ it("scores the test files without timings", () => {
   expect(run.stdout).toContain("Static checks only");
   expect(run.stdout).toContain("test/one.test.ts");
   expect(run.stdout).toContain("test/two.test.ts");
+  expect(run.stdout).not.toContain("bloat(0 tests");
 });
