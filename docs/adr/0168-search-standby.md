@@ -51,6 +51,16 @@ On Dec 13, 2026 the most common three-letter fragment appeared on 10,855 printin
 
 On the two-CPU box with both readers disconnected, the two runs with 1,800 different names now took 1.81 and 1.66 seconds at the median. All 4,800 answers matched. In a 90-second run we rotated 3,600 names and eight filters at 120 searches a second. All 10,800 answers matched, 99% took less than 2.2 seconds and all 450 visits counted.
 
+### Look up lands and tagged cards once
+
+The [land lists](../../src/db/search/is-words.ts) use the exact-name index to find possible matches. Only a whole name spelled as listed qualifies. Then we look up every printing of each matching card, including reversible ones. A printing with no shared oracle ID goes by its own ID, so excluding a land list still keeps unrelated reversible cards.
+
+For a [function tag](../../src/db/search/tags.ts), Postgres can build a list of matching card IDs once. A direct join could walk the same tags for each printing. Checking each ID against an array helped small tags but made excluding a large tag slower.
+
+On Dec 13, 2026, we alternated seven pairs on a copy with 111,114 printings. The median query for `is:fetchland` took 8.6 ms, down from 195 ms. For `otag:removal or otag:death-trigger` it took 225 ms, down from 4,485 ms. An exact name that already narrowed the search, `is:fetchland !Flooded`, went from 2.4 to 3.1 ms.
+
+With both readers frozen on the two-CPU box, we mixed three names for every search using one of eight filters. At 150 searches a second for 24 seconds, the two runs before this change took 2.06 and 2.26 seconds at the median. The two runs in between took 1.70 and 1.73 seconds and finished all 7,200 searches. In a separate 30-second trial at 210 a second, 31 of 6,300 searches still got a busy reply.
+
 ## When neither reader replies
 
 An open connection can outlive a working reader. In the [two-reader rehearsal](../agents/server.md#check-the-rush-with-both-readers-frozen), pausing both services left the first searches waiting about 2.5 seconds before trying Postgres. Only 288 of 2,400 searches finished. Disconnecting both had let all 2,400 finish.
