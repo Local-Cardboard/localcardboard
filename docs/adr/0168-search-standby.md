@@ -92,3 +92,13 @@ On a paired site with Postgres fallback, give a reader 100 ms before checking it
 Check each reader separately. A stale reader can answer stats while its partner is frozen. Skip the extra check with 300 ms or less remaining, since it could take half the remaining time. The pause can delay reuse of a recovered reader. In daemon-only mode both readers still get the chance to answer.
 
 With both frozen, all 2,400 pages matched the healthy site. Repeating recovery checks for every caller still lost 540 answers in the mix with 1,800 different names. Sending one check per reader instead finished that mix twice, 4,800 of 4,800. When the services resumed seven seconds into another run, all 2,400 searches finished and the median wait in the last five seconds was 2.8 ms.
+
+### Leave time for suggestions
+
+The [suggestion route](../../src/db/search/suggest-endpoint.ts) has 200 ms. On a paired site with Postgres fallback it gives the readers up to a third of that budget after checking the publication. The two readers can overlap. If their part runs out, the database gets the time left. The command line, a single reader and daemon-only mode keep their previous limits.
+
+People already waiting for the same spelling on the same database can share one lookup. Stop grouping before reading the names. After one dropped connection the group can try once more within its original time. If the first wait expires, a later player can join one more lookup with their remaining time.
+
+Reuse the Postgres plan for [ordinary names](../../src/db/search/suggest-candidates.ts) of one or two words. Pass probe counts as parameters. Keeping a plan for every count took 51 MB in one test session. The short-name plans took about 11 MB including the session itself. Longer names and names with search operators keep their own plans.
+
+On Dec 13, 2026, all 3,063 typed examples gave the same replies. Median time on Postgres fell from 5.04 to 1.70 ms. On the two-CPU box we paused both readers. In two trials of nine bursts of up to 48 players, 222 of 490 suggestions finished before the change. The rest returned an empty list with `no-store`. After the change all 490 matched the healthy replies. Both versions finished all 2,400 at a steady 120 per second in these trials.
