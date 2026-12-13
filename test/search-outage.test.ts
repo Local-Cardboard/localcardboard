@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { GET as search } from "@/app/api/search/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { closeDbs } from "@/db/client";
-import { causeWithCode } from "@/db/query";
+import { causeWithCode, DeadlineExceeded } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { hasRealPostgres } from "./db";
 
@@ -200,5 +201,32 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
     stub({ DATABASE_URL: url });
     await closeDbs();
     expect(await ask(route)).toMatchObject(answered);
+  });
+});
+
+describe("a failure that isn't an outage", () => {
+  const fileMissing = Object.assign(new Error("ENOENT: no such file or directory"), {
+    code: "ENOENT",
+    syscall: "open",
+  });
+  // postgres.js gives up opening a connection with this.
+  const connectTimedOut = Object.assign(new Error("write CONNECT_TIMEOUT 10.0.0.1:5432"), {
+    code: "CONNECT_TIMEOUT",
+  });
+
+  it.each([
+    ["a missing file", fileMissing],
+    ["a missing file under a failed query", new Error("Failed query", { cause: fileMissing })],
+    ["a connection that timed out", connectTimedOut],
+    ["a read past its deadline", new DeadlineExceeded()],
+    ["a bug", new TypeError("cards is undefined")],
+  ])("passes on %s unchanged, thrown or rejected", async (_, error) => {
+    await expect(answerOrRefuse(() => Promise.reject(error))).rejects.toBe(error);
+    await expect(
+      answerOrRefuse(() => {
+        throw error;
+      }),
+    ).rejects.toBe(error);
+    expect(errors).toEqual([]);
   });
 });

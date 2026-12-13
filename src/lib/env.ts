@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// A setting the site can't run with. The message names the setting and never holds its
+// value, so a log may show it.
+export class InvalidSetting extends Error {}
+
 const databaseUrl = z
   .string({ error: "DATABASE_URL is missing" })
   .min(1, "DATABASE_URL is missing")
@@ -10,7 +14,7 @@ const databaseUrl = z
 export function getDatabaseUrl(env: Record<string, string | undefined> = process.env): string {
   const result = databaseUrl.safeParse(env.DATABASE_URL);
   if (!result.success) {
-    throw new Error(result.error.issues.map((issue) => issue.message).join("; "));
+    throw new InvalidSetting(result.error.issues.map((issue) => issue.message).join("; "));
   }
   return result.data;
 }
@@ -23,7 +27,7 @@ export function getDatabasePoolMax(env: Record<string, string | undefined> = pro
   if (value === undefined) return DEFAULT_POOL_MAX;
   const max = Number(value);
   if (!/^\d+$/.test(value) || max < 1 || max > 50) {
-    throw new Error("DATABASE_POOL_MAX must be a whole number from 1 to 50");
+    throw new InvalidSetting("DATABASE_POOL_MAX must be a whole number from 1 to 50");
   }
   return max;
 }
@@ -43,6 +47,6 @@ export function getSearchDaemon(
   const fallback = SEARCH_FALLBACKS.find(
     (name) => name === (env.LCB_SEARCH_FALLBACK || "postgres"),
   );
-  if (!fallback) throw new Error("LCB_SEARCH_FALLBACK must be postgres or off");
+  if (!fallback) throw new InvalidSetting("LCB_SEARCH_FALLBACK must be postgres or off");
   return { socket, fallback };
 }
