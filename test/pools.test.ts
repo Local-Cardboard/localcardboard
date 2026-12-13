@@ -272,6 +272,29 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     }
   });
 
+  it("lets a card burst through after a short pause and frees abandoned places", async () => {
+    const open = (signal?: AbortSignal) =>
+      printing(new Request(`http://127.0.0.1/api/printings/${BOLT}`, { signal }), {
+        params: Promise.resolve({ printingId: BOLT }),
+      });
+    let next!: Promise<Response>;
+    await whileBlocked(
+      "card_price",
+      () => Array.from({ length: 4 }, () => open()),
+      async () => {
+        const cancel = new AbortController();
+        const queued = Array.from({ length: 20 }, () => open(cancel.signal));
+        const full = await open();
+        expect(full.status).toBe(503);
+        expect(full.headers.get("Retry-After")).toBe("1");
+        cancel.abort();
+        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
+        next = open();
+      },
+    );
+    expect(await (await next).json()).toMatchObject({ ok: true, printing: { scryfallId: BOLT } });
+  });
+
   it("releases the card connection after one second across two successive locks", async () => {
     const locks = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
     const open = () =>
