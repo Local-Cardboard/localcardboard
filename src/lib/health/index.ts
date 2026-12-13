@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { getSearchDaemon } from "@/lib/env";
 
 // One line of the health answer. A later check may add a subject and fields of its own.
 // No entry holds a path, a pid or an error text.
@@ -73,31 +74,38 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
     }),
   );
   stop.abort();
-  const postgresDown = results.some((entries) =>
-    entries.some((entry) => entry.name === "postgres" && entry.status === "failed"),
-  );
+  const postgresDown = results.some((entries) => entries.some(postgresFailed));
   const entries = checks.flatMap((check, k): HealthEntry[] =>
     postgresDown && check.unusedWhenPostgresDown
       ? [{ name: check.name, status: "unused" }]
       : results[k]!,
   );
   const daemon = entries.find((entry) => entry.name === "daemon");
-  const unavailable =
-    daemon && daemon.status !== "unused" && process.env.LCB_SEARCH_FALLBACK === "off";
   return {
     report: {
       ok: entries.every((entry) => entry.status === "ok" || entry.status === "unused"),
-      searches: daemon?.status === "ok" ? "daemon" : unavailable ? "unavailable" : "postgres",
+      searches: searchPath(postgresDown, daemon),
       checks: entries,
     },
     late,
   };
 }
 
-// Only a failed postgres entry turns the answer into 503.
+function postgresFailed(entry: HealthEntry): boolean {
+  return entry.name === "postgres" && entry.status === "failed";
+}
+
+function searchPath(postgresDown: boolean, daemon?: HealthEntry): HealthReport["searches"] {
+  if (postgresDown) return "unavailable";
+  if (daemon?.status === "ok") return "daemon";
+  if (!daemon || daemon.status === "unused") return "postgres";
+  try {
+    return getSearchDaemon()?.fallback === "off" ? "unavailable" : "postgres";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export function healthStatus(report: HealthReport): 200 | 503 {
-  const postgresDown = report.checks.some(
-    (entry) => entry.name === "postgres" && entry.status === "failed",
-  );
-  return postgresDown ? 503 : 200;
+  return report.checks.some(postgresFailed) ? 503 : 200;
 }

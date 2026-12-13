@@ -6,6 +6,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { GET } from "@/app/api/health/route";
 import type { Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { answerSearch } from "@/db/search/search-endpoint";
+import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { daemonCheck } from "@/lib/health/daemon";
 import { answerHealth } from "@/lib/health/health-endpoint";
 import { createHealth, type HealthCheck, type Wait } from "@/lib/health/index";
@@ -187,31 +189,69 @@ describe("GET /api/health", () => {
     });
   });
 
-  it("answers 503 when Postgres can't be reached", async () => {
-    vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    const nowhere = withNowherePool();
-    try {
-      const health = createHealth({
-        checks: [postgresCheck(() => nowhere.db), daemonCheck(() => nowhere.db)],
-        wait: never,
+  it.each(["of", "OFF", " postgres"])(
+    "reports searches unavailable when search and suggestions fail on LCB_SEARCH_FALLBACK=%j",
+    async (fallback) => {
+      vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
+      await withStandInDaemon(true, async () => {
+        const health = createHealth({
+          checks: [postgresCheck(() => database.db), daemonCheck(() => database.db)],
+          wait: never,
+        });
+        expect(await read(health)).toEqual({
+          status: 200,
+          caching: "no-store",
+          body: {
+            ok: false,
+            searches: "unavailable",
+            checks: [
+              { name: "postgres", status: "ok" },
+              { name: "daemon", status: "failed" },
+            ],
+          },
+          late: false,
+        });
+        const invalid = "LCB_SEARCH_FALLBACK must be postgres or off";
+        const search = new Request("http://127.0.0.1/api/search?q=sol");
+        const suggest = new Request("http://127.0.0.1/api/suggest?q=sol");
+        await expect(answerSearch(database.db, search)).rejects.toThrow(invalid);
+        await expect(answerSuggest(database.db, suggest)).rejects.toThrow(invalid);
       });
-      expect(await read(health)).toEqual({
-        status: 503,
-        caching: "no-store",
-        body: {
-          ok: false,
-          searches: "postgres",
-          checks: [
-            { name: "postgres", status: "failed" },
-            { name: "daemon", status: "unused" },
-          ],
-        },
-        late: false,
-      });
-    } finally {
-      await nowhere.close();
-    }
-  });
+    },
+  );
+
+  it.each([
+    { socket: "", fallback: "", daemon: "unused" },
+    { socket: "@lcb-invalid", fallback: "of", daemon: "failed" },
+  ])(
+    "reports searches unavailable when Postgres is down and the daemon is $daemon",
+    async ({ socket, fallback, daemon }) => {
+      vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+      vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
+      const nowhere = withNowherePool();
+      try {
+        const health = createHealth({
+          checks: [postgresCheck(() => nowhere.db), daemonCheck(() => nowhere.db)],
+          wait: never,
+        });
+        expect(await read(health)).toEqual({
+          status: 503,
+          caching: "no-store",
+          body: {
+            ok: false,
+            searches: "unavailable",
+            checks: [
+              { name: "postgres", status: "failed" },
+              { name: "daemon", status: daemon },
+            ],
+          },
+          late: false,
+        });
+      } finally {
+        await nowhere.close();
+      }
+    },
+  );
 
   it("reports a reachable daemon as stale while the publication read is blocked", async () => {
     await withStandInDaemon(true, async () => {
@@ -255,7 +295,10 @@ describe("GET /api/health", () => {
     limit.reach();
     expect(await answering).toMatchObject({
       status: 503,
-      body: { checks: [{ name: "postgres", status: "failed" }, { name: "daemon" }] },
+      body: {
+        searches: "unavailable",
+        checks: [{ name: "postgres", status: "failed" }, { name: "daemon" }],
+      },
       late: true,
     });
     pool.release();
@@ -274,7 +317,11 @@ describe("GET /api/health", () => {
     expect(await read(health)).toMatchObject({
       status: 503,
       caching: "no-store",
-      body: { ok: false, checks: [{ name: "postgres", status: "failed" }, { name: "daemon" }] },
+      body: {
+        ok: false,
+        searches: "unavailable",
+        checks: [{ name: "postgres", status: "failed" }, { name: "daemon" }],
+      },
     });
   });
 
@@ -392,7 +439,7 @@ describe("GET /api/health", () => {
           expect(text).not.toContain(kept);
         }
         expect(text).toBe(
-          '{"ok":false,"searches":"postgres","checks":[{"name":"postgres","status":"failed"},{"name":"daemon","status":"stale"}]}',
+          '{"ok":false,"searches":"unavailable","checks":[{"name":"postgres","status":"failed"},{"name":"daemon","status":"stale"}]}',
         );
       });
     } finally {
@@ -439,7 +486,7 @@ describe("GET /api/health", () => {
         });
         expect((await read(health)).body).toEqual({
           ok: false,
-          searches: "postgres",
+          searches: "unavailable",
           checks: [
             { name: "postgres", status: "failed" },
             { name: "stock-age", status: "unused" },
