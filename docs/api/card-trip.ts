@@ -30,36 +30,83 @@ type Deck = {
 const area = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const nearby = { place: `${area.place.lat},${area.place.lng}`, miles: String(area.miles) };
 
+function lostConnection(error: unknown) {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (!(cause instanceof Error) || !("code" in cause)) return false;
+  return cause.code === "UND_ERR_SOCKET" || cause.code === "ECONNRESET" || cause.code === "EPIPE";
+}
+
+async function requestJson(step: string, url: string, paste?: string) {
+  const send = async () => {
+    const response = await fetch(url, {
+      redirect: "error",
+      ...(paste !== undefined && {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: paste,
+      }),
+    });
+    try {
+      return { response, body: await response.json() };
+    } catch (error) {
+      if (!response.ok && error instanceof SyntaxError) {
+        throw new Error(`${step} failed (${response.status})`);
+      }
+      throw error;
+    }
+  };
+  let first;
+  try {
+    first = await send();
+  } catch (error) {
+    if (paste === undefined && lostConnection(error)) return send();
+    throw error;
+  }
+  if (
+    first.response.status === 503 &&
+    first.response.headers.get("Retry-After") === "1" &&
+    first.body?.refusal === "busy"
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    return send();
+  }
+  return first;
+}
+
 export async function cardTrip(site: string, shop: string, filters = "") {
   const { origin, hostname, protocol } = new URL(site);
   if (protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
     throw new Error("Use a local copy. The client requests a counted visit.");
   }
 
-  const get = (path: string, params: Record<string, string>) =>
-    fetch(`${origin}/api/${path}?${new URLSearchParams(params)}`, { redirect: "error" });
-  const suggestion = await get("suggest", { q: "lightnig bolt" });
+  const endpoint = (path: string, params: Record<string, string>) =>
+    `${origin}/api/${path}?${new URLSearchParams(params)}`;
+  const { response: suggestion, body } = await requestJson(
+    "Suggestion",
+    endpoint("suggest", { q: "lightnig bolt" }),
+  );
   if (!suggestion.ok) throw new Error(`Suggestion failed (${suggestion.status})`);
-  const names: SuggestResponse = await suggestion.json();
+  const names: SuggestResponse = body;
   const choice = names.mode === "name" && names.names.find((n) => n.name === "Lightning Bolt");
   if (!choice) return { step: "suggest", names };
 
   const { name, cardKey } = choice;
   const q = `name:/^${name}$/ ${filters}`.trim();
-  const search = await get("search", { ...nearby, q });
-  if (search.status === 503) {
-    const body: Search | { error: string } = await search.json();
-    if ("ok" in body && !body.ok && body.refusal === "busy") {
-      return { step: "search", ...body, retryAfter: search.headers.get("Retry-After") };
-    }
+  const { response: search, body: found } = await requestJson(
+    "Search",
+    endpoint("search", { ...nearby, q }),
+  );
+  const results: Search = found;
+  if (search.status === 503 && results.ok === false && results.refusal === "busy") {
+    return { step: "search", ...results, retryAfter: search.headers.get("Retry-After") };
   }
   if (!search.ok) throw new Error(`Search failed (${search.status})`);
-  const results: Search = await search.json();
   if (!results.ok) return { step: "search", ...results };
   const result = results.cards.find((r) => r.cardKey === cardKey);
   const shown = result?.printing.scryfallId;
   const card = async (path: string, params: Record<string, string>, id?: string) => {
-    const page: CardResponse = await (await get(path, { ...nearby, ...params })).json();
+    const page: CardResponse = (await requestJson("Card", endpoint(path, { ...nearby, ...params })))
+      .body;
     if (page.ok && (page.card.cardKey !== cardKey || (id && page.printing.scryfallId !== id))) {
       throw new Error("The selected printing does not belong to this card");
     }
@@ -109,17 +156,16 @@ export async function cardTrip(site: string, shop: string, filters = "") {
   }
 
   const list = `2 ${name} (${setCode.toUpperCase()}) ${collectorNumber}`;
-  const response = await fetch(`${origin}/api/deck`, {
-    method: "POST",
-    redirect: "error",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ list, mode: "exact", area }),
-  });
+  const { response, body: checked } = await requestJson(
+    "Deck",
+    `${origin}/api/deck`,
+    JSON.stringify({ list, mode: "exact", area }),
+  );
   if (!response.ok) {
-    const { refusal, message } = await response.json();
+    const { refusal, message } = checked;
     return { step: "deck", refusal, message, retryAfter: response.headers.get("Retry-After") };
   }
-  const deck: Deck = await response.json();
+  const deck: Deck = checked;
   const cover = deck.shops.find((s) => s.shop.slug === shop);
   const lines = cover?.needs[0]?.lines;
   const cents = BigInt(price.replace(".", ""));
