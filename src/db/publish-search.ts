@@ -76,12 +76,12 @@ async function catchUp(socket: string, expected: string) {
     if ((await daemonGeneration(socket, { op: "ping" }, READER_PROBE_MS)) === expected) return;
     if ((await daemonGeneration(socket, { op: "reload" }, READER_PROBE_MS)) !== expected) {
       console.warn(
-        "Search standby loaded a different file. Check the snapshot path on both daemons.",
+        "The two search daemons loaded different files. Check the primary and standby snapshot paths.",
       );
     }
   } catch {
     console.warn(
-      "Search standby is not current. Check both daemons and run searchd:publish again.",
+      "Only one search daemon confirmed this snapshot. Check the primary and standby, then run searchd:publish again.",
     );
   }
 }

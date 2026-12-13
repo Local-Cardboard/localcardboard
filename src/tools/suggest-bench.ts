@@ -130,8 +130,8 @@ export function countReplies(before: Counter[], after: Counter[]): number | null
     if (!start || !end || start.pid !== end.pid || seen.has(start.pid)) return null;
     if (end.served <= start.served) return null;
     seen.add(start.pid);
-    // The before stats call itself increments the daemon's served count by 1.
-    total += end.served - start.served - 1;
+    const afterFirstStatsRequest = start.served + 1;
+    total += end.served - afterFirstStatsRequest;
   }
   return total === 0 && seen.size < before.length ? null : total;
 }
