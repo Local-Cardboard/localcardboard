@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { getSearchDaemon } from "@/lib/env";
 
 // One line of the health answer. A later check may add a subject and fields of its own.
 // No entry holds a path, a pid or an error text.
@@ -82,8 +83,7 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
       : results[k]!,
   );
   const daemon = entries.find((entry) => entry.name === "daemon");
-  const unavailable =
-    daemon && daemon.status !== "unused" && process.env.LCB_SEARCH_FALLBACK === "off";
+  const unavailable = daemon && daemon.status !== "unused" && !postgresAnswersSearches();
   return {
     report: {
       ok: entries.every((entry) => entry.status === "ok" || entry.status === "unused"),
@@ -92,6 +92,15 @@ async function runChecks(checks: HealthCheck[], wait: Wait): Promise<HealthAnswe
     },
     late,
   };
+}
+
+// Search refuses an invalid fallback setting just as it refuses `off`.
+function postgresAnswersSearches(): boolean {
+  try {
+    return getSearchDaemon()?.fallback !== "off";
+  } catch {
+    return false;
+  }
 }
 
 // Only a failed postgres entry turns the answer into 503.

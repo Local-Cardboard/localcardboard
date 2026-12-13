@@ -39,3 +39,4 @@ Preconditions:
 - Time the route only on the production site. The dev site compiles the route on its first request.
 - A step that asks within 5 s of the last one gets the kept answer. It shows the state from before the change.
 - A reachable daemon with pending work or a different generation gives `stale`. Turn off fallback with `$V web start prod LCB_SEARCH_FALLBACK=off`. With a stale or stopped daemon expect `"searches":"unavailable"` and status 503 on searches and suggestions. Only a failed Postgres check makes health return 503.
+- An invalid fallback, such as `$V web start prod LCB_SEARCH_FALLBACK=of`, makes searches and suggestions answer 500 while a socket is set. Health then gives the `daemon` check `failed` and `"searches":"unavailable"`.
