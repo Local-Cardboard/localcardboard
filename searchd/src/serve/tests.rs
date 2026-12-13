@@ -8,10 +8,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::format::{self, Counts, Generation};
 use crate::layout::META_JSON;
-use crate::protocol::tests::Backlog;
 use crate::protocol::{read_frame, write_frame};
 use crate::query::{Clock, Q, Stop, search};
-use crate::testing::{TempDir, empty_sections, unique};
+use crate::testing::{TempDir, empty_sections, unique, with_full_queue};
 
 fn empty_snapshot(path: &Path, n: u64) {
     padded_snapshot(path, Generation::named(n), 0);
@@ -519,7 +518,6 @@ fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
     assert_eq!(names_in(dir.path()), ["lcb.sock", "lcb.sock.lock"]);
 }
 
-/// A path of exactly `len` bytes to a socket called `name`, in a new folder inside `dir`.
 fn socket_path(dir: &TempDir, len: usize, name: &str) -> PathBuf {
     let pad = len
         .checked_sub(dir.path().as_os_str().len() + 2 + name.len())
@@ -575,7 +573,6 @@ fn refuses_a_socket_path_too_long_to_connect_to() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// Starts a daemon on `socket` and asserts it refuses, leaving the socket file in place.
 fn refuses_to_take(socket: &Path) {
     let dir = TempDir::new();
     let snapshot = dir.join("s.bin");
@@ -635,16 +632,14 @@ fn refuses_at_once_a_listener_whose_queue_is_full() {
     let snapshot = dir.join("s.bin");
     empty_snapshot(&snapshot, 5);
     let socket = dir.join("lcb.sock");
-    let backlog = Backlog::fill(SocketAddr::from_pathname(&socket).unwrap());
-    let placed = fs::metadata(&socket).unwrap().ino();
-    let started = backlog
-        .run(|| {
-            serve(Options {
-                idle_exit: Duration::from_millis(300),
-                ..options(&snapshot, socket.to_str().unwrap().to_string())
-            })
-        })
-        .expect("a second daemon waited for a listener whose connection queue is full");
+    let (placed, started) = with_full_queue(SocketAddr::from_pathname(&socket).unwrap(), || {
+        let placed = fs::metadata(&socket).unwrap().ino();
+        let started = serve(Options {
+            idle_exit: Duration::from_millis(300),
+            ..options(&snapshot, socket.to_str().unwrap().to_string())
+        });
+        (placed, started)
+    });
     let Err(Error(message)) = started else {
         panic!("a second daemon took the socket: {started:?}");
     };
@@ -654,7 +649,6 @@ fn refuses_at_once_a_listener_whose_queue_is_full() {
         .unwrap()
         .try_lock()
         .unwrap();
-    backlog.drain();
 }
 
 #[test]

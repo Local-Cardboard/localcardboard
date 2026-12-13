@@ -72,78 +72,17 @@ pub fn reload(socket: &Path, snapshot: &Path) -> Result<Value> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use std::io::ErrorKind;
-    use std::os::fd::AsRawFd;
+mod tests {
     use std::os::unix::net::UnixListener;
-    use std::sync::mpsc;
     use std::thread;
 
     use super::*;
 
-    /// A listener whose connection queue is full of clients it never accepts.
-    pub(crate) struct Backlog {
-        address: SocketAddr,
-        listener: UnixListener,
-        waiting: Vec<mio::net::UnixStream>,
-    }
-
-    impl Backlog {
-        pub(crate) fn fill(address: SocketAddr) -> Backlog {
-            let listener = UnixListener::bind_addr(&address).unwrap();
-            // A second listen(2) on a listening socket sets its queue length.
-            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
-            let mut waiting = Vec::new();
-            loop {
-                match mio::net::UnixStream::connect_addr(&address) {
-                    Ok(client) => waiting.push(client),
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                    Err(e) => panic!("{e}"),
-                }
-                assert!(waiting.len() < 8, "the queue didn't fill");
-            }
-            Backlog {
-                address,
-                listener,
-                waiting,
-            }
-        }
-
-        /// Runs `op` while the queue is full. Gives `None` when `op` is still waiting
-        /// after 10 s, after making room so `op` connects and ends.
-        pub(crate) fn run<T: Send>(&self, op: impl FnOnce() -> T + Send) -> Option<T> {
-            let (sent, done) = mpsc::channel();
-            thread::scope(|scope| {
-                scope.spawn(move || sent.send(op()));
-                let result = done.recv_timeout(Duration::from_secs(10)).ok();
-                if result.is_none() {
-                    for _ in &self.waiting {
-                        self.listener.accept().unwrap();
-                    }
-                    self.listener.accept().unwrap();
-                }
-                result
-            })
-        }
-
-        /// Accepts the waiting clients, then shows a new client reaches the same listener.
-        pub(crate) fn drain(self) {
-            for _ in &self.waiting {
-                self.listener.accept().unwrap();
-            }
-            let _client = mio::net::UnixStream::connect_addr(&self.address).unwrap();
-            self.listener.accept().unwrap();
-        }
-    }
-
     fn refuses_at_once(socket: &Path, address: SocketAddr) {
-        let backlog = Backlog::fill(address);
-        let reloaded = backlog
-            .run(|| reload(socket, Path::new("/srv/snap.bin")))
-            .expect("reload waited for a daemon whose connection queue is full");
-        let error = reloaded.unwrap_err();
+        let error =
+            crate::testing::with_full_queue(address, || reload(socket, Path::new("/srv/snap.bin")))
+                .unwrap_err();
         assert!(error.0.contains("queue is full"), "{error}");
-        backlog.drain();
     }
 
     #[test]
