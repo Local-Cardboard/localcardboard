@@ -559,7 +559,9 @@ export const cardPrinting = pgTable(
     index("card_printing_set_id_idx").on(table.setId),
     index("card_printing_oracle_id_idx").on(table.oracleId),
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
-    index("card_printing_exact_names_idx").using("gin", exactNamesOf(table)),
+    index("card_printing_exact_names_idx")
+      .using("gin", exactNamesOf(table))
+      .with({ fastupdate: "off" }),
     index("card_printing_folded_flavor_name_idx")
       .using("gin", sql`(${flavorNameOf(table).folded}) gin_trgm_ops`)
       .where(flavorNameOf(table).present),
