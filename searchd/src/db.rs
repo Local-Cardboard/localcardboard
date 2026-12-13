@@ -246,6 +246,10 @@ mod tests {
     fn dialed(url: &str, env: impl Fn(&str) -> Env) -> Vec<(Host, u16)> {
         let config = config_with(url, env).unwrap();
         let ports = config.get_ports();
+        assert!(
+            ports.len() <= 1 || ports.len() == config.get_hosts().len(),
+            "{url}: {ports:?}"
+        );
         let port = |i| ports.get(i).or(ports.first()).copied().unwrap_or(5432);
         config
             .get_hosts()
@@ -270,6 +274,7 @@ mod tests {
         let env = env(&[PGHOST, ("PGPORT", "5499")]);
         for (url, want) in [
             ("postgresql:///db", vec![(unix("/run/lcb"), 5499)]),
+            ("postgresql://localhost:/db", vec![(tcp("localhost"), 5499)]),
             (
                 "postgresql:///db?host=/run/other",
                 vec![(unix("/run/other"), 5499)],
@@ -285,6 +290,10 @@ mod tests {
             (
                 "postgresql://a,[::1]/db",
                 vec![(tcp("a"), 5499), (tcp("::1"), 5499)],
+            ),
+            (
+                "postgresql://a:5432,[::1],c:5501/db",
+                vec![(tcp("a"), 5432), (tcp("::1"), 5499), (tcp("c"), 5501)],
             ),
             (
                 "host=/run/other dbname=db",
@@ -323,6 +332,31 @@ mod tests {
                 assert_eq!(dialed(url, &env), want, "{url} with PGPORT={pgport}");
             }
         }
+    }
+
+    #[test]
+    fn query_port_takes_precedence_over_host_ports_and_pgport() {
+        let settings = env(&[("PGPORT", "invalid")]);
+        for (url, host) in [
+            ("postgresql://localhost/db?port=5501", tcp("localhost")),
+            ("postgresql://localhost:5432/db?port=5501", tcp("localhost")),
+            (
+                "postgresql://%2Frun%2Fother/db?port=5501",
+                unix("/run/other"),
+            ),
+            ("postgresql://[::1]/db?%70ort=5501", tcp("::1")),
+        ] {
+            assert_eq!(dialed(url, &settings), [(host, 5501)], "{url}");
+        }
+        let config = config_with(
+            "postgres://user:secret@localhost/db?port=5501&application_name=pr%6Fbe",
+            settings,
+        )
+        .unwrap();
+        assert_eq!(config.get_dbname(), Some("db"));
+        assert_eq!(config.get_user(), Some("user"));
+        assert_eq!(config.get_password(), Some(b"secret".as_slice()));
+        assert_eq!(config.get_application_name(), Some("probe"));
     }
 
     #[test]
