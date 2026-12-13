@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -137,7 +138,14 @@ beforeEach(() => {
   copy = verificationCheckout({
     psql: "#!/bin/sh\necho 1\n",
     dropdb: "#!/bin/sh\n",
-    npm: '#!/bin/sh\necho "$*" >>"$FAKE_PG"\n',
+    npm: `#!/bin/sh
+echo "$*" >>"$FAKE_PG"
+if [ "$3" = searchd:snapshot ]; then
+  path=$(dirname "$6")/search.sock
+  if [ -S "$path.next" ]; then mv "$path.next" "$path"; fi
+fi
+`,
+    npx: "#!/bin/sh\nexit 1\n",
   });
   for (const file of ["card-database-tests.mjs", "call.mjs"]) {
     copyFileSync(
@@ -197,6 +205,31 @@ describe("lcb-verify's search daemon socket", () => {
     const status = copy.verify("daemon", "status");
     expect(status.code, status.out).toBe(1);
     expect(status.out).toContain(`NOT OURS: pid ${other.pid}`);
+  });
+
+  it("checks the owner again if another daemon claims the socket during the build", async () => {
+    const other = await anotherDaemon();
+    renameSync(socket, socket + ".next");
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(1);
+    expect(start.out).toContain(`NOT OURS: pid ${other.pid}`);
+    expect(published()).toBe(0);
+    expect(await statsPid()).toBe(other.pid);
+  });
+
+  it("won't point a command or a new site at a replacement daemon", async () => {
+    daemonLeft();
+    const other = await anotherDaemon();
+    const commands = [
+      ["run", "publish", "--", "npm", "run", "-s", "searchd:publish"],
+      ["web", "start"],
+    ];
+    for (const args of commands) {
+      const result = copy.verify(...args);
+      expect.soft(result.code, result.out).toBe(1);
+      expect.soft(result.out).toContain(`NOT OURS: pid ${other.pid}`);
+    }
+    expect(published()).toBe(0);
   });
 
   it("refuses to reuse or refresh a replacement while the original process is still alive", async () => {
