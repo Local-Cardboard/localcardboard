@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { rows } from "@/db/query";
+import { closeDbs, getDb } from "@/db/client";
+import { rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import type { CardResponse } from "@/lib/cards";
@@ -61,11 +62,14 @@ beforeEach(async () => {
   await loadShops(database.db, testShops);
 });
 
-afterAll(() => database.close());
+afterAll(async () => {
+  await closeDbs();
+  await database.close();
+});
 
-async function open(params: Record<string, string>) {
+async function open(params: Record<string, string>, db: Db = database.db) {
   const request = new Request(`http://localhost/?${new URLSearchParams({ ...area, ...params })}`);
-  const { response } = await answerCard(database.db, request, { cardKey });
+  const { response } = await answerCard(db, request, { cardKey });
   expect(response.status).toBe(200);
   const body = (await response.json()) as CardResponse;
   if (!body.ok) throw new Error(body.refusal);
@@ -138,25 +142,37 @@ it("compares the old amount only after finding today's lowest priced copies", as
 });
 
 it.runIf(hasRealPostgres)(
-  "keeps no plan for a one-off price search and at most twelve for repeat searches",
+  "keeps twelve repeated price searches per connection and makes room again on reconnect",
   async () => {
     await loadStock(database, [cheap]);
+    const cards = getDb("cards");
     const planCount = async () => {
-      const [count] = await database.rows<{ total: number }>(
-        sql`SELECT count(*)::int AS total FROM pg_prepared_statements`,
+      const [count] = await rows<{ total: number }>(
+        cards,
+        sql`SELECT count(*)::int AS total FROM pg_prepared_statements
+            WHERE strpos(statement, ${"row_to_json(card_page)"}) > 0`,
       );
       return count!.total;
     };
     const colours = "w u b r g wu wb wr wg ub ur ug br bg rg".split(" ");
     const searches = colours.map((colour) => ({ ...selection, q: `c<=${colour}` }));
-    const before = await planCount();
-    for (const params of searches) await open(params);
-    expect(await planCount()).toBe(before);
+    for (const params of searches) await open(params, cards);
+    expect(await planCount()).toBe(0);
+    const large = { ...selection, q: Array(18).fill("t:instant").join(" or ") };
+    const offer = (await open(large, cards)).offer;
+    expect(offer?.status).toBe("unchanged");
+    expect((await open(large, cards)).offer).toEqual(offer);
+    expect(await planCount()).toBe(0);
     for (const params of searches) {
-      const first = await open(params);
-      expect((await open(params)).offer).toEqual(first.offer);
+      const first = await open(params, cards);
+      expect((await open(params, cards)).offer).toEqual(first.offer);
     }
-    expect((await planCount()) - before).toBeLessThanOrEqual(12);
+    expect(await planCount()).toBe(12);
+    await cards.$client.close();
+    await open(selection, cards);
+    expect(await planCount()).toBe(0);
+    await open(selection, cards);
+    expect(await planCount()).toBe(1);
   },
 );
 
