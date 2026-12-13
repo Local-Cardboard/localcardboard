@@ -21,3 +21,9 @@ Two checks per address can run or wait for Postgres in one site process. A third
 The site keeps a count for each active address in memory. It drops the count when the last check ends, including on error. The app writes no address to logs, the database or the [shop click](0161-clicks-counted-by-our-own-redirect.md). IPv4 and its IPv4-mapped IPv6 spelling share a count.
 
 Players on one network can share an address and a limit. A client with several addresses can still take all four places. This protects a player on another connection during a burst from one address. It cannot identify a person or cap requests per minute.
+
+## Rehearsal
+
+On Dec 13, 2026, we sent 160 checks a second from one address to the two-CPU server. Each list had 300 entries. In five pairs of 20-second trials, other addresses got answers to 27 of 215 checks with the limit off and all 215 within 145 ms with it on.
+
+We then repeated the trial with the limit on. Players sharing the script's address got 9 of 43 answers. When the script rotated through 50 addresses, a player on a separate address got 5 of 43. Every other request got `busy`. All 480 shop visits across the twelve trials were counted.
