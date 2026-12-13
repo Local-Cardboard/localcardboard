@@ -100,7 +100,13 @@ stop_group() {
 }
 
 app_env() {
+  SERVED_BEFORE=""
   if uses_daemon; then
+    local stats pid
+    if stats=$(daemon_ask stats pid served 2>/dev/null); then
+      read -r pid SERVED_BEFORE <<<"$stats"
+      our_daemon "$pid" || die "leaving the other daemon alone"
+    fi
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="$SOCKET" LCB_SEARCH_SNAPSHOT="$SNAPSHOT")
   else
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="" LCB_SEARCH_SNAPSHOT="")
@@ -685,16 +691,15 @@ run() {
   node "$ROOT/src/tools/card-database-tests.mjs" "$@" ||
     die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
   need_launch
-  local file code=0 before="" answered answered_by
+  app_env
+  local file code=0 answered answered_by
   file="$(next_stem "$label").txt"
-  if uses_daemon; then before=$(daemon_ask stats served 2>/dev/null) || before=""; fi
   local out err
   out=$(mktemp) err=$(mktemp)
-  app_env
   (cd "$ROOT" && exec env "${APP_ENV[@]}" "$@") >"$out" 2>"$err" || code=$?
   if ! uses_daemon; then
     answered_by="none in this run, so Postgres answers every search"
-  elif [ -n "$before" ] && answered=$(served_since "$before"); then
+  elif [ -n "$SERVED_BEFORE" ] && answered=$(served_since "$SERVED_BEFORE"); then
     answered_by="sent $answered replies during this command (counts busy and error replies too)"
   else
     answered_by="not answering on $SOCKET, so Postgres answered any search (or it failed, with LCB_SEARCH_FALLBACK=off)"
