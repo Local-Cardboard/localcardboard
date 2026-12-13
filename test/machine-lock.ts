@@ -1,15 +1,10 @@
-import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 
 // A lock every process this account runs shares, in every worktree: flock(1) on a path
 // the caller names. A shell under flock holds it, reading a pipe from the process that
 // took it, so the kernel frees the lock when that process ends, killed included: the pipe
 // closes, the read returns, and the shell and flock exit. A process waiting for it waits
 // in flock.
-
-/** @internal */
-export function isFlockAvailable(flockBin = "flock"): boolean {
-  return spawnSync(flockBin, ["--version"]).error === undefined;
-}
 
 interface MachineLock {
   // False where there is no flock (macOS has none): the caller goes ahead unlocked.

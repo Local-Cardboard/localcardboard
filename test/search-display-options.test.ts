@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
-import { setDisplayOption } from "@/lib/search/display-options";
 import { database, names, searchData } from "./search-data";
 import { searchLines } from "./search-fixtures";
 
@@ -77,19 +76,14 @@ describe("display options inside brackets", () => {
     }
   });
 
-  it("are taken out by a sort the selector sets, and the search runs", async () => {
-    // The display options module's writing rules are tested in display-options.test.ts.
-    // These fixtures have no Goblins, so the Wizards show the search finds cards.
-    const typed = "(t:goblin order:cmc)";
-    const refused = { ok: false, refusal: "option-in-brackets" };
-    expect(await search(database.db, { text: typed })).toMatchObject(refused);
-    const sorted = setDisplayOption(typed, "order", "usd");
-    expect(sorted).toBe("(t:goblin) order:usd");
-    expect(await search(database.db, { text: sorted })).toMatchObject({ ok: true });
+  it("refuse a sort inside the brackets and accept it outside", async () => {
+    expect(await search(database.db, { text: "(t:goblin order:cmc)" })).toMatchObject({
+      ok: false,
+      refusal: "option-in-brackets",
+    });
+    expect(await search(database.db, { text: "(t:goblin) order:usd" })).toMatchObject({ ok: true });
 
-    const wizards = setDisplayOption("(t:wizard order:cmc)", "order", "usd");
-    expect(wizards).toBe("(t:wizard) order:usd");
-    const found = await names(wizards);
+    const found = await names("(t:wizard) order:usd");
     expect(found.length).toBeGreaterThan(1);
     expect(found).toEqual(await names("t:wizard order:usd"));
   });

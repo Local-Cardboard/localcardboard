@@ -67,7 +67,6 @@ export function getDb(name: PoolName = "main"): Db {
 }
 
 // Ends every pool. The next getDb opens a new one.
-// @internal
 export async function closeDbs(): Promise<void> {
   const open = [...pools.values()];
   pools.clear();
