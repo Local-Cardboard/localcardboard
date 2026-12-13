@@ -78,8 +78,8 @@ async function lookUp(db: Db, asked: SearchRequest, deadline: number) {
       return undefined;
     });
   } finally {
-    if (postgres) slots.postgres--;
     slots.line.release(activeLimit());
+    if (postgres) slots.postgres--;
   }
 }
 
