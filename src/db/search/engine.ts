@@ -106,11 +106,12 @@ export function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   return searchWithTimeLimit(db, request, TIME_LIMIT_MS);
 }
 
-export async function searchWithTimeLimit(
+export async function searchWithTimeLimit<Refused = never>(
   db: Db,
   request: SearchRequest,
   timeLimitMs: number,
-): Promise<SearchResult> {
+  beforePostgres?: () => Refused | undefined,
+): Promise<SearchResult | Refused> {
   const deadline = performance.now() + timeLimitMs;
   const read = readsBefore(db, deadline);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE, includeUnstocked } = request;
@@ -128,6 +129,9 @@ export async function searchWithTimeLimit(
   const asked = { text, area, page, pageSize, includeUnstocked };
   const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline);
   if (fromDaemon) return fromDaemon;
+
+  const refused = beforePostgres?.();
+  if (refused !== undefined) return refused;
 
   const prepared = await prepareSqlSearch(read, text, context);
   if (!prepared.ok) return prepared;

@@ -6,10 +6,12 @@ import { lastPage, searchWithTimeLimit, TIME_LIMIT_MS, type SearchRequest } from
 
 const MOST_CARDS_A_PAGE = 175;
 
-const SLOTS = 8;
+const SLOTS = 16;
+const POSTGRES_SLOTS = 4;
 
 const KEY = Symbol.for("localcardboard.searchSlots");
-const holder = globalThis as typeof globalThis & { [KEY]?: number };
+const holder = globalThis as typeof globalThis & { [KEY]?: { active: number; postgres: number } };
+const slots = (holder[KEY] ??= { active: 0, postgres: 0 });
 
 const answer = (status: number, body: object, late: boolean): Answer => ({
   response: Response.json(body, {
@@ -41,15 +43,22 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return answer(400, asked, false);
-  holder[KEY] ??= 0;
-  if (holder[KEY] >= SLOTS) return busyAnswer();
-  holder[KEY]++;
+  if (slots.active >= SLOTS || slots.postgres >= POSTGRES_SLOTS) return busyAnswer();
+  slots.active++;
+  let postgres = false;
   try {
-    const found = await searchWithTimeLimit(db, asked, timeLimitMs);
+    const found = await searchWithTimeLimit(db, asked, timeLimitMs, () => {
+      if (slots.postgres >= POSTGRES_SLOTS) return busyAnswer();
+      slots.postgres++;
+      postgres = true;
+      return undefined;
+    });
+    if ("response" in found) return found;
     if (!found.ok) return answer(200, found, found.refusal === "timed-out");
     return answer(200, { ...found, lastPage: lastPage(found) }, false);
   } finally {
-    holder[KEY]--;
+    if (postgres) slots.postgres--;
+    slots.active--;
   }
 }
 
