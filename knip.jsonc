@@ -59,9 +59,6 @@
     // verify-search-fallback/check.sh --chart copies this module out for /statechart,
     // which imports title, state and step dynamically.
     "src/tools/search-snapshots-view.mjs": ["exports"],
-    // Kept for future callers; only the local Postgres test lock (test/local-postgres-lock.ts)
-    // takes machine-lock.
     "src/lib/search/writer.ts": ["files"],
-    "src/tools/machine-lock.ts": ["files", "exports"],
   },
 }
