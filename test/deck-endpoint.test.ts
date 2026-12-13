@@ -811,6 +811,45 @@ describe("POST /api/deck with checks in progress", () => {
     }
   });
 
+  it("uses one fresh check for identical pastes already waiting for a place", async () => {
+    const input = json({ list: LIST });
+    const expected = await post(input);
+    const { free } = await holdSlots(SLOTS - 1);
+    const checks = vi.spyOn(database.db, "transaction");
+    try {
+      const crowd = await Promise.all(Array.from({ length: 12 }, () => post(input)));
+      for (const reply of crowd) expect(reply).toEqual(expected);
+      expect(checks).toHaveBeenCalledTimes(2);
+      expect(await post(input)).toEqual(expected);
+      expect(checks).toHaveBeenCalledTimes(3);
+    } finally {
+      checks.mockRestore();
+      await free();
+    }
+  });
+
+  it("keeps each waiting paste's area, mode, quantities and optional sections", async () => {
+    const list = "2 Shock\n1 Lightning Bolt (lea) 161\n\nMaybeboard\n1 Firebolt";
+    const different = [
+      { list },
+      { list, area: tulsaArea },
+      { list, mode: "exact" },
+      { list: list.replace("2 Shock", "3 Shock") },
+      { list, include: ["maybe"] },
+    ].map(json);
+    const quiet = [];
+    for (const input of different) quiet.push(await post(input));
+    expect(new Set(quiet.map(json)).size).toBe(different.length);
+    const { free } = await holdSlots(SLOTS - 1);
+    try {
+      const twice = different.concat(different);
+      const crowd = await Promise.all(twice.map((input) => post(input)));
+      expect(crowd).toEqual(quiet.concat(quiet));
+    } finally {
+      await free();
+    }
+  });
+
   it("keeps a long moving line within each player's time limit", async () => {
     const { free } = await holdSlots(SLOTS - 1);
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
