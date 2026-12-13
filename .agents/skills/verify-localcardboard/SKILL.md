@@ -41,7 +41,7 @@ Check the copy's migrations, card date, row counts, commit and search path befor
 - For `STALE` migrations, run `$V launch` again. For `CHANGED`, `DIVERGED` or `AHEAD`, see [Launch](#launch). An empty copy cannot prove a card lookup.
 - If the running production site is stale, run `$V web prod`.
 - If the daemon build is stale, run `$V daemon stop` and `$V daemon start`. A stock refresh can leave the full build time unchanged. Check both times. Doctor checks the process and build. Use [health](features/health.md) to check the published generation.
-- On `NOT OURS`, leave the socket alone. On `DOWN`, check the log for the failed service. A search can still succeed through Postgres.
+- On `NOT OURS`, leave the socket alone. `$V daemon start` says `NOT OURS` and publishes nothing when another daemon answers there. On `DOWN`, check the log for the failed service. A search can still succeed through Postgres.
 
 ## Drive
 
@@ -93,7 +93,7 @@ When the data lacks something a journey needs, report the failure and add the re
 $V cleanup
 ```
 
-Remove any input files you made in the run folder. Cleanup drops the copy and removes the snapshot, socket, state and logs. It keeps the evidence.
+Remove any input files you made in the run folder. Cleanup drops the copy and removes the snapshot, state and logs. It keeps the evidence. Cleanup and `$V daemon stop` remove the socket only when nothing listens on it. Otherwise they say `left <socket> in place`.
 
 Run cleanup after every attempt, a failed one too. Read the logs in the run folder before cleanup when a step failed: `migrate.log`, `seed.log`, `searchd-build.log`, `snapshot.log`, `searchd.log`, `build.log` and `web.log`.
 

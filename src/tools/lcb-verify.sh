@@ -448,13 +448,17 @@ start_daemon() {
   set_state DAEMON_PID "$(spawn "$RUN_DIR/searchd.log" \
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
   set_state DAEMON_SINCE "$since"
-  local waited=0
-  until daemon_ask ping >/dev/null 2>&1; do
+  local waited=0 answered
+  until answered=$(daemon_ask stats pid 2>/dev/null); do
     daemon_alive || die "the search daemon stopped: see $RUN_DIR/searchd.log"
     sleep 0.2
     waited=$((waited + 1))
     [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
+  if [ "$answered" != "$(state DAEMON_PID)" ]; then
+    stop_daemon
+    die "NOT OURS: pid $answered answers on $SOCKET, so this run's daemon can't listen there; nothing was published"
+  fi
   set_state SEARCH_VIA daemon
   run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
     die "initial publication failed"
@@ -464,13 +468,26 @@ start_daemon() {
 stop_daemon() {
   local pid
   pid=$(state DAEMON_PID)
-  [ -n "$pid" ] || return 0
   if daemon_alive; then
     stop_group "$pid"
     say "stopped the search daemon (process group $pid)"
   fi
-  set_state DAEMON_PID ""
-  rm -f "$SOCKET"
+  [ -z "$pid" ] || set_state DAEMON_PID ""
+  remove_dead_socket
+}
+
+# Another program can take the socket once this run's daemon has left. So, like the
+# daemon, remove it only under its lock and only when connecting is refused.
+remove_dead_socket() {
+  [ -S "$SOCKET" ] || return 0
+  local lock
+  exec {lock}>"$SOCKET.lock"
+  if flock -w 2 "$lock" && [ "$(daemon_ask ping 2>&1 >/dev/null)" = ECONNREFUSED ]; then
+    rm -f "$SOCKET"
+  else
+    say "left $SOCKET in place: another program may listen there"
+  fi
+  exec {lock}>&-
 }
 
 daemon() {
@@ -486,7 +503,7 @@ daemon() {
     ;;
   stop)
     stop_daemon
-    if uses_daemon; then
+    if uses_daemon && [ ! -S "$SOCKET" ]; then
       say "this run still sends searches to $SOCKET, so Postgres answers them with a warning ('daemon start' starts it again)"
     fi
     ;;
@@ -707,7 +724,8 @@ cleanup() {
     dropdb "$DB"
     say "dropped $DB"
   fi
-  rm -f "$STATE" "$RUN_DIR"/*.log "$SOCKET" "$SOCKET".lock "$SNAPSHOT" "$SNAPSHOT".*
+  rm -f "$STATE" "$RUN_DIR"/*.log "$SNAPSHOT" "$SNAPSHOT".*
+  [ -S "$SOCKET" ] || rm -f "$SOCKET".lock
   if [ -d "$EVIDENCE" ]; then say "evidence kept in $EVIDENCE"; fi
 }
 
