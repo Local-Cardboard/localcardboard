@@ -20,7 +20,13 @@ const snapshot = (v) => {
   const at = multi ? ` at path ${path}` : "";
   if (v.header[path] === "missing") return `Daemon on a file since deleted${at}`;
   if (v.header[path] === "unreadable") return `Daemon on a file that no longer opens${at}`;
-  if (v.disk[path].cid !== v.current.cid) return `New file written${at}, daemon on the old one`;
+  if (v.disk[path].cid !== v.current.cid) {
+    const finished = Object.values(v.wpc).every(
+      (stage) => stage === "done" || stage === "reloaded",
+    );
+    if (finished) return `Reload ended${at}, daemon still on the old snapshot`;
+    return `New file written${at}, daemon on the old one`;
+  }
   if (multi) return `Daemon on the current file${at}`;
   return v.current.cid === 1 ? "Daemon on the first snapshot" : "Daemon on a newer snapshot";
 };
@@ -46,6 +52,7 @@ const labels = {
   MintFails: "the random source fails, so the writer stops",
   ReleasesLock: "the writer releases the lock",
   AsksReload: "the writer asks the daemon to reload its path",
+  ReloadNotSent: "the writer cannot connect, so the daemon keeps its snapshot",
   ReloadOpens: "the daemon opens the file at the path it was asked for",
   ReloadFails: "the file doesn't open, so the daemon keeps its snapshot",
   ReloadStores: "the daemon swaps to the file it opened",

@@ -55,9 +55,9 @@ The first run downloads Temurin JRE 21.0.5+11 and `tla2tools.jar` v1.7.4 into `~
 
 | Config | What it explores | Distinct states |
 | --- | --- | ---: |
-| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and a stock update write one path. | 34,163,545 |
-| `Paths.cfg` | One search across installs, path changes, missing files and owner reloads. | 5,605,395 |
-| `Mint.cfg` | Two builds and one stock update at two paths. No searches. | 693,153 |
+| `SearchSnapshots.cfg` | Two searches share the tables cache while a build and a stock update write one path. | 37,516,821 |
+| `Paths.cfg` | One search across installs, path changes, missing files and owner reloads. | 5,676,213 |
+| `Mint.cfg` | Two builds and one stock update at two paths. No searches. | 716,937 |
 | `Publication.cfg` | Two changes, two publication attempts and one request with either fallback setting. | 118,940 |
 
 Allow several minutes on 16 threads. Use `LCB_VERIFY_CACHE` to choose another cache.
@@ -77,10 +77,12 @@ Use the pstack `/statechart` skill to read each model. From the repository root,
 
 | Model | Small config for a picture | View | What you see |
 | --- | --- | --- | --- |
-| `SearchSnapshots.tla` | `Chart.cfg` | `view.mjs` | One search while a stock update rewrites one path. |
+| `SearchSnapshots.tla` | `OneRead.cfg` | `view.mjs` | One search reads the tables once while a stock update rewrites one path. |
 | `Publication.tla` | `PublicationChart.cfg` | `publication-view.mjs` | One import and one direct suggestion with normal fallback and a verified initial file. |
 
-**Exit 0.** Use the small configs for pictures. The full configs exceed the drawing limit. A search can finish after the daemon leaves its snapshot if all replies already left the daemon. A request that read a generation before an import can finish afterward. The publication picture groups build and reload steps under pending work. It leaves out interruptions, owner reloads, legacy publishers and table reads.
+**Exit 0.** Use the small configs for pictures. The two table reads in `Chart.cfg` take the search model past the drawing limit of 500 states. The mutant checks still use both reads.
+
+The search picture shows how a full connection queue can leave the daemon on an earlier snapshot. A search can finish after the daemon leaves its snapshot if all replies already left the daemon. A request that read a generation before an import can finish afterward. The publication picture groups build and reload steps under pending work. It leaves out interruptions, owner reloads, legacy publishers and table reads.
 
 **Exit 1.** Give `/statechart` the model and view from the table with the **actual failing config**. Read the shortest path. Then decide whether the path is a real bug or a modeling error:
 
@@ -132,6 +134,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `MintFails` | `getrandom::fill` fails, and `Generation::mint()` returns the error before the writer opens its temporary file. Nothing is written. |
 | `ReleasesLock` | The lock guard drops when `build()` returns. `update()` drops it after its reload. |
 | `AsksReload` | `protocol::reload` with the path the writer wrote: from `main.rs` after `build()` returns, or inside `update()` with the lock held |
+| `ReloadNotSent` | [The connection fails](../../../searchd/src/protocol.rs) before the writer can send the request. The daemon can be down or its queue can be full. The new file stays on disk and a running daemon keeps its snapshot. |
 | `ReloadOpens` | `reload()` in `serve/mod.rs` takes `state.reloading` and runs `LoadedSnapshot::open` on the path the request names. The owner's reload (`DirectReload`, in `Paths.cfg`) can name any path, at any time. |
 | `ReloadFails` | `LoadedSnapshot::open` fails. The daemon replies `reload failed` and keeps its snapshot. |
 | `ReloadStores` | `state.current.store`, then the ok reply |
@@ -212,7 +215,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 13, 2026. Checked product code at `cea9384ceaf432d4c1677151163b3da89bb9d6b7`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 13, 2026. Checked product code at `c1246c9fd066296057b08dfd52c316b2a4af7e51`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 15 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

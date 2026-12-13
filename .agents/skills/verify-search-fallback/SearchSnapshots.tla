@@ -247,16 +247,22 @@ ReleasesLock(w) ==
     /\ wpc' = [wpc EXCEPT ![w] = IF Kind(w) = "build" THEN "unlocked" ELSE "done"]
     /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
 
+ReadyToReload(w) ==
+    \/ Kind(w) = "build" /\ wpc[w] = "unlocked"
+    \/ Kind(w) = "stock" /\ wpc[w] = "written"
+
 AsksReload(w) ==
-    /\ \/ Kind(w) = "build" /\ wpc[w] = "unlocked"
-       \/ Kind(w) = "stock" /\ wpc[w] = "written"
-    /\ IF up
-       THEN /\ asked' = asked \cup {w}
-            /\ wpc' = [wpc EXCEPT ![w] = "waitReload"]
-       ELSE /\ asked' = asked
-            /\ wpc' = [wpc EXCEPT ![w] = AfterReload(w)]
+    /\ ReadyToReload(w)
+    /\ up
+    /\ asked' = asked \cup {w}
+    /\ wpc' = [wpc EXCEPT ![w] = "waitReload"]
     /\ UNCHANGED <<disk, header, written, nextCid, lock, target>>
     /\ UNCHANGED <<up, current, opened, newestServed, stops, drops, clientVars>>
+
+ReloadNotSent(w) ==
+    /\ ReadyToReload(w)
+    /\ wpc' = [wpc EXCEPT ![w] = AfterReload(w)]
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, target, daemonVars, clientVars>>
 
 -----------------------------------------------------------------------------
 NoReloadOpen == \A r \in Reloaders : opened[r] = NoSnap
@@ -453,7 +459,7 @@ Next ==
     \/ \E w \in Writers :
           \/ \E p \in Paths : TakesLock(w, p)
           \/ WritesSnapshot(w) \/ StockReadFails(w) \/ MintFails(w)
-          \/ ReleasesLock(w) \/ AsksReload(w) \/ ReloadFails(w)
+          \/ ReleasesLock(w) \/ AsksReload(w) \/ ReloadNotSent(w) \/ ReloadFails(w)
     \/ \E r \in Reloaders : (\E p \in Paths : ReloadOpens(r, p)) \/ ReloadStores(r)
     \/ DaemonStops \/ (\E p \in Paths : DaemonStarts(p)) \/ SocketCloses
     \/ \E s \in Searches :

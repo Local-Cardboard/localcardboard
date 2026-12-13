@@ -211,6 +211,31 @@ describe("lcb-verify's run for each checkout", () => {
     expect(Buffer.byteLength(`${folder}/search.sock`)).toBeLessThanOrEqual(LINUX_SOCKET_PATH_BYTES);
   });
 
+  it("refuses a long socket before launch creates a copy, while Postgres alone still works", () => {
+    const copy = checkout("long-socket");
+    const options = { env: { LCB_VERIFY_HOME: join(home, "é".repeat(24)) } };
+    const run = copy.runFolder(options);
+    expect(Buffer.byteLength(join(run, "search.sock"))).toBeGreaterThan(LINUX_SOCKET_PATH_BYTES);
+
+    try {
+      const launch = copy.verify(["launch", "--empty", "--daemon"], options);
+      expect(launch.code).toBe(1);
+      expect(launch.out).toContain("shorter LCB_VERIFY_HOME");
+      expect(databases()).toEqual([]);
+      expect(existsSync(run)).toBe(false);
+
+      const plain = copy.verify(["launch", "--empty"], options);
+      expect(plain.code, plain.out).toBe(0);
+      const start = copy.verify(["daemon", "start"], options);
+      expect(start.code).toBe(1);
+      expect(start.out).toContain("shorter LCB_VERIFY_HOME");
+      expect(databases()).toEqual([copy.database(options)]);
+      expect(copy.verify(["doctor"], options).code).toBe(0);
+    } finally {
+      copy.verify(["cleanup"], options);
+    }
+  });
+
   it("finds the same run from any folder, link and locale, and launches it again in place", () => {
     const copy = checkout("d/Mixed-Case.Name");
     const link = join(root, "d/link");

@@ -3,9 +3,12 @@ mod handle;
 mod peer;
 mod pool;
 
+use std::os::fd::AsRawFd;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+#[cfg(test)]
+use std::os::unix::net::UnixStream;
+use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -81,25 +84,31 @@ impl Address {
                 Ok((listener, None))
             }
             Address::Path(path) => {
+                SocketAddr::from_pathname(path).map_err(|e| {
+                    Error(format!(
+                        "can't use {} as a socket path ({} bytes): {e}. Use a path of at most 107 bytes, or @name for a Linux abstract socket",
+                        path.display(),
+                        path.as_os_str().len()
+                    ))
+                })?;
                 let _one_at_a_time = format::lock(path)?;
                 if let Ok(meta) = fs::symlink_metadata(path) {
                     if !meta.file_type().is_socket() {
                         bail!("{} exists and isn't a socket", path.display());
                     }
-                    if UnixStream::connect(path).is_ok() {
-                        bail!("a daemon already answers on {}", path.display());
+                    match crate::protocol::connect(path) {
+                        Ok(_) => bail!("a daemon already answers on {}", path.display()),
+                        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                            fs::remove_file(path)?
+                        }
+                        Err(e) => bail!(
+                            "can't tell whether something answers on {} ({e}), so it stays. Stop what owns it or use another path",
+                            path.display()
+                        ),
                     }
-                    fs::remove_file(path)?;
                 }
                 let dir = private_temp_dir(path)?;
-                let tmp = dir.join("s");
-                let bound = UnixListener::bind(&tmp)
-                    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))
-                    .and_then(|listener| {
-                        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-                        fs::rename(&tmp, path)?;
-                        Ok(listener)
-                    });
+                let bound = bind_private(&dir, path);
                 let _ = fs::remove_dir_all(&dir);
                 let listener = bound?;
                 let meta = fs::metadata(path)?;
@@ -118,8 +127,22 @@ impl Address {
     }
 }
 
-/// Creates a short owner-only directory beside `path` so `dir/s` stays within Linux's
-/// 107-byte sun_path limit for long worktree socket paths.
+fn bind_private(dir: &Path, path: &Path) -> Result<UnixListener> {
+    let tmp = dir.join("s");
+    let listener = match SocketAddr::from_pathname(&tmp) {
+        Ok(address) => UnixListener::bind_addr(&address),
+        // The private path can exceed Linux's limit even when the final path fits.
+        Err(_) => {
+            let folder = fs::File::open(dir)?;
+            UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd()))
+        }
+    }
+    .map_err(|e| Error(format!("can't listen on {}: {e}", path.display())))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+    fs::rename(&tmp, path)?;
+    Ok(listener)
+}
+
 fn private_temp_dir(path: &Path) -> Result<PathBuf> {
     let parent = path
         .parent()

@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::Path;
@@ -30,11 +30,22 @@ pub fn read_frame(stream: &mut impl Read) -> Result<Value> {
     Ok(serde_json::from_slice(&body)?)
 }
 
-pub fn connect(socket: &Path) -> std::io::Result<UnixStream> {
-    match socket.to_str().and_then(|s| s.strip_prefix('@')) {
-        Some(name) => UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?),
-        None => UnixStream::connect(socket),
-    }
+/// Connects without waiting. On Linux a Unix socket connects at once or fails, and a
+/// listener whose connection queue is full gives `WouldBlock`.
+pub fn connect(socket: &Path) -> io::Result<UnixStream> {
+    let address = match socket.to_str().and_then(|s| s.strip_prefix('@')) {
+        Some(name) => SocketAddr::from_abstract_name(name)?,
+        None => SocketAddr::from_pathname(socket)?,
+    };
+    let stream = mio::net::UnixStream::connect_addr(&address).map_err(|e| match e.kind() {
+        io::ErrorKind::WouldBlock => {
+            io::Error::new(e.kind(), format!("its connection queue is full: {e}"))
+        }
+        _ => e,
+    })?;
+    let stream = UnixStream::from(stream);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 pub fn reload(socket: &Path, snapshot: &Path) -> Result<Value> {
@@ -66,6 +77,29 @@ mod tests {
     use std::thread;
 
     use super::*;
+
+    fn refuses_at_once(socket: &Path, address: SocketAddr) {
+        let error =
+            crate::testing::with_full_queue(address, || reload(socket, Path::new("/srv/snap.bin")))
+                .unwrap_err();
+        assert!(error.0.contains("queue is full"), "{error}");
+    }
+
+    #[test]
+    fn refuses_at_once_a_daemon_path_whose_queue_is_full() {
+        let socket = socket_path("backlog");
+        refuses_at_once(&socket, SocketAddr::from_pathname(&socket).unwrap());
+        std::fs::remove_file(&socket).unwrap();
+    }
+
+    #[test]
+    fn refuses_at_once_an_abstract_daemon_whose_queue_is_full() {
+        let name = crate::testing::unique("backlog");
+        refuses_at_once(
+            Path::new(&format!("@{name}")),
+            SocketAddr::from_abstract_name(&name).unwrap(),
+        );
+    }
 
     fn daemon(socket: &Path, reply: Value) -> thread::JoinHandle<Value> {
         let listener = UnixListener::bind(socket).unwrap();
