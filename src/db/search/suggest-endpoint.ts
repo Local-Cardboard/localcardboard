@@ -1,10 +1,11 @@
-import { isTimedOut, readsBefore, type Db } from "@/db/query";
+import { isTimedOut, lostConnection, readsBefore, type Db } from "@/db/query";
 import type { Answer } from "@/lib/request-log";
 import { readSearch } from "@/lib/search/reader";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
-import { suggest, suggestFromDaemon } from "./suggest";
+import { suggestFromDaemon, suggestWhileTyping } from "./suggest";
 
 const TIME_LIMIT_MS = 200;
+const PAIRED_READER_BUDGET_MS = TIME_LIMIT_MS / 3;
 const KEPT_AN_HOUR = "public, max-age=3600";
 
 const answer = (body: SuggestResponse, late: boolean): Answer => ({
@@ -12,15 +13,65 @@ const answer = (body: SuggestResponse, late: boolean): Answer => ({
   late,
 });
 
+interface WaitingNames {
+  deadline: number;
+  names: Promise<SuggestResponse>;
+}
+
+const waiting = new WeakMap<Db, Map<string, WaitingNames>>();
+
+async function fromPostgres(db: Db, text: string, deadline: number): Promise<SuggestResponse> {
+  const first = joinLookup(db, text, deadline);
+  try {
+    return await first.names;
+  } catch (error) {
+    if (first.deadline === deadline || !isTimedOut(error) || performance.now() >= deadline)
+      throw error;
+    return joinLookup(db, text, deadline).names;
+  }
+}
+
+function joinLookup(db: Db, text: string, deadline: number): WaitingNames {
+  let line = waiting.get(db);
+  if (!line) {
+    line = new Map();
+    waiting.set(db, line);
+  }
+  const ahead = line.get(text);
+  if (ahead && ahead.deadline <= deadline) return ahead;
+  const leave = () => {
+    if (line.get(text) === group) line.delete(text);
+  };
+  const read = readsBefore(db, deadline);
+  const lookup = () =>
+    read(
+      (tx) => {
+        leave();
+        return suggestWhileTyping(tx, text);
+      },
+      { setting: { name: "plan_cache_mode", value: "force_generic_plan" } },
+    );
+  const names = Promise.resolve()
+    .then(lookup)
+    .catch((error: unknown) => {
+      if (!lostConnection(error) || performance.now() >= deadline) throw error;
+      return lookup();
+    })
+    .finally(leave);
+  const group = { deadline, names };
+  line.set(text, group);
+  return group;
+}
+
 export async function answerSuggest(db: Db, request: Request): Promise<Answer> {
   const text = new URL(request.url).searchParams.get("q") ?? "";
   const noNames: SuggestResponse = { mode: "name", query: text, names: [], confident: false };
   if (!readSearch(text).ok) return answer(noNames, false);
   const deadline = performance.now() + TIME_LIMIT_MS;
-  const read = readsBefore(db, deadline);
   try {
     const names =
-      (await suggestFromDaemon(db, text, deadline)) ?? (await read((tx) => suggest(tx, text)));
+      (await suggestFromDaemon(db, text, deadline, PAIRED_READER_BUDGET_MS)) ??
+      (await fromPostgres(db, text, deadline));
     return answer(names, false);
   } catch (error) {
     if (!isTimedOut(error)) throw error;

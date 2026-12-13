@@ -1,4 +1,4 @@
-import { causeWithCode, DeadlineExceeded, type Db } from "@/db/query";
+import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
@@ -68,12 +68,6 @@ export async function answerSearch(
     if (!found.ok) return answer(200, found, found.refusal === "timed-out");
     return answer(200, { ...found, lastPage: lastPage(found) }, false);
   }
-}
-
-function lostConnection(error: unknown) {
-  return ["57P01", "CONNECTION_CLOSED", "ECONNRESET", "EPIPE"].some((code) =>
-    causeWithCode(error, code),
-  );
 }
 
 async function lookUp(db: Db, asked: SearchRequest, deadline: number, soleCaller?: AbortSignal) {

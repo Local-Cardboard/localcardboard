@@ -40,7 +40,7 @@ RejectsGeneration: clears the cache	src/db/search/daemon-client.ts	if (!(error i
 MostAttempts	src/db/search/daemon-client.ts	const MOST_ATTEMPTS = 3;
 ClientSocketCloses: clears the cache	src/db/search/daemon-client.ts	this.connection = new DaemonConnection(address, () => (this.tables = undefined));
 ClientSocketCloses: fails waiting calls	src/db/search/daemon-connection.ts	for (const id of [...this.waiting.keys()]) this.settle(id)?.reject(error); this.onClose();
-FallsBack: Postgres answers	src/db/search/daemon-client.ts	if (isTimedOut(error)) throw error; const reason = readingPublication ? "couldn't read the search publication" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason);
+FallsBack: Postgres answers	src/db/search/daemon-client.ts	if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error; const reason = readingPublication ? "couldn't read the search publication" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason);
 RejectsGeneration: reject unpublished tables	src/db/search/daemon-client.ts	if (generation !== expected) throw new StaleGeneration();
 GetsTables: a fresh Query per attempt	src/db/search/daemon-search.ts	(tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
 CallsPerSearch: regex_check	src/db/search/daemon-search.ts	await this.send({ op: "regex_check",
@@ -70,10 +70,10 @@ FirstPublication: date once through the confirmed revision	drizzle/2026121205080
 FirstPublication: require a different valid generation	drizzle/20261212050803_import_publication/migration.sql	AFTER UPDATE OF published_revision ON search_publication FOR EACH ROW WHEN (NEW.generation IS DISTINCT FROM OLD.generation AND NEW.generation ~ '^[0-9a-f]{64}$') EXECUTE FUNCTION date_published_imports();
 ReadPublication: require the latest revision	src/db/search/daemon-client.ts	const [row] = await read((tx) => tx.select().from(searchPublication)); if (!row?.generation) return undefined; if (row.revision === row.publishedRevision) return row.generation;
 ReadPublication: bypass without a daemon or in a transaction	src/db/search/daemon-client.ts	if (!settings || is(db, PgAsyncTransaction)) return undefined;
-ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline, !!settings.standby); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); const attempt = (reader: SearchDaemon) => ask(reader, settings.fallback === "postgres", generation);
+ReadPublication: require the generation	src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline, !!settings.standby); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); if (pairedBudgetMs !== undefined && settings.standby && settings.fallback === "postgres") { until = Math.min(deadline, performance.now() + pairedBudgetMs); } const attempt = (reader: SearchDaemon) => ask(reader, settings.fallback === "postgres", generation, until);
 UseTables: pass the expected generation	src/db/search/daemon-search.ts	new Query(tables, send, hiddenTags, request.area).run(request), reserveFallback, generation,
 DaemonCall: carry gen on the wire	src/db/search/daemon-client.ts	...(generation !== undefined && { gen: generation })
-DaemonCall: suggest	src/db/search/suggest.ts	suggestFrom(daemon.ranker(deadline, reserveFallback, generation), text)
+DaemonCall: suggest	src/db/search/suggest.ts	suggestFrom(daemon.ranker(until, reserveFallback, generation), text), pairedBudgetMs,
 DaemonCall: cardsAnswerReads	src/db/search/suggest.ts	answerReadsFrom(daemon.ranker(deadline, reserveFallback, generation), text)
 DaemonCall: rank names	src/db/search/daemon-client.ts	{ op: "suggest", ...query, every }, deadline, reserveFallback, generation,
 FallbackPolicy: search	src/app/api/search/route.ts	answerOrRefuse(() => answerSearch(getDb("search"), request))
@@ -88,4 +88,4 @@ ChooseStandby: require the published generation on the reader and on disk	src/db
 RestartStandby: use the installed path even after an interrupted build	src/db/publish-search.ts	daemonGeneration(other, { op: "reload", path: out }, READER_PROBE_MS)
 StandbyCall: send the same generation	src/db/search/daemon-client.ts	const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) }); const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
 ReadPublication: wait only on a stock refresh	src/db/search/daemon-client.ts	if (!waitForStock || row.fullRevision > row.publishedRevision) return undefined;
-FallbackPolicy: do not skip a silent reader in daemon-only mode	src/db/search/daemon-client.ts	const read = settings.fallback === "off" ? attempt : (reader: SearchDaemon) => whileResponsive(reader, attempt, deadline);
+FallbackPolicy: do not skip a silent reader in daemon-only mode	src/db/search/daemon-client.ts	const read = settings.fallback === "off" ? attempt : (reader: SearchDaemon) => whileResponsive(reader, attempt, until);
