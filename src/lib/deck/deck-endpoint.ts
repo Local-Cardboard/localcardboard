@@ -21,7 +21,7 @@ const CLIENT_LEFT = 499;
 // even during a full snapshot build on the rehearsal server (decision 164).
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
-const MAX_WAIT_MS = 1_500;
+const MAX_WAIT_MS = 4_000;
 const MAX_STALL_MS = 200;
 const MAX_WAITING = 44;
 
