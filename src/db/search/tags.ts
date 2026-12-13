@@ -19,7 +19,7 @@ export const tagWords: WordGroup = {
 function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("function", term, hiddenTags);
   return sql`(${cardPrinting.oracleId} IN (SELECT ${tagging.oracleId} FROM ${tagging}
-    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} IN (${searched}))) IS TRUE`;
+    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} = ANY(ARRAY(${searched})))) IS TRUE`;
 }
 
 // Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
@@ -28,9 +28,9 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
 // index. Finding the printings by ID instead read card_printing a second time.
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
-  return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
+  return sql`EXISTS (SELECT FROM (SELECT unnest(${cardPrinting.illustrationIds}) AS id) AS picture
     WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
-      WHERE ${tagging.tagId} IN (${searched}) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
+      WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
 }
 
 // The IDs of the tags a term searches: those it names and every tag under them, down
