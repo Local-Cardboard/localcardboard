@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
@@ -189,6 +189,29 @@ function restartServices() {
   for (const service of SERVICES) run("systemctl", "--user", "restart", service);
 }
 
+// A restart loads the build of the checkout a service runs from, whichever one was fixed.
+function servedHere() {
+  const here = realpathSync(".");
+  for (const service of SERVICES) {
+    const shown = run(
+      "systemctl",
+      "--user",
+      "show",
+      "--property=WorkingDirectory",
+      "--value",
+      service,
+    );
+    const folder = shown.trim().replace(/^!/, "");
+    if ((existsSync(folder) ? realpathSync(folder) : folder) !== here) {
+      throw new CheckFailed(
+        `${service} runs from ${folder || "an unknown folder"}, not this checkout. Use that checkout, or leave out --restart.`,
+      );
+    }
+  }
+  console.log("Services: both run from this checkout");
+  return true;
+}
+
 function build(fix: boolean, restart: boolean) {
   const inputs = buildInputs();
   const id = buildId();
@@ -231,6 +254,7 @@ async function main() {
   }
   if (directory !== undefined) process.chdir(directory);
   const checks = [
+    ...(restart ? [{ name: "Services", check: servedHere }] : []),
     { name: "Checkout", check: () => checkout(fix, !cached) },
     { name: "Dependencies", check: () => dependencies(fix) },
     { name: "Migrations", check: () => migrations(fix) },

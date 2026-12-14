@@ -64,12 +64,13 @@ beforeEach(() => {
     ...gitFixtureEnv(),
     LCB_SEARCH_SOCKET: "",
     CALLS: join(dir, "calls"),
+    SERVED: checkout,
     PATH: `${dir}:${process.env.PATH}`,
   };
   writeFileSync(join(dir, "calls"), "");
   writeFileSync(
     join(dir, "systemctl"),
-    '#!/bin/sh\necho "systemctl $*" >> "$CALLS"\n[ ! -e "$CALLS.fail" ]\n',
+    '#!/bin/sh\nif [ "$2" = show ]; then echo "$SERVED"; exit; fi\necho "systemctl $*" >> "$CALLS"\n[ ! -e "$CALLS.fail" ]\n',
     { mode: 0o755 },
   );
   mkdirSync(join(origin, "src/app"), { recursive: true });
@@ -225,6 +226,20 @@ describe.runIf(hasRealPostgres)("drift against the worker database", () => {
     const retried = drift("--fix", "--restart");
     expect(retried.code, retried.out).toBe(0);
     expect(calls()).toEqual(["build", RESTARTS[0], ...RESTARTS]);
+  });
+
+  it("refuses --restart before fixing anything when the services run from another checkout", () => {
+    env.SERVED = origin;
+    const { code, out } = drift("--fix", "--restart");
+    expect(code, out).toBe(1);
+    expect(out).toContain(
+      `Services: lcb-player-api.service runs from ${origin}, not this checkout.`,
+    );
+    expect(calls()).toEqual([]);
+    env.SERVED = checkout;
+    const fixed = drift("--fix", "--restart");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(calls()).toEqual(["build", ...RESTARTS]);
   });
 
   it("rechecks dependencies after a fast-forward and installs only on a mismatch", () => {

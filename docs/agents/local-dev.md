@@ -27,7 +27,7 @@ npm run dev:drift -- --checkout "$HOME/localcardboard" --fix
 1. The command fast-forwards only a clean `main` with no local commits. Save tracked edits before you retry. Move any untracked file that blocks the merge.
 2. If dependencies differ, it runs `bun install --frozen-lockfile`.
 3. For `STALE` migrations, it runs `npm run db:migrate`. If untracked SQL would run too, move that migration aside and retry. If the command fails, run it yourself and follow its retry steps. Its maintenance can fail after the migrations commit, and the next check would then show the history as current.
-4. For a stale build, it runs `npm run build` and records the result. Run both printed restart commands to load it. Add `--restart` to `--fix` to restart both services after the build. With a current build it still restarts both, so repeat it after a failed restart.
+4. For a stale build, it runs `npm run build` and records the result. Run both printed restart commands to load it. Add `--restart` to `--fix` to restart both services after the build. With a current build it still restarts both, so repeat it after a failed restart. `--restart` works only for the checkout both services run from. For any other checkout the command stops before it changes anything.
 5. The command never publishes search data. For a pending change, [publish in a quiet window](database.md#publish-pending-imports). Run the check again before you test a [player search](journeys.md#find-a-card).
 
 ## Persistent services
