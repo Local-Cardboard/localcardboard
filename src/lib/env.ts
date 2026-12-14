@@ -32,6 +32,17 @@ export function getDatabasePoolMax(env: Record<string, string | undefined> = pro
   return max;
 }
 
+const IDLE_CONNECTIONS = ["close", "keep"] as const;
+
+// Keep pooled connections open on a dedicated server; close them after 20 s elsewhere (decision 169).
+export function getDatabaseIdleConnections(
+  env: Record<string, string | undefined> = process.env,
+): (typeof IDLE_CONNECTIONS)[number] {
+  const mode = IDLE_CONNECTIONS.find((name) => name === (env.LCB_DB_IDLE_CONNECTIONS || "close"));
+  if (!mode) throw new InvalidSetting("LCB_DB_IDLE_CONNECTIONS must be close or keep");
+  return mode;
+}
+
 const SEARCH_FALLBACKS = ["postgres", "off"] as const;
 
 export interface SearchDaemonSettings {
