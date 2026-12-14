@@ -391,6 +391,54 @@ describe("an entry's name", () => {
     );
   });
 
+  it("finds a printing with a short non-Latin flavour name, leaves misses unresolved, and matches mixed pastes", async () => {
+    const japaneseFlavor = editedLine(crystallineGiant, 348, {
+      flavor_name: "国士無双",
+      set: "rfin",
+      collector_number: "J1",
+    });
+    const shortFaceFlavor = editedLine(dracula, 349, {
+      card_faces: (JSON.parse(dracula) as { card_faces: Record<string, unknown>[] }).card_faces.map(
+        (face, index) => (index === 1 ? { ...face, flavor_name: "魔女の予見" } : face),
+      ),
+    });
+    const shortLatinFlavor = editedLine(shock, 350, { flavor_name: "OX" });
+    await loadPrintings(database, [japaneseFlavor, shortFaceFlavor, shortLatinFlavor]);
+
+    expect(await found({ name: "国士無双", setCode: "RFIN", collectorNumber: "J1" })).toEqual(
+      card("Crystalline Giant", "set-and-number", japaneseFlavor, {
+        setCode: "rfin",
+        collectorNumber: "J1",
+      }),
+    );
+    expect(await found({ name: "国士無双" })).toEqual(
+      card("Crystalline Giant", "flavor-name", japaneseFlavor, null),
+    );
+    expect(await found({ name: "魔女の予見" })).toEqual(
+      card("Voldaren Bloodcaster // Bloodbat Summoner", "flavor-name", shortFaceFlavor, null),
+    );
+    expect(await found({ name: "ox" })).toEqual(
+      card("Shock", "flavor-name", shortLatinFlavor, null),
+    );
+    expect(await found({ name: "ぶどう弾" })).toEqual({ found: "none" });
+    expect(await found({ name: "Молния" })).toEqual({ found: "none" });
+
+    const mixed = [
+      entry({ name: "Lightning Bolt" }),
+      entry({ name: "国士無双" }),
+      entry({ name: "ぶどう弾" }),
+      entry({ name: "魔女の予見" }),
+      entry({ name: "Молния" }),
+      entry({ name: "ox" }),
+      entry({ name: "…" }),
+      entry({ name: "Mechagodzilla, the Weapon" }),
+      entry({ name: "Shock" }),
+    ];
+    const alone = [];
+    for (const written of mixed) alone.push(...(await findWrittenCards(database.db, [written])));
+    expect(await findWrittenCards(database.db, mixed)).toEqual(alone);
+  });
+
   it("finds a card by its name before a printing with that flavour name", async () => {
     expect(await found({ name: "Lightning Bolt" })).toEqual(
       card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null),
