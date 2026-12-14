@@ -1,0 +1,94 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "6518dd42-0cea-475d-8d3d-5036a14286b7",
+  "prevIds": [
+    "7873d48c-fc54-4825-9b9d-369845bb7178"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "tag",
+        "squashed_names"
+      ],
+      "writes": [
+        "s|col|public.tag.squashed_names",
+        "n|col|public.tag.squashed_names",
+        "e|col|public.tag.squashed_names"
+      ],
+      "reads": [
+        "n|tbl|public.tag",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "tag",
+        "tag_squashed_names_idx"
+      ],
+      "writes": [
+        "s|idx|public.tag_squashed_names_idx",
+        "n|idx|public.tag_squashed_names_idx",
+        "e|idx|public.tag_squashed_names_idx",
+        "n|rel|public.tag_squashed_names_idx"
+      ],
+      "reads": [
+        "n|tbl|public.tag",
+        "n|sch|public",
+        "n|col|public.tag.squashed_names"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tag",
+        "name": "squashed_names",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": null,
+        "generated": {
+          "as": "squashed_tag_names(slug, label, aliases)",
+          "type": "stored"
+        },
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tag",
+        "name": "tag_squashed_names_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "squashed_names",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "fastupdate=off",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

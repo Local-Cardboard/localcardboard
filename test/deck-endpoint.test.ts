@@ -26,9 +26,11 @@ import {
 } from "./moxfield-stand-in";
 import {
   downtownTulsa,
+  editedLine,
   loadPrintings,
   loadStock,
   printingId,
+  searchLine,
   searchLines,
   testShops,
   tulsaArea,
@@ -248,6 +250,69 @@ describe("POST /api/deck", () => {
       "test-oklahoma-city 2",
       "test-downtown 1",
       "test-midtown 0",
+    ]);
+  });
+
+  it("resolves a short non-Latin flavour name, keeps unresolved ones visible, and matches each entry alone", async () => {
+    const japaneseShock = editedLine(searchLine("Shock"), 355, {
+      flavor_name: "国士無双",
+      set: "rfin",
+      collector_number: "J1",
+    });
+    const japaneseShockId = (JSON.parse(japaneseShock) as { id: string }).id;
+    await loadPrintings(database, [japaneseShock]);
+
+    const hitByFlavor = await post(json({ list: "1 国士無双", area: tulsaArea }));
+    expect(hitByFlavor).toMatchObject({ status: 200, caching: "no-store" });
+    expect(hitByFlavor.body.entries).toEqual([
+      {
+        entry: { section: "main", quantity: 1, name: "国士無双" },
+        card: {
+          found: "card",
+          by: "flavor-name",
+          cardKey: expect.any(String),
+          name: "Shock",
+          printing: null,
+        },
+      },
+    ]);
+
+    const hitByPrinting = await post(json({ list: "1 国士無双 (RFIN) J1", area: tulsaArea }));
+    expect(hitByPrinting.body.entries[0].card).toEqual({
+      found: "card",
+      by: "set-and-number",
+      cardKey: hitByFlavor.body.entries[0].card.cardKey,
+      name: "Shock",
+      printing: { scryfallId: japaneseShockId, setCode: "rfin", collectorNumber: "J1" },
+    });
+
+    const miss = await post(json({ list: "1 ぶどう弾", area: tulsaArea }));
+    expect(miss).toMatchObject({ status: 200, caching: "no-store" });
+    expect(miss.body.entries).toEqual([
+      {
+        entry: { section: "main", quantity: 1, name: "ぶどう弾" },
+        card: { found: "none" },
+      },
+    ]);
+
+    const ordinary = await post(json({ list: "1 Lightning Bolt", area: tulsaArea }));
+    const mixed = await post(
+      json({ list: "1 Lightning Bolt\n1 国士無双\n1 ぶどう弾\n", area: tulsaArea }),
+    );
+    expect(mixed).toMatchObject({ status: 200, caching: "no-store" });
+    expect(mixed.body.entries).toEqual([
+      ...ordinary.body.entries,
+      ...hitByFlavor.body.entries,
+      ...miss.body.entries,
+    ]);
+    expect(
+      mixed.body.shops.map(({ shop, covered }: { shop: { slug: string }; covered: number }) => [
+        shop.slug,
+        covered,
+      ]),
+    ).toEqual([
+      ["test-downtown", 2],
+      ["test-midtown", 0],
     ]);
   });
 
