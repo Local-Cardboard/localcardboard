@@ -35,9 +35,11 @@ import {
   type MoxfieldStandIn,
 } from "./moxfield-stand-in";
 import {
+  editedLine,
   loadPrintings,
   loadStock,
   printingId,
+  searchLine,
   searchLines,
   testShops,
   tulsaArea,
@@ -356,6 +358,53 @@ describe("checking a deck", () => {
     const manyWork = await lookupWork(repeated);
     expect(manyWork.lookups).toBe(2);
     expect(manyWork).toEqual(await lookupWork(merged));
+  });
+
+  it("checks short non-Latin flavour names in one pass instead of scanning per entry", async () => {
+    const japaneseFlavor = editedLine(searchLine("Shock"), 360, {
+      flavor_name: "国士無双",
+      set: "rfin",
+      collector_number: "J1",
+    });
+    await loadPrintings(database, [japaneseFlavor]);
+    const shortMisses = [
+      "ぶどう弾",
+      "稲妻",
+      "対抗呪文",
+      "太陽の指輪",
+      "渦まく知識",
+      "剣を鍬に",
+      "暗黒の儀式",
+      "思案",
+      "定業",
+      "意志の力",
+      "Молния",
+      "Контрзаклинание",
+      "Кольцо Солнца",
+      "Пустошь",
+      "Шок",
+    ];
+    const oneShort = pasted("1 Lightning Bolt\n1 ぶどう弾\n");
+    const manyShort = pasted(
+      ["1 Lightning Bolt", "1 国士無双", ...shortMisses.map((name) => `1 ${name}`)].join("\n"),
+    );
+
+    const check = await checked({}, database.db, manyShort);
+    expect(check.entries.slice(0, 3).map(({ entry, card }) => [entry.name, card.found])).toEqual([
+      ["Lightning Bolt", "card"],
+      ["国士無双", "card"],
+      ["ぶどう弾", "none"],
+    ]);
+    expect(check.entries.slice(2).every(({ card }) => card.found === "none")).toBe(true);
+
+    // Adding 15 short names adds their by-name lookups and one hit read, not a flavour
+    // scan per miss.
+    const oneWork = await lookupWork(oneShort);
+    const manyWork = await lookupWork(manyShort);
+    expect(manyWork.lookups).toBe(shortMisses.length + 2);
+    expect(manyWork.printingReads - oneWork.printingReads).toBeLessThanOrEqual(
+      shortMisses.length + 2,
+    );
   });
 });
 
