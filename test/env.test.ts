@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { getDatabasePoolMax, getDatabaseUrl, getSearchDaemon, InvalidSetting } from "@/lib/env";
+import {
+  getDatabaseIdleConnections,
+  getDatabasePoolMax,
+  getDatabaseUrl,
+  getSearchDaemon,
+  InvalidSetting,
+} from "@/lib/env";
 
 describe("getDatabaseUrl", () => {
   it("names the variable when it is missing", () => {
@@ -31,6 +37,24 @@ describe("getDatabasePoolMax", () => {
   it.each(["0", "51", "2.5", "-3", "ten", ""])("rejects %j", (value) => {
     expect(() => getDatabasePoolMax({ DATABASE_POOL_MAX: value })).toThrow(
       "DATABASE_POOL_MAX must be a whole number from 1 to 50",
+    );
+  });
+});
+
+describe("getDatabaseIdleConnections", () => {
+  it("closes idle connections when unset or empty", () => {
+    expect(getDatabaseIdleConnections({})).toBe("close");
+    expect(getDatabaseIdleConnections({ LCB_DB_IDLE_CONNECTIONS: "" })).toBe("close");
+    expect(getDatabaseIdleConnections({ LCB_DB_IDLE_CONNECTIONS: "close" })).toBe("close");
+  });
+
+  it("keeps idle connections open when set to keep", () => {
+    expect(getDatabaseIdleConnections({ LCB_DB_IDLE_CONNECTIONS: "keep" })).toBe("keep");
+  });
+
+  it.each(["Keep", "on", "off", "0", "true"])("rejects %j", (value) => {
+    expect(() => getDatabaseIdleConnections({ LCB_DB_IDLE_CONNECTIONS: value })).toThrow(
+      "LCB_DB_IDLE_CONNECTIONS must be close or keep",
     );
   });
 });
@@ -79,6 +103,9 @@ describe("getSearchDaemon", () => {
 it("throws InvalidSetting for each bad setting, so search can answer 503", () => {
   expect(() => getDatabaseUrl({ DATABASE_URL: "" })).toThrow(InvalidSetting);
   expect(() => getDatabasePoolMax({ DATABASE_POOL_MAX: "0" })).toThrow(InvalidSetting);
+  expect(() => getDatabaseIdleConnections({ LCB_DB_IDLE_CONNECTIONS: "on" })).toThrow(
+    InvalidSetting,
+  );
   expect(() => getSearchDaemon({ LCB_SEARCH_SOCKET: "@s", LCB_SEARCH_FALLBACK: "of" })).toThrow(
     InvalidSetting,
   );
