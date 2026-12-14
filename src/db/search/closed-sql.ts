@@ -40,7 +40,6 @@ import { colourPlace } from "./order";
 import { illustrationCount } from "./printing-words";
 import { wordRarity } from "./suggest-candidates";
 import { heldAlone, setHasPrinting, squashedName } from "./set-lookup";
-import { squashed } from "./tags";
 
 const ORDERED_COMPARISONS = [":", "!=", "<", "<=", ">", ">="];
 
@@ -202,7 +201,7 @@ const queries = {
   keywords: sql`SELECT DISTINCT ${cardKeyword.folded} AS value FROM ${cardKeyword}
     WHERE ${cardKeyword.folded} <> '' ORDER BY 1`,
   tags: sql`SELECT ${tag.id} AS id, ${tag.kind} AS kind, ${tag.childIds} AS children,
-    ARRAY(SELECT ${squashed(sql`name`)} FROM unnest(ARRAY[${tag.slug}, ${tag.label}] || ${tag.aliases}) AS name) AS names
+    ${tag.squashedNames} AS names
   FROM ${tag} ORDER BY ${tag.id}`,
   taggings: sql`SELECT ${tagging.tagId} AS tag, ${tagging.oracleId} AS oracle,
     ${tagging.illustrationId} AS illustration FROM ${tagging}`,

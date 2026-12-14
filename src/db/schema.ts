@@ -954,13 +954,22 @@ export const tag = pgTable(
     slug: text().notNull(),
     label: text().notNull(),
     aliases: text().array().notNull(),
+    // Distinct squashed slug, label and aliases, kept in sync by Postgres so tag lookups
+    // probe tag_squashed_names_idx instead of squashing every row on each request.
+    squashedNames: text("squashed_names")
+      .array()
+      .notNull()
+      .generatedAlwaysAs(sql`squashed_tag_names(slug, label, aliases)`),
     description: text(),
     parentIds: uuid("parent_ids").array().notNull(),
     childIds: uuid("child_ids").array().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check("tag_kind", sql`${table.kind} IN (${tagKindList})`)],
+  (table) => [
+    index("tag_squashed_names_idx").using("gin", table.squashedNames).with({ fastupdate: "off" }),
+    check("tag_kind", sql`${table.kind} IN (${tagKindList})`),
+  ],
 );
 
 export const tagging = pgTable(

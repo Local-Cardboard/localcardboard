@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rows } from "@/db/query";
 import * as schema from "@/db/schema";
 import { findWrittenCards } from "@/db/written-cards";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { openTestDatabase, resetScryfall, resetTags, type TestDatabase } from "./db";
 import { loadPrintings, printingId, searchLine } from "./search-fixtures";
 
 function schemaDdlStatements(): string[] {
@@ -110,6 +110,52 @@ describe("the migrated database", () => {
       ).toMatchObject([{ found: "card", by: "name", name: "Lightning Bolt" }]);
     } finally {
       await resetScryfall(database);
+    }
+  });
+
+  it("leaves no pending pages in tag_squashed_names_idx after tag writes", async () => {
+    await resetTags(database);
+    const pendingPages = async () => {
+      const [row] = await database.rows<{ pages: number }>(
+        sql`SELECT gin_clean_pending_list('tag_squashed_names_idx'::regclass)::int AS pages`,
+      );
+      return row?.pages;
+    };
+    const id = "00000000-0000-4000-8000-000000000042";
+    try {
+      await database.rows(
+        sql`INSERT INTO tag (id, kind, slug, label, aliases, parent_ids, child_ids)
+          VALUES (${id}, 'art', 'doppelganger', 'Doppelgänger',
+                  ARRAY['kolaghan''s clan', '絶対領域'], ARRAY[]::uuid[], ARRAY[]::uuid[])`,
+      );
+      expect(await pendingPages()).toBe(0);
+      const [stored] = await database.rows<{ squashed_names: string[] }>(
+        sql`SELECT squashed_names FROM tag WHERE id = ${id}`,
+      );
+      expect([...stored!.squashed_names].sort()).toEqual([
+        "doppelganger",
+        "kolaghansclan",
+        "絶対領域",
+      ]);
+
+      await expect(
+        database.db.transaction(async (tx) => {
+          await tx.execute(sql`UPDATE tag SET aliases = ARRAY['renamed-alias'] WHERE id = ${id}`);
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect(await pendingPages()).toBe(0);
+
+      const [afterRollback] = await database.rows<{ squashed_names: string[] }>(
+        sql`SELECT squashed_names FROM tag WHERE id = ${id}`,
+      );
+      expect([...afterRollback!.squashed_names].sort()).toEqual([
+        "doppelganger",
+        "kolaghansclan",
+        "絶対領域",
+      ]);
+    } finally {
+      await resetTags(database);
     }
   });
 
