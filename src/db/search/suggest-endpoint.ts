@@ -1,4 +1,5 @@
 import { isTimedOut, lostConnection, readsBefore, type Db } from "@/db/query";
+import type { SuggestResponse as Suggested } from "@/lib/contract";
 import type { Answer } from "@/lib/request-log";
 import { readSearch } from "@/lib/search/reader";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
@@ -8,10 +9,11 @@ const TIME_LIMIT_MS = 200;
 const PAIRED_READER_BUDGET_MS = TIME_LIMIT_MS / 3;
 const KEPT_AN_HOUR = "public, max-age=3600";
 
-const answer = (body: SuggestResponse, late: boolean): Answer => ({
-  response: Response.json(body, { headers: { "Cache-Control": late ? "no-store" : KEPT_AN_HOUR } }),
-  late,
-});
+const answer = (names: SuggestResponse, late: boolean): Answer => {
+  const body: Suggested = { ok: true, ...names };
+  const headers = { "Cache-Control": late ? "no-store" : KEPT_AN_HOUR };
+  return { response: Response.json(body, { headers }), late };
+};
 
 interface WaitingNames {
   deadline: number;

@@ -9,6 +9,7 @@ import { loadShops } from "@/db/shops";
 import {
   cardsStock,
   cardStock,
+  madeUpShops,
   type ShopStock,
   type ShopStockLine,
   stockArrivals,
@@ -795,6 +796,7 @@ describe("a card's stock, for its page", () => {
       scryfallId: printingId("Shock"),
       lang: "en",
       lastUpdated: arrived,
+      madeUp: false,
       shop: { slug: "test-downtown", name: "Test Downtown Games" },
     };
     expect(await cardStock(database.db, cardKey("Shock"))).toEqual([
@@ -867,6 +869,7 @@ describe("a set of cards' stock, for checking a deck", () => {
       quantity,
       shopPriceCents,
       lastUpdated: new Date(lastUpdated),
+      madeUp: false,
     });
     const downtownArrived = "2026-11-03T08:00:00Z";
     const midtownArrived = "2026-11-03T08:01:00Z";
@@ -932,6 +935,50 @@ describe("a set of cards' stock, for checking a deck", () => {
     expect(copies.map((line) => [line.cardKey, line.scryfallId])).toEqual([
       [TWO_CARD_REVERSIBLE_ID, TWO_CARD_REVERSIBLE_ID],
     ]);
+  });
+});
+
+describe("made-up development stock", () => {
+  const madeUp = { source: "made-up" };
+  const marked = async () => {
+    const [found] = await database.rows<{ shops: string }>(
+      sql`SELECT ${madeUpShops.json} AS shops`,
+    );
+    return madeUpShops
+      .mark(found!.shops, testShops)
+      .filter((shop) => shop.madeUpStock)
+      .map(({ slug }) => slug);
+  };
+
+  it("marks each made-up line, and no line another source wrote or took over", async () => {
+    await write([shock(), shock({ finish: "foil" })], madeUp);
+    await write([firebolt()], { ...madeUp, shop: "test-midtown" });
+    await write([shock({ finish: "foil" })], { source: "a-file" });
+    await write([shock()], { shop: "test-oklahoma-city" });
+    const lines = await cardStock(database.db, cardKey("Shock"));
+    expect(lines.map((line) => [line.shop.slug, line.finish, line.madeUp])).toEqual([
+      ["test-downtown", "nonfoil", true],
+      ["test-downtown", "foil", false],
+      ["test-oklahoma-city", "nonfoil", false],
+    ]);
+    const bothCards = [cardKey("Shock"), cardKey("Firebolt")];
+    const { copies } = await cardsStock(database.db, bothCards);
+    expect(copies.map((line) => [line.shop, line.scryfallId, line.finish, line.madeUp])).toEqual([
+      ["test-downtown", printingId("Shock"), "nonfoil", true],
+      ["test-downtown", printingId("Shock"), "foil", false],
+      ["test-midtown", printingId("Firebolt"), "nonfoil", true],
+      ["test-oklahoma-city", printingId("Shock"), "nonfoil", false],
+    ]);
+  });
+
+  it("marks a shop while it holds a made-up line, not after another source takes them all", async () => {
+    expect(await marked()).toEqual([]);
+    await write([shock()], madeUp);
+    await write([], { ...madeUp, shop: "test-midtown" });
+    await write([firebolt()], { shop: "test-oklahoma-city" });
+    expect(await marked()).toEqual(["test-downtown"]);
+    await write([shock()], { source: "a-file" });
+    expect(await marked()).toEqual([]);
   });
 });
 

@@ -58,6 +58,8 @@ flowchart LR
     API -->|redirect via the browser| Website[Shop website]
 ```
 
+The [player API contract](api/README.md) types every reply of the player routes and gives the rules they share. The web app copies [one file](api/contract.ts).
+
 | HTTP route | What it returns | Where the answer comes from |
 | --- | --- | --- |
 | [`GET /api/suggest`](../src/db/search/suggest-endpoint.ts) | Names, faces and card keys, or a signal that the text is search syntax | Daemon or Postgres |

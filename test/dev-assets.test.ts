@@ -297,9 +297,11 @@ describe("dev card asset server", () => {
         {
           face: 0,
           name: "Lightning Bolt",
-          thumb: `/images/${BOLT_M11_ID}/0/thumb.webp`,
-          grid: `/images/${BOLT_M11_ID}/0/grid.webp`,
-          display: `/images/${BOLT_M11_ID}/0/display.webp`,
+          urls: {
+            thumb: `/images/${BOLT_M11_ID}/0/thumb.webp`,
+            grid: `/images/${BOLT_M11_ID}/0/grid.webp`,
+            display: `/images/${BOLT_M11_ID}/0/display.webp`,
+          },
         },
       ],
       faces: [],
@@ -349,7 +351,9 @@ describe("dev card asset server", () => {
     const body = await readJson<{ printings: DevPrinting[] }>(twoFace);
     expect(body.printings[0]?.images).toHaveLength(2);
     expect(body.printings[0]?.images[1]?.face).toBe(1);
-    expect(body.printings[0]?.images[1]?.display).toBe(`/images/${MECHTITAN_ID}/1/display.webp`);
+    expect(body.printings[0]?.images[1]?.urls.display).toBe(
+      `/images/${MECHTITAN_ID}/1/display.webp`,
+    );
 
     for (const hiddenId of [CONTENT_WARNING_ID, MISSING_ID]) {
       const lookup = await handle(new Request(`http://127.0.0.1:3011/printings?id=${hiddenId}`));
@@ -835,13 +839,13 @@ describe("dev card asset server", () => {
       {
         name: "Delver of Secrets",
         manaCost: "{U}",
-        image: { grid: `/images/${DELVER_ID}/0/grid.webp` },
+        image: { urls: { grid: `/images/${DELVER_ID}/0/grid.webp` } },
       },
       {
         name: "Insectile Aberration",
         oracleText: "Flying",
         manaCost: null,
-        image: { grid: `/images/${DELVER_ID}/1/grid.webp` },
+        image: { urls: { grid: `/images/${DELVER_ID}/1/grid.webp` } },
       },
     ]);
     const split = await printing(`id=${FACE_COLLISION_ID}`);

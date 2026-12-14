@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DeadlineExceeded, type Db } from "@/db/query";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
+import { inContract } from "./contract-check";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -34,7 +35,7 @@ async function get(search: string, db: Db = database.db) {
     status: response.status,
     type: response.headers.get("Content-Type"),
     caching: response.headers.get("Cache-Control"),
-    body: (await response.json()) as SuggestResponse,
+    body: inContract("GET /api/suggest", response.status, await response.json()) as SuggestResponse,
   };
 }
 
@@ -80,7 +81,7 @@ describe("GET /api/suggest", () => {
       status: 200,
       type: "application/json",
       caching: CACHED,
-      body: { mode: "syntax", query: "t:goblin" },
+      body: { ok: true, mode: "syntax", query: "t:goblin" },
     });
   });
 
@@ -262,7 +263,7 @@ describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
       status: 200,
       type: "application/json",
       caching: "no-store",
-      body: noNames("lightnig bolt"),
+      body: { ok: true, ...noNames("lightnig bolt") },
     });
     expect(elapsed).toBeGreaterThanOrEqual(190);
     expect(elapsed).toBeLessThan(1_000);

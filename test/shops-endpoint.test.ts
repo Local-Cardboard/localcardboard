@@ -3,11 +3,13 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { answerShops } from "@/db/shops-endpoint";
-import { loadShops, type ShopDetails } from "@/db/shops";
-import { writeShopStock, type NoStockYet } from "@/db/stock";
+import { loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
+import type { ListedShop } from "@/lib/contract";
 import { logged } from "@/lib/request-log";
-import { eventsThisWeek, openAt, type DatedEvent } from "@/lib/schedule";
+import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
+import { inContract } from "./contract-check";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
 import { downtownTulsa, testShops } from "./search-fixtures";
@@ -87,8 +89,7 @@ const request = (search: string) => new Request(`http://127.0.0.1/api/shops${sea
 // test gives another.
 const wednesdayAfternoon = new Date("2026-11-04T21:00:00Z");
 
-type AnsweredShop = ShopDetails &
-  NoStockYet & { goPath: string; openNow: string; eventsThisWeek: DatedEvent[] };
+type AnsweredShop = ListedShop;
 
 async function get(search: string, db: Db = database.db, now = wednesdayAfternoon) {
   const { response, late } = await answerShops(db, request(search), now);
@@ -96,7 +97,10 @@ async function get(search: string, db: Db = database.db, now = wednesdayAfternoo
     late,
     status: response.status,
     caching: response.headers.get("Cache-Control"),
-    body: (await response.json()) as { shops?: AnsweredShop[]; error?: string },
+    body: inContract("GET /api/shops", response.status, await response.json()) as {
+      ok: boolean;
+      shops?: AnsweredShop[];
+    },
   };
 }
 
@@ -111,10 +115,13 @@ const area = (miles: number) => `?place=${downtownTulsa.lat},${downtownTulsa.lng
 
 // A shop as the answer gives it at wednesdayAfternoon. Open now and events this week
 // follow the schedule module's rules, which test/schedule.test.ts checks.
+const priced = <Event extends { feeCents?: number }>({ feeCents, ...event }: Event) =>
+  feeCents === undefined ? event : { ...event, fee: (feeCents / 100).toFixed(2) };
+
 function asAnswered(entry: ShopEntry): AnsweredShop {
   return {
     slug: entry.slug,
-    goPath: `/api/go?shop=${entry.slug}`,
+    goPath: `/api/go?shop=${entry.slug}&from=shop`,
     name: entry.name,
     street: entry.street,
     city: entry.city,
@@ -126,10 +133,10 @@ function asAnswered(entry: ShopEntry): AnsweredShop {
     scheduleCheckedOn: entry.scheduleCheckedOn ?? null,
     timeZone: entry.timeZone,
     hours: entry.hours ?? null,
-    weeklyEvents: entry.weeklyEvents ?? [],
+    weeklyEvents: (entry.weeklyEvents ?? []).map(priced),
     noStockYet: !arrived.has(entry.slug),
     openNow: openAt(entry, wednesdayAfternoon),
-    eventsThisWeek: eventsThisWeek(entry, wednesdayAfternoon),
+    eventsThisWeek: eventsThisWeek(entry, wednesdayAfternoon).map(priced),
   };
 }
 
@@ -143,7 +150,7 @@ describe("GET /api/shops", () => {
       late: false,
       status: 200,
       caching: "no-store",
-      body: { shops: expected },
+      body: { ok: true, shops: expected },
     });
   });
 
@@ -192,7 +199,7 @@ describe("GET /api/shops", () => {
   it.each(["-90,180", "90,-180"])("accepts the boundary at %s", async (place) => {
     expect(await get(`?place=${place}&miles=0.5`)).toMatchObject({
       status: 200,
-      body: { shops: [] },
+      body: { ok: true, shops: [] },
     });
   });
 
@@ -278,7 +285,7 @@ describe("GET /api/shops", () => {
     // still counts.
     const shop = await shopAt("test-late-night", "2026-11-01T01:00:00Z");
     expect(shop.eventsThisWeek).toEqual([
-      { date: "2026-10-31", day: "sat", startsAt: "14:00", format: "draft", feeCents: 1500 },
+      { date: "2026-10-31", day: "sat", startsAt: "14:00", format: "draft", fee: "15.00" },
       {
         date: "2026-11-01",
         day: "sun",
@@ -290,8 +297,8 @@ describe("GET /api/shops", () => {
       { date: "2026-11-06", day: "fri", startsAt: "18:00", format: "pauper" },
       { date: "2026-11-06", day: "fri", startsAt: "19:00", format: "modern" },
     ]);
-    // The weekly events stay as the shop file gave them.
-    expect(shop.weeklyEvents).toEqual(lateNight.weeklyEvents);
+    // The weekly events stay in the shop file's order, each fee as dollars.
+    expect(shop.weeklyEvents).toEqual(lateNight.weeklyEvents!.map(priced));
   });
 
   it("gives no events this week for a shop with no weekly events", async () => {
@@ -342,7 +349,7 @@ describe("GET /api/shops", () => {
         late: false,
         status: 400,
         caching: "no-store",
-        body: { error },
+        body: { ok: false, refusal: "bad-request", message: error },
       });
     } finally {
       await client.end();

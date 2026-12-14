@@ -4,10 +4,8 @@ import { getDb } from "@/db/client";
 import { type Db, rows } from "@/db/query";
 import { marketPrice } from "@/db/prices";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
-import { type ShopStockLine, writeShopStock } from "@/db/stock";
+import { MADE_UP_SOURCE, type ShopStockLine, writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
-
-const SOURCE = "made-up";
 
 // postgres.js resolves the socket path before opening its first connection.
 export function developmentDatabaseProblem(socketPath: string | false): string | null {
@@ -97,7 +95,12 @@ async function main() {
       let total = 0;
       for (const { slug } of shops) {
         const lines = picks.get(slug) ?? [];
-        const written = await writeShopStock(tx, { shop: slug, source: SOURCE, arrivedAt, lines });
+        const written = await writeShopStock(tx, {
+          shop: slug,
+          source: MADE_UP_SOURCE,
+          arrivedAt,
+          lines,
+        });
         if (written.kind !== "written") {
           throw new Error(`${slug}'s made-up stock wasn't written: it is ${written.kind}`);
         }

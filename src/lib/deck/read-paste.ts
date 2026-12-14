@@ -118,9 +118,11 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
       placedInSection += 1;
     }
   }
+  const counted = withoutRepeatedCompanions(entries);
+  if (counted.length > MAX_ENTRIES) return refused(`it holds more than ${MAX_ENTRIES} entries`);
   const deck = deckListShape.safeParse({
     source: { kind: "paste" },
-    entries: withoutRepeatedCompanions(entries).toSorted(byBoard),
+    entries: counted.toSorted(byBoard),
     leftOut,
   });
   if (!deck.success) return refused(describeProblem(deck.error));

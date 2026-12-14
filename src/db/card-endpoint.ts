@@ -1,5 +1,6 @@
-import type { CardResponse } from "@/lib/cards";
+import type { CardResponse } from "@/lib/contract";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
+import { BUSY_SECONDS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
@@ -10,25 +11,20 @@ import { isTimedOut, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
 
-const STATUS = {
-  "search-refused": 200,
-  "bad-request": 400,
-  "invalid-cursor": 400,
-  "not-found": 404,
-  "printing-unavailable": 409,
-  busy: 503,
-  "timed-out": 503,
-} as const;
-
 function answer(body: CardResponse): Answer {
-  const status = body.ok ? 200 : STATUS[body.refusal];
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (status === 503) headers.set("Retry-After", "1");
-  return {
-    response: Response.json(body, { status, headers }),
-    late: !body.ok && body.refusal === "timed-out",
-  };
+  if (!body.ok) return refuse(body, body.refusal === "timed-out");
+  const headers = { "Cache-Control": "no-store" };
+  return { response: Response.json(body, { headers }), late: false };
 }
+
+const badRequest = (message: string) => answer({ ok: false, refusal: "bad-request", message });
+
+const TIMED_OUT = {
+  ok: false,
+  refusal: "timed-out",
+  message: "The card took too long to load. Try again in a second.",
+  retryAfterSeconds: BUSY_SECONDS,
+} as const;
 
 type Path = { cardKey: string } | { printingId: string };
 
@@ -80,20 +76,35 @@ export async function answerCard(
     !/^[1-9]\d?$/.test(size) ||
     Number(size) > 48
   ) {
-    return answer({ ok: false, refusal: "bad-request" });
+    return badRequest(
+      "Check the ID, pageSize from 1 to 48, and place with miles. Send each once. Only the card route takes printing.",
+    );
   }
   const cursor = params.get("cursor");
   if (cursor !== null && (!isScryfallId(cursor) || params.getAll("cursor").length > 1)) {
-    return answer({ ok: false, refusal: "invalid-cursor" });
+    return answer({
+      ok: false,
+      refusal: "invalid-cursor",
+      message: "The cursor must be one printing ID from nextCursor. Start again without it.",
+    });
   }
   const quote = readQuote(params, subject);
-  if (quote === null) return answer({ ok: false, refusal: "bad-request" });
+  if (quote === null) {
+    return badRequest(
+      "A shop price needs the card route with printing, q, shop and price together, each once, and price as decimal dollars such as 18.55.",
+    );
+  }
   const start = performance.now();
   if (
     !line.take(SLOTS) &&
     !(await line.wait(request.signal, start + Math.min(MAX_WAIT_MS, timeLimitMs)))
   ) {
-    return answer({ ok: false, refusal: "busy" });
+    return answer({
+      ok: false,
+      refusal: "busy",
+      message: "The site is busy right now. Try again in a second.",
+      retryAfterSeconds: BUSY_SECONDS,
+    });
   }
   try {
     const deadline = start + timeLimitMs;
@@ -109,12 +120,8 @@ export async function answerCard(
         });
         if (!prepared.ok) {
           const { refusal, message, warnings } = prepared;
-          if (refusal === "timed-out") return { ok: false, refusal };
-          return {
-            ok: false,
-            refusal: "search-refused",
-            search: { ok: false, refusal, message, warnings },
-          };
+          if (refusal === "timed-out") return TIMED_OUT;
+          return { ok: false, refusal, message, warnings };
         }
         const { pair, printing, result, extras, preference, warnings } = prepared;
         const offer = {
@@ -132,7 +139,7 @@ export async function answerCard(
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;
-    return answer({ ok: false, refusal: "timed-out" });
+    return answer(TIMED_OUT);
   } finally {
     line.release(SLOTS);
   }

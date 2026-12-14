@@ -30,12 +30,12 @@ Use `--data-urlencode` or `URLSearchParams` for names and search text. A `q` sea
 
 ```sh
 curl -fsSG "$ASSETS/printings" -d set=khm -d number=114 > valki.json
-jq -r '.printings[0].images[] | [.face, .grid] | @tsv' valki.json | while read -r face path; do
+jq -r '.printings[0].images[] | [.face, .urls.grid] | @tsv' valki.json | while read -r face path; do
   curl -fsS "$ASSETS$path" -o "$face.webp"
 done
 ```
 
-This downloads Valki as `0.webp` and Tibalt as `1.webp`. The paths are relative to the asset server. Use `thumb`, `grid` or `display` for the size you need. Keep the artist and copyright visible. Never alter the image.
+This downloads Valki as `0.webp` and Tibalt as `1.webp`. `images[]` and `faces[].image` have the player API's [`CardImage` shape](../api/README.md#show-a-picture). The paths are relative to the asset server, so resolve each against the reply's URL: `new URL(urls.grid, replyUrl)`. Use `urls.thumb`, `urls.grid` or `urls.display` for the size you need. Keep the artist and copyright visible. Never alter the image.
 
 - Read `faces[]` in order for each face's name, mana cost, text, stats, artist and `image`. A printing with no separate faces has `faces: []` and uses the printing's own fields.
 - Use `images[]` to download each distinct picture once. Split and Adventure cards share one picture. A missing picture gives `face.image === null`. Never guess a back URL.
@@ -50,7 +50,7 @@ For a gallery, download the fixtures once from a shell with `curl` and `jq`. Run
 ```sh
 export ASSETS
 curl -fsSG "$ASSETS/printings" --data-urlencode 'q=layout:modal_dfc set:znr' -d limit=10 > cards.json
-jq -er '.printings[] | .scryfallId as $id | .images[] | [.grid, "\($id)-\(.face).webp"] | @tsv' cards.json > images.tsv
+jq -er '.printings[] | .scryfallId as $id | .images[] | [.urls.grid, "\($id)-\(.face).webp"] | @tsv' cards.json > images.tsv
 xargs -n 2 -P 2 sh -ec 'curl -fsS "$ASSETS$1" -o "$2.part" && mv "$2.part" "$2"' _ < images.tsv
 ```
 

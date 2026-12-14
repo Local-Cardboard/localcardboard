@@ -1,0 +1,219 @@
+# Player API contract
+
+The web app reads seven routes. [contract.ts](contract.ts) types every JSON reply they send. This guide gives the rules the types cannot express.
+
+| Route | What the player does | Details |
+| --- | --- | --- |
+| `GET /api/suggest` | Types a name | [Suggestions](#suggestions-answer-in-time-or-with-no-names) |
+| `GET /api/search` | Searches for cards | [Paging](#page-through-results), [name order](#name-order) |
+| `GET /api/cards/{cardKey}` | Opens a card or checks a shop price | [Card and printing details](cards.md) |
+| `GET /api/printings/{printingId}` | Opens one printing | [Card and printing details](cards.md) |
+| `GET /api/shops` | Lists shops | [Shop links](#follow-a-shop-link) |
+| `POST /api/deck` | Checks a deck | [Refusals](#refusals) |
+| `GET /api/go` | Follows a link to a shop | [Shop links](#follow-a-shop-link) |
+
+## Use the contract
+
+Copy [contract.ts](contract.ts) into the client as it is. It has no imports and needs no backend package.
+
+```ts
+import type { Reply } from "./contract";
+
+const response = await fetch(url);
+const reply: Reply<"GET /api/search"> = await response.json();
+if (reply.ok) show(reply.cards);
+else explain(reply.refusal, reply.message);
+```
+
+`Responses` lists each route's replies by HTTP status. `Reply<Route>` is every reply that route can send. The [example client](card-trip.ts) imports only this file and typechecks outside this repository. See [how to run it](cards.md#try-the-client).
+
+The file is generated from the [schemas](../../src/lib/contract.ts) the server's own code is typed by. After a schema change, run `npm run contract:types`. [A test](../../test/contract.test.ts) fails when the published file is out of date. The same test file copies the contract and the example client into an empty folder and typechecks them there. The route tests check each real reply against the schema for its route and status. A reply with a renamed, missing or extra field fails them.
+
+A crash or a proxy can still send a body the contract does not list. Treat a body that is not JSON, or has no boolean `ok`, as `unavailable`.
+
+## Read a reply
+
+Check `ok` first. Every JSON reply has it.
+
+- `ok: true` is the answer.
+- `ok: false` is a refusal. It always has a `refusal` code and a `message`, one plain sentence a player can read. Some refusals add fields, such as `warnings` or `printings`.
+
+The HTTP status says who acts next. Each refusal code has one status on every route.
+
+| Status | Meaning | Who acts next |
+| --- | --- | --- |
+| 200 | The server answered. With `ok: false`, the player's own text can't be used as written, or asks for more than one search may do. | The player edits the search, the pasted list or the deck link. |
+| 400, 404, 409, 413 | This request can't be answered as sent. | The client sends something different. |
+| 502, 503 | The server did not finish. Nothing is wrong with the request. | The client waits, then resends or lets the player try again. |
+
+`GET /api/search?q=` gives 200 with `ok: false` and `empty`. The player typed that text, and the same text always gets the same refusal. `GET /api/search?q=bolt&page=0` gives 400 with `bad-request`. The client built that page number, and a player cannot fix it. The pasted list and the deck link follow the same split from the body's other fields.
+
+A search that uses up its time gives 200 with `too-slow`. The reply asks the player to narrow the search ([decision 71](../adr/0071-search-length-and-time-limits.md), [decision 164](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md)). The time-out can't tell a broad search from a slow moment on the server, so the same search can succeed later. Still, never resend it by yourself. A full line is different. The server never started that search, so `busy` is a 503 with a wait.
+
+### Refusals
+
+| Status | Refusal | Routes | Next action |
+| --- | --- | --- | --- |
+| 200 | `empty`, `too-long`, `nul-character`, `all-ignored`, `option-in-brackets`, `unpaired-bracket` | Search, cards | Show `message` and `warnings`. Let the player edit the search. The card route sends these only for the search behind a [shop price check](cards.md#open-a-picture-or-a-shop-price). |
+| 200 | `too-slow` | Search | The search used up its time. Show `message` and `warnings`. Let the player narrow the search. Never resend it by yourself. |
+| 200 | `unreadable-list`, `unreadable-link` | Deck | Show `message`. Let the player edit the list or the link. |
+| 400 | `bad-request` | Search, cards, printings, shops, deck | Fix the request. `message` names the parameter. Never resend it unchanged. |
+| 400 | `invalid-cursor` | Cards, printings | [Start the list again](#page-through-results) without a cursor. |
+| 404 | `not-found` | Cards, printings, shop link | Refresh the search, suggestion or shop list the ID came from. |
+| 404 | `not-found-or-private`, `private` | Deck | Moxfield shows no such deck. Ask for a public link or a pasted list. |
+| 409 | `printing-unavailable` | Cards | Keep the card open. Offer `printings` from the same reply. See [recovery](cards.md#recover-from-an-error). The printing route gives 404 for a printing that left. |
+| 413 | `too-large` | Deck | Send a smaller body. |
+| 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | Moxfield's answer couldn't be used. Offer a pasted list. |
+| 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend). |
+| 503 | `timed-out` | Cards, printings, shop link, deck | The server ran out of time. [Wait and resend once](#wait-and-resend) when the reply says how long. For a shop link, let the player click again. |
+| 503 | `paused`, `upstream-busy` | Deck | Moxfield reads are on hold. Offer a pasted list. |
+| 503 | `unavailable` | Suggestions, search, deck | Keep the player's input. Let them try again later. |
+| 503 | `unconfigured` | Deck | This server can't read Moxfield links. Offer a pasted list. |
+
+[One table](../../src/lib/refusal.ts) holds each code's status. [A test](../../test/contract.test.ts) checks it against every route's schema in both directions. It also checks the codes and routes in the table above.
+
+### Wait and resend
+
+A `busy` reply carries `retryAfterSeconds`. So can `timed-out` and `paused`. Wait at least that long before sending the same request again. The wait is advice, and the next try can still be refused. The `Retry-After` header holds the same number.
+
+- After a wait of a few seconds, resend the same request once. `busy` asks for one second.
+- For a longer wait, show `message` and keep the player's input. A paused Moxfield read can ask for 15 minutes or more.
+- Without `retryAfterSeconds`, never resend by yourself.
+- Never resend a shop link. A lost reply may already have counted the click.
+
+The example client resends once when the wait is five seconds or less.
+
+### Suggestions answer in time or with no names
+
+`GET /api/suggest` never refuses for time. After 200 ms it answers 200 with `ok: true` and no names, and `Cache-Control: no-store`. The player is still typing, so the next keystroke asks again. An answer in time can be kept for an hour.
+
+## Money
+
+Every amount is `Money`: US dollars as decimal text with two decimals, such as `"0.98"`. This covers `shopPrice`, `lowestShopPrice`, `currentPrice`, `previousPrice`, `pricedSubtotal`, an event's `fee` and a market `price`.
+
+- Equal text is an equal amount. `"0.98" === "0.98"`.
+- For arithmetic, use whole cents: `BigInt(text.replace(".", ""))`.
+- `null` means the shop quoted no price. Never show it as zero.
+- A deck's `pricedSubtotal` can pass 2^53 cents. A JSON number would lose a cent there. [A test](../../test/deck-endpoint.test.ts) checks such a subtotal to the cent.
+
+Shop prices and market prices never share a field. `shopPrice`, `lowestShopPrice` and an offer's prices are what a shop asks. `printing.marketPrices` holds TCGplayer's market price by finish, with its date.
+
+## Identify a copy
+
+A stock line is one shop's copies of one printing in one finish, condition and language. Those five values identify it on every route.
+
+| Value | Card and printing routes | Shop price matches | Deck lines |
+| --- | --- | --- | --- |
+| Shop | `shops[].slug` | `offer.shop` | `shops[].shop.slug` |
+| Printing | `printing.scryfallId` | `scryfallId` | `scryfallId` |
+| Finish, condition, language | `finish`, `condition`, `language` | the same | the same |
+
+`language` is a Scryfall language code, such as `en` or `ja`. No reply uses `lang`. A stock file a shop sends still calls it `lang`. That is the [import format](../agents/database.md), not a reply.
+
+## Show a picture
+
+Every picture is a `CardImage`: the `face` it shows, a `name` and three `urls` (`thumb`, `grid`, `display`). A printing lists each distinct picture once in `printing.images`. Each entry in `faces` carries its own picture as `image`.
+
+| Card | `printing.images` | `faces[].image` |
+| --- | --- | --- |
+| One face | One picture | `faces` is empty |
+| Front and back, such as Delver of Secrets | Two pictures | Each face has its own |
+| Two faces on one side, such as Fire // Ice | One picture | Both faces carry that same picture |
+| No picture stored | Empty | `null` on each face |
+
+Each URL is a `UrlReference`: an absolute URL or a path. Resolve it against the URL of the reply that carried it.
+
+```ts
+const src = new URL(image.urls.grid, response.url).href;
+```
+
+That one line works for both sources.
+
+- **Production.** The player API sends absolute URLs on Scryfall's image host, `https://cards.scryfall.io`. Allow that host wherever the web app lists image sources. The player API serves no pictures itself.
+- **Local previews.** The [development asset server](../agents/dev-assets.md) sends the same `CardImage` shape with paths such as `/images/{scryfallId}/0/grid.webp`. They resolve to the asset server's own address.
+
+Keep the asset server's address in a development-only setting. A production build must never hold it. The player routes never call it.
+
+Show each picture as supplied, with the artist and copyright visible. Never crop or alter it.
+
+## Choose the printing to open
+
+A suggestion gives a card key without a printing. `GET /api/cards/{cardKey}` then opens the card's first printing in this order.
+
+1. Printings a counted shop has in stock come first.
+2. Then the [usual order](cards.md#switch-printings): released, English, traditional treatment, latest release.
+
+So a card opens on a printing the player can buy nearby when there is one. With stock unknown or no stock, the usual printing opens.
+
+A plain search for the card pictures the same printing in the same area, with one exception. A plain search leaves out [extras](../../GLOSSARY.md), such as art-series cards and gold-bordered memorabilia. The card route counts every shown printing, so it can open on an extra that is in stock. The plain search then pictures another printing, or leaves the card out when no other printing is in stock. With `include:extras` the search pictures the same one.
+
+To open what the search pictured, send that printing's ID.
+
+- **An explicit choice wins.** `?printing=` or the printing route opens that printing, in stock or not.
+- **A filtered search can picture another printing.** `set:sta` pictures the STA printing. Send the pictured ID to keep it.
+- **The picture is not the copy behind a price.** A shop's `lowestShopPrice` can belong to another printing. The [shop price check](cards.md#open-a-picture-or-a-shop-price) names the matching printing.
+- **The choice follows stock.** A link without `printing` can open another printing tomorrow. To keep what the player saw, save the printing ID.
+
+## Page through results
+
+The two lists page differently on purpose.
+
+| | Search results | A card's printings |
+| --- | --- | --- |
+| Fields | `page`, `pageSize`, `lastPage`, `total` | `cursor`, `nextCursor` |
+| Why | A player jumps to a page and saves its link. | A player only asks for more. |
+| When data changes | A page can hold other cards. | The list can skip or repeat a printing. |
+
+**Reopen a saved search.** A saved link can ask for page 3 after the matches shrink to two pages. The reply keeps `page: 3`, gives `lastPage: 2` and has no cards. Offer `lastPage`. Change nothing else in the link.
+
+**Continue a list of printings.** Send the previous `nextCursor` as `cursor` and stop at `null`. Each request reads current records, and the order puts stocked printings first. So a printing that gains or loses stock between two requests can move across the cursor.
+
+- Drop any printing whose `scryfallId` the list already shows.
+- Continue on `/api/printings/{printingId}` with the open printing's ID. The card route without `printing` chooses again on each request, so the picture could change mid-list.
+- On `invalid-cursor`, start again without a cursor. The cursor was sent twice or is not a printing ID, its printing left the card, or it now names the last printing in the list.
+- To be sure the list is whole, read it again from the start.
+
+Tests cover [a shrunken search](../../test/search-endpoint.test.ts) and [a list continued after stock changes](../../test/card-default-printing.test.ts).
+
+## Name order
+
+A plain search lists cards by name from A to Z. "Emeritus of Conflict // Lightning Bolt" comes before "Lightning Bolt". With `pageSize=1`, page 1 is the Emeritus card.
+
+This is deliberate. [Decision 55](../adr/0055-scryfall-search-syntax-at-launch.md) commits search to Scryfall's syntax and defaults, and Scryfall lists these two cards in the same order. The search daemon and Postgres agree on it.
+
+- Suggestions rank the exact name first. Open a suggestion by its `cardKey`. Never search for its name to find it.
+- For one card by exact name, search `name:/^Lightning Bolt$/`. `!"Lightning Bolt"` also matches a face, so it finds both cards.
+- An explicit sort such as `order:released` or `direction:desc` is kept as typed.
+
+## Follow a shop link
+
+Every `goPath` is a complete link, as a path on the API's origin. It names the shop, the page and the printing the click is about. Resolve it against the URL of the reply that carried it, and change nothing else.
+
+```ts
+const href = new URL(match.goPath, response.url).href;
+```
+
+Used unresolved, the path points at the web app's own address. That works only when the web app serves the API under the same origin.
+
+| Where | `goPath` | Printing the click records |
+| --- | --- | --- |
+| A search result's shop | `/api/go?shop={slug}&from=search&printing={id}` | The pictured printing |
+| A card's shop | `/api/go?shop={slug}&from=card&printing={id}` | The open printing |
+| A shop price match | `/api/go?shop={slug}&from=card&printing={id}` | That match's printing |
+| A deck's stock line | `/api/go?shop={slug}&from=deck&printing={id}` | That line's printing |
+| A deck's shop | `/api/go?shop={slug}&from=deck` | None |
+| The shop list | `/api/go?shop={slug}&from=shop` | None |
+
+- A shop price match can be another printing than the picture. Use the match's own `goPath`. When several matches tie, each has its own link.
+- Let the player follow the link. The route [counts an eligible click](../adr/0161-clicks-counted-by-our-own-redirect.md), so fetching it first can count one the player never made.
+- A 302 has no body. On 404 the shop is no longer listed. Refresh the page the link came from.
+
+## Made-up stock in development
+
+Until shops send real stock, development databases hold made-up stock. Replies mark it so a preview can say so.
+
+- A stock line, a shop price match and a deck line carry `madeUp: true`. A real line has no such field.
+- A shop in `GET /api/shops` carries `madeUpStock: true` while it holds any made-up line.
+- A search result's shop price has no marker of its own. Read the shop's `madeUpStock`, or the line's `madeUp` after opening the card.
+
+The marker follows each line's source. When a shop sends a real file for a line, that line loses `madeUp`. The shop keeps `madeUpStock` until its last made-up line is gone. Production holds no made-up stock, so neither field appears there.

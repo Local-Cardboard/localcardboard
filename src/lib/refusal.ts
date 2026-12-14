@@ -1,0 +1,48 @@
+import type { Refusal } from "./contract";
+import type { Answer } from "./request-log";
+
+// The one status rule (docs/api/README.md). 200: the server answered, and the player's own
+// text can't be used as written. 4xx: the client must send something different. 5xx: the
+// server did not finish.
+export const REFUSAL_STATUS = {
+  "too-long": 200,
+  "nul-character": 200,
+  empty: 200,
+  "all-ignored": 200,
+  "option-in-brackets": 200,
+  "unpaired-bracket": 200,
+  "too-slow": 200,
+  "unreadable-list": 200,
+  "unreadable-link": 200,
+  "bad-request": 400,
+  "invalid-cursor": 400,
+  "not-found": 404,
+  "not-found-or-private": 404,
+  private: 404,
+  "printing-unavailable": 409,
+  "too-large": 413,
+  mismatch: 502,
+  shape: 502,
+  "upstream-too-large": 502,
+  aborted: 502,
+  trouble: 502,
+  busy: 503,
+  "timed-out": 503,
+  paused: 503,
+  "upstream-busy": 503,
+  unconfigured: 503,
+  unavailable: 503,
+} as const satisfies Record<Refusal["refusal"], number>;
+
+type Body<R> = R extends unknown ? Omit<R, "ok"> : never;
+
+export function refuse(body: Body<Refusal>, late = false): Answer {
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  if ("retryAfterSeconds" in body && body.retryAfterSeconds !== undefined) {
+    headers.set("Retry-After", String(body.retryAfterSeconds));
+  }
+  const status = REFUSAL_STATUS[body.refusal];
+  return { response: Response.json({ ok: false, ...body }, { status, headers }), late };
+}
+
+export const BUSY_SECONDS = 1;

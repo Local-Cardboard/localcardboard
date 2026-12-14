@@ -17,6 +17,7 @@ import { cardPrinting } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
 import { cardKey, isShown } from "@/db/shown-printings";
+import type { CardImage } from "@/lib/contract";
 import { errorMessage } from "@/lib/error-message";
 import { createHealth, healthStatus } from "@/lib/health";
 import { postgresCheck } from "@/lib/health/postgres";
@@ -33,14 +34,6 @@ const DEFAULT_SEARCH_LIMIT = 10;
 const DEFAULT_NAME_LIMIT = 1;
 const RULINGS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RULINGS_PAGES = 10;
-
-export interface PrintingImageLinks {
-  face: number;
-  name: string;
-  thumb: string;
-  grid: string;
-  display: string;
-}
 
 export interface DevRuling {
   source: string;
@@ -191,13 +184,15 @@ async function findPrintingsByName(
 
 function devPrinting({ card, printing, faces }: CardDetails, data: StoredPrinting) {
   const { scryfallId } = printing;
-  const images: PrintingImageLinks[] = printing.images.map(({ face, name }) => ({
+  const cached = ({ face, name }: CardImage): CardImage => ({
     face,
     name,
-    thumb: `/images/${scryfallId}/${face}/thumb.webp`,
-    grid: `/images/${scryfallId}/${face}/grid.webp`,
-    display: `/images/${scryfallId}/${face}/display.webp`,
-  }));
+    urls: {
+      thumb: `/images/${scryfallId}/${face}/thumb.webp`,
+      grid: `/images/${scryfallId}/${face}/grid.webp`,
+      display: `/images/${scryfallId}/${face}/display.webp`,
+    },
+  });
   return {
     scryfallId,
     oracleId: card.oracleId,
@@ -217,11 +212,8 @@ function devPrinting({ card, printing, faces }: CardDetails, data: StoredPrintin
     finishes: printing.finishes,
     legalities: printing.legalities,
     marketPrices: printing.marketPrices,
-    images,
-    faces: faces.map((face, index) => ({
-      ...face,
-      image: images.find((picture) => picture.face === (data.image_uris ? 0 : index)) ?? null,
-    })),
+    images: printing.images.map(cached),
+    faces: faces.map((face) => ({ ...face, image: face.image && cached(face.image) })),
     rulings: `/rulings/${scryfallId}`,
     scryfall: sanitizeScryfall(data),
   };
@@ -701,8 +693,8 @@ export function createDevAssetsHandler({
             faceImage: "/images/<scryfallId>/<face>/<size>.webp",
           },
           imageSizes: IMAGE_SIZES,
-          faces:
-            "Use faces[].image for each face. A shared picture appears on both faces. A missing picture is null. Use images[] to download each picture once.",
+          pictures:
+            "images[] and faces[].image have the player API's CardImage shape: face, name and urls.thumb, urls.grid and urls.display. Resolve each URL against this server's address: new URL(urls.grid, replyUrl). A shared picture appears on both faces. A missing picture is null. Use images[] to download each picture once.",
           gallery:
             "Download only the size you need, two pictures at a time. Save them for repeat previews. Cold requests share one Scryfall request per second.",
           notes:

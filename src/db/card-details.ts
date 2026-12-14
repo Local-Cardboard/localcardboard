@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { z } from "zod";
+import type { CardImage } from "@/lib/contract";
 import type { printingShape } from "@/lib/scryfall/shapes";
 import { currentMarketPrices, printingMarketPrices, type PrintingMarketPrices } from "./prices";
 import { rows, type Db } from "./query";
@@ -107,13 +108,20 @@ function webp(uris: StoredPrinting["image_uris"]) {
 }
 
 // Split and Adventure cards share a picture.
-export function printingImages(data: StoredPrinting) {
+export function printingImages(data: StoredPrinting): CardImage[] {
   const whole = webp(data.image_uris);
   if (whole) return [{ face: 0, name: data.name, urls: whole }];
   return (data.card_faces ?? []).flatMap((part, face) => {
     const urls = webp(part.image_uris);
     return urls ? [{ face, name: part.name || data.name, urls }] : [];
   });
+}
+
+function faceImages(data: StoredPrinting, images: CardImage[]): (CardImage | null)[] {
+  const shared = webp(data.image_uris) !== null;
+  return (data.card_faces ?? []).map(
+    (_, index) => images.find(({ face }) => face === (shared ? 0 : index)) ?? null,
+  );
 }
 
 function characteristics(data: StoredPrinting | StoredFace) {
@@ -151,9 +159,18 @@ function faceDetails(face: StoredFace) {
   };
 }
 
-export function cardDetails(row: PrintingRow, marketPrices: PrintingMarketPrices) {
+export function cardDetails(
+  row: PrintingRow,
+  marketPrices: PrintingMarketPrices,
+  isShownImage: (image: CardImage) => boolean = () => true,
+) {
   const { data } = row;
-  const faces = (data.card_faces ?? []).map(faceDetails);
+  const images = printingImages(data).filter(isShownImage);
+  const pictures = faceImages(data, images);
+  const faces = (data.card_faces ?? []).map((face, index) => ({
+    ...faceDetails(face),
+    image: pictures[index]!,
+  }));
   function joinedFaceText(field: "manaCost" | "oracleText" | "flavorText") {
     const parts = faces.map((face) => face[field]).filter(Boolean);
     return parts.join(field === "manaCost" ? " // " : "\n//\n") || null;
@@ -193,7 +210,7 @@ export function cardDetails(row: PrintingRow, marketPrices: PrintingMarketPrices
       variation: data.variation ?? null,
       ...artwork(data),
       flavorText: data.flavor_text || joinedFaceText("flavorText"),
-      images: printingImages(data),
+      images,
     },
     faces,
   };

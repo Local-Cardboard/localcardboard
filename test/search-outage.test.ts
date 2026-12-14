@@ -86,7 +86,12 @@ function workerUrl(change: (url: URL) => void): string {
 
 const missingDatabase = () => workerUrl((url) => (url.pathname = "/lcb_outage_missing"));
 
-const REFUSED = { status: 503, caching: "no-store", body: { error: "search unavailable" } };
+const unavailable = (what: string) => ({
+  ok: false,
+  refusal: "unavailable",
+  message: `${what} right now. Try again later.`,
+});
+const REFUSED = { status: 503, caching: "no-store", body: unavailable("Search is unavailable") };
 
 async function expectRefused(route: Route, reason: string | RegExp) {
   const answer = await ask(route);
@@ -170,7 +175,7 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
     expect(await ask(route)).toEqual({
       status: 503,
       caching: "no-store",
-      body: { error: "search daemon unavailable" },
+      body: unavailable("The search daemon is unavailable"),
     });
     expect(requestLog()).toEqual([logLine(route.route, 503)]);
     expect(errors).toEqual([]);

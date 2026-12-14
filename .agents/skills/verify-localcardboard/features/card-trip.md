@@ -33,7 +33,7 @@ BASE=$($V doctor | awk '/^prod site / {print $3}')
 $V sql before 'SELECT count(*) FROM shop_click'
 trip=$($V run trip -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
   node docs/api/card-trip.ts "$BASE" "$SHOP")
-jq -e '.step=="visit" and .status==302 and .other!=.picture and .other!=null' <<<"$trip"
+jq -e '.step=="visit" and .status==302 and .other!=.picture and .other!=null and .opened==.picture' <<<"$trip"
 jq . <<<"$trip"
 $V sql after 'SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id,
   c.scryfall_id IN (SELECT l.scryfall_id FROM stock_line l
@@ -41,7 +41,7 @@ $V sql after 'SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id,
   FROM shop_click c JOIN shop s ON s.id = c.shop_id ORDER BY c.clicked_at DESC LIMIT 1'
 ```
 
-Check the first match against the cheapest line in `pre`, including finish, condition, language and quantity. Only search and suggestions use the daemon. Expect replies for them. Check the deck subtotal in cents against twice the quoted shop price. Compare the 302 location to the shop website. The new row must give the chosen slug, page `card`, the first offer match's ID and `stocked` true. Check `web.log` for no lost click, search text, coordinates or deck list. Save it before restarting the site.
+`opened` is the card's default printing and `openedAt` its shops. Expect at least one shop and the same ID as `picture`. `pictures` holds one resolved picture URL per face. Check the first match against the cheapest line in `pre`, including finish, condition, language and quantity. Expect `madeUp: true` on a made-up line. Only search and suggestions use the daemon. Expect replies for them. Check `pricedSubtotal` against twice the quoted shop price. Compare the 302 location to the shop website. The new row must give the chosen slug, page `card`, the first offer match's ID and `stocked` true. Check `web.log` for no lost click, search text, coordinates or deck list. Save it before restarting the site.
 
 For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, then `$V daemon stop`. Repeat the count and client commands. Expect the same picture, warnings, offer, subtotal and redirect. Check the fallback warning. Run `$V daemon start` and `$V doctor`.
 
@@ -59,7 +59,7 @@ Keep the successful client output in `trip`. Rebuild the link with the client's 
 KEY=$(jq -er .cardKey <<<"$trip")
 PICTURE=$(jq -er .picture <<<"$trip")
 PRICE=$(jq -er .offer.previousPrice <<<"$trip")
-GO=$(jq -er .offer.goPath <<<"$trip")
+GO=$(jq -er '.offer.matches[0].goPath' <<<"$trip")
 PATH_TO_CARD="/api/cards/$KEY?printing=$PICTURE&place=36.154,-95.9928&miles=30"
 QUOTE="$PATH_TO_CARD&shop=$SHOP&price=$PRICE&q=name%3A%2F%5ELightning%20Bolt%24%2F"
 $V run quote -- curl -qfsS "$BASE$QUOTE" | jq .offer
@@ -67,7 +67,7 @@ $V run incomplete-price -- curl -qsSi "$BASE$PATH_TO_CARD&shop=$SHOP&q=bolt"
 $V run refused-price -- curl -qsSi "$BASE$PATH_TO_CARD&shop=$SHOP&price=$PRICE&q=%28"
 ```
 
-Expect `unchanged` with the original matches. Missing the price gives 400 `bad-request`. The unmatched bracket gives 200 with `ok: false`, `search-refused` and `search.refusal: "unpaired-bracket"`.
+Expect `unchanged` with the original matches. Missing the price gives 400 `bad-request`. The unmatched bracket gives 200 with `ok: false`, `refusal: "unpaired-bracket"`, a `message` and `warnings`, the same body search sends.
 
 On a copy with just one Lightning Bolt line at this shop and no earlier `import-stock` arrival there, take over that line. Other made-up lines stay in place. If several printings qualify, use the [whole list](stock-import.md) and withdraw every matching printing.
 
@@ -90,9 +90,25 @@ done
 rm "$RUN"/{restore,change,withdraw}.json
 ```
 
-Expect the same picture and previous price every time. Check `changed` with the new price, then `unavailable` with a null current price, no matches and no link, then `unchanged` with the restored line. Run `$V sql dates "SELECT status, search_revision, published_at FROM import_run WHERE source='stock:$SHOP' ORDER BY started_at,id"` and repeat the click count. Expect three [confirmed saves](stock-import.md#check-the-records) and no new clicks.
+Expect the same picture and previous price every time. Check `changed` with the new price, then `unavailable` with a null current price and no matches, then `unchanged` with the restored line. Each match from the shop's own file has no `madeUp`, while the shop keeps `madeUpStock: true` in `/api/shops` for its other lines. Run `$V sql dates "SELECT status, search_revision, published_at FROM import_run WHERE source='stock:$SHOP' ORDER BY started_at,id"` and repeat the click count. Expect three [confirmed saves](stock-import.md#check-the-records) and no new clicks.
 
-Set `FIREFOX` as in the [visit recipe](go.md). While the shop is [hidden](search-daemon.md), run `$V run hidden-price -- curl -qsSi "$BASE$QUOTE"` and `$V run hidden-go -- curl -qsSi -A "$FIREFOX" "$BASE$GO"`. Use the [shop link user agent](go.md). Read `BASE` again if the site restarted. Expect 200 with `unavailable` and 404 respectively. Check that the click count stayed put. Finish the relist and replay steps before cleanup.
+Set `FIREFOX` as in the [visit recipe](go.md). While the shop is [hidden](search-daemon.md), run `$V run hidden-price -- curl -qsSi "$BASE$QUOTE"` and `$V run hidden-go -- curl -qsSi -A "$FIREFOX" "$BASE$GO"`. Use the [shop link user agent](go.md). Read `BASE` again if the site restarted. Expect 200 with `unavailable`, and 404 with `refusal: "not-found"`, respectively. Check that the click count stayed put. Finish the relist and replay steps before cleanup.
+
+### Lose the pictured printing
+
+After the other checks, make the pictured printing leave the card while the daemon still pictures it. Use the trip's `picture` as `PICTURE`.
+
+```sh
+$V sql leaves "UPDATE card_printing SET missing_since = current_date WHERE scryfall_id='$PICTURE'"
+$V run gone -- curl -qsS "$BASE/api/cards/$KEY?printing=$PICTURE&place=36.154,-95.9928&miles=30" |
+  jq '{refusal, requestedPrintingId, first: .printings[0].scryfallId}'
+$V run trip-gone -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
+  node docs/api/card-trip.ts "$BASE" "$SHOP" | jq '{step, gone, picture, opened}'
+$V sql clicks-gone "SELECT count(*) FROM shop_click"
+$V sql returns "UPDATE card_printing SET missing_since = NULL WHERE scryfall_id='$PICTURE'"
+```
+
+Expect 409 `printing-unavailable` with the card's other printings. The client's `gone` is the lost printing and `picture` the first one listed. The trip stops at `step: "replaced"` with no new click. The quoted price belonged to the search that pictured the lost printing, so the client never prices or visits after a replacement. `/api/printings/$PICTURE` gives 404, and a `cursor` set to it gives 400 `invalid-cursor`.
 
 ## Gotchas
 

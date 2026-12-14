@@ -161,7 +161,11 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         const unavailable = await bolt();
         expect(unavailable.status).toBe(503);
         expect(unavailable.headers.has("Retry-After")).toBe(false);
-        expect(await unavailable.json()).toEqual({ error: "search daemon unavailable" });
+        expect(await unavailable.json()).toEqual({
+          ok: false,
+          refusal: "unavailable",
+          message: "The search daemon is unavailable right now. Try again later.",
+        });
         vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
         vi.spyOn(console, "warn").mockImplementation(() => {});
       }
@@ -180,7 +184,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
             ok: false,
             refusal: "busy",
             message: "The site is busy right now. Try again in a second.",
-            warnings: [],
+            retryAfterSeconds: 1,
           });
           expect(JSON.parse(loggedLines.at(-1)!)).toMatchObject({
             route: "/api/search",
@@ -189,7 +193,11 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           });
           const invalid = await search(new Request("http://127.0.0.1/api/search?q=bolt&miles=10"));
           expect(invalid.status).toBe(400);
-          expect(await invalid.json()).toEqual({ error: "miles needs place" });
+          expect(await invalid.json()).toEqual({
+            ok: false,
+            refusal: "bad-request",
+            message: "miles needs place",
+          });
           const suggested = await suggest(new Request("http://127.0.0.1/api/suggest?q=light"));
           expect(suggested.status).toBe(200);
           expect(await suggested.json()).toMatchObject({
@@ -315,7 +323,12 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           const busy = await open();
           expect(busy.status).toBe(503);
           expect(busy.headers.get("Retry-After")).toBe("1");
-          expect(await busy.json()).toEqual({ ok: false, refusal: "busy" });
+          expect(await busy.json()).toEqual({
+            ok: false,
+            refusal: "busy",
+            message: "The site is busy right now. Try again in a second.",
+            retryAfterSeconds: 1,
+          });
         }
         await expectForwardedAndCounted("card");
         expect(await waiting("Lock")).toBe(1);
@@ -370,7 +383,12 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         const response = await pending;
         expect(performance.now() - started).toBeLessThan(1_400);
         expect(response.status).toBe(503);
-        expect(await response.json()).toEqual({ ok: false, refusal: "timed-out" });
+        expect(await response.json()).toEqual({
+          ok: false,
+          refusal: "timed-out",
+          message: "The card took too long to load. Try again in a second.",
+          retryAfterSeconds: 1,
+        });
         expect(await waiting("Lock")).toBe(0);
       });
     } finally {

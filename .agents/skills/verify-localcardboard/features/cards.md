@@ -5,6 +5,8 @@ A player opens a suggestion, checks the picture and switches printings. The list
 ## Sub-features
 
 - `card-page` keeps the selected printing while the player pages through alternatives.
+- `card-default` opens a printing a counted shop has in stock when the request names none, the one an unfiltered search pictures.
+- `card-faces` gives each face its picture: its own, a shared one or `null`.
 - `card-selection` opens the same printing by either route and offers alternatives for a lost selection.
 - `card-coverage` distinguishes missing stock reports from reports with no copies.
 - `card-refusal` lets the player correct a bad request or restart a page.
@@ -36,7 +38,14 @@ NEXT=$(jq -er '.printings[0].scryfallId' <<<"$second")
 byCard=$($V run select -- curl -qfsS "$CARD?$AREA&printing=$NEXT")
 byId=$($V run printing -- curl -qfsS "$BASE/api/printings/$NEXT?$AREA")
 diff <(jq -S . <<<"$byCard") <(jq -S . <<<"$byId")
+pictured=$($V run pictured -- curl -qfsS "$BASE/api/search?q=Lightning%20Bolt&$AREA" |
+  jq -er --arg key "$KEY" '.cards[] | select(.cardKey==$key) | .printing.scryfallId')
+[[ $ID == "$pictured" ]] && jq -e '.shops | length > 0' <<<"$first"
+FACES='[.faces[] | .image.urls.grid]'
+$V run shared -- curl -qfsS "$BASE/api/printings/18303862-4726-4136-814f-157aa7006579?$AREA" | jq -c "$FACES"
 ```
+
+`ID` is the default printing. With stock in the area it equals the unfiltered search's picture and has at least one shop. Fire // Ice gives the same picture URL for both faces. A printing of Delver of Secrets gives two. Check the [default printing tests](../../../../test/card-default-printing.test.ts) for unknown stock, no stock and stock that changes.
 
 Expect `ID` to equal the cursor. Page two keeps `ID` selected while its one summary gives a different ID. Both ways of selecting `NEXT` must return that printing, the same card key, faces, stock and market prices. Compare the summary's `shopCount` with the length of `byId.shops`. If a shop just opened or closed, repeat both requests.
 
@@ -92,5 +101,5 @@ Expect `partial` across Tulsa, with one fewer arrival. In the small area expect 
 ## Gotchas
 
 - A printing can be selected off the page. Never replace it with the first summary.
-- On 503 `busy` or `timed-out`, check `Retry-After: 1` and retry the same selection after one second. See the [route tests](../../../../test/card-endpoint.test.ts).
+- On 503 `busy` or `timed-out`, check `Retry-After: 1` and `retryAfterSeconds: 1`, and retry the same selection after one second. See the [route tests](../../../../test/card-endpoint.test.ts).
 - The [development asset server](../../../../docs/agents/dev-assets.md) has separate routes for previews. A preview cannot prove either player route.

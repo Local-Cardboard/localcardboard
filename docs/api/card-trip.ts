@@ -1,34 +1,11 @@
-import type { CardResponse, OfferMatch, ShopOffer } from "../../src/lib/cards";
-import type { SuggestResponse } from "../../src/lib/search/suggest-types";
+import type { CardFound, DeckLine, Reply, Responses } from "./contract";
 
-type Search = { warnings: ShopOffer["warnings"] } & (
-  | { ok: false; refusal: string; message: string }
-  | {
-      ok: true;
-      cards: {
-        cardKey: string;
-        printing: { scryfallId: string };
-        shops: { slug: string; lowestShopPrice: string | null }[];
-      }[];
-    }
-);
-
-type DeckLine = Pick<OfferMatch, "scryfallId" | "finish" | "condition"> & {
-  lang: string;
-  copies: number;
-  shopPriceCents: number | null;
-};
-
-type Deck = {
-  shops: {
-    shop: { slug: string };
-    pricedSubtotalCents: string;
-    needs: { lines: DeckLine[] }[];
-  }[];
-};
-
+const MOST_WAIT_SECONDS = 5;
 const area = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 const nearby = { place: `${area.place.lat},${area.place.lng}`, miles: String(area.miles) };
+
+const cents = (amount: string) => BigInt(amount.replace(".", ""));
+const dollars = (amount: bigint) => `${amount / 100n}.${String(amount % 100n).padStart(2, "0")}`;
 
 function lostConnection(error: unknown) {
   const cause = error instanceof Error ? error.cause : undefined;
@@ -36,7 +13,11 @@ function lostConnection(error: unknown) {
   return cause.code === "UND_ERR_SOCKET" || cause.code === "ECONNRESET" || cause.code === "EPIPE";
 }
 
-async function requestJson(step: string, url: string, paste?: string) {
+async function request<Route extends keyof Responses>(
+  step: string,
+  url: string,
+  paste?: string,
+): Promise<Reply<Route>> {
   const send = async () => {
     const response = await fetch(url, {
       redirect: "error",
@@ -46,14 +27,15 @@ async function requestJson(step: string, url: string, paste?: string) {
         body: paste,
       }),
     });
+    const failed = new Error(`${step} failed (${response.status})`);
+    let body;
     try {
-      return { response, body: await response.json() };
+      body = await response.json();
     } catch (error) {
-      if (!response.ok && error instanceof SyntaxError) {
-        throw new Error(`${step} failed (${response.status})`);
-      }
-      throw error;
+      throw error instanceof SyntaxError ? failed : error;
     }
+    if (typeof body?.ok !== "boolean") throw failed;
+    return body;
   };
   let first;
   try {
@@ -62,15 +44,17 @@ async function requestJson(step: string, url: string, paste?: string) {
     if (paste === undefined && lostConnection(error)) return send();
     throw error;
   }
-  if (
-    first.response.status === 503 &&
-    first.response.headers.get("Retry-After") === "1" &&
-    first.body?.refusal === "busy"
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    return send();
-  }
-  return first;
+  const reply: Reply<keyof Responses> = first;
+  if (reply.ok || !("retryAfterSeconds" in reply)) return first;
+  const { retryAfterSeconds: seconds } = reply;
+  if (seconds === undefined || seconds > MOST_WAIT_SECONDS) return first;
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
+  return send();
+}
+
+function pictures({ printing, faces }: CardFound, replyUrl: string) {
+  const shown = faces.length ? faces.map((face) => face.image) : [printing.images[0] ?? null];
+  return shown.map((image) => image && new URL(image.urls.grid, replyUrl).href);
 }
 
 export async function cardTrip(site: string, shop: string, filters = "") {
@@ -81,46 +65,60 @@ export async function cardTrip(site: string, shop: string, filters = "") {
 
   const endpoint = (path: string, params: Record<string, string>) =>
     `${origin}/api/${path}?${new URLSearchParams(params)}`;
-  const { response: suggestion, body } = await requestJson(
+  const names = await request<"GET /api/suggest">(
     "Suggestion",
     endpoint("suggest", { q: "lightnig bolt" }),
   );
-  if (!suggestion.ok) throw new Error(`Suggestion failed (${suggestion.status})`);
-  const names: SuggestResponse = body;
+  if (!names.ok) return { step: "suggest", ...names };
   const choice = names.mode === "name" && names.names.find((n) => n.name === "Lightning Bolt");
   if (!choice) return { step: "suggest", names };
 
   const { name, cardKey } = choice;
-  const q = `name:/^${name}$/ ${filters}`.trim();
-  const { response: search, body: found } = await requestJson(
-    "Search",
-    endpoint("search", { ...nearby, q }),
-  );
-  const results: Search = found;
-  if (search.status === 503 && results.ok === false && results.refusal === "busy") {
-    return { step: "search", ...results, retryAfter: search.headers.get("Retry-After") };
-  }
-  if (!search.ok) throw new Error(`Search failed (${search.status})`);
-  if (!results.ok) return { step: "search", ...results };
-  const result = results.cards.find((r) => r.cardKey === cardKey);
-  const shown = result?.printing.scryfallId;
   const card = async (path: string, params: Record<string, string>, id?: string) => {
-    const page: CardResponse = (await requestJson("Card", endpoint(path, { ...nearby, ...params })))
-      .body;
+    const url = endpoint(path, { ...nearby, ...params });
+    const page = await request<"GET /api/cards/{cardKey}">("Card", url);
     if (page.ok && (page.card.cardKey !== cardKey || (id && page.printing.scryfallId !== id))) {
       throw new Error("The selected printing does not belong to this card");
     }
-    return page;
+    return { page, url };
   };
 
   const path = `cards/${cardKey}`;
-  const page = await card(path, shown ? { printing: shown } : {}, shown);
+  const { page: opened, url: openedUrl } = await card(path, {});
+  if (!opened.ok) return { step: "open", ...opened };
+
+  const q = `name:/^${name}$/ ${filters}`.trim();
+  const results = await request<"GET /api/search">("Search", endpoint("search", { ...nearby, q }));
+  if (!results.ok) return { step: "search", ...results };
+  const result = results.cards.find((r) => r.cardKey === cardKey);
+  const shown = result?.printing.scryfallId;
+  const { page: pictured } = await card(path, shown ? { printing: shown } : {}, shown);
+  // The pictured printing can leave between the search and this request.
+  // The refusal lists the card's shown printings, starting with the default.
+  const next =
+    !pictured.ok && pictured.refusal === "printing-unavailable"
+      ? pictured.printings[0]?.scryfallId
+      : undefined;
+  const page = next ? (await card(path, { printing: next }, next)).page : pictured;
   if (!page.ok) return { step: "picture", ...page };
   const picture = page.printing.scryfallId;
-  const details = { name, cardKey, picture, coverage: page.coverage, warnings: results.warnings };
+  const details = {
+    name,
+    cardKey,
+    opened: opened.printing.scryfallId,
+    openedAt: opened.shops.map((s) => s.slug),
+    pictures: pictures(opened, openedUrl),
+    picture,
+    ...(next && { gone: shown }),
+    coverage: page.coverage,
+    warnings: results.warnings,
+  };
+  // The quoted price came from the search that pictured the lost printing. With
+  // unique:prints or unique:art it covers that printing alone, so it can't be reused.
+  if (next) return { ...details, step: "replaced" };
   const other = page.printings.find((p) => p.scryfallId !== picture)?.scryfallId;
   if (other) {
-    const switched = await card(`printings/${other}`, {}, other);
+    const { page: switched } = await card(`printings/${other}`, {}, other);
     if (!switched.ok) return { step: "switch", ...switched };
   }
 
@@ -128,7 +126,7 @@ export async function cardTrip(site: string, shop: string, filters = "") {
   const price = quote?.lowestShopPrice;
   if (!price) return { ...details, step: quote ? "unpriced" : "no-match" };
 
-  const priced = await card(path, { printing: picture, q, shop, price }, picture);
+  const { page: priced } = await card(path, { printing: picture, q, shop, price }, picture);
   if (!priced.ok) return { step: "price", ...priced };
   const { offer } = priced;
   if (!offer || offer.shop !== shop || offer.previousPrice !== price) {
@@ -138,7 +136,7 @@ export async function cardTrip(site: string, shop: string, filters = "") {
 
   const match = offer.matches[0];
   const { scryfallId, setCode, collectorNumber } = match;
-  const selected = await card(`printings/${scryfallId}`, {}, scryfallId);
+  const { page: selected } = await card(`printings/${scryfallId}`, {}, scryfallId);
   if (!selected.ok) return { step: "match", ...selected };
   const seller = selected.shops.find((s) => s.slug === shop);
   if (
@@ -156,50 +154,45 @@ export async function cardTrip(site: string, shop: string, filters = "") {
   }
 
   const list = `2 ${name} (${setCode.toUpperCase()}) ${collectorNumber}`;
-  const { response, body: checked } = await requestJson(
+  const deck = await request<"POST /api/deck">(
     "Deck",
     `${origin}/api/deck`,
     JSON.stringify({ list, mode: "exact", area }),
   );
-  if (!response.ok) {
-    const { refusal, message } = checked;
-    return { step: "deck", refusal, message, retryAfter: response.headers.get("Retry-After") };
-  }
-  const deck: Deck = checked;
+  if (!deck.ok) return { step: "deck", ...deck };
   const cover = deck.shops.find((s) => s.shop.slug === shop);
   const lines = cover?.needs[0]?.lines;
-  const cents = BigInt(price.replace(".", ""));
   const matchesOffer = (line: DeckLine) =>
     line.scryfallId === scryfallId &&
-    line.shopPriceCents === Number(cents) &&
+    line.shopPrice === price &&
     offer.matches.some(
       (copy) =>
         copy.scryfallId === scryfallId &&
         copy.finish === line.finish &&
         copy.condition === line.condition &&
-        copy.language === line.lang,
+        copy.language === line.language,
     );
   if (
     !cover ||
     !lines ||
     !lines.every(matchesOffer) ||
     lines.reduce((n, line) => n + line.copies, 0) !== 2 ||
-    cover.pricedSubtotalCents !== String(2n * cents)
+    cover.pricedSubtotal !== dollars(2n * cents(price))
   ) {
     return { ...details, step: "deck", offer, cover };
   }
 
-  const go = new URL(offer.goPath, origin);
+  const go = new URL(match.goPath, origin);
   if (
-    offer.goPath !== seller.goPath ||
+    match.goPath !== seller.goPath ||
     go.origin !== origin ||
     go.pathname !== "/api/go" ||
-    go.searchParams.get("shop") !== shop
+    go.searchParams.get("shop") !== shop ||
+    go.searchParams.get("from") !== "card" ||
+    go.searchParams.get("printing") !== scryfallId
   ) {
     throw new Error("Missing or mismatched shop link");
   }
-  go.searchParams.set("from", "card");
-  go.searchParams.set("printing", scryfallId);
   const visit = await fetch(go, {
     redirect: "manual",
     headers: { "User-Agent": "LocalCardboardExample/1" },
@@ -214,7 +207,7 @@ export async function cardTrip(site: string, shop: string, filters = "") {
     offer,
     shopName: seller.name,
     openNow: seller.openNow,
-    pricedSubtotalCents: cover.pricedSubtotalCents,
+    pricedSubtotal: cover.pricedSubtotal,
     step: "visit",
     status: visit.status,
     location: visit.headers.get("location"),

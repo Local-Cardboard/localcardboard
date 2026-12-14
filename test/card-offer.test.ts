@@ -7,9 +7,10 @@ import { offerPlansFor } from "@/db/offer-plans";
 import { readsBefore, rows, type Db } from "@/db/query";
 import { prepareSqlSearch, search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import type { CardResponse } from "@/lib/cards";
+import type { CardResponse } from "@/lib/contract";
 import { createHttpClient } from "@/lib/http-client";
 import { importTagFile } from "@/lib/scryfall/tag-import";
+import { inContract } from "./contract-check";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -76,8 +77,8 @@ afterAll(async () => {
 async function open(params: Record<string, string>, db: Db = database.db) {
   const request = new Request(`http://localhost/?${new URLSearchParams({ ...area, ...params })}`);
   const { response } = await answerCard(db, request, { cardKey });
+  const body = inContract("GET /api/cards/{cardKey}", 200, (await response.json()) as CardResponse);
   expect(response.status).toBe(200);
-  const body = (await response.json()) as CardResponse;
   if (!body.ok) throw new Error(body.refusal);
   return body;
 }
@@ -107,13 +108,13 @@ it("keeps the picture and opens every cheapest matching line, even off the page"
     inStock: true,
     shopPrice: "1.23",
     lastUpdated: arrived.toISOString(),
+    goPath: `/api/go?shop=test-downtown&from=card&printing=${older}`,
   };
   expect(result.offer).toEqual({
     status: "unchanged",
     previousPrice: "1.23",
     currentPrice: "1.23",
     shop,
-    goPath: "/api/go?shop=test-downtown",
     warnings: [],
     matches: [
       { ...line, condition: "near_mint", quantity: 2 },
@@ -291,11 +292,7 @@ it("returns search warnings and refusals instead of broadening the offer", async
     );
     const { response } = await answerCard(database.db, request, { cardKey });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      ok: false,
-      refusal: "search-refused",
-      search: refused,
-    });
+    expect(await response.json()).toEqual(refused);
   }
   const q = "bolt kw:nonexistent o:/(/ -shop:okc prefer:oldest prefer:newest";
   const result = await search(database.db, { text: q, area: tulsaArea });
@@ -333,14 +330,22 @@ it("rejects incomplete, repeated or malformed price selections before reading", 
     const request = new Request(`http://localhost/?${query}`);
     const { response } = await answerCard(database.db, request, { cardKey }, 0);
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ ok: false, refusal: "bad-request" });
+    expect(await response.json()).toEqual({
+      ok: false,
+      refusal: "bad-request",
+      message: expect.any(String),
+    });
   }
   const query = new URLSearchParams(selection);
   query.delete("printing");
   const request = new Request(`http://localhost/?${query}`);
   const { response } = await answerCard(database.db, request, { printingId: printing }, 0);
   expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ ok: false, refusal: "bad-request" });
+  expect(await response.json()).toEqual({
+    ok: false,
+    refusal: "bad-request",
+    message: expect.any(String),
+  });
 });
 
 it("keeps the retry and alternative printing paths on a price request", async () => {
@@ -524,8 +529,8 @@ it("keeps tag names and child links current for search and price checks across t
     const { response: oldAliasRes } = await answerCard(database.db, oldAliasReq, { cardKey });
     expect(await oldAliasRes.json()).toMatchObject({
       ok: false,
-      refusal: "search-refused",
-      search: { refusal: "all-ignored", warnings: [{ reason: 'no art tag is named "hexhaven"' }] },
+      refusal: "all-ignored",
+      warnings: [{ reason: 'no art tag is named "hexhaven"' }],
     });
 
     for (const q of ["art:strix-campus", 'art:"Strix Campus"', "art:zircon"]) {
