@@ -9,7 +9,7 @@ The web app reads seven routes. [contract.ts](contract.ts) types every JSON repl
 | `GET /api/cards/{cardKey}` | Opens a card or checks a shop price | [Card and printing details](cards.md) |
 | `GET /api/printings/{printingId}` | Opens one printing | [Card and printing details](cards.md) |
 | `GET /api/shops` | Lists shops | [Shop links](#follow-a-shop-link) |
-| `POST /api/deck` | Checks a deck | [Refusals](#refusals) |
+| `POST /api/deck` | Checks a deck | [Pasted lists](#check-a-pasted-deck-list), [refusals](#refusals) |
 | `GET /api/go` | Follows a link to a shop | [Shop links](#follow-a-shop-link) |
 
 ## Use the contract
@@ -192,6 +192,18 @@ This is deliberate. [Decision 55](../adr/0055-scryfall-search-syntax-at-launch.m
 - Suggestions rank the exact name first. Open a suggestion by its `cardKey`. Never search for its name to find it.
 - For one card by exact name, search `name:/^Lightning Bolt$/`. `!"Lightning Bolt"` also matches a face, so it finds both cards.
 - An explicit sort such as `order:released` or `direction:desc` is kept as typed.
+
+## Check a pasted deck list
+
+A line the server can't read goes in `leftOut`. Even `{"list":"???"}` gives 200 with `ok: true` and line 1 in `leftOut`. The server refuses the whole list when it can't use the text. For example, `{"list":"1 Shock\u0000"}` holds a NUL character and gives 200 with `ok: false` and `unreadable-list`.
+
+**A mixed paste.** With `{"list":"1 Shock\n???"}`, the server checks one Shock and puts line 2 in `leftOut`. Show the shop comparison and the line the player can edit.
+
+**An empty check.** When `entries` is empty, the reply still has `ok: true`. Every counted shop still appears in `shops` with `covered: 0`, `needs: []` and `pricedSubtotal: "0.00"`. Show no shop comparison.
+
+- Show the lines in `leftOut` so the player can edit the paste.
+- If `notCounted` holds cards, say which sections the check left out. Let the player include them on the next check, for example with `"include": ["maybe"]` for the maybeboard.
+- If both lists are empty, the paste held no cards. An empty string, blank lines and comments all give this answer.
 
 ## Follow a shop link
 
