@@ -12,7 +12,7 @@ Install with `bun install --frozen-lockfile`. Use `sudo agent-pkg-install <name>
 
 - [Architecture and decisions](docs/architecture.md), [server rehearsal](docs/agents/server.md)
 - [Stock, images and external requests](docs/agents/data-sources.md), [imports](docs/agents/database.md), [search words](docs/agents/search-words.md)
-- [Tests](docs/agents/testing.md), [Git and CI](docs/agents/git.md)
+- [Local development](docs/agents/local-dev.md), [Tests](docs/agents/testing.md), [Git and CI](docs/agents/git.md)
 - [Real app verification](.agents/skills/verify-localcardboard/SKILL.md), [snapshot and fallback checks](.agents/skills/verify-search-fallback/SKILL.md)
 
 Trace the [player journey](docs/agents/journeys.md). Name the action, the records behind the answer and what uses it next. Check missing and changed data. Prove the next action works and report any step the player still cannot take.

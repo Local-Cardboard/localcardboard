@@ -584,7 +584,7 @@ daemon_status() {
 
 # Drizzle skips migration names it recorded, even if the SQL changed.
 check_migrations() {
-  local mode made list applied=() files=() i=0
+  local mode made list=""
   mode=$(state MODE)
   [ -n "$mode" ] ||
     die "database $DB is there, but the launch that made it didn't finish: run 'cleanup', then 'launch'"
@@ -593,40 +593,8 @@ check_migrations() {
   if [ "$made" = t ]; then
     list=$(in_db -c "SELECT concat(name, ' ', hash) FROM drizzle.__drizzle_migrations ORDER BY id") ||
       die "couldn't read the applied migrations in $DB (psql's error is above)"
-    [ -z "$list" ] || mapfile -t applied <<<"$list"
   fi
-  list=$(cd "$ROOT" && node --input-type=module -e '
-    import { readMigrationFiles } from "drizzle-orm/migrator";
-    for (const { name, hash } of readMigrationFiles({ migrationsFolder: "drizzle" })) {
-      console.log(name + " " + hash);
-    }
-  ') || die "couldn't read this checkout's migrations (Drizzle's error is above)"
-  [ -z "$list" ] || mapfile -t files <<<"$list"
-  say "database   $DB ($mode), migrations ${#applied[@]} applied of ${#files[@]} in this checkout"
-  while [ "$i" -lt "${#applied[@]}" ] && [ "$i" -lt "${#files[@]}" ] && [ "${applied[i]}" = "${files[i]}" ]; do
-    i=$((i + 1))
-  done
-  if [ "$i" = "${#applied[@]}" ]; then
-    if [ "$i" = "${#files[@]}" ] || [ "$1" = launch ]; then return 0; fi
-    say "           STALE: $((${#files[@]} - i)) to apply: run 'launch' again to migrate"
-    return 1
-  elif [ -z "${applied[i]%% *}" ]; then
-    say "           DIVERGED: migration $((i + 1)) has no recorded name"
-  elif [ "$i" = "${#files[@]}" ]; then
-    say "           AHEAD: this copy applied $((${#applied[@]} - i)) that this checkout lacks, from ${applied[i]%% *}"
-  elif [ "${applied[i]%% *}" = "${files[i]%% *}" ]; then
-    say "           CHANGED: ${files[i]%% *} isn't the SQL this copy applied"
-  else
-    say "           DIVERGED: migration $((i + 1)) is ${applied[i]%% *} in this copy but ${files[i]%% *} here"
-  fi
-  local again="'launch' (with --empty if $SOURCE_DB has them too)"
-  case "$mode" in
-  empty) again="'launch --empty'" ;;
-  fresh) again="'launch --fresh' (downloads the card data)" ;;
-  esac
-  say "           launch won't migrate this copy. To keep it, use a checkout that matches its history."
-  say "           For a new copy, run 'cleanup', then $again."
-  return 1
+  (cd "$ROOT" && printf '%s' "$list" | node src/tools/migration-status.ts "$DB" "$mode" "$1" "$SOURCE_DB")
 }
 
 older_run() {

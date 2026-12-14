@@ -11,16 +11,23 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+export function copyVerificationTools(checkout: string) {
+  const tools = join(checkout, "src/tools");
+  mkdirSync(tools, { recursive: true });
+  for (const file of ["lcb-verify.sh", "migration-status.ts"]) {
+    copyFileSync(new URL(`../src/tools/${file}`, import.meta.url), join(tools, file));
+  }
+  symlinkSync(new URL("../node_modules", import.meta.url), join(checkout, "node_modules"), "dir");
+  return join(tools, "lcb-verify.sh");
+}
+
 export function verificationCheckout(commands: Record<string, string>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lcb-verify-")));
   const checkout = join(root, "checkout");
   const bin = join(root, "bin");
   const pg = join(root, "pg");
-  const script = join(checkout, "src/tools/lcb-verify.sh");
-  mkdirSync(join(checkout, "src/tools"), { recursive: true });
+  const script = copyVerificationTools(checkout);
   mkdirSync(bin);
-  copyFileSync(new URL("../src/tools/lcb-verify.sh", import.meta.url), script);
-  symlinkSync(new URL("../node_modules", import.meta.url), join(checkout, "node_modules"), "dir");
   const git =
     '#!/bin/sh\ncase "$*" in *--show-toplevel) pwd ;; *HEAD) echo abcdef ;; *) exit 1 ;; esac\n';
   for (const [name, body] of Object.entries({ git, ...commands })) {

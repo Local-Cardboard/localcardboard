@@ -1,6 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
+import { copyVerificationTools } from "./verify-checkout";
 
 const FAKES: Record<string, string> = {
   psql: `#!/bin/sh
@@ -76,13 +76,8 @@ type Options = { cwd?: string; script?: string; env?: Record<string, string | un
 
 function checkout(path: string) {
   const folder = join(root, path);
-  mkdirSync(join(folder, "src/tools"), { recursive: true });
+  copyVerificationTools(folder);
   mkdirSync(join(folder, "drizzle"));
-  copyFileSync(
-    new URL("../src/tools/lcb-verify.sh", import.meta.url),
-    join(folder, "src/tools/lcb-verify.sh"),
-  );
-  symlinkSync(new URL("../node_modules", import.meta.url), join(folder, "node_modules"), "dir");
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: folder, env: gitFixtureEnv(), stdio: "ignore" });
   git("init", "-q", "--template=");
