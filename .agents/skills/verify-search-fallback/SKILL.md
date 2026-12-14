@@ -218,7 +218,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 14, 2026. Checked product code with the per-snapshot name index on `LoadedSnapshot` (from `e232d507`). `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 14, 2026. Checked product code at `30fde22475f6a7f49df570b288290d3784539dbe`, which adds the name index kept on each `LoadedSnapshot`. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 18 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 
