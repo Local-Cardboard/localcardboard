@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::format::{Generation, Place, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
+use crate::query::name_index::NameIndex;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
@@ -24,6 +25,7 @@ pub struct LoadedSnapshot {
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
+    pub name_index: OnceLock<NameIndex>,
     pub suggest_prefixes: Prefixes,
     /// When the build's read of Postgres began, in ms. None for a snapshot without it.
     pub built_at_ms: Option<i64>,
@@ -79,6 +81,7 @@ impl LoadedSnapshot {
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
+            name_index: OnceLock::new(),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),

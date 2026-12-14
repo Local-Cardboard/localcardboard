@@ -332,9 +332,10 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let (page, page_size) = (page as usize, page_size as usize);
     let area = area_of(q, req)?;
 
+    let extras_all = flag(req, "extrasAll");
     let allowed: Bits = (0..w)
         .map(|x| {
-            if flag(req, "extrasAll") {
+            if extras_all {
                 c.bits_shown[x]
             } else {
                 c.bits_shown[x] & !c.bits_extra[x]
@@ -347,8 +348,11 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
 
     let mut line_ok = q.line_zeros();
     for k in (0..area.inside.len()).filter(|&k| area.inside[k]) {
-        for (x, word) in line_ok.iter_mut().enumerate() {
-            *word |= s.stock_shop_bits[k * wl + x];
+        for (word, bits) in line_ok
+            .iter_mut()
+            .zip(&s.stock_shop_bits[k * wl..(k + 1) * wl])
+        {
+            *word |= bits;
         }
     }
     let mut fitting = q.line_zeros();
