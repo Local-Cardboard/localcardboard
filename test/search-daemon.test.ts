@@ -849,8 +849,9 @@ describe.skipIf(daemonAvailability.skip)(
         search(database.db, { text: "insectile aberration set:isd include:unstocked" });
       const before = await read();
       expect(before).toMatchObject({
-        cards: [{ printing: { scryfallId: ids.transform, images: null } }],
+        cards: [{ printing: { scryfallId: ids.transform, images: [] } }],
       });
+      expect(await fromPostgres(read)).toEqual(before);
       const [original] = await database.rows<{ data: string }>(sql`
         SELECT data::text FROM card_printing WHERE scryfall_id = ${ids.transform}`);
       const replace = (data: string) =>

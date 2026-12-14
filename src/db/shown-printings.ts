@@ -27,7 +27,7 @@ export function isOfCards(list: SQL): SQL {
     OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ANY(${list})))`;
 }
 
-export interface ShownPrinting {
+interface PrintingRow<Images> {
   cardKey: string;
   oracleId: string | null;
   name: string;
@@ -36,7 +36,7 @@ export interface ShownPrinting {
     setCode: string;
     collectorNumber: string;
     releasedAt: string;
-    images: CardImage[] | null;
+    images: Images;
   };
 }
 
@@ -46,9 +46,8 @@ export function isCardImage(url: string | null): boolean {
 
 export const isShownImage = ({ urls }: CardImage) => Object.values(urls).every(isCardImage);
 
-export function shownImages(images: CardImage[] | null): CardImage[] | null {
-  const shown = images?.filter(isShownImage);
-  return shown?.length ? shown : null;
+export function shownImages(images: CardImage[] | null): CardImage[] {
+  return images?.filter(isShownImage) ?? [];
 }
 
 export const printingImagesJson = sql`(
@@ -68,7 +67,10 @@ export const printingImagesJson = sql`(
 
 type Lookups<T> = { [K in keyof T]-?: T[K] extends object ? Lookups<T[K]> : SQL };
 
-const SHOWN_FIELDS: Lookups<ShownPrinting> = {
+export type ShownPrinting = PrintingRow<CardImage[]>;
+type StoredPrinting = PrintingRow<CardImage[] | null>;
+
+const SHOWN_FIELDS: Lookups<StoredPrinting> = {
   cardKey: sql`${cardKey}`,
   oracleId: sql`${cardPrinting.oracleId}`,
   name: sql`${cardPrinting.name}`,
@@ -91,7 +93,6 @@ export function shownPrintingJson(printingId: SQL): SQL {
 }
 
 export function readShownPrinting(json: string): ShownPrinting {
-  const shown: ShownPrinting = JSON.parse(json);
-  shown.printing.images = shownImages(shown.printing.images);
-  return shown;
+  const { printing, ...card }: StoredPrinting = JSON.parse(json);
+  return { ...card, printing: { ...printing, images: shownImages(printing.images) } };
 }

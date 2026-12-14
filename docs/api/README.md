@@ -121,15 +121,14 @@ Search, card and printing replies list each distinct picture once in `printing.i
 | One face | One picture | One picture | `faces` is empty |
 | Delver of Secrets (ISD 51) | Front and back | Front and back | Each face has its own |
 | Fire // Ice (DMR 215) | One shared picture | One shared picture | Both faces carry that picture |
-| No picture stored | `null` | Empty list | `null` on each face |
+| No picture stored | Empty list | Empty list | `null` on each face |
 
 Pictures stay in face order even when the search matches a back name. Searching for Insectile Aberration still gives Delver of Secrets first. If you offer a flip, check for two pictures. Use each picture's `face` for previews. It keeps the original zero-based face number even if an earlier face has no picture.
 
 Each `UrlReference` can be an absolute URL or a path. Resolve it against the reply URL and keep the cache stamp. If there is no picture, leave a placeholder.
 
 ```ts
-const pictures = printing.images ?? [];
-const front = pictures.find((picture) => picture.face === 0);
+const front = printing.images.find((picture) => picture.face === 0);
 const src = front ? new URL(front.urls.grid, response.url).href : null;
 ```
 
