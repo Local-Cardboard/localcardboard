@@ -5,10 +5,11 @@ The site lists the counted shops at `/api/shops` as JSON: each shop's name, stre
 ## Sub-features
 
 - `shops-list` lists every listed shop by slug, with each field as the shop file gave it.
-- `shops-go-path` gives each shop a `goPath`, `/api/go?shop=<slug>`, the link that counts a click ([Shop links](./go.md)).
+- `shops-go-path` gives each shop a complete `goPath`, `/api/go?shop=<slug>&from=shop`, the link that counts a click ([Shop links](./go.md)).
+- `shops-made-up` marks a shop that holds made-up development stock lines with `madeUpStock: true`.
 - `shops-area` lists only the shops inside `place` and `miles`, nearest first, each with `distanceMiles`.
 - `shops-missing` gives `null` for a shop with no phone, no hours or no checked date, and `[]` for no weekly events.
-- `shops-bad-area` answers 400 with an `error` for a place or miles it can't read, and sends no query.
+- `shops-bad-area` answers 400 with `ok: false`, `bad-request` and a `message` for a place or miles it can't read, and sends no query.
 - `shops-unlisted` drops a shop from the next answer once it is not listed.
 - `shops-no-store` answers every request, the 400 too, with `cache-control: no-store`.
 - `shops-no-stock-yet` marks each shop with no stock arrival on record with `"noStockYet":true`, and every other shop with `false`.
@@ -27,9 +28,9 @@ Preconditions:
 - `$V launch --web`, then `$V web prod`, and `$V doctor` exits 0. Read `<port>` from doctor's `prod site` line.
 - The answer reads Postgres only, so the daemon is not needed.
 
-- **List.** Run `$V run shops -- curl -s -i 'http://127.0.0.1:<port>/api/shops'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store` and 16 shops. Board-wipe-owasso's `street`, `phone`, `website` and `hours.mon` equal its entry in `data/shops.json`. Chronoforge-broken-arrow has `"phone":null`. Check each `goPath` against `/api/go?shop=<slug>`. At 2d6-games-tulsa both `weeklyEvents` and `eventsThisWeek` are empty lists.
+- **List.** Run `$V run shops -- curl -s -i 'http://127.0.0.1:<port>/api/shops'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, `"ok":true` and 16 shops. Board-wipe-owasso's `street`, `phone`, `website` and `hours.mon` equal its entry in `data/shops.json`. Chronoforge-broken-arrow has `"phone":null`. Check each `goPath` against `/api/go?shop=<slug>&from=shop`. On a copy with made-up stock, every shop has `"madeUpStock":true`. At 2d6-games-tulsa both `weeklyEvents` and `eventsThisWeek` are empty lists.
 - **Search area.** Run `$V run shops-area -- curl -s -i 'http://127.0.0.1:<port>/api/shops?place=36.154,-95.9928&miles=8'`. Expect only shops 8 miles away or less, nearest first, each with `distanceMiles`. On Dec 10, 2026 that was 5 shops with dice-addiction-tulsa first.
-- **Bad area.** Run `$V run shops-bad -- curl -s -i 'http://127.0.0.1:<port>/api/shops?place=nope&miles=8'`. Expect `HTTP/1.1 400 Bad Request`, `cache-control: no-store` and a body that starts `{"error":"place takes a latitude`.
+- **Bad area.** Run `$V run shops-bad -- curl -s -i 'http://127.0.0.1:<port>/api/shops?place=nope&miles=8'`. Expect `HTTP/1.1 400 Bad Request`, `cache-control: no-store` and a body that starts `{"ok":false,"refusal":"bad-request","message":"place takes a latitude`.
 - **Unlisted.** Run `$V sql unlist "UPDATE shop SET listed = false WHERE slug = 'board-wipe-owasso'"`, then the List step again as `$V run shops-unlisted -- curl -s -i 'http://127.0.0.1:<port>/api/shops'`. Expect 15 shops and no board-wipe-owasso. No snapshot is needed.
 - **Log.** Run `grep -c '"route":"/api/shops"' <run folder>/web.log`. Expect the number of requests sent to `/api/shops`. Run `grep -c 'place=' <run folder>/web.log`. Expect 0.
 - **Put the shop back.** Run `$V sql relist "UPDATE shop SET listed = true WHERE slug = 'board-wipe-owasso'"`.

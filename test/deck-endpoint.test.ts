@@ -9,6 +9,7 @@ import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { logged } from "@/lib/request-log";
+import { inContract } from "./contract-check";
 import {
   openTestDatabase,
   resetScryfall,
@@ -109,11 +110,17 @@ async function post(
     late,
     status: response.status,
     caching: response.headers.get("Cache-Control"),
-    body: await response.json(),
+    // No one receives the 499 for a player who left, so the contract leaves it out.
+    body:
+      response.status === 499
+        ? await response.json()
+        : inContract("POST /api/deck", response.status, await response.json()),
   };
 }
 
 const json = (body: unknown) => JSON.stringify(body);
+
+const BUSY = { ok: false, refusal: "busy", message: expect.any(String), retryAfterSeconds: 1 };
 
 // A body whose connection breaks after its first 50,000 bytes, as Next's body
 // stream does when the player closes the tab mid-upload.
@@ -146,13 +153,20 @@ describe("POST /api/deck", () => {
     const nearMint = {
       finish: "nonfoil",
       condition: "near_mint",
-      lang: "en",
-      shopPriceCents: 100,
+      language: "en",
+      shopPrice: "1.00",
       lastUpdated: stockArrived.toISOString(),
     };
+    const downtownLine = (scryfallId: string) => ({
+      scryfallId,
+      ...nearMint,
+      copies: 1,
+      goPath: `/api/go?shop=test-downtown&from=deck&printing=${scryfallId}`,
+    });
     const shock = { found: "card", by: "name", cardKey: expect.any(String), name: "Shock" };
     const bolt = { ...shock, name: "Lightning Bolt" };
     expect(answer.body).toEqual({
+      ok: true,
       entries: [
         {
           entry: { section: "main", quantity: 2, name: "Shock" },
@@ -180,8 +194,9 @@ describe("POST /api/deck", () => {
           },
           covered: 2,
           mayHaveMore: false,
-          pricedSubtotalCents: "200",
+          pricedSubtotal: "2.00",
           unpricedCopies: 0,
+          goPath: "/api/go?shop=test-downtown&from=deck",
           needs: [
             {
               entry: 0,
@@ -189,13 +204,7 @@ describe("POST /api/deck", () => {
               mayHaveMore: false,
               hasExactPrinting: false,
               lines: [
-                {
-                  scryfallId: printingId("Shock"),
-                  setCode: "m21",
-                  collectorNumber: "159",
-                  ...nearMint,
-                  copies: 1,
-                },
+                { ...downtownLine(printingId("Shock")), setCode: "m21", collectorNumber: "159" },
               ],
             },
             {
@@ -205,11 +214,9 @@ describe("POST /api/deck", () => {
               hasExactPrinting: false,
               lines: [
                 {
-                  scryfallId: printingId("Lightning Bolt", "m11"),
+                  ...downtownLine(printingId("Lightning Bolt", "m11")),
                   setCode: "m11",
                   collectorNumber: "149",
-                  ...nearMint,
-                  copies: 1,
                 },
               ],
             },
@@ -224,8 +231,9 @@ describe("POST /api/deck", () => {
           },
           covered: 0,
           mayHaveMore: false,
-          pricedSubtotalCents: "0",
+          pricedSubtotal: "0.00",
           unpricedCopies: 0,
+          goPath: "/api/go?shop=test-midtown&from=deck",
           needs: [0, 1].map((entry) => ({
             entry,
             covered: 0,
@@ -360,11 +368,17 @@ describe("POST /api/deck", () => {
     const list = Array.from({ length: entries }, () => `${copies} Shock`).join("\n");
     const { status, body } = await post(json({ list }));
     expect(status).toBe(200);
-    expect(body.shops[0]).toMatchObject({
+    const [shop] = body.shops;
+    expect(shop).toMatchObject({
       shop: { slug: "test-downtown" },
       covered: entries * copies,
-      pricedSubtotalCents: String(subtotal),
+      pricedSubtotal: `${subtotal / 100n}.${String(subtotal % 100n).padStart(2, "0")}`,
     });
+    expect(shop.needs[0].lines[0].shopPrice).toBe(topShopPrice);
+    // A number loses the last cent of this subtotal. The text keeps it.
+    const cents = BigInt(shop.pricedSubtotal.replace(".", ""));
+    expect(cents).toBe(subtotal);
+    expect(BigInt(Number(cents))).not.toBe(subtotal);
   });
 
   it("with a time limit of 0, answers the timed-out refusal, late and not kept", async () => {
@@ -372,7 +386,11 @@ describe("POST /api/deck", () => {
       late: true,
       status: 503,
       caching: "no-store",
-      body: { refusal: "timed-out", message: "The deck check took longer than its time limit" },
+      body: {
+        ok: false,
+        refusal: "timed-out",
+        message: "The deck check took longer than its time limit",
+      },
     });
   });
 
@@ -388,7 +406,11 @@ describe("POST /api/deck", () => {
         late: false,
         status: 413,
         caching: "no-store",
-        body: { refusal: "too-large", message: "The deck check's body holds at most 200000 bytes" },
+        body: {
+          ok: false,
+          refusal: "too-large",
+          message: "The deck check's body holds at most 200000 bytes",
+        },
       };
       expect(await post(json({ list: LIST }).padEnd(200_001), { db: nowhere })).toEqual(refused);
       expect(await post("not JSON".repeat(25_001), { db: nowhere })).toEqual(refused);
@@ -419,7 +441,7 @@ describe("POST /api/deck", () => {
         late: false,
         status: 499,
         caching: "no-store",
-        body: { refusal: "left", message: "The body stopped before its end" },
+        body: { ok: false, refusal: "left", message: "The body stopped before its end" },
       });
     });
   });
@@ -435,7 +457,11 @@ describe("POST /api/deck", () => {
       late: false,
       status: 413,
       caching: "no-store",
-      body: { refusal: "too-large", message: "The deck check's body holds at most 200000 bytes" },
+      body: {
+        ok: false,
+        refusal: "too-large",
+        message: "The deck check's body holds at most 200000 bytes",
+      },
     });
   });
 
@@ -460,21 +486,41 @@ describe("POST /api/deck", () => {
     ["miles as text", json({ list: LIST, area: { ...tulsaArea, miles: "10" } })],
     ["miles past what metres hold", json({ list: LIST, area: { ...tulsaArea, miles: 1e308 } })],
     ["no miles", json({ list: LIST, area: { place: downtownTulsa } })],
-    ["a list holding NUL", json({ list: "1 Shock\0" })],
-    [
-      "a list of 1,001 entries",
-      json({ list: Array.from({ length: 1_001 }, () => "1 Shock").join("\n") }),
-    ],
   ])("refuses a body with %s with 400, asking the database nothing", async (_, body) => {
     await withNoDatabase(async (nowhere) => {
       expect(await post(body, { db: nowhere })).toEqual({
         late: false,
         status: 400,
         caching: "no-store",
-        body: { refusal: "bad-request", message: expect.any(String) },
+        body: { ok: false, refusal: "bad-request", message: expect.any(String) },
       });
     });
   });
+
+  it.each([
+    ["holding NUL", "1 Shock\0", "it holds a NUL character"],
+    [
+      "of 1,001 entries",
+      Array.from({ length: 1_001 }, () => "1 Shock").join("\n"),
+      "it holds more than 1000 entries",
+    ],
+  ])(
+    "answers a list %s 200 with a refusal the player can read, asking the database nothing",
+    async (_, list, problem) => {
+      await withNoDatabase(async (nowhere) => {
+        expect(await post(json({ list }), { db: nowhere })).toEqual({
+          late: false,
+          status: 200,
+          caching: "no-store",
+          body: {
+            ok: false,
+            refusal: "unreadable-list",
+            message: `The pasted deck list can't be read: ${problem}`,
+          },
+        });
+      });
+    },
+  );
 
   it("refuses an address with a query string with 400, so no place travels in it", async () => {
     await withNoDatabase(async (nowhere) => {
@@ -483,7 +529,7 @@ describe("POST /api/deck", () => {
         late: false,
         status: 400,
         caching: "no-store",
-        body: { refusal: "bad-request", message: expect.any(String) },
+        body: { ok: false, refusal: "bad-request", message: expect.any(String) },
       });
     });
   });
@@ -492,10 +538,10 @@ describe("POST /api/deck", () => {
 describe("POST /api/deck with a Moxfield link", () => {
   const coverOf = ({ body }: Awaited<ReturnType<typeof post>>) =>
     body.shops.map(
-      ({ shop, covered, pricedSubtotalCents, unpricedCopies }: Record<string, unknown>) => ({
+      ({ shop, covered, pricedSubtotal, unpricedCopies }: Record<string, unknown>) => ({
         shop: (shop as { slug: string }).slug,
         covered,
-        pricedSubtotalCents,
+        pricedSubtotal,
         unpricedCopies,
       }),
     );
@@ -510,7 +556,7 @@ describe("POST /api/deck with a Moxfield link", () => {
     expect(coverOf(linked)[0]).toEqual({
       shop: "test-downtown",
       covered: 2,
-      pricedSubtotalCents: "200",
+      pricedSubtotal: "2.00",
       unpricedCopies: 0,
     });
   });
@@ -519,11 +565,6 @@ describe("POST /api/deck with a Moxfield link", () => {
   it.each([
     ["a list and a link", { list: LINKED_LIST, link: DECK_LINK }, oneDeck],
     ["neither a list nor a link", { area: tulsaArea }, oneDeck],
-    [
-      "a link that is not a Moxfield deck's",
-      { link: `https://example.com/decks/${DECK_ID}` },
-      "That is not a Moxfield deck's address, such as moxfield.com/decks/…",
-    ],
   ])(
     "refuses a body with %s with 400, asking Moxfield and the database nothing",
     async (_, body, message) => {
@@ -533,12 +574,30 @@ describe("POST /api/deck with a Moxfield link", () => {
           late: false,
           status: 400,
           caching: "no-store",
-          body: { refusal: "bad-request", message },
+          body: { ok: false, refusal: "bad-request", message },
         });
       });
       expect(standIn.asked).toEqual([]);
     },
   );
+
+  it("answers a link that is not a Moxfield deck's 200 with a refusal the player can read", async () => {
+    standIn.answer(200, linkedDeck);
+    await withNoDatabase(async (nowhere) => {
+      const link = `https://example.com/decks/${DECK_ID}`;
+      expect(await post(json({ link }), { db: nowhere })).toEqual({
+        late: false,
+        status: 200,
+        caching: "no-store",
+        body: {
+          ok: false,
+          refusal: "unreadable-link",
+          message: "That is not a Moxfield deck's address, such as moxfield.com/decks/…",
+        },
+      });
+    });
+    expect(standIn.asked).toEqual([]);
+  });
 
   it.each([
     {
@@ -583,7 +642,7 @@ describe("POST /api/deck with a Moxfield link", () => {
         late: false,
         status,
         caching: "no-store",
-        body: { refusal, message },
+        body: { ok: false, refusal, message },
       });
       expect(standIn.asked).toEqual([ASKED_DECK]);
     },
@@ -603,6 +662,7 @@ describe("POST /api/deck with a Moxfield link", () => {
     });
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({
+      ok: false,
       refusal: "aborted",
       message: "The check was stopped",
     });
@@ -617,6 +677,7 @@ describe("POST /api/deck with a Moxfield link", () => {
       status: 503,
       caching: "no-store",
       body: {
+        ok: false,
         refusal: "unconfigured",
         message: "MOXFIELD_USER_AGENT is not set, so nothing was sent to Moxfield",
       },
@@ -634,8 +695,10 @@ describe("POST /api/deck with a Moxfield link", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(Number(response.headers.get("Retry-After"))).toBeOneOf([29, 30]);
     expect(await response.json()).toEqual({
+      ok: false,
       refusal: "paused",
       message: "Moxfield links are paused for about a minute: paste the deck list instead",
+      retryAfterSeconds: Number(response.headers.get("Retry-After")),
     });
     expect(standIn.asked).toEqual([ASKED_DECK]);
   });
@@ -664,8 +727,10 @@ describe("POST /api/deck with a Moxfield link", () => {
       expect(response.headers.get("Cache-Control")).toBe("no-store");
       expect(response.headers.get("Retry-After")).toBe(retryAfter);
       expect(await response.json()).toEqual({
+        ok: false,
         refusal: "paused",
         message: "Moxfield asked us to stop for a while: paste the deck list instead",
+        retryAfterSeconds: Number(retryAfter),
       });
       expect(standIn.asked).toEqual([ASKED_DECK]);
     },
@@ -711,6 +776,7 @@ describe("POST /api/deck through the request log", () => {
   beforeEach(() => standIn.answer(200, linkedDeck));
 
   const unavailable = {
+    ok: false,
     refusal: "unavailable",
     message: "Deck checks are temporarily unavailable",
   };
@@ -891,7 +957,7 @@ describe("POST /api/deck with checks in progress", () => {
         expect(response.status).toBe(503);
         expect(response.headers.get("Cache-Control")).toBe("no-store");
         expect(response.headers.get("Retry-After")).toBe("1");
-        expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+        expect(await response.json()).toEqual(BUSY);
         expect(asked.bodyUsed).toBe(false);
         const other = await post(json({ list: LIST }), { headers: clientHeaders("192.0.2.2") });
         expect(other).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
@@ -923,7 +989,7 @@ describe("POST /api/deck with checks in progress", () => {
       upload.close();
       moxfield.release();
       for (const reply of await Promise.all([listed, linked])) {
-        expect(reply).toMatchObject({ status: 503, body: { refusal: "busy" } });
+        expect(reply).toMatchObject({ status: 503, body: { ok: false, refusal: "busy" } });
       }
     } finally {
       moxfield.release();
@@ -942,7 +1008,7 @@ describe("POST /api/deck with checks in progress", () => {
       expect(busy.response.status).toBe(503);
       expect(busy.response.headers.get("Cache-Control")).toBe("no-store");
       expect(busy.response.headers.get("Retry-After")).toBe("1");
-      expect(await busy.response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+      expect(await busy.response.json()).toEqual(BUSY);
     } finally {
       await free();
     }
@@ -964,7 +1030,7 @@ describe("POST /api/deck with checks in progress", () => {
       const { response } = await answerDeck(() => pool.db, request(endless));
       expect(response.status).toBe(503);
       expect(response.headers.get("Retry-After")).toBe("1");
-      expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+      expect(await response.json()).toEqual(BUSY);
       expect(pulled).toBe(false);
     } finally {
       await free();
@@ -982,7 +1048,7 @@ describe("POST /api/deck with checks in progress", () => {
       expect(response.status).toBe(503);
       expect(response.headers.get("Cache-Control")).toBe("no-store");
       expect(response.headers.get("Retry-After")).toBe("1");
-      expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+      expect(await response.json()).toEqual(BUSY);
     } finally {
       await free();
     }
@@ -1003,7 +1069,7 @@ describe("POST /api/deck with checks in progress", () => {
       const { response } = await linked;
       expect(standIn.asked).toEqual([ASKED_DECK]);
       expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({ refusal: "busy", message: expect.any(String) });
+      expect(await response.json()).toEqual(BUSY);
     } finally {
       moxfield.release();
       await last?.free();

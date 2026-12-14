@@ -99,9 +99,9 @@ function checkOffer({ name, key, shown, price, lines }, body) {
   assert.equal(body.printing.scryfallId, shown);
   assert.ok(offer.status === "unchanged" && offer.shop === shop && !offer.warnings.length);
   assert.ok(offer.currentPrice === price && offer.previousPrice === price);
-  assert.equal(offer.goPath, `/api/go?shop=${shop}`);
   const actual = offer.matches.map((m) => {
     assert.equal(m.inStock, true);
+    assert.equal(m.goPath, `/api/go?shop=${shop}&from=card&printing=${m.scryfallId}`);
     return [name, key, m.scryfallId, m.finish, m.condition, m.language, m.quantity, m.shopPrice];
   });
   assert.deepEqual(actual.sort(), lines.toSorted());
@@ -115,7 +115,7 @@ const page = JSON.parse(first.text);
 checkOffer(bolt.selection, page);
 const match = page.offer.matches.find((m) => m.scryfallId === printing);
 const go = {
-  path: page.offer.goPath + "&from=card&printing=" + match.scryfallId,
+  path: match.goPath,
   options: { headers: { "User-Agent": browser } },
 };
 
@@ -136,7 +136,7 @@ function outcome(request, answer, row) {
       return "ok";
     }
   }
-  const { ok, refusal, warnings, message } = JSON.parse(text);
+  const { ok, refusal, retryAfterSeconds, message } = JSON.parse(text);
   if (request.selection) {
     return status === 503 && ok === false && ["busy", "timed-out"].includes(refusal)
       ? refusal
@@ -147,14 +147,14 @@ function outcome(request, answer, row) {
     return ok === false &&
       typeof message === "string" &&
       message.trim() &&
-      Array.isArray(warnings) &&
-      warnings.length === 0 &&
+      retryAfterSeconds === 1 &&
       answer.retryAfter === "1" &&
       answer.caching === "no-store"
       ? "busy"
       : "unexpected";
   }
-  if (status === (request === deck ? 503 : 200) && refusal === "timed-out") return "timed-out";
+  if (request === deck && status === 503 && refusal === "timed-out") return "timed-out";
+  if (request.q && status === 200 && refusal === "too-slow") return "timed-out";
   return "unexpected";
 }
 

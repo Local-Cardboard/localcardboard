@@ -106,19 +106,9 @@ function coverAtShop<S extends Shop>(
       if (taken === 0) continue;
       copies.left -= taken;
       covered += taken;
-      const { scryfallId, setCode, collectorNumber, finish, condition, lang, shopPriceCents } =
-        copies.line;
-      takenLines.push({
-        scryfallId,
-        setCode,
-        collectorNumber,
-        finish,
-        condition,
-        lang,
-        shopPriceCents,
-        lastUpdated: copies.line.lastUpdated,
-        copies: taken,
-      });
+      const { shop: _shop, cardKey: _cardKey, quantity: _quantity, ...line } = copies.line;
+      const { shopPriceCents } = line;
+      takenLines.push({ ...line, copies: taken });
       if (shopPriceCents === null) unpricedCopies += taken;
       else pricedSubtotalCents += BigInt(taken) * BigInt(shopPriceCents);
     }

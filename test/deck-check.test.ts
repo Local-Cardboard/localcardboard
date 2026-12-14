@@ -163,6 +163,7 @@ describe("checking a deck", () => {
       lang: "en",
       shopPriceCents: 100,
       lastUpdated: stockArrived,
+      madeUp: false,
     };
     expect(downtown.needs.map(({ need, lines }) => [need.entry.name, lines])).toEqual([
       [

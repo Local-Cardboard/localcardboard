@@ -191,6 +191,25 @@ export async function runImport<
   }
 }
 
+export async function searchPublicationStatus(db: Db) {
+  const [status] = await rows<{
+    revision: string | null;
+    published: string | null;
+    confirmed: boolean;
+    pending: number;
+  }>(
+    db,
+    sql`
+    SELECT revision::text, published_revision::text AS published,
+      coalesce(generation ~ '^[0-9a-f]{64}$', false) AS confirmed, pending
+    FROM (
+      SELECT count(*)::int AS pending FROM ${importRun}
+      WHERE search_revision IS NOT NULL AND published_at IS NULL
+    ) imports LEFT JOIN ${searchPublication} ON true`,
+  );
+  return status!;
+}
+
 // The row lock lasts through commit, so each revision includes the changes before it (decision 165).
 async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigint> {
   const next = sql`${searchPublication.revision} + 1`;

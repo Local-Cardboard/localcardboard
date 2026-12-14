@@ -12,13 +12,13 @@ A player opens a shop's website. Local Cardboard counts the visit for that shop.
 - `go-timeout` gives 503 when the shop lookup runs out of time.
 - `go-lost` still redirects and logs `clickLost` if the write times out.
 - `go-unknown` answers an unknown or unlisted slug, or one with a NUL byte (`%00`), with `404` and `cache-control: no-store`, and counts nothing.
-- `go-path` gives each shop in `/api/shops` a `goPath`, `/api/go?shop=<slug>`.
+- `go-path` gives every reply a [complete link](../../../../docs/api/README.md#follow-a-shop-link). A shop in `/api/shops` has `/api/go?shop=<slug>&from=shop`. A card's shop, a shop price match, a search result's shop and a deck line also name their printing.
 - `go-during-search` forwards the player in under one second and counts one click while both Postgres searches wait for stock.
 
 ## How to get to it (user POV)
 
 - Open `/api/go?shop=<slug>&from=<page>&printing=<Scryfall ID>` on the production site.
-- Read a shop's `goPath` from `/api/shops`.
+- Read a `goPath` from `/api/shops`, a search result, a card, a shop price match or a deck check. Use it unchanged.
 
 ## Driving it with lcb-verify
 
@@ -35,9 +35,9 @@ Preconditions:
 - **Crawler.** The same request with `-A 'Googlebot/2.1'`. Expect `302` and the count unchanged.
 - **Prefetch.** The same request with `-H 'Sec-Purpose: prefetch'` added. Expect `302` and the count unchanged.
 - **HEAD.** The same request with `-I` in place of `-i`. Expect `302` and the count unchanged.
-- **Unknown shop.** The same request with `shop=nope`. Expect `HTTP/1.1 404 Not Found`, `cache-control: no-store` and the count unchanged.
+- **Unknown shop.** The same request with `shop=nope`. Expect `HTTP/1.1 404 Not Found`, `cache-control: no-store`, a body with `"ok":false` and `"refusal":"not-found"`, and the count unchanged.
 - **Page and printing dropped.** The same request with `from=search` replaced by `from=nonsense&printing=00000000-0000-4000-8000-000000000001`. Expect `302`, and one new row with no page and no printing.
-- **goPath.** Run `$V run shops -- curl -qs 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso`.
+- **goPath.** Run `$V run shops -- curl -qs 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso&from=shop`. Follow it with `-A "$FIREFOX"`. Expect 302 and one new row with page `shop` and no printing.
 - **Log.** Run `grep -c '"route":"/api/go"' <run folder>/web.log`. Expect the number of requests sent to `/api/go`. Run `grep -c 'shop=' <run folder>/web.log`. Expect 0.
 
 **While searches wait.** Start from `$V launch --daemon --web` and `$V web prod` for this check. Use a copy with synthetic Lightning Bolt stock at Board Wipe. Stop the daemon after reading the production URL. Keep the default fallback.
@@ -79,7 +79,7 @@ Check both responses even if psql exits 0. Expect 503 with `late: true` for the 
 
 **Under load.** Use the [rehearsal box](../../../../docs/agents/server.md) with a production site on port 3000. The probe reads the box's `rehearsal` database as its `rehearsal` user and the site's request log at `/srv/logs/web.log`. Use the same stock and deck for each run. Run `deploy/check/mixed-load.sh <synthetic-deck-file>` once with the daemon answering and once with it stopped. The file needs 1,000 distinct names, one `1 <name>` per line.
 
-The first line saves the deck, queries and lowest priced stock lines. The probe compares deck and search replies with the idle site. It checks the picture against search and every tied match against Postgres. It uses the Lightning Bolt offer's link and a matched printing.
+The first line saves the deck, queries and lowest priced stock lines. The probe compares deck and search replies with the idle site. It checks the picture against search and every tied match against Postgres. It follows the first Lightning Bolt match's own `goPath`, which names the matched printing.
 
 For 20 seconds it sends 80 deck checks, 60 searches, five price opens and two shop links per second. Expect 50 Forest and 50 Lightning Bolt requests. Each card's successful opens must have a p95 at or below 500 ms. Expect 40 correct redirects under one second, 40 matching clicks, no lost clicks, no deck timeouts and no wrong offers. Report busy replies and timeouts separately. Compare completed requests per second with the same run on main. Flag a drop above 10%.
 

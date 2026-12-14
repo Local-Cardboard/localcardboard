@@ -1,7 +1,10 @@
+import { goPath } from "@/db/go-endpoint";
 import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
+import type { SearchResponse } from "@/lib/contract";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
+import { BUSY_SECONDS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
 import { within } from "./daemon-connection";
@@ -28,27 +31,24 @@ const slots = (holder[KEY] ??= { line: new RequestLine(MAX_WAITING), postgres: 0
 
 const activeLimit = () => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
 
-const answer = (status: number, body: object, late: boolean): Answer => ({
-  response: Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store" },
-  }),
-  late,
-});
+const busyAnswer = () =>
+  refuse({
+    refusal: "busy",
+    message: "The site is busy right now. Try again in a second.",
+    retryAfterSeconds: BUSY_SECONDS,
+  });
 
-function busyAnswer(): Answer {
-  const busy = answer(
-    503,
-    {
-      ok: false,
-      refusal: "busy",
-      message: "The site is busy right now. Try again in a second.",
-      warnings: [],
-    },
-    false,
-  );
-  busy.response.headers.set("Retry-After", "1");
-  return busy;
+// Each shop's link names the search page and the pictured printing, the one the player
+// looked at there. The price can belong to another printing (decision 69).
+function found(result: Extract<SearchResult, { ok: true }>): SearchResponse {
+  const cards = result.cards.map((card) => ({
+    ...card,
+    shops: card.shops.map((shop) => ({
+      ...shop,
+      goPath: goPath(shop.slug, "search", card.printing.scryfallId),
+    })),
+  }));
+  return { ...result, cards, lastPage: lastPage(result) };
 }
 
 export async function answerSearch(
@@ -57,16 +57,21 @@ export async function answerSearch(
   timeLimitMs = TIME_LIMIT_MS,
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
-  if ("error" in asked) return answer(400, asked, false);
+  if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
   const started = performance.now();
   for (;;) {
-    const found = slots.line.take(activeLimit())
+    const result = slots.line.take(activeLimit())
       ? await lookUp(db, asked, started + timeLimitMs, request.signal)
       : await waitForSearch(db, asked, request.signal, started, timeLimitMs);
-    if (found === "full") continue;
-    if (found === "busy") return busyAnswer();
-    if (!found.ok) return answer(200, found, found.refusal === "timed-out");
-    return answer(200, { ...found, lastPage: lastPage(found) }, false);
+    if (result === "full") continue;
+    if (result === "busy") return busyAnswer();
+    if (result.ok) {
+      const headers = { "Cache-Control": "no-store" };
+      return { response: Response.json(found(result), { headers }), late: false };
+    }
+    const { message, warnings } = result;
+    const late = result.refusal === "timed-out";
+    return refuse({ refusal: late ? "too-slow" : result.refusal, message, warnings }, late);
   }
 }
 

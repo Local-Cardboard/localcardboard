@@ -2,10 +2,14 @@ import { sql } from "drizzle-orm";
 import { goPath } from "@/db/go-endpoint";
 import { rows, type Db } from "@/db/query";
 import { countedShopDetailsJson, readShopDetails, type ShopDetails } from "@/db/shops";
-import { stockArrivals, type NoStockYet } from "@/db/stock";
+import { madeUpShops, stockArrivals, type NoStockYet } from "@/db/stock";
+import type { ListedShop } from "@/lib/contract";
+import { moneyFromCents } from "@/lib/money";
+import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
-import { eventsThisWeek, openAt, type DatedEvent } from "@/lib/schedule";
+import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { readUrlArea } from "@/lib/search-area";
+import type { WeeklyEventEntry } from "@/lib/shop-file";
 
 const NOT_KEPT = { "Cache-Control": "no-store" };
 
@@ -15,40 +19,40 @@ const BAD_AREA = {
   miles: "miles takes a distance above 0, such as 8",
 };
 
-type AnsweredShop = ShopDetails &
-  NoStockYet & {
-    goPath: string;
-    openNow: ReturnType<typeof openAt>;
-    eventsThisWeek: DatedEvent[];
-  };
-
-type ShopsResponse = { shops: AnsweredShop[] } | { error: string };
-
-const answer = (body: ShopsResponse, status = 200): Answer => ({
-  response: Response.json(body, { status, headers: NOT_KEPT }),
-  late: false,
-});
+type Marked = ShopDetails & NoStockYet & { madeUpStock?: true };
 
 // `now` is the moment of the request. Each shop is judged open or closed at it, and its
 // weekly events are dated from it, both in the shop's own time zone.
 export async function answerShops(db: Db, request: Request, now: Date): Promise<Answer> {
   const asked = readUrlArea(new URL(request.url).searchParams);
-  if ("invalid" in asked) return answer({ error: BAD_AREA[asked.invalid] }, 400);
-  const [found] = await rows<{ shops: string; arrivals: string }>(
+  if ("invalid" in asked) {
+    return refuse({ refusal: "bad-request", message: BAD_AREA[asked.invalid] });
+  }
+  const [found] = await rows<{ shops: string; arrivals: string; madeUp: string }>(
     db,
-    sql`SELECT ${countedShopDetailsJson(asked)} AS shops, ${stockArrivals.json} AS arrivals`,
+    sql`SELECT ${countedShopDetailsJson(asked)} AS shops, ${stockArrivals.json} AS arrivals,
+      ${madeUpShops.json} AS "madeUp"`,
   );
-  const shops = stockArrivals.mark(found!.arrivals, readShopDetails(found!.shops));
-  return answer({ shops: shops.map((details) => answered(details, now)) });
+  const reported = stockArrivals.mark(found!.arrivals, readShopDetails(found!.shops));
+  const shops = madeUpShops.mark(found!.madeUp, reported);
+  const body = { ok: true, shops: shops.map((details) => answered(details, now)) };
+  return { response: Response.json(body, { headers: NOT_KEPT }), late: false };
 }
 
-function answered(details: ShopDetails & NoStockYet, now: Date): AnsweredShop {
+const priced = ({ feeCents, ...event }: WeeklyEventEntry) =>
+  feeCents === undefined ? event : { ...event, fee: moneyFromCents(feeCents) };
+
+function answered(details: Marked, now: Date): ListedShop {
   const { timeZone, hours, weeklyEvents } = details;
   const schedule = { timeZone, hours: hours ?? undefined, weeklyEvents };
   return {
     ...details,
-    goPath: goPath(details.slug),
+    weeklyEvents: weeklyEvents.map(priced),
+    goPath: goPath(details.slug, "shop"),
     openNow: openAt(schedule, now),
-    eventsThisWeek: eventsThisWeek(schedule, now),
+    eventsThisWeek: eventsThisWeek(schedule, now).map(({ date, ...event }) => ({
+      date,
+      ...priced(event),
+    })),
   };
 }

@@ -4,7 +4,8 @@ import { answerCard } from "@/db/card-endpoint";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
-import type { CardResponse } from "@/lib/cards";
+import type { CardResponse } from "@/lib/contract";
+import { inContract } from "./contract-check";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -52,7 +53,8 @@ async function open(query = area, moment = now) {
   vi.setSystemTime(moment);
   const request = new Request(`http://localhost/api/printings/${printingId}?${query}`);
   const { response } = await answerCard(database.db, request, { printingId });
-  const result = (await response.json()) as CardResponse;
+  const body = (await response.json()) as CardResponse;
+  const result = inContract("GET /api/printings/{printingId}", response.status, body);
   if (!result.ok) throw new Error(result.refusal);
   expect(result.printing.scryfallId).toBe(printingId);
   return result;
@@ -102,7 +104,7 @@ it("shows only the chosen printing's lines and counts each shop once, even off t
       name: overnight.name,
       distanceMiles: 0,
       openNow: "open",
-      goPath: "/api/go?shop=overnight",
+      goPath: `/api/go?shop=overnight&from=card&printing=${printingId}`,
       lines: [
         {
           finish: "nonfoil",
@@ -168,7 +170,10 @@ it("uses the request clock for release order as well as hours", async () => {
 it("keeps counts on alternatives and never borrows another printing's stock", async () => {
   await loadStock(database, [line, { ...line, scryfallId: first, quantity: 0 }]);
   const alternative = await open();
-  expect(alternative.printings.map((p) => p.shopCount)).toEqual([0, 1]);
+  expect(alternative.printings.map((p) => [p.scryfallId, p.shopCount])).toEqual([
+    [printingId, 1],
+    [first, 0],
+  ]);
   const request = new Request(`http://localhost/?${area}&printing=${syntheticId(99)}`);
   const { response } = await answerCard(database.db, request, { cardKey });
   expect(response.status).toBe(409);
@@ -181,6 +186,7 @@ it("keeps counts on alternatives and never borrows another printing's stock", as
     printings: alternative.printings,
     coverage: alternative.coverage,
     nextCursor: null,
+    message: expect.any(String),
   });
   const selected = await answerCard(database.db, new Request("http://localhost/"), {
     printingId: first,
@@ -208,7 +214,11 @@ it("uses the first area and rejects a bad one before the read deadline", async (
         0,
       );
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ ok: false, refusal: "bad-request" });
+      expect(await response.json()).toEqual({
+        ok: false,
+        refusal: "bad-request",
+        message: expect.any(String),
+      });
     }
   }
 });
@@ -285,7 +295,10 @@ it.runIf(hasRealPostgres)(
       const during = await pending;
       const after = await open();
       expect(before.printings.map((p) => p.shopCount)).toEqual([1, 1]);
-      expect(after.printings.map((p) => p.shopCount)).toEqual([0, 2]);
+      expect(after.printings.map((p) => [p.scryfallId, p.shopCount])).toEqual([
+        [printingId, 2],
+        [first, 0],
+      ]);
       expect(after.coverage.shopsWithArrivals).toBe(2);
       expect(after.shops.map((s) => s.lines[0]?.shopPrice)).toEqual(["1.23", "1.23"]);
       expect([before, after]).toContainEqual(during);

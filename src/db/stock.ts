@@ -338,12 +338,16 @@ async function firstRefusedInputs(
   return refused!;
 }
 
+// The source dev-stock writes. No shop's inventory route has this name.
+export const MADE_UP_SOURCE = "made-up";
+
 function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
   return sql`WITH line AS MATERIALIZED (
       SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
         ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
         ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
         ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
+        ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
         ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
         ${cardPrinting.collectorNumber} AS collector_number
       FROM ${cardPrinting}
@@ -386,6 +390,7 @@ export interface CardStockLine {
   quantity: number | null;
   shopPrice: string | null;
   lastUpdated: Date;
+  madeUp: boolean;
   shop: FoundShop;
 }
 
@@ -412,17 +417,23 @@ export type CardStockRow = Omit<CardStockLine, "lastUpdated" | "shop"> & {
 export function cardStockRows(printings: SQL, shops: SQL): SQL {
   const columns = sql`line.scryfall_id AS "scryfallId", line.finish, line.condition,
     line.lang, line.quantity, line.shop_price::text AS "shopPrice",
-    ${lastUpdatedText} AS "lastUpdated", counted.found AS shop`;
+    ${lastUpdatedText} AS "lastUpdated", line.made_up AS "madeUp", counted.found AS shop`;
   return sql`${countingLines(printings, shops, columns)} ORDER BY ${cardStockOrder}`;
 }
 
 export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
   return sql`SELECT line.scryfall_id, line.shop_id, line.finish, line.condition, line.lang,
       line.quantity, line.in_stock, line.shop_price, ${lastUpdatedText} AS last_updated,
+      line.source = ${MADE_UP_SOURCE} AS made_up,
       ${finishOrder} AS finish_order, ${conditionOrder} AS condition_order
     FROM (SELECT * FROM ${stockLine}
       WHERE ${stockLine.shopId} = ${shopId} AND ${stockLine.inStock} AND ${stockLine.shopPrice} IS NOT NULL
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
+}
+
+export function stockedPrintings(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
 }
 
 export function stockedShopCount(printing: SQL, shops: SQL): SQL {
@@ -460,6 +471,7 @@ export interface CopiesAtShop {
   // shop prices past an integer's range in cents.
   shopPriceCents: number | null;
   lastUpdated: Date;
+  madeUp: boolean;
 }
 
 const MOST_CARDS_STOCK_LINES = 20_000;
@@ -490,6 +502,7 @@ export function cardsStockJson(
     line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
     line.condition, line.lang, line.quantity,
     (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
+    line.made_up,
     row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
   const lines = countingLines(isOfCards(cardKeys), countedShops({ area }), columns);
   const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
@@ -507,6 +520,7 @@ export function cardsStockJson(
       quantity: number | null;
       shop_price_cents: number | null;
       last_updated: string;
+      made_up: boolean;
     }[];
     const cut = found[most]?.shop;
     const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
@@ -522,6 +536,7 @@ export function cardsStockJson(
       quantity: line.quantity,
       shopPriceCents: line.shop_price_cents,
       lastUpdated: new Date(line.last_updated),
+      madeUp: line.made_up,
     }));
     return { copies, firstShopLeftOut: cut ?? null };
   };
@@ -529,6 +544,25 @@ export function cardsStockJson(
 }
 
 export type NoStockYet = { noStockYet: boolean };
+
+// The shops with a made-up stock line. A made-up arrival finds them by its primary key, so
+// a database with none reads no stock line. A real import can take over every line and
+// leave that arrival behind, so the line decides.
+export const madeUpShops = {
+  json: sql`(SELECT COALESCE(json_agg(${shop.slug}), '[]')::text
+    FROM ${stockArrival} JOIN ${shop} ON ${shop.id} = ${stockArrival.shopId}
+    WHERE ${stockArrival.source} = ${MADE_UP_SOURCE} AND EXISTS (
+      SELECT FROM ${stockLine}
+      WHERE ${stockLine.shopId} = ${stockArrival.shopId}
+        AND ${stockLine.source} = ${stockArrival.source}))`,
+  mark<S extends { slug: string }>(
+    json: string,
+    shops: readonly S[],
+  ): (S & { madeUpStock?: true })[] {
+    const madeUp = new Set(JSON.parse(json) as string[]);
+    return shops.map((found) => (madeUp.has(found.slug) ? { ...found, madeUpStock: true } : found));
+  },
+};
 
 // The mark reads only stock arrivals, never the inventory route (decision 162).
 export const stockArrivals = {

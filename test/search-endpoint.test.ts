@@ -7,6 +7,7 @@ import { timedOut } from "@/db/search/refusals";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { logged } from "@/lib/request-log";
+import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import {
   idIn,
@@ -53,7 +54,7 @@ async function get(params: Params | string, db: Db = database.db, timeLimitMs?: 
     status: response.status,
     caching: response.headers.get("Cache-Control"),
     late,
-    body: await response.json(),
+    body: inContract("GET /api/search", response.status, await response.json()),
   };
 }
 
@@ -61,6 +62,19 @@ const sent = async (request: engine.SearchRequest) =>
   JSON.parse(JSON.stringify(await engine.search(database.db, request)));
 
 const answered = (body: unknown) => ({ status: 200, caching: "no-store", late: false, body });
+
+type Found = Extract<engine.SearchResult, { ok: true }>;
+const linked = (result: Found) => ({
+  ...result,
+  lastPage: expect.any(Number),
+  cards: result.cards.map((card) => ({
+    ...card,
+    shops: card.shops.map((shop) => ({
+      ...shop,
+      goPath: `/api/go?shop=${shop.slug}&from=search&printing=${card.printing.scryfallId}`,
+    })),
+  })),
+});
 
 describe("GET /api/search", () => {
   it("answers a card name with its cards, the shops that have each, and their lowest shop prices", async () => {
@@ -72,8 +86,18 @@ describe("GET /api/search", () => {
         name: "Sol Ring",
         inStock: true,
         shops: [
-          { slug: "test-downtown", name: "Test Downtown Games", lowestShopPrice: "2.50" },
-          { slug: "test-midtown", name: "Test Midtown Cards", lowestShopPrice: "1.75" },
+          {
+            slug: "test-downtown",
+            name: "Test Downtown Games",
+            lowestShopPrice: "2.50",
+            goPath: `/api/go?shop=test-downtown&from=search&printing=${sol}`,
+          },
+          {
+            slug: "test-midtown",
+            name: "Test Midtown Cards",
+            lowestShopPrice: "1.75",
+            goPath: `/api/go?shop=test-midtown&from=search&printing=${sol}`,
+          },
         ],
       }),
     ]);
@@ -189,21 +213,19 @@ describe("GET /api/search", () => {
       { q: "mv<=9 include:unstocked", page: "2", pageSize: "3" },
       { text: "mv<=9 include:unstocked", page: 2, pageSize: 3 },
     ],
-  ])("adds only the last page to successful answers for %j", async (params, request) => {
+  ])("adds only shop links and the last page to an answer for %j", async (params, request) => {
     const result = await sent(request);
-    expect(await get(params)).toEqual(
-      answered(result.ok ? { ...result, lastPage: expect.any(Number) } : result),
-    );
+    expect(await get(params)).toEqual(answered(result.ok ? linked(result) : result));
   });
 
-  it("answers the engine's timed-out refusal, never no cards, when the time runs out", async () => {
+  it("asks the player to narrow a search that runs out of time, never showing no cards", async () => {
     expect(await get({ q: "sol ring" }, database.db, 0)).toEqual({
       status: 200,
       caching: "no-store",
       late: true,
       body: {
         ok: false,
-        refusal: "timed-out",
+        refusal: "too-slow",
         message: "This search took too long. Narrow your search and try again.",
         warnings: [],
       },
@@ -301,7 +323,7 @@ describe("GET /api/search without the database", () => {
       status: 400,
       caching: "no-store",
       late: false,
-      body: { error },
+      body: { ok: false, refusal: "bad-request", message: error },
     });
   }
 
@@ -420,7 +442,7 @@ describe("players waiting for the same search", () => {
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith(900);
     expect(answers).toMatchObject([
-      { status: "fulfilled", value: { at: 1_000, late: true, body: { refusal: "timed-out" } } },
+      { status: "fulfilled", value: { at: 1_000, late: true, body: { refusal: "too-slow" } } },
       { status: "fulfilled", value: { at: 1_100, late: false, body: { ok: true } } },
     ]);
   });

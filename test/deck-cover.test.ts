@@ -33,6 +33,7 @@ const copies = (
   quantity,
   shopPriceCents,
   lastUpdated: ARRIVED,
+  madeUp: false,
   ...line,
 });
 
@@ -50,6 +51,7 @@ const taken = (
   lang: "en",
   shopPriceCents,
   lastUpdated: ARRIVED,
+  madeUp: false,
   copies: takenCopies,
   ...line,
 });

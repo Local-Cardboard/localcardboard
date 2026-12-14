@@ -68,7 +68,7 @@ $V run pending-search -- curl -qsSi "$BASE/api/search?q=lightn"
 $V run pending-suggest -- curl -qsSi "$BASE/api/suggest?q=lightn"
 ```
 
-Expect health 200 with `ok: false`, daemon `stale` and searches `unavailable`. Both player requests must give 503, `no-store` and `{"error":"search daemon unavailable"}`.
+Expect health 200 with `ok: false`, daemon `stale` and searches `unavailable`. Both player requests must give 503, `no-store`, `"refusal":"unavailable"` and the message `The search daemon is unavailable right now. Try again later.`
 
 ```sh
 $V web start prod

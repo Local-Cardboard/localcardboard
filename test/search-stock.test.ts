@@ -292,10 +292,11 @@ describe("made-up stock", () => {
   });
 
   it("is written by nothing in the app but the development stock loader", () => {
-    const writing = appFiles().filter((file) =>
-      /["'`]made-up["'`]/.test(readFileSync(`src/${file}`, "utf8")),
-    );
-    expect(writing).toEqual(["db/search/dev-stock.ts"]);
+    const naming = (source: RegExp) =>
+      appFiles().filter((file) => source.test(readFileSync(`src/${file}`, "utf8")));
+    // The stock module names the source to mark the lines it reads. Only the loader writes it.
+    expect(naming(/["'`]made-up["'`]/)).toEqual(["db/stock.ts"]);
+    expect(naming(/MADE_UP_SOURCE/)).toEqual(["db/search/dev-stock.ts", "db/stock.ts"]);
   });
 
   describe("the development stock loader", () => {

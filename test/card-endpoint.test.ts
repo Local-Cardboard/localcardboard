@@ -2,7 +2,8 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import type { Db } from "@/db/query";
-import type { CardResponse } from "@/lib/cards";
+import type { CardResponse } from "@/lib/contract";
+import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { FIXTURE_DATE } from "./mtgjson-fixtures";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
@@ -26,6 +27,12 @@ const hidden = syntheticId(5);
 const missing = syntheticId(6);
 const other = syntheticId(7);
 const card = { cardKey: key };
+const TIMED_OUT = {
+  ok: false,
+  refusal: "timed-out",
+  message: expect.any(String),
+  retryAfterSeconds: 1,
+};
 let database: TestDatabase;
 
 beforeAll(async () => {
@@ -66,7 +73,8 @@ async function open(path: { cardKey: string } | { printingId: string }, query = 
   expect(late).toBe(false);
   expect(response.status).toBe(status);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  const body = (await response.json()) as CardResponse;
+  const route = "cardKey" in path ? "GET /api/cards/{cardKey}" : "GET /api/printings/{printingId}";
+  const body = inContract(route, status, (await response.json()) as CardResponse);
   expect(body.ok).toBe(status === 200);
   expect(JSON.stringify(body)).not.toMatch(
     /"scryfall"|"data"|purchase_uris|rulings_uri|image_uris|\/images\/|localhost|example\.org/,
@@ -174,7 +182,11 @@ describe("opening a card without shop stock", () => {
     "does not open hidden or unknown %s",
     async (id) => {
       for (const path of [{ cardKey: id }, { printingId: id }]) {
-        expect(await open(path, "", 404)).toEqual({ ok: false, refusal: "not-found" });
+        expect(await open(path, "", 404)).toEqual({
+          ok: false,
+          refusal: "not-found",
+          message: expect.any(String),
+        });
       }
     },
   );
@@ -218,7 +230,7 @@ describe("opening a card without shop stock", () => {
     expect(late).toBe(true);
     expect(response.status).toBe(503);
     expect(response.headers.get("Retry-After")).toBe("1");
-    expect(await response.json()).toEqual({ ok: false, refusal: "timed-out" });
+    expect(await response.json()).toEqual(TIMED_OUT);
   });
 });
 
@@ -228,7 +240,7 @@ it("charges the wait to each card request, even when a place opens in time", asy
   const held = {
     transaction: () =>
       new Promise<CardResponse>((resolve) => {
-        readers.push(() => resolve({ ok: false, refusal: "not-found" }));
+        readers.push(() => resolve({ ok: false, refusal: "not-found", message: "" }));
       }),
   } as unknown as Db;
   const request = (ms?: number) =>
@@ -243,11 +255,11 @@ it("charges the wait to each card request, even when a place opens in time", asy
       readers.shift()!();
     }
     await vi.advanceTimersByTimeAsync(0);
-    expect(await (await short).response.json()).toEqual({ ok: false, refusal: "busy" });
+    expect(await (await short).response.json()).toEqual({ ...TIMED_OUT, refusal: "busy" });
     expect(readers).toHaveLength(4);
     await vi.advanceTimersByTimeAsync(61);
     for (const release of readers.splice(0)) release();
-    expect(await (await admitted).response.json()).toEqual({ ok: false, refusal: "timed-out" });
+    expect(await (await admitted).response.json()).toEqual(TIMED_OUT);
     for (const answer of await Promise.all(pending)) expect(answer.response.status).toBe(404);
   } finally {
     await vi.runAllTimersAsync();

@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { OfferMatch, ShopOffer } from "@/lib/cards";
+import type { OfferMatch, ShopOffer } from "@/lib/contract";
 import { goPath } from "./go-endpoint";
 import { marketPricesForSearch, printingMarketPrice } from "./prices";
 import { cardPrinting, digitalPrinting } from "./schema";
@@ -56,24 +56,32 @@ export function offerMatches(
     SELECT COALESCE(json_agg(json_build_object(
       'scryfallId', scryfall_id, 'setCode', set_code, 'collectorNumber', collector_number,
       'finish', finish, 'condition', condition, 'language', lang, 'quantity', quantity,
-      'inStock', in_stock, 'shopPrice', shop_price::text, 'lastUpdated', last_updated
+      'inStock', in_stock, 'shopPrice', shop_price::text, 'lastUpdated', last_updated,
+      'madeUp', made_up
     ) ORDER BY ${representativeOrder(preference)}, scryfall_id, finish_order, condition_order, lang), '[]')
     FROM matching
   )`;
 }
 
+export type MatchRow = Omit<OfferMatch, "goPath" | "madeUp"> & { madeUp: boolean };
+
+// Each match's link names its own printing, which can differ from the picture's.
 export function readOffer(
   { shop, previousPrice, warnings }: OfferSelection,
-  [first, ...rest]: OfferMatch[],
+  rows: MatchRow[],
 ): ShopOffer {
   const quote = { shop, previousPrice, warnings };
+  const [first, ...rest] = rows.map(({ madeUp, ...match }): OfferMatch => ({
+    ...match,
+    ...(madeUp && { madeUp }),
+    goPath: goPath(shop, "card", match.scryfallId),
+  }));
   if (!first) return { ...quote, status: "unavailable", currentPrice: null, matches: [] };
   const currentPrice = first.shopPrice;
   return {
     ...quote,
     status: currentPrice === previousPrice ? "unchanged" : "changed",
     currentPrice,
-    goPath: goPath(shop),
     matches: [first, ...rest],
   };
 }

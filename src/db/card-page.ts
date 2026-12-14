@@ -1,14 +1,14 @@
 import { sql } from "drizzle-orm";
 import type {
+  CardImage,
   CardResponse,
-  OfferMatch,
   PrintingShop,
   PrintingSummary,
   StockCoverage,
-} from "@/lib/cards";
+} from "@/lib/contract";
 import { openAt, type StoredSchedule } from "@/lib/schedule";
 import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-details";
-import { offerMatches, readOffer, type OfferSelection } from "./card-offer";
+import { offerMatches, readOffer, type MatchRow, type OfferSelection } from "./card-offer";
 import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
 import type { OfferPlans } from "./offer-plans";
@@ -17,7 +17,13 @@ import { cardPrinting, shop } from "./schema";
 import { defaultPickOrderAt, representativeColumns } from "./search/representative";
 import { countedShops, readFoundShop } from "./shops";
 import { cardKey, isOfCard, isShown } from "./shown-printings";
-import { cardStockRows, stockedShopCount, stockArrivals, type CardStockRow } from "./stock";
+import {
+  cardStockRows,
+  stockedPrintings,
+  stockedShopCount,
+  stockArrivals,
+  type CardStockRow,
+} from "./stock";
 
 export type CardSubject = { cardKey: string; printingId?: string } | { printingId: string };
 
@@ -33,7 +39,7 @@ interface PageRow {
   schedules: ({ slug: string } & Pick<StoredSchedule, "timeZone" | "hours">)[];
   arrivals: string;
   lines: CardStockRow[];
-  matches: OfferMatch[];
+  matches: MatchRow[];
   card_key: string;
   name: string;
   selected: PricedPrinting | null;
@@ -63,7 +69,7 @@ function shopsWithCopies({ schedules, lines }: PageRow, now: Date): PrintingShop
       group = {
         ...readFoundShop(line.shop),
         openNow: openAt({ timeZone, hours: hours ?? undefined }, now),
-        goPath: goPath(slug),
+        goPath: goPath(slug, "card", line.scryfallId),
         lines: [],
       };
       shops.set(slug, group);
@@ -76,6 +82,7 @@ function shopsWithCopies({ schedules, lines }: PageRow, now: Date): PrintingShop
       quantity: line.quantity,
       shopPrice: line.shopPrice,
       lastUpdated: line.lastUpdated,
+      ...(line.madeUp && { madeUp: true as const }),
     });
   }
   return [...shops.values()];
@@ -84,6 +91,14 @@ function shopsWithCopies({ schedules, lines }: PageRow, now: Date): PrintingShop
 function isCardImage(url: string | null): boolean {
   return url !== null && url.startsWith("https://cards.scryfall.io/");
 }
+
+const isShownImage = ({ urls }: CardImage) => Object.values(urls).every(isCardImage);
+
+export const NOT_FOUND = {
+  ok: false,
+  refusal: "not-found",
+  message: "No shown card or printing has this ID. Refresh the search or suggestion it came from.",
+} as const;
 
 export async function readCardPage(
   db: Db,
@@ -117,14 +132,20 @@ export async function readCardPage(
         SELECT ${cardKey} AS card_key, ${cardPrinting.name} AS name,
           ${cardPrinting.scryfallId} AS scryfall_id, ${representativeColumns}
         FROM ${cardPrinting} WHERE ${isShown} AND ${isOfCard(key)}
-      ), ranked AS (
+      ), listed AS ${countedShops({ area })},
+      stocked AS (${stockedPrintings(sql`SELECT scryfall_id FROM candidates`, listed)}),
+      -- A printing a counted shop has comes first, as search picks its picture
+      -- (representative.ts). A plain search leaves extras out, so its picture can differ.
+      ranked AS (
         SELECT scryfall_id, card_key, name,
-          row_number() OVER (ORDER BY ${defaultPickOrderAt(now)}, scryfall_id) AS position
+          row_number() OVER (ORDER BY
+            scryfall_id NOT IN (SELECT scryfall_id FROM stocked),
+            ${defaultPickOrderAt(now)}, scryfall_id) AS position
         FROM candidates
       ), page AS (
         SELECT position, scryfall_id FROM ranked
         WHERE position > ${after} ORDER BY position LIMIT ${pageSize + 1}
-      ), listed AS ${countedShops({ area })}
+      )
       SELECT first.card_key, first.name, ${pricedPrintingJson(selected)} AS selected,
         ${matches}
         ${stockArrivals.json} AS arrivals,
@@ -146,10 +167,16 @@ export async function readCardPage(
     .from(sql`(${cardPage}) AS card_page`);
   const reusable = !offer || offer.plans.reuse(query.toSQL().sql);
   const [row] = await (reusable ? query.prepare() : query).execute();
-  if (!row) return { ok: false, refusal: "not-found" };
+  if (!row) return NOT_FOUND;
   const { page: found } = row;
   const { printings } = found;
-  if (!printings.length) return { ok: false, refusal: "invalid-cursor" };
+  if (!printings.length) {
+    return {
+      ok: false,
+      refusal: "invalid-cursor",
+      message: "This cursor no longer points into the card's printings. Start again without it.",
+    };
+  }
   const more = printings.length > pageSize;
   if (more) printings.pop();
   for (const summary of printings) {
@@ -164,16 +191,14 @@ export async function readCardPage(
     return {
       ok: false,
       refusal: "printing-unavailable",
+      message: `That printing is not one of ${found.name}'s shown printings. Choose another.`,
       cardKey: found.card_key,
       name: found.name,
       requestedPrintingId: subject.printingId!,
       ...page,
     };
   }
-  const details = cardDetails(found.selected, found.selected.market_prices);
-  details.printing.images = details.printing.images.filter(({ urls }) =>
-    Object.values(urls).every(isCardImage),
-  );
+  const details = cardDetails(found.selected, found.selected.market_prices, isShownImage);
   return {
     ok: true,
     ...details,

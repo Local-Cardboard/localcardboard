@@ -1,0 +1,339 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { gitFixtureEnv } from "./git-fixture";
+
+const MASCOT = "src/app/LCB-mouth-mascot-(b&w).png";
+const INPUT = "src/app/page.tsx";
+const RESTARTS = [
+  "systemctl --user restart lcb-player-api.service",
+  "systemctl --user restart lcb-dev-assets.service",
+];
+const lastMigration = readdirSync("drizzle").sort().at(-1)!;
+let dir: string;
+let origin: string;
+let checkout: string;
+let env: NodeJS.ProcessEnv;
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+}
+
+function commit(cwd: string) {
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-qm", "change");
+  return git(cwd, "rev-parse", "HEAD");
+}
+
+function drift(...args: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "src/tools/dev-drift.ts", "--checkout", checkout, ...args],
+    { encoding: "utf8", env },
+  );
+  const out = result.stdout + result.stderr;
+  expect(result.error).toBeUndefined();
+  if (env.DATABASE_URL) expect(out.includes(env.DATABASE_URL)).toBe(false);
+  return { code: result.status, out };
+}
+
+function calls() {
+  return readFileSync(join(dir, "calls"), "utf8").trim().split("\n").filter(Boolean);
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "dev-drift-"));
+  origin = join(dir, "origin");
+  checkout = join(dir, "local checkout");
+  env = {
+    ...gitFixtureEnv(),
+    LCB_SEARCH_SOCKET: "",
+    CALLS: join(dir, "calls"),
+    SERVED: checkout,
+    PATH: `${dir}:${process.env.PATH}`,
+  };
+  writeFileSync(join(dir, "calls"), "");
+  writeFileSync(
+    join(dir, "systemctl"),
+    '#!/bin/sh\nif [ "$2" = show ]; then echo "$SERVED"; exit; fi\necho "systemctl $*" >> "$CALLS"\n[ ! -e "$CALLS.fail" ]\n',
+    { mode: 0o755 },
+  );
+  mkdirSync(join(origin, "src/app"), { recursive: true });
+  writeFileSync(join(origin, INPUT), "first\n");
+  writeFileSync(join(origin, ".gitignore"), ".next/\nnode_modules/\n");
+  writeFileSync(
+    join(origin, "bun.lock"),
+    JSON.stringify({ workspaces: { "": { dependencies: { example: "1.0.0" } } } }),
+  );
+  writeFileSync(
+    join(origin, "package.json"),
+    JSON.stringify({
+      scripts: {
+        build: 'echo build >> "$CALLS" && mkdir -p .next && echo $$ > .next/BUILD_ID',
+        "db:migrate": 'echo migrate >> "$CALLS" && echo "$DATABASE_URL" >&2 && exit 1',
+        "searchd:publish": 'echo publish >> "$CALLS"',
+      },
+    }),
+  );
+  cpSync("drizzle", join(origin, "drizzle"), { recursive: true });
+  git(origin, "init", "-q", "-b", "main", "--template=");
+  commit(origin);
+  git(dir, "clone", "-q", "--template=", origin, checkout);
+  mkdirSync(join(checkout, "node_modules/example"), { recursive: true });
+  writeFileSync(join(checkout, "node_modules/example/package.json"), '{"version":"1.0.0"}');
+});
+
+afterEach(() => rmSync(dir, { force: true, recursive: true }));
+
+it.each(["unstaged", "staged"])("leaves %s edits byte for byte when main is behind", (stage) => {
+  writeFileSync(join(origin, INPUT), "upstream\n");
+  commit(origin);
+  const local = Buffer.from([0, 255, 1, 10, 13]);
+  writeFileSync(join(checkout, INPUT), local);
+  if (stage === "staged") git(checkout, "add", INPUT);
+  const before = git(checkout, "rev-parse", "HEAD");
+  const { code, out } = drift("--fix");
+  expect(code, out).toBe(1);
+  expect(out).toContain("1 behind");
+  expect(out).toContain("tracked files modified");
+  expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
+  expect(readFileSync(join(checkout, INPUT))).toEqual(local);
+  expect(calls()).toEqual([]);
+});
+
+it.each(["ahead", "other branch"])("refuses to repair a checkout on %s", (reason) => {
+  if (reason === "ahead") {
+    appendFileSync(join(checkout, INPUT), "my change");
+    commit(checkout);
+  } else {
+    git(checkout, "switch", "-qc", "feature");
+  }
+  const before = git(checkout, "rev-parse", "HEAD");
+  const { code, out } = drift("--fix");
+  expect(code, out).toBe(1);
+  expect(out).toContain(reason === "ahead" ? "1 ahead" : "feature");
+  expect(out).toContain("Stopped");
+  expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
+  expect(calls()).toEqual([]);
+});
+
+it("keeps an untracked file when the fast-forward would overwrite it", () => {
+  writeFileSync(join(origin, MASCOT), "remote");
+  commit(origin);
+  writeFileSync(join(checkout, MASCOT), "mine");
+  const { code, out } = drift("--fix");
+  expect(code, out).toBe(1);
+  expect(out).toContain(MASCOT);
+  expect(readFileSync(join(checkout, MASCOT), "utf8")).toBe("mine");
+  expect(calls()).toEqual([]);
+});
+
+it("never repairs against a cached or unreachable remote", () => {
+  git(checkout, "remote", "set-url", "origin", join(dir, "missing"));
+  expect(drift("--no-fetch", "--fix").code).toBe(1);
+  const { code, out } = drift("--fix");
+  expect(code, out).toBe(1);
+  expect(out).toContain("git fetch failed");
+  expect(calls()).toEqual([]);
+});
+
+it("reports other checks when the database setting is invalid without printing it", () => {
+  env.DATABASE_URL = "postgresql://user:secret@invalid:port/db";
+  const { code, out } = drift();
+  expect(code, out).toBe(1);
+  expect(out).not.toContain("secret");
+  expect(out).toContain("Migrations: Could not");
+  expect(out).toContain("Build: STALE");
+});
+
+describe.runIf(hasRealPostgres)("drift against the worker database", () => {
+  let database: TestDatabase;
+  beforeAll(async () => {
+    database = await openTestDatabase();
+  });
+  afterAll(async () => {
+    await database.close();
+  });
+
+  it("fetches, fast-forwards, and rebuilds once without treating a local image as drift", () => {
+    writeFileSync(join(checkout, MASCOT), "mine");
+    writeFileSync(join(origin, INPUT), "new\n");
+    const next = commit(origin);
+    const report = drift();
+    expect(report.code, report.out).toBe(1);
+    expect(report.out).toContain("1 behind");
+    expect(report.out).toContain("Build: STALE");
+    expect(git(checkout, "rev-parse", "HEAD")).not.toBe(next);
+    expect(calls()).toEqual([]);
+    const fixed = drift("--fix");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(next);
+    for (const command of RESTARTS) expect(fixed.out).toContain(command);
+    expect(readFileSync(join(checkout, MASCOT), "utf8")).toBe("mine");
+    writeFileSync(join(checkout, MASCOT), "edited");
+    for (const flags of [[], ["--fix"]]) {
+      const clean = drift(...flags);
+      expect(clean.code, clean.out).toBe(0);
+      expect(clean.out).toContain(MASCOT);
+      expect(clean.out).toContain("Migrations: OK");
+    }
+    expect(readFileSync(join(checkout, MASCOT), "utf8")).toBe("edited");
+    expect(calls()).toEqual(["build"]);
+  });
+
+  it("detects a different build ID, source edits, and a new commit with unchanged inputs", () => {
+    expect(drift("--restart").code).toBe(1);
+    expect(calls()).toEqual([]);
+    const fixed = drift("--fix", "--restart");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(calls()).toEqual(["build", ...RESTARTS]);
+    const id = join(checkout, ".next/BUILD_ID");
+    const original = readFileSync(id);
+    writeFileSync(id, "another build");
+    expect(drift().out).toContain("Build: STALE");
+    writeFileSync(id, original);
+    appendFileSync(join(checkout, INPUT), "edit");
+    expect(drift().out).toContain("Build: STALE");
+    writeFileSync(join(checkout, INPUT), "first\n");
+    writeFileSync(join(origin, "README.md"), "new commit");
+    commit(origin);
+    const next = drift("--fix");
+    expect(next.code, next.out).toBe(0);
+    expect(calls()).toEqual(["build", ...RESTARTS, "build"]);
+  });
+
+  it("restarts both services on a retry after a restart failed, though the build is current", () => {
+    writeFileSync(join(dir, "calls.fail"), "");
+    const failed = drift("--fix", "--restart");
+    expect(failed.code, failed.out).toBe(1);
+    expect(calls()).toEqual(["build", RESTARTS[0]]);
+    rmSync(join(dir, "calls.fail"));
+    const retried = drift("--fix", "--restart");
+    expect(retried.code, retried.out).toBe(0);
+    expect(calls()).toEqual(["build", RESTARTS[0], ...RESTARTS]);
+  });
+
+  it("refuses --restart before fixing anything when the services run from another checkout", () => {
+    env.SERVED = origin;
+    const { code, out } = drift("--fix", "--restart");
+    expect(code, out).toBe(1);
+    expect(out).toContain(
+      `Services: lcb-player-api.service runs from ${origin}, not this checkout.`,
+    );
+    expect(calls()).toEqual([]);
+    env.SERVED = checkout;
+    const fixed = drift("--fix", "--restart");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(calls()).toEqual(["build", ...RESTARTS]);
+  });
+
+  it("rechecks dependencies after a fast-forward and installs only on a mismatch", () => {
+    writeFileSync(
+      join(origin, "bun.lock"),
+      '{"workspaces":{"":{"dependencies":{"example":"2.0.0"}}}}',
+    );
+    commit(origin);
+    writeFileSync(
+      join(dir, "bun"),
+      `#!/bin/sh
+if [ "$1" != install ]; then PATH="${process.env.PATH}" exec bun "$@"; fi
+echo "bun $*" >> "$CALLS"
+echo '{"version":"2.0.0"}' > node_modules/example/package.json
+`,
+      { mode: 0o755 },
+    );
+    const fixed = drift("--fix");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(drift("--fix").code).toBe(0);
+    expect(calls()).toEqual(["bun install --frozen-lockfile", "build"]);
+  });
+
+  it.each(["CHANGED", "DIVERGED", "AHEAD"])("stops before migration or build on %s", (state) => {
+    const folder = join(origin, "drizzle", lastMigration);
+    if (state === "CHANGED") appendFileSync(join(folder, "migration.sql"), "-- changed\n");
+    if (state === "DIVERGED") renameSync(folder, folder + "-renamed");
+    if (state === "AHEAD") rmSync(folder, { recursive: true });
+    commit(origin);
+    const { code, out } = drift("--fix");
+    expect(code, out).toBe(1);
+    expect(out).toContain(`Migrations: ${state}`);
+    expect(out).toContain("matches the database history");
+    expect(calls()).toEqual([]);
+  });
+
+  it("attempts only STALE migrations and stops on failure without printing child output", () => {
+    const folder = join(origin, "drizzle", "20990101000000_new");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "migration.sql"), "SELECT 1;\n");
+    commit(origin);
+    const { code, out } = drift("--fix", "--restart");
+    expect(code, out).toBe(1);
+    expect(out).toContain("Migrations: STALE 1 to apply");
+    expect(out).toContain("npm run db:migrate failed. Run it yourself");
+    expect(calls()).toEqual(["migrate"]);
+    expect(existsSync(join(checkout, ".next"))).toBe(false);
+  });
+
+  it("ignores untracked SQL and refuses to apply it alongside a tracked migration", () => {
+    const local = join(checkout, "drizzle", "20990101000000_local");
+    mkdirSync(local);
+    writeFileSync(join(local, "migration.sql"), "SELECT 1;\n");
+    const fixed = drift("--fix");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(fixed.out).toContain("Migrations: OK");
+    const incoming = join(origin, "drizzle", "20990102000000_new");
+    mkdirSync(incoming);
+    writeFileSync(join(incoming, "migration.sql"), "SELECT 2;\n");
+    commit(origin);
+    const blocked = drift("--fix");
+    expect(blocked.code, blocked.out).toBe(1);
+    expect(blocked.out).toContain("Move untracked migrations");
+    expect(calls()).toEqual(["build"]);
+  });
+
+  it("leaves publication to the operator and treats Postgres alone as current", async () => {
+    await database.rows(sql`TRUNCATE search_publication, import_run`);
+    try {
+      await database.rows(sql`INSERT INTO search_publication VALUES (1, 8, 7, 7, repeat('a', 64))`);
+      await database.rows(sql`INSERT INTO import_run
+        (source, status, started_at, finished_at, search_revision, counts)
+        VALUES ('test', 'succeeded', now(), now(), 8, '{}')`);
+      const postgres = drift("--fix");
+      expect(postgres.code, postgres.out).toBe(0);
+      expect(postgres.out).toContain("Nothing needs publishing");
+      env.LCB_SEARCH_SOCKET = join(dir, "search.sock");
+      const pending = drift("--fix");
+      expect(pending.code, pending.out).toBe(1);
+      expect(pending.out).toContain("revision 8, published 7, 1 pending");
+      expect(pending.out).toContain(
+        'npm run searchd:publish -- --out "$LCB_SEARCH_SNAPSHOT" --socket "$LCB_SEARCH_SOCKET"',
+      );
+      await database.rows(sql`UPDATE search_publication SET published_revision = 8`);
+      expect(drift().out).toContain("1 pending");
+      await database.rows(
+        sql`UPDATE search_publication SET generation = repeat('b', 64), published_revision = 8`,
+      );
+      const published = drift();
+      expect(published.code, published.out).toBe(0);
+      expect(published.out).toContain("Search publication: OK");
+      expect(calls()).toEqual(["build"]);
+    } finally {
+      await database.rows(sql`TRUNCATE search_publication, import_run`);
+    }
+  });
+});

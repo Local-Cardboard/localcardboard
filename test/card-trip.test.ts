@@ -6,9 +6,10 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
-import type { CardResponse } from "@/lib/cards";
+import type { CardResponse } from "@/lib/contract";
 import { answerDeck, type deckAnswer } from "@/lib/deck/deck-endpoint";
 import { cardTrip } from "../docs/api/card-trip";
+import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import { importSnapshot, loadStock, setListLines, testShops } from "./search-fixtures";
@@ -34,15 +35,17 @@ beforeAll(async () => {
 });
 afterAll(() => database.close());
 
-async function respond(request: Request) {
+async function answer(request: Request) {
   const { db } = database;
   const url = new URL(request.url);
   expect(url.origin).toBe(site);
   const [, , route, id] = url.pathname.split("/");
-  if (route === "suggest") return answerSuggest(db, request);
+  if (route === "suggest") {
+    return { route: "GET /api/suggest", ...(await answerSuggest(db, request)) } as const;
+  }
   if (route === "go") {
     expect(request.redirect).toBe("manual");
-    return answerGo(db, request);
+    return { route: "GET /api/go", ...(await answerGo(db, request)) } as const;
   }
   if (route === "deck") {
     expect(await request.clone().json()).toEqual({
@@ -50,14 +53,28 @@ async function respond(request: Request) {
       mode: "exact",
       area: { place: { lat: 36.154, lng: -95.9928 }, miles: 30 },
     });
-    return answerDeck(() => db, request);
+    return { route: "POST /api/deck", ...(await answerDeck(() => db, request)) } as const;
   }
   expect(url.searchParams.get("place")).toBe("36.154,-95.9928");
   expect(url.searchParams.get("miles")).toBe("30");
-  if (route === "search") return answerSearch(db, request);
-  if (route === "cards" && id) return answerCard(db, request, { cardKey: id });
-  if (route === "printings" && id) return answerCard(db, request, { printingId: id });
+  if (route === "search") {
+    return { route: "GET /api/search", ...(await answerSearch(db, request)) } as const;
+  }
+  if (route === "cards" && id) {
+    const opened = await answerCard(db, request, { cardKey: id });
+    return { route: "GET /api/cards/{cardKey}", ...opened } as const;
+  }
+  if (route === "printings" && id) {
+    const opened = await answerCard(db, request, { printingId: id });
+    return { route: "GET /api/printings/{printingId}", ...opened } as const;
+  }
   throw new Error(url.href);
+}
+
+async function respond(request: Request) {
+  const { route, response } = await answer(request);
+  if (response.status !== 302) inContract(route, response.status, await response.clone().json());
+  return response;
 }
 
 beforeEach(async () => {
@@ -67,8 +84,7 @@ beforeEach(async () => {
     { shop: "test-downtown", scryfallId: picture, shopPrice: "0.99" },
     copy,
   ]);
-  const send: typeof fetch = async (input, init) =>
-    (await respond(new Request(input, init))).response;
+  const send: typeof fetch = async (input, init) => respond(new Request(input, init));
   vi.stubGlobal("fetch", send);
 });
 afterEach(() => {
@@ -83,20 +99,29 @@ const clicks = () =>
 it("opens the picture and another printing, checks two copies and counts one visit for the match", async () => {
   expect(await cardTrip(site, shop)).toMatchObject({
     name: "Lightning Bolt",
+    opened: picture,
+    openedAt: ["test-downtown"],
     picture,
-    other: syntheticId(3),
+    other: printing,
     coverage: { status: "all-reported", countedShops: 2, shopsWithArrivals: 2 },
     warnings: [],
     offer: {
       status: "unchanged",
       shop,
-      goPath: "/api/go?shop=test-midtown",
       currentPrice: "2.01",
-      matches: [{ scryfallId: printing, quantity: 2, shopPrice: "2.01", language: "en" }],
+      matches: [
+        {
+          scryfallId: printing,
+          quantity: 2,
+          shopPrice: "2.01",
+          language: "en",
+          goPath: `/api/go?shop=test-midtown&from=card&printing=${printing}`,
+        },
+      ],
     },
     shopName: "Test Midtown Cards",
     openNow: "unknown",
-    pricedSubtotalCents: "402",
+    pricedSubtotal: "4.02",
     step: "visit",
     status: 302,
     location: "https://example.com/",
@@ -133,6 +158,36 @@ it("stops when the quoted shop price changes before the player opens it", async 
   expect(await clicks()).toEqual([]);
 });
 
+it.each(["", "unique:prints"])(
+  "opens another printing and asks for a new search when the pictured one leaves (%s)",
+  async (filters) => {
+    await loadStock(database, [copy, { ...copy, scryfallId: picture }]);
+    const send = fetch;
+    let gone = "";
+    const leaves = (since: string | null) =>
+      database.rows(sql`
+        UPDATE card_printing SET missing_since = ${since}::date WHERE scryfall_id = ${gone}::uuid
+      `);
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const response = await send(url, init);
+      if (new URL(url).pathname === "/api/search") {
+        const { cards } = await response.clone().json();
+        gone = cards[0].printing.scryfallId;
+        await leaves("2026-12-14");
+      }
+      return response;
+    });
+    try {
+      const trip = await cardTrip(site, shop, filters);
+      expect(trip).toMatchObject({ gone, step: "replaced" });
+      expect(trip).not.toMatchObject({ picture: gone });
+    } finally {
+      await leaves(null);
+    }
+    expect(await clicks()).toEqual([]);
+  },
+);
+
 it("keeps a missing arrival distinct from an empty report and a shop outside the area", async () => {
   await resetShops(database);
   expect(await cardTrip(site, shop)).toMatchObject({ coverage: { status: "no-shops" } });
@@ -158,11 +213,11 @@ it.each([
     ]);
     expect(await cardTrip(site, shop, filters)).toMatchObject({
       step: "deck",
-      cover: { pricedSubtotalCents: "402" },
+      cover: { pricedSubtotal: "4.02" },
     });
     expect(await clicks()).toEqual([]);
 
-    expect(await cardTrip(site, shop)).toMatchObject({ step: "visit", pricedSubtotalCents: "402" });
+    expect(await cardTrip(site, shop)).toMatchObject({ step: "visit", pricedSubtotal: "4.02" });
     expect(await clicks()).toEqual([{ slug: shop, page: "card", scryfall_id: printing }]);
   },
 );
@@ -177,7 +232,7 @@ it("does not visit when only damaged copies remain at the same price", async () 
   });
   expect(await cardTrip(site, shop)).toMatchObject({
     step: "deck",
-    cover: { pricedSubtotalCents: "402" },
+    cover: { pricedSubtotal: "4.02" },
   });
   expect(await clicks()).toEqual([]);
 });
@@ -192,14 +247,15 @@ async function whenBusy(step: string, recover: boolean) {
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
     if (new URL(url).pathname.split("/")[2] !== step) return send(url, init);
     if (calls[0] && calls[0].url !== String(url)) return send(url, init);
+    // The trip opens the offered printing twice: only the first open and its resend count.
+    if (calls.length === 2) return send(url, init);
     calls.push(new Request(url, init));
     if (calls.length === 1) {
       vi.useFakeTimers({ toFake: ["setTimeout"] });
       answer();
     } else if (recover) return send(url, init);
-    const extra = step === "deck" ? {} : { ok: false, warnings: [] };
     return Response.json(
-      { ...extra, refusal: "busy", message: "Try again in a second" },
+      { ok: false, refusal: "busy", message: "Try again in a second", retryAfterSeconds: 1 },
       { status: 503, headers: { "Retry-After": "1" } },
     );
   });
@@ -219,14 +275,18 @@ async function whenBusy(step: string, recover: boolean) {
 }
 
 it.each(["search", "deck"])("keeps a busy %s retry delay and makes no visit", async (step) => {
-  expect(await whenBusy(step, false)).toMatchObject({ step, refusal: "busy", retryAfter: "1" });
+  expect(await whenBusy(step, false)).toMatchObject({
+    step,
+    refusal: "busy",
+    retryAfterSeconds: 1,
+  });
   expect(await clicks()).toEqual([]);
 });
 
 it.each(["search", "cards", "printings", "deck"])(
   "resumes after a busy %s and counts one shop visit",
   async (step) => {
-    expect(await whenBusy(step, true)).toMatchObject({ step: "visit", pricedSubtotalCents: "402" });
+    expect(await whenBusy(step, true)).toMatchObject({ step: "visit", pricedSubtotal: "4.02" });
     expect(await clicks()).toHaveLength(1);
   },
 );
@@ -310,7 +370,32 @@ it.each([
   expect(await clicks()).toEqual([]);
 });
 
-it("distinguishes a search outage from a full line", async () => {
+it.each([
+  [
+    "search",
+    "with no retry delay",
+    { ok: false, refusal: "unavailable", message: "Try again later." },
+  ],
+  [
+    "deck",
+    "that says to wait minutes",
+    { ok: false, refusal: "paused", message: "Paste the list.", retryAfterSeconds: 900 },
+  ],
+] as const)("shows a %s refusal %s without sending it again", async (step, _, refusal) => {
+  const route = step === "deck" ? "POST /api/deck" : "GET /api/search";
+  const send = fetch;
+  let calls = 0;
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname !== `/api/${step}`) return send(url, init);
+    calls++;
+    return Response.json(inContract(route, 503, refusal), { status: 503 });
+  });
+  expect(await cardTrip(site, shop)).toEqual({ step, ...refusal });
+  expect(calls).toBe(1);
+  expect(await clicks()).toEqual([]);
+});
+
+it("stops on JSON that is not a reply of the contract", async () => {
   const send = fetch;
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) =>
     new URL(url).pathname === "/api/search"
@@ -327,12 +412,12 @@ it("stops on an incorrect subtotal even when the deck lines match", async () => 
     const response = await send(url, init);
     if (new URL(url).pathname !== "/api/deck") return response;
     const deck: ReturnType<typeof deckAnswer> = await response.json();
-    for (const cover of deck.shops) cover.pricedSubtotalCents = "401";
+    for (const cover of deck.shops) cover.pricedSubtotal = "4.01";
     return Response.json(deck);
   });
   expect(await cardTrip(site, shop)).toMatchObject({
     step: "deck",
-    cover: { pricedSubtotalCents: "401" },
+    cover: { pricedSubtotal: "4.01" },
   });
   expect(await clicks()).toEqual([]);
 });

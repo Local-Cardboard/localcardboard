@@ -165,7 +165,7 @@ describe("with a socket no daemon listens on", () => {
       expect(await suggest(database.db, "counterspel")).toEqual(suggested);
       expect(await readAnswer(await answerSuggest(database.db, suggestRequest("sol")))).toEqual({
         caching: "public, max-age=3600",
-        body: await fromPostgres(() => suggest(database.db, "sol")),
+        body: { ok: true, ...(await fromPostgres(() => suggest(database.db, "sol"))) },
       });
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]?.[0]).toMatch(cantReach);
@@ -342,7 +342,7 @@ describe("with a daemon that takes requests and never answers", () => {
       const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
       expect(answer).toEqual({
         caching: "public, max-age=3600",
-        body: await fromPostgres(() => suggest(database.db, "sol")),
+        body: { ok: true, ...(await fromPostgres(() => suggest(database.db, "sol"))) },
       });
       expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
     });
@@ -575,7 +575,7 @@ describe.skipIf(daemonAvailability.skip)(
       );
       expect(await readAnswer(await answerSuggest(database.db, suggestRequest(text)))).toEqual({
         caching: "public, max-age=3600",
-        body: suggested,
+        body: { ok: true, ...suggested },
       });
     }
 

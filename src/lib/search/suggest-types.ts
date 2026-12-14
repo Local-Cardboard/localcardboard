@@ -1,18 +1,6 @@
-export type SuggestResponse =
-  | {
-      mode: "syntax";
-      query: string;
-    }
-  | {
-      mode: "name";
-      query: string;
-      names: Suggestion[];
-      confident: boolean;
-    };
+import type { SuggestResponse as Suggested } from "@/lib/contract";
 
-export type Suggestion = {
-  name: string;
-  face: string;
-  cardKey: string;
-  tier: "exact" | "prefix" | "word" | "infix" | "fuzzy";
-};
+type WithoutOk<Reply> = Reply extends unknown ? Omit<Reply, "ok"> : never;
+
+export type SuggestResponse = WithoutOk<Suggested>;
+export type Suggestion = Extract<Suggested, { mode: "name" }>["names"][number];
