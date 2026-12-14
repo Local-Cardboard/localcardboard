@@ -117,3 +117,4 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [152](0152-bound-ci-time-and-spend.md) | Keep ready PR checks under four minutes at p90 with a five-minute hard stop. Only the $15 monthly spending limit is **on hold**. | [CI policy](../agents/git.md#ci) and [workflow](../../.github/workflows/ci.yml) |
 | [153](0153-test-on-real-postgres.md) | Use a throwaway Postgres database when available. | [Database selection](../../test/test-database.ts) |
 | [158](0158-retire-mem0-shared-memory.md) | Keep standing instructions in the repository after retiring Mem0. | [Agent guide](../../AGENTS.md) and [Claude settings](../../.claude/settings.json) |
+| [169](0169-keep-idle-server-connections-open.md) | Keep idle Postgres pool connections open on the server with `LCB_DB_IDLE_CONNECTIONS=keep`. Close them after 20 s elsewhere. | [Env parser](../../src/lib/env.ts), [pool setup](../../src/db/client.ts) and [tests](../../test/db-client.test.ts) |

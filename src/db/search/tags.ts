@@ -57,15 +57,13 @@ function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]):
 // share a name only the others are searched.
 function namedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQL {
   const value = squashed(sql`${term.value}::text`);
-  const name = squashed(sql`name`);
   const shown = notHidden(tag.id, hiddenTags);
   const nameable = holdsControlCharacter(term.value) ? sql`FALSE` : sql`TRUE`;
   return sql`SELECT ${tag.id} FROM ${tag}
     WHERE ${tag.kind} = ${kind}
       AND ${nameable}
       AND ${shown}
-      AND ${value} IN (
-        SELECT ${name} FROM unnest(ARRAY[${tag.slug}, ${tag.label}] || ${tag.aliases}) AS name)`;
+      AND ${tag.squashedNames} @> ARRAY[${value}]`;
 }
 
 function notHidden(id: SQL | typeof tag.id, hiddenTags: readonly string[]): SQL {
@@ -79,18 +77,23 @@ function notHidden(id: SQL | typeof tag.id, hiddenTags: readonly string[]): SQL 
 
 // A name lower-cased, its accents dropped and everything but letters and digits removed,
 // letters in any alphabet: "Doppelgänger" and "doppel-ganger" are both "doppelganger",
-// and 絶対領域 stays as it is. pg_c_utf8 gives every database Unicode's letters and case,
-// whatever its locale (PGlite's is C), and NFD splits each accent off its letter.
-export function squashed(name: SQL): SQL {
-  return sql`regexp_replace(lower(normalize(${name} COLLATE pg_c_utf8, NFD)), '[^[:alnum:]]', '', 'g')`;
+// and 絶対領域 stays as it is. Stored tag names (tag.squashed_names) and typed values
+// both go through squashed_tag_name, which uses pg_c_utf8 so every database shares
+// Unicode's letters and case, whatever its locale (PGlite's is C). A change to that
+// rule needs a migration that replaces the function and writes every tag's stored names
+// again: Postgres does not recompute a stored column when its function changes.
+function squashed(name: SQL): SQL {
+  return sql`squashed_tag_name(${name})`;
 }
 
 function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): ValueCheck[] {
+  const missing: ValueCheck = {
+    known: sql`EXISTS (${namedTags(kind, term, [])})`,
+    reason: `no ${kind} tag is named "${term.value}"`,
+  };
+  if (hiddenTags.length === 0) return [missing];
   return [
-    {
-      known: sql`EXISTS (${namedTags(kind, term, [])})`,
-      reason: `no ${kind} tag is named "${term.value}"`,
-    },
+    missing,
     {
       known: sql`EXISTS (${namedTags(kind, term, hiddenTags)})`,
       reason: `the ${kind} tag "${term.value}" is hidden`,

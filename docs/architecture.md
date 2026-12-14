@@ -125,7 +125,7 @@ The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. 
 | Domain (already owned) | paid |
 | **Total** | **about $28.80** |
 
-[Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests behind the [connection limits](../src/db/client.ts).
+[Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests behind the [connection limits](../src/db/client.ts), and [decision 169](adr/0169-keep-idle-server-connections-open.md) keeps those pooled connections open on the server.
 
 Scale up only when testing or traffic calls for it, cheapest first:
 

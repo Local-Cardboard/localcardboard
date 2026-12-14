@@ -276,7 +276,7 @@ describe("lcb-verify's search daemon socket", () => {
 });
 
 const READ_SETTINGS =
-  'console.log(JSON.stringify(process.env, ["PGHOST","PGPORT","DATABASE_URL","LCB_SEARCH_SOCKET","LCB_SEARCH_STANDBY_SOCKET","LCB_SEARCH_SNAPSHOT"]))';
+  'console.log(JSON.stringify(process.env, ["PGHOST","PGPORT","DATABASE_URL","LCB_SEARCH_SOCKET","LCB_SEARCH_STANDBY_SOCKET","LCB_SEARCH_SNAPSHOT","LCB_DB_IDLE_CONNECTIONS"]))';
 const HOST = "/srv/.lcb proof/pg's $(printf wrong) & `printf wrong`;";
 
 function shellAfter(output: string) {
@@ -293,6 +293,7 @@ function shellAfter(output: string) {
         LCB_SEARCH_SOCKET: "/elsewhere/search.sock",
         LCB_SEARCH_STANDBY_SOCKET: "/elsewhere/standby.sock",
         LCB_SEARCH_SNAPSHOT: "/elsewhere/search.lcb-snap.bin",
+        LCB_DB_IDLE_CONNECTIONS: "keep",
       },
       encoding: "utf8",
     },
@@ -318,13 +319,19 @@ describe("lcb-verify env", () => {
       if (status === "down") daemonLeft();
       else expect(copy.verify("daemon", "start").code).toBe(0);
       expect(
-        handedOver({ PGHOST: HOST, PGPORT: "5499", LCB_SEARCH_STANDBY_SOCKET: "@other" }),
+        handedOver({
+          PGHOST: HOST,
+          PGPORT: "5499",
+          LCB_SEARCH_STANDBY_SOCKET: "@other",
+          LCB_DB_IDLE_CONNECTIONS: "keep",
+        }),
       ).toMatchObject({
         PGHOST: HOST,
         PGPORT: "5499",
         LCB_SEARCH_SOCKET: socket,
         LCB_SEARCH_STANDBY_SOCKET: "",
         LCB_SEARCH_SNAPSHOT: join(dirname(socket), "search.lcb-snap.bin"),
+        LCB_DB_IDLE_CONNECTIONS: "",
       });
     },
     30_000,

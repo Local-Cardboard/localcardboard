@@ -1,16 +1,21 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
+import { readCardPage } from "@/db/card-page";
 import { closeDbs, getDb } from "@/db/client";
-import { rows, type Db } from "@/db/query";
-import { search } from "@/db/search/engine";
+import { offerPlansFor } from "@/db/offer-plans";
+import { readsBefore, rows, type Db } from "@/db/query";
+import { prepareSqlSearch, search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import type { CardResponse } from "@/lib/cards";
+import { createHttpClient } from "@/lib/http-client";
+import { importTagFile } from "@/lib/scryfall/tag-import";
 import {
   hasRealPostgres,
   openTestDatabase,
   resetScryfall,
   resetShops,
+  resetTags,
   type TestDatabase,
 } from "./db";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
@@ -22,6 +27,7 @@ import {
   testShops,
   tulsaArea,
 } from "./search-fixtures";
+import { artTagLines, changedTagLine, fakeScryfallTags, tagIds } from "./tag-fixtures";
 
 const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
 const printing = syntheticId(1);
@@ -404,3 +410,255 @@ it.runIf(hasRealPostgres)(
     }
   },
 );
+
+it("keeps tag names and child links current for search and price checks across tag imports", async () => {
+  await resetTags(database);
+  const art30 = syntheticId(30);
+  const sundialA = "00000000-0000-4000-8000-000000000201";
+  const sundialB = "00000000-0000-4000-8000-000000000202";
+  const sharedTags = [
+    JSON.stringify({
+      object: "tag",
+      id: sundialA,
+      slug: "sundial",
+      label: "sundial",
+      type: "illustration",
+      aliases: [],
+      parent_ids: [],
+      child_ids: [],
+      taggings: [{ illustration_id: art30 }],
+    }),
+    JSON.stringify({
+      object: "tag",
+      id: sundialB,
+      slug: "sun-dial",
+      label: "Sun Dial",
+      type: "illustration",
+      aliases: ["kolaghan's clan"],
+      parent_ids: [],
+      child_ids: [],
+      taggings: [{ illustration_id: art30 }],
+    }),
+  ];
+  const withChanges = (
+    changes: Record<string, Record<string, unknown>>,
+    extraLines: string[] = [],
+  ) => [
+    ...artTagLines.map((line) => {
+      const id = (JSON.parse(line) as { id: string }).id;
+      return id in changes ? changedTagLine(id, changes[id]!) : line;
+    }),
+    ...extraLines,
+  ];
+  const initialLines = withChanges(
+    {
+      [tagIds.echoverse]: { taggings: [] },
+      [tagIds.echoverseArcavios]: { taggings: [] },
+      [tagIds.hexhavenLocation]: { taggings: [{ illustration_id: art30 }] },
+      [tagIds.doppelganger]: { taggings: [{ illustration_id: art30 }] },
+      [tagIds.zettaiRyoiki]: { taggings: [{ illustration_id: art30 }] },
+    },
+    sharedTags,
+  );
+  const fake = fakeScryfallTags({ art_tags: initialLines });
+  const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
+  try {
+    const first = await importTagFile({ kind: "art", db: database.db, client });
+    expect(first.status).toBe("succeeded");
+
+    await loadStock(database, [
+      { ...cheap, scryfallId: older, shopPrice: "0.50" },
+      { ...cheap, scryfallId: otherArt, shopPrice: "1.23" },
+    ]);
+
+    for (const q of [
+      "art:hexhaven",
+      "art:echoverse",
+      "art:Doppelgänger",
+      "art:doppel-ganger",
+      "art:絶対領域",
+      "art:kolaghans-clan",
+      "art:sundial",
+      "art:sun-dial",
+      "art:doppelganger art:hexhaven",
+    ]) {
+      const found = await search(database.db, { text: q, area: tulsaArea });
+      expect(found.ok && found.cards.map((c) => c.printing.scryfallId), q).toEqual([otherArt]);
+      const body = await open({ ...selection, q });
+      expect(body.offer, q).toMatchObject({
+        status: "unchanged",
+        currentPrice: "1.23",
+        matches: [{ scryfallId: otherArt }],
+        warnings: [],
+      });
+    }
+
+    fake.state.updatedAt = "2026-10-29T21:00:39.000+00:00";
+    fake.state.art_tags = withChanges(
+      {
+        [tagIds.echoverse]: { taggings: [] },
+        [tagIds.echoverseArcavios]: { child_ids: [], taggings: [] },
+        [tagIds.zircon]: { child_ids: [tagIds.hexhavenLocation], taggings: [] },
+        [tagIds.hexhavenLocation]: {
+          aliases: ["Strix-Campus!"],
+          parent_ids: [tagIds.zircon],
+          taggings: [{ illustration_id: art30 }],
+        },
+        [tagIds.doppelganger]: { taggings: [{ illustration_id: art30 }] },
+        [tagIds.zettaiRyoiki]: { taggings: [{ illustration_id: art30 }] },
+      },
+      sharedTags,
+    );
+    const second = await importTagFile({ kind: "art", db: database.db, client });
+    expect(second.status).toBe("succeeded");
+
+    const oldAliasSearch = await search(database.db, { text: "art:hexhaven", area: tulsaArea });
+    expect(oldAliasSearch).toMatchObject({
+      ok: false,
+      refusal: "all-ignored",
+      warnings: [{ reason: 'no art tag is named "hexhaven"' }],
+    });
+    const oldAliasReq = new Request(
+      `http://localhost/?${new URLSearchParams({ ...selection, ...area, q: "art:hexhaven" })}`,
+    );
+    const { response: oldAliasRes } = await answerCard(database.db, oldAliasReq, { cardKey });
+    expect(await oldAliasRes.json()).toMatchObject({
+      ok: false,
+      refusal: "search-refused",
+      search: { refusal: "all-ignored", warnings: [{ reason: 'no art tag is named "hexhaven"' }] },
+    });
+
+    for (const q of ["art:strix-campus", 'art:"Strix Campus"', "art:zircon"]) {
+      const found = await search(database.db, { text: q, area: tulsaArea });
+      expect(found.ok && found.cards.map((c) => c.printing.scryfallId), q).toEqual([otherArt]);
+      expect((await open({ ...selection, q })).offer, q).toMatchObject({
+        status: "unchanged",
+        currentPrice: "1.23",
+        matches: [{ scryfallId: otherArt }],
+      });
+    }
+
+    const oldParentSearch = await search(database.db, { text: "art:echoverse", area: tulsaArea });
+    expect(oldParentSearch.ok && oldParentSearch.cards).toEqual([]);
+    expect((await open({ ...selection, q: "art:echoverse" })).offer?.status).toBe("unavailable");
+  } finally {
+    await resetTags(database);
+  }
+});
+
+it("honours hidden tags in price checks, including hidden parents and shared names", async () => {
+  await resetTags(database);
+  const art30 = syntheticId(30);
+  const defaultArt = (JSON.parse(syntheticPrinting(2)) as { illustration_id: string })
+    .illustration_id;
+  const sundialA = "00000000-0000-4000-8000-000000000301";
+  const sundialB = "00000000-0000-4000-8000-000000000302";
+  const fake = fakeScryfallTags({
+    art_tags: [
+      ...artTagLines.map((line) => {
+        const id = (JSON.parse(line) as { id: string }).id;
+        if (id === tagIds.echoverse) return changedTagLine(id, { taggings: [] });
+        if (id === tagIds.echoverseArcavios) {
+          return changedTagLine(id, { taggings: [{ illustration_id: defaultArt }] });
+        }
+        if (id === tagIds.hexhavenLocation) {
+          return changedTagLine(id, { taggings: [{ illustration_id: art30 }] });
+        }
+        return line;
+      }),
+      JSON.stringify({
+        object: "tag",
+        id: sundialA,
+        slug: "sundial",
+        label: "sundial",
+        type: "illustration",
+        aliases: [],
+        parent_ids: [],
+        child_ids: [],
+        taggings: [{ illustration_id: defaultArt }],
+      }),
+      JSON.stringify({
+        object: "tag",
+        id: sundialB,
+        slug: "sun-dial",
+        label: "Sun Dial",
+        type: "illustration",
+        aliases: [],
+        parent_ids: [],
+        child_ids: [],
+        taggings: [{ illustration_id: art30 }],
+      }),
+    ],
+  });
+  const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
+  const checkOffer = async (q: string, hiddenTags: string[]) => {
+    const read = readsBefore(database.db, performance.now() + 5_000);
+    const prepared = await prepareSqlSearch(read, q, { area: tulsaArea, hiddenTags });
+    if (!prepared.ok) return prepared;
+    return readCardPage(
+      database.db,
+      { cardKey, printingId: printing },
+      {
+        area: tulsaArea,
+        cursor: null,
+        pageSize: 24,
+        now: new Date(),
+        offer: {
+          plans: offerPlansFor(database.db),
+          shop,
+          previousPrice: "1.23",
+          condition: prepared.pair ?? prepared.printing,
+          result: prepared.result,
+          extras: prepared.extras,
+          preference: prepared.preference,
+          warnings: prepared.warnings,
+        },
+      },
+    );
+  };
+  try {
+    expect((await importTagFile({ kind: "art", db: database.db, client })).status).toBe(
+      "succeeded",
+    );
+    await loadStock(database, [
+      { ...cheap, scryfallId: older, shopPrice: "0.50" },
+      { ...cheap, scryfallId: otherArt, shopPrice: "1.23" },
+    ]);
+
+    expect(await checkOffer("art:hexhaven", [tagIds.hexhavenLocation])).toMatchObject({
+      ok: false,
+      refusal: "all-ignored",
+      warnings: [{ reason: 'the art tag "hexhaven" is hidden' }],
+    });
+
+    const throughHiddenParent = await checkOffer("art:echoverse", [tagIds.echoverseArcavios]);
+    expect(throughHiddenParent).toMatchObject({
+      ok: true,
+      offer: {
+        status: "unchanged",
+        currentPrice: "1.23",
+        matches: [{ scryfallId: otherArt }],
+        warnings: [],
+      },
+    });
+
+    const oneSharedHidden = await checkOffer("art:sundial", [sundialA]);
+    expect(oneSharedHidden).toMatchObject({
+      ok: true,
+      offer: {
+        status: "unchanged",
+        currentPrice: "1.23",
+        matches: [{ scryfallId: otherArt }],
+        warnings: [],
+      },
+    });
+
+    expect(await checkOffer("art:sundial", [sundialA, sundialB])).toMatchObject({
+      ok: false,
+      refusal: "all-ignored",
+      warnings: [{ reason: 'the art tag "sundial" is hidden' }],
+    });
+  } finally {
+    await resetTags(database);
+  }
+});

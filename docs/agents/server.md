@@ -231,11 +231,11 @@ SQL
 BOX
 ```
 
-Start the source site on loopback with Postgres alone. Use the [public client](../../.agents/skills/verify-localcardboard/features/card-trip.md) once the site is ready. The source can import stock. The recovered site's rights cover reads, click inserts and [publication](database.md#publish-pending-imports).
+Start the source site on loopback with Postgres alone and `LCB_DB_IDLE_CONNECTIONS=keep` ([decision 169](../adr/0169-keep-idle-server-connections-open.md)). Use the [public client](../../.agents/skills/verify-localcardboard/features/card-trip.md) once the site is ready. The source can import stock. The recovered site's rights cover reads, click inserts and [publication](database.md#publish-pending-imports).
 
 ```bash
 $B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout \
-  -E NODE_ENV=production -E DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
+  -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
   /usr/local/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1'
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
