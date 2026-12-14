@@ -63,6 +63,8 @@ sections! {
         p_card: u32 = "p.card",
         p_oracle_null: u8 = "p.oracle_null",
         p_name: i32 = "p.name",
+        image_off: u32 = "image.off",
+        image_bytes: u8 = "image.bytes",
         p_name_rank: u32 = "p.name_rank",
         p_set_code: i32 = "p.set_code",
         p_own_set: i32 = "p.own_set",

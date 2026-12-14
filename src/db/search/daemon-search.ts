@@ -10,6 +10,7 @@ import {
 } from "@/db/fold";
 import type { Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
+import { shownImages } from "@/db/shown-printings";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
 import { readDate } from "@/lib/search/dates";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
@@ -182,7 +183,12 @@ class Query {
       for (const [k, miles] of reply.areaShops as [number, number | null][]) {
         if (miles !== null) distance[k] = miles;
       }
-      const cards = (reply.rows as Row[]).map((row) => cardOf(row, slug, name, distance));
+      const rows = reply.rows as Row[];
+      const { images } = reply;
+      if (!Array.isArray(images) || images.length !== rows.length) {
+        throw new Error("the search daemon sent a page without printing images");
+      }
+      const cards = rows.map((row, i) => cardOf(row, images[i], slug, name, distance));
       const total = reply.total as number;
       const leftOut = reply.leftOut as number;
       const names = reply.dym as string[] | null | undefined;
@@ -706,7 +712,13 @@ function aNumber(term: Term) {
 
 type Row = (string | number | null)[];
 
-function cardOf(row: Row, slug: string[], name: string[], distance: Float64Array): SearchCard {
+function cardOf(
+  row: Row,
+  picture: string | null,
+  slug: string[],
+  name: string[],
+  distance: Float64Array,
+): SearchCard {
   const shops: SearchCard["shops"] = [];
   for (let z = 8; z < row.length; z += 2) {
     const k = row[z] as number;
@@ -729,6 +741,7 @@ function cardOf(row: Row, slug: string[], name: string[], distance: Float64Array
       setCode: row[4] as string,
       collectorNumber: row[5] as string,
       releasedAt: row[6] as string,
+      images: picture === null ? null : shownImages(JSON.parse(picture)),
     },
     inStock: row[7] === 1,
     shops,

@@ -78,6 +78,7 @@ const daemonFiles = new Set([
   ...daemonTests,
   "data/hidden-tags.json",
   "data/land-lists.json",
+  "test/fixtures/scryfall/default-cards.jsonl",
   "test/fixtures/suggest-cards.jsonl",
   "test/fixtures/suggest-sets.jsonl",
   "src/lib/land-list-file.ts",

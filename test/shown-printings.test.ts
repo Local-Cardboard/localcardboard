@@ -53,6 +53,11 @@ describe("shown printings", () => {
 
   it("carry the printing's display fields, and its card's key: its oracle ID", async () => {
     const bolt = { cardKey: BOLT_ORACLE_ID, oracleId: BOLT_ORACLE_ID, name: "Lightning Bolt" };
+    const picture = (grid: string) => ({
+      face: 0,
+      name: bolt.name,
+      urls: expect.objectContaining({ grid }),
+    });
     expect(await Promise.all([BOLT_M11, BOLT_LEA].map(shown))).toEqual([
       {
         ...bolt,
@@ -61,6 +66,7 @@ describe("shown printings", () => {
           setCode: "m11",
           collectorNumber: "149",
           releasedAt: "2010-07-16",
+          images: [picture(`https://cards.scryfall.io/grid/front/e/7/${BOLT_M11}.webp?1783941805`)],
         },
       },
       {
@@ -70,6 +76,7 @@ describe("shown printings", () => {
           setCode: "lea",
           collectorNumber: "161",
           releasedAt: "1993-08-05",
+          images: [picture(`https://cards.scryfall.io/grid/front/d/5/${BOLT_LEA}.webp?1783948684`)],
         },
       },
     ]);

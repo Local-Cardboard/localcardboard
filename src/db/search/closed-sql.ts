@@ -16,7 +16,7 @@ import {
   tag,
   tagging,
 } from "@/db/schema";
-import { cardKey, isShown } from "@/db/shown-printings";
+import { cardKey, printingImagesJson, isShown } from "@/db/shown-printings";
 import { snapshotShopsQuery } from "@/db/shops";
 import { snapshotStockLinesQuery } from "@/db/stock";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
@@ -119,6 +119,7 @@ const printingRows = sql`(SELECT ${onePrinting} FROM ${cardPrinting}
 const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.oracleId} IS NULL AS oracle_null, ${cardKey} AS card, (${isShown}) IS TRUE AS shown,
   ${cardPrinting.name} AS name,
+  ${printingImagesJson}::text AS printing_images,
   ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id,
   ${cardPrinting.collectorNumber} AS collector_number,
   ${day(sql`${cardPrinting.releasedAt}`)} AS released_day,

@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, bail};
 
-pub const MAGIC: &[u8; 8] = b"LCBNAT04";
-pub const VERSION: u32 = 4;
+pub const MAGIC: &[u8; 8] = b"LCBNAT05";
+pub const VERSION: u32 = 5;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 const ALIGN: u64 = 64;
@@ -286,7 +286,7 @@ pub fn write_atomically(
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
     if head.len() < HEADER_LEN || &head[..8] != MAGIC {
-        bail!("not an LCBNAT04 snapshot");
+        bail!("not an LCBNAT05 snapshot");
     }
     let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
     let crc = u32::from_le_bytes(head[12..16].try_into().unwrap());
@@ -488,11 +488,11 @@ mod tests {
             Snapshot::open(&out).is_err(),
             "a damaged directory was read"
         );
-        file.write_all_at(b"LCBNAT03", 0).unwrap();
+        file.write_all_at(b"LCBNAT04", 0).unwrap();
         let error = Snapshot::open(&out)
             .err()
-            .expect("a version 3 snapshot was read");
-        assert_eq!(error.0, "not an LCBNAT04 snapshot");
+            .expect("a version 4 snapshot was read");
+        assert_eq!(error.0, "not an LCBNAT05 snapshot");
     }
 
     fn header(directory: &Value) -> Vec<u8> {

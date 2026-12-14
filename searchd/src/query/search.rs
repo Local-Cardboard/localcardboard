@@ -660,7 +660,16 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         out.push(b']');
     }
     out.push(b']');
-    out.extend_from_slice(b",\"areaShops\":[");
+    out.extend_from_slice(b",\"images\":[");
+    for (x, key) in page_rows.iter().enumerate() {
+        if x > 0 {
+            out.push(b',');
+        }
+        let i = key.i;
+        let image = &c.image_bytes[c.image_off[i] as usize..c.image_off[i + 1] as usize];
+        json_out::str_or_null(out, (!image.is_empty()).then_some(image));
+    }
+    out.extend_from_slice(b"],\"areaShops\":[");
     for (z, k) in (0..shops).filter(|&k| area.inside[k]).enumerate() {
         if z > 0 {
             out.push(b',');
