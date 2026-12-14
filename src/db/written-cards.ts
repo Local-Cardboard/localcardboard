@@ -116,7 +116,8 @@ function lookupsOf(entries: readonly WrittenEntry[]): (Lookup & { places: number
 
 export function writtenCards(entries: readonly WrittenEntry[]): SQL {
   const written = JSON.stringify(lookupsOf(entries));
-  return sql`WITH set_alias AS MATERIALIZED (${setAliases}),
+  return sql`WITH short_flavor AS MATERIALIZED (${shortFlavors}),
+    set_alias AS MATERIALIZED (${setAliases}),
     looked_up AS MATERIALIZED (SELECT entry.places, ${countedCardKey} AS card_key,
       to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
       shown_card.name AS shown_name, to_jsonb(by_number)::text AS by_number,
@@ -132,6 +133,7 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
     LEFT JOIN LATERAL (${entrySets}) AS entry_set ON true
     LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
     LEFT JOIN LATERAL (${byName}) AS by_name ON true
+    LEFT JOIN LATERAL (${shortFlavorMatch}) AS short_flavor_match ON true
     LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
     LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true)
     SELECT place, card_key, by_id, by_digital, shown_name, by_number, by_name,
@@ -322,10 +324,44 @@ const unanswered = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
   AND by_number.card_key IS NULL`;
 const byName = cardsNamed(sql`entry.name`, cardNames, unanswered);
 
+// The folded flavour-name trigram index needs three ASCII letters or digits.
+// Shorter names, such as Japanese or Cyrillic, compute exact short flavour names once
+// per statement and only when a lookup needs them. A whole name that already holds
+// three lowercase ASCII letters or digits keeps them when matched, so it is never short
+// and is left out before the costly fold.
+const shortFlavors = sql`WITH flavored AS MATERIALIZED (
+    SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${flavorName.whole} AS whole
+    FROM ${cardPrinting}
+    WHERE ${flavorName.present} AND ${isShown}
+  )
+  SELECT flavored.scryfall_id, matched.name
+  FROM flavored
+  CROSS JOIN LATERAL unnest(
+    CASE
+      WHEN NOT ${hasOnlyWholeName(sql`flavored.whole`)}
+        THEN ${exactNamesOf({ name: sql`flavored.whole` })}
+      WHEN length(${onlyAsciiLettersAndDigits(sql`flavored.whole`)}) < 3
+        THEN ARRAY[${nameAsMatched(sql`flavored.whole`)}]
+      ELSE ARRAY[]::text[]
+    END
+  ) AS matched(name)
+  WHERE length(${onlyAsciiLettersAndDigits(sql`matched.name`)}) < 3`;
+
+const needsFlavorName = sql`${unanswered} AND by_name.cards IS NULL AND entry.name IS NOT NULL`;
+const hasThreeAsciiLettersOrDigits = sql`length(${matchedLetters}) >= 3`;
+const shortFlavorMatch = sql`SELECT array_agg(scryfall_id) AS ids
+  FROM short_flavor
+  WHERE ${needsFlavorName} AND length(${matchedLetters}) < 3 AND name = entry.name`;
+const longFlavorPattern = sql`CASE WHEN ${hasThreeAsciiLettersOrDigits}
+  THEN '%' || ${matchedLetters} || '%' END`;
+
 const byFlavorName = cardsNamed(
   sql`entry.name`,
   { names: flavorNames, whole: flavorName.whole },
-  sql`${unanswered} AND by_name.cards IS NULL AND ${flavorName.present} AND ${inFlavorNameIndex}`,
+  sql`${needsFlavorName}
+    AND (${hasThreeAsciiLettersOrDigits} OR short_flavor_match.ids IS NOT NULL)
+    AND ((${flavorName.present} AND ${flavorName.folded} LIKE ${longFlavorPattern})
+      OR ${cardPrinting.scryfallId} = ANY(short_flavor_match.ids))`,
 );
 
 // A name with A- that no card or flavour name has: A-Town is a paper card's (unk RL01e).
