@@ -1,6 +1,7 @@
 pub mod decimal;
 pub mod eval;
 pub mod matcher;
+pub mod name_index;
 pub mod ops;
 pub mod search;
 pub mod similarity;

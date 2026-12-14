@@ -13,7 +13,7 @@ use crate::loaded::Marks;
 
 const WORDS_A_LOOK: usize = 64;
 
-fn each(
+pub(super) fn each(
     words: usize,
     deadline: Instant,
     dom: &[u64],
@@ -347,6 +347,50 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     seen
 }
 
+pub(super) fn name_plain_scan(
+    q: &mut Q,
+    folded: &[u8],
+    matched: &[u8],
+    trigram: bool,
+    more: bool,
+    dom: &[u64],
+) -> Res<Tri> {
+    let c = q.c;
+    let s = q.strings();
+    let mut nf = vec![0; s.div_ceil(64)];
+    mark_into(&mut nf, c.p_folded_name, dom);
+    mark_into(&mut nf, c.p_flavor_folded, dom);
+    let vf = holding(q, &nf, folded)?;
+    let vm = if more {
+        let mut nm = vec![0; s.div_ceil(64)];
+        mark_into(&mut nm, c.p_name_matched, dom);
+        mark_into(&mut nm, c.p_flavor_whole_matched, dom);
+        holding(q, &nm, matched)?
+    } else {
+        Vec::new()
+    };
+    each(q.w, q.clock.deadline(), dom, |i| {
+        let in_name = of_id(c.p_folded_name[i], |id| get(&vf, id));
+        let in_flavor = of_id(c.p_flavor_folded[i], |id| get(&vf, id));
+        let (name_more, flavor_more) = if more {
+            (
+                of_id(c.p_name_matched[i], |id| get(&vm, id)),
+                of_id(c.p_flavor_whole_matched[i], |id| get(&vm, id)),
+            )
+        } else {
+            (T, T)
+        };
+        Ok(super::name_index::plain_tri(
+            c.p_flavor_present[i],
+            trigram,
+            in_name,
+            in_flavor,
+            name_more,
+            flavor_more,
+        ))
+    })
+}
+
 pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
     let c = q.c;
     let w = q.w;
@@ -429,43 +473,18 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
         }
         Op::NamePlain {
             folded,
+            trigram,
+            more,
+            ..
+        } if super::name_index::fits(q, folded, *more, dom) => {
+            super::name_index::plain(q, folded, *trigram, dom)?
+        }
+        Op::NamePlain {
+            folded,
             matched,
             trigram,
             more,
-        } => {
-            let s = q.strings();
-            let mut nf = vec![0; s.div_ceil(64)];
-            mark_into(&mut nf, c.p_folded_name, dom);
-            mark_into(&mut nf, c.p_flavor_folded, dom);
-            let vf = holding(q, &nf, folded)?;
-            let vm = if *more {
-                let mut nm = vec![0; s.div_ceil(64)];
-                mark_into(&mut nm, c.p_name_matched, dom);
-                mark_into(&mut nm, c.p_flavor_whole_matched, dom);
-                holding(q, &nm, matched)?
-            } else {
-                Vec::new()
-            };
-            each(w, end, dom, |i| {
-                let in_name = of_id(c.p_folded_name[i], |id| get(&vf, id));
-                let (mut name_matches, mut test) = (in_name, T);
-                if *more {
-                    name_matches = and3(in_name, of_id(c.p_name_matched[i], |id| get(&vm, id)));
-                    test = of_id(c.p_flavor_whole_matched[i], |id| get(&vm, id));
-                }
-                let mut in_flavor = and3(
-                    and3(
-                        c.p_flavor_present[i],
-                        of_id(c.p_flavor_folded[i], |id| get(&vf, id)),
-                    ),
-                    test,
-                );
-                if !trigram && in_flavor == NUL {
-                    in_flavor = F;
-                }
-                Ok(or3(name_matches, in_flavor))
-            })?
-        }
+        } => name_plain_scan(q, folded, matched, *trigram, *more, dom)?,
         Op::StrCol { col, at, m } => {
             let loaded = q.loaded;
             let val = if broad(q, dom) {
