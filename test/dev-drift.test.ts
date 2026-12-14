@@ -161,7 +161,7 @@ it("reports other checks when the database setting is invalid without printing i
   expect(out).toContain("Build: STALE");
 });
 
-describe.runIf(hasRealPostgres)("drift against the worker database", () => {
+describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 30_000 }, () => {
   let database: TestDatabase;
   beforeAll(async () => {
     database = await openTestDatabase();

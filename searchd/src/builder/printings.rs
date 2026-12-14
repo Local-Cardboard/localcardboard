@@ -144,6 +144,7 @@ pub fn read_printings(
     c.bits_extra = vec![0; words];
     c.bits_also_a = vec![0; words];
     c.p_illus_off.push(0);
+    c.image_off.push(0);
     let mut at = None;
     db::stream(
         transaction,
@@ -152,7 +153,7 @@ pub fn read_printings(
         PRINTING_BATCH,
         |row| {
             db::named_columns! { at in row =>
-                sid oracle_null card shown name set_code set_id collector_number released_day
+                sid oracle_null card shown name printing_images set_code set_id collector_number released_day
                 spoiled_day year lang promo rarity edhrec penny rarity_place is_default ub price
                 price_nonfoil price_foil price_etched mv1 power toughness colour_place art_key
                 extra type_line f_oracle f_full f_tilde f_tilde_full f_flavor front_flavor layout
@@ -194,6 +195,13 @@ pub fn read_printings(
                 set_bit(&mut c.bits_shown, i);
             }
             c.p_name.push(strings.opt(text(name)?));
+            if let Some(image) = text(printing_images)? {
+                c.image_bytes.extend_from_slice(image.as_bytes());
+            }
+            let Ok(end) = u32::try_from(c.image_bytes.len()) else {
+                bail!("printing images exceed the 32-bit snapshot offset");
+            };
+            c.image_off.push(end);
             let code = text(set_code)?;
             c.p_set_code.push(strings.opt(code));
             let own_set = match db::get::<Option<Uuid>>(row, set_id)? {

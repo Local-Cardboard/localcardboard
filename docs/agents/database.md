@@ -57,6 +57,8 @@ Each build gets a private directory beside the snapshot. Leave the destination l
 
 ### Build a snapshot directly
 
+Search pictures require snapshot format `LCBNAT05`. When upgrading from `LCBNAT04`, rebuild the daemon with `npm run searchd:build`. Follow the first build steps below for a full snapshot and restart each reader with the new binary. A stock refresh keeps the old card data. Until the new snapshot is published, the updated site sends searches to Postgres or returns 503 with fallback off.
+
 For the first build, run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. Start the daemon with that file and run the publisher above. A direct build alone cannot confirm which revision it read. After a restore, rebuild and publish before serving traffic.
 
 Direct SQL edits bypass the import record. On a verification copy, rebuild after those edits. The helper marks a revision pending and runs the publisher once. A stock request preserves any pending full build. A missing or mismatched generation also requires a full build.

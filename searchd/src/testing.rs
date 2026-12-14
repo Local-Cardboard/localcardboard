@@ -87,6 +87,7 @@ pub fn empty_sections() -> (CardSections, StockSections) {
         p_illus_off: one(),
         illus_print_off: one(),
         cn_off: one(),
+        image_off: one(),
         tag_name_off: one(),
         tag_child_off: one(),
         tag_card_off: one(),

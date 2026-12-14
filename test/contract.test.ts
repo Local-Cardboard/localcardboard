@@ -16,10 +16,11 @@ import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { BUSY_SECONDS, REFUSAL_STATUS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { contractTypes, PUBLISHED } from "@/tools/contract-types";
+import type { CardFound, SearchFound } from "../docs/api/contract";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
-import { importSnapshot, setListLines, testShops } from "./search-fixtures";
+import { ids, line as printingLine, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
+import { importSnapshot, printingId, searchLine, setListLines, testShops } from "./search-fixtures";
 
 type Route = keyof typeof RESPONSES;
 
@@ -132,7 +133,18 @@ describe("real replies on development stock", () => {
       sets: setListLines,
       printings: [
         syntheticPrinting(1, { released_at: "2024-01-01" }),
-        syntheticPrinting(2, { released_at: "2022-01-01" }),
+        syntheticPrinting(2, { released_at: "2022-01-01", image_uris: null }),
+        syntheticPrinting(3, {
+          name: "Wrong Bolt",
+          oracle_id: syntheticId(33),
+          image_uris: {
+            thumb: "https://cards.scryfall.io/thumb.webp",
+            grid: "https://cards.scryfall.io.example.org/grid.webp",
+            display: "https://cards.scryfall.io/display.webp",
+          },
+        }),
+        printingLine(ids.transform),
+        searchLine("Fire // Ice", "dmr"),
       ],
     });
     await resetShops(database);
@@ -197,6 +209,45 @@ describe("real replies on development stock", () => {
         }),
       ),
     ),
+  });
+
+  async function findPrintings(text: string) {
+    const search = await reply<SearchFound>(
+      "GET /api/search",
+      await answerSearch(database.db, get(`search?q=${encodeURIComponent(text)}`)),
+    );
+    return search.cards.map(({ printing }) => printing);
+  }
+
+  it("gives the pictured printing's images in face order, even on a back name match", async () => {
+    const shared = printingId("Fire // Ice", "dmr");
+    for (const [text, id, faces] of [
+      ['!"Lightning Bolt" set:m11', first, ["Lightning Bolt"]],
+      [
+        "insectile aberration set:isd",
+        ids.transform,
+        ["Delver of Secrets", "Insectile Aberration"],
+      ],
+      ['!"Fire // Ice" set:dmr', shared, ["Fire // Ice"]],
+    ] as const) {
+      const results = await findPrintings(`${text} include:unstocked`);
+      const card = await reply<CardFound>(
+        "GET /api/printings/{printingId}",
+        await answerCard(database.db, get(`printings/${id}`), { printingId: id }),
+      );
+      expect(results).toMatchObject([
+        { scryfallId: id, images: faces.map((name, face) => ({ face, name })) },
+      ]);
+      expect(results[0]!.images).toEqual(card.printing.images);
+    }
+  });
+
+  it("keeps a missing or off-host picture null beside a pictured printing", async () => {
+    const results = await findPrintings("bolt unique:prints include:unstocked");
+    const pictures = new Map(results.map(({ scryfallId, images }) => [scryfallId, images]));
+    expect(pictures.get(first)).toHaveLength(1);
+    expect(pictures.get(second)).toBeNull();
+    expect(pictures.get(syntheticId(3))).toBeNull();
   });
 
   it("marks every made-up line and shop, and leaves the key off a shop's real stock", async () => {

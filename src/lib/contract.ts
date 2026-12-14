@@ -377,7 +377,15 @@ const searchCard = named(
     oracleId: scryfallId.nullable(),
     name: z.string(),
     printing: z
-      .strictObject({ ...printingRef, releasedAt: calendarDate })
+      .strictObject({
+        ...printingRef,
+        releasedAt: calendarDate,
+        images: z
+          .array(cardImage)
+          .min(1)
+          .nullable()
+          .describe("Each distinct picture once, in face order. Null when none is available."),
+      })
       .describe("The pictured printing. Open it with /api/printings/{scryfallId}."),
     inStock: z.boolean(),
     shops: z.array(searchShop),

@@ -502,6 +502,7 @@ mod tests {
         card.p_card = vec![0; n];
         card.p_oracle_null = vec![0; n];
         card.p_name = vec![-1; n];
+        card.image_off = vec![0; n + 1];
         card.p_name_rank = vec![0; n];
         card.p_set_code = vec![-1; n];
         card.p_own_set = vec![-1; n];

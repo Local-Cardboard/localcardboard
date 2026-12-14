@@ -78,8 +78,11 @@ DaemonCall: cardsAnswerReads	src/db/search/suggest.ts	answerReadsFrom(daemon.ran
 DaemonCall: rank names	src/db/search/daemon-client.ts	{ op: "suggest", ...query, every }, deadline, reserveFallback, generation,
 FallbackPolicy: search	src/app/api/search/route.ts	answerOrRefuse(() => answerSearch(getDb("search"), request))
 FallbackPolicy: suggestions	src/app/api/suggest/route.ts	answerOrRefuse(() => answerSuggest(getDb("suggest"), request))
-FallbackPolicy: refuse both routes	src/app/api/daemon-failure.ts	return await answer(); } catch (error) { if (error instanceof DaemonUnavailable) return refusal("search daemon unavailable");
-FallbackPolicy: refusal response	src/app/api/daemon-failure.ts	Response.json({ error }, { status: 503, headers: { "Cache-Control": "no-store" } })
+FallbackPolicy: refuse both routes	src/app/api/daemon-failure.ts	return await answer(); } catch (error) { if (error instanceof DaemonUnavailable) return unavailable("The search daemon is unavailable");
+FallbackPolicy: refusal kind	src/app/api/daemon-failure.ts	const unavailable = (what: string) => refuse({ refusal: "unavailable",
+FallbackPolicy: refusal status	src/lib/refusal.ts	unavailable: 503,
+FallbackPolicy: refusal headers	src/lib/refusal.ts	const headers = new Headers({ "Cache-Control": "no-store" });
+FallbackPolicy: refusal response	src/lib/refusal.ts	const status = REFUSAL_STATUS[body.refusal]; return { response: Response.json({ ok: false, ...body }, { status, headers }), late };
 SaveImport: columns used by the trigger	src/db/schema.ts	searchRevision: bigint("search_revision", { mode: "bigint" }), publishedAt: timestamp("published_at", { withTimezone: true }),
 VerifiedRevision: database bounds	src/db/schema.ts	sql`${table.publishedRevision} BETWEEN 0 AND ${table.revision}`
 FallbackPolicy: valid settings	src/lib/env.ts	const SEARCH_FALLBACKS = ["postgres", "off"] as const;

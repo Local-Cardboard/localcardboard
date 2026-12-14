@@ -1,11 +1,5 @@
 import { sql } from "drizzle-orm";
-import type {
-  CardImage,
-  CardResponse,
-  PrintingShop,
-  PrintingSummary,
-  StockCoverage,
-} from "@/lib/contract";
+import type { CardResponse, PrintingShop, PrintingSummary, StockCoverage } from "@/lib/contract";
 import { openAt, type StoredSchedule } from "@/lib/schedule";
 import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-details";
 import { offerMatches, readOffer, type MatchRow, type OfferSelection } from "./card-offer";
@@ -16,7 +10,7 @@ import type { Db } from "./query";
 import { cardPrinting, shop } from "./schema";
 import { defaultPickOrderAt, representativeColumns } from "./search/representative";
 import { countedShops, readFoundShop } from "./shops";
-import { cardKey, isOfCard, isShown } from "./shown-printings";
+import { cardKey, isCardImage, isOfCard, isShown, isShownImage } from "./shown-printings";
 import {
   cardStockRows,
   stockedPrintings,
@@ -87,12 +81,6 @@ function shopsWithCopies({ schedules, lines }: PageRow, now: Date): PrintingShop
   }
   return [...shops.values()];
 }
-
-function isCardImage(url: string | null): boolean {
-  return url !== null && url.startsWith("https://cards.scryfall.io/");
-}
-
-const isShownImage = ({ urls }: CardImage) => Object.values(urls).every(isCardImage);
 
 export const NOT_FOUND = {
   ok: false,
