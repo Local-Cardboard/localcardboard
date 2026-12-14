@@ -59,6 +59,8 @@ export interface SearchCard {
     setCode: string;
     collectorNumber: string;
     releasedAt: CalendarDate;
+    /** Each distinct picture once, in face order. Null when none is available. */
+    images: CardImage[] | null;
   };
   inStock: boolean;
   shops: SearchShop[];
@@ -66,6 +68,21 @@ export interface SearchCard {
 
 /** A calendar date as YYYY-MM-DD. */
 export type CalendarDate = string;
+
+/** One distinct WebP picture of a printing, in three sizes. Show it unaltered with the artist and copyright visible. */
+export interface CardImage {
+  /** Zero-based index of the first face this picture shows. */
+  face: number;
+  name: string;
+  urls: {
+    thumb: UrlReference;
+    grid: UrlReference;
+    display: UrlReference;
+  };
+}
+
+/** An absolute URL or a path. Resolve it against the URL of the reply that carried it: new URL(reference, replyUrl). */
+export type UrlReference = string;
 
 export interface SearchShop {
   slug: string;
@@ -218,21 +235,6 @@ export interface CardFound {
 }
 
 export type Finish = "nonfoil" | "foil" | "etched";
-
-/** One distinct WebP picture of a printing, in three sizes. Show it unaltered with the artist and copyright visible. */
-export interface CardImage {
-  /** Zero-based index of the first face this picture shows. */
-  face: number;
-  name: string;
-  urls: {
-    thumb: UrlReference;
-    grid: UrlReference;
-    display: UrlReference;
-  };
-}
-
-/** An absolute URL or a path. Resolve it against the URL of the reply that carried it: new URL(reference, replyUrl). */
-export type UrlReference = string;
 
 export interface PrintingShop {
   slug: string;

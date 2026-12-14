@@ -50,7 +50,7 @@ import {
   type Session,
 } from "./search-daemon-fixture";
 import { editedLine, loadStock, suggestCardLines, tulsaArea } from "./search-fixtures";
-import { syntheticId } from "./scryfall-fixtures";
+import { ids, line, syntheticId } from "./scryfall-fixtures";
 
 const daemonAvailability = daemonTestGate("test/search-daemon.test.ts");
 
@@ -348,6 +348,19 @@ describe("with a daemon that takes requests and never answers", () => {
     });
   });
 
+  it("uses Postgres when a previous daemon returns a page without images", async () => {
+    const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/without printing images/);
+      },
+      { search: { areaShops: [], rows: [], total: 0, leftOut: 0 } },
+    );
+  });
+
   it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     await withSilentDaemon(undefined, async () => {
@@ -500,6 +513,17 @@ describe.skipIf(daemonAvailability.skip)(
   "with a daemon serving a snapshot of the test database",
   () => {
     let running: RunningDaemon;
+
+    function rebuild() {
+      return runSnapshot([
+        "--binary",
+        running.binary,
+        "--out",
+        running.snapshot,
+        "--socket",
+        running.socket,
+      ]);
+    }
 
     beforeAll(async () => {
       running = await startSearchDaemon(daemonAvailability.requireBinary(), "lcb-search-daemon-");
@@ -820,6 +844,42 @@ describe.skipIf(daemonAvailability.skip)(
       },
     );
 
+    it("keeps both pictures with their snapshot until a full build replaces it", async () => {
+      const read = () =>
+        search(database.db, { text: "insectile aberration set:isd include:unstocked" });
+      const before = await read();
+      expect(before).toMatchObject({
+        cards: [{ printing: { scryfallId: ids.transform, images: null } }],
+      });
+      const [original] = await database.rows<{ data: string }>(sql`
+        SELECT data::text FROM card_printing WHERE scryfall_id = ${ids.transform}`);
+      const replace = (data: string) =>
+        database.db.execute(sql`
+          UPDATE card_printing SET data = ${data}::text::jsonb WHERE scryfall_id = ${ids.transform}`);
+      try {
+        await replace(line(ids.transform));
+        const changed = await fromPostgres(read);
+        const images = [
+          { face: 0, name: "Delver of Secrets" },
+          { face: 1, name: "Insectile Aberration" },
+        ];
+        expect(changed).toMatchObject({ cards: [{ printing: { images } }] });
+        expect(await read()).toEqual(before);
+        expect(rebuild()).toBe(0);
+        await verified(database, running.checkedGeneration());
+        expect(await read()).toEqual(changed);
+        await database.db.execute(sql`
+          UPDATE card_printing SET data = data #- '{card_faces,0,image_uris}'
+          WHERE scryfall_id = ${ids.transform}`);
+        expect(await fromPostgres(read)).toMatchObject({
+          cards: [{ printing: { images: [images[1]] } }],
+        });
+      } finally {
+        await replace(original!.data);
+        expect(rebuild()).toBe(0);
+      }
+    }, 30_000);
+
     it("sees new stock once update-stock tells it", async () => {
       const update = [
         "--binary",
@@ -1022,18 +1082,10 @@ describe.skipIf(daemonAvailability.skip)(
         }),
       );
       const { generation: before } = await running.ask({ op: "ping" });
-      const rebuild = [
-        "--binary",
-        running.binary,
-        "--out",
-        running.snapshot,
-        "--socket",
-        running.socket,
-      ];
       await suggest(database.db, "sol ring");
       try {
         await importDaemonCards(database, wyrms);
-        expect(runSnapshot(rebuild)).toBe(0);
+        expect(rebuild()).toBe(0);
         await verified(database, running.checkedGeneration());
         expect((await running.ask({ op: "ping" })).generation).not.toBe(before);
         for (const text of ["sol ring", "sol r", "sol wyrm 42", "wyrm", "sol wrym 5", "ol"]) {
@@ -1046,7 +1098,7 @@ describe.skipIf(daemonAvailability.skip)(
         try {
           await importDaemonCards(database);
         } finally {
-          runSnapshot(rebuild);
+          rebuild();
         }
       }
     }, 30_000);

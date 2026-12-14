@@ -1,4 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import type { CardImage } from "@/lib/contract";
 import { jsonObject } from "./query";
 import { cardPrinting } from "./schema";
 
@@ -30,8 +31,40 @@ export interface ShownPrinting {
   cardKey: string;
   oracleId: string | null;
   name: string;
-  printing: { scryfallId: string; setCode: string; collectorNumber: string; releasedAt: string };
+  printing: {
+    scryfallId: string;
+    setCode: string;
+    collectorNumber: string;
+    releasedAt: string;
+    images: CardImage[] | null;
+  };
 }
+
+export function isCardImage(url: string | null): boolean {
+  return typeof url === "string" && url.startsWith("https://cards.scryfall.io/");
+}
+
+export const isShownImage = ({ urls }: CardImage) => Object.values(urls).every(isCardImage);
+
+export function shownImages(images: CardImage[] | null): CardImage[] | null {
+  const shown = images?.filter(isShownImage);
+  return shown?.length ? shown : null;
+}
+
+export const printingImagesJson = sql`(
+  SELECT json_agg(json_build_object(
+    'face', position - 1,
+    'name', COALESCE(NULLIF(part->>'name', ''), ${cardPrinting.name}),
+    'urls', json_build_object('thumb', uris->'thumb', 'grid', uris->'grid', 'display', uris->'display')
+  ) ORDER BY position)
+  FROM jsonb_array_elements(CASE
+    WHEN ${cardPrinting.data} #>> '{image_uris,grid}' IS NOT NULL
+      THEN jsonb_build_array(jsonb_build_object('image_uris', ${cardPrinting.data}->'image_uris'))
+    ELSE NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb)
+  END) WITH ORDINALITY AS pictures(part, position)
+  CROSS JOIN LATERAL (SELECT part->'image_uris' AS uris OFFSET 0) links
+  WHERE uris->>'grid' IS NOT NULL
+)`;
 
 type Lookups<T> = { [K in keyof T]-?: T[K] extends object ? Lookups<T[K]> : SQL };
 
@@ -44,6 +77,7 @@ const SHOWN_FIELDS: Lookups<ShownPrinting> = {
     setCode: sql`${cardPrinting.setCode}`,
     collectorNumber: sql`${cardPrinting.collectorNumber}`,
     releasedAt: sql`${cardPrinting.releasedAt}::text`,
+    images: printingImagesJson,
   },
 };
 
@@ -57,5 +91,7 @@ export function shownPrintingJson(printingId: SQL): SQL {
 }
 
 export function readShownPrinting(json: string): ShownPrinting {
-  return JSON.parse(json) as ShownPrinting;
+  const shown: ShownPrinting = JSON.parse(json);
+  shown.printing.images = shownImages(shown.printing.images);
+  return shown;
 }
