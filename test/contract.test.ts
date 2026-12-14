@@ -46,7 +46,11 @@ describe("the published contract", () => {
       };
       writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions }));
       const tsc = spawnSync(resolve("node_modules/.bin/tsc"), ["-p", folder], { encoding: "utf8" });
-      expect(tsc.stdout + tsc.stderr).toBe("");
+      expect({ output: tsc.stdout + tsc.stderr, status: tsc.status, error: tsc.error }).toEqual({
+        output: "",
+        status: 0,
+        error: undefined,
+      });
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
