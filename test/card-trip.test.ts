@@ -353,27 +353,36 @@ it.each([
   const send = fetch;
   let searches = 0;
   const dropFirst = first === "a dropped connection";
+  let reached!: () => void;
+  const searching = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
   vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
     if (new URL(url).pathname !== "/api/search") return send(url, init);
+    // The earlier steps read the database against real deadlines. Only the wait is faked.
+    if (++searches === 1) {
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      reached();
+    }
     // Every later search fails in turn, so a third send would show up in the count.
-    if ((++searches % 2 === 1) === dropFirst) throw disconnected();
+    if ((searches % 2 === 1) === dropFirst) throw disconnected();
     return busy();
   });
-  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  const trip = cardTrip(site, shop).then(
+    (result) => ({ result }),
+    (error: unknown) => ({ error }),
+  );
   try {
-    const trip = cardTrip(site, shop).then(
-      (result) => ({ result }),
-      (error: unknown) => ({ error }),
-    );
+    await Promise.race([searching, trip]);
     await vi.advanceTimersByTimeAsync(10_000);
-    const outcome = await trip;
-    if (dropFirst) {
-      expect(outcome).toMatchObject({ result: { step: "search", refusal: "busy" } });
-    } else {
-      expect(outcome).toMatchObject({ error: { message: "fetch failed" } });
-    }
   } finally {
     vi.useRealTimers();
+  }
+  const outcome = await trip;
+  if (dropFirst) {
+    expect(outcome).toMatchObject({ result: { step: "search", refusal: "busy" } });
+  } else {
+    expect(outcome).toMatchObject({ error: { message: "fetch failed" } });
   }
   expect(searches).toBe(2);
   expect(await clicks()).toEqual([]);
