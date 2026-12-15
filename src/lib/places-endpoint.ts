@@ -7,12 +7,13 @@ import type { Answer } from "./request-log";
 
 function key(text: string) {
   return text
+    .trim()
     .toLowerCase()
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
-    .replaceAll(/[.'‘’]/g, "")
+    .replaceAll(".", "")
+    .replaceAll(/[‘’]/g, "'")
     .replaceAll(/[,\p{Pd}]/gu, " ")
-    .trim()
     .replaceAll(/\s+/g, " ");
 }
 
