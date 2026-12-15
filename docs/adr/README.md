@@ -13,6 +13,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [28](0028-shop-hours-and-events.md) | Keep weekly hours and recurring Magic events. | [Local time and event tests](../../test/schedule.test.ts) |
 | [161](0161-clicks-counted-by-our-own-redirect.md) | Count eligible clicks through our redirect. | [Redirects, prefetches and failed writes](../../test/go-endpoint.test.ts) |
 | [164](0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) | Give shop lookup and click storage one second together. Reserve a connection for them. | [Route deadline](../../src/db/go-endpoint.ts), [pool tests](../../test/pools.test.ts) and [lost clicks](../../src/lib/request-log.ts) |
+| [170](0170-typed-places.md) | Look up a typed city or ZIP area locally. | [Place replies](../../test/places-endpoint.test.ts) and [counted shops](../../test/shops-endpoint.test.ts) |
 
 ## Read stock and accept a delivery
 

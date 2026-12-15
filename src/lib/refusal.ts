@@ -13,6 +13,7 @@ export const REFUSAL_STATUS = {
   "unpaired-bracket": 200,
   "too-slow": 200,
   "unreadable-list": 200,
+  "unreadable-place": 200,
   "unreadable-link": 200,
   "bad-request": 400,
   "invalid-cursor": 400,
@@ -43,6 +44,13 @@ export function refuse(body: Body<Refusal>, late = false): Answer {
   }
   const status = REFUSAL_STATUS[body.refusal];
   return { response: Response.json({ ok: false, ...body }, { status, headers }), late };
+}
+
+// `unread`: the server stopped reading the body, so the client must open a new connection.
+export function refuseTooLarge(message: string, { unread }: { unread: boolean }): Answer {
+  const answer = refuse({ refusal: "too-large", message });
+  if (unread) answer.response.headers.set("Connection", "close");
+  return answer;
 }
 
 export const BUSY_SECONDS = 1;

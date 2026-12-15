@@ -2,6 +2,15 @@
   "about": "Each data source's terms, with the date they were last read. Re-read them each quarter and change this file through a PR. A null lastRead waits for Ronny: the agent could not read that source's terms.",
   "sources": [
     {
+      "source": "US Census Bureau, 2024 Gazetteer Places and ZIP Code Tabulation Areas",
+      "terms": [
+        "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html",
+        "https://www.law.cornell.edu/uscode/text/17/105"
+      ],
+      "lastRead": "2026-12-14",
+      "whatChanged": "First read. US government works are public domain in the US under 17 USC 105. We use Census place names, state codes, ZIP area codes and representative points. We credit the Census Bureau in decision 170."
+    },
+    {
       "source": "Scryfall",
       "terms": [
         "https://scryfall.com/docs/terms",

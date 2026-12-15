@@ -1,6 +1,6 @@
 # Player API contract
 
-The web app reads seven routes. [contract.ts](contract.ts) types every JSON reply they send. This guide gives the rules the types cannot express.
+The web app reads eight routes. [contract.ts](contract.ts) types every JSON reply they send. This guide gives the rules the types cannot express.
 
 | Route | What the player does | Details |
 | --- | --- | --- |
@@ -8,6 +8,7 @@ The web app reads seven routes. [contract.ts](contract.ts) types every JSON repl
 | `GET /api/search` | Searches for cards | [Paging](#page-through-results), [name order](#name-order) |
 | `GET /api/cards/{cardKey}` | Opens a card or checks a shop price | [Card and printing details](cards.md) |
 | `GET /api/printings/{printingId}` | Opens one printing | [Card and printing details](cards.md) |
+| `POST /api/places` | Chooses a city or ZIP code | [Search area](#choose-a-search-area) |
 | `GET /api/shops` | Lists shops | [Shop links](#follow-a-shop-link) |
 | `POST /api/deck` | Checks a deck | [Pasted lists](#check-a-pasted-deck-list), [refusals](#refusals) |
 | `GET /api/go` | Follows a link to a shop | [Shop links](#follow-a-shop-link) |
@@ -56,13 +57,14 @@ A search that uses up its time gives 200 with `too-slow`. The reply asks the pla
 | --- | --- | --- | --- |
 | 200 | `empty`, `too-long`, `nul-character`, `all-ignored`, `option-in-brackets`, `unpaired-bracket` | Search, cards | Show `message` and `warnings`. Let the player edit the search. The card route sends these only for the search behind a [shop price check](cards.md#open-a-picture-or-a-shop-price). |
 | 200 | `too-slow` | Search | The search used up its time. Show `message` and `warnings`. Let the player narrow the search. Never resend it by yourself. |
+| 200 | `unreadable-place` | Places | Show `message` and let the player edit the city or ZIP code. |
 | 200 | `unreadable-list`, `unreadable-link` | Deck | Show `message`. Let the player edit the list or the link. |
-| 400 | `bad-request` | Search, cards, printings, shops, deck | Fix the request. `message` names the parameter. Never resend it unchanged. |
+| 400 | `bad-request` | Search, cards, printings, shops, places, deck | Fix the request. `message` names the parameter. Never resend it unchanged. |
 | 400 | `invalid-cursor` | Cards, printings | [Start the list again](#page-through-results) without a cursor. |
 | 404 | `not-found` | Cards, printings, shop link | Refresh the search, suggestion or shop list the ID came from. |
 | 404 | `not-found-or-private`, `private` | Deck | Moxfield shows no such deck. Ask for a public link or a pasted list. |
 | 409 | `printing-unavailable` | Cards | Keep the card open. Offer `printings` from the same reply. See [recovery](cards.md#recover-from-an-error). The printing route gives 404 for a printing that left. |
-| 413 | `too-large` | Deck | Send a smaller body. |
+| 413 | `too-large` | Places, deck | Send a smaller body. Past 8 MiB over the limit the server stops reading and closes the connection, and a client still sending may miss this reply. |
 | 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | Moxfield's answer couldn't be used. Offer a pasted list. |
 | 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend). |
 | 503 | `timed-out` | Cards, printings, shop link, deck | The server ran out of time. [Wait and resend once](#wait-and-resend) when the reply says how long. For a shop link, let the player click again. |
@@ -86,6 +88,21 @@ The example client resends once when the wait is five seconds or less.
 ### Suggestions answer in time or with no names
 
 `GET /api/suggest` never refuses for time. After 200 ms it answers 200 with `ok: true` and no names, and `Cache-Control: no-store`. The player is still typing, so the next keystroke asks again. An answer in time can be kept for an hour.
+
+## Choose a search area
+
+Send `POST /api/places` with a JSON body such as `{"q":"Tulsa, OK"}`. Send no URL parameters. Keep the typed place out of URLs, logs, storage and shared searches. Every reply carries `Cache-Control: no-store`.
+
+```json
+{"ok":true,"places":[{"name":"Tulsa","state":"OK","kind":"city","lat":36.127949,"lng":-95.902316}]}
+```
+
+- Send a city, optionally followed by a two-letter state code, or a five-digit ZIP as text. `Tulsa`, `tulsa ok` and `Tulsa,OK` all work. A curly apostrophe counts as a straight one, and a space counts as a hyphen, so `O’Fallon` and `Winston Salem` work too. A ZIP keeps leading zeros and has `kind: "zip"`, the code as `name` and `state: null`.
+- Start suggesting at two characters. Wait for a pause in typing before you send, and drop a reply whose text no longer matches the input. The server sends exact matches first, then names and ZIPs that start with the text, each sorted by name, then state. It sends up to eight choices. A comma ends the city name, and the text after it starts the state. `Tulsa, O` offers Tulsa, OK, and `West, OK` offers nothing. For a common name like Springfield, let the player add a state to reach more choices. Two points can share both name and state. In that case offer a ZIP lookup.
+- An unknown place gives `{"ok":true,"places":[]}`. While the player types, show nothing for it. Say the place is unknown only after the player submits. Blank text, more than 100 UTF-16 units, a NUL or unusable text gives `unreadable-place`. Send only the string field `q`. The whole body must fit in 4096 bytes.
+- The [Census files](../adr/0170-typed-places.md) cover the US and Puerto Rico. A city can also be a town or other Census place. The point represents the area. Some postal codes have no Census ZIP area.
+
+After the player chooses, send `place=36.127949,-95.902316&miles=10` with search, cards, printings or shops, using the chosen distance. On a deck check send `"area":{"place":{"lat":36.127949,"lng":-95.902316},"miles":10}`. Leave the area out of the card search text.
 
 ## Money
 

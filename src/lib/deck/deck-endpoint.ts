@@ -6,8 +6,9 @@ import type { DeckChecked, DeckRequest } from "@/lib/contract";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
 import { getMoxfieldDeck, type MoxfieldDeckFailure } from "@/lib/moxfield/deck";
 import { moneyFromCents } from "@/lib/money";
+import { readJsonBody } from "@/lib/json-body";
 import { describeProblem } from "@/lib/parse";
-import { BUSY_SECONDS, refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, refuse, refuseTooLarge } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { checkDeck, type DeckCheck } from "./check";
 import { PRINTING_MODES } from "./cover";
@@ -76,45 +77,6 @@ const deckRequest = z.strictObject({
     })
     .optional(),
 }) satisfies z.ZodType<DeckRequest>;
-
-type Body =
-  | { kind: "json"; value: unknown }
-  | { kind: "too-large" }
-  | { kind: "not-json" }
-  | { kind: "left" };
-
-// The body comes over the player's connection, so a read fails only when that
-// connection breaks: the player left before sending all of it.
-async function readJsonBody(request: Request): Promise<Body> {
-  const chunks: Uint8Array[] = [];
-  if (request.body) {
-    const reader = request.body.getReader();
-    let bytes = 0;
-    for (;;) {
-      let read: ReadableStreamReadResult<Uint8Array>;
-      try {
-        read = await reader.read();
-      } catch {
-        return { kind: "left" };
-      }
-      if (read.done) break;
-      bytes += read.value.byteLength;
-      if (bytes > MOST_BODY_BYTES) {
-        // The cancel fails if the player left just now. The body is too large
-        // either way.
-        await reader.cancel().catch(() => {});
-        return { kind: "too-large" };
-      }
-      chunks.push(read.value);
-    }
-  }
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-    return { kind: "json", value: JSON.parse(text) };
-  } catch {
-    return { kind: "not-json" };
-  }
-}
 
 const badRequest = (message: string) => refuse({ refusal: "bad-request", message });
 
@@ -198,7 +160,7 @@ export async function answerDeck(
   // takes the site's one thread, which the shop link needs too (decision 164).
   const slots = processWideSlots();
   if (full(slots, client)) return busyAnswer();
-  const body = await readJsonBody(request);
+  const body = await readJsonBody(request, MOST_BODY_BYTES);
   if (body.kind === "left") {
     // 499 is the status nginx logs for a client that closed its request. It is
     // not a 5xx, so the request log does not count it as our failure. No one
@@ -211,7 +173,7 @@ export async function answerDeck(
   }
   if (body.kind === "too-large") {
     const message = `The deck check's body holds at most ${MOST_BODY_BYTES} bytes`;
-    return refuse({ refusal: "too-large", message });
+    return refuseTooLarge(message, body);
   }
   if (body.kind === "not-json") return badRequest("The deck check's body is not JSON in UTF-8");
   const asked = deckRequest.safeParse(body.value);

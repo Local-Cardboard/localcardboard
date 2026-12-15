@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Pilot in development. See the [backend review](backend-review.md) for verified player journeys and proposed work. Linear team LCB tracks the work. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 12, 2026 |
+| **Last updated** | Dec 14, 2026 |
 | **Next review** | Before connecting the first agreed inventory route |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
@@ -65,6 +65,7 @@ The [player API contract](api/README.md) types every reply of the player routes 
 | [`GET /api/suggest`](../src/db/search/suggest-endpoint.ts) | Names, faces and card keys, or a signal that the text is search syntax | Daemon or Postgres |
 | [`GET /api/search`](../src/db/search/search-endpoint.ts) | Results, representative printings, shop prices, counts and warnings | Daemon or Postgres |
 | [`GET /api/cards/{cardKey}` and `GET /api/printings/{printingId}`](api/cards.md) | One printing, its faces, market prices and stock by shop, coverage and a page of shown printings. The card route also checks a shop price against current copies. | Postgres |
+| [`POST /api/places`](../src/lib/places-endpoint.ts) | Cities and ZIP areas for a typed place | Local Census file |
 | [`GET /api/shops`](../src/db/shops-endpoint.ts) | Counted shops, contact details, schedules, open now, events this week and shop links | Postgres and the shop's local time |
 | [`POST /api/deck`](../src/lib/deck/deck-endpoint.ts) | Matched entries, shops ranked by copies covered, stock lines taken and subtotals | A pasted deck list or one Moxfield read, then Postgres |
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
@@ -96,6 +97,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 [`data/source-terms.json`](../data/source-terms.json) lists where each source's terms are, the date they were last read and what changed. It names each approver by role and never by name.
 
+- **US Census Bureau.** The [Gazetteer files](adr/0170-typed-places.md) supply public place names and representative points.
 - **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent, downloads too since Oct 14, 2026, and the whole machine sends at most one request a second ([decision 139](adr/0139-one-scryfall-request-a-second-from-the-machine.md)). Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)).
 - **MTGJSON.** Its developer approved our use (Oct 19, 2026) on one condition: the site credits MTGJSON and TCGplayer visibly, with the [brand assets](https://mtgjson.com/brand-assets/) unaltered and no implied endorsement. The developer, not a lawyer, sees no restriction on fees, and asked us to consider their [Patreon](https://patreon.com/mtgjson).
 - **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We send at most 1 call a second, or Moxfield bans our IP. The user-agent it issued stays a server secret. A shop listing fee fits, as long as players never pay (decisions [124](adr/0124-moxfield-node-https-boundary.md)–[127](adr/0127-deck-matching-existing-tables.md)). Other deck sites have no agreement, so players paste a deck list.
@@ -105,7 +107,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 **Security**, set up before launch: SSH keys only, a firewall, automatic updates, and Postgres closed to the internet. Shop API credentials live only on the server.
 
-**Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). The [request log](../src/lib/request-log.ts) keeps the time, route, status, duration and whether the answer was late. If an eligible click write fails or stores no row, the player still gets the redirect and the log adds `clickLost: true`. Search and shop URLs can contain coordinates. Check proxy logs before launch. Deck lists and Moxfield links travel in a POST body. A click keeps the shop, time, printing and page ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
+**Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). The [request log](../src/lib/request-log.ts) keeps the time, route, status, duration and whether the answer was late. If an eligible click write fails or stores no row, the player still gets the redirect and the log adds `clickLost: true`. Search and shop URLs can contain coordinates. Check proxy logs before launch. Typed places, deck lists and Moxfield links travel in a POST body. A click keeps the shop, time, printing and page ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
 
 **Recovery.** The [rehearsal](agents/server.md#rehearse-a-restore) restores a trusted export to a new database inside the box. The operator compares the saved records, rebuilds search and checks the public trip through the counted shop link. Ronny reviews the backup age, later changes and time to the first correct visit before any traffic switch.
 

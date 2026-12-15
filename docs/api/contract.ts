@@ -424,6 +424,32 @@ export interface ListedShop {
   goPath: GoPath;
 }
 
+export type PlacesAnswer = {
+  ok: true;
+  places: Place[];
+} | {
+  ok: false;
+  refusal: "unreadable-place";
+  /** One plain sentence a player can read. */
+  message: string;
+};
+
+export interface Place {
+  name: string;
+  /** Two-letter code for a city, null for a ZIP area. */
+  state: string | null;
+  kind: "city" | "zip";
+  lat: number;
+  lng: number;
+}
+
+export interface TooLarge {
+  ok: false;
+  refusal: "too-large";
+  /** One plain sentence a player can read. */
+  message: string;
+}
+
 export type DeckAnswer = DeckChecked | DeckRefused;
 
 export interface DeckChecked {
@@ -532,13 +558,6 @@ export interface DeckNotFound {
   message: string;
 }
 
-export interface TooLarge {
-  ok: false;
-  refusal: "too-large";
-  /** One plain sentence a player can read. */
-  message: string;
-}
-
 /** Moxfield's answer couldn't be used. Offer a pasted list instead. */
 export interface UpstreamFailed {
   ok: false;
@@ -577,6 +596,11 @@ export interface DeckRequest {
   };
 }
 
+/** The JSON body of POST /api/places. */
+export interface PlacesRequest {
+  q: string;
+}
+
 /** Every JSON reply, by route and HTTP status. A 302 from GET /api/go has no body. */
 export interface Responses {
   "GET /api/suggest": {
@@ -604,6 +628,11 @@ export interface Responses {
   "GET /api/shops": {
     200: ShopsListed;
     400: BadRequest;
+  };
+  "POST /api/places": {
+    200: PlacesAnswer;
+    400: BadRequest;
+    413: TooLarge;
   };
   "GET /api/go": {
     404: NotFound;

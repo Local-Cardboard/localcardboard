@@ -6,6 +6,7 @@ import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import type { ListedShop } from "@/lib/contract";
+import { answerPlaces } from "@/lib/places-endpoint";
 import { logged } from "@/lib/request-log";
 import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
@@ -383,4 +384,20 @@ describe("GET /api/shops", () => {
     for (const part of ["place", "miles", "36.154", "nope", "?"])
       expect(written.join("")).not.toContain(part);
   });
+});
+
+it("counts shops near the ZIP the player chose and drops them when the place changes", async () => {
+  async function nearby(q: string) {
+    const { response } = await answerPlaces(
+      new Request("http://localhost/api/places", { method: "POST", body: JSON.stringify({ q }) }),
+    );
+    const answer = inContract("POST /api/places", response.status, await response.json()) as {
+      places: { lat: number; lng: number }[];
+    };
+    const { lat, lng } = answer.places[0]!;
+    const { body } = await get(`?place=${lat},${lng}&miles=10`);
+    return body.shops!.map((shop) => shop.slug);
+  }
+  expect(await nearby("74104")).toContain(popUp.slug);
+  expect(await nearby("Oklahoma City, OK")).not.toContain(popUp.slug);
 });

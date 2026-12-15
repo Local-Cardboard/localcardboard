@@ -561,6 +561,28 @@ export const deckRequest = named(
 
 const upstream = ["mismatch", "shape", "upstream-too-large", "aborted", "trouble"] as const;
 
+const tooLarge = named(refused(["too-large"]), "TooLarge");
+export const placesRequest = named(
+  z.strictObject({ q: z.string() }),
+  "PlacesRequest",
+  "The JSON body of POST /api/places.",
+);
+
+const place = named(
+  z.strictObject({
+    name: z.string().min(1),
+    state: z
+      .string()
+      .length(2)
+      .nullable()
+      .describe("Two-letter code for a city, null for a ZIP area."),
+    kind: z.enum(["city", "zip"]),
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+  }),
+  "Place",
+);
+
 export const RESPONSES = {
   "GET /api/suggest": {
     200: suggested,
@@ -577,6 +599,17 @@ export const RESPONSES = {
     200: named(z.strictObject({ ok: z.literal(true), shops: z.array(listedShop) }), "ShopsListed"),
     400: badRequest,
   },
+  "POST /api/places": {
+    200: named(
+      z.union([
+        z.strictObject({ ok: z.literal(true), places: z.array(place).max(8) }),
+        refused(["unreadable-place"]),
+      ]),
+      "PlacesAnswer",
+    ),
+    400: badRequest,
+    413: tooLarge,
+  },
   "GET /api/go": {
     404: notFound,
     503: timedOut,
@@ -589,7 +622,7 @@ export const RESPONSES = {
       "DeckNotFound",
       "Moxfield has no public or unlisted deck at this link.",
     ),
-    413: named(refused(["too-large"]), "TooLarge"),
+    413: tooLarge,
     502: named(
       refused([...upstream]),
       "UpstreamFailed",
@@ -615,6 +648,8 @@ type Reply<Route extends keyof Replies> = Shape<Replies[Route][keyof Replies[Rou
 export type CardResponse = Reply<"GET /api/cards/{cardKey}">;
 export type SearchResponse = Reply<"GET /api/search">;
 export type SuggestResponse = z.infer<typeof suggested>;
+export type Place = z.infer<typeof place>;
+export type PlacesResponse = Reply<"POST /api/places">;
 export type ShopsResponse = Reply<"GET /api/shops">;
 export type DeckResponse = Reply<"POST /api/deck">;
 export type GoRefusal = Reply<"GET /api/go">;
@@ -630,6 +665,6 @@ export type DeckChecked = z.infer<typeof deckChecked>;
 export type DeckRequest = z.infer<typeof deckRequest>;
 
 export type Refusal = Extract<
-  CardResponse | SearchResponse | ShopsResponse | DeckResponse | GoRefusal,
+  CardResponse | SearchResponse | PlacesResponse | ShopsResponse | DeckResponse | GoRefusal,
   { ok: false }
 >;
