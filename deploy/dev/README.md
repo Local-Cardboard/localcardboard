@@ -3,6 +3,7 @@
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
 It needs Node 24, Bun, Git, the GitHub CLI with read access to both repos and Actions, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
 Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift`.
+Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 Set `LCB_DEV_ORIGIN` in the shell to the same HTTPS origin the Mac uses on port 3010.
 
 Run these checks from the API repo. The [failure tests](test-sync.sh) use local Git repos and stand-ins for CI, builds and services.

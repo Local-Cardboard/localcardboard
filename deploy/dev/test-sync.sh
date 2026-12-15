@@ -24,6 +24,8 @@ cp api/docs/api/contract.ts web/src/lib/api/
 cat >api/src/tools/lcb-verify.sh <<'SH'
 #!/bin/bash
 set -eu
+if [[ $1 == launch ]]; then touch "$HOME/disposable"; fi
+if [[ $1 == cleanup ]]; then rm -f "$HOME/disposable"; fi
 if [[ $1 == run && $2 == build ]]; then
   if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit 1; fi
   if [[ -f $HOME/move-api ]]; then
@@ -73,6 +75,11 @@ cat >bin/readlink <<'SH'
 #!/bin/bash
 if [[ $* == *"/proc/123/cwd" ]]; then realpath "$root/current"; else /usr/bin/readlink "$@"; fi
 SH
+cat >bin/realpath <<'SH'
+#!/bin/bash
+if [[ $* == "-e current" && -f $HOME/fail-path && -f $root/verified ]]; then exit 1; fi
+exec /usr/bin/realpath "$@"
+SH
 cat >bin/check.sh <<'SH'
 #!/bin/bash
 [[ ! -f $HOME/fail-live || $(realpath "$root/current") == "$HOME/bootstrap" ]]
@@ -87,7 +94,7 @@ cat >bin/node <<'SH'
 SH
 export DATABASE_URL=wrong LCB_SEARCH_SOCKET=wrong
 ln -s /usr/bin/true bin/bun
-chmod +x bin/{systemctl,readlink,curl,check.sh,gh,node}
+chmod +x bin/{systemctl,readlink,realpath,curl,check.sh,gh,node}
 : >restarts
 refuse() {
   if bin/sync.sh >log 2>&1; then cat log; echo "Expected failure for $1"; exit 1; fi
@@ -107,6 +114,13 @@ refuse 'contracts differ'
 cp web/src/lib/api/contract.ts api/docs/api/
 commit api incompatible
 refuse 'contract changes'
+cp api/docs/api/contract.ts bootstrap/docs/api/
+refuse 'checkout differs from the running build'
+git -C bootstrap restore docs/api/contract.ts
+original=$(git -C bootstrap rev-parse HEAD)
+git -C bootstrap pull -q --ff-only "$HOME/api" main
+refuse 'checkout differs from the running build'
+git -C bootstrap switch -q --detach "$original"
 echo contract >api/docs/api/contract.ts
 commit api restore
 cp api/docs/api/contract.ts web/src/lib/api/
@@ -118,6 +132,7 @@ echo schema >api/drizzle/schema
 commit api restored
 touch fail-build
 refuse 'build failed'
+[[ ! -e disposable ]]
 rm fail-build
 for moving in move move-api; do
   touch "$moving"
@@ -127,6 +142,7 @@ done
 bin/sync.sh --check
 [[ ! -s restarts && ! -e $root/verified ]]
 # The initial checkout can already serve the right commit, outside the release directory.
+git -C bootstrap pull -q --ff-only "$HOME/api" main
 echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
 touch fail-live
 refuse 'Restoring'
@@ -139,9 +155,12 @@ touch fail-restart
 refuse 'Restoring'
 [[ $(wc -l <restarts) == 4 && ! -L $root/pending ]]
 git -C web commit -q --allow-empty -m retry
-bin/sync.sh
+touch fail-path
+if bin/sync.sh >log 2>&1; then exit 1; fi
+grep -q 'cannot identify the active release' log
+rm fail-path
 first=$(realpath "$root/current")
-[[ $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+[[ -d $first && $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
 [[ ! -e $root/failed ]]
 bin/sync.sh
 touch web/new
@@ -150,14 +169,18 @@ bin/sync.sh
 [[ $(wc -l <restarts) == 5 && $(realpath "$root/current") == "$first" ]]
 
 # Simulate an abrupt stop just after switching, then a run without GitHub access.
+abandoned=$(mktemp -d "$root/release.XXXXXXXX")
+mkdir "$abandoned/api"
+ln -sT "$abandoned" "$root/staged"
 ln -sT "$first" "$root/pending"
-ln -sfnT "$HOME/bootstrap" "$root/current"
+ln -sfnT "$abandoned/api" "$root/current"
 if bin/sync.sh --check >log 2>&1; then exit 1; fi
 [[ -L $root/pending && $(wc -l <restarts) == 5 ]]
 mv web offline
 if bin/sync.sh >log 2>&1; then exit 1; fi
 mv offline web
 [[ ! -L $root/pending && $(tail -1 restarts) == "$first" && $(wc -l <restarts) == 6 ]]
+[[ ! -e $abandoned && ! -L $root/staged ]]
 [[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
 
 # No switch at all if the next receipt cannot be staged.

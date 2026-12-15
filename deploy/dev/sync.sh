@@ -44,6 +44,17 @@ running_from() {
   done
 }
 
+# On the first install the running checkout can still be someone's working tree.
+check_current() {
+  local edits
+  [[ $(realpath -e current) == "$old" ]] || stop 'another deployment changed current'
+  running_from "$old"
+  [[ $id == "$(cat current/.next/BUILD_ID)" ]] || stop 'unexpected build ID'
+  edits=$(git -C "$old" status --porcelain --untracked-files=no)
+  [[ $served =~ ^[a-f0-9]{40}$ && -z $edits && $(git -C "$old" rev-parse HEAD) == "$served" ]] ||
+    stop 'checkout differs from the running build'
+}
+
 live_check() {
   (cd current && "$here/check.sh" "$1")
   curl -qfsS --max-time 8 --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 \
@@ -62,18 +73,46 @@ recover() {
   rm pending
 }
 
-if [[ -L pending ]]; then
-  [[ $# == 0 ]] || stop 'pending rollback needs a normal run'
-  recover
+finish_verification() {
+  (cd "$1/api" && src/tools/lcb-verify.sh cleanup)
+  rm "$1/verifying"
+}
+
+# A failed lookup must never make an active release look disposable.
+discard_release() {
+  local dir=$1 active fallback=
+  [[ $dir == "$root"/release.???????? && ${dir#"$root/"} =~ ^release\.[a-zA-Z0-9]{8}$ ]] || return 0
+  active=$(realpath -e current) || stop 'cannot identify the active release'
+  if [[ -L previous ]]; then
+    fallback=$(realpath -e previous) || stop 'cannot identify the rollback release'
+  fi
+  if [[ $dir/api != "$active" && $dir/api != "$fallback" ]]; then
+    if [[ -f $dir/verifying ]]; then finish_verification "$dir"; fi
+    rm -rf -- "$dir"
+  fi
+}
+
+cleanup() {
+  if [[ -L pending ]]; then recover; fi
+  if [[ -L staged ]]; then
+    local dir
+    dir=$(readlink staged)
+    discard_release "$dir"
+    rm staged
+  fi
+}
+
+if [[ -L pending || -L staged ]]; then
+  [[ $# == 0 ]] || stop 'interrupted update needs a normal run'
+  cleanup
 fi
 old=$(realpath -e current)
 api=$(head_of api)
 web=$(head_of web)
 [[ $api =~ ^[a-f0-9]{40}$ && $web =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
 echo "Checking API $api and web $web"
-running_from "$old"
 read -r id served _ <current/.next/lcb-dev-build
-[[ $id == "$(cat current/.next/BUILD_ID)" ]] || stop 'unexpected build ID'
+check_current
 if [[ $# == 0 && -f failed && $(cat failed) == "$api $web" &&
       ( $served != "$api" || $old != "$root"/release.*/api ) ]]; then
   stop 'holding a failed release until main changes or an operator clears failed'
@@ -85,10 +124,7 @@ fi
 
 check_pair
 release=$(mktemp -d "$root/release.XXXXXXXX")
-cleanup() {
-  if [[ -L pending ]]; then recover; fi
-  if [[ $(realpath -e current) != "$release/api" ]]; then rm -rf -- "$release"; fi
-}
+ln -sT "$release" staged
 trap cleanup EXIT
 trap 'exit 1' TERM INT
 
@@ -103,9 +139,12 @@ else
 fi
 cmp -s "$candidate/docs/api/contract.ts" "$release/web/src/lib/api/contract.ts" ||
   stop 'web and API contracts differ'
-cmp -s "$candidate/docs/api/contract.ts" "$old/docs/api/contract.ts" ||
+# Compare the two Git trees even if someone pulls during the build.
+git -C "$old" show "$served:docs/api/contract.ts" | cmp -s - "$candidate/docs/api/contract.ts" ||
   stop 'contract changes need a separate compatibility check with older clients'
-diff -qr "$old/drizzle" "$candidate/drizzle" || stop 'database changes need a separate rollout'
+schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
+[[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
+  stop 'database changes need a separate rollout'
 
 if [[ $candidate != "$old" ]]; then
   (
@@ -115,11 +154,12 @@ if [[ $candidate != "$old" ]]; then
     bun install --frozen-lockfile
     # Only this disposable database may be migrated. The real database is checked read-only.
     verify=src/tools/lcb-verify.sh
-    trap '"$verify" cleanup' EXIT
+    touch "$release/verifying"
     "$verify" launch --empty
     "$verify" run build -- npm run -s dev:drift -- --fix
     [[ $(git rev-parse HEAD) == "$api" ]] || stop 'API moved during build'
     "$verify" run places -- "$here/check.sh" --candidate
+    finish_verification "$release"
     git remote set-url origin "$(repo api)"
   )
 fi
@@ -129,7 +169,7 @@ fi
     --import tsx src/tools/dev-drift.ts --no-fetch
 )
 check_pair
-[[ $(realpath -e current) == "$old" ]] || stop 'another deployment changed current'
+check_current
 origin=${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}
 if [[ ${1:-} == --check ]]; then
   if [[ $candidate == "$old" ]]; then live_check "$origin"; fi
@@ -157,8 +197,4 @@ fi
 mv -Tf verified.next verified
 rm -f failed
 echo "Serving API $api verified with web $web"
-# Only discard a release we created and have just replaced as the rollback copy.
-if [[ ${expired:-} == "$root"/release.????????/api && $expired != "$candidate" && $expired != "$old" &&
-      ${expired#"$root/"} =~ ^release\.[a-zA-Z0-9]{8}/api$ ]]; then
-  rm -rf -- "${expired%/api}"
-fi
+if [[ ${expired:-} == */api ]]; then discard_release "${expired%/api}"; fi

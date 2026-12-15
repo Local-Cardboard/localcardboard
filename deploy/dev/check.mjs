@@ -38,7 +38,8 @@ async function point(q, name, state, kind) {
 }
 
 const city = await point("Tulsa, OK", "Tulsa", "OK", "city");
-await point("00601", "00601", null, "zip");
+assert.equal(city, "36.127949,-95.902316");
+assert.equal(await point("00601", "00601", null, "zip"), "18.180555,-66.749961");
 assert.deepEqual(await lookup("Zzyzx"), { ok: true, places: [] });
 const refusal = await lookup("???");
 assert(!refusal.ok && refusal.refusal === "unreadable-place" && refusal.message.trim());

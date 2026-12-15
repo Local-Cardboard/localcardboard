@@ -33,6 +33,7 @@ it("requires usable places and shops, HTTP 200 and no-store before promotion", a
       : await answerShops(database.db, new Request(url), new Date());
     const reply = await answer.response.json();
     if (fault === "zip" && body.includes("00601")) delete reply.places[0].lat;
+    if (fault === "point" && body.includes("00601")) reply.places[0].lng = 0;
     if (fault === "message" && reply.refusal) reply.message = ["invalid"];
     if (fault === "shops" && !lookup) reply.shops = [{ distanceMiles: 1 }];
     if (fault === "order" && !lookup) reply.shops.reverse();
@@ -53,7 +54,7 @@ it("requires usable places and shops, HTTP 200 and no-store before promotion", a
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const check = () => run("deploy/dev/check.sh", [origin]);
     await check();
-    for (fault of ["status", "cache", "zip", "message", "shops", "order"]) {
+    for (fault of ["status", "cache", "zip", "point", "message", "shops", "order"]) {
       await expect(check(), fault).rejects.toMatchObject({ code: 1 });
     }
   } finally {

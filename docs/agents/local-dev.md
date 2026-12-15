@@ -10,12 +10,13 @@ The [updater](../../deploy/dev/sync.sh) requires successful push CI for both com
 Even when both new copies agree, check a changed contract separately with older clients and the rollback build.
 Plan changes under `drizzle` separately too.
 It builds the API in a new directory, uses a disposable database with listed shops and checks the real database history without applying migrations.
-The [route check](../../deploy/dev/check.sh) tries a city, a ZIP with a leading zero, an unknown place and a refusal.
+The [route check](../../deploy/dev/check.sh) checks the coordinates for Tulsa and ZIP 00601, an unknown place and a refusal.
 It uses the city's point to ask for nearby shops in distance order. Both routes must return HTTP 200, forbid caching and match the release's schemas.
 
 The updater checks both commits and CI again before changing the `current` link and restarting both services.
 Requests can briefly fail during a restart. If a restart or live check fails, it switches back and checks the previous build locally.
 If interrupted during the switch, the next normal run uses the `pending` link to recover before contacting GitHub.
+It uses the `staged` link to clean up the interrupted build. If it cannot identify the active or rollback directory, it keeps both.
 The timer holds a failed pair until either branch moves. To retry the same pair after resolving the cause, remove `$root/failed` while paused.
 A change to web alone gets checked against the running API without restarting it.
 An unchanged pair skips the build and restart. The receipt gives the API commit, web commit and build ID in that order.
