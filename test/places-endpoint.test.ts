@@ -22,6 +22,10 @@ async function find(q: string) {
   return reply.places;
 }
 
+async function labels(q: string) {
+  return (await find(q)).map((place) => `${place.name}, ${place.state}`);
+}
+
 it("accepts a city with or without a state and offers prefixes", async () => {
   const tulsa = { name: "Tulsa", state: "OK", kind: "city", lat: 36.127949, lng: -95.902316 };
   for (const text of ["Tulsa", "  tulsa  ok ", "Tulsa, OK", "Tulsa,OK"])
@@ -49,6 +53,54 @@ it("caps exact matches in state order and lets the player narrow beyond the cap"
     "MA",
   ]);
   expect(await find("springfield mo")).toMatchObject([{ name: "Springfield", state: "MO" }]);
+});
+
+it("keeps a typed state and keeps the city while its state is half typed", async () => {
+  for (const q of ["West, OK", "Miami, LA"]) expect(await find(q)).toEqual([]);
+  for (const q of ["Tulsa,", "Tulsa, O"]) expect(await labels(q)).toEqual(["Tulsa, OK"]);
+  expect(await labels("Oklahoma City, O")).toEqual(["Oklahoma City, OK"]);
+  expect(await labels("Springfield, M")).toEqual([
+    "Springfield, MA",
+    "Springfield, MI",
+    "Springfield, MN",
+    "Springfield, MO",
+  ]);
+});
+
+it("offers longer names after the exact matches", async () => {
+  expect(await labels("Oklahoma")).toEqual(["Oklahoma, PA", "Oklahoma, PA", "Oklahoma City, OK"]);
+  expect(await labels("Kansas")).toEqual([
+    "Kansas, AL",
+    "Kansas, IL",
+    "Kansas, OH",
+    "Kansas, OK",
+    "Kansas City, KS",
+    "Kansas City, MO",
+  ]);
+});
+
+it("reads a curly apostrophe or a space for a hyphen as the plain spelling", async () => {
+  for (const q of ["O'Fallon", "O’Fallon"])
+    expect(await labels(q)).toEqual(["O'Fallon, IL", "O'Fallon, MO"]);
+  for (const q of ["Coeur d'Alene", "Coeur d’Alene", "coeur d‘alene, id"])
+    expect(await labels(q)).toEqual(["Coeur d'Alene, ID"]);
+  for (const q of ["Winston-Salem", "Winston Salem", "winston salem nc"])
+    expect(await labels(q)).toEqual(["Winston-Salem, NC"]);
+});
+
+it("finds cities by the name players type, not the Census name", async () => {
+  const honolulu = { name: "Honolulu", state: "HI", kind: "city", lat: 21.324347, lng: -157.84764 };
+  for (const q of ["Honolulu", "Honolulu, HI"]) expect(await find(q)).toEqual([honolulu]);
+  for (const city of [
+    "Nashville, TN",
+    "Lexington, KY",
+    "Augusta, GA",
+    "Ventura, CA",
+    "Butte, MT",
+    "Islamorada, FL",
+  ])
+    expect(await labels(city)).toEqual([city]);
+  expect(await labels("Boise")).toEqual(["Boise, ID", "Boise City, OK"]);
 });
 
 it("returns no places for a missing ZIP, city or state match", async () => {
