@@ -88,6 +88,12 @@ it("reads a curly apostrophe or a space for a hyphen as the plain spelling", asy
     expect(await labels(q)).toEqual(["Winston-Salem, NC"]);
 });
 
+it("keeps suggesting when the second character is an apostrophe or a hyphen", async () => {
+  for (const q of ["O'", "O’"]) expect(await labels(q)).toContain("O'Fallon, MO");
+  expect(await labels("D'")).toEqual(["D'Hanis, TX", "D'Iberville, MS", "D'Lo, MS"]);
+  expect(await labels("C-")).toEqual(["C-Road, CA"]);
+});
+
 it("finds cities by the name players type, not the Census name", async () => {
   const honolulu = { name: "Honolulu", state: "HI", kind: "city", lat: 21.324347, lng: -157.84764 };
   for (const q of ["Honolulu", "Honolulu, HI"]) expect(await find(q)).toEqual([honolulu]);
