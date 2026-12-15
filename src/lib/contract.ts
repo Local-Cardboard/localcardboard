@@ -396,7 +396,9 @@ const searchFound = named(
     ok: z.literal(true),
     cards: z.array(searchCard),
     total: count,
-    leftOut: count,
+    leftOut: count.describe(
+      "Matches excluded from total because no counted shop has a matching copy. Zero with include:unstocked.",
+    ),
     page: z.int().min(1),
     pageSize: z.int().min(1),
     lastPage: z.int().min(1).describe("When page is greater, offer this page instead."),
