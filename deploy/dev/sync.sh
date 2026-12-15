@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Installed separately from the builds it checks. Only the two main branches can promote.
+set -euo pipefail
+umask 077
+root="$HOME/.local/share/localcardboard/dev"
+here=$(cd "$(dirname "$0")" && pwd -P)
+units=(lcb-player-api.service lcb-dev-assets.service)
+cd "$root"
+exec 9>sync.lock
+flock -n 9 || exit 1
+[[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 2
+
+stop() { echo "Dev update stopped: $*" >&2; exit 1; }
+repo() { echo "https://github.com/Local-Cardboard/localcardboard-$1.git"; }
+head_of() { git ls-remote --exit-code "$(repo "$1")" refs/heads/main | cut -f1; }
+
+# A green run for an older push, a different workflow or an open PR cannot qualify.
+passed() {
+  local path="repos/Local-Cardboard/localcardboard-$1/actions/workflows/ci.yml/runs"
+  gh api "$path?branch=main&event=push&head_sha=$2&per_page=1" |
+    jq -e --arg sha "$2" '.workflow_runs[0] |
+      .head_sha == $sha and .head_branch == "main" and .event == "push" and
+      .status == "completed" and .conclusion == "success"' >/dev/null ||
+    stop "no successful main CI run for $1 $2"
+}
+
+check_pair() {
+  passed api "$api"
+  passed web "$web"
+  [[ $(head_of api) == "$api" && $(head_of web) == "$web" ]] || stop 'main moved during checks'
+}
+
+# Use a fresh link and rename it on the same filesystem. Keep both targets for rollback.
+point_to() {
+  ln -sfnT "$1" "$2.next"
+  mv -Tf "$2.next" "$2"
+}
+
+running_from() {
+  local unit pid
+  for unit in "${units[@]}"; do
+    pid=$(systemctl --user show "$unit" -p MainPID --value)
+    [[ $(readlink -e "/proc/$pid/cwd") == "$1" ]] || stop "$unit is not running from $1"
+  done
+}
+
+live_check() {
+  "$here/check.sh" "${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}"
+  curl -qfsS --max-time 8 --retry 5 --retry-connrefused --retry-delay 1 \
+    http://127.0.0.1:3011/health | jq -e '.ok == true' >/dev/null
+  running_from "$(realpath -e current)"
+}
+
+old=$(realpath -e current)
+api=$(head_of api)
+web=$(head_of web)
+[[ $api =~ ^[a-f0-9]{40}$ && $web =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
+echo "Checking API $api and web $web"
+running_from "$old"
+read -r id served _ <current/.next/lcb-dev-build
+[[ $id == "$(cat current/.next/BUILD_ID)" ]] || stop 'unexpected build ID'
+if [[ $# == 0 && $served == "$api" && -f verified && $(cat verified) == "$api $web $id" ]]; then
+  echo 'Already serving the checked pair.'
+  exit 0
+fi
+
+check_pair
+release=$(mktemp -d "$root/release.XXXXXXXX")
+switched=no
+cleanup() {
+  if [[ $switched == yes ]]; then
+    echo "Restoring $old" >&2
+    point_to "$old" current
+    systemctl --user restart "${units[@]}"
+    live_check
+  fi
+  if [[ $(realpath -e current) != "$release/api" ]]; then rm -rf -- "$release"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' TERM INT
+
+git clone -q --depth 1 --branch main "$(repo web)" "$release/web"
+[[ $(git -C "$release/web" rev-parse HEAD) == "$web" ]] || stop 'web moved during checkout'
+candidate=$release/api
+if [[ $served == "$api" && $old == "$root"/release.*/api ]]; then
+  candidate=$old
+else
+  git clone -q --depth 1 --branch main "$(repo api)" "$candidate"
+  [[ $(git -C "$candidate" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
+fi
+cmp -s "$candidate/docs/api/contract.ts" "$release/web/src/lib/api/contract.ts" ||
+  stop 'web and API contracts differ'
+diff -qr "$old/drizzle" "$candidate/drizzle" || stop 'database changes need a separate rollout'
+
+if [[ $candidate != "$old" ]]; then
+  (
+    cd "$candidate"
+    bun install --frozen-lockfile
+    # Only this disposable database may be migrated. The real database is checked read-only.
+    verify=src/tools/lcb-verify.sh
+    trap '"$verify" cleanup' EXIT
+    "$verify" launch --empty
+    "$verify" run build -- npm run -s dev:drift -- --fix
+    [[ $(git rev-parse HEAD) == "$api" ]] || stop 'API moved during build'
+    "$verify" run places -- "$here/check.sh" --candidate
+  )
+fi
+(
+  cd "$candidate"
+  node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" --import tsx src/tools/dev-drift.ts --no-fetch
+)
+check_pair
+[[ $(realpath -e current) == "$old" ]] || stop 'another deployment changed current'
+if [[ ${1:-} == --check ]]; then
+  if [[ $candidate == "$old" ]]; then live_check; fi
+  echo 'Checks passed. Left the running services alone.'
+  exit 0
+fi
+if [[ $candidate != "$old" ]]; then
+  rm -rf -- "$release/web"
+  for unit in "${units[@]}"; do
+    [[ $(systemctl --user show "$unit" -p WorkingDirectory --value) == "$root/current" ]] ||
+      stop "$unit does not use the dev release directory"
+  done
+  switched=yes
+  point_to "$candidate" current
+  systemctl --user restart "${units[@]}"
+fi
+live_check
+if [[ $switched == yes ]]; then
+  expired=$(readlink previous || true)
+  point_to "$old" previous
+fi
+printf '%s %s %s\n' "$api" "$web" "$(cat current/.next/BUILD_ID)" >verified.next
+mv -Tf verified.next verified
+switched=no
+echo "Serving API $api verified with web $web"
+# Only discard a release we created and have just replaced as the rollback copy.
+if [[ ${expired:-} == "$root"/release.????????/api && $expired != "$candidate" && $expired != "$old" &&
+      ${expired#"$root/"} =~ ^release\.[a-zA-Z0-9]{8}/api$ ]]; then
+  rm -rf -- "${expired%/api}"
+fi

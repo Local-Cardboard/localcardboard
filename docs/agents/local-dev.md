@@ -1,7 +1,48 @@
 # Local development
 
+## Keep the dev API in sync with web
+
+The [dev timer](../../deploy/dev/lcb-dev-sync.timer) checks the two GitHub `main` branches every five minutes.
+Pushing a feature branch, editing files on the Mac or pulling into `~/localcardboard` leaves the running build alone.
+Test a web branch against the tailnet API separately and record both revisions.
+
+The [updater](../../deploy/dev/sync.sh) requires successful push CI for both commits and identical copies of the player contract.
+It stops on a change under `drizzle`. Plan that migration separately.
+It builds the API in a new directory, uses a disposable database with listed shops and checks the real database history without applying migrations.
+The [route check](../../deploy/dev/check.sh) tries a city, a ZIP with a leading zero, an unknown place and a refusal.
+It uses the city's point to ask for nearby shops in distance order.
+
+The updater checks both commits and CI again before changing the `current` link and restarting both services.
+Requests can briefly fail during a restart. If a restart or live check fails, it switches back and checks the previous build.
+A change to web alone gets checked against the running API without restarting it.
+An unchanged pair skips the build and restart. The receipt gives the API commit, web commit and build ID in that order.
+
+```sh
+root="$HOME/.local/share/localcardboard/dev"
+cat "$root/verified"
+systemctl --user list-timers lcb-dev-sync.timer
+journalctl --user -u lcb-dev-sync.service -n 30
+systemctl --user start lcb-dev-sync.service
+```
+
+For a failed check, read the journal before retrying. To hold the current build, run `systemctl --user disable --now lcb-dev-sync.timer` and let any active update finish.
+To roll back while paused, inspect both targets first. The first previous target is the original checkout. Check that it still holds the recorded build.
+
+```sh
+cd "$HOME/.local/share/localcardboard/dev"
+cat current/.next/lcb-dev-build previous/.next/lcb-dev-build
+mv -T --exchange current previous
+systemctl --user restart lcb-player-api.service lcb-dev-assets.service
+bin/check.sh http://127.0.0.1:3000
+```
+
+The receipt records the last automatic success. After a manual rollback, read `current/.next/lcb-dev-build` for the active build.
+Resume with `systemctl --user enable --now lcb-dev-sync.timer` when the problem is resolved.
+See [installation and failure tests](../../deploy/dev/README.md).
+
 ## Detect and correct drift
 
+Use these commands on a development checkout. Keep the timer's release directories read-only.
 Set `DATABASE_URL` to the development database in your shell. Use the same search settings as the site.
 Run the check from an installed checkout. Omit `--checkout` to inspect that checkout.
 
@@ -27,12 +68,12 @@ npm run dev:drift -- --checkout "$HOME/localcardboard" --fix
 1. The command fast-forwards only a clean `main` with no local commits. Save tracked edits before you retry. Move any untracked file that blocks the merge.
 2. If dependencies differ, it runs `bun install --frozen-lockfile`.
 3. For `STALE` migrations, it runs `npm run db:migrate`. If untracked SQL would run too, move that migration aside and retry. If the command fails, run it yourself and follow its retry steps. Its maintenance can fail after the migrations commit, and the next check would then show the history as current.
-4. For a stale build, it runs `npm run build` and records the result. Run both printed restart commands to load it. Add `--restart` to `--fix` to restart both services after the build. With a current build it still restarts both, so repeat it after a failed restart. `--restart` works only for the checkout both services run from. For any other checkout the command stops before it changes anything.
+4. For a stale build, it runs `npm run build` and records the result. On a machine without the timer, `--fix --restart` also restarts both services, even if the build is already current. It stops before changing anything unless both services run from this checkout. On the dev machine use the updater above.
 5. The command never publishes search data. For a pending change, [publish in a quiet window](database.md#publish-pending-imports). Run the check again before you test a [player search](journeys.md#find-a-card).
 
 ## Persistent services
 
-Two user services on the development machine serve the web repo. Both run from the shared checkout at `~/localcardboard`.
+Two user services on the development machine serve the web repo. Both run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
 
 | Service | What it serves | Local address | Tailnet port |
 | --- | --- | --- | --- |
@@ -65,6 +106,6 @@ console.log(url ? `database ${url.pathname.slice(1)}` : "no readable DATABASE_UR
 
 The command parses the setting and prints its database name only. Never print the whole value or cut it up with text tools: a password or a socket path can sit anywhere in it.
 
-Expect the same database name for both services. The player API serves the build in the shared checkout's `.next`, so it changes only after a [rebuild and restart](#detect-and-correct-drift). The asset server runs the checkout's source and needs a restart after a pull.
+Expect the same database name for both services. The player API serves the build in `.next`. The asset server runs the source from the same release.
 
 Never drive these services or their database from a [verification run](../../.agents/skills/verify-localcardboard/SKILL.md). Stock changes and counted clicks belong on a copy.
