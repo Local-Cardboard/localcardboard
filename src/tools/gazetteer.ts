@@ -45,6 +45,19 @@ await withDownloadFolder("gazetteer", async (folder) => {
     ["Hartsville/Trousdale County\tTN", "Hartsville"],
     ["Cusseta-Chattahoochee County\tGA", "Cusseta"],
     ["Islamorada, Village of Islands\tFL", "Islamorada"],
+    ["Agawam Town\tMA", "Agawam"],
+    ["Amherst Town\tMA", "Amherst"],
+    ["Barnstable Town\tMA", "Barnstable"],
+    ["Braintree Town\tMA", "Braintree"],
+    ["Bridgewater Town\tMA", "Bridgewater"],
+    ["Franklin Town\tMA", "Franklin"],
+    ["North Attleborough Town\tMA", "North Attleborough"],
+    ["Palmer Town\tMA", "Palmer"],
+    ["Randolph Town\tMA", "Randolph"],
+    ["Southbridge Town\tMA", "Southbridge"],
+    ["West Springfield Town\tMA", "West Springfield"],
+    ["Weymouth Town\tMA", "Weymouth"],
+    ["Winthrop Town\tMA", "Winthrop"],
   ]);
   const unused = new Set(typedNames.keys());
   const lines = cities.map((row) => {
