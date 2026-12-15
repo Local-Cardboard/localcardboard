@@ -91,6 +91,7 @@ describe("the published contract", () => {
     "GET /api/cards/{cardKey}": "cards",
     "GET /api/printings/{printingId}": "printings",
     "GET /api/shops": "shops",
+    "POST /api/places": "places",
     "POST /api/deck": "deck",
     "GET /api/go": "shop link",
   };

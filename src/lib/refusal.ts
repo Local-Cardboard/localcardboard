@@ -13,6 +13,7 @@ export const REFUSAL_STATUS = {
   "unpaired-bracket": 200,
   "too-slow": 200,
   "unreadable-list": 200,
+  "unreadable-place": 200,
   "unreadable-link": 200,
   "bad-request": 400,
   "invalid-cursor": 400,
