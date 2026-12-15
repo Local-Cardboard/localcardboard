@@ -98,6 +98,8 @@ it("finds cities by the name players type, not the Census name", async () => {
     "Ventura, CA",
     "Butte, MT",
     "Islamorada, FL",
+    "Braintree, MA",
+    "Agawam, MA",
   ])
     expect(await labels(city)).toEqual([city]);
   expect(await labels("Boise")).toEqual(["Boise, ID", "Boise City, OK"]);
