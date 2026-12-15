@@ -374,7 +374,8 @@ it.each([
   );
   try {
     await Promise.race([searching, trip]);
-    await vi.advanceTimersByTimeAsync(10_000);
+    // A trip that stops before the search leaves the clock real. Its outcome fails below.
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000);
   } finally {
     vi.useRealTimers();
   }

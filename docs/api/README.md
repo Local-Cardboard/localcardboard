@@ -85,7 +85,7 @@ A `busy` reply carries `retryAfterSeconds`. So can `timed-out` and `paused`. Wai
 
 A dropped connection is the one other reason to resend by yourself. If the connection breaks before the whole reply arrives, resend a read once. Never resend a POST or a shop link this way. The server may already have acted on it.
 
-Each request gets at most one automatic extra attempt in total. It is either the resend after a dropped connection or the resend after a short wait, never both. So one request reaches the server at most twice. If the second attempt also fails, whether it is refused or loses its connection, stop. Keep the player's input and let them try again.
+Each request gets at most one automatic extra attempt in total. It is either the resend after a dropped connection or the resend after a short wait, never both. So one request reaches the server at most twice. If the second attempt also fails, stop. After a refusal, take the next action its code names under [Refusals](#refusals). After a lost connection, keep the player's input and let them try again.
 
 The [example client](card-trip.ts) follows this rule. It resends after a wait of five seconds or less.
 
