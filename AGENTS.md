@@ -2,6 +2,8 @@
 
 Local Cardboard helps Magic players find cards at local shops, starting in Tulsa. The player UI lives in another repository.
 
+Read the [shared engineering standard](docs/engineering/STANDARD.md) before planning. Update it through [Local-Cardboard/engineering](https://github.com/Local-Cardboard/engineering). When a player reply changes, check how the [web app](https://github.com/Local-Cardboard/localcardboard-web) uses it. Record the API and web revisions you tested together.
+
 Use the [glossary](GLOSSARY.md) and short sentences. Explain technical points in plain words. Give Ronny short choices for open trade-offs. File [side findings in Linear](docs/agents/linear.md) separately.
 
 After a handoff or provider switch, read your own thread with `t3_thread_read` before editing. After compaction, read only what the summary leaves unclear. Share files in the worktree or `~/.t3/userdata/attachments`. Never use `$TMPDIR` or `/tmp` for handoffs.
