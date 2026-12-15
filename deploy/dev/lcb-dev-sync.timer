@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the Local Cardboard main branches for compatible dev updates
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target
