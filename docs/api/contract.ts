@@ -37,6 +37,7 @@ export interface SearchFound {
   ok: true;
   cards: SearchCard[];
   total: number;
+  /** Matches excluded from total because no counted shop has a matching copy. Zero with include:unstocked. */
   leftOut: number;
   page: number;
   pageSize: number;

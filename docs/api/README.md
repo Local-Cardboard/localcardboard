@@ -171,6 +171,12 @@ The two lists page differently on purpose.
 | Why | A player jumps to a page and saves its link. | A player only asks for more. |
 | When data changes | A page can hold other cards. | The list can skip or repeat a printing. |
 
+**Show unstocked matches.** Search counts results in `leftOut` when no listed shop in the search area has a matching copy in stock. Without an area, all listed shops count. Both `total` and `leftOut` count cards by default (`unique:cards`), printings with `unique:prints` and distinct artworks with `unique:art`.
+
+Search omits those matches from `cards` and `total` and calculates `lastPage` from `total` alone. For example, with `leftOut: 4` on a plain search, tell the player “Four more cards match, but no shop in your search area has them in stock.” Offer the same search with `include:unstocked` added to `q`. Those matches then count toward `total` and `leftOut` is zero.
+
+In a deck reply, `leftOut` lists lines the server couldn't read and boards it didn't recognize.
+
 **Reopen a saved search.** A saved link can ask for page 3 after the matches shrink to two pages. The reply keeps `page: 3`, gives `lastPage: 2` and has no cards. Offer `lastPage`. Change nothing else in the link.
 
 **Continue a list of printings.** Send the previous `nextCursor` as `cursor` and stop at `null`. Each request reads current records, and the order puts stocked printings first. So a printing that gains or loses stock between two requests can move across the cursor.
