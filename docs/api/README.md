@@ -80,10 +80,14 @@ A `busy` reply carries `retryAfterSeconds`. So can `timed-out` and `paused`. Wai
 
 - After a wait of a few seconds, resend the same request once. `busy` asks for one second.
 - For a longer wait, show `message` and keep the player's input. A paused Moxfield read can ask for 15 minutes or more.
-- Without `retryAfterSeconds`, never resend by yourself.
+- After a refusal without `retryAfterSeconds`, never resend by yourself.
 - Never resend a shop link. A lost reply may already have counted the click.
 
-The example client resends once when the wait is five seconds or less.
+A dropped connection is the one other reason to resend by yourself. If the connection breaks before any reply arrives, resend a read once. Never resend a POST or a shop link this way. The server may already have acted on it.
+
+Each request gets at most one automatic extra attempt in total. It is either the resend after a dropped connection or the resend after a short wait, never both. So one request reaches the server at most twice. If the second attempt also fails, whether it is refused or loses its connection, stop. Keep the player's input and let them try again.
+
+The [example client](card-trip.ts) follows this rule. It resends after a wait of five seconds or less.
 
 ### Suggestions answer in time or with no names
 

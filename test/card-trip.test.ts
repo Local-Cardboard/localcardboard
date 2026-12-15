@@ -340,6 +340,45 @@ it("stops after a second broken connection", async () => {
   expect(await clicks()).toEqual([]);
 });
 
+const busy = () =>
+  Response.json(
+    { ok: false, refusal: "busy", message: "Try again in a second", retryAfterSeconds: 1 },
+    { status: 503, headers: { "Retry-After": "1" } },
+  );
+
+it.each([
+  { first: "a dropped connection", then: "a full line" },
+  { first: "a full line", then: "a dropped connection" },
+])("sends a search only twice when $first is followed by $then", async ({ first }) => {
+  const send = fetch;
+  let searches = 0;
+  const dropFirst = first === "a dropped connection";
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    if (new URL(url).pathname !== "/api/search") return send(url, init);
+    // Every later search fails in turn, so a third send would show up in the count.
+    if ((++searches % 2 === 1) === dropFirst) throw disconnected();
+    return busy();
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  try {
+    const trip = cardTrip(site, shop).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    const outcome = await trip;
+    if (dropFirst) {
+      expect(outcome).toMatchObject({ result: { step: "search", refusal: "busy" } });
+    } else {
+      expect(outcome).toMatchObject({ error: { message: "fetch failed" } });
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(searches).toBe(2);
+  expect(await clicks()).toEqual([]);
+});
+
 it.each(["go", "deck"])("never repeats %s after losing the reply", async (step) => {
   const send = fetch;
   let calls = 0;
