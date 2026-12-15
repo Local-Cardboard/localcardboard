@@ -9,6 +9,9 @@ export GIT_CONFIG_GLOBAL="$sandbox/.gitconfig"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export root="$HOME/.local/share/localcardboard/dev"
 mkdir -p "$root" "$HOME/bin" "$HOME/api/docs/api" "$HOME/api/src/tools" "$HOME/api/drizzle" "$HOME/web/src/lib/api"
+# The user can put the large builds on another disk.
+mv "$root" "$HOME/dev-storage"
+ln -sT "$HOME/dev-storage" "$root"
 cp "$here/sync.sh" "$HOME/bin/"
 cd "$HOME"
 git config --global user.email dev@example.invalid
@@ -64,7 +67,7 @@ cat >bin/systemctl <<'SH'
 #!/bin/bash
 case $* in
   *MainPID*) echo 123 ;;
-  *WorkingDirectory*) echo "$root/current" ;;
+  *WorkingDirectory*) echo "$HOME/.local/share/localcardboard/dev/current" ;;
   *restart*)
     realpath "$root/current" >> "$HOME/restarts"
     if [[ -f $HOME/fail-restart ]]; then rm "$HOME/fail-restart"; exit 1; fi ;;
@@ -163,13 +166,14 @@ first=$(realpath "$root/current")
 [[ -d $first && $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
 [[ ! -e $root/failed ]]
 bin/sync.sh
+[[ -d $first && $(realpath "$root/current") == "$first" && ! -L $root/staged ]]
 touch web/new
 commit web update
 bin/sync.sh
 [[ $(wc -l <restarts) == 5 && $(realpath "$root/current") == "$first" ]]
 
 # Simulate an abrupt stop just after switching, then a run without GitHub access.
-abandoned=$(mktemp -d "$root/release.XXXXXXXX")
+abandoned=$(mktemp -d "$(realpath "$root")/release.XXXXXXXX")
 mkdir "$abandoned/api"
 ln -sT "$abandoned" "$root/staged"
 ln -sT "$first" "$root/pending"
@@ -198,5 +202,5 @@ for n in 1 2; do
   [[ $(realpath "$root/previous") == "$before" && $(realpath "$root/current") != "$before" ]]
 done
 [[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
-[[ $(find "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+[[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

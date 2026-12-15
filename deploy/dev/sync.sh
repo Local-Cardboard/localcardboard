@@ -2,10 +2,13 @@
 # Installed separately from the builds it checks. Only the two main branches can promote.
 set -euo pipefail
 umask 077
-root="$HOME/.local/share/localcardboard/dev"
+configured="$HOME/.local/share/localcardboard/dev"
 here=$(cd "$(dirname "$0")" && pwd -P)
 units=(lcb-player-api.service lcb-dev-assets.service)
-cd "$root"
+cd "$configured"
+# The systemd drop-in names the configured path. Keep all release paths physical,
+# including when the user symlinks the dev directory to another disk.
+root=$(pwd -P)
 exec 9>sync.lock
 flock -n 9 || exit 1
 [[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 2
@@ -86,7 +89,8 @@ discard_release() {
   if [[ -L previous ]]; then
     fallback=$(realpath -e previous) || stop 'cannot identify the rollback release'
   fi
-  if [[ $dir/api != "$active" && $dir/api != "$fallback" ]]; then
+  if [[ $dir/api != "$active" && $dir/api != "$fallback" &&
+        ! $dir/api -ef $active && ! $dir/api -ef $fallback ]]; then
     if [[ -f $dir/verifying ]]; then finish_verification "$dir"; fi
     rm -rf -- "$dir"
   fi
@@ -180,7 +184,7 @@ printf '%s %s %s\n' "$api" "$web" "$(cat "$candidate/.next/BUILD_ID")" >verified
 if [[ $candidate != "$old" ]]; then
   rm -rf -- "$release/web"
   for unit in "${units[@]}"; do
-    [[ $(systemctl --user show "$unit" -p WorkingDirectory --value) == "$root/current" ]] ||
+    [[ $(systemctl --user show "$unit" -p WorkingDirectory --value) == "$configured/current" ]] ||
       stop "$unit does not use the dev release directory"
   done
   printf '%s %s\n' "$api" "$web" >failed.next
