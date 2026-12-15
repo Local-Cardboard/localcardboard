@@ -83,7 +83,7 @@ A `busy` reply carries `retryAfterSeconds`. So can `timed-out` and `paused`. Wai
 - After a refusal without `retryAfterSeconds`, never resend by yourself.
 - Never resend a shop link. A lost reply may already have counted the click.
 
-A dropped connection is the one other reason to resend by yourself. If the connection breaks before the whole reply arrives, resend a read once. Never resend a POST or a shop link this way. The server may already have acted on it.
+A dropped connection is the one other reason to resend by yourself. If the connection breaks before the whole reply arrives, you may resend a read once. This resend is allowed, not required. Never resend a POST or a shop link this way. The server may already have acted on it.
 
 Each request gets at most one automatic extra attempt in total. It is either the resend after a dropped connection or the resend after a short wait, never both. So one request reaches the server at most twice. If the second attempt also fails, stop. After a refusal, take the next action its code names under [Refusals](#refusals). After a lost connection, keep the player's input and let them try again.
 
