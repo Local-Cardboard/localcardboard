@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Pilot in development. See the [backend review](backend-review.md) for verified player journeys and proposed work. Linear team LCB tracks the work. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 14, 2026 |
+| **Last updated** | Dec 15, 2026 |
 | **Next review** | Before connecting the first agreed inventory route |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
@@ -114,6 +114,10 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 Vultr automatic backups, nightly off-server exports and a production restore test remain launch work.
 
 ## 7. Decisions
+
+The [shared engineering standard](engineering/STANDARD.md#before-writing-code) defines what the API and web app each own. The [shared decisions](https://github.com/Local-Cardboard/engineering/blob/main/DECISIONS.md) explain why.
+
+When a player checks a deck, the API reports [how many shops it could not check](../test/deck-check.test.ts) in `shopsLeftOut`. The [web app shows that count](https://github.com/Local-Cardboard/localcardboard-web/blob/main/test/pages.test.tsx) so the player knows the check was incomplete.
 
 [Find decisions by task](adr/README.md). Each entry links the reasons for the choice to the code, tests or policy that apply today.
 
