@@ -43,6 +43,9 @@ export function refuse(body: Body<Refusal>, late = false): Answer {
     headers.set("Retry-After", String(body.retryAfterSeconds));
   }
   const status = REFUSAL_STATUS[body.refusal];
+  // The server stops reading an oversized body. The unread rest would break the client's
+  // next request on this connection, so the client must open a new one.
+  if (body.refusal === "too-large") headers.set("Connection", "close");
   return { response: Response.json({ ok: false, ...body }, { status, headers }), late };
 }
 
