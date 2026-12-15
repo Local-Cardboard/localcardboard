@@ -134,3 +134,11 @@ it("rejects malformed requests and limits the body separately from the text", as
   expect(await send('{"q":"Tulsa"}', 400, "?other=x")).toMatchObject({ refusal: "bad-request" });
   expect(await send(" ".repeat(4097), 413)).toMatchObject({ refusal: "too-large" });
 });
+
+it("closes the connection after an oversized body, and only then", async () => {
+  const post = (body: string) =>
+    POST(new Request("http://localhost/api/places", { method: "POST", body }));
+  expect((await post(" ".repeat(150_000))).headers.get("Connection")).toBe("close");
+  expect((await post("{")).headers.get("Connection")).toBeNull();
+  expect((await post('{"q":"Tulsa"}')).headers.get("Connection")).toBeNull();
+});

@@ -446,6 +446,18 @@ describe("POST /api/deck", () => {
     });
   });
 
+  it("closes the connection after an oversized body", async () => {
+    await withNoDatabase(async (nowhere) => {
+      const asked = request("x".repeat(200_001), ADDRESS, new Headers());
+      const { response } = await answerDeck(() => nowhere, asked, {
+        timeLimitMs: 5_000,
+        endpoint: standIn.endpoint,
+      });
+      expect(response.status).toBe(413);
+      expect(response.headers.get("Connection")).toBe("close");
+    });
+  });
+
   it("answers 413 when the body stops just after it passes the cap", async () => {
     const pastTheCap = new ReadableStream<Uint8Array>({
       pull(controller) {
