@@ -26,6 +26,12 @@ cat >api/src/tools/lcb-verify.sh <<'SH'
 set -eu
 if [[ $1 == run && $2 == build ]]; then
   if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit 1; fi
+  if [[ -f $HOME/move-api ]]; then
+    git -C "$HOME/api" commit -q --allow-empty -m moved
+    pinned=$(git rev-parse HEAD)
+    git fetch -q origin main
+    [[ $(git rev-parse FETCH_HEAD) == "$pinned" ]] || { echo 'fetched unchecked main'; exit 1; }
+  fi
   mkdir .next
   echo built >.next/BUILD_ID
   echo "built $(git rev-parse HEAD) hash" >.next/lcb-dev-build
@@ -47,6 +53,7 @@ sha=${2#*head_sha=}
 sha=${sha%%&*}
 if [[ $2 == *localcardboard-web/* ]]; then
   [[ ! -f $HOME/red ]] || exit 1
+  [[ ! -f $HOME/empty ]] || exit 0
   if [[ -f $HOME/stale ]]; then sha=older; fi
 fi
 printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"%s"}]}' "$sha" "${CI_RESULT:-success}"
@@ -56,7 +63,9 @@ cat >bin/systemctl <<'SH'
 case $* in
   *MainPID*) echo 123 ;;
   *WorkingDirectory*) echo "$root/current" ;;
-  *restart*) realpath "$root/current" >> "$HOME/restarts" ;;
+  *restart*)
+    realpath "$root/current" >> "$HOME/restarts"
+    if [[ -f $HOME/fail-restart ]]; then rm "$HOME/fail-restart"; exit 1; fi ;;
   *) exit 1 ;;
 esac
 SH
@@ -72,8 +81,13 @@ cat >bin/curl <<'SH'
 #!/bin/bash
 echo '{"ok":true}'
 SH
-for name in node bun; do ln -s /usr/bin/true "bin/$name"; done
-chmod +x bin/{systemctl,readlink,curl,check.sh,gh}
+cat >bin/node <<'SH'
+#!/bin/bash
+[[ -z ${DATABASE_URL:-} && -z ${LCB_SEARCH_SOCKET:-} && $1 == --env-file=* ]]
+SH
+export DATABASE_URL=wrong LCB_SEARCH_SOCKET=wrong
+ln -s /usr/bin/true bin/bun
+chmod +x bin/{systemctl,readlink,curl,check.sh,gh,node}
 : >restarts
 refuse() {
   if bin/sync.sh >log 2>&1; then cat log; echo "Expected failure for $1"; exit 1; fi
@@ -81,7 +95,7 @@ refuse() {
   [[ $(realpath "$root/current") == "$HOME/bootstrap" ]]
 }
 
-for reason in red stale; do
+for reason in red stale empty; do
   touch "$reason"
   refuse 'no successful main CI run for web'
   rm "$reason"
@@ -90,6 +104,11 @@ CI_RESULT=failure refuse 'no successful main CI run for api'
 echo different >web/src/lib/api/contract.ts
 commit web incompatible
 refuse 'contracts differ'
+cp web/src/lib/api/contract.ts api/docs/api/
+commit api incompatible
+refuse 'contract changes'
+echo contract >api/docs/api/contract.ts
+commit api restore
 cp api/docs/api/contract.ts web/src/lib/api/
 commit web match
 echo changed >api/drizzle/schema
@@ -100,23 +119,54 @@ commit api restored
 touch fail-build
 refuse 'build failed'
 rm fail-build
-touch move
-refuse 'main moved'
-rm move
+for moving in move move-api; do
+  touch "$moving"
+  refuse 'main moved'
+  rm "$moving"
+done
 bin/sync.sh --check
 [[ ! -s restarts && ! -e $root/verified ]]
+# The initial checkout can already serve the right commit, outside the release directory.
+echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
 touch fail-live
 refuse 'Restoring'
 [[ $(wc -l <restarts) == 2 && $(tail -1 restarts) == "$HOME/bootstrap" && ! -e $root/verified ]]
 rm fail-live
+refuse 'holding a failed release'
+[[ $(wc -l <restarts) == 2 ]]
+rm "$root/failed"
+touch fail-restart
+refuse 'Restoring'
+[[ $(wc -l <restarts) == 4 && ! -L $root/pending ]]
+git -C web commit -q --allow-empty -m retry
 bin/sync.sh
 first=$(realpath "$root/current")
 [[ $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+[[ ! -e $root/failed ]]
 bin/sync.sh
 touch web/new
 commit web update
 bin/sync.sh
-[[ $(wc -l <restarts) == 3 && $(realpath "$root/current") == "$first" ]]
+[[ $(wc -l <restarts) == 5 && $(realpath "$root/current") == "$first" ]]
+
+# Simulate an abrupt stop just after switching, then a run without GitHub access.
+ln -sT "$first" "$root/pending"
+ln -sfnT "$HOME/bootstrap" "$root/current"
+if bin/sync.sh --check >log 2>&1; then exit 1; fi
+[[ -L $root/pending && $(wc -l <restarts) == 5 ]]
+mv web offline
+if bin/sync.sh >log 2>&1; then exit 1; fi
+mv offline web
+[[ ! -L $root/pending && $(tail -1 restarts) == "$first" && $(wc -l <restarts) == 6 ]]
+[[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+
+# No switch at all if the next receipt cannot be staged.
+mkdir "$root/verified.next"
+git -C api commit -q --allow-empty -m update
+if bin/sync.sh >log 2>&1; then exit 1; fi
+rmdir "$root/verified.next"
+[[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+[[ $(wc -l <restarts) == 6 ]]
 for n in 1 2; do
   touch "api/new$n"
   commit api update
@@ -124,6 +174,6 @@ for n in 1 2; do
   bin/sync.sh
   [[ $(realpath "$root/previous") == "$before" && $(realpath "$root/current") != "$before" ]]
 done
-[[ $(wc -l <restarts) == 5 && ! -d $first && -d bootstrap ]]
+[[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
 [[ $(find "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
-echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, repeat and retention checks.'
+echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

@@ -8,5 +8,6 @@ Environment=PATH=%h/.local/share/localcardboard/dev/node-bin:%h/.bun/bin:/usr/lo
 Environment=GIT_TERMINAL_PROMPT=0 NEXT_TELEMETRY_DISABLED=1 GH_PROMPT_DISABLED=1
 EnvironmentFile=%h/.config/systemd/user/lcb-dev-sync.env
 TimeoutStartSec=10min
-TimeoutStopSec=60s
+# Allow the rollback to restart both services and finish the bounded health retries.
+TimeoutStopSec=3min
 UMask=0077

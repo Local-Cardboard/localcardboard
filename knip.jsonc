@@ -18,6 +18,7 @@
     "src/lib/deck/command.ts!",
     "src/tools/{check-guides,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
     "deploy/check/check-stock.ts!",
+    "deploy/dev/check.mjs!",
     "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
   ],
   // Knip's own project, and in production mode none of the tests' helpers.

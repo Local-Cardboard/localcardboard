@@ -6,14 +6,17 @@ The [dev timer](../../deploy/dev/lcb-dev-sync.timer) checks the two GitHub `main
 Pushing a feature branch, editing files on the Mac or pulling into `~/localcardboard` leaves the running build alone.
 Test a web branch against the tailnet API separately and record both revisions.
 
-The [updater](../../deploy/dev/sync.sh) requires successful push CI for both commits and identical copies of the player contract.
-It stops on a change under `drizzle`. Plan that migration separately.
+The [updater](../../deploy/dev/sync.sh) requires successful push CI for both commits and the same player contract in both repos and the running release.
+Even when both new copies agree, check a changed contract separately with older clients and the rollback build.
+Plan changes under `drizzle` separately too.
 It builds the API in a new directory, uses a disposable database with listed shops and checks the real database history without applying migrations.
 The [route check](../../deploy/dev/check.sh) tries a city, a ZIP with a leading zero, an unknown place and a refusal.
-It uses the city's point to ask for nearby shops in distance order.
+It uses the city's point to ask for nearby shops in distance order. Both routes must return HTTP 200, forbid caching and match the release's schemas.
 
 The updater checks both commits and CI again before changing the `current` link and restarting both services.
-Requests can briefly fail during a restart. If a restart or live check fails, it switches back and checks the previous build.
+Requests can briefly fail during a restart. If a restart or live check fails, it switches back and checks the previous build locally.
+If interrupted during the switch, the next normal run uses the `pending` link to recover before contacting GitHub.
+The timer holds a failed pair until either branch moves. To retry the same pair after resolving the cause, remove `$root/failed` while paused.
 A change to web alone gets checked against the running API without restarting it.
 An unchanged pair skips the build and restart. The receipt gives the API commit, web commit and build ID in that order.
 
@@ -26,14 +29,16 @@ systemctl --user start lcb-dev-sync.service
 ```
 
 For a failed check, read the journal before retrying. To hold the current build, run `systemctl --user disable --now lcb-dev-sync.timer` and let any active update finish.
-To roll back while paused, inspect both targets first. The first previous target is the original checkout. Check that it still holds the recorded build.
+To roll back while paused, inspect both targets first. If `pending` exists, run the sync service to finish recovery first.
+The first previous target is the original checkout. Check that it still holds the recorded build.
 
 ```sh
 cd "$HOME/.local/share/localcardboard/dev"
 cat current/.next/lcb-dev-build previous/.next/lcb-dev-build
 mv -T --exchange current previous
 systemctl --user restart lcb-player-api.service lcb-dev-assets.service
-bin/check.sh http://127.0.0.1:3000
+root=$PWD
+(cd current && "$root/bin/check.sh" http://127.0.0.1:3000)
 ```
 
 The receipt records the last automatic success. After a manual rollback, read `current/.next/lcb-dev-build` for the active build.
