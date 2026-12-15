@@ -417,7 +417,7 @@ describe("POST /api/deck", () => {
     });
   });
 
-  it("stops reading a body at the cap, however long it runs", async () => {
+  it("stops reading a body 8 MiB past the cap, however long it runs", async () => {
     const chunk = new Uint8Array(65_536).fill(0x61);
     let sent = 0;
     let cancelled = false;
@@ -432,7 +432,8 @@ describe("POST /api/deck", () => {
     });
     expect(await post(endless)).toMatchObject({ status: 413, caching: "no-store" });
     expect(cancelled).toBe(true);
-    expect(sent).toBeLessThanOrEqual(200_000 + 2 * chunk.byteLength);
+    expect(sent).toBeGreaterThan(200_000 + 8 * 1024 * 1024);
+    expect(sent).toBeLessThanOrEqual(200_000 + 8 * 1024 * 1024 + 2 * chunk.byteLength);
   });
 
   it("answers 499 no-store, asking the database nothing, when the body stops before its end", async () => {
@@ -446,15 +447,21 @@ describe("POST /api/deck", () => {
     });
   });
 
-  it("closes the connection after an oversized body", async () => {
+  it("closes the connection after an oversized body only when it stopped reading", async () => {
     await withNoDatabase(async (nowhere) => {
-      const asked = request("x".repeat(200_001), ADDRESS, new Headers());
-      const { response } = await answerDeck(() => nowhere, asked, {
-        timeLimitMs: 5_000,
-        endpoint: standIn.endpoint,
+      const closes = async (body: BodyInit) => {
+        const { response } = await answerDeck(() => nowhere, request(body), {
+          timeLimitMs: 5_000,
+          endpoint: standIn.endpoint,
+        });
+        expect(response.status).toBe(413);
+        return response.headers.get("Connection");
+      };
+      expect(await closes("x".repeat(200_001))).toBeNull();
+      const endless = new ReadableStream<Uint8Array>({
+        pull: (controller) => controller.enqueue(new Uint8Array(65_536)),
       });
-      expect(response.status).toBe(413);
-      expect(response.headers.get("Connection")).toBe("close");
+      expect(await closes(endless)).toBe("close");
     });
   });
 
