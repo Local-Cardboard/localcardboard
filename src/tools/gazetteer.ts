@@ -29,10 +29,35 @@ await withDownloadFolder("gazetteer", async (folder) => {
   // Keep the actual name in Oklahoma City city and the like.
   const suffix =
     / (?:city and borough|city|town|village|borough|CDP|municipality|comunidad|zona urbana|metro township|corporation|unified government|consolidated government|urban county|metropolitan government|metro government)$/;
+  const typedNames = new Map([
+    ["Nashville-Davidson\tTN", "Nashville"],
+    ["Urban Honolulu\tHI", "Honolulu"],
+    ["Lexington-Fayette\tKY", "Lexington"],
+    ["Boise City\tID", "Boise"],
+    ["Augusta-Richmond County\tGA", "Augusta"],
+    ["Athens-Clarke County\tGA", "Athens"],
+    ["Macon-Bibb County\tGA", "Macon"],
+    ["San Buenaventura (Ventura)\tCA", "Ventura"],
+    ["El Paso de Robles (Paso Robles)\tCA", "Paso Robles"],
+    ["Butte-Silver Bow\tMT", "Butte"],
+    ["Anaconda-Deer Lodge County\tMT", "Anaconda"],
+    ["Lynchburg, Moore County\tTN", "Lynchburg"],
+    ["Hartsville/Trousdale County\tTN", "Hartsville"],
+    ["Cusseta-Chattahoochee County\tGA", "Cusseta"],
+    ["Islamorada, Village of Islands\tFL", "Islamorada"],
+  ]);
+  const unused = new Set(typedNames.keys());
   const lines = cities.map((row) => {
     const name = row[3]!.replace(/ \(balance\)$/, "").replace(suffix, "");
-    return [name, row[0], row[10], row[11]].join("\t");
+    const censusPlace = name + "\t" + row[0];
+    unused.delete(censusPlace);
+    const typed = typedNames.get(censusPlace) ?? name;
+    if (typed.includes(","))
+      throw new Error(`A comma ends the city name in a lookup. Rename ${name}, ${row[0]}`);
+    return [typed, row[0], row[10], row[11]].join("\t");
   });
+  if (unused.size)
+    throw new Error(`No Census row to rename: ${[...unused].join("; ").replaceAll("\t", ", ")}`);
   for (const row of zips) lines.push([row[0], "", row[5], row[6]].join("\t"));
   await writeFile("data/places.tsv", lines.sort().join("\n") + "\n");
 });

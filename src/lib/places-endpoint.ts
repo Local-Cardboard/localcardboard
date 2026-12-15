@@ -10,14 +10,14 @@ function key(text: string) {
     .toLowerCase()
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
-    .replaceAll(".", "")
-    .replaceAll(",", " ")
+    .replaceAll(/[.'‘’]/g, "")
+    .replaceAll(/[,\p{Pd}]/gu, " ")
     .trim()
     .replaceAll(/\s+/g, " ");
 }
 
 // Group by the first two characters so a keystroke scans only a small part of the file.
-const groups = new Map<string, { name: string; place: Place }[]>();
+const groups = new Map<string, { name: string; label: string; place: Place }[]>();
 const data = readFileSync(join(process.cwd(), "data/places.tsv"), "utf8");
 for (const line of data.trimEnd().split("\n")) {
   const [name, state, lat, lng] = line.split("\t");
@@ -31,20 +31,23 @@ for (const line of data.trimEnd().split("\n")) {
   const normalized = key(place.name);
   const prefix = normalized.slice(0, 2);
   const group = groups.get(prefix) ?? [];
-  group.push({ name: normalized, place });
+  const label = state ? normalized + " " + state.toLowerCase() : normalized;
+  group.push({ name: normalized, label, place });
   groups.set(prefix, group);
 }
 
-function matches(query: string) {
+function matches(text: string) {
+  const comma = text.indexOf(",");
+  const wholeName = comma < 0 ? undefined : key(text.slice(0, comma));
+  const query = key(text);
   const exact: Place[] = [];
   const partial: Place[] = [];
-  for (const { name, place } of groups.get(query.slice(0, 2)) ?? []) {
-    if (name === query || (place.state && name + " " + place.state.toLowerCase() === query)) {
-      exact.push(place);
-      if (exact.length === 8) break;
-    } else if (partial.length < 8 && name.startsWith(query)) partial.push(place);
+  for (const { name, label, place } of groups.get(query.slice(0, 2)) ?? []) {
+    if (wholeName !== undefined && name !== wholeName) continue;
+    if (query === name || query === label) exact.push(place);
+    else if (label.startsWith(query)) partial.push(place);
   }
-  return exact.length ? exact : partial;
+  return [...exact, ...partial].slice(0, 8);
 }
 
 export async function answerPlaces(request: Request): Promise<Answer> {
@@ -66,7 +69,7 @@ export async function answerPlaces(request: Request): Promise<Answer> {
       message: "Enter a city or ZIP code in 100 characters or fewer.",
     });
   }
-  const body: PlacesResponse = { ok: true, places: matches(key(text)) };
+  const body: PlacesResponse = { ok: true, places: matches(text) };
   return {
     response: Response.json(body, { headers: { "Cache-Control": "no-store" } }),
     late: false,

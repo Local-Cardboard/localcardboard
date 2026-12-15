@@ -97,8 +97,8 @@ Send `POST /api/places` with a JSON body such as `{"q":"Tulsa, OK"}`. Send no UR
 {"ok":true,"places":[{"name":"Tulsa","state":"OK","kind":"city","lat":36.127949,"lng":-95.902316}]}
 ```
 
-- Send a city, optionally followed by a two-letter state code, or a five-digit ZIP as text. `Tulsa`, `tulsa ok` and `Tulsa,OK` all work. A ZIP keeps leading zeros and has `kind: "zip"`, the code as `name` and `state: null`.
-- Start suggesting at two characters. Exact matches win. Otherwise the server tries a name or ZIP prefix. It sends up to eight choices in file order by name, then state. For a common name like Springfield, let the player add a state to reach more choices. Two points can share both name and state. In that case offer a ZIP lookup.
+- Send a city, optionally followed by a two-letter state code, or a five-digit ZIP as text. `Tulsa`, `tulsa ok` and `Tulsa,OK` all work. A curly apostrophe counts as a straight one, and a space counts as a hyphen, so `O’Fallon` and `Winston Salem` work too. A ZIP keeps leading zeros and has `kind: "zip"`, the code as `name` and `state: null`.
+- Start suggesting at two characters. The server sends exact matches first, then names and ZIPs that start with the text, each in file order by name, then state. It sends up to eight choices. A comma ends the city name, and the text after it starts the state. `Tulsa, O` offers Tulsa, OK, and `West, OK` offers nothing. For a common name like Springfield, let the player add a state to reach more choices. Two points can share both name and state. In that case offer a ZIP lookup.
 - An unknown place gives `{"ok":true,"places":[]}`. Blank text, more than 100 UTF-16 units, a NUL or unusable text gives `unreadable-place`. Send only the string field `q`. The whole body must fit in 4096 bytes.
 - The [Census files](../adr/0170-typed-places.md) cover the US and Puerto Rico. A city can also be a town or other Census place. The point represents the area. Some postal codes have no Census ZIP area.
 
