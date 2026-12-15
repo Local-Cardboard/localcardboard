@@ -741,7 +741,7 @@ function cardOf(
       setCode: row[4] as string,
       collectorNumber: row[5] as string,
       releasedAt: row[6] as string,
-      images: picture === null ? null : shownImages(JSON.parse(picture)),
+      images: shownImages(picture === null ? null : JSON.parse(picture)),
     },
     inStock: row[7] === 1,
     shops,

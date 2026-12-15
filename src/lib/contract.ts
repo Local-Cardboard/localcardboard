@@ -382,9 +382,7 @@ const searchCard = named(
         releasedAt: calendarDate,
         images: z
           .array(cardImage)
-          .min(1)
-          .nullable()
-          .describe("Each distinct picture once, in face order. Null when none is available."),
+          .describe("Each distinct picture once, in face order. Empty when none is available."),
       })
       .describe("The pictured printing. Open it with /api/printings/{scryfallId}."),
     inStock: z.boolean(),

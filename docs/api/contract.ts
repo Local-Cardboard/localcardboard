@@ -59,8 +59,8 @@ export interface SearchCard {
     setCode: string;
     collectorNumber: string;
     releasedAt: CalendarDate;
-    /** Each distinct picture once, in face order. Null when none is available. */
-    images: CardImage[] | null;
+    /** Each distinct picture once, in face order. Empty when none is available. */
+    images: CardImage[];
   };
   inStock: boolean;
   shops: SearchShop[];

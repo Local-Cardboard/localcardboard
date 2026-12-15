@@ -242,12 +242,12 @@ describe("real replies on development stock", () => {
     }
   });
 
-  it("keeps a missing or off-host picture null beside a pictured printing", async () => {
+  it("returns an empty list for missing or off-host pictures", async () => {
     const results = await findPrintings("bolt unique:prints include:unstocked");
     const pictures = new Map(results.map(({ scryfallId, images }) => [scryfallId, images]));
     expect(pictures.get(first)).toHaveLength(1);
-    expect(pictures.get(second)).toBeNull();
-    expect(pictures.get(syntheticId(3))).toBeNull();
+    expect(pictures.get(second)).toEqual([]);
+    expect(pictures.get(syntheticId(3))).toEqual([]);
   });
 
   it("marks every made-up line and shop, and leaves the key off a shop's real stock", async () => {
