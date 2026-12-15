@@ -64,7 +64,7 @@ A search that uses up its time gives 200 with `too-slow`. The reply asks the pla
 | 404 | `not-found` | Cards, printings, shop link | Refresh the search, suggestion or shop list the ID came from. |
 | 404 | `not-found-or-private`, `private` | Deck | Moxfield shows no such deck. Ask for a public link or a pasted list. |
 | 409 | `printing-unavailable` | Cards | Keep the card open. Offer `printings` from the same reply. See [recovery](cards.md#recover-from-an-error). The printing route gives 404 for a printing that left. |
-| 413 | `too-large` | Places, deck | Send a smaller body. The server closes the connection after this reply. |
+| 413 | `too-large` | Places, deck | Send a smaller body. Past 8 MiB over the limit the server stops reading and closes the connection, and a client still sending may miss this reply. |
 | 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | Moxfield's answer couldn't be used. Offer a pasted list. |
 | 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend). |
 | 503 | `timed-out` | Cards, printings, shop link, deck | The server ran out of time. [Wait and resend once](#wait-and-resend) when the reply says how long. For a shop link, let the player click again. |

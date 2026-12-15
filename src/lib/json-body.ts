@@ -1,6 +1,12 @@
+// After the limit the server reads and drops this much more, so its reply arrives on a
+// connection the client can use again.
+const MOST_DROPPED_BYTES = 8 * 1024 * 1024;
+
 type Body =
   | { kind: "json"; value: unknown }
-  | { kind: "too-large" }
+  // `unread`: the server stopped reading before the body's end. What is left would break
+  // the client's next request on this connection.
+  | { kind: "too-large"; unread: boolean }
   | { kind: "not-json" }
   | { kind: "left" };
 
@@ -21,10 +27,20 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
       if (read.done) break;
       bytes += read.value.byteLength;
       if (bytes > maxBytes) {
-        // The cancel fails if the player left just now. The body is too large
-        // either way.
+        let dropped = bytes - maxBytes;
+        try {
+          while (dropped <= MOST_DROPPED_BYTES) {
+            const rest = await reader.read();
+            if (rest.done) return { kind: "too-large", unread: false };
+            dropped += rest.value.byteLength;
+          }
+        } catch {
+          // The player left. The body is too large either way.
+          return { kind: "too-large", unread: true };
+        }
+        // The cancel fails if the player left just now.
         await reader.cancel().catch(() => {});
-        return { kind: "too-large" };
+        return { kind: "too-large", unread: true };
       }
       chunks.push(read.value);
     }

@@ -8,7 +8,7 @@ import { getMoxfieldDeck, type MoxfieldDeckFailure } from "@/lib/moxfield/deck";
 import { moneyFromCents } from "@/lib/money";
 import { readJsonBody } from "@/lib/json-body";
 import { describeProblem } from "@/lib/parse";
-import { BUSY_SECONDS, refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, refuse, refuseTooLarge } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { checkDeck, type DeckCheck } from "./check";
 import { PRINTING_MODES } from "./cover";
@@ -173,7 +173,7 @@ export async function answerDeck(
   }
   if (body.kind === "too-large") {
     const message = `The deck check's body holds at most ${MOST_BODY_BYTES} bytes`;
-    return refuse({ refusal: "too-large", message });
+    return refuseTooLarge(message, body);
   }
   if (body.kind === "not-json") return badRequest("The deck check's body is not JSON in UTF-8");
   const asked = deckRequest.safeParse(body.value);

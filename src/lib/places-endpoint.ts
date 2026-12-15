@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { placesRequest, type Place, type PlacesResponse } from "./contract";
 import { readJsonBody } from "./json-body";
-import { refuse } from "./refusal";
+import { refuse, refuseTooLarge } from "./refusal";
 import type { Answer } from "./request-log";
 
 function key(text: string) {
@@ -53,8 +53,7 @@ function matches(text: string) {
 
 export async function answerPlaces(request: Request): Promise<Answer> {
   const input = await readJsonBody(request, 4096);
-  if (input.kind === "too-large")
-    return refuse({ refusal: "too-large", message: "Send at most 4096 bytes." });
+  if (input.kind === "too-large") return refuseTooLarge("Send at most 4096 bytes.", input);
   const asked = placesRequest.safeParse(input.kind === "json" ? input.value : undefined);
   if (!asked.success || new URL(request.url).search)
     return refuse({ refusal: "bad-request", message: "Send only q as text in the JSON body." });
