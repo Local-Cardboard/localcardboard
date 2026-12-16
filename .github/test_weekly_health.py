@@ -1,0 +1,113 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+import weekly_health as health
+
+NOW = datetime(2026, 12, 14, 6, 41, tzinfo=timezone.utc)
+UNTRUSTED = "untrusted | <img src=x>"
+
+
+def run(number, result="success", attempt=1, created="2026-12-10T12:00:00Z"):
+    return dict(id=number, conclusion=result, run_attempt=attempt, created_at=created,
+                display_title=UNTRUSTED)
+
+
+def job(number, result="success", attempt=1, name="CI"):
+    return dict(id=number, name=name, conclusion=result, run_attempt=attempt, steps=[
+        dict(name="Test", conclusion=result),
+        dict(name="Audit dependencies", conclusion="skipped"),
+    ])
+
+
+def fixture(runs, jobs):
+    def api(path):
+        if "nightly.yml" in path:
+            return {"total_count": 0, "workflow_runs": []}
+        if "ci.yml" in path:
+            page = int(path.split("&page=")[1])
+            return {"total_count": len(runs), "workflow_runs": runs[(page-1)*100:page*100]}
+        batch = jobs[int(path.split("/")[1])]
+        return {"total_count": len(batch), "jobs": batch}
+    return api
+
+
+class WeeklyHealth(unittest.TestCase):
+    def test_window_and_attempts(self):
+        runs = [
+            run(1, attempt=2, created="2026-12-07T00:00:00Z"),
+            run(2, "failure", created="2026-12-13T23:59:59Z"),
+            run(3, "cancelled"),
+            run(4, created="2026-12-14T00:00:00Z"),
+            run(5, created="2026-12-06T23:59:59Z"),
+        ]
+        api = fixture(runs, {
+            1: [job(10, "failure"), job(11, attempt=2)],
+            2: [job(20, "failure"), job(21, name=UNTRUSTED)],
+            3: [job(30, "cancelled")],
+        })
+        text = health.report(NOW, "a" * 40, api)
+        self.assertIn("2026-12-07 through 2026-12-13 UTC", text)
+        self.assertIn("No runs in this window.", text)
+        self.assertIn("Runs observed: 3.", text)
+        self.assertIn("Runs with reruns: 1. [1]", text)
+        self.assertIn("latest attempt: [2]", text)
+        self.assertNotIn("/runs/3)", text)
+        self.assertIn("| Runs (latest) | 1 | 1 | 0 | 1 | 0 | 0 |", text)
+        self.assertIn("| Test | 1 | 2 | 0 | 1 | 0 | 0 |", text)
+        self.assertIn("| Audit dependencies | 0 | 0 | 0 | 0 | 4 | 0 |", text)
+        self.assertIn("| Lint | no data", text)
+        self.assertNotIn(UNTRUSTED, text)
+
+    def test_pagination_and_budget(self):
+        api = fixture([run(i) for i in range(101)], {0: [job(1)]})
+        ticks = iter([0, 0])
+        text = "\n".join(health.actions(api, "2026-12-07", "2026-12-13", lambda: next(ticks, 500)))
+        self.assertIn("Runs observed: 101.", text)
+        self.assertIn("100 left unread", text)
+        self.assertIn("| Test | 1 |", text)
+
+    def test_unavailable_and_incomplete_responses(self):
+        def api(path):
+            if "nightly.yml" in path:
+                raise OSError(UNTRUSTED)
+            if "ci.yml" in path:
+                return {"total_count": 4, "workflow_runs": [run(1), run(2), run(3)]}
+            if "runs/1/" in path:
+                return {"total_count": 101, "jobs": [job(1)]}
+            if "runs/2/" in path:
+                return {"total_count": 0, "jobs": []}
+            return {"jobs": [job(3)]}
+
+        text = health.report(NOW, "a" * 40, api)
+        self.assertIn("Missing run data", text)
+        self.assertIn("Partial run list", text)
+        self.assertIn("3 missing or incomplete", text)
+        self.assertIn("| Test | no data", text)
+        self.assertNotIn(UNTRUSTED, text)
+
+    def test_summary_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "summary.md"
+            text = health.report(NOW, "a" * 40, fixture([], {}))
+            receipt = health.append_summary(target, text)
+            self.assertEqual(target.read_text(), text)
+            self.assertEqual(receipt, hashlib.sha256(text.encode()).hexdigest())
+
+    def test_local_standard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "docs/engineering"
+            folder.mkdir(parents=True)
+            self.assertIn("missing", health.standard(root))
+            pin = dict(repo="Local-Cardboard/engineering", revision="a" * 40,
+                       sha256=hashlib.sha256(b"standard").hexdigest())
+            (folder / "source.json").write_text(json.dumps(pin))
+            standard = folder / "STANDARD.md"
+            standard.write_bytes(b"standard")
+            self.assertIn("**match**", health.standard(root))
+            standard.write_bytes(b"edited")
+            self.assertIn("**mismatch**", health.standard(root))
