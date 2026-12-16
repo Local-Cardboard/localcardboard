@@ -478,13 +478,27 @@ mod tests {
         meta_generation: Value,
         damage: impl FnOnce(&mut CardSections),
     ) -> Result<()> {
+        let shops = json!({ "slug": [], "arrived": [] });
+        checked_snapshot(meta_generation, shops, damage)
+    }
+
+    fn checked_snapshot(
+        meta_generation: Value,
+        shops: Value,
+        damage: impl FnOnce(&mut CardSections),
+    ) -> Result<()> {
         let dir = TempDir::new();
         let path = dir.join("s.bin");
-        write(&path, meta_generation, damage);
+        write(&path, meta_generation, shops, damage);
         check(&Snapshot::open(&path).unwrap())
     }
 
-    fn write(path: &Path, meta_generation: Value, damage: impl FnOnce(&mut CardSections)) {
+    fn write(
+        path: &Path,
+        meta_generation: Value,
+        shops: Value,
+        damage: impl FnOnce(&mut CardSections),
+    ) {
         let (mut card, stock) = empty_sections();
         card.tag_id = vec![[0; 16]];
         card.tag_child_off = vec![0, 0];
@@ -504,7 +518,7 @@ mod tests {
             let meta = serde_json::to_vec(&json!({
                 "generation": meta_generation,
                 "closedKeys": ["k"],
-                "shops": { "slug": [], "arrived": [] },
+                "shops": shops,
             }))?;
             writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
             Ok((Generation::named(1), counts))
@@ -521,6 +535,21 @@ mod tests {
         assert!(!has_arrival_flags(&flags(json!([true])), 2));
         assert!(!has_arrival_flags(&flags(json!([1, 0])), 2));
         assert!(!has_arrival_flags(&flags(json!(null)), 0));
+    }
+
+    #[test]
+    fn refuses_a_snapshot_whose_shops_have_no_arrival_flags() {
+        for shops in [
+            json!({ "slug": [] }),
+            json!({ "slug": [], "arrived": [true] }),
+        ] {
+            let refused = checked_snapshot(json!(Generation::named(1)), shops.clone(), |_| {});
+            assert_eq!(
+                refused.unwrap_err().0,
+                "meta_json's shops don't each have a stock arrival flag",
+                "{shops}"
+            );
+        }
     }
 
     #[test]
