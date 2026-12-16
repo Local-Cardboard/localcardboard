@@ -3,7 +3,7 @@
 const MOST_DROPPED_BYTES = 8 * 1024 * 1024;
 
 type Body =
-  | { kind: "json"; value: unknown }
+  | { kind: "json"; value: unknown; bytes: Uint8Array }
   // `unread`: the server stopped reading before the body's end. What is left would break
   // the client's next request on this connection.
   | { kind: "too-large"; unread: boolean }
@@ -46,8 +46,9 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
     }
   }
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-    return { kind: "json", value: JSON.parse(text) };
+    const bytes = Buffer.concat(chunks);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { kind: "json", value: JSON.parse(text), bytes };
   } catch {
     return { kind: "not-json" };
   }

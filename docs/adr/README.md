@@ -64,6 +64,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [126](0126-moxfield-unlisted-and-post-only.md) | Read public and unlisted links only on submission. Never save the deck. | [Deck requests](../../test/deck-endpoint.test.ts) and [request log](../../src/lib/request-log.ts) |
 | [127](0127-deck-matching-existing-tables.md) | Resolve deck entries against the existing catalogue. | [Deck matching](../../test/deck-check.test.ts) |
 | [166](0166-limit-concurrent-deck-checks-per-client.md) | In tunnel mode, allow two deck checks per client address. | [Deck tests](../../test/deck-endpoint.test.ts). The pilot tunnel is planned. |
+| [171](0171-share-repeated-deck-submissions.md) | Share identical deck posts in one site process during a check and for up to two seconds after it. | [Deck tests](../../test/deck-endpoint.test.ts) and [request log](../../src/lib/request-log.ts) |
 
 ## Run an import
 

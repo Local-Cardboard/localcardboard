@@ -90,6 +90,8 @@ Each request gets at most one automatic extra attempt in total. It is either the
 
 The [example client](card-trip.ts) follows this rule. It resends after a wait of five seconds or less.
 
+One site process [shares an answer](../adr/0171-share-repeated-deck-submissions.md) across byte-for-byte identical deck posts while it makes the answer and for up to two seconds afterward. A player who presses again within two seconds gets the held answer, with no change to the client rules.
+
 ### Suggestions answer in time or with no names
 
 `GET /api/suggest` never refuses for time. After 200 ms it answers 200 with `ok: true` and no names, and `Cache-Control: no-store`. The player is still typing, so the next keystroke asks again. An answer in time can be kept for an hour.

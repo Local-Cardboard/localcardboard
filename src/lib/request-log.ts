@@ -4,6 +4,7 @@ export interface Answer {
   // The shop link forwarded the player but couldn't store the click. The log line says so,
   // so every lost click is counted.
   clickLost?: true;
+  repeat?: true;
 }
 
 export function logged<Context extends unknown[]>(
@@ -13,16 +14,18 @@ export function logged<Context extends unknown[]>(
   return async (request, ...context) => {
     const time = new Date().toISOString();
     const start = performance.now();
-    const log = (status: number, late: boolean, clickLost?: true) => {
+    const log = (status: number, { late, clickLost, repeat }: Omit<Answer, "response">) => {
       const ms = Math.round(performance.now() - start);
-      process.stdout.write(`${JSON.stringify({ time, route, status, ms, late, clickLost })}\n`);
+      process.stdout.write(
+        `${JSON.stringify({ time, route, status, ms, late, clickLost, repeat })}\n`,
+      );
     };
     try {
-      const { response, late, clickLost } = await handle(request, ...context);
-      log(response.status, late, clickLost);
-      return response;
+      const answer = await handle(request, ...context);
+      log(answer.response.status, answer);
+      return answer.response;
     } catch (error) {
-      log(500, false);
+      log(500, { late: false });
       throw error;
     }
   };

@@ -13,6 +13,7 @@ import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { RESPONSES } from "@/lib/contract";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { BUSY_SECONDS, REFUSAL_STATUS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { contractTypes, PUBLISHED } from "@/tools/contract-types";
@@ -172,6 +173,7 @@ describe("real replies on development stock", () => {
       });
     }
   });
+  afterAll(resetDeckSubmissions);
   afterAll(() => database.close());
 
   async function reply<Body>(route: Route, { response }: Answer): Promise<Body> {
