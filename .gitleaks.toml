@@ -116,11 +116,20 @@ regexes = ['''^076f934b-a244-45f1-bcb3-7c5e882e9911$''']
 paths = ['''^test/scryfall-fixtures\.ts$''']
 
 [[allowlists]]
-description = "Lightning Bolt's public Oracle ID appears as a card key in the API guide and these tests."
+description = "Lightning Bolt's public Oracle ID appears as a card key in the API guide, the backend audit and these tests."
 targetRules = ["generic-api-key"]
 condition = "AND"
 regexes = ['''^4457ed35-7c10-48c8-9776-456485fdf070$''']
 paths = [
   '''^docs/api/cards\.md$''',
+  '''^docs/audit/backend-architecture-audit\.md$''',
+  '''^docs/audit/evidence/(0-card-trip|1-journey)\.txt$''',
   '''^test/(card-details|card-endpoint|card-offer|card-stock|pools)\.test\.ts$''',
 ]
+
+[[allowlists]]
+description = "A Scryfall Oracle ID, not a key: the card key of the first card in a search reply that the backend audit saved. The reply names the same value as oracleId."
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^884686dd-515c-4484-a324-e7d126903a42$''']
+paths = ['''^docs/audit/evidence/3-postgres-stalls\.txt$''']

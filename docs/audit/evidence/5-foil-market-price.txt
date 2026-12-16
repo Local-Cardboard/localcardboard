@@ -1,0 +1,10 @@
+# A foil market price filter after the foil finish was removed, base 8641a9f8, 2026-12-15T19:33:26Z
+# Printing b14fae63-2e82-49c1-8e62-d84a65f27479 (sta 105). Its source data was edited on the copy so finishes no longer holds foil.
+stored finishes: ["nonfoil", "etched"]
+stored market prices: etched 15.81, foil 20.28, nonfoil 16.86
+card route market prices: {"etched":{"price":"15.81","priceDate":"2026-12-07"},"nonfoil":{"price":"16.86","priceDate":"2026-12-07"}}
+search text: name:/^Lightning Bolt$/ usdfoil=20.28 unique:prints include:unstocked
+"status":"published","revision":"23","refresh":"full"
+daemon reader (health: "daemon"): {"total":1,"thisPrinting":1}
+Postgres reader (health: "postgres"): {"total":1,"thisPrinting":1}
+daemon restarted (health: "daemon")
