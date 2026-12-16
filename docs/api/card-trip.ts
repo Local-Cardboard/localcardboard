@@ -46,6 +46,7 @@ async function request<Route extends keyof Responses>(
   }
   const reply: Reply<keyof Responses> = first;
   if (reply.ok || !("retryAfterSeconds" in reply)) return first;
+  if (paste !== undefined && reply.refusal !== "busy") return first;
   const { retryAfterSeconds: seconds } = reply;
   if (seconds === undefined || seconds > MOST_WAIT_SECONDS) return first;
   await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));

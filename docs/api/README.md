@@ -66,8 +66,8 @@ A search that uses up its time gives 200 with `too-slow`. The reply asks the pla
 | 409 | `printing-unavailable` | Cards | Keep the card open. Offer `printings` from the same reply. See [recovery](cards.md#recover-from-an-error). The printing route gives 404 for a printing that left. |
 | 413 | `too-large` | Places, deck | Send a smaller body. Past 8 MiB over the limit the server stops reading and closes the connection, and a client still sending may miss this reply. |
 | 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | Moxfield's answer couldn't be used. Offer a pasted list. |
-| 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend). |
-| 503 | `timed-out` | Cards, printings, shop link, deck | The server ran out of time. [Wait and resend once](#wait-and-resend) when the reply says how long. For a shop link, let the player click again. |
+| 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend) for a search, card, printing or pasted list. Only the player can retry a deck link. |
+| 503 | `timed-out` | Cards, printings, shop link, deck | The server ran out of time. For cards and printings, [wait and resend once](#wait-and-resend) when the reply says how long. For a shop link or deck, let the player try again. |
 | 503 | `paused`, `upstream-busy` | Deck | Moxfield reads are on hold. Offer a pasted list. |
 | 503 | `unavailable` | Suggestions, search, deck | Keep the player's input. Let them try again later. |
 | 503 | `unconfigured` | Deck | This server can't read Moxfield links. Offer a pasted list. |
@@ -78,7 +78,8 @@ A search that uses up its time gives 200 with `too-slow`. The reply asks the pla
 
 A `busy` reply carries `retryAfterSeconds`. So can `timed-out` and `paused`. Wait at least that long before sending the same request again. The wait is advice, and the next try can still be refused. The `Retry-After` header holds the same number.
 
-- After a wait of a few seconds, resend the same request once. `busy` asks for one second.
+- For searches, cards and printings, resend once after a wait of a few seconds. `busy` asks for one second.
+- Only the player can retry a deck link, even after a busy reply. You may resend a pasted list once, only after waiting the few seconds requested in a `busy` reply. If a reply is lost, require a new player submission for both links and lists.
 - For a longer wait, show `message` and keep the player's input. A paused Moxfield read can ask for 15 minutes or more.
 - After a refusal without `retryAfterSeconds`, never resend by yourself.
 - Never resend a shop link. A lost reply may already have counted the click.
