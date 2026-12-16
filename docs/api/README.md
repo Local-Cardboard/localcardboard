@@ -193,9 +193,24 @@ The two lists page differently on purpose.
 | Why | A player jumps to a page and saves its link. | A player only asks for more. |
 | When data changes | A page can hold other cards. | The list can skip or repeat a printing. |
 
-**Show unstocked matches.** Search counts results in `leftOut` when no listed shop in the search area has a matching copy in stock. Without an area, all listed shops count. Both `total` and `leftOut` count cards by default (`unique:cards`), printings with `unique:prints` and distinct artworks with `unique:art`.
+**Show unstocked matches.** Read `coverage` before describing a zero or a `leftOut` count. Search uses the [same stock coverage as the card route](cards.md#find-copies-of-the-selected-printing).
 
-Search omits those matches from `cards` and `total` and calculates `lastPage` from `total` alone. For example, with `leftOut: 4` on a plain search, tell the player “Four more cards match, but no shop in your search area has them in stock.” Offer the same search with `include:unstocked` added to `q`. Those matches then count toward `total` and `leftOut` is zero.
+| `coverage.status` | What the search checked |
+| --- | --- |
+| `no-shops` | No listed shops counted. Offer a wider area. |
+| `unknown` | Shops counted, but none has sent an accepted stock list. Their stock is unknown. |
+| `partial` | Some counted shops sent stock. Show how many. Stock at the others is unknown. |
+| `all-reported` | Every counted shop sent at least one accepted list. An empty list counts. |
+
+`coverage.countedShops` counts listed shops in the search area. Without an area, every listed shop counts. `coverage.shopsWithArrivals` counts those with at least one stock arrival on record. A refused first list leaves stock unknown. Neither count tells you whether stock is fresh. Never treat a missing report as zero copies.
+
+Only a found search reply (`ok: true`) carries `coverage`. The search read every counted shop's stock, even when the page is empty. `unknown` and `partial` describe shops that have never reported. A stock read that runs out of time gives a `too-slow` refusal. No search refusal carries `coverage`.
+
+Coverage depends only on the counted shops and their stock arrivals. Search text, including `shop:`, `unique:` and `include:unstocked`, never changes it. A page past the last has the same coverage.
+
+By default, `leftOut` counts matches with no matching copies reported. Search omits them from `cards` and `total` and calculates `lastPage` from `total` alone. Both counts use cards by default (`unique:cards`), printings with `unique:prints` and distinct artworks with `unique:art`.
+
+For example, with `leftOut: 4` on a plain search, say "Four more cards match, with no matching copies reported." Offer the same search with `include:unstocked` added to `q`. Those matches then count toward `total` and `leftOut` is zero.
 
 In a deck reply, `leftOut` lists lines the server couldn't read and boards it didn't recognize.
 
