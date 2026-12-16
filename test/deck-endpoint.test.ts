@@ -568,7 +568,11 @@ describe("repeated deck submissions", () => {
     standIn.answer(200, linkedDeck);
   });
 
-  async function send(body: string, options: RepeatLimits = {}, signal?: AbortSignal) {
+  async function send(
+    body: string,
+    options: RepeatLimits & { timeLimitMs?: number } = {},
+    signal?: AbortSignal,
+  ) {
     const asked = new Request(ADDRESS, { method: "POST", body, signal });
     const { response } = await answerDeck(
       (pool) => {
@@ -605,6 +609,23 @@ describe("repeated deck submissions", () => {
     await delay(80);
     expect((await send(link, options)).body.entries).toHaveLength(1);
     expect(standIn.asked).toHaveLength(2);
+    expect(checks).toBe(2);
+  });
+
+  it("checks a list again after the window", async () => {
+    const options = { repeatWindowMs: 50 };
+    const first = await send(paste, options);
+    expect(await send(paste, options)).toEqual(first);
+    expect(checks).toBe(1);
+    await delay(80);
+    expect(await send(paste, options)).toEqual(first);
+    expect(checks).toBe(2);
+  });
+
+  it("keeps no timed-out answer, so the next identical post checks again", async () => {
+    const late = await send(paste, { timeLimitMs: 0 });
+    expect(late).toMatchObject({ status: 503, body: { refusal: "timed-out" } });
+    expect(await send(paste)).toMatchObject({ status: 200, body: { ok: true } });
     expect(checks).toBe(2);
   });
 
@@ -1318,6 +1339,48 @@ describe("POST /api/deck with checks in progress", () => {
       await last?.free();
       await first.free();
     }
+  });
+
+  it("gives a pasted list sent again after busy a real check, as the web client's one resend needs", async () => {
+    const { free } = await holdSlots(SLOTS);
+    let refused: Awaited<ReturnType<typeof post>>;
+    try {
+      refused = await post(json({ list: LIST }));
+    } finally {
+      await free();
+    }
+    expect(refused).toMatchObject({ status: 503, body: BUSY });
+    const again = await post(json({ list: LIST }));
+    expect(again).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+  });
+
+  it("tells both copies of a link busy when the line filled, keeps no busy answer, and reads again for the next post", async () => {
+    standIn.answer(200, linkedDeck);
+    const moxfield = standIn.hold();
+    const first = await holdSlots(SLOTS - 1);
+    let last: Awaited<ReturnType<typeof holdSlots>> | undefined;
+    const submit = () =>
+      answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
+        endpoint: standIn.endpoint,
+      });
+    try {
+      const copies = [submit(), submit()];
+      await moxfield.reached;
+      last = await holdSlots(1);
+      moxfield.release();
+      for (const { response } of await Promise.all(copies)) {
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual(BUSY);
+      }
+      expect(standIn.asked).toEqual([ASKED_DECK]);
+    } finally {
+      moxfield.release();
+      await last?.free();
+      await first.free();
+    }
+    const { response } = await submit();
+    expect(response.status).toBe(200);
+    expect(standIn.asked).toEqual([ASKED_DECK, ASKED_DECK]);
   });
 
   it("lets a list take the last free slot while a link waits for Moxfield", async () => {
