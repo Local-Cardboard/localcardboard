@@ -7,13 +7,13 @@ Follow the [shared Linear guide](https://github.com/Local-Cardboard/engineering/
 [The alert workflow](../../.github/workflows/ci-failure-alert.yml) runs [the alert script](../../.github/ci-failure-alert.ts). Two workflows call it:
 
 - [CI](../../.github/workflows/ci.yml), when its `CI` or `Audit` job fails on a push to `main`.
-- [Nightly](../../.github/workflows/nightly.yml), once for each of its `CI / CI`, `Every word` and `PGlite` jobs that fails.
+- [Nightly](../../.github/workflows/nightly.yml), when any of its `CI / CI`, `Every word` and `PGlite` jobs fails. It calls the alert once for each of the three jobs, and the script files nothing for a job that passed.
 
 A job that runs past its timeout files an issue too. A run that a newer run cancelled files nothing.
 
 ## One issue for each failure
 
-The issue's title names the workflow, the job, the failing step and the first failing test. The script searches `LCB` for that exact title before it files.
+The issue's title names the workflow and the job. It adds the failing step and the first failing Vitest test when GitHub's records name them. A timeout names no test. The script searches `LCB` for that exact title before it files, and reads at most 50 matches.
 
 - When an open issue has the title, the run files nothing and adds no comment.
 - When only closed issues have the title, the run files a new issue and relates it to the newest closed one.
