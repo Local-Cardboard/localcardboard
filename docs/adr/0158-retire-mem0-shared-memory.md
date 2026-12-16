@@ -1,6 +1,6 @@
 # Retire Mem0 shared memory
 
-Mem0 was removed from Claude Code, Codex and Antigravity (Dec 3, 2026). After five days of live capture (35,500+ events, 646 unique injected memories, 84 MB of local SQLite logs), its injected memories were mostly noise: one-off chat requests turned into permanent rules, stale plugin version logs, duplicates of git history and docs, and unmerged experiment branches saved as live repository facts (including a throwaway `/api/shops` route that never landed on `main`). Standing preferences now live in `AGENTS.md`, decisions in `docs/adr/`, terms in `GLOSSARY.md`, and failed approaches in `Ruled out:` comments on Linear issues or PRs.
+Mem0 was removed from Claude Code, Codex and Antigravity (Dec 3, 2026). After five days of live capture (35,500+ events, 646 unique injected memories, 84 MB of local SQLite logs), its injected memories were mostly noise: one-off chat requests turned into permanent rules, stale plugin version logs, duplicates of git history and docs, and unmerged experiment branches saved as live repository facts (including a throwaway `/api/shops` route that never landed on `main`). Standing preferences now live in `AGENTS.md`, decisions in `docs/adr/`, terms in `GLOSSARY.md`, and failed approaches in dated comments on Linear issues or PRs.
 
 ## Considered Options
 

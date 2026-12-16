@@ -1,115 +1,38 @@
 # Linear
 
-Local Cardboard's work is tracked in the Linear team `LCB` (decision 150). Every agent signs in to Linear as Ronny, so Linear shows Ronny as the creator of every issue, and the issue's body names the provider that filed it.
+Follow the [shared Linear guide](https://github.com/Local-Cardboard/engineering/blob/main/LINEAR.md). It holds every rule for filing, sorting and working on an issue. This page describes only how this repository's CI files an alert.
 
-## What deserves an issue
+## The CI failure alert
 
-Keep side fixes out of the current thread and file no GitHub issue. File an issue only for one of these:
+[The alert workflow](../../.github/workflows/ci-failure-alert.yml) runs [the alert script](../../.github/ci-failure-alert.ts). Two workflows call it:
 
-- A bug, where something works wrong for a player, a shop or an agent.
-- A check that is broken, or one that passes while the thing it checks is broken.
-- A security gap, or a gap in how the development setup or the agents are configured.
-- A product question that needs Ronny's call. It gets the `needs-decision` label.
+- [CI](../../.github/workflows/ci.yml), when its `CI` or `Audit` job fails on a push to `main`.
+- [Nightly](../../.github/workflows/nightly.yml), once for each of its `CI / CI`, `Every word` and `PGlite` jobs that fails.
 
-Related mechanical clean-ups go in one issue. A list of exports Knip reports as unused is one issue, not one per export.
+A job that runs past its timeout files an issue too. A run that a newer run cancelled files nothing.
 
-Don't file:
+## One issue for each failure
 
-- A log, a status report, or a note that a step was slow. An issue is never a log that comments keep adding to.
-- Something the current PR fixes. The PR says what it fixed.
-- A finding that is already filed. Comment on the open issue with the new evidence.
-- A wording nit that misleads no player and no agent. Mention it in the thread's finish report.
-- One finding split into many issues, such as one per file. Unrelated problems get one issue each.
-- A question for Ronny with no task behind it. Ask it in the thread.
+The issue's title names the workflow, the job, the failing step and the first failing test. The script searches `LCB` for that exact title before it files.
 
-## Filing an issue
+- When an open issue has the title, the run files nothing and adds no comment.
+- When only closed issues have the title, the run files a new issue and relates it to the newest closed one.
+- Otherwise the run files a new issue.
 
-1. Search first, with `list_issues` and two or three distinctive words, such as a file name or error text. Read the open and closed matches.
-2. When an open issue matches, add your evidence to it with `save_comment` and stop.
-3. When a Done issue matches and the problem is back, file a new issue and name the old one in `relatedTo`.
-4. Create the issue with `save_issue`, with the fields in the next list.
-5. Name the new issue, as `LCB-n`, in the thread's finish report.
+The script writes the description in the shape of Linear's `Agent finding` template, with `Filed by: GitHub Actions`.
 
-The fields for `save_issue`:
+## The hard-coded IDs
 
-- `team: "LCB"`.
-- `state: "Triage"`. Without it, an issue you create can skip Triage.
-- No `priority`. Ronny sets every priority when accepting the issue from Triage.
-- `title`: the problem or the ask, short, in the glossary's words.
-- `description`: the `Agent finding` template below.
-- `labels`: one label from each of the `Type`, `Area` and `Visibility` groups. Add `needs-decision` or `search-parity` when one applies.
-- `project` only when the issue belongs to the project of the work in hand.
-- `relatedTo`, `blockedBy` or `parentId` when one applies.
+The script sends Linear IDs, not names. An ID outlives a rename. If the team, status or label is deleted, Linear refuses the issue and the alert job fails. The constants are in [the alert script](../../.github/ci-failure-alert.ts):
 
-To change the labels of an existing issue, use `addLabels` and `removeLabels`. Never pass `labels` on an update, as it replaces the issue's whole label set.
-
-When you think a finding is urgent, such as the live site broken for players, say why under **Why it matters** and in the finish report. The priority stays blank.
-
-When a thread has no Linear tools, list each finding in the finish report, with the template's parts, for someone else to file.
-
-## The labels
-
-Use only these labels. Pick exactly one from each group.
-
-| Group | Labels |
+| Constant | Points to |
 | --- | --- |
-| `Type` | `Bug` (something is wrong), `Feature` (something new for players or shops), `Improvement` (anything else, such as tooling, docs, speed or clean-up) |
-| `Area` | `search`, `stock`, `shops`, `docs`, `tooling`, `imports` |
-| `Visibility` | `player-visible` (a player sees the change, in search results, stock, suggestions or deck checks), `backend` (no player sees it: internal code, data, tests or tooling) |
+| `TEAM` | The team `LCB` |
+| `TRIAGE` | The status `Triage` |
+| `LABELS` | `Bug` in `Type`, `tooling` in `Area` and `backend` in `Visibility` |
 
-Two flags are added only when they apply:
+To recheck them, read the team with Linear's `get_team`, `list_issue_statuses` and `list_issue_labels` tools. Compare each returned `id` with its constant. All five matched on Dec 16, 2026.
 
-- `needs-decision`: Ronny must choose something before work can start.
-- `search-parity`: a search answer differs from Scryfall's.
+## The secret
 
-`Visibility` says only whether a player sees the change. It never means that you may start work.
-
-## The template
-
-The team template is `Agent finding`. Write the description in this shape, with the provider that filed it on the **Found while** line:
-
-```markdown
-**What's wrong:** <one or two sentences: what is wrong, or what to do>
-
-**Why it matters:** <who notices, and what breaks or slows down>
-
-**Done when:** <a check anyone can run: a test, a command or an endpoint>
-
-**Found while:** <LCB-n or PR #n, and the T3 thread>. Filed by: <Claude, Codex or Antigravity>
-
-+++ Agent notes
-
-- Evidence: <commands run and their output, file:line, links>
-- Tried or ruled out: <what was tried and why it failed, with the date>
-- Related: <LCB-n, PR #n, decision n>
-
-+++
-```
-
-The part above `+++ Agent notes` is for Ronny. Use player and shop words there when the issue is `player-visible`. The collapsible part holds the detail for the next agent.
-
-## Working an issue
-
-- Start an issue without asking only when its status is `Todo` and it has no `needs-decision` label.
-- When you start, set the issue to `In Progress`. GitHub's link to Linear moves it on from there, to `In Review` for a ready PR and `Done` at the merge.
-- Never move an issue to `Done` by hand when a PR will close it.
-- When an approach fails, add a comment to the issue that starts with `Ruled out:`. Name what was tried, what showed it failed, and the date.
-
-## Linking a PR
-
-Every PR body has one line for each issue it touches:
-
-- `Fixes LCB-n` when the PR finishes the issue.
-- `Refs LCB-n` when the PR does part of it.
-- `No Linear issue: <reason>` when no issue applies.
-
-Several issues can share a line, as in `Fixes LCB-1, LCB-2`. A bare `LCB-n` in a PR body links nothing, and neither does a magic word in a PR comment.
-
-## Agents never
-
-- Accept or decline an issue in Triage.
-- Set or change a priority.
-- Start work on an issue in Triage or Backlog, or on one with `needs-decision`, unless Ronny asks for it in the thread.
-- Create, rename, edit, retire or delete a label, project, milestone, view, template or initiative.
-- Cancel an issue or mark it Duplicate while it has an open linked PR. Linear then closes that PR.
-- File an issue in GitHub Issues.
+The key is the secret `LINEAR_API_KEY` in the GitHub environment `ci-alerts`. Only the alert workflow's `File it in Linear` job reads it. With `FAILURE` set, `node .github/ci-failure-alert.ts file --dry-run` prints each request and sends nothing.
