@@ -1,0 +1,17 @@
+# A full build is pending, base 8641a9f8, 2026-12-15T19:35:40Z
+# The update below is what an import that changes cards, tags or market prices records.
+ revision | full_revision | published_revision 
+----------+---------------+--------------------
+       24 |            24 |                 23
+(1 row)
+health: 200 {"ok":false,"searches":"postgres","checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"stale"}]}
+search still answers: 200 in 0.019275s {"ok":true,"total":2}
+site log: 1 line(s) like: search publication is pending or unverified. Trying Postgres instead (said once a minute)
+stock import while pending:
+import:stock: 0 of 0 stock lines written from $RUN/empty.json
+  peak memory 103 MB
+import:stock: database changes committed. Search publication failed: full build held. Run searchd:publish in a quiet window
+[exit 1, kept in $RUN/evidence/64-stock-pending.txt]
+operator publishes:
+"status":"published","revision":"26","refresh":"full"
+health: {"ok":true,"searches":"daemon","checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"ok"}]}

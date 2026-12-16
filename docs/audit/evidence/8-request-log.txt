@@ -1,0 +1,17 @@
+# Request log of the copy's site, base 8641a9f8, 2026-12-15T19:36:13Z
+# The site was restarted during the audit, so web.log holds the lines since the last start.
+lines: 58
+sample: {"time":"2026-12-15T19:33:55.007Z","route":"/api/search","status":200,"ms":21,"late":false}
+{"time":"2026-12-15T19:34:01.120Z","route":"/api/search","status":200,"ms":117,"late":false}
+matches for 'lightning': 0
+matches for 'bolt': 0
+matches for 'lightnig': 0
+matches for 'Tulsa': 0
+matches for 'Shock': 0
+matches for '36.12': 0
+matches for '95.9': 0
+matches for '35.96': 0
+matches for 'place=': 0
+matches for 'q=': 0
+matches for 'usdfoil': 0
+matches for 'cmc': 0
