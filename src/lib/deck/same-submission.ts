@@ -58,6 +58,12 @@ export function resetDeckSubmissions(): void {
   delete holder[KEY];
 }
 
+// @internal Tests check that nothing is held after the window.
+export function keptDeckSubmissions(): { answers: number; bytes: number } {
+  const state = (globalThis as WithSubmissions)[KEY];
+  return { answers: state?.kept ?? 0, bytes: state?.bytes ?? 0 };
+}
+
 function remove(state: Submissions, key: string, entry: Answered) {
   clearTimeout(entry.timer);
   state.entries.delete(key);

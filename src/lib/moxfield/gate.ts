@@ -100,6 +100,8 @@ function follow(
   if (!signal) return answer;
   return new Promise((resolve, reject) => {
     const leave = () => {
+      // The read is spent once sent, so its follower waits for the answer (decision 171).
+      if (call.sent) return;
       call.requests--;
       if (call.requests === 0 && !call.sent) {
         forget(gate, publicId, call);

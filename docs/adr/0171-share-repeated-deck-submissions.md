@@ -8,7 +8,7 @@ A browser can silently resend a post after a connection resets. The [deck route]
 
 A copy that joins a check takes no extra place. If the player presses again within two seconds, they get the answer made at most two seconds earlier. There is no new check or Moxfield read. A repeat never extends the window. After two seconds the site checks again, so it can see changed stock or a changed deck. The [client resend rules](../api/README.md#wait-and-resend) stay the same.
 
-One connection can leave while another waits. Only the last one to leave signals the work to stop. If a new copy joins just as the read stops, it can try once more. No connected copy inherits another's `aborted` refusal.
+One connection can leave while another waits. Only the last one to leave signals the work to stop. If a new copy joins just as the read stops, it can try once more. No connected copy inherits another's `aborted` refusal. A read already sent to [Moxfield](../../src/lib/moxfield/gate.ts) is spent, so it is never stopped. Its check finishes even if every copy has left, and the answer is kept, so a resend after a reset reads nothing more.
 
 ## What the site holds
 

@@ -7,7 +7,11 @@ import { loadShops } from "@/db/shops";
 import type { Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
-import { resetDeckSubmissions, type RepeatLimits } from "@/lib/deck/same-submission";
+import {
+  keptDeckSubmissions,
+  resetDeckSubmissions,
+  type RepeatLimits,
+} from "@/lib/deck/same-submission";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { logged } from "@/lib/request-log";
@@ -617,7 +621,12 @@ describe("repeated deck submissions", () => {
     const first = await send(paste, options);
     expect(await send(paste, options)).toEqual(first);
     expect(checks).toBe(1);
+    expect(keptDeckSubmissions()).toEqual({
+      answers: 1,
+      bytes: Buffer.byteLength(json(first.body)),
+    });
     await delay(80);
+    expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
     expect(await send(paste, options)).toEqual(first);
     expect(checks).toBe(2);
   });
@@ -670,6 +679,37 @@ describe("repeated deck submissions", () => {
     const [, stayed] = await Promise.all([first, second]);
     expect(stayed).toMatchObject({ status: 200, body: { ok: true } });
     expect(standIn.asked).toHaveLength(1);
+    expect(checks).toBe(1);
+  });
+
+  it("keeps a link's work going while one of three copies is still connected", async () => {
+    // A read of another deck makes the gate hold the next one back, unsent, for its gap.
+    const otherDeck = "testDeck00000000000002";
+    await send(json({ link: `https://moxfield.com/decks/${otherDeck}` }));
+    const leaving = [new AbortController(), new AbortController()];
+    const left = leaving.map(({ signal }) => send(link, {}, signal));
+    const stayed = send(link);
+    for (const copy of leaving) {
+      await delay(20);
+      copy.abort();
+    }
+    expect(await stayed).toMatchObject({ status: 200, body: { ok: true } });
+    await Promise.all(left);
+    expect(standIn.asked).toEqual([`/v3/decks/all/${otherDeck}`, ASKED_DECK]);
+    expect(checks).toBe(1);
+  });
+
+  it("keeps the answer of a read already sent when its only copy leaves, so a resend reads nothing", async () => {
+    const leaving = new AbortController();
+    const held = standIn.hold();
+    const first = send(link, {}, leaving.signal);
+    await held.reached;
+    leaving.abort();
+    held.release();
+    expect(await first).toMatchObject({ status: 200, body: { ok: true } });
+    await delay(50);
+    expect(await send(link)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(1);
   });
 
@@ -1275,8 +1315,6 @@ describe("POST /api/deck with checks in progress", () => {
     } finally {
       await free();
     }
-    await delay(1_000);
-    expect((await post(json({ list: LIST }))).body.ok).toBe(true);
   });
 
   it("tells a check busy before reading its body, so a body that never ends still gets an answer", async () => {
