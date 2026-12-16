@@ -8,13 +8,14 @@ import type { Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import {
+  answerOnce,
   keptDeckSubmissions,
   resetDeckSubmissions,
   type RepeatLimits,
 } from "@/lib/deck/same-submission";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
-import { logged } from "@/lib/request-log";
+import { logged, type Answer } from "@/lib/request-log";
 import { inContract } from "./contract-check";
 import {
   openTestDatabase,
@@ -613,6 +614,52 @@ describe("repeated deck submissions", () => {
     await delay(80);
     expect((await send(link, options)).body.entries).toHaveLength(1);
     expect(standIn.asked).toHaveLength(2);
+    expect(checks).toBe(2);
+  });
+
+  it("starts the work again for a copy that joined just as the last copy left", async () => {
+    const bytes = new TextEncoder().encode("the same body");
+    let runs = 0;
+    const work = (signal: AbortSignal) => {
+      const run = ++runs;
+      return new Promise<Answer | { aborted: true }>((resolve) => {
+        if (run > 1) return resolve({ response: Response.json({ ok: true }), late: false });
+        signal.addEventListener("abort", () => setTimeout(() => resolve({ aborted: true }), 10));
+      });
+    };
+    const leaving = new AbortController();
+    const left = answerOnce(bytes, leaving.signal, work, {});
+    await delay(0);
+    leaving.abort();
+    const stayed = await answerOnce(bytes, new AbortController().signal, work, {});
+    expect(stayed.response.status).toBe(200);
+    expect((await left).response.status).toBe(502);
+    expect(runs).toBe(2);
+  });
+
+  it("starts no work for a copy that left before it arrived, so later copies get their own answer", async () => {
+    const gone = new AbortController();
+    gone.abort();
+    const replies = await Promise.all([
+      send(link, {}, gone.signal),
+      send(link),
+      send(link, {}, gone.signal),
+      send(link),
+    ]);
+    // The third copy joins live work. Nobody reads its reply.
+    expect(replies.map(({ status }) => status)).toEqual([502, 200, 200, 200]);
+    expect(standIn.asked).toEqual([ASKED_DECK]);
+    expect(checks).toBe(1);
+  });
+
+  it("counts the window from the answer, not from the last repeat", async () => {
+    const options = { repeatWindowMs: 300 };
+    await send(paste, options);
+    await delay(200);
+    await send(paste, options);
+    expect(checks).toBe(1);
+    await delay(200);
+    await send(paste, options);
     expect(checks).toBe(2);
   });
 

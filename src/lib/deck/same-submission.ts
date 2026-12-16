@@ -3,6 +3,7 @@ import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 
 const MAX_ANSWERS = 64;
+const STOPPED = "The check was stopped";
 
 export interface RepeatLimits {
   repeatWindowMs?: number;
@@ -16,7 +17,7 @@ interface Snapshot {
   late: boolean;
 }
 
-type Aborted = { aborted: string };
+type Aborted = { aborted: true };
 type Work = (signal: AbortSignal) => Promise<Answer | Aborted>;
 
 interface Answering {
@@ -146,7 +147,7 @@ export async function answerOnce(
 ): Promise<Answer> {
   const state = submissions();
   const key = createHash("sha256").update(state.salt).update(bytes).digest("hex");
-  for (let attempt = 0; ; attempt++) {
+  for (;;) {
     let entry = state.entries.get(key);
     if (entry?.kind === "answered") {
       if (performance.now() < entry.expires) return respond(entry.reply, true);
@@ -155,6 +156,8 @@ export async function answerOnce(
     }
     const joined = entry !== undefined;
     if (!entry) {
+      // A copy that already left starts no work, so it cannot hand a later copy its refusal.
+      if (signal.aborted) return refuse({ refusal: "aborted", message: STOPPED });
       const controller = new AbortController();
       entry = {
         kind: "answering",
@@ -167,9 +170,8 @@ export async function answerOnce(
     }
     const reply = await follow(entry, signal);
     if (!("aborted" in reply)) return respond(reply, joined);
-    // The last connection left just before this copy joined. Try once with a live signal.
-    if (!joined || signal.aborted || attempt > 0) {
-      return refuse({ refusal: "aborted", message: reply.aborted });
-    }
+    // The last connection left just before this copy joined. A copy still connected looks
+    // again. It ends when it finds an answer or starts the work itself.
+    if (!joined || signal.aborted) return refuse({ refusal: "aborted", message: STOPPED });
   }
 }

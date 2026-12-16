@@ -197,7 +197,7 @@ export async function answerDeck(
     } else if (link !== undefined && list === undefined) {
       const read = await getMoxfieldDeck(dbFor("moxfield"), link, { signal, endpoint });
       if (!read.ok) {
-        if (read.why === "aborted") return { aborted: read.message };
+        if (read.why === "aborted") return { aborted: true as const };
         return moxfieldRefusal(read);
       }
       deck = read.deck;
