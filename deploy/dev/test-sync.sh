@@ -125,7 +125,14 @@ printf '%s %s\n' "$to" "$from" >"$root/contract-checked"
 refuse "$held"
 printf '%s\n%s\n' "$from" "$to" >"$root/contract-checked"
 refuse "$held"
-rm "$root/contract-checked"
+printf '%s %s\n\n' "$from" "$to" >"$root/contract-checked"
+refuse "$held"
+printf '%s %s' "$from" "$to" >"$root/contract-checked"
+refuse "$held"
+printf '%s %s\n' "$from" "$to" >record
+ln -sfT "$HOME/record" "$root/contract-checked"
+refuse "$held"
+rm "$root/contract-checked" record
 cp api/docs/api/contract.ts bootstrap/docs/api/
 refuse 'checkout differs from the running build'
 git -C bootstrap restore docs/api/contract.ts
@@ -226,7 +233,13 @@ grep -q "contract changes need a compatibility check, from $from to $to" log
 printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
 bin/sync.sh --check
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
-bin/sync.sh
+# A run stopped after the switch has already used up the record.
+rm "$root/verified"
+mkdir -p "$root/verified/blocked"
+if bin/sync.sh >log 2>&1; then exit 1; fi
 [[ ! -e $root/contract-checked && $(realpath "$root/current") != "$before" ]]
+rm -r "$root/verified"
+bin/sync.sh
+[[ -f $root/verified && ! -e $root/failed ]]
 [[ $(wc -l <restarts) == 9 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'
