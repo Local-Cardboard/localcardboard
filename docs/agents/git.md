@@ -5,6 +5,15 @@
 - Merge through a PR whose current head includes current `main` and has green CI (decision 152). For an already-pushed branch, merge `origin/main` into it so the update pushes without force. There is no merge queue.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
 
+## Recheck main before merging
+
+PR CI shows a snapshot of `main` when the job starts. The agent merging the PR must recheck live `main` immediately before merging.
+
+1. Read the current `main` SHA on GitHub. Check the latest `ci.yml` push run on `main` for that exact SHA. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail.
+2. If the run is pending, wait and recheck. If the result is unavailable, retry or verify it in Actions. Never count an unknown result or an older pass as green.
+3. If `main` failed, inspect the failed job. Record the SHA, run link, cause, owner, and corrective action on the PR. Fix any failure this PR introduces or worsens. An unrelated existing advisory can be fixed in a separate PR without holding up a green PR.
+4. Confirm `main` still points to that SHA. If it moved, update the PR, wait for green PR CI, and repeat the check.
+
 ## Greptile reviews
 
 A ready PR that changes product code may get one Greptile review at Plus (3 credits). Automatic reviews stay off.
