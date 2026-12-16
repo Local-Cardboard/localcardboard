@@ -143,9 +143,13 @@ else
 fi
 cmp -s "$candidate/docs/api/contract.ts" "$release/web/src/lib/api/contract.ts" ||
   stop 'web and API contracts differ'
-# Compare the two Git trees even if someone pulls during the build.
-git -C "$old" show "$served:docs/api/contract.ts" | cmp -s - "$candidate/docs/api/contract.ts" ||
-  stop 'contract changes need a separate compatibility check with older clients'
+# Compare the two Git trees even if someone pulls during the build. Only an operator's
+# record of this exact pair of contract blobs releases a change.
+from=$(git -C "$old" rev-parse --verify "$served:docs/api/contract.ts")
+to=$(git -C "$candidate" rev-parse --verify "$api:docs/api/contract.ts")
+[[ $from == "$to" || ( -f contract-checked && $(cat contract-checked) == "$from $to" ) ]] ||
+  stop "contract changes need a compatibility check, from $from to $to." \
+    'See docs/agents/local-dev.md#check-a-changed-contract'
 schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
 [[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
   stop 'database changes need a separate rollout'
@@ -199,6 +203,6 @@ if [[ -L pending ]]; then
   mv -Tf pending previous
 fi
 mv -Tf verified.next verified
-rm -f failed
+rm -f failed contract-checked
 echo "Serving API $api verified with web $web"
 if [[ ${expired:-} == */api ]]; then discard_release "${expired%/api}"; fi

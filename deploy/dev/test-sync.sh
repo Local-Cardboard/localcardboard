@@ -116,7 +116,16 @@ commit web incompatible
 refuse 'contracts differ'
 cp web/src/lib/api/contract.ts api/docs/api/
 commit api incompatible
-refuse 'contract changes'
+from=$(git -C bootstrap rev-parse HEAD:docs/api/contract.ts)
+to=$(git -C api rev-parse HEAD:docs/api/contract.ts)
+held="contract changes need a compatibility check, from $from to $to"
+refuse "$held"
+# Only a record of this exact pair releases the hold.
+printf '%s %s\n' "$to" "$from" >"$root/contract-checked"
+refuse "$held"
+printf '%s\n%s\n' "$from" "$to" >"$root/contract-checked"
+refuse "$held"
+rm "$root/contract-checked"
 cp api/docs/api/contract.ts bootstrap/docs/api/
 refuse 'checkout differs from the running build'
 git -C bootstrap restore docs/api/contract.ts
@@ -203,4 +212,21 @@ for n in 1 2; do
 done
 [[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+
+# A recorded check releases a contract change. A dry run keeps the record, and the switch uses it up.
+before=$(realpath "$root/current")
+from=$(git -C api rev-parse HEAD:docs/api/contract.ts)
+echo checked >api/docs/api/contract.ts
+cp api/docs/api/contract.ts web/src/lib/api/
+commit api checked
+commit web checked
+to=$(git -C api rev-parse HEAD:docs/api/contract.ts)
+if bin/sync.sh >log 2>&1; then exit 1; fi
+grep -q "contract changes need a compatibility check, from $from to $to" log
+printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
+bin/sync.sh --check
+[[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
+bin/sync.sh
+[[ ! -e $root/contract-checked && $(realpath "$root/current") != "$before" ]]
+[[ $(wc -l <restarts) == 9 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

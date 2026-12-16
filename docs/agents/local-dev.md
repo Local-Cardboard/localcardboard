@@ -7,7 +7,7 @@ Pushing a feature branch, editing files on the Mac or pulling into `~/localcardb
 Test a web branch against the tailnet API separately and record both revisions.
 
 The [updater](../../deploy/dev/sync.sh) requires successful push CI for both commits and the same player contract in both repos and the running release.
-Even when both new copies agree, check a changed contract separately with older clients and the rollback build.
+Even when both new copies agree, a changed contract waits for a [recorded check](#check-a-changed-contract) with older clients and the rollback build.
 Plan changes under `drizzle` separately too.
 It builds the API in a new directory, uses a disposable database with listed shops and checks the real database history without applying migrations.
 The [route check](../../deploy/dev/check.sh) checks the coordinates for Tulsa and ZIP 00601, an unknown place and a refusal.
@@ -45,6 +45,45 @@ root=$PWD
 The receipt records the last automatic success. After a manual rollback, read `current/.next/lcb-dev-build` for the active build.
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` when the problem is resolved.
 See [installation and failure tests](../../deploy/dev/README.md).
+
+## Check a changed contract
+
+A contract change reaches the dev API in this order:
+
+1. The API change merges first.
+2. Web `main` then carries the identical `contract.ts`. Until it does, the updater stops with `web and API contracts differ`.
+3. Someone checks the change against older clients and records it. Until then, the updater stops with `contract changes need a compatibility check, from <from> to <to>`.
+
+The two IDs are Git blob IDs of `docs/api/contract.ts`, in the running build and in API `main`. A blob ID names the file's content, so a record stays valid while `main` moves without touching the contract.
+
+The thread that merged the API contract change runs the check.
+
+1. Read `<from>` and `<to>` from the journal line. In an API checkout, `git diff <from> <to>` shows the change.
+2. **Shape.** Write out both files' types without comments and compare them. Run this from an API checkout with dependencies installed. Equal output means only comments or layout changed.
+
+   ```sh
+   from=<from> to=<to>
+   dir=$(mktemp -d)
+   for id in "$from" "$to"; do
+     mkdir "$dir/$id"
+     git cat-file blob "$id" >"$dir/$id/contract.ts"
+     node_modules/.bin/tsc --ignoreConfig --declaration --emitDeclarationOnly --removeComments \
+       --skipLibCheck --outDir "$dir/$id" "$dir/$id/contract.ts"
+   done
+   cmp "$dir/$from/contract.d.ts" "$dir/$to/contract.d.ts"
+   ```
+
+3. **Meaning.** Ask two questions about each changed sentence and each changed field. Can a web build made from the old contract still read and act on the new build's replies? Can web `main` still work if the API rolls back to the previous build? The running commit is the second field of `current/.next/lcb-dev-build`. Read `git diff <running commit> <API main> -- src` for changes in behavior behind the words. A new reply field is safe for older clients, but web `main` must cope without it after a rollback. A removed or renamed field, a changed type or a new refusal code breaks older clients. Roll those out in steps instead, and write no record.
+4. When the shape or the server's behavior changed, run the older web revision against a disposable copy of the new build before you record anything. Follow the [verification skill](../../.agents/skills/verify-localcardboard/SKILL.md). Never use the shared dev services for this.
+5. Record the result on the Linear issue for the contract change. Then write the record and start the updater.
+
+   ```sh
+   root="$HOME/.local/share/localcardboard/dev"
+   printf '%s %s\n' <from> <to> >"$root/contract-checked"
+   systemctl --user start lcb-dev-sync.service
+   ```
+
+The record holds exactly that one line. A record for another pair holds the update the same way. A successful switch removes the record. A dry run or a failed switch keeps it for the retry.
 
 ## Detect and correct drift
 

@@ -7,7 +7,7 @@ Keep its commit and tracked files unchanged through the first switch so the upda
 Set `LCB_DEV_ORIGIN` in the shell to the same HTTPS origin the Mac uses on port 3010.
 
 Run these checks from the API repo. The [failure tests](test-sync.sh) use local Git repos and stand-ins for CI, builds and services.
-They check failed and stale CI, a contract mismatch, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
+They check failed and stale CI, a contract mismatch, a recorded contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
 The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
