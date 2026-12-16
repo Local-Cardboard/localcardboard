@@ -36,7 +36,7 @@ function runHook() {
 function install(tool: string): void {
   const bin = join(checkout, "node_modules/.bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, tool), "#!/bin/sh\nexit 0\n");
+  writeFileSync(join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${called}"\n`);
   chmodSync(join(bin, tool), 0o755);
 }
 
