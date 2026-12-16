@@ -29,7 +29,7 @@ journalctl --user -u lcb-dev-sync.service -n 30
 systemctl --user start lcb-dev-sync.service
 ```
 
-A lasting failure files a Linear issue. After every run, the [alert](../../deploy/dev/tell.sh) keeps two files in `$root`. `failing` exists from the first failed run until the next success, and its modification time is when the failures began. `told` exists once the alert for that streak was sent. After an hour of failures it starts the [alert workflow](../../.github/workflows/dev-sync-alert.yml) once. That files one issue titled `The dev API sync has been failing for over an hour`, with the last stop line and both API commits. A failed send retries on the next run. A success removes both files.
+A lasting failure files a Linear issue. After every run, the [alert](../../deploy/dev/tell.sh) keeps two files in `$root`. `failing` exists from the first failed run until the next success, and its modification time is when the failures began. `told` exists once the alert for that streak was sent, and its modification time is the last send. After an hour of failures it starts the [alert workflow](../../.github/workflows/dev-sync-alert.yml). The workflow can fail after GitHub accepts it, so a lasting streak starts it again each day. An open issue with the title gains nothing from a repeat. That files one issue titled `The dev API sync has been failing for over an hour`, with the last stop line and both API commits. The home folder in a stop line is sent as `~`. A failed send retries on the next run. A success removes both files.
 
 For a failed check, read the journal before retrying. To hold the current build, run `systemctl --user disable --now lcb-dev-sync.timer` and let any active update finish.
 To roll back while paused, inspect both targets first. If `pending` exists, run the sync service to finish recovery first.
@@ -61,7 +61,7 @@ The two IDs are Git blob IDs of `docs/api/contract.ts`, in the running build and
 The thread that merged the API contract change runs the check, or whoever takes the alert issue.
 
 1. Read `<from>` and `<to>` from the journal line. In an API checkout, `git diff <from> <to>` shows the change.
-2. **Shape.** Write out both files' types without comments and compare them. Run this from an API checkout with dependencies installed. Equal output means only comments or layout changed.
+2. **Shape.** Write out both files' types without comments and compare them. Run this from an API checkout with dependencies installed. Equal output means only comments or layout changed. A comment can still change a rule, so go on to step 3 either way.
 
    ```sh
    from=<from> to=<to>
@@ -85,7 +85,7 @@ The thread that merged the API contract change runs the check, or whoever takes 
    systemctl --user start lcb-dev-sync.service
    ```
 
-The record holds exactly that one line. A record for another pair holds the update the same way. A successful switch removes the record. A dry run or a failed switch keeps it for the retry.
+The record is a plain file that holds exactly that one line, byte for byte. A link, a blank line or a record for another pair holds the update the same way. A switch that passed its live check removes the record. A dry run or a failed switch keeps it for the retry.
 
 ## Detect and correct drift
 

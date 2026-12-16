@@ -2,14 +2,14 @@
 
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
 It needs Node 24, Bun, Git, the GitHub CLI with read access to both repos and Actions, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
-The GitHub CLI must also be able to start a workflow in the API repo, which takes the `workflow` scope. The [alert](tell.sh) uses it.
+The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. The [alert](tell.sh) uses it.
 Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift`.
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 Set `LCB_DEV_ORIGIN` in the shell to the same HTTPS origin the Mac uses on port 3010.
 
 Run these checks from the API repo. The [failure tests](test-sync.sh) use local Git repos and stand-ins for CI, builds and services.
 They check failed and stale CI, a contract mismatch, a recorded contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
-The [alert tests](test-tell.sh) check when a streak of failed runs starts the alert, that it starts once, and that a failed send retries.
+The [alert tests](test-tell.sh) check when a streak of failed runs starts the alert, that it starts once a day at most, and that a failed send retries.
 The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh

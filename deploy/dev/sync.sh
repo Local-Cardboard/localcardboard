@@ -144,12 +144,15 @@ fi
 cmp -s "$candidate/docs/api/contract.ts" "$release/web/src/lib/api/contract.ts" ||
   stop 'web and API contracts differ'
 # Compare the two Git trees even if someone pulls during the build. Only an operator's
-# record of this exact pair of contract blobs releases a change.
+# record of this exact pair of contract blobs releases a change: one line, byte for byte.
 from=$(git -C "$old" rev-parse --verify "$served:docs/api/contract.ts")
 to=$(git -C "$candidate" rev-parse --verify "$api:docs/api/contract.ts")
-[[ $from == "$to" || ( -f contract-checked && $(cat contract-checked) == "$from $to" ) ]] ||
-  stop "contract changes need a compatibility check, from $from to $to." \
-    'See docs/agents/local-dev.md#check-a-changed-contract'
+if [[ $from != "$to" ]]; then
+  { [[ ! -L contract-checked ]] &&
+    printf '%s %s\n' "$from" "$to" | cmp -s - contract-checked 2>/dev/null; } ||
+    stop "contract changes need a compatibility check, from $from to $to." \
+      'See docs/agents/local-dev.md#check-a-changed-contract'
+fi
 schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
 [[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
   stop 'database changes need a separate rollout'
@@ -202,7 +205,10 @@ if [[ -L pending ]]; then
   expired=$(readlink previous || true)
   mv -Tf pending previous
 fi
+# Use up the record before the receipt exists. A run stopped here cannot leave it to release
+# the same pair again after a rollback.
+rm -f contract-checked
 mv -Tf verified.next verified
-rm -f failed contract-checked
+rm -f failed
 echo "Serving API $api verified with web $web"
 if [[ ${expired:-} == */api ]]; then discard_release "${expired%/api}"; fi

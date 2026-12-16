@@ -23,7 +23,7 @@ The script writes the description in the shape of Linear's `Agent finding` templ
 
 ## The dev sync alert
 
-[The dev sync alert](../../.github/workflows/dev-sync-alert.yml) runs [its script](../../.github/dev-sync-alert.ts), which files through the same step as the CI alert, `fileOnce`, with the same labels. The dev machine starts it once the [dev API updater](local-dev.md#keep-the-dev-api-in-sync-with-web) has failed for an hour. Its title never changes, so while that issue is open a new streak files nothing. The script refuses a run from any ref but `main`. With `REASON`, `SINCE`, `API` and `SERVED` set, `node .github/dev-sync-alert.ts --dry-run` prints each request and sends nothing.
+[The dev sync alert](../../.github/workflows/dev-sync-alert.yml) runs [its script](../../.github/dev-sync-alert.ts), which files through the same step as the CI alert, `fileOnce`, with the same labels. The dev machine starts it once the [dev API updater](local-dev.md#keep-the-dev-api-in-sync-with-web) has failed for an hour, and again each day the failures last. Its title never changes, so while that issue is open a repeat or a new streak files nothing. Anyone who can start a workflow in this repository can file that one issue with their own text. The script refuses a run from any ref but `main`. With `REASON`, `SINCE`, `API` and `SERVED` set, `node .github/dev-sync-alert.ts --dry-run` prints each request and sends nothing.
 
 ## The hard-coded IDs
 
