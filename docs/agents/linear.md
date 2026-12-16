@@ -7,7 +7,7 @@ Follow the [shared Linear guide](https://github.com/Local-Cardboard/engineering/
 [The alert workflow](../../.github/workflows/ci-failure-alert.yml) runs [the alert script](../../.github/ci-failure-alert.ts). Two workflows call it:
 
 - [CI](../../.github/workflows/ci.yml), when its `CI` or `Audit` job fails on a push to `main`.
-- [Nightly](../../.github/workflows/nightly.yml), when any of its `CI / CI`, `Every word` and `PGlite` jobs fails. It calls the alert once for each of the three jobs, and the script files nothing for a job that passed.
+- [Nightly](../../.github/workflows/nightly.yml), when any of its `CI / CI`, `Every word` and `PGlite` jobs fails. It calls the alert once for each of the three jobs. The script files nothing for a job that GitHub reports as passed. If the script cannot read the run's job list, it treats the job it was given as failed and files.
 
 A job that runs past its timeout files an issue too. A run that a newer run cancelled files nothing.
 
