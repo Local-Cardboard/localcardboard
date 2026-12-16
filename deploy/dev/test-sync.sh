@@ -132,6 +132,11 @@ refuse "$held"
 printf '%s %s\n' "$from" "$to" >record
 ln -sfT "$HOME/record" "$root/contract-checked"
 refuse "$held"
+rm "$root/contract-checked"
+mkfifo "$root/contract-checked"
+cat record >"$root/contract-checked" &
+refuse "$held"
+kill $! 2>/dev/null || true
 rm "$root/contract-checked" record
 cp api/docs/api/contract.ts bootstrap/docs/api/
 refuse 'checkout differs from the running build'
@@ -241,6 +246,20 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 grep -q 'holding a failed release' log
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" && ! -L $root/pending ]]
 rm "$root/failed"
+# The record is used up as soon as the live check passes. A run stopped before it keeps the
+# old build for rollback goes back, and needs a new record.
+cat >bin/mv <<'SH'
+#!/bin/bash
+[[ ! -f $HOME/fail-mv || $* != "-Tf pending previous" ]] || exit 1
+exec /usr/bin/mv "$@"
+SH
+chmod +x bin/mv
+touch fail-mv
+if bin/sync.sh >log 2>&1; then exit 1; fi
+rm fail-mv bin/mv
+[[ ! -e $root/contract-checked && $(realpath "$root/current") == "$before" && ! -L $root/pending ]]
+rm "$root/failed"
+printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
 # A run stopped after the switch has already used up the record.
 rm "$root/verified"
 mkdir -p "$root/verified/blocked"
@@ -249,5 +268,5 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 rm -r "$root/verified"
 bin/sync.sh
 [[ -f $root/verified && ! -e $root/failed ]]
-[[ $(wc -l <restarts) == 12 ]]
+[[ $(wc -l <restarts) == 14 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'
