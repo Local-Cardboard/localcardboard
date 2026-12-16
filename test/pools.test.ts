@@ -69,12 +69,13 @@ afterAll(async () => {
   await database.close();
 });
 
+let deckNumber = 0;
 const deckPost = () =>
   POST(
     new Request("http://127.0.0.1/api/deck", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ list: "4 Shock\n2 Lightning Bolt" }),
+      body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
     }),
   );
 

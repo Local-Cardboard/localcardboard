@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -392,6 +393,7 @@ describe("POST /api/deck", () => {
         message: "The deck check took longer than its time limit",
       },
     });
+    expect((await post(json({ list: LIST }))).body.ok).toBe(true);
   });
 
   it("reads a body of 200,000 bytes holding a list of 1,000 entries", async () => {
@@ -554,6 +556,141 @@ describe("POST /api/deck", () => {
   });
 });
 
+describe("repeated deck submissions", () => {
+  const paste = json({ list: LIST });
+  const link = json({ link: DECK_LINK });
+  let checks: number;
+
+  beforeEach(() => {
+    checks = 0;
+    standIn.answer(200, linkedDeck);
+  });
+
+  async function send(
+    body: string,
+    options: { repeatWindowMs?: number; maxReplyBytes?: number } = {},
+    signal?: AbortSignal,
+  ) {
+    const asked = new Request(ADDRESS, { method: "POST", body, signal });
+    const { response } = await answerDeck(
+      (pool) => {
+        if (pool === "deck") checks++;
+        return database.db;
+      },
+      asked,
+      { endpoint: standIn.endpoint, ...options },
+    );
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    return { status: response.status, body: await response.json() };
+  }
+
+  it.each([
+    ["list", paste, 0],
+    ["link", link, 1],
+  ] as const)("checks overlapping and spaced copies of a %s once", async (_, body, reads) => {
+    const replies = await Promise.all([send(body), send(body), send(body)]);
+    await delay(150);
+    replies.push(await send(body));
+    expect(replies[0]).toMatchObject({ status: 200, body: { ok: true } });
+    for (const copy of replies.slice(1)) expect(copy).toEqual(replies[0]);
+    expect(standIn.asked).toHaveLength(reads);
+    expect(checks).toBe(1);
+  });
+
+  it("reads and checks a link again after the window", async () => {
+    const options = { repeatWindowMs: 50 };
+    expect((await send(link, options)).body.ok).toBe(true);
+    await delay(80);
+    expect((await send(link, options)).body.ok).toBe(true);
+    expect(standIn.asked).toHaveLength(2);
+    expect(checks).toBe(2);
+  });
+
+  it("checks each change of area, mode, include or one space", async () => {
+    const first = await send(paste);
+    expect(first.body.shops).toHaveLength(3);
+    expect((await send(json({ list: LIST, area: tulsaArea }))).body.shops).toHaveLength(2);
+    expect((await send(json({ list: LIST, mode: "exact" }))).body.exactShortfall).toBeGreaterThan(
+      0,
+    );
+    expect((await send(json({ list: LIST, include: ["maybe"] }))).body.notCounted).toEqual([]);
+    expect(await send(paste + " ")).toEqual(first);
+    expect(checks).toBe(5);
+  });
+
+  it("finishes a shared link when the first connection resets", async () => {
+    const leaving = new AbortController();
+    const held = standIn.hold();
+    const first = send(link, {}, leaving.signal);
+    await held.reached;
+    const second = send(link);
+    await delay(0);
+    leaving.abort();
+    held.release();
+    const [, stayed] = await Promise.all([first, second]);
+    expect(stayed).toMatchObject({ status: 200, body: { ok: true } });
+    expect(standIn.asked).toHaveLength(1);
+    expect(checks).toBe(1);
+  });
+
+  it("gives a connected copy a fresh attempt after the only copy left", async () => {
+    const leaving = new AbortController();
+    leaving.abort();
+    const [left, stayed] = await Promise.all([send(link, {}, leaving.signal), send(link)]);
+    expect(left.body.refusal).toBe("aborted");
+    expect(stayed).toMatchObject({ status: 200, body: { ok: true } });
+    expect(standIn.asked).toHaveLength(1);
+    expect(checks).toBe(1);
+  });
+
+  it("passes a failed check to both copies and lets the next one try", async () => {
+    const failing = () => {
+      checks++;
+      throw new Error("down");
+    };
+    const tryOnce = () => answerDeck(failing, request(paste));
+    const replies = await Promise.allSettled([tryOnce(), tryOnce()]);
+    for (const reply of replies)
+      expect(reply).toMatchObject({ status: "rejected", reason: new Error("down") });
+    expect(checks).toBe(1);
+    expect((await send(paste)).body.ok).toBe(true);
+    expect(checks).toBe(2);
+  });
+
+  it("tries a paused link again once the pause clears", async () => {
+    standIn.answer(429, {});
+    expect((await send(link)).body.refusal).toBe("paused");
+    resetMoxfieldGate();
+    await database.rows(sql`TRUNCATE moxfield_pace`);
+    standIn.answer(200, linkedDeck);
+    expect((await send(link)).body.ok).toBe(true);
+    expect(standIn.asked).toHaveLength(2);
+  });
+
+  it("evicts the oldest answer when a 65th arrives", async () => {
+    await send(paste);
+    await send(paste + " ");
+    for (let n = 0; n < 63; n++) await send("{}".padEnd(n + 2));
+    await send(paste + " ");
+    expect(checks).toBe(2);
+    await send(paste);
+    expect(checks).toBe(3);
+  });
+
+  it("evicts by total reply bytes and skips an oversized answer", async () => {
+    const first = await send(paste);
+    const maxReplyBytes = Buffer.byteLength(json(first.body));
+    const next = paste + " ";
+    await send(next, { maxReplyBytes });
+    await send(next, { maxReplyBytes });
+    expect(checks).toBe(2);
+    await send(paste, { maxReplyBytes });
+    expect(checks).toBe(3);
+    for (let n = 0; n < 2; n++) await send(next, { maxReplyBytes: maxReplyBytes - 1 });
+    expect(checks).toBe(5);
+  });
+});
+
 describe("POST /api/deck with a Moxfield link", () => {
   const coverOf = ({ body }: Awaited<ReturnType<typeof post>>) =>
     body.shops.map(
@@ -704,9 +841,9 @@ describe("POST /api/deck with a Moxfield link", () => {
     expect(standIn.asked).toEqual([]);
   });
 
-  it("after Moxfield's trouble, answers a link 503 with Retry-After in seconds, asking Moxfield nothing", async () => {
+  it("after Moxfield's trouble, answers a different submission 503 with Retry-After in seconds, asking Moxfield nothing", async () => {
     standIn.answer(500, {});
-    expect((await post(json({ link: DECK_LINK }))).status).toBe(502);
+    expect((await post(json({ link: DECK_LINK, area: tulsaArea }))).status).toBe(502);
     const { response } = await answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
       endpoint: standIn.endpoint,
     });
@@ -759,7 +896,7 @@ describe("POST /api/deck with a Moxfield link", () => {
 describe("POST /api/deck through the request log", () => {
   const PLACE = String(downtownTulsa.lat);
 
-  async function postLogged(asked: Request[], db: Db = database.db) {
+  async function postLogged(asked: (Request | Request[])[], db: Db = database.db) {
     const written: string[] = [];
     const keep = (chunk: unknown) => {
       written.push(String(chunk));
@@ -777,7 +914,11 @@ describe("POST /api/deck through the request log", () => {
         answerDeck(() => db, each, { endpoint: standIn.endpoint }),
       );
       const replies = [];
-      for (const each of asked) replies.push(await handle(each));
+      for (const each of asked) {
+        if (Array.isArray(each))
+          replies.push(...(await Promise.all(each.map((req) => handle(req)))));
+        else replies.push(await handle(each));
+      }
       return { statuses: replies.map(({ status }) => status), replies, written: written.join("") };
     } finally {
       for (const spy of spies) spy.mockRestore();
@@ -879,6 +1020,25 @@ describe("POST /api/deck through the request log", () => {
       expect(written.toLowerCase()).not.toContain(part.toLowerCase());
   });
 
+  it("marks only the repeated post and logs no submission data", async () => {
+    const body = json({ link: DECK_LINK, area: tulsaArea });
+    const { written } = await postLogged([[request(body), request(body)], request(body)]);
+    const line = {
+      time: expect.any(String),
+      route: "/api/deck",
+      status: 200,
+      ms: expect.any(Number),
+      late: false,
+    };
+    expect(
+      written
+        .trim()
+        .split("\n")
+        .map((row) => JSON.parse(row)),
+    ).toEqual([line, { ...line, repeat: true }, { ...line, repeat: true }]);
+    expect(written).not.toMatch(/[a-f0-9]{64}/);
+  });
+
   it("logs a player who leaves while sending the body as 499, not 500, and prints no error", async () => {
     await withNoDatabase(async (nowhere) => {
       const { statuses, written } = await postLogged([request(cutOffBody())], nowhere);
@@ -927,10 +1087,11 @@ describe("POST /api/deck with checks in progress", () => {
     return { db: db as unknown as Db, startedAll, failHeld };
   }
 
+  let heldId = 0;
   async function holdSlots(count: number, headers?: Headers) {
     const pool = heldPool();
     const held = Array.from({ length: count }, () =>
-      post(json({ list: LIST }), { db: pool.db, headers }),
+      post(json({ list: `${++heldId} Shock` }), { db: pool.db, headers }),
     );
     await pool.startedAll(count);
     const free = async () => {
@@ -1014,6 +1175,7 @@ describe("POST /api/deck with checks in progress", () => {
       moxfield.release();
       await held?.free();
     }
+    expect((await post(json({ list: LIST }), { headers })).body.ok).toBe(true);
   });
 
   it("tells the next check busy at once, no-store with Retry-After, and starts no transaction for it", async () => {
@@ -1031,7 +1193,8 @@ describe("POST /api/deck with checks in progress", () => {
     } finally {
       await free();
     }
-    expect((await post(json({ list: LIST }))).status).toBe(200);
+    await delay(1_000);
+    expect((await post(json({ list: LIST }))).body.ok).toBe(true);
   });
 
   it("tells a check busy before reading its body, so a body that never ends still gets an answer", async () => {
@@ -1129,11 +1292,13 @@ describe("POST /api/deck with checks in progress", () => {
       const { free } = await holdSlots(limit === "client" ? 1 : SLOTS - 1, headers);
       try {
         expect((await post(json({ list: LIST }), { headers })).status).toBe(200);
-        expect((await post(json({ list: LIST }), { headers, timeLimitMs: 0 })).body.refusal).toBe(
-          "timed-out",
+        expect(
+          (await post(json({ list: LINKED_LIST }), { headers, timeLimitMs: 0 })).body.refusal,
+        ).toBe("timed-out");
+        await expect(post(json({ list: LINKED_LIST }), { headers, db: failing })).rejects.toThrow(
+          "down",
         );
-        await expect(post(json({ list: LIST }), { headers, db: failing })).rejects.toThrow("down");
-        expect((await post(json({ list: LIST }), { headers })).status).toBe(200);
+        expect((await post(json({ list: LINKED_LIST }), { headers })).status).toBe(200);
       } finally {
         await free();
       }
