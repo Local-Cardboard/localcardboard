@@ -1,0 +1,81 @@
+# The example client's card trip and the visit it counted, base 8641a9f8
+# Added 2026-12-16 when this file landed on main: every shop price and stock line here is test inventory on a disposable copy. It is made-up stock or a line the audit wrote. None is a real shop's inventory.
+
+$ psql -X -d $DB -v ON_ERROR_STOP=1 -c SELECT\ count\(\*\)\ FROM\ shop_click
+database: $DB  commit: 8641a9f8  at: 2026-12-15 13:01:42 CST
+search daemon: sent 0 replies during this command (counts busy and error replies too)
+exit code: 0
+--- stdout ---
+ count 
+-------
+     0
+(1 row)
+
+--- stderr ---
+
+$ env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT node docs/api/card-trip.ts http://127.0.0.1:3100 board-wipe-owasso
+database: $DB  commit: 8641a9f8  at: 2026-12-15 13:01:42 CST
+search daemon: sent 3 replies during this command (counts busy and error replies too)
+exit code: 0
+--- stdout ---
+{
+  "name": "Lightning Bolt",
+  "cardKey": "4457ed35-7c10-48c8-9776-456485fdf070",
+  "opened": "0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9",
+  "openedAt": [
+    "dice-addiction-tulsa"
+  ],
+  "pictures": [
+    "https://cards.scryfall.io/grid/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088"
+  ],
+  "picture": "0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9",
+  "coverage": {
+    "status": "all-reported",
+    "countedShops": 16,
+    "shopsWithArrivals": 16
+  },
+  "warnings": [],
+  "other": "7673784e-db4b-43a1-8d55-1bb9fc1e284f",
+  "offer": {
+    "shop": "board-wipe-owasso",
+    "previousPrice": "18.55",
+    "warnings": [],
+    "status": "unchanged",
+    "currentPrice": "18.55",
+    "matches": [
+      {
+        "scryfallId": "b14fae63-2e82-49c1-8e62-d84a65f27479",
+        "setCode": "sta",
+        "collectorNumber": "105",
+        "finish": "nonfoil",
+        "condition": "near_mint",
+        "language": "ja",
+        "quantity": 2,
+        "inStock": true,
+        "shopPrice": "18.55",
+        "lastUpdated": "2026-12-08T03:17:21.830Z",
+        "madeUp": true,
+        "goPath": "/api/go?shop=board-wipe-owasso&from=card&printing=b14fae63-2e82-49c1-8e62-d84a65f27479"
+      }
+    ]
+  },
+  "shopName": "Board Wipe",
+  "openNow": "closed",
+  "pricedSubtotal": "37.10",
+  "step": "visit",
+  "status": 302,
+  "location": "https://boardwipe.com/"
+}
+--- stderr ---
+
+$ psql -X -d $DB -v ON_ERROR_STOP=1 -c SELECT\ s.slug\,\ c.page\,\ c.scryfall_id\ FROM\ shop_click\ c\ JOIN\ shop\ s\ ON\ s.id\ =\ c.shop_id\ ORDER\ BY\ c.clicked_at\ DESC\ LIMIT\ 1
+database: $DB  commit: 8641a9f8  at: 2026-12-15 13:01:42 CST
+search daemon: sent 0 replies during this command (counts busy and error replies too)
+exit code: 0
+--- stdout ---
+       slug        | page |             scryfall_id              
+-------------------+------+--------------------------------------
+ board-wipe-owasso | card | b14fae63-2e82-49c1-8e62-d84a65f27479
+(1 row)
+
+--- stderr ---
