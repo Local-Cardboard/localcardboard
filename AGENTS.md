@@ -6,6 +6,8 @@ Read the [shared engineering standard](docs/engineering/STANDARD.md) before plan
 
 Use the [glossary](GLOSSARY.md) and short sentences. Explain technical points in plain words. Give Ronny short choices for open trade-offs. File [side findings in Linear](docs/agents/linear.md) separately.
 
+Write anything worth keeping into this repository. Do not keep it in agent memory.
+
 After a handoff or provider switch, read your own thread with `t3_thread_read` before editing. After compaction, read only what the summary leaves unclear. Share files in the worktree or `~/.t3/userdata/attachments`. Never use `$TMPDIR` or `/tmp` for handoffs.
 
 Install with `bun install --frozen-lockfile`. Use `sudo agent-pkg-install <name>` for system packages. Use `npx skills add <repo> -s <skill> -a universal --copy -y` or `npx skills remove <skill> -y` for skills.
