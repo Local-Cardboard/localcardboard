@@ -31,4 +31,4 @@ On Dec 16, 2026, seven identical posts of a pasted list ran five to seven checks
 
 ## Limits
 
-A resend more than two seconds after the answer starts fresh. Copies split across processes can run one check and one read in each. [Postgres pacing](0125-moxfield-postgres-pace-and-monotonic-gate.md) still spaces the reads. The [route tests](../../test/deck-endpoint.test.ts) use a local stand-in. We have not tested the production route through Cloudflare.
+A resend more than two seconds after the answer starts fresh. Copies split across processes can run one check and one read in each. If a link is read and its check then answers `busy` or `timed-out`, that 503 is not kept, so a resend within two seconds reads the deck again. [Postgres pacing](0125-moxfield-postgres-pace-and-monotonic-gate.md) still spaces the reads. The [route tests](../../test/deck-endpoint.test.ts) use a local stand-in. We have not tested the production route through Cloudflare.
