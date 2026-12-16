@@ -1,6 +1,6 @@
 # Linear
 
-Follow the [shared Linear guide](https://github.com/Local-Cardboard/engineering/blob/main/LINEAR.md). It holds every rule for filing, sorting and working on an issue. This page describes only how this repository's CI files an alert.
+Follow the [shared Linear guide](https://github.com/Local-Cardboard/engineering/blob/main/LINEAR.md). It holds every rule for filing, sorting and working on an issue. This page describes only how this repository's automation files an alert.
 
 ## The CI failure alert
 
@@ -21,6 +21,10 @@ The issue's title names the workflow and the job. It adds the failing step and t
 
 The script writes the description in the shape of Linear's `Agent finding` template, with `Filed by: GitHub Actions`.
 
+## The dev sync alert
+
+[The dev sync alert](../../.github/workflows/dev-sync-alert.yml) runs [its script](../../.github/dev-sync-alert.ts), which files through the same step as the CI alert, `fileOnce`, with the same labels. The dev machine starts it once the [dev API updater](local-dev.md#keep-the-dev-api-in-sync-with-web) has failed for an hour, and again each day the failures last. Its title never changes, so while that issue is open a repeat or a new streak files nothing. Anyone who can start a workflow in this repository can file that one issue with their own text. The script refuses a run from any ref but `main`. With `REASON`, `SINCE`, `API` and `SERVED` set, `node .github/dev-sync-alert.ts --dry-run` prints each request and sends nothing.
+
 ## The hard-coded IDs
 
 The script sends Linear IDs, not names. An ID outlives a rename. If the team, status or label is deleted, Linear refuses the issue and the alert job fails. The constants are in [the alert script](../../.github/ci-failure-alert.ts):
@@ -35,4 +39,4 @@ To recheck them, read the team with Linear's `get_team`, `list_issue_statuses` a
 
 ## The secret
 
-The key is the secret `LINEAR_API_KEY` in the GitHub environment `ci-alerts`. Only the alert workflow's `File it in Linear` job reads it. With `FAILURE` set, `node .github/ci-failure-alert.ts file --dry-run` prints each request and sends nothing.
+The key is the secret `LINEAR_API_KEY` in the GitHub environment `ci-alerts`. Only the `File it in Linear` jobs of the two alert workflows read it. With `FAILURE` set, `node .github/ci-failure-alert.ts file --dry-run` prints each request and sends nothing.

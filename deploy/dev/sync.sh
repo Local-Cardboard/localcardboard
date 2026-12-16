@@ -143,9 +143,16 @@ else
 fi
 cmp -s "$candidate/docs/api/contract.ts" "$release/web/src/lib/api/contract.ts" ||
   stop 'web and API contracts differ'
-# Compare the two Git trees even if someone pulls during the build.
-git -C "$old" show "$served:docs/api/contract.ts" | cmp -s - "$candidate/docs/api/contract.ts" ||
-  stop 'contract changes need a separate compatibility check with older clients'
+# Compare the two Git trees even if someone pulls during the build. Only an operator's
+# record of this exact pair of contract blobs releases a change: one line, byte for byte.
+from=$(git -C "$old" rev-parse --verify "$served:docs/api/contract.ts")
+to=$(git -C "$candidate" rev-parse --verify "$api:docs/api/contract.ts")
+if [[ $from != "$to" ]]; then
+  { [[ -f contract-checked && ! -L contract-checked ]] &&
+    printf '%s %s\n' "$from" "$to" | cmp -s - contract-checked 2>/dev/null; } ||
+    stop "contract changes need a compatibility check, from $from to $to." \
+      'See docs/agents/local-dev.md#check-a-changed-contract'
+fi
 schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
 [[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
   stop 'database changes need a separate rollout'
@@ -194,6 +201,9 @@ if [[ $candidate != "$old" ]]; then
   systemctl --user restart "${units[@]}"
 fi
 live_check "$origin"
+# Use up the record while pending still marks the switch as unfinished. A run stopped later
+# cannot leave it to release the same pair again after a rollback.
+rm -f contract-checked
 if [[ -L pending ]]; then
   expired=$(readlink previous || true)
   mv -Tf pending previous
