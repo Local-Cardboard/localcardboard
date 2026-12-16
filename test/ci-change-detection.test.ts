@@ -65,6 +65,7 @@ const facts = read(".agents/skills/verify-search-fallback/code-facts.tsv")
   .filter((line) => line && !line.startsWith("#"))
   .map((line) => line.split("\t")[1]!);
 const daemonTests = [
+  "test/search-coverage.test.ts",
   "test/search-daemon.test.ts",
   "test/search-publication.test.ts",
   "test/search-daemon-fixture.ts",

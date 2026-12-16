@@ -24,7 +24,7 @@ For the current HTTP routes, see the [architecture](../architecture.md#3-system-
 | [163](0163-a-stock-arrivals-time-is-its-files-modified-time.md) | Preserve the stock file's modified time. It dates the arrival. | [Replays, older files and future dates](../../test/import-stock.test.ts) |
 | [80](0080-last-updated-is-when-the-shops-stock-arrived.md) | Use the arrival time as last updated, even for unchanged lines. | [Stock line dates](../../test/stock.test.ts) |
 | [142](0142-a-sources-latest-stock-is-the-one-that-arrived-last.md) | An accepted empty delivery withdraws that source's earlier lines. Older files cannot bring them back. | [Empty and out-of-order arrivals](../../test/stock.test.ts) |
-| [162](0162-listed-shops-with-no-stock-arrival-are-marked.md) | An accepted empty delivery clears `noStockYet`. A refused first delivery leaves stock unknown. | [Arrival tests](../../test/stock.test.ts), [shop list](../../test/shops-endpoint.test.ts) and [deck coverage](../../test/deck-check.test.ts) |
+| [162](0162-listed-shops-with-no-stock-arrival-are-marked.md) | An accepted empty delivery clears `noStockYet`. A refused first delivery leaves stock unknown. | [Arrival tests](../../test/stock.test.ts), [shop list](../../test/shops-endpoint.test.ts), [search coverage](../../test/search-coverage.test.ts) and [deck coverage](../../test/deck-check.test.ts) |
 
 ## Search for a card or copy
 

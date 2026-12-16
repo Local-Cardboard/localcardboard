@@ -13,6 +13,12 @@ A stock arrival is one shop's stock from one stock source that we took, with its
 ## Consequences
 
 - A shop keeps the mark until its first stock arrival is taken.
-- Search answers carry no mark. Search shows only shops with a card in stock, and a marked shop has no stock lines.
-- Each answer reads the stock arrivals in the same statement as its shops, so the mark always agrees with the stock read beside it.
+- Search originally carried no mark. It lists only shops reporting a matching copy, and a marked shop has no stock lines.
+- Postgres reads the stock arrivals in the same statement as the shops, so the mark agrees with the stock beside it.
 - Every shop on a development database has a made-up stock arrival, so nothing is marked there until a shop's stock rows are deleted.
+
+## Search coverage
+
+On Dec 15, 2026, Ronny chose to show [coverage](../api/README.md#page-through-results) for the whole search area. A search with no reported copies used to look the same for an area with no shops, a shop that never reported and one that sent an empty list. Say "no matching copies reported" and count how many shops sent stock. A `shop:` term narrows the matches but leaves the area unchanged.
+
+Search keeps the per-shop mark off the results. Each found reply carries the same `StockCoverage` as a card in that area. Postgres counts arrivals in the search statement. The [daemon](0159-rust-search-daemon.md) keeps each shop's arrival flag in the same snapshot as its stock. Both a full build and a stock refresh write the flags. The [coverage tests](../../test/search-coverage.test.ts) compare both readers with the card route and check a first empty delivery.

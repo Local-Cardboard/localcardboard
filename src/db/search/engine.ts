@@ -9,6 +9,8 @@ import {
   shownPrintingJson,
   type ShownPrinting,
 } from "@/db/shown-printings";
+import { stockCoverage, stockCoverageCounts } from "@/db/stock";
+import type { StockCoverage } from "@/lib/contract";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import type { Group, Part, SearchReading, Span, Term } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
@@ -85,6 +87,7 @@ export type SearchResult =
   | {
       ok: true;
       cards: SearchCard[];
+      coverage: StockCoverage;
       total: number;
       leftOut: number;
       page: number;
@@ -354,6 +357,8 @@ export function termCondition(term: Term, side: Side, context: SearchContext): S
 }
 
 interface PageRow {
+  counted_shops: number;
+  shops_with_arrivals: number;
   total: number | string;
   left_out: number | string;
   display: string | null;
@@ -402,7 +407,7 @@ interface FindOptions {
 async function findCards(
   read: TimedRead,
   { fitting, unique, includeUnstocked, preference, order, page, pageSize }: FindOptions,
-): Promise<{ cards: SearchCard[]; total: number; leftOut: number }> {
+) {
   const matching = matchingAndFitting(fitting);
   const representative = representativeOrder(preference);
   // The printing's market price (src/db/prices.ts), looked up once for a pick or an order by it:
@@ -460,7 +465,7 @@ async function findCards(
         -- The counts joined to the page, so a page past the last still has a row.
         -- The display fields and the shops' fields are looked up here, for the shown page
         -- only (shown-printings.ts, src/db/shops.ts).
-        SELECT counted.total, counted.left_out,
+        SELECT counted.total, counted.left_out, coverage.counted_shops, coverage.shops_with_arrivals,
           ${display} AS display, placed.in_stock,
           ${shownShopsJson} AS shops
         FROM (
@@ -468,6 +473,7 @@ async function findCards(
             count(*) FILTER (WHERE NOT ${isKept}) AS left_out
           FROM results
         ) AS counted
+        CROSS JOIN (${stockCoverageCounts(fitting.area)}) AS coverage
         LEFT JOIN placed ON true
         ${joinShownShops(sql`placed.result`)}
         ORDER BY placed.place`,
@@ -477,8 +483,13 @@ async function findCards(
       const shops = readShops(row.shops);
       return [{ ...readShownPrinting(row.display), inStock: row.in_stock, shops }];
     });
-    const counts = found[0];
-    return { cards, total: Number(counts?.total ?? 0), leftOut: Number(counts?.left_out ?? 0) };
+    const counts = found[0]!;
+    return {
+      cards,
+      coverage: stockCoverage(counts.counted_shops, counts.shops_with_arrivals),
+      total: Number(counts.total),
+      leftOut: Number(counts.left_out),
+    };
   });
 }
 

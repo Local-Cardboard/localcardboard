@@ -1,6 +1,6 @@
 # Card search
 
-A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards no shop has. The command and `/api/search` agree on the cards. They handle a page past the last differently.
+A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards with no matching copies reported. The command and `/api/search` agree on the cards. They handle a page past the last differently.
 
 ## Sub-features
 
@@ -12,7 +12,8 @@ A player types a search in Scryfall's search syntax. Each card gets one line wit
 - `search-nothing` names a kept term that can match nothing.
 - `search-refused` refuses a search it can't run, with the reason, and exits 1.
 - `search-each` runs several searches, one line each, with the time each took.
-- `search-stock` lists the shops that have each card, and `include:unstocked` adds the cards no shop has.
+- `search-stock` lists the shops that have each card, and `include:unstocked` adds the cards with no matching copies reported.
+- `search-coverage` counts listed shops in the area and those with an accepted stock arrival.
 - `search-area` keeps only shops inside a search area, shows their distance, and lists them nearest first.
 - `search-shop` narrows to one shop with `shop:`, and says when that shop is outside the search area.
 - `search-endpoint` serves the same answer as JSON at `/api/search`, at most 175 cards a page, and never lets it be kept.
@@ -44,7 +45,7 @@ Preconditions:
 - **Ignored term.** Run `$V search 'cube:vintage bolt'`. Expect exit 0, the same cards as `bolt`, then `Ignored:` and `  cube:vintage: Scryfall doesn't publish its cube lists`.
 - **Matches nothing.** Run `$V search 'shop:nosuchshop bolt'`. Expect `0 cards`, then `Matches nothing:` and `  shop:nosuchshop: no shop matches "nosuchshop"`.
 - **Refused.** Run `$V search '(order:cmc bolt)'`. Expect exit 1 and `Refused: order: may not be used inside brackets.` Run `$V search '(t:elf'`. Expect exit 1 and `Refused: This search has a ( that no ) closes.` Run `$V search 't:elf)'`. Expect exit 1, `Refused: This search has a ) that closes no bracket.`, and `  ): has no opening bracket` under `Ignored:`.
-- **In stock only.** Run `$V search bolt` and read M from the line `M more no shop has; add include:unstocked to see them`. Run `$V search 'bolt include:unstocked'`. Its total is the first total plus M, and M of its lines end with `not in stock`.
+- **In stock only.** Run `$V search bolt` and read M from the line `M more with no matching copies reported; add include:unstocked to see them`. Run `$V search 'bolt include:unstocked'`. Its total is the first total plus M, and M of its lines end with `no matching copies reported`.
 - **Stored stock agrees.** Include extras because the SQL counts their stock too. Run `$V search 'name:/^Lightning Bolt$/ include:extras'` and note its shops and shop prices. Run `$V sql bolt-stock "SELECT s.slug, min(l.shop_price) FROM stock_line l JOIN shop s ON s.id = l.shop_id JOIN card_printing p ON p.scryfall_id = l.scryfall_id WHERE p.name = 'Lightning Bolt' AND NOT p.content_warning AND p.missing_since IS NULL AND l.in_stock AND s.listed GROUP BY s.slug ORDER BY s.slug"`. The slugs and lowest shop prices match the search line.
 - **Search area.** Run `$V search --place 36.154,-95.9928 --miles 10 'name:/^Lightning Bolt$/'`. Each shop ends with a distance such as `3.8 mi`, at most `10.0 mi`, and the distances never decrease along the line.
 - **Area needs both flags.** Run `$V search --place 36.154,-95.9928 bolt`, then `$V search --miles 10 bolt`. Each exits 1, with `search: --place needs --miles` and `search: --miles needs --place`.
@@ -52,6 +53,8 @@ Preconditions:
 - **One shop.** Run `$V search 'shop:dragonslayer-games-tulsa !"Sol Ring"'`. Expect at least one card line, and every line lists only `dragonslayer-games-tulsa`.
 - **Shop outside the area.** Run `$V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'`. Expect `0 cards` and `  shop:"board wipe": Board Wipe is 12.5 miles away, outside the 1-mile search area` under `Matches nothing:`.
 - **Endpoint.** Run `$V run endpoint-search -- curl -s -i 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&place=36.154,-95.9928&miles=30'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, `content-type: application/json`, and a body that starts `{"ok":true,"cards":[`. Each shop's `goPath` ends `&from=search&printing=<the pictured printing>`. Its `"total"` is the total that `$V search --place 36.154,-95.9928 --miles 30 'lightning bolt'` prints.
+- **Coverage.** Compare the command's `Coverage:` line and the endpoint's `coverage` with [the card and shop counts](cards.md#read-stock-coverage) for the same area. Repeat with no area. Try `shop:dragonslayer-games-tulsa`, `include:unstocked`, a search with no matches and a page past the last. The counts and status stay the same. Check that a refusal has no `coverage`.
+- **Missing and empty reports.** Follow [the empty delivery recipe](cards.md#compare-a-missing-report-with-an-empty-one) last. At each card request also run `$V run coverage -- curl -qfsS "$BASE/api/search?q=lightning+bolt&$NEAR"` with the same area as the card. Use `$AREA` for the wider search. Expect `partial` there, `unknown` near the shop before the import and `all-reported` after it. With `place=0,0&miles=1` expect `no-shops`. Check both readers before cleanup.
 - **Endpoint page cap.** Run the same address with `&pageSize=5000` added. Expect `HTTP/1.1 400 Bad Request`, `cache-control: no-store`, and `{"ok":false,"refusal":"bad-request","message":"pageSize takes a whole number from 1 to 175, not 5000"}`.
 - **Old page link.** Run `$V run past -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=lightning+order:name+direction:desc+include:unstocked&place=36.154,-95.9928&miles=10&pageSize=2&page=9999'`. Expect 200, `no-store`, `ok: true`, `page: 9999` and `cards: []`. Check that `lastPage` equals `total / 2` rounded up. Change only `page` to that number. Check for one or two cards and the same `total`. With `q=lightnig+bolt`, expect `total: 0`, `lastPage: 1` and a suggestion for Lightning Bolt.
 - **Refusal.** Run `$V run refused -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=%28'`. Expect 200, `ok: false`, `unpaired-bracket` and a `message`. Repeat with `?q=bolt&miles=10`. Expect 400, `bad-request` and a `message` with `miles needs place`. The [status rule](../../../../docs/api/README.md#read-a-reply) explains the split. Check `no-store` on both. For a 503, see [pending work](search-daemon.md#check-a-pending-publication).
@@ -69,9 +72,9 @@ The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the [reh
 
 ## Gotchas
 
-- A card missing from the output may only be out of stock. Add `include:unstocked` before you call it a search bug.
+- A missing card may have no reported copies. Add `include:unstocked` before you call it a search bug.
 - The search command has no `--help`. An unknown flag exits 1 with one `search:` line.
-- `--place 36.154,-95.9928` is downtown Tulsa. With `--miles 3` it can hold no shop that stocks a given card, so `0 cards` with a `more no shop has` line is correct there.
+- `--place 36.154,-95.9928` is downtown Tulsa. With `--miles 3` it can hold no shop that stocks a given card, so `0 cards` with a `more with no matching copies reported` line is correct there.
 - `npm run dev-stock` makes up the stock until shops send real stock (M4). It proves how stock is read and shown, not how a shop's file matches printings.
 - Searches and their warnings share a five-second limit. Run a timed-out search again on its own before you report it.
 - A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a missed land-list or exact name. It includes unstocked cards. A zero result counts in the summary and does not fail the check by itself.

@@ -1,6 +1,6 @@
 # Card and printing details
 
-Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even when no shop has it in stock. Both routes return the same reply, `Reply<"GET /api/cards/{cardKey}">` in the [contract](contract.ts). The [contract guide](README.md) covers the rules every route shares: statuses, refusals, money, pictures and shop links.
+Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even when no shop has reported a copy. Both routes return the same reply, `Reply<"GET /api/cards/{cardKey}">` in the [contract](contract.ts). The [contract guide](README.md) covers the rules every route shares: statuses, refusals, money, pictures and shop links.
 
 | GET request | Selected printing |
 | --- | --- |

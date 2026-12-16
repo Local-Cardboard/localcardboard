@@ -21,6 +21,7 @@ import {
   readFoundShop,
 } from "./shops";
 import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
+import type { StockCoverage } from "@/lib/contract";
 import { isStorableText, shownText } from "@/lib/parse";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
 
@@ -357,6 +358,30 @@ function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
     SELECT ${columns}
     FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
 }
+
+function hasArrival(shopId: SQLWrapper): SQL {
+  return sql`EXISTS (SELECT FROM ${stockArrival} WHERE ${stockArrival.shopId} = ${shopId})`;
+}
+
+export function stockCoverageCounts(area: Area | undefined): SQL {
+  return sql`SELECT count(*)::int AS counted_shops,
+      count(*) FILTER (WHERE ${hasArrival(sql`listed.id`)})::int AS shops_with_arrivals
+    FROM ${countedShops({ area })} AS listed`;
+}
+
+export function stockCoverage(countedShops: number, shopsWithArrivals: number): StockCoverage {
+  let status: StockCoverage["status"] = "all-reported";
+  if (!countedShops) status = "no-shops";
+  else if (!shopsWithArrivals) status = "unknown";
+  else if (shopsWithArrivals < countedShops) status = "partial";
+  return { status, countedShops, shopsWithArrivals };
+}
+
+// Every shop, as the search daemon's snapshot holds them (decision 159).
+export const snapshotShopsQuery: SQL = sql`SELECT ${shop.id} AS id, ${shop.slug} AS slug,
+  ${shop.name} AS name, ST_Y(${shop.location}::geometry) AS lat,
+  ST_X(${shop.location}::geometry) AS lng, ${shop.listed} AS listed, ${hasArrival(shop.id)} AS arrived
+  FROM ${shop} ORDER BY ${shop.id}`;
 
 // The stock lines in stock, as the search daemon's snapshot holds them (decision 159).
 export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} AS scryfall_id,

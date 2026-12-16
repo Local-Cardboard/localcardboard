@@ -145,8 +145,8 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 | `SocketCloses` | `DaemonConnection.end` fails every waiting call, and `onClose` clears `SearchDaemon.tables` |
 | `SearchStarts` | `searchWithDaemon` calls `throughDaemon`. The protocol starts only after the client reads a verified generation in Postgres. |
 | `ReadsTables` | `withTables`: `this.tables ??= this.startReadTables()`. The `meta` call reads the generation and tables from one load of `State.current` (`control()` in `serve/clients.rs`). |
-| `TablesArrive`, `GetsTables` | The `meta` reply resolves the promise once `readTables` finds one valid generation in it. A new `Query` compiles the search against it. |
-| `TablesFail` | The `meta` call fails, or its reply's generation is bad. The promise's `catch` clears `this.tables`. |
+| `TablesArrive`, `GetsTables` | The `meta` reply resolves the promise once `readTables` finds a valid generation and one boolean arrival flag per shop. A new `Query` compiles the search against it. |
+| `TablesFail` | The `meta` call fails, or the generation or arrival flags are invalid. The promise's `catch` clears `this.tables`. |
 | `SendsCall` | A `this.send(...)` in `Query` adds `gen`. `work()` in `serve/handle.rs` loads `State.current` once, runs `check_generation`, and answers from that load. |
 | `GetsOkReply`, `RejectsGeneration` | A stale reply or tables that disagree with the published generation throw `StaleGeneration`. The model allows that rejection on any tables read. `withTables` clears the matching promise and retries up to `MOST_ATTEMPTS`. |
 | `FallsBack` | With normal fallback, a `busy` reply or a failed tables read throws a plain `Error`. `throughDaemon` returns `undefined`, and Postgres answers the whole search. |
@@ -218,7 +218,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 14, 2026. Checked product code at `065a30b378951dc2ea8617f8a9a1067626a3ea6c`, which keeps pictures in each snapshot. The shared refusal handler still returns 503 with caching disabled when fallback is off. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 16, 2026. Checked product code at `38c005db866808aea6db10aced82636d71e1df4b`. Full builds and stock refreshes write arrival flags alongside stock. Missing flags follow the existing tables failure path, and `lcb-search check` refuses a snapshot without them. The shared refusal handler still returns 503 with caching disabled when fallback is off. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 18 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 

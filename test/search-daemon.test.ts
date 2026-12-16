@@ -348,6 +348,30 @@ describe("with a daemon that takes requests and never answers", () => {
     });
   });
 
+  it.each([
+    ["no", undefined],
+    ["too many", [true]],
+    ["numbers as", [1]],
+    ["no shops or", null],
+  ])("uses Postgres when a snapshot has %s stock arrival flags", async (_, arrived) => {
+    const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
+    const one = arrived?.length === 1 && arrived[0] === 1;
+    const shop = { slug: ["a"], name: ["A"], lat: [0], lng: [0], listed: [0] };
+    const shops = arrived === null ? undefined : { ...TABLES.shops, ...(one && shop), arrived };
+    const legacy = { ...TABLES_REPLY, meta: { ...TABLES_REPLY.meta, shops } };
+    await withSilentDaemon(
+      legacy,
+      async () => {
+        expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(
+          /without stock arrival flags/,
+        );
+      },
+      { search: { areaShops: [], rows: [], images: [], total: 0, leftOut: 0 } },
+    );
+  });
+
   it("uses Postgres when a previous daemon returns a page without images", async () => {
     const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
     await withSilentDaemon(
@@ -1111,7 +1135,7 @@ const TABLES = {
   sets: { code: [], squashed: [], type: [], released: [], blockCode: [], parent: [], current: [] },
   keywords: [],
   cardTypes: [],
-  shops: { slug: [], name: [], lat: [], lng: [], listed: [] },
+  shops: { slug: [], name: [], lat: [], lng: [], listed: [], arrived: [] },
   closedKeys: [],
   printingSetCodes: [],
   extraSetCodes: [],

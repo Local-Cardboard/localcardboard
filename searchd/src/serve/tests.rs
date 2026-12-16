@@ -31,7 +31,7 @@ fn snapshot_with(path: &Path, generation: Generation, more: Value) {
             "generation": generation,
             "hiddenTags": [],
             "closedKeys": [],
-            "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [] },
+            "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
         });
         for (key, value) in more.as_object().into_iter().flatten() {
             meta[key] = value.clone();
