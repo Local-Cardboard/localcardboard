@@ -233,6 +233,14 @@ grep -q "contract changes need a compatibility check, from $from to $to" log
 printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
 bin/sync.sh --check
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
+# A failed switch goes back and keeps the record for the retry.
+touch fail-live
+if bin/sync.sh >log 2>&1; then exit 1; fi
+rm fail-live
+if bin/sync.sh >log 2>&1; then exit 1; fi
+grep -q 'holding a failed release' log
+[[ -f $root/contract-checked && $(realpath "$root/current") == "$before" && ! -L $root/pending ]]
+rm "$root/failed"
 # A run stopped after the switch has already used up the record.
 rm "$root/verified"
 mkdir -p "$root/verified/blocked"
@@ -241,5 +249,5 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 rm -r "$root/verified"
 bin/sync.sh
 [[ -f $root/verified && ! -e $root/failed ]]
-[[ $(wc -l <restarts) == 9 ]]
+[[ $(wc -l <restarts) == 12 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

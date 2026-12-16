@@ -26,6 +26,7 @@ echo 'Dev update stopped: contract changes need a compatibility check'
 SH
 cat >bin/git <<SH
 #!/bin/bash
+[[ ! -f \$HOME/git-fails ]] || exit 1
 [[ \$1 == ls-remote ]] && printf '%s\trefs/heads/main\n' $api
 SH
 cat >bin/gh <<'SH'
@@ -77,10 +78,15 @@ touch gh-fails
 if tell exit-code; then exit 1; fi
 [[ ! -e $root/told && $(sends) == 2 ]]
 rm gh-fails
-tell exit-code quiet
+touch git-fails
+mv "$root/current/.next/lcb-dev-build" build
+tell timeout quiet
+mv build "$root/current/.next/lcb-dev-build"
+rm git-fails
 [[ -f $root/told && $(sends) == 3 ]]
-# A run with no stop line in the journal sends its exit status instead.
-[[ $(grep '^reason=' sent | tail -1) == 'reason=sync.sh exited with status 1' ]]
+# A run with no stop line in the journal sends how it ended instead. A commit it cannot read is unknown.
+[[ $(grep '^reason=' sent | tail -1) == 'reason=sync.sh ended as timeout with status 1' ]]
+[[ $(tail -4 sent | head -1) == api=unknown && $(tail -2 sent | head -1) == served=unknown ]]
 
 # A run stopped between its steps: told without failing belongs to an old streak.
 rm "$root/failing"

@@ -60,10 +60,11 @@ The two IDs are Git blob IDs of `docs/api/contract.ts`, in the running build and
 
 The thread that merged the API contract change runs the check, or whoever takes the alert issue.
 
-1. Read `<from>` and `<to>` from the journal line. In an API checkout, `git diff <from> <to>` shows the change.
+1. Read `<from>` and `<to>` from the journal line. In an API checkout that has fetched `main`, `git diff <from> <to>` shows the change.
 2. **Shape.** Write out both files' types without comments and compare them. Run this from an API checkout with dependencies installed. Equal output means only comments or layout changed. A comment can still change a rule, so go on to step 3 either way.
 
    ```sh
+   git fetch origin main
    from=<from> to=<to>
    dir=$(mktemp -d)
    for id in "$from" "$to"; do
@@ -73,6 +74,7 @@ The thread that merged the API contract change runs the check, or whoever takes 
        --skipLibCheck --outDir "$dir/$id" "$dir/$id/contract.ts"
    done
    cmp "$dir/$from/contract.d.ts" "$dir/$to/contract.d.ts"
+   rm -r "$dir"
    ```
 
 3. **Meaning.** Ask two questions about each changed sentence and each changed field. Can a web build made from the old contract still read and act on the new build's replies? Can web `main` still work if the API rolls back to the previous build? The running commit is the second field of `current/.next/lcb-dev-build`. Read `git diff <running commit> <API main> -- src` for changes in behavior behind the words. A new reply field is safe for older clients, but web `main` must cope without it after a rollback. A removed or renamed field, a changed type or a new refusal code breaks older clients. Roll those out in steps instead, and write no record.
@@ -85,7 +87,7 @@ The thread that merged the API contract change runs the check, or whoever takes 
    systemctl --user start lcb-dev-sync.service
    ```
 
-The record is a plain file that holds exactly that one line, byte for byte. A link, a blank line or a record for another pair holds the update the same way. A switch that passed its live check removes the record. A dry run or a failed switch keeps it for the retry.
+The record is a plain file that holds exactly that one line, byte for byte. A link, a blank line or a record for another pair holds the update the same way. A successful run removes the record, including one that only rechecks web. A dry run or a failed switch keeps it for the retry.
 
 ## Detect and correct drift
 

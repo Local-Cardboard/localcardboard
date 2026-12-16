@@ -28,9 +28,9 @@ reason=$(journalctl --user -u lcb-dev-sync.service -o cat _SYSTEMD_INVOCATION_ID
 reason=${reason//"$HOME"/\~}
 api=$(timeout 30 git ls-remote --exit-code https://github.com/Local-Cardboard/localcardboard-api.git \
   refs/heads/main | cut -f1) || true
-read -r _ served _ <current/.next/lcb-dev-build || true
+read -r _ served _ 2>/dev/null <current/.next/lcb-dev-build || true
 timeout 60 gh workflow run dev-sync-alert.yml --repo Local-Cardboard/localcardboard-api --ref main \
-  -f reason="${reason:-sync.sh exited with status ${EXIT_STATUS:-unknown}}" \
+  -f reason="${reason:-sync.sh ended as ${SERVICE_RESULT:-unknown} with status ${EXIT_STATUS:-unknown}}" \
   -f since="$(date -u -r failing +%FT%TZ)" -f api="${api:-unknown}" -f served="${served:-unknown}"
 # A failed send leaves told as it was, so the next failed run sends again.
 touch told
