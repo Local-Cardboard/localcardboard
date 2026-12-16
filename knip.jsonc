@@ -8,6 +8,7 @@
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
     "docs/api/card-trip.ts!",
+    "docs/audit/decisions.mjs!",
     "src/tools/card-database-tests.mjs!",
     "src/tools/search-snapshots-view.mjs!",
     ".github/ci-failure-alert.ts!",
