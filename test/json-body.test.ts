@@ -33,6 +33,7 @@ it("reads a body within the limit as JSON", async () => {
   expect(await readJsonBody(body(100, "1").request, 100)).toEqual({
     kind: "json",
     value: Number("1".repeat(100)),
+    bytes: Buffer.from("1".repeat(100)),
   });
   expect(await readJsonBody(body(100).request, 100)).toEqual({ kind: "not-json" });
 });
