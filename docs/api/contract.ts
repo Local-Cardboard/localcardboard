@@ -36,6 +36,7 @@ export type SearchAnswer = SearchFound | SearchRefused | SearchTooSlow;
 export interface SearchFound {
   ok: true;
   cards: SearchCard[];
+  coverage: StockCoverage;
   total: number;
   /** Matches excluded from total because no counted shop has a matching copy. Zero with include:unstocked. */
   leftOut: number;

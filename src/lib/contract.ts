@@ -395,6 +395,7 @@ const searchFound = named(
   z.strictObject({
     ok: z.literal(true),
     cards: z.array(searchCard),
+    coverage: stockCoverage,
     total: count,
     leftOut: count.describe(
       "Matches excluded from total because no counted shop has a matching copy. Zero with include:unstocked.",

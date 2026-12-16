@@ -72,6 +72,8 @@ export function contractTypes(): string {
   const defs: Record<string, JsonSchema> = {};
   const named = (schema: z.ZodType): string => {
     const json = z.toJSONSchema(schema) as JsonSchema;
+    // Keep StockCoverage in its published position beside PrintingSummary on the card route.
+    if (json.$defs?.SearchFound) delete json.$defs.StockCoverage;
     Object.assign(defs, json.$defs);
     if (!json.$ref) throw new Error("every published reply needs a name");
     return nameOf(json.$ref);

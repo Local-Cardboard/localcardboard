@@ -16,6 +16,7 @@ import {
   stockedPrintings,
   stockedShopCount,
   stockArrivals,
+  stockCoverage,
   type CardStockRow,
 } from "./stock";
 
@@ -45,11 +46,7 @@ function coverageOf({ schedules, arrivals }: PageRow): StockCoverage {
   const shopsWithArrivals = stockArrivals
     .mark(arrivals, schedules)
     .filter((s) => !s.noStockYet).length;
-  let status: StockCoverage["status"] = "all-reported";
-  if (!countedShops) status = "no-shops";
-  else if (!shopsWithArrivals) status = "unknown";
-  else if (shopsWithArrivals < countedShops) status = "partial";
-  return { status, countedShops, shopsWithArrivals };
+  return stockCoverage(countedShops, shopsWithArrivals);
 }
 
 function shopsWithCopies({ schedules, lines }: PageRow, now: Date): PrintingShop[] {

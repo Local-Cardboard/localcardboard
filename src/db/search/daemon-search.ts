@@ -11,6 +11,7 @@ import {
 import type { Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
 import { shownImages } from "@/db/shown-printings";
+import { stockCoverage } from "@/db/stock";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
 import { readDate } from "@/lib/search/dates";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
@@ -178,9 +179,12 @@ class Query {
         ...(area && { area: { lat: area.place.lat, lng: area.place.lng, miles: area.miles } }),
         dym: typedNames ? { words: typedNames.leaves, folded: typedNames.folded } : null,
       });
-      const { slug, name } = this.tables.meta.shops;
+      const { slug, name, arrived } = this.tables.meta.shops;
       const distance = new Float64Array(slug.length).fill(NaN);
-      for (const [k, miles] of reply.areaShops as [number, number | null][]) {
+      const areaShops = reply.areaShops as [number, number | null][];
+      let shopsWithArrivals = 0;
+      for (const [k, miles] of areaShops) {
+        if (arrived[k]) shopsWithArrivals++;
         if (miles !== null) distance[k] = miles;
       }
       const rows = reply.rows as Row[];
@@ -199,6 +203,7 @@ class Query {
       return {
         ok: true,
         cards,
+        coverage: stockCoverage(areaShops.length, shopsWithArrivals),
         total,
         leftOut,
         page,

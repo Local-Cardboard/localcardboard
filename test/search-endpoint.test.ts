@@ -167,6 +167,7 @@ describe("GET /api/search", () => {
           lastPage: 2,
           total: 4,
           leftOut: before.leftOut + 1,
+          coverage: { status: "all-reported", countedShops: 2, shopsWithArrivals: 2 },
           cards: [],
           warnings: [],
         }),
@@ -194,6 +195,7 @@ describe("GET /api/search", () => {
         lastPage: 1,
         total: 0,
         leftOut: 0,
+        coverage: { status: "all-reported", countedShops: 3, shopsWithArrivals: 3 },
         cards: [],
         warnings: [],
         didYouMean: { name: "Lightning Bolt", search: "lightning bolt" },
@@ -380,6 +382,7 @@ describe("players waiting for the same search", () => {
   const empty: engine.SearchResult = {
     ok: true,
     cards: [],
+    coverage: { status: "no-shops", countedShops: 0, shopsWithArrivals: 0 },
     leftOut: 0,
     page: 1,
     pageSize: 175,
