@@ -58,6 +58,7 @@ const pagedPrintings = Array.from({ length: 176 }, (_, n) =>
   syntheticPrinting(n, { name: PAGED_CARD, oracle_id: "11111111-2222-4333-8444-555555555555" }),
 );
 
+const allReported = "Coverage: all-reported, 3 of 3 counted shops have sent stock";
 const cardLines = ({ stdout }: Ran) => stdout.split("\n").filter((line) => line.startsWith("  "));
 
 describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
@@ -112,7 +113,8 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       status: 0,
       stdout: [
         "4 cards, page 1 of 1",
-        "1 more no shop has; add include:unstocked to see them",
+        allReported,
+        "1 more with no matching copies reported; add include:unstocked to see them",
         "  Emeritus of Conflict // Lightning Bolt  sos 113      2026-04-24  test-midtown",
         "  Firebolt                                mh1 122      2019-06-14  test-oklahoma-city $1.00",
         "  Lightning Bolt                          m11 149      2010-07-16  test-downtown $1.00",
@@ -123,12 +125,13 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     });
   });
 
-  it("joins separate words into one search, and says which cards no shop has", async () => {
+  it("joins separate words into one search, and marks cards with no matching copies reported", async () => {
     expect(await search("bolt", "include:unstocked")).toMatchObject({
       status: 0,
       stdout: [
         "4 cards, page 1 of 1",
-        "  Boltwing Marauder                       dtk 214      2015-03-27  not in stock",
+        allReported,
+        "  Boltwing Marauder                       dtk 214      2015-03-27  no matching copies reported",
         "  Emeritus of Conflict // Lightning Bolt  sos 113      2026-04-24  test-midtown",
         "  Firebolt                                mh1 122      2019-06-14  test-oklahoma-city $1.00",
         "  Lightning Bolt                          m11 149      2010-07-16  test-downtown $1.00",
@@ -142,7 +145,8 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       status: 0,
       stdout: [
         "2 cards, page 1 of 1",
-        "2 more no shop has; add include:unstocked to see them",
+        "Coverage: all-reported, 2 of 2 counted shops have sent stock",
+        "2 more with no matching copies reported; add include:unstocked to see them",
         "  Emeritus of Conflict // Lightning Bolt  sos 113      2026-04-24  test-midtown 5.5 mi",
         "  Lightning Bolt                          m11 149      2010-07-16  test-downtown $1.00 0.7 mi",
         "",
@@ -150,12 +154,20 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     });
   });
 
+  it("shows coverage even when no shop in the area reports a match", async () => {
+    const result = await search("--place", "36.154,-95.9928", "--miles", "1", "boltwing");
+    expect(result.stdout.split("\n")).toContain(
+      "Coverage: all-reported, 1 of 1 counted shop has sent stock",
+    );
+  });
+
   it("with --ids, prints each card as its printing's Scryfall ID, set and number, then its name", async () => {
     expect(await search("--ids", "bolt or shock")).toEqual({
       status: 0,
       stdout: [
         "4 cards, page 1 of 1",
-        "1 more no shop has; add include:unstocked to see them",
+        allReported,
+        "1 more with no matching copies reported; add include:unstocked to see them",
         `  ${printingId("Emeritus of Conflict // Lightning Bolt", "sos")}  sos 113  Emeritus of Conflict // Lightning Bolt`,
         `  ${printingId("Firebolt", "mh1")}  mh1 122  Firebolt`,
         `  ${printingId("Lightning Bolt", "m11")}  m11 149  Lightning Bolt`,
@@ -177,7 +189,13 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     expect(cardLines(first)).toHaveLength(175);
     expect(every).toEqual({
       status: 0,
-      stdout: ["176 cards, every page", ...cardLines(first), ...cardLines(second), ""].join("\n"),
+      stdout: [
+        "176 cards, every page",
+        allReported,
+        ...cardLines(first),
+        ...cardLines(second),
+        "",
+      ].join("\n"),
       stderr: "",
     });
     const shownIds = cardLines(every).map((card) => card.trim().split(" ")[0]);
@@ -195,7 +213,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   it("suggests a name when a name search finds no card", async () => {
     expect(await search("Lightnin Bolte")).toMatchObject({
       status: 0,
-      stdout: "0 cards, page 1 of 1\nDid you mean Lightning Bolt? Search: lightning bolt\n",
+      stdout: `0 cards, page 1 of 1\n${allReported}\nDid you mean Lightning Bolt? Search: lightning bolt\n`,
     });
   });
 
@@ -204,6 +222,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       status: 0,
       stdout: [
         "0 cards, page 1 of 1",
+        allReported,
         "Ignored:",
         '  is:online: unknown value "online" for is:',
         "Matches nothing:",
@@ -228,12 +247,16 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
 
   it("with --hide, once for each tag ID, ignores those tags and runs the rest", async () => {
     const text = "otag:burn art:squirrel shock";
-    expect(await search(text)).toMatchObject({ status: 0, stdout: "0 cards, page 1 of 1\n" });
+    expect(await search(text)).toMatchObject({
+      status: 0,
+      stdout: `0 cards, page 1 of 1\n${allReported}\n`,
+    });
     const hide = ["--hide", tagIdOf("function", "burn"), "--hide", tagIdOf("art", "squirrel")];
     expect(await search(...hide, text)).toMatchObject({
       status: 0,
       stdout: [
         "1 card, page 1 of 1",
+        allReported,
         "  Shock  m21 159      2020-07-03  test-downtown $1.00, test-oklahoma-city $0.25",
         "Ignored:",
         '  otag:burn: the function tag "burn" is hidden',

@@ -92,7 +92,7 @@ describe("search, by default", () => {
 });
 
 describe("include:unstocked", () => {
-  it("shows the cards no shop has, each marked as not in stock", async () => {
+  it("shows cards with no matching copies reported and marks each one", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     const result = await find("bolt or shock include:unstocked");
     expect(result).toMatchObject({ total: 5, leftOut: 0, warnings: [] });

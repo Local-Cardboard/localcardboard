@@ -42,8 +42,15 @@ function describe(
     const pages = allPages ? "every page" : `page ${result.page} of ${lastPage(result)}`;
     const cards = result.total === 1 ? "card" : "cards";
     lines.push(`${result.total} ${cards}, ${pages}`);
+    const { status, countedShops, shopsWithArrivals } = result.coverage;
+    const shops = countedShops === 1 ? "shop has" : "shops have";
+    lines.push(
+      `Coverage: ${status}, ${shopsWithArrivals} of ${countedShops} counted ${shops} sent stock`,
+    );
     if (result.leftOut > 0) {
-      lines.push(`${result.leftOut} more no shop has; add include:unstocked to see them`);
+      lines.push(
+        `${result.leftOut} more with no matching copies reported; add include:unstocked to see them`,
+      );
     }
     if (result.didYouMean) {
       const { name, search } = result.didYouMean;
@@ -80,7 +87,7 @@ function keptAndIgnored(warnings: SearchWarning[]): [SearchWarning[], SearchWarn
 }
 
 function describeShops({ inStock, shops }: SearchCard): string {
-  if (!inStock) return "not in stock";
+  if (!inStock) return "no matching copies reported";
   return shops
     .map(({ slug, distanceMiles, lowestShopPrice }) => {
       const shopPrice = lowestShopPrice === null ? "" : ` $${lowestShopPrice}`;
