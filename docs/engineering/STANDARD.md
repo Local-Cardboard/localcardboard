@@ -19,7 +19,7 @@ Agents can choose local implementation details, fix established behavior, mainta
 | Medium, such as a normal player interaction | Relevant checks plus independent review by another model family |
 | High, including pricing, stock, privacy, migrations and deployment | Two independent reviews, failure cases and recovery evidence where relevant |
 
-Give reviewers the goal, constraints, code and a way to reproduce the behavior. Have them inspect independently, run checks and state findings and gaps. An unavailable reviewer is an open review. Use Neon first for measured performance work when available. Compare on the same input and environment and have a different model verify the result. Follow local provider instructions for backend work.
+Give reviewers the goal, constraints, code and a way to reproduce the behavior. Have them inspect independently, run checks and state findings and gaps. An unavailable reviewer is an open review. A review counts only if it ran on this change, so name who wrote the change and who reviewed it. A configured reviewer or a side-by-side comparison is not a review. A completed review counts once, and a missing reviewer is never silently replaced. Use Neon first for measured performance work when available. Compare on the same input and environment and have a different model verify the result. Follow local provider instructions for backend work.
 
 ## Product promises
 
@@ -27,7 +27,8 @@ Give reviewers the goal, constraints, code and a way to reproduce the behavior. 
 - Keep locations and deck contents out of page URLs, diagnostics, analytics and shared links. Keep typed places out of persistent storage. Keep raw queries, URLs and external deck links out of telemetry. Check logs at each hop. Send a deck only on explicit submission from the browser.
 - Distinguish no shops, no report, incomplete checking, no reported copies and unknown quantity. Label test inventory everywhere. Never infer an unavailable shop has zero copies. A retrieval timestamp cannot prove inventory freshness.
 - Treat unknown price separately from zero. Use exact monetary arithmetic. Bind a quoted price to the actual copy. Recheck changed offers and let the player choose. Never quietly replace a printing.
-- Keep counted shop visits player-initiated. Never prefetch, replay or automate a counted visit. Never automate a deck-link submission. Use safe fixtures and isolated test data.
+- Keep counted shop visits player-initiated. Never prefetch, replay or automate a counted visit. Use safe fixtures and isolated test data.
+- Never automate a deck-link submission. Only the player can retry a link. If the player submits a pasted list, the browser may resend it once, and only after waiting out a short delay requested in a `busy` reply. If a reply is lost, require a new player submission for both links and lists.
 - Serve phone and desktop players, including people with slow connections or older hardware. Require WCAG 2.2 AA. Make product failures recoverable without leaking personal data.
 
 ## Make decisions durable
