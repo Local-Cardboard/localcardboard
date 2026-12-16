@@ -87,7 +87,7 @@ The thread that merged the API contract change runs the check, or whoever takes 
    systemctl --user start lcb-dev-sync.service
    ```
 
-The record is a plain file that holds exactly that one line, byte for byte. A link, a blank line or a record for another pair holds the update the same way. A successful run removes the record, including one that only rechecks web. A dry run or a failed switch keeps it for the retry.
+The record is a plain file that holds exactly that one line, byte for byte. A link, a pipe, a blank line or a record for another pair holds the update the same way. A run removes the record once its live check passes, including a run that only rechecks web. A run that finds the checked pair already served leaves a record alone. A dry run or a failed switch keeps it for the retry.
 
 ## Detect and correct drift
 
