@@ -32,7 +32,14 @@ export interface Meta {
   };
   keywords: string[];
   cardTypes: string[];
-  shops: { slug: string[]; name: string[]; lat: number[]; lng: number[]; listed: number[] };
+  shops: {
+    slug: string[];
+    name: string[];
+    lat: number[];
+    lng: number[];
+    listed: number[];
+    arrived: boolean[];
+  };
   closedKeys: string[];
   printingSetCodes: string[];
   extraSetCodes: string[];

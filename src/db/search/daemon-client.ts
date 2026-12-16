@@ -170,6 +170,14 @@ export class SearchDaemon {
     ) {
       throw new Error("the search daemon sent tables with a bad generation");
     }
+    const { arrived, slug } = meta.shops;
+    if (
+      !Array.isArray(arrived) ||
+      arrived.length !== slug.length ||
+      arrived.some((flag) => typeof flag !== "boolean")
+    ) {
+      throw new Error("the search daemon sent shops without stock arrival flags");
+    }
     return {
       meta,
       closedIndex: new Map(meta.closedKeys.map((key, k) => [key, k])),
