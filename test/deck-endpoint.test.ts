@@ -7,6 +7,7 @@ import { loadShops } from "@/db/shops";
 import type { Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions, type RepeatLimits } from "@/lib/deck/same-submission";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { logged } from "@/lib/request-log";
@@ -71,6 +72,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  resetDeckSubmissions();
   resetMoxfieldGate();
   vi.unstubAllEnvs();
 });
@@ -566,11 +568,7 @@ describe("repeated deck submissions", () => {
     standIn.answer(200, linkedDeck);
   });
 
-  async function send(
-    body: string,
-    options: { repeatWindowMs?: number; maxReplyBytes?: number } = {},
-    signal?: AbortSignal,
-  ) {
+  async function send(body: string, options: RepeatLimits = {}, signal?: AbortSignal) {
     const asked = new Request(ADDRESS, { method: "POST", body, signal });
     const { response } = await answerDeck(
       (pool) => {
@@ -599,11 +597,32 @@ describe("repeated deck submissions", () => {
 
   it("reads and checks a link again after the window", async () => {
     const options = { repeatWindowMs: 50 };
-    expect((await send(link, options)).body.ok).toBe(true);
+    expect((await send(link, options)).body.entries).toHaveLength(2);
+    standIn.answer(
+      200,
+      moxfieldDeck([{ quantity: 1, name: "Shock", scryfallId: printingId("Shock") }]),
+    );
     await delay(80);
-    expect((await send(link, options)).body.ok).toBe(true);
+    expect((await send(link, options)).body.entries).toHaveLength(1);
     expect(standIn.asked).toHaveLength(2);
     expect(checks).toBe(2);
+  });
+
+  it("shares an identical post across two client addresses", async () => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+    const submit = (ip: string) =>
+      answerDeck(
+        () => {
+          checks++;
+          return database.db;
+        },
+        request(paste, ADDRESS, clientHeaders(ip)),
+      );
+    const first = await submit("192.0.2.1");
+    const second = await submit("192.0.2.2");
+    expect(first.response.status).toBe(200);
+    expect(await second.response.json()).toEqual(await first.response.json());
+    expect(checks).toBe(1);
   });
 
   it("checks each change of area, mode, include or one space", async () => {
@@ -643,6 +662,30 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(1);
   });
 
+  it("drops an unsent read when everyone leaves and accepts the next post", async () => {
+    const leaving = new AbortController();
+    const asked = new Request(ADDRESS, { method: "POST", body: link, signal: leaving.signal });
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const first = answerDeck(
+      () => {
+        started();
+        return database.db;
+      },
+      asked,
+      { endpoint: standIn.endpoint },
+    );
+    await waiting;
+    leaving.abort();
+    const { response } = await first;
+    expect((await response.json()).refusal).toBe("aborted");
+    expect(standIn.asked).toHaveLength(0);
+    expect((await send(link)).body.ok).toBe(true);
+    expect(standIn.asked).toHaveLength(1);
+  });
+
   it("passes a failed check to both copies and lets the next one try", async () => {
     const failing = () => {
       checks++;
@@ -659,7 +702,9 @@ describe("repeated deck submissions", () => {
 
   it("tries a paused link again once the pause clears", async () => {
     standIn.answer(429, {});
-    expect((await send(link)).body.refusal).toBe("paused");
+    const [first, second] = await Promise.all([send(link), send(link)]);
+    expect(first.body.refusal).toBe("paused");
+    expect(second).toEqual(first);
     resetMoxfieldGate();
     await database.rows(sql`TRUNCATE moxfield_pace`);
     standIn.answer(200, linkedDeck);
@@ -668,13 +713,26 @@ describe("repeated deck submissions", () => {
   });
 
   it("evicts the oldest answer when a 65th arrives", async () => {
-    await send(paste);
-    await send(paste + " ");
-    for (let n = 0; n < 63; n++) await send("{}".padEnd(n + 2));
-    await send(paste + " ");
-    expect(checks).toBe(2);
-    await send(paste);
-    expect(checks).toBe(3);
+    const held = standIn.hold();
+    const reading = send(link);
+    await held.reached;
+    try {
+      await send(paste);
+      await send(paste + " ");
+      for (let n = 0; n < 63; n++) await send("{}".padEnd(n + 2));
+      await send(paste + " ");
+      expect(checks).toBe(2);
+      await send(paste);
+      expect(checks).toBe(3);
+      const joined = send(link);
+      held.release();
+      expect(await joined).toEqual(await reading);
+    } finally {
+      held.release();
+      await reading;
+    }
+    expect(checks).toBe(4);
+    expect(standIn.asked).toHaveLength(1);
   });
 
   it("evicts by total reply bytes and skips an oversized answer", async () => {
@@ -843,7 +901,10 @@ describe("POST /api/deck with a Moxfield link", () => {
 
   it("after Moxfield's trouble, answers a different submission 503 with Retry-After in seconds, asking Moxfield nothing", async () => {
     standIn.answer(500, {});
-    expect((await post(json({ link: DECK_LINK, area: tulsaArea }))).status).toBe(502);
+    const body = json({ link: DECK_LINK, area: tulsaArea });
+    const trouble = await post(body);
+    expect(trouble.status).toBe(502);
+    expect(await post(body)).toEqual(trouble);
     const { response } = await answerDeck(() => database.db, request(json({ link: DECK_LINK })), {
       endpoint: standIn.endpoint,
     });

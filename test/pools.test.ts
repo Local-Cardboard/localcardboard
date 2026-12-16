@@ -15,6 +15,7 @@ import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { getDatabaseUrl } from "@/lib/env";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { createDevAssetsHandler } from "@/tools/dev-assets";
@@ -58,6 +59,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  resetDeckSubmissions();
   closeSearchDaemons();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();

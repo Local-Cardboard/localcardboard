@@ -14,6 +14,7 @@ import { checkDeck, type DeckCheck } from "./check";
 import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckEntry, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
+import { answerOnce, type RepeatLimits } from "./same-submission";
 
 const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
@@ -146,10 +147,15 @@ export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true 
   };
 }
 
+interface DeckOptions extends RepeatLimits {
+  timeLimitMs?: number;
+  endpoint?: LoopbackEndpoint;
+}
+
 export async function answerDeck(
   dbFor: (pool: "deck" | "moxfield") => Db,
   request: Request,
-  { timeLimitMs, endpoint }: { timeLimitMs?: number; endpoint?: LoopbackEndpoint } = {},
+  { timeLimitMs, endpoint, ...limits }: DeckOptions = {},
 ): Promise<Answer> {
   const client = deckClient(request.headers);
   if (typeof client === "object") return client;
@@ -176,37 +182,44 @@ export async function answerDeck(
     return refuseTooLarge(message, body);
   }
   if (body.kind === "not-json") return badRequest("The deck check's body is not JSON in UTF-8");
-  const asked = deckRequest.safeParse(body.value);
-  if (!asked.success) {
-    return badRequest(`The deck check's body can't be read: ${describeProblem(asked.error)}`);
-  }
-  const { list, link, mode, area } = asked.data;
-  let deck: DeckList;
-  if (list !== undefined && link === undefined) {
-    const pasted = readPastedDeck(list);
-    if (!pasted.ok) return refuse({ refusal: "unreadable-list", message: pasted.message });
-    deck = pasted.deck;
-  } else if (link !== undefined && list === undefined) {
-    const read = await getMoxfieldDeck(dbFor("moxfield"), link, {
-      signal: request.signal,
-      endpoint,
+
+  const checkSubmission = async (signal: AbortSignal) => {
+    const asked = deckRequest.safeParse(body.value);
+    if (!asked.success) {
+      return badRequest(`The deck check's body can't be read: ${describeProblem(asked.error)}`);
+    }
+    const { list, link, mode, area } = asked.data;
+    let deck: DeckList;
+    if (list !== undefined && link === undefined) {
+      const pasted = readPastedDeck(list);
+      if (!pasted.ok) return refuse({ refusal: "unreadable-list", message: pasted.message });
+      deck = pasted.deck;
+    } else if (link !== undefined && list === undefined) {
+      const read = await getMoxfieldDeck(dbFor("moxfield"), link, { signal, endpoint });
+      if (!read.ok) {
+        if (read.why === "aborted") return { aborted: read.message };
+        return moxfieldRefusal(read);
+      }
+      deck = read.deck;
+    } else {
+      return badRequest("The deck check's body holds either a list or a link");
+    }
+    const include = new Set(asked.data.include);
+    const check = await checkInSlot(slots, client, dbFor("deck"), deck, {
+      include,
+      mode,
+      area,
+      timeLimitMs,
     });
-    if (!read.ok) return moxfieldRefusal(read);
-    deck = read.deck;
-  } else {
-    return badRequest("The deck check's body holds either a list or a link");
-  }
-  const include = new Set(asked.data.include);
-  const check = await checkInSlot(slots, client, dbFor("deck"), deck, {
-    include,
-    mode,
-    area,
-    timeLimitMs,
-  });
-  if (check === "busy") return busyAnswer();
-  if (!check.ok) {
-    const message = "The deck check took longer than its time limit";
-    return refuse({ refusal: check.refusal, message }, true);
-  }
-  return { response: Response.json(deckAnswer(deck, check), { headers: NOT_KEPT }), late: false };
+    if (check === "busy") return busyAnswer();
+    if (!check.ok) {
+      const message = "The deck check took longer than its time limit";
+      return refuse({ refusal: check.refusal, message }, true);
+    }
+    return {
+      response: Response.json(deckAnswer(deck, check), { headers: NOT_KEPT }),
+      late: false,
+    };
+  };
+  return answerOnce(body.bytes, request.signal, checkSubmission, limits);
 }

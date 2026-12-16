@@ -8,6 +8,7 @@ import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import type { CardResponse } from "@/lib/contract";
 import { answerDeck, type deckAnswer } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { cardTrip } from "../docs/api/card-trip";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
@@ -96,6 +97,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", send);
 });
 afterEach(() => {
+  resetDeckSubmissions();
   vi.unstubAllGlobals();
 });
 
