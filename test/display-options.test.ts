@@ -28,7 +28,7 @@ describe("include:unstocked", () => {
     expect(readDisplayOptions("shock or firebolt").unstockedShown).toBe(false);
   });
 
-  it("shows cards no shop has, wherever it sits, after an or too", () => {
+  it("shows cards with no matching copies reported, even after an or", () => {
     for (const text of [
       "shock include:unstocked",
       "include:unstocked shock or firebolt",

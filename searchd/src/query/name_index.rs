@@ -622,7 +622,7 @@ mod tests {
                 "generation": generation,
                 "hiddenTags": [],
                 "closedKeys": [],
-                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [] },
+                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
             }))?;
             writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
             Ok((generation, counts))

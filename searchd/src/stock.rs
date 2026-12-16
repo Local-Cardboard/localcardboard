@@ -13,6 +13,7 @@ struct Shop {
     lat: f64,
     lng: f64,
     listed: bool,
+    arrived: bool,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -46,8 +47,10 @@ pub fn read(
 ) -> Result<Stock> {
     let mut shops = Vec::new();
     for row in transaction.query(&queries.shops, &[])? {
-        let [id, slug, name, lat, lng, listed] =
-            db::columns(&row, ["id", "slug", "name", "lat", "lng", "listed"])?;
+        let [id, slug, name, lat, lng, listed, arrived] = db::columns(
+            &row,
+            ["id", "slug", "name", "lat", "lng", "listed", "arrived"],
+        )?;
         shops.push(Shop {
             id: db::get(&row, id)?,
             slug: db::get(&row, slug)?,
@@ -55,6 +58,7 @@ pub fn read(
             lat: db::get(&row, lat)?,
             lng: db::get(&row, lng)?,
             listed: db::get(&row, listed)?,
+            arrived: db::get(&row, arrived)?,
         });
     }
     let mut lines: Vec<StockLine> = Vec::new();
@@ -160,6 +164,29 @@ fn shops_json(shops: &[Shop]) -> Value {
         "name": shops.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
         "lat": shops.iter().map(|s| s.lat).collect::<Vec<_>>(),
         "lng": shops.iter().map(|s| s.lng).collect::<Vec<_>>(),
+        "arrived": shops.iter().map(|s| s.arrived).collect::<Vec<_>>(),
         "listed": shops.iter().map(|s| u8::from(s.listed)).collect::<Vec<_>>(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrivals_follow_the_same_shop_order_as_slugs() {
+        let shop = |id, slug: &str, arrived| Shop {
+            id,
+            slug: slug.into(),
+            name: slug.into(),
+            lat: 0.0,
+            lng: 0.0,
+            listed: true,
+            arrived,
+        };
+        let meta = shops_json(&[shop(1, "west", false), shop(2, "east", true)]);
+        assert_eq!(meta["slug"], json!(["west", "east"]));
+        assert_eq!(meta["arrived"], json!([false, true]));
+        assert_eq!(shops_json(&[])["arrived"], json!([]));
+    }
 }

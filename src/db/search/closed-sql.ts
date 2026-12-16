@@ -17,8 +17,7 @@ import {
   tagging,
 } from "@/db/schema";
 import { cardKey, printingImagesJson, isShown } from "@/db/shown-printings";
-import { snapshotShopsQuery } from "@/db/shops";
-import { snapshotStockLinesQuery } from "@/db/stock";
+import { snapshotShopsQuery, snapshotStockLinesQuery } from "@/db/stock";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { readSearch, type Term } from "@/lib/search/reader";
 import { KEY_KIND } from "@/lib/search/suggest-keys";

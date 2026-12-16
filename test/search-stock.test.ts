@@ -10,6 +10,7 @@ import {
 } from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { listCountedShops, loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
 import {
   openTestDatabase,
   resetScryfall,
@@ -91,8 +92,42 @@ describe("search, by default", () => {
   });
 });
 
+describe("coverage on Postgres alone", () => {
+  const within = (miles: number) => ({ area: { place: downtownTulsa, miles } });
+
+  it("tells no shops, no reports, some reports and all reports apart", async () => {
+    const none = { total: 0, leftOut: 1 };
+    expect(await find("shock", within(0.1))).toMatchObject({
+      ...none,
+      coverage: { status: "no-shops", countedShops: 0, shopsWithArrivals: 0 },
+    });
+    expect(await find("shock", within(1))).toMatchObject({
+      ...none,
+      coverage: { status: "unknown", countedShops: 1, shopsWithArrivals: 0 },
+    });
+    await writeShopStock(database.db, {
+      shop: "test-downtown",
+      source: "test",
+      arrivedAt: new Date(),
+      lines: [],
+    });
+    expect(await find("shock", within(1))).toMatchObject({
+      ...none,
+      coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+    });
+    expect(await find("shock", within(10))).toMatchObject({
+      ...none,
+      coverage: { status: "partial", countedShops: 2, shopsWithArrivals: 1 },
+    });
+    expect(await find("shock")).toMatchObject({
+      ...none,
+      coverage: { status: "partial", countedShops: 3, shopsWithArrivals: 1 },
+    });
+  });
+});
+
 describe("include:unstocked", () => {
-  it("shows the cards no shop has, each marked as not in stock", async () => {
+  it("shows cards with no matching copies reported and marks each one", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     const result = await find("bolt or shock include:unstocked");
     expect(result).toMatchObject({ total: 5, leftOut: 0, warnings: [] });

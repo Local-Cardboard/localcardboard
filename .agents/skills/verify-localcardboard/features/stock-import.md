@@ -68,7 +68,7 @@ $V run stock-without -- npm run -s import:stock -- "$SHOP" "$RUN/without.json"
 $V search "$QUERY"
 ```
 
-Expect two successes with every supplied line written. Check the publication result before rebuilding anything. Expect the shop again after the first load, then the same card marked `not in stock` after the second.
+Expect two successes with every supplied line written. Check the publication result before rebuilding anything. Expect the shop again after the first load, then the same card marked `no matching copies reported` after the second.
 
 ### Check the records
 

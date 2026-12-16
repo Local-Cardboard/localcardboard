@@ -1,0 +1,131 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerCard } from "@/db/card-endpoint";
+import { publishImports } from "@/db/publish-search";
+import { answerSearch } from "@/db/search/search-endpoint";
+import { loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
+import { importStockFile } from "@/lib/stock-import";
+import { resetShops, type TestDatabase } from "./db";
+import {
+  closeDaemonDatabase,
+  daemonTestGate,
+  openDaemonDatabase,
+  SOL_RING_STOCK,
+  startSearchDaemon,
+  verified,
+  type RunningDaemon,
+} from "./search-daemon-fixture";
+import { loadStock, testShops } from "./search-fixtures";
+
+const daemon = daemonTestGate("test/search-coverage.test.ts");
+const solRing = "6ad8011d-3471-4369-9d68-b264cc027487";
+const downtown = "place=36.154,-95.9928&miles=1";
+const tulsa = "place=36.154,-95.9928&miles=10";
+
+describe.skipIf(daemon.skip)("search coverage", () => {
+  let database: TestDatabase;
+  let running: RunningDaemon;
+
+  beforeAll(async () => {
+    database = await openDaemonDatabase();
+  });
+
+  beforeEach(async () => {
+    await resetShops(database);
+    await loadShops(database.db, testShops);
+    await loadStock(database, [
+      { shop: "test-oklahoma-city", ...SOL_RING_STOCK },
+      { shop: "test-unlisted", ...SOL_RING_STOCK },
+    ]);
+    await writeShopStock(database.db, {
+      shop: "test-midtown",
+      source: "test",
+      arrivedAt: new Date(),
+      lines: [],
+    });
+    running = await startSearchDaemon(daemon.requireBinary(), "lcb-search-coverage-");
+    await verified(database, running.checkedGeneration());
+    vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await running?.stop();
+  });
+
+  afterAll(() => closeDaemonDatabase(database));
+
+  async function search(area: string, query = "q=sol+ring") {
+    const request = new Request(`http://localhost/api/search?${query}&${area}`);
+    const { response } = await answerSearch(database.db, request);
+    return response.json();
+  }
+
+  it.each([
+    ["no-shops", "place=36.154,-95.9928&miles=0.1", 0, 0],
+    ["unknown", downtown, 1, 0],
+    ["partial", tulsa, 2, 1],
+    ["all-reported", "place=36.0742,-95.9839&miles=1", 1, 1],
+    ["partial", "", 3, 2],
+  ] as const)(
+    "Postgres, daemon and card agree on %s for '%s'",
+    async (status, area, countedShops, shopsWithArrivals) => {
+      const request = new Request(`http://localhost/api/cards/${solRing}?${area}`);
+      const { response } = await answerCard(database.db, request, { cardKey: solRing });
+      const card = await response.json();
+      const snapshot = await search(area);
+      vi.stubEnv("LCB_SEARCH_SOCKET", "");
+      const postgres = await search(area);
+      const expected = { status, countedShops, shopsWithArrivals };
+      expect({
+        card: card.coverage,
+        daemon: snapshot.coverage,
+        postgres: postgres.coverage,
+      }).toEqual({
+        card: expected,
+        daemon: expected,
+        postgres: expected,
+      });
+    },
+  );
+
+  it("keeps coverage across filters, grouping, missing matches and pages", async () => {
+    for (const socket of [running.socket, ""]) {
+      vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+      for (const query of [
+        "q=shop:test-midtown+sol+ring",
+        "q=sol+ring+include:unstocked+unique:prints",
+        "q=nonexistent",
+        "q=sol+ring+include:unstocked&page=2",
+      ]) {
+        expect(await search(tulsa, query), query).toMatchObject({
+          ok: true,
+          coverage: { status: "partial", countedShops: 2, shopsWithArrivals: 1 },
+        });
+      }
+      const refusal = await search(tulsa, "q=");
+      expect(refusal).toMatchObject({ ok: false, refusal: "empty" });
+      expect(refusal).not.toHaveProperty("coverage");
+    }
+  });
+
+  it("publishes a first empty arrival with a stock-only refresh", async () => {
+    expect(await search(downtown)).toMatchObject({ coverage: { status: "unknown" } });
+    const file = join(running.folder, "empty.json");
+    writeFileSync(file, "[]");
+    expect(await importStockFile(database.db, "test-downtown", file)).toMatchObject({
+      status: "succeeded",
+    });
+    await expect(search(downtown)).rejects.toThrow(/pending/);
+    vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+    expect(await publishImports(running.binary)).toMatchObject({ refresh: "stock" });
+    expect(await search(downtown)).toMatchObject({
+      coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+      total: 0,
+      leftOut: 1,
+    });
+  });
+});
