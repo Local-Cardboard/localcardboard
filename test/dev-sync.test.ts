@@ -17,7 +17,7 @@ it("keeps the last good release through failed and interrupted updates", async (
   await run("deploy/dev/test-sync.sh");
 }, 30_000);
 
-it("files one alert for each streak of failed updates over an hour", async () => {
+it("files an alert, at most once a day, for a streak of failed updates over an hour", async () => {
   await run("deploy/dev/test-tell.sh");
 });
 

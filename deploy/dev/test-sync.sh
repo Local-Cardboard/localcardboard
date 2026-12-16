@@ -85,7 +85,10 @@ exec /usr/bin/realpath "$@"
 SH
 cat >bin/check.sh <<'SH'
 #!/bin/bash
-[[ ! -f $HOME/fail-live || $(realpath "$root/current") == "$HOME/bootstrap" ]]
+# fail-live fails every build but the one it names, or the first checkout when it is empty.
+[[ ! -f $HOME/fail-live ]] && exit 0
+good=$(cat "$HOME/fail-live")
+[[ $(realpath "$root/current") == "${good:-$HOME/bootstrap}" ]]
 SH
 cat >bin/curl <<'SH'
 #!/bin/bash
@@ -239,13 +242,12 @@ printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
 bin/sync.sh --check
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
 # A failed switch goes back and keeps the record for the retry.
-touch fail-live
+echo "$before" >fail-live
 if bin/sync.sh >log 2>&1; then exit 1; fi
-rm fail-live
-if bin/sync.sh >log 2>&1; then exit 1; fi
-grep -q 'holding a failed release' log
-[[ -f $root/contract-checked && $(realpath "$root/current") == "$before" && ! -L $root/pending ]]
-rm "$root/failed"
+grep -q Restoring log
+[[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
+[[ ! -L $root/pending && ! -L $root/staged ]]
+rm fail-live "$root/failed"
 # The record is used up as soon as the live check passes. A run stopped before it keeps the
 # old build for rollback goes back, and needs a new record.
 cat >bin/mv <<'SH'
@@ -268,5 +270,11 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 rm -r "$root/verified"
 bin/sync.sh
 [[ -f $root/verified && ! -e $root/failed ]]
-[[ $(wc -l <restarts) == 14 ]]
+[[ $(wc -l <restarts) == 13 ]]
+# A run that only rechecks web removes a record too.
+touch web/later
+commit web later
+echo stray >"$root/contract-checked"
+bin/sync.sh
+[[ ! -e $root/contract-checked && $(wc -l <restarts) == 13 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

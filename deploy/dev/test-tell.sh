@@ -65,6 +65,8 @@ tell exit-code
 touch -d '25 hours ago' "$root/told"
 tell exit-code path
 [[ $(sends) == 2 && $(grep '^reason=' sent | tail -1) == *'running from ~/release.X/api' ]]
+tell exit-code
+[[ $(sends) == 2 ]]
 # The home folder never leaves the machine.
 if grep -qF "$HOME" sent; then exit 1; fi
 # A success ends the streak.
