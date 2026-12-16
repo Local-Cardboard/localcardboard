@@ -427,6 +427,16 @@ it.each([
   ],
   [
     "deck",
+    "that timed out with a short wait",
+    { ok: false, refusal: "timed-out", message: "Try again.", retryAfterSeconds: 1 },
+  ],
+  [
+    "deck",
+    "that paused with a short wait",
+    { ok: false, refusal: "paused", message: "Paste the list.", retryAfterSeconds: 1 },
+  ],
+  [
+    "deck",
     "that says to wait minutes",
     { ok: false, refusal: "paused", message: "Paste the list.", retryAfterSeconds: 900 },
   ],

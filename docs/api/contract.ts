@@ -146,7 +146,7 @@ export interface Busy {
   refusal: "busy";
   /** One plain sentence a player can read. */
   message: string;
-  /** Wait at least this many seconds before sending the same request again. Equals the Retry-After header. After a wait of a few seconds, resend once. For a longer wait, show the message. */
+  /** Wait at least this many seconds before sending the same request again. Equals the Retry-After header. Follow the resend rule for the route. */
   retryAfterSeconds: number;
 }
 
@@ -365,7 +365,7 @@ export interface TimedOut {
   refusal: "timed-out";
   /** One plain sentence a player can read. */
   message: string;
-  /** Wait at least this many seconds before sending the same request again. Equals the Retry-After header. After a wait of a few seconds, resend once. For a longer wait, show the message. */
+  /** Wait at least this many seconds before sending the same request again. Equals the Retry-After header. Follow the resend rule for the route. */
   retryAfterSeconds?: number;
 }
 
@@ -566,13 +566,13 @@ export interface UpstreamFailed {
   message: string;
 }
 
-/** The server did not finish. Resend by yourself only after a retryAfterSeconds of a few seconds, and only once. Otherwise keep the player's input, show the message and let them try again. */
+/** Only the player can retry a deck link, even after a busy reply. You may resend a pasted list once, only if a busy reply asks for a short wait. Wait at least retryAfterSeconds first. Otherwise keep the player's input and show the message. If a reply is lost, require a new player submission for both links and lists. */
 export type DeckNotNow = Busy | TimedOut | {
   ok: false;
   refusal: "paused";
   /** One plain sentence a player can read. */
   message: string;
-  /** Wait at least this many seconds before sending the same request again. Equals the Retry-After header. After a wait of a few seconds, resend once. For a longer wait, show the message. */
+  /** Wait at least this many seconds before sending the same request again. Equals the Retry-After header. Follow the resend rule for the route. */
   retryAfterSeconds?: number;
 } | {
   ok: false;

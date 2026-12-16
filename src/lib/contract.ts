@@ -287,7 +287,7 @@ const retryAfterSeconds = z
   .int()
   .min(1)
   .describe(
-    "Wait at least this many seconds before sending the same request again. Equals the Retry-After header. After a wait of a few seconds, resend once. For a longer wait, show the message.",
+    "Wait at least this many seconds before sending the same request again. Equals the Retry-After header. Follow the resend rule for the route.",
   );
 const busy = named(
   refused(["busy"], { retryAfterSeconds }),
@@ -636,7 +636,7 @@ export const RESPONSES = {
         refused(["upstream-busy", "unconfigured", "unavailable"]),
       ]),
       "DeckNotNow",
-      NOT_NOW,
+      "Only the player can retry a deck link, even after a busy reply. You may resend a pasted list once, only if a busy reply asks for a short wait. Wait at least retryAfterSeconds first. Otherwise keep the player's input and show the message. If a reply is lost, require a new player submission for both links and lists.",
     ),
   },
 } as const;

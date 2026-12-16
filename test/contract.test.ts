@@ -25,6 +25,14 @@ import { importSnapshot, printingId, searchLine, setListLines, testShops } from 
 type Route = keyof typeof RESPONSES;
 
 describe("the published contract", () => {
+  it("leaves a busy deck link to the player in both client guides", () => {
+    for (const file of ["docs/api/README.md", PUBLISHED]) {
+      expect(readFileSync(file, "utf8"), file).toContain(
+        "Only the player can retry a deck link, even after a busy reply.",
+      );
+    }
+  });
+
   it("is the file the schemas generate", () => {
     expect(readFileSync(PUBLISHED, "utf8"), "run npm run contract:types").toBe(contractTypes());
   });
