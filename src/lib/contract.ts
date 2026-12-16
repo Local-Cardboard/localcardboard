@@ -398,7 +398,7 @@ const searchFound = named(
     coverage: stockCoverage,
     total: count,
     leftOut: count.describe(
-      "Matches excluded from total because no counted shop has a matching copy. Zero with include:unstocked.",
+      "Matches excluded from total because no matching copies were reported. Read coverage before describing them. Zero with include:unstocked.",
     ),
     page: z.int().min(1),
     pageSize: z.int().min(1),
