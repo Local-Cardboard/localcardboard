@@ -135,6 +135,9 @@ jobs:
     # 4 on 2 CPUs and 8 on 8.
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     env:
       # Throwaway credentials for the service container below; nothing real.
       DATABASE_URL: postgres://ci:ci@localhost:5432/ci
@@ -154,6 +157,60 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
+      - name: Show live main CI
+        id: main-status
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api() { timeout -k 1 3 gh api "repos/$GITHUB_REPOSITORY/$1" < /dev/null; }
+          main_sha() {
+            api git/ref/heads/main | jq -ers '
+              select(length == 1) | .[0]
+              | select(.ref == "refs/heads/main" and .object.type == "commit")
+              | .object.sha | select(test("\\A[0-9a-f]{40}\\z") and . != ("0" * 40))'
+          }
+          main_run() {
+            api "actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$1&per_page=1" |
+              jq -ers --arg sha "$1" --arg repo "$GITHUB_REPOSITORY" '
+                select(length == 1) | .[0].workflow_runs[0]
+                | select(.repository.full_name == $repo and .head_sha == $sha and .head_branch == "main" and
+                         .event == "push" and .path == ".github/workflows/ci.yml")
+                | select(.id | type == "number" and (tostring | test("\\A[1-9][0-9]*\\z")))
+                | (if .status == "completed" and .conclusion == "success" then "pass"
+                   elif .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out") then "failure"
+                   elif .conclusion == null and (.status | IN("queued","in_progress","waiting","pending","requested")) then "pending"
+                   else "unavailable" end) + " " + (.id | tostring)'
+          }
+          state=unavailable
+          revision=
+          run=
+          if sha=$(main_sha 2>/dev/null); then
+            revision=$sha
+            result=$(main_run "$sha" 2>/dev/null) || result=
+            if current=$(main_sha 2>/dev/null); then
+              revision=$current
+              if [[ "$current" == "$sha" && -n "$result" ]]; then
+                read -r state run <<< "$result"
+              fi
+            fi
+          fi
+
+          level=warning
+          case "$state" in
+            pass) level=notice; action="" ;;
+            failure) action="Check the failed job and record the owner and fix. " ;;
+            pending) action="Wait for the run to finish. " ;;
+            unavailable) action="Verify the latest push in Actions. " ;;
+          esac
+          message="Main CI $state${revision:+ at $revision}. ${action}Recheck live main immediately before merge."
+          link=${run:+"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"}
+          echo "::$level title=Main CI::$message${link:+ $link}"
+          echo "$message${link:+ [View run]($link)}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
