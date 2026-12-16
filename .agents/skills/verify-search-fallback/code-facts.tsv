@@ -35,6 +35,7 @@ WritesSnapshot: one rename	searchd/src/format.rs	fs::rename(&tmp, out)?;
 CarriesGen	src/db/search/daemon-client.ts	return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
 ReadsTables: one cached promise	src/db/search/daemon-client.ts	const reading = (this.tables ??= this.startReadTables());
 GetsTables: tables carry one valid generation	src/db/search/daemon-client.ts	typeof generation !== "string" || !/^[0-9a-f]{64}$/.test(generation) || meta?.generation !== generation
+TablesFail: tables carry one arrival flag per shop	src/db/search/daemon-client.ts	!Array.isArray(arrived) || arrived.length !== slug?.length || arrived.some((flag) => typeof flag !== "boolean")
 RejectsGeneration	src/db/search/daemon-client.ts	if (reply.error === "stale generation") throw new StaleGeneration();
 RejectsGeneration: clears the cache	src/db/search/daemon-client.ts	if (!(error instanceof StaleGeneration)) throw error; if (this.tables === reading) this.tables = undefined;
 MostAttempts	src/db/search/daemon-client.ts	const MOST_ATTEMPTS = 3;

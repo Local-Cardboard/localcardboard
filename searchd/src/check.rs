@@ -444,10 +444,19 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     if keys as u64 != counts.closed_terms || shops as u64 != counts.shops {
         bail!("meta_json's {keys} closed keys and {shops} shops don't match the counts");
     }
+    if !has_arrival_flags(&meta, shops) {
+        bail!("meta_json's shops don't each have a stock arrival flag");
+    }
     if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
         bail!("meta_json's generation isn't the directory's");
     }
     Ok(())
+}
+
+fn has_arrival_flags(meta: &Value, shops: usize) -> bool {
+    meta["shops"]["arrived"]
+        .as_array()
+        .is_some_and(|flags| flags.len() == shops && flags.iter().all(Value::is_boolean))
 }
 
 #[cfg(test)]
@@ -495,12 +504,23 @@ mod tests {
             let meta = serde_json::to_vec(&json!({
                 "generation": meta_generation,
                 "closedKeys": ["k"],
-                "shops": { "slug": [] },
+                "shops": { "slug": [], "arrived": [] },
             }))?;
             writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
             Ok((Generation::named(1), counts))
         })
         .unwrap();
+    }
+
+    #[test]
+    fn requires_one_true_or_false_arrival_flag_for_each_shop() {
+        let flags = |arrived: Value| json!({ "shops": { "arrived": arrived } });
+        assert!(has_arrival_flags(&flags(json!([true, false])), 2));
+        assert!(has_arrival_flags(&flags(json!([])), 0));
+        assert!(!has_arrival_flags(&json!({ "shops": {} }), 0));
+        assert!(!has_arrival_flags(&flags(json!([true])), 2));
+        assert!(!has_arrival_flags(&flags(json!([1, 0])), 2));
+        assert!(!has_arrival_flags(&flags(json!(null)), 0));
     }
 
     #[test]

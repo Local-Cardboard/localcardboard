@@ -352,11 +352,12 @@ describe("with a daemon that takes requests and never answers", () => {
     ["no", undefined],
     ["too many", [true]],
     ["numbers as", [1]],
+    ["no shops or", null],
   ])("uses Postgres when a snapshot has %s stock arrival flags", async (_, arrived) => {
     const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
     const one = arrived?.length === 1 && arrived[0] === 1;
     const shop = { slug: ["a"], name: ["A"], lat: [0], lng: [0], listed: [0] };
-    const shops = { ...TABLES.shops, ...(one && shop), arrived };
+    const shops = arrived === null ? undefined : { ...TABLES.shops, ...(one && shop), arrived };
     const legacy = { ...TABLES_REPLY, meta: { ...TABLES_REPLY.meta, shops } };
     await withSilentDaemon(
       legacy,

@@ -57,7 +57,7 @@ Each build gets a private directory beside the snapshot. Leave the destination l
 
 ### Build a snapshot directly
 
-Search coverage requires snapshot format `LCBNAT06`. When upgrading from `LCBNAT05` or earlier, rebuild the daemon with `npm run searchd:build`. Follow the first build steps below for a full snapshot and restart each reader with the new binary. A stock refresh requires a snapshot in the current format. Until the new snapshot is published, the updated site sends searches to Postgres or returns 503 with fallback off. Health can still report the daemon as `ok` in that window, because health reads the generation and not the tables. Check a search reply, not health alone.
+Search coverage requires snapshot format `LCBNAT06`. When upgrading from `LCBNAT05` or earlier, rebuild the daemon with `npm run searchd:build`. Follow the first build steps below for a full snapshot and restart each reader with the new binary. A stock refresh requires a snapshot in the current format. Until the new snapshot is published, the updated site sends searches to Postgres or returns 503 with fallback off. Name suggestions also leave the daemon between the restart and the publish. The publisher then runs a second full build, because the direct build's generation is not the published one. Health can still report the daemon as `ok` in that window, because health reads the generation and not the tables. Check a search reply, not health alone.
 
 To roll back, restore the old site code and the old `lcb-search` binary together, then run a full build and publish. The old binary cannot open an `LCBNAT06` file. The new binary cannot build from the old site's stock plan, which has no `arrived` column.
 
