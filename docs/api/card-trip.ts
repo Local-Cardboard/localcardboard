@@ -63,10 +63,12 @@ export async function cardTrip(site: string, shop: string, build: string, filter
   if (protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
     throw new Error("Use a local copy. The client requests a counted visit.");
   }
-  // The shared development site is on loopback too. Each build gets a new ID, and a site
-  // serves only its own, so the verification copy's ID separates the two.
+  // The shared development site is on loopback too. Each production build gets a new ID, and
+  // a site serves only its own, so the verification copy's ID separates the two. Every
+  // `next dev` site answers to "development", so that ID proves nothing.
+  const named = /^[\w-]+$/.test(build) && build !== "development";
   const manifest = `${origin}/_next/static/${build}/_buildManifest.js`;
-  if (!/^[\w-]+$/.test(build) || (await fetch(manifest, { redirect: "error" })).status !== 200) {
+  if (!named || (await fetch(manifest, { redirect: "error" })).status !== 200) {
     throw new Error("Use the verification copy. This site does not serve the build you named.");
   }
 

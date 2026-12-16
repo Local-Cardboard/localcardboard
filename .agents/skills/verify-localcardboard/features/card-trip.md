@@ -21,7 +21,7 @@ Preconditions:
 - Run the example with Node 24. Bun can repeat a counted visit if the connection closes before the reply arrives.
 - Use the same shop throughout. The example expects two copies on one priced Lightning Bolt line at Board Wipe.
 - Count clicks before each run. A successful run adds one. Never follow the redirect.
-- Pass the copy's build ID, which `$V web prod` writes to `.next/BUILD_ID`. Before any other request, the client asks the site for that build's manifest. The shared development site is built in another folder and has another ID. It answers 404, and the client stops with no visit.
+- Pass the copy's build ID, which `$V web prod` writes to `.next/BUILD_ID`. Before any other request, the client asks the site for that build's manifest. The shared development site is built in another folder and has another ID. It answers 404, and the client stops with no visit. The client also refuses `development`, the ID every `next dev` site shares. The ID names a build, not a database, so never start a second site from this checkout's `.next`.
 
 ```sh
 SHOP=board-wipe-owasso

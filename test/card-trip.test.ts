@@ -75,7 +75,9 @@ async function answer(request: Request) {
 async function respond(request: Request) {
   const { pathname } = new URL(request.url);
   if (pathname.startsWith("/_next/")) {
-    const served = pathname === `/_next/static/${build}/_buildManifest.js`;
+    const served = [build, "development"].some(
+      (id) => pathname === `/_next/static/${id}/_buildManifest.js`,
+    );
     return new Response(null, { status: served ? 200 : 404 });
   }
   const { route, response } = await answer(request);
@@ -138,6 +140,7 @@ it("opens the picture and another printing, checks two copies and counts one vis
 it.each([
   { named: "no build", id: "", asked: [] },
   { named: "a path", id: "../api/health", asked: [] },
+  { named: "the build every dev site shares", id: "development", asked: [] },
   { named: "a build the site does not serve", id: "shared-build", asked: ["shared-build"] },
 ])(
   "asks for nothing more and counts no visit when the caller names $named",
