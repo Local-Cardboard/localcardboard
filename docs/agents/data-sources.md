@@ -23,6 +23,8 @@ Load TCGplayer's market price from MTGJSON only. Load no other price provider, b
 
 Moxfield allows at most one call a second and bans our IP for more. The user-agent it issued is a server secret.
 
+Agents send Moxfield no requests and give no command a deck link. Check link reading with the saved deck and the stand-in tests the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md) names. Only Ronny checks a real link, by that recipe's Moxfield link step.
+
 ## Terms re-reads
 
 - Re-read each source's terms each quarter and record it in `data/source-terms.json` through a PR.

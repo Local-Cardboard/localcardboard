@@ -240,14 +240,15 @@ $B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --worki
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 
-Use this check for every visit. Require `step: "visit"` and one new click for `rehearsal-1`, page `card` and the first offer match’s printing. Save the picture, printing switch, price, offered printing, warnings, exact subtotal and 302 location. Stop at the redirect.
+Use this check for every visit. Require `step: "visit"` and one new click for `rehearsal-1`, page `card` and the first offer match’s printing. Save the picture, printing switch, price, offered printing, warnings, exact subtotal and 302 location. Stop at the redirect. The client visits only a site that serves the box's own build, so the check reads that build's ID from the box.
 
 ```bash
 check_card_visit() {
-  local before trip printing last
+  local before build trip printing last
   [[ $1 =~ ^(rehearsal|recover_[a-z0-9]{1,24})$ ]] || return 1
   before=$($B exec "runuser -u rehearsal -- psql -XAt -d $1 -c 'SELECT count(*) FROM shop_click'") || return 1
-  trip=$($B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1) || return 1
+  build=$($B exec 'cat /checkout/.next/BUILD_ID') || return 1
+  trip=$($B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1 "$build") || return 1
   printf '%s\n' "$trip"
   printing=$(jq -er 'select(.step=="visit" and .status==302) | .offer.matches[0].scryfallId' <<<"$trip") || return 1
   last=$($B exec "runuser -u rehearsal -- psql -XAt -d $1" <<'SQL'
