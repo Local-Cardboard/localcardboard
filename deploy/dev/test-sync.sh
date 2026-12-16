@@ -85,7 +85,10 @@ exec /usr/bin/realpath "$@"
 SH
 cat >bin/check.sh <<'SH'
 #!/bin/bash
-[[ ! -f $HOME/fail-live || $(realpath "$root/current") == "$HOME/bootstrap" ]]
+# fail-live fails every build but the one it names, or the first checkout when it is empty.
+[[ ! -f $HOME/fail-live ]] && exit 0
+good=$(cat "$HOME/fail-live")
+[[ $(realpath "$root/current") == "${good:-$HOME/bootstrap}" ]]
 SH
 cat >bin/curl <<'SH'
 #!/bin/bash
@@ -116,7 +119,28 @@ commit web incompatible
 refuse 'contracts differ'
 cp web/src/lib/api/contract.ts api/docs/api/
 commit api incompatible
-refuse 'contract changes'
+from=$(git -C bootstrap rev-parse HEAD:docs/api/contract.ts)
+to=$(git -C api rev-parse HEAD:docs/api/contract.ts)
+held="contract changes need a compatibility check, from $from to $to"
+refuse "$held"
+# Only a record of this exact pair releases the hold.
+printf '%s %s\n' "$to" "$from" >"$root/contract-checked"
+refuse "$held"
+printf '%s\n%s\n' "$from" "$to" >"$root/contract-checked"
+refuse "$held"
+printf '%s %s\n\n' "$from" "$to" >"$root/contract-checked"
+refuse "$held"
+printf '%s %s' "$from" "$to" >"$root/contract-checked"
+refuse "$held"
+printf '%s %s\n' "$from" "$to" >record
+ln -sfT "$HOME/record" "$root/contract-checked"
+refuse "$held"
+rm "$root/contract-checked"
+mkfifo "$root/contract-checked"
+cat record >"$root/contract-checked" &
+refuse "$held"
+kill $! 2>/dev/null || true
+rm "$root/contract-checked" record
 cp api/docs/api/contract.ts bootstrap/docs/api/
 refuse 'checkout differs from the running build'
 git -C bootstrap restore docs/api/contract.ts
@@ -203,4 +227,54 @@ for n in 1 2; do
 done
 [[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+
+# A recorded check releases a contract change. A dry run keeps the record, and the switch uses it up.
+before=$(realpath "$root/current")
+from=$(git -C api rev-parse HEAD:docs/api/contract.ts)
+echo checked >api/docs/api/contract.ts
+cp api/docs/api/contract.ts web/src/lib/api/
+commit api checked
+commit web checked
+to=$(git -C api rev-parse HEAD:docs/api/contract.ts)
+if bin/sync.sh >log 2>&1; then exit 1; fi
+grep -q "contract changes need a compatibility check, from $from to $to" log
+printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
+bin/sync.sh --check
+[[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
+# A failed switch goes back and keeps the record for the retry.
+echo "$before" >fail-live
+if bin/sync.sh >log 2>&1; then exit 1; fi
+grep -q Restoring log
+[[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
+[[ ! -L $root/pending && ! -L $root/staged ]]
+rm fail-live "$root/failed"
+# The record is used up as soon as the live check passes. A run stopped before it keeps the
+# old build for rollback goes back, and needs a new record.
+cat >bin/mv <<'SH'
+#!/bin/bash
+[[ ! -f $HOME/fail-mv || $* != "-Tf pending previous" ]] || exit 1
+exec /usr/bin/mv "$@"
+SH
+chmod +x bin/mv
+touch fail-mv
+if bin/sync.sh >log 2>&1; then exit 1; fi
+rm fail-mv bin/mv
+[[ ! -e $root/contract-checked && $(realpath "$root/current") == "$before" && ! -L $root/pending ]]
+rm "$root/failed"
+printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
+# A run stopped after the switch has already used up the record.
+rm "$root/verified"
+mkdir -p "$root/verified/blocked"
+if bin/sync.sh >log 2>&1; then exit 1; fi
+[[ ! -e $root/contract-checked && $(realpath "$root/current") != "$before" ]]
+rm -r "$root/verified"
+bin/sync.sh
+[[ -f $root/verified && ! -e $root/failed ]]
+[[ $(wc -l <restarts) == 13 ]]
+# A run that only rechecks web removes a record too.
+touch web/later
+commit web later
+echo stray >"$root/contract-checked"
+bin/sync.sh
+[[ ! -e $root/contract-checked && $(wc -l <restarts) == 13 ]]
 echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

@@ -1,0 +1,66 @@
+name: Dev sync alert
+
+# Files one Linear issue in LCB's Triage when the shared dev API's updater has failed for over
+# an hour (LCB-385). deploy/dev/tell.sh on the dev machine starts it at most once a day per streak of failed
+# runs, with gh. .github/dev-sync-alert.ts writes the issue and files it through the CI
+# alert's fileOnce, so while an issue with its fixed title is open, a run adds nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: The last run's "Dev update stopped:" line, or its exit status
+        type: string
+        required: true
+      since:
+        description: When the failures began, in UTC
+        type: string
+        required: true
+      api:
+        description: The API commit main offers
+        type: string
+        required: true
+      served:
+        description: The API commit the dev services run
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  file:
+    name: File it in Linear
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    # LINEAR_API_KEY lives only in this environment, and only main may use it. The script
+    # also refuses a run from any other ref.
+    environment: ci-alerts
+    # Two runs never overlap, so the second finds the first one's issue.
+    concurrency:
+      group: dev-sync-alert
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the alert
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            .github/ci-failure-alert.ts
+            .github/dev-sync-alert.ts
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: File it in Linear
+        env:
+          REASON: ${{ inputs.reason }}
+          SINCE: ${{ inputs.since }}
+          API: ${{ inputs.api }}
+          SERVED: ${{ inputs.served }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: node .github/dev-sync-alert.ts
