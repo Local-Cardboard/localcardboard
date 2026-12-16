@@ -58,10 +58,16 @@ function pictures({ printing, faces }: CardFound, replyUrl: string) {
   return shown.map((image) => image && new URL(image.urls.grid, replyUrl).href);
 }
 
-export async function cardTrip(site: string, shop: string, filters = "") {
+export async function cardTrip(site: string, shop: string, build: string, filters = "") {
   const { origin, hostname, protocol } = new URL(site);
   if (protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
     throw new Error("Use a local copy. The client requests a counted visit.");
+  }
+  // The shared development site is on loopback too. Each build gets a new ID, and a site
+  // serves only its own, so the verification copy's ID separates the two.
+  const manifest = `${origin}/_next/static/${build}/_buildManifest.js`;
+  if (!/^[\w-]+$/.test(build) || (await fetch(manifest, { redirect: "error" })).status !== 200) {
+    throw new Error("Use the verification copy. This site does not serve the build you named.");
   }
 
   const endpoint = (path: string, params: Record<string, string>) =>
@@ -216,7 +222,9 @@ export async function cardTrip(site: string, shop: string, filters = "") {
 }
 
 if (import.meta.main) {
-  const [, , site, shop] = process.argv;
-  if (!site || !shop) throw new Error("Pass the local site URL and a shop slug");
-  console.log(JSON.stringify(await cardTrip(site, shop), null, 2));
+  const [, , site, shop, build] = process.argv;
+  if (!site || !shop || !build) {
+    throw new Error("Pass the verification copy's URL, a shop slug and the copy's build ID");
+  }
+  console.log(JSON.stringify(await cardTrip(site, shop, build), null, 2));
 }

@@ -18,10 +18,10 @@ With no matches, `total` is zero and `lastPage` is 1. Show any warnings and spel
 
 ## Try the client
 
-Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. **The client requests one counted visit and stops at the redirect.** Check the new `shop_click` row and look for `clickLost` in the request log to confirm the visit was recorded.
+Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. Run it from that copy's checkout, so `.next/BUILD_ID` names the copy's build. **The client requests one counted visit and stops at the redirect.** It first asks the site for that build's manifest and stops if the site does not serve it. Each build gets a new ID, so the shared development site cannot pass. Check the new `shop_click` row and look for `clickLost` in the request log to confirm the visit was recorded.
 
 ```sh
-node docs/api/card-trip.ts "$BASE" board-wipe-owasso
+node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat .next/BUILD_ID)"
 ```
 
 The [example](card-trip.ts) runs on its own. Its only import is [contract.ts](contract.ts), and it holds no reply types of its own. To typecheck it outside this repository, copy both files into one folder. Use TypeScript with `moduleResolution: "bundler"` and `types: ["node"]` from `@types/node`. Running the example needs no database credentials or application packages.

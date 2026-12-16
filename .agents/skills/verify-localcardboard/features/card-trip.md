@@ -21,6 +21,7 @@ Preconditions:
 - Run the example with Node 24. Bun can repeat a counted visit if the connection closes before the reply arrives.
 - Use the same shop throughout. The example expects two copies on one priced Lightning Bolt line at Board Wipe.
 - Count clicks before each run. A successful run adds one. Never follow the redirect.
+- Pass the copy's build ID, which `$V web prod` writes to `.next/BUILD_ID`. Before any other request, the client asks the site for that build's manifest. The shared development site is built in another folder and has another ID. It answers 404, and the client stops with no visit.
 
 ```sh
 SHOP=board-wipe-owasso
@@ -30,9 +31,10 @@ $V sql pre "SELECT p.scryfall_id, l.finish, l.condition, l.lang, l.quantity, l.s
   WHERE s.slug='$SHOP' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"
 $V web start prod LCB_SEARCH_FALLBACK=off
 BASE=$($V doctor | awk '/^prod site / {print $3}')
+BUILD=$(cat .next/BUILD_ID)
 $V sql before 'SELECT count(*) FROM shop_click'
 trip=$($V run trip -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
-  node docs/api/card-trip.ts "$BASE" "$SHOP")
+  node docs/api/card-trip.ts "$BASE" "$SHOP" "$BUILD")
 jq -e '.step=="visit" and .status==302 and .other!=.picture and .other!=null and .opened==.picture' <<<"$trip"
 jq . <<<"$trip"
 $V sql after 'SELECT count(*) OVER (), s.slug, c.page, c.scryfall_id,
@@ -47,7 +49,7 @@ For [fallback](search-daemon.md), run `$V web start prod`, read `BASE` again, th
 
 ### Check interruptions
 
-Run `npx vitest run test/card-trip.test.ts`. The [client tests](../../../../test/card-trip.test.ts) interrupt the trip at the search, printing, price, deck and shop steps. After a brief refusal, the same request resumes and the shop gets one click. After a price change the client shows both prices and records no click. After a lost shop reply, the client sends no second visit. A failure on both attempts stops the trip.
+Run `npx vitest run test/card-trip.test.ts`. The [client tests](../../../../test/card-trip.test.ts) interrupt the trip at the search, printing, price, deck and shop steps. After a brief refusal, the same request resumes and the shop gets one click. After a price change the client shows both prices and records no click. After a lost shop reply, the client sends no second visit. With no build ID, or one the site does not serve, the client asks for nothing more and no click is counted. A failure on both attempts stops the trip.
 
 To check a live interruption, run the same command through a loopback proxy on the copy. Close the first search connection before sending its reply, then forward the rest. Keep redirects off in the proxy. Expect two identical search requests, the same price for two copies and one new click. Then drop the reply to the shop visit after forwarding it. The client should stop, with just one new click for that run.
 
@@ -103,7 +105,7 @@ $V sql leaves "UPDATE card_printing SET missing_since = current_date WHERE scryf
 $V run gone -- curl -qsS "$BASE/api/cards/$KEY?printing=$PICTURE&place=36.154,-95.9928&miles=30" |
   jq '{refusal, requestedPrintingId, first: .printings[0].scryfallId}'
 $V run trip-gone -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
-  node docs/api/card-trip.ts "$BASE" "$SHOP" | jq '{step, gone, picture, opened}'
+  node docs/api/card-trip.ts "$BASE" "$SHOP" "$BUILD" | jq '{step, gone, picture, opened}'
 $V sql clicks-gone "SELECT count(*) FROM shop_click"
 $V sql returns "UPDATE card_printing SET missing_since = NULL WHERE scryfall_id='$PICTURE'"
 ```
