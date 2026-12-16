@@ -6,7 +6,7 @@ Help a player find the right Magic printing at a nearby shop and take the next s
 
 1. Describe the player action, the records behind the answer and the next action. Trace both success and failure through existing code, tests, decisions and active branches. Check who else owns the change.
 2. Keep the API and web repos separate. The API owns the published contract, inventory and pricing semantics, matching, allocation and optimization. Web owns interaction, accessibility, rendering, local preferences and transparent calculations on returned data. Avoid a second implementation of a business rule.
-3. Use one Linear parent for a capability spanning repos. Link dependent work, PRs, contract revisions, rollout order and acceptance evidence. Reference the parent on partial work. Close only after the combined journey passes. If the tracker is unavailable, record that gap and a handoff in the change.
+3. Use one Linear issue for a capability spanning repos. Link dependent work, PRs, contract revisions, rollout order and acceptance evidence. Reference the issue on partial work. Close only after the combined journey passes. If the tracker is unavailable, record that gap and a handoff in the change.
 4. Isolate writers by worktree or agree on disjoint files. Isolate ports, sessions and disposable databases. Preserve unrelated work. Keep private licensed skills local. Use a single shared source per skill and links for clients that need them.
 
 ## Authority and review

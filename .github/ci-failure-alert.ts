@@ -7,7 +7,7 @@
 //   node .github/ci-failure-alert.ts file           files it (FAILURE, LINEAR_API_KEY)
 //   node .github/ci-failure-alert.ts file --dry-run prints the GraphQL, sends nothing
 // The name is the issue's title. While an issue with that title is open, the same failure
-// adds nothing: an issue is never a log that comments keep adding to (docs/agents/linear.md).
+// adds nothing, not even a comment (docs/agents/linear.md).
 // That filing step is fileOnce. Another script can import it and file with its own labels.
 // It lives beside its workflow, not in src: it never runs in the app, and code in src/
 // may not call fetch directly (oxlint.config.ts), while the app's HTTP client only reads.
@@ -232,7 +232,8 @@ async function fileIssue(
   return `Filed ${filed.identifier}: ${filed.url}`;
 }
 
-// The Agent finding template (docs/agents/linear.md).
+// The shape of Linear's Agent finding template, which the shared Linear guide names
+// (docs/agents/linear.md links it).
 function describe(failure: Failure, before: Issue | undefined): string {
   const { workflow, job, step, test } = failure;
   const what = failure.timedOut ? "ran past its timeout" : "failed";
