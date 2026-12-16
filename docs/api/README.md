@@ -204,9 +204,9 @@ The two lists page differently on purpose.
 
 `coverage.countedShops` counts listed shops in the search area. Without an area, every listed shop counts. `coverage.shopsWithArrivals` counts those with at least one stock arrival on record. A refused first list leaves stock unknown. Neither count tells you whether stock is fresh. Never treat a missing report as zero copies.
 
-Only a found search reply (`ok: true`) carries `coverage`. The search read every counted shop's stock, even when the page is empty. `unknown` and `partial` describe shops that have never reported. A stock read that runs out of time gives a `too-slow` refusal. No search refusal carries `coverage`.
+Only a found search reply (`ok: true`) carries `coverage`. A found reply never comes from a read that stopped early, even when its page is empty. `unknown` and `partial` describe shops that have never reported. A stock read that runs out of time gives a `too-slow` refusal. No search refusal carries `coverage`.
 
-Coverage depends only on the counted shops and their stock arrivals. Search text, including `shop:`, `unique:` and `include:unstocked`, never changes it. A page past the last has the same coverage.
+Coverage depends only on the counted shops and their stock arrivals. Search text, including `shop:`, `unique:` and `include:unstocked`, never changes it. A page past the last has the same coverage. With `shop:`, coverage still describes the whole area, not the named shop. To learn whether one shop has reported, read `noStockYet` in `GET /api/shops`.
 
 By default, `leftOut` counts matches with no matching copies reported. Search omits them from `cards` and `total` and calculates `lastPage` from `total` alone. Both counts use cards by default (`unique:cards`), printings with `unique:prints` and distinct artworks with `unique:art`.
 
