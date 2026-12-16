@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
   // reads from them alone and finds code only a test calls (LOC-71): the test-command
-  // check lcb-verify.sh runs, the CI failure alert its workflow runs, and every command
+  // check lcb-verify.sh runs, the two alerts their workflows run, and every command
   // package.json runs, its git hooks' included, as production mode reads only its start
   // script.
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
@@ -11,7 +11,7 @@
     "docs/audit/decisions.mjs!",
     "src/tools/card-database-tests.mjs!",
     "src/tools/search-snapshots-view.mjs!",
-    ".github/ci-failure-alert.ts!",
+    ".github/{ci-failure-alert,dev-sync-alert}.ts!",
     "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
     "src/db/migrate.ts!",
     "src/db/publish-search.ts!",

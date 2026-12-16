@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# The alert after an hour of failed dev updates, with stand-ins for the journal, Git and GitHub.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+sandbox=$(mktemp -d)
+trap 'rm -rf -- "$sandbox"' EXIT
+export HOME="$sandbox" PATH="$sandbox/bin:$PATH"
+root="$HOME/.local/share/localcardboard/dev"
+api=$(printf '1%.0s' {1..40})
+served=$(printf '2%.0s' {1..40})
+mkdir -p "$root/current/.next" "$HOME/bin"
+cp "$here/tell.sh" "$HOME/bin/"
+echo "built $served hash" >"$root/current/.next/lcb-dev-build"
+cd "$HOME"
+
+# Only this run's lines of this unit, as the real query returns them.
+cat >bin/journalctl <<'SH'
+#!/bin/bash
+[[ $* == "--user -u lcb-dev-sync.service -o cat _SYSTEMD_INVOCATION_ID=this" ]] || exit 0
+echo 'Checking API and web'
+echo 'Dev update stopped: main moved during checks'
+echo 'Dev update stopped: contract changes need a compatibility check'
+SH
+cat >bin/git <<SH
+#!/bin/bash
+[[ \$1 == ls-remote ]] && printf '%s\trefs/heads/main\n' $api
+SH
+cat >bin/gh <<'SH'
+#!/bin/bash
+[[ ! -f $HOME/gh-fails ]] || exit 1
+printf '%s\n' "$@" -- >>"$HOME/sent"
+SH
+chmod +x bin/{journalctl,git,gh}
+: >sent
+sends() { grep -c '^--$' sent || true; }
+tell() { SERVICE_RESULT=$1 EXIT_STATUS=1 INVOCATION_ID=${2:-this} bin/tell.sh; }
+hour_old() { touch -d '61 minutes ago' "$root/failing"; }
+
+# A fresh failure starts the streak and sends nothing.
+tell exit-code
+[[ -f $root/failing && ! -e $root/told && $(sends) == 0 ]]
+# An hour-old streak sends once, with this run's last stop line.
+hour_old
+since=$(date -u -r "$root/failing" +%FT%TZ)
+tell exit-code
+[[ -f $root/told && $(sends) == 1 ]]
+expected=(workflow run dev-sync-alert.yml --repo Local-Cardboard/localcardboard-api --ref main
+  -f 'reason=Dev update stopped: contract changes need a compatibility check'
+  -f "since=$since" -f "api=$api" -f "served=$served" --)
+[[ $(cat sent) == "$(printf '%s\n' "${expected[@]}")" ]]
+# The next failed run sends nothing more.
+tell exit-code
+[[ $(sends) == 1 && $(date -u -r "$root/failing" +%FT%TZ) == "$since" ]]
+# A success ends the streak.
+tell success
+[[ ! -e $root/failing && ! -e $root/told ]]
+
+# A new streak alerts again. A failed send leaves told absent and retries on the next run.
+tell timeout
+hour_old
+touch gh-fails
+if tell exit-code; then exit 1; fi
+[[ ! -e $root/told && $(sends) == 1 ]]
+rm gh-fails
+tell exit-code quiet
+[[ -f $root/told && $(sends) == 2 ]]
+# A run with no stop line in the journal sends its exit status instead.
+[[ $(grep '^reason=' sent | tail -1) == 'reason=sync.sh exited with status 1' ]]
+
+# A run stopped between its steps: told without failing belongs to an old streak.
+rm "$root/failing"
+tell exit-code
+[[ -f $root/failing && ! -e $root/told && $(sends) == 2 ]]
+echo 'Passed fresh, hour-old, repeated, failed-send, cleared, renewed and interrupted streaks.'

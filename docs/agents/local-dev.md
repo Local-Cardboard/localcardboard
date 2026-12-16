@@ -29,6 +29,8 @@ journalctl --user -u lcb-dev-sync.service -n 30
 systemctl --user start lcb-dev-sync.service
 ```
 
+A lasting failure files a Linear issue. After every run, the [alert](../../deploy/dev/tell.sh) keeps two files in `$root`. `failing` exists from the first failed run until the next success, and its modification time is when the failures began. `told` exists once the alert for that streak was sent. After an hour of failures it starts the [alert workflow](../../.github/workflows/dev-sync-alert.yml) once. That files one issue titled `The dev API sync has been failing for over an hour`, with the last stop line and both API commits. A failed send retries on the next run. A success removes both files.
+
 For a failed check, read the journal before retrying. To hold the current build, run `systemctl --user disable --now lcb-dev-sync.timer` and let any active update finish.
 To roll back while paused, inspect both targets first. If `pending` exists, run the sync service to finish recovery first.
 The first previous target is the original checkout. Check that it still holds the recorded build.
@@ -56,7 +58,7 @@ A contract change reaches the dev API in this order:
 
 The two IDs are Git blob IDs of `docs/api/contract.ts`, in the running build and in API `main`. A blob ID names the file's content, so a record stays valid while `main` moves without touching the contract.
 
-The thread that merged the API contract change runs the check.
+The thread that merged the API contract change runs the check, or whoever takes the alert issue.
 
 1. Read `<from>` and `<to>` from the journal line. In an API checkout, `git diff <from> <to>` shows the change.
 2. **Shape.** Write out both files' types without comments and compare them. Run this from an API checkout with dependencies installed. Equal output means only comments or layout changed.

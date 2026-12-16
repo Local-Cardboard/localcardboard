@@ -4,6 +4,8 @@ Description=Check the web app before updating the Local Cardboard dev API
 [Service]
 Type=oneshot
 ExecStart=%h/.local/share/localcardboard/dev/bin/sync.sh
+# After every run, success or not. The leading - keeps its failure out of the run's result.
+ExecStopPost=-%h/.local/share/localcardboard/dev/bin/tell.sh
 Environment=PATH=%h/.local/share/localcardboard/dev/node-bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
 Environment=GIT_TERMINAL_PROMPT=0 NEXT_TELEMETRY_DISABLED=1 GH_PROMPT_DISABLED=1
 EnvironmentFile=%h/.config/systemd/user/lcb-dev-sync.env

@@ -134,8 +134,8 @@ function firstFailingTest(log: string, since: string | null): string | null {
 const LINEAR = "https://api.linear.app/graphql";
 const TEAM = "84f7db38-ff6d-42a0-a87a-40090dc41845"; // LCB
 const TRIAGE = "b909cdf1-b30b-47aa-ad31-e1c764eebe35"; // Triage
-// The CI alert's labels. Another script that files through fileOnce passes its own.
-const LABELS = [
+// The CI alert's labels. The dev sync alert files with them too.
+export const LABELS = [
   "6de5a7a3-fb5a-4334-82e4-b02f08a741b5", // Bug (Type)
   "10f0f46f-a69b-4044-989b-62e977d0765b", // tooling (Area)
   "66849860-6faa-48d0-a798-7cb07c4ac24a", // backend (Visibility)
