@@ -38,6 +38,8 @@ describe("the published contract", () => {
     expect(readFileSync(PUBLISHED, "utf8"), "run npm run contract:types").toBe(contractTypes());
   });
 
+  // Starts the TypeScript compiler: about 3 s in CI, and longer while other test files
+  // share its CPUs.
   it("typechecks with the example client in a folder that holds nothing else", () => {
     const folder = mkdtempSync(join(tmpdir(), "lcb-contract-"));
     try {
@@ -64,7 +66,7 @@ describe("the published contract", () => {
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   function refusalsIn(schema: unknown): string[] {
     if (typeof schema !== "object" || schema === null) return [];
