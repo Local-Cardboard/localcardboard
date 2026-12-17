@@ -4,7 +4,6 @@
 #   check.sh            check both models under CONFIGS and compare their facts with the code
 #   check.sh --mutants  check that each config mutants.tsv names passes, then that each break
 #                       in mutants.tsv makes TLC fail under its config
-#   check.sh --chart D  write both models, their configs and views to new folder D for /statechart
 #
 # Exit 0: every property holds and every code fact matches the code (or every mutant failed).
 # Exit 1: TLC found a broken property or a deadlock (or a config failed unmutated, or a mutant passed).
@@ -93,18 +92,6 @@ first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || tr
 work=$(mktemp -d "${TMPDIR:-/tmp}/verify-search-fallback.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 install_tools
-
-if [ "${1:-}" = "--chart" ]; then
-  out="${2:?check.sh --chart needs a new folder outside the repo}"
-  mkdir "$out"
-  cp "$here"/*.tla "$here"/*.cfg "$out/"
-  cp "$repo/src/tools/search-snapshots-view.mjs" "$out/view.mjs"
-  cp "$here/publication-view.mjs" "$out/"
-  echo "Wrote both models, configs and views to $out"
-  echo "Java: $java"
-  echo "tla2tools.jar: $jar"
-  exit 0
-fi
 
 if [ "${1:-}" = "--mutants" ]; then
   mapfile -t configs < <(awk -F'\t' '!/^#/ && NF >= 5 { print $5 }' "$here/mutants.tsv" | sort -u)

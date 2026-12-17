@@ -74,18 +74,9 @@ Read the code drift report before trusting TLC. The snippet check ignores whites
 
 ## Read the result
 
-Use the pstack `/statechart` skill to read each model. From the repository root, run `bash .agents/skills/verify-search-fallback/check.sh --chart <new-folder>`. Choose a new directory outside the checkout. The command copies both models, their configs and views, and prints the Java and TLC paths.
+**Exit 0.** Every invariant held in every reachable state, up to the bounds below. TLC prints the number of distinct states and the graph depth. A pass still allows three things. A full connection queue can leave the daemon on an earlier snapshot. A search can finish after the daemon leaves its snapshot if all its replies already left the daemon. A request that read a generation before an import can finish afterward.
 
-| Model | Small config for a picture | View | What you see |
-| --- | --- | --- | --- |
-| `SearchSnapshots.tla` | `OneRead.cfg` | `view.mjs` | One search reads the tables once while a stock update rewrites one path. |
-| `Publication.tla` | `PublicationChart.cfg` | `publication-view.mjs` | One import and one direct suggestion with normal fallback and a verified initial file. |
-
-**Exit 0.** Use the small configs for pictures. The two table reads in `Chart.cfg` take the search model past the drawing limit of 500 states. The mutant checks still use both reads.
-
-The search picture shows how a full connection queue can leave the daemon on an earlier snapshot. A search can finish after the daemon leaves its snapshot if all replies already left the daemon. A request that read a generation before an import can finish afterward. The publication picture groups build and reload steps under pending work. It leaves out interruptions, owner reloads, legacy publishers and table reads.
-
-**Exit 1.** Give `/statechart` the model and view from the table with the **actual failing config**. Read the shortest path. Then decide whether the path is a real bug or a modeling error:
+**Exit 1.** `check.sh` names the broken invariant or deadlock and prints the shortest path to it, one action per line. TLC searches breadth first, so no shorter path exists under that config. Each step's variable values are in `last-tlc-<config>.out` for the **actual failing config**. Decide whether the path is a real bug or a modeling error:
 
 1. Take the path one step at a time. Find each action in the table under [How the model maps to the code](#how-the-model-maps-to-the-code).
 2. Ask whether the code can take that step from that state.
@@ -99,7 +90,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 ## Update the model when you change covered code
 
 1. For each fact `check.sh` lists, open the model part named in the first column of `code-facts.tsv`. For each covered change it didn't list, find the part in the table below.
-2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load. When you add or rename an action, label it in `src/tools/search-snapshots-view.mjs` or `publication-view.mjs` for the corresponding model. `/statechart` refuses a bug path with an unlabeled step.
+2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load.
 3. Replace the snippet in `code-facts.tsv` with the new line of code.
 4. Change a property only when the promise changed on purpose. Write down the old and new wording and the evidence: a decision record, a test, or the commit message.
 5. Run `bash .agents/skills/verify-search-fallback/check.sh`. Then run `bash .agents/skills/verify-search-fallback/check.sh --mutants`. It first checks that each config `mutants.tsv` names passes with no mutant, so a model that already fails can't count as a catch. Then it applies each break in `mutants.tsv` to a scratch copy of the model and checks it under the config in the row's last column. Every mutant must be caught. If you changed a line a mutant edits, update the mutant so it still breaks the model the way its name says.
@@ -222,4 +213,4 @@ The publication check extends coverage for [decision 165](../../../docs/adr/0165
 - Proven able to fail: `check.sh --mutants` catches nine snapshot breaks and 18 publication breaks. Each must violate its named invariant. On Dec 7, 2026, a scratch change to `stock_update.rs` that kept the old generation was caught, confirmed against a real `--stock-only` run, and dropped.
 - Promise changed on Dec 8, 2026 (LCB-302): generations were a clock reading raised above the old file's, so they were unique along one path only. Two paths, or a build that couldn't read the old file, could share a generation. They are now 32 random bytes. `NoOlderThanServed` was "never older than a snapshot the daemon had already served". It is now per path, because two paths' snapshots have no order.
 
-Change the `- Synced:` line only after `check.sh` and `check.sh --mutants` pass and you have confirmed that the model describes the code. `/maintain-formal-verification-skill` brings the model back in line after changes that skipped this skill.
+Change the `- Synced:` line only after `check.sh` and `check.sh --mutants` pass and you have confirmed that the model describes the code. If a change skipped this skill, follow [Update the model when you change covered code](#update-the-model-when-you-change-covered-code) against the commits since the sync commit.
