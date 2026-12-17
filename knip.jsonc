@@ -10,7 +10,6 @@
     "docs/api/card-trip.ts!",
     "docs/audit/decisions.mjs!",
     "src/tools/card-database-tests.mjs!",
-    "src/tools/search-snapshots-view.mjs!",
     ".github/{ci-failure-alert,dev-sync-alert}.ts!",
     "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
     "src/db/migrate.ts!",
@@ -58,9 +57,6 @@
     // The types for the .mjs tools, which TypeScript finds by name: their callers
     // import the .mjs, so Knip sees neither the file nor its exports used.
     "src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
-    // verify-search-fallback/check.sh --chart copies this module out for /statechart,
-    // which imports title, state and step dynamically.
-    "src/tools/search-snapshots-view.mjs": ["exports"],
     // The generated contract a client copies: each type is there for the client to import.
     "docs/api/contract.ts": ["types"],
   },

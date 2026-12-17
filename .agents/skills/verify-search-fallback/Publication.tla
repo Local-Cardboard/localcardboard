@@ -170,14 +170,6 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-ChartNext ==
-    \/ SaveImport \/ ReadChange \/ ChooseStandby \/ CheckBase \/ LoadCandidate \/ CheckCandidate
-    \/ Install \/ ReloadInstalled \/ CheckInstalled \/ Acknowledge
-    \/ RestartStandby
-    \/ ReadPublication \/ DaemonCall \/ StandbyCall \/ DaemonFailure \/ Finished
-
-ChartSpec == (Init /\ generation = Gen(0) /\ ~off) /\ [][ChartNext]_vars
-
 TypeOK ==
     /\ revision \in Revisions /\ published \in 0..revision /\ full \in 0..revision
     /\ generation \in Generations /\ dated \in [Revisions -> Attempts]
