@@ -39,11 +39,10 @@ describe("each source's limit", () => {
     { source: "scryfall", what: "printings", outOf: 1000, under: 10, over: 11 },
     { source: "scryfall", what: "printings", outOf: 100_000, under: 1000, over: 1001 },
     { source: "scryfall", what: "symbols", outOf: 84, under: 4, over: 5 },
-    // Prices: more than 5% fewer TCGplayer prices than the last successful run (decision 45).
+    // Compare volume with the last successful run.
     { source: "prices", what: "TCGplayer prices", outOf: 100, under: 5, over: 6 },
     { source: "prices", what: "TCGplayer prices", outOf: 37, under: 1, over: 2 },
-    // Prices: more than 1% of the file's TCGplayer prices, and at least 10, linked to no
-    // printing (decision 45). 155,081 was the last real night's count.
+    // Compare unlinked prices with this file's total. 155,081 was the last real night's count.
     {
       source: "unlinkedPrices",
       what: "TCGplayer prices linked to no printing",

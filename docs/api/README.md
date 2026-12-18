@@ -98,7 +98,7 @@ Browsers can silently repeat deck posts after a connection reset. To save work a
 
 ## Choose a search area
 
-Send `POST /api/places` with a JSON body such as `{"q":"Tulsa, OK"}`. Send no URL parameters. Keep the typed place out of URLs, logs, storage and shared searches. Every reply carries `Cache-Control: no-store`.
+Send `POST /api/places` with a JSON body such as `{"q":"Tulsa, OK"}` and no URL parameters. Even development servers can log URLs. Keep the typed place and reply out of URLs, logs, storage and shared searches. Every reply carries `Cache-Control: no-store`.
 
 ```json
 {"ok":true,"places":[{"name":"Tulsa","state":"OK","kind":"city","lat":36.127949,"lng":-95.902316}]}
@@ -107,7 +107,7 @@ Send `POST /api/places` with a JSON body such as `{"q":"Tulsa, OK"}`. Send no UR
 - Send a city, optionally followed by a two-letter state code, or a five-digit ZIP as text. `Tulsa`, `tulsa ok` and `Tulsa,OK` all work. A curly apostrophe counts as a straight one, and a space counts as a hyphen, so `O’Fallon` and `Winston Salem` work too. A ZIP keeps leading zeros and has `kind: "zip"`, the code as `name` and `state: null`.
 - Start suggesting at two characters. Wait for a pause in typing before you send, and drop a reply whose text no longer matches the input. The server sends exact matches first, then names and ZIPs that start with the text, each sorted by name, then state. It sends up to eight choices. A comma ends the city name, and the text after it starts the state. `Tulsa, O` offers Tulsa, OK, and `West, OK` offers nothing. For a common name like Springfield, let the player add a state to reach more choices. Two points can share both name and state. In that case offer a ZIP lookup.
 - An unknown place gives `{"ok":true,"places":[]}`. While the player types, show nothing for it. Say the place is unknown only after the player submits. Blank text, more than 100 UTF-16 units, a NUL or unusable text gives `unreadable-place`. Send only the string field `q`. The whole body must fit in 4096 bytes.
-- The [Census files](../adr/0170-typed-places.md) cover the US and Puerto Rico. A city can also be a town or other Census place. The point represents the area. Some postal codes have no Census ZIP area.
+- The Census files cover the US and Puerto Rico. A city can also be a town or other Census place. Some postal codes have no Census ZIP area. Distances run from the area's representative point to each shop's own coordinates.
 
 After the player chooses, send `place=36.127949,-95.902316&miles=10` with search, cards, printings or shops, using the chosen distance. On a deck check send `"area":{"place":{"lat":36.127949,"lng":-95.902316},"miles":10}`. Leave the area out of the card search text.
 

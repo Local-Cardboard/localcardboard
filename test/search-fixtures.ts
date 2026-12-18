@@ -385,8 +385,8 @@ export interface TestMarketPrice {
 // through the fake MTGJSON (#428): each printing gets a made-up MTGJSON ID and a row in
 // the card ID list, and each price a row in the price file, so only what the import stores
 // goes in (decision 65's `usd`). A price the import wouldn't store, in a finish the
-// printing doesn't come in, say, fails the load. No prices, no import: a file with no
-// TCGplayer prices fails it (decision 45).
+// printing doesn't come in, say, fails the load. Skip empty files because the
+// importer rejects files without TCGplayer prices.
 export async function loadPrices(database: TestDatabase, prices: TestMarketPrice[]): Promise<void> {
   if (prices.length === 0) return;
   const printings = [...new Set(prices.map((p) => p.scryfallId))];

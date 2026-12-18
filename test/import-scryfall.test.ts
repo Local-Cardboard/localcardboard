@@ -264,7 +264,7 @@ describe("importScryfall", () => {
     expect(await printing(syntheticId(6))).toBeUndefined();
   });
 
-  it("works out every lookup column from the stored object (decision 52)", async () => {
+  it("derives lookup columns from the stored object", async () => {
     await run(fakeScryfall());
     // Changed by hand, not by an import, as a migration changing a formula would.
     const change = (table: string, key: string, value: string, changes: object) =>

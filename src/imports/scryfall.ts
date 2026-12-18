@@ -1,4 +1,4 @@
-// Loads Scryfall's printings, sets and symbols into the database. Run nightly (M6).
+// Loads Scryfall's printings, sets and symbols. Daily production runs are planned.
 // Digital-only printings are read and skipped (decision 31), but every printing's
 // keywords, theirs too, are kept for kw: to tell a known keyword from an unknown one,
 // and each one's set and variation flag for prints, sets and is:unique to count.
@@ -17,7 +17,9 @@
 //                                              refreshed and the run is logged as
 //                                              unchanged. Prints what it did and its peak
 //                                              memory
-//   npm run import:scryfall -- --force         load the card file anyway
+//   npm run import:scryfall -- --force         load the card file anyway. An older file
+//                                              omits newer printings, so the import
+//                                              can mark them missing.
 //   npm run import:scryfall -- --allow-missing let one run past the safety brake,
 //                                              after a person has checked the removals are real
 //   npm run import:scryfall -- --check         reads Scryfall's files through the run's

@@ -12,6 +12,8 @@ export interface BrakeLimit {
 
 export const BRAKE_LIMITS = {
   scryfall: { share: 0.01, atLeast: 5 },
+  // Price counts can't detect missing IDs. In a trial, an empty token ID list
+  // left about 1.2% of prices unlinked, so coverage needs a tighter limit.
   prices: { share: 0.05 },
   unlinkedPrices: { share: 0.01, atLeast: 10, found: true },
   tags: { share: 0.05 },

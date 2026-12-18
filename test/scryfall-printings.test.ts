@@ -151,8 +151,6 @@ describe("processPrintingLine", () => {
     });
   });
 
-  // The colour, mana value, stat, type line, rules text and keyword lookup columns
-  // enforce shapes beyond basic field types (decision 52).
   it("turns away colours, mana values, stats, type lines and rules text the lookup columns can't read", () => {
     expect(odd({ colors: ["X"] })).toMatch(/^colors\.0: /);
     expect(odd({ produced_mana: ["X"] })).toMatch(/^produced_mana\.0: /);

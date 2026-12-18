@@ -735,7 +735,7 @@ describe("checkPrices (--check)", () => {
     ]);
   });
 
-  it("reports a file with no TCGplayer prices as zero rows, where a run stops (decision 45)", async () => {
+  it("reports zero TCGplayer rows when their absence would stop the import", async () => {
     const fake = fakeMtgjson({
       prices: priceLines.filter((line) => !line.includes("tcgplayer")),
     });

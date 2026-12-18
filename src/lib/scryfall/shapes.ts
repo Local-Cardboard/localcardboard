@@ -152,9 +152,8 @@ export const printingShape = z
     tcgplayer_id: tcgplayerId,
     tcgplayer_etched_id: tcgplayerId,
     content_warning: z.boolean().nullish(),
-    // The colour lookup columns read these lists as colour letters (decision 52);
-    // a card without its own colours has them on each of its two faces instead. The
-    // column takes the card's own whenever the field is there, so it may not be null.
+    // The faceColors column falls back to the faces only when colors is absent.
+    // A present field can't be null.
     colors: colours.optional(),
     color_identity: colours,
     produced_mana: producedMana.nullish(),
