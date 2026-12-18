@@ -1,9 +1,0 @@
-# Routes while three tables are locked, base 8641a9f8, 2026-12-15T19:32:43Z
-# Another session holds ACCESS EXCLUSIVE on shop, stock_line and stock_arrival for 14 s.
-lock held on shop, stock_arrival, stock_line before the first request
-GET /api/search?q=bolt        -> 200 in 0.014444s body: {"ok":true,"cards":[{"cardKey":"884686dd-515c-4484-a324-e7d126903a42","oracleId":"884686dd-515c-4484-a324-e7d126903a42","name":"Be
-GET /api/cards/{cardKey}      -> 503 in 1.003854s body: {"ok":false,"refusal":"timed-out","message":"The card took too long to load. Try again in a second.","retryAfterSeconds":1}
-GET /api/go (prefetch)        -> 503 in 1.003546s body: {"ok":false,"refusal":"timed-out","message":"Finding the shop took too long. Try the link again."}
-GET /api/shops (8 s client limit) -> curl: (28) Operation timed out after 8005 milliseconds with 0 bytes received 000 in 8.005717s body: 
-locks still held after the shop list gave up: 3
-after release: GET /api/shops -> 200 in 0.005362s body: {"ok":true,"shops":[{"slug":"2d6-games-tulsa","name":"2d6 Games","street":"6939 E 71st St","city":"Tulsa","state":"OK","postalCode
