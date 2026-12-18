@@ -15,8 +15,7 @@ on:
   push:
     branches: [main]
   # The nightly run (nightly.yml) calls this file for its full CI job, so the two never
-  # drift apart. There the event is the nightly's, so Tree check and the failure alert
-  # below, which run on a push, don't: the nightly reports its own failures.
+  # drift apart. Tree check only runs on pushes.
   workflow_call:
 
 permissions:
@@ -394,7 +393,7 @@ jobs:
       # package, until the package is bumped. The list of advisories is live,
       # so a new one fails this step whatever the change was. A PR runs it only
       # when it changes bun.lock, bunfig.toml or this workflow. Every push to main
-      # and every nightly run does, and the failure alert files what it finds.
+      # and every nightly run does.
       # It comes after the other checks, so on main an open advisory hides no
       # other failure.
       - name: Audit dependencies
@@ -467,9 +466,7 @@ jobs:
         run: bun audit
 
       # A copy of the ci job's step of the same name; change both together.
-      # Without continue-on-error, a finding would turn main red and file a
-      # Linear issue on every hit while the check only warns. !cancelled() runs
-      # it even when bun audit failed.
+      # Rust advisories only warn. !cancelled() runs this step even when bun audit failed.
       - name: Rust advisories (warning)
         if: "!cancelled()"
         continue-on-error: true
@@ -484,21 +481,3 @@ jobs:
           echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$name/cargo-audit" audit --file searchd/Cargo.lock
-
-  # A failure on a push to main files a Linear issue in LCB's Triage (ci-failure-alert.yml).
-  # A run a newer push cancelled is cancelled as a whole, so cancelled() skips it; a job
-  # that hit its timeout ends cancelled while the run doesn't, so it files. Only one of
-  # the two jobs runs on a push, so only one can fail.
-  alert:
-    name: Failure alert
-    needs: [ci, audit]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-    uses: ./.github/workflows/ci-failure-alert.yml
-    with:
-      job: ${{ (needs.audit.result == 'failure' || needs.audit.result == 'cancelled') && 'Audit' || 'CI' }}
-    secrets:
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}

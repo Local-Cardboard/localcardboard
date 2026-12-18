@@ -1107,9 +1107,9 @@ The lead checked every evidence pointer below by script. Each file exists, each 
 - **Gaps and exceptions.** The automated CI failure alert files to Triage with no priority in code, but no test pins it. Agent filings through the Linear tools rely on the guide alone.
 - **Doubt.** Linear workspace settings (for example whether Triage is required or priority is editable by the agents' login) are outside the repository and were not checked.
 - **Evidence.**
-  - [docs/agents/linear.md:36](../../docs/agents/linear.md) state: "Triage"; :37 no priority (read)
-  - [.github/ci-failure-alert.ts:204](../../.github/ci-failure-alert.ts) CI's own issueCreate input has stateId TRIAGE and no priority (read)
-  - [test/ci-failure-alert.test.ts](../../test/ci-failure-alert.test.ts) no assertion on stateId, Triage or priority (grep, read)
+  - At the audited revision, [docs/agents/linear.md:36](https://github.com/Local-Cardboard/localcardboard-api/blob/8641a9f8c38fb11015b13210fb5d103d23ac0db9/docs/agents/linear.md#L36-L37) state: "Triage"; :37 no priority (read)
+  - At the audited revision, [.github/ci-failure-alert.ts:204](https://github.com/Local-Cardboard/localcardboard-api/blob/8641a9f8c38fb11015b13210fb5d103d23ac0db9/.github/ci-failure-alert.ts#L204-L210) CI's own issueCreate input has stateId TRIAGE and no priority (read)
+  - At the audited revision, [test/ci-failure-alert.test.ts](https://github.com/Local-Cardboard/localcardboard-api/blob/8641a9f8c38fb11015b13210fb5d103d23ac0db9/test/ci-failure-alert.test.ts) no assertion on stateId, Triage or priority (grep, read)
 
 ### 0152
 
