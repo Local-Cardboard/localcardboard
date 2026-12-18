@@ -19,7 +19,7 @@ A generation names a snapshot. It holds 32 random bytes from the operating syste
 - **NoOlderThanServed.** Each reply a search the daemon answers uses comes from a snapshot no older than the newest one the daemon had served from that reply's file path when the search began. Writes have an order only within one path. A path's newest snapshot stays counted while the daemon serves another path, and across a restart. If it breaks, a player sees stock that a newer snapshot at the same path had already replaced.
 - **GenerationNamesOneSnapshot.** Two snapshots with the same generation hold the same data, at any path, and even when a build can't read the old file. If it breaks, the daemon's stale-generation check lets a mixed search through, which breaks the first property.
 
-`Publication.tla` checks seven more properties. [Decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md) explains which changes need a full build and when an import counts as published.
+`Publication.tla` checks seven more properties. The [import guide](../../../docs/agents/database.md#refresh-search-after-an-import) explains which changes need a full build and when an import counts as published.
 
 - **AuthorizedPromotion.** A standby can take over publication only when the generation it reports matches both the saved generation and the installed file.
 - **CompatibleStock.** A stock refresh needs matching generations in Postgres, on disk and on the daemon. No full change can be pending at the revision the publisher read.
@@ -92,7 +92,7 @@ Replay a bug against the real code when you can. A generation bug shows in the J
 1. For each fact `check.sh` lists, open the model part named in the first column of `code-facts.tsv`. For each covered change it didn't list, find the part in the table below.
 2. Change the model to describe the new code. Keep one indivisible step in the code as one action in the model. For example, if a request loads `State.current` twice, split `SendsCall` into two actions, one per load.
 3. Replace the snippet in `code-facts.tsv` with the new line of code.
-4. Change a property only when the promise changed on purpose. Write down the old and new wording and the evidence: a decision record, a test, or the commit message.
+4. Change a property only when the promise changed on purpose. Record the old and new wording and the evidence in the relevant guide, test or commit message.
 5. Run `bash .agents/skills/verify-search-fallback/check.sh`. Then run `bash .agents/skills/verify-search-fallback/check.sh --mutants`. It first checks that each config `mutants.tsv` names passes with no mutant, so a model that already fails can't count as a catch. Then it applies each break in `mutants.tsv` to a scratch copy of the model and checks it under the config in the row's last column. Every mutant must be caught. If you changed a line a mutant edits, update the mutant so it still breaks the model the way its name says.
 6. When both pass and you have confirmed that the model describes the new code, update the `- Synced:` line under [Coverage record](#coverage-record). Do this even when the model needed no change. Commit it with the code change or after it.
 
@@ -206,7 +206,7 @@ Two generation mutants are caught only because of what `Mint.cfg` adds. "build c
 
 ## Coverage record
 
-The publication check extends coverage for [decision 165](../../../docs/adr/0165-record-pending-search-changes-with-the-import.md), including the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
+The publication check covers pending search changes and the import dates added in `d6970bf`. The snapshot promises and bounds are unchanged.
 
 - Covered code: the files and lines in `code-facts.tsv`.
 - Synced: Dec 16, 2026. Checked product code at `38c005db866808aea6db10aced82636d71e1df4b`. Full builds and stock refreshes write arrival flags alongside stock. Missing flags follow the existing tables failure path, and `lcb-search check` refuses a snapshot without them. The shared refusal handler still returns 503 with caching disabled when fallback is off. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.

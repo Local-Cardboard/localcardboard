@@ -1,6 +1,6 @@
 # Our search beside Scryfall's: the side-by-side check (issue #50)
 
-About 100 test searches, each run on our full card database and through Scryfall's own search on the same day, with every difference in the counts explained. It runs by hand before the build PR is marked ready, never in CI (decision 152). Each ticket that adds searches to the list adds a block under "Results" below, with that day's counts.
+About 100 test searches, each run on our full card database and through Scryfall's own search on the same day, with every difference in the counts explained. It runs by hand before the build PR is marked ready, never in CI. Each ticket that adds searches to the list adds a block under "Results" below, with that day's counts.
 
 ## How to run it
 
@@ -11,7 +11,7 @@ PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run sid
 PGHOST=/var/run/postgresql DATABASE_URL=postgresql:///localcardboard npm run side-by-side -- --only q01,q02
 ```
 
-The searches are in `src/tools/side-by-side.txt`, one a line: a label, any of Scryfall's options as `npm run scryfall:search` takes them (`--extras`, `--unique prints`, `--unique art`), then the search as typed on Scryfall. Except `--unique art`, which doesn't count like for like: on Scryfall's side that option shows no extras, while the word `unique:art` does and our side always does (decision 55), so a line wanting one result per artwork writes `unique:art game:paper` in the search instead, as g14 does (#154's block). Each ticket adds its own block at the end, headed by a comment naming the ticket. `--only` runs just some labels, such as one block. Scryfall's side goes at about one search a second, so 100 take about two minutes. The command's usage comment (`src/tools/side-by-side.ts`) has the details.
+The searches are in `src/tools/side-by-side.txt`, one a line: a label, any of Scryfall's options as `npm run scryfall:search` takes them (`--extras`, `--unique prints`, `--unique art`), then the search as typed on Scryfall. Except `--unique art`, which doesn't count like for like: on Scryfall's side that option shows no extras, while the word `unique:art` does and our side always does, so a line wanting one result per artwork writes `unique:art game:paper` in the search instead, as g14 does (#154's block). Each ticket adds its own block at the end, headed by a comment naming the ticket. `--only` runs just some labels, such as one block. Scryfall's side goes at about one search a second, so 100 take about two minutes. The command's usage comment (`src/tools/side-by-side.ts`) has the details.
 
 ## How to read it
 
@@ -23,7 +23,7 @@ q01    id<=bg t:pest                  8         8           0
 
 Each line is one search: our count, Scryfall's, and ours less Scryfall's (`+2` means we found two more). "refused" means that side refused the search, and the difference is left blank. Indented lines under a search say what our search ignored or found matching nothing, and what Scryfall warned about; they are usually where a difference starts. The last line counts the searches that came out the same, different and refused.
 
-**Counted like for like.** Our side runs each search with `include:unstocked` and in an area holding no shop, so it counts printings alone, as Scryfall does (`docs/agents/search-words.md`, step 6 and "Measuring"); with `include:extras` and `unique:` when the line gives Scryfall `--extras` or `--unique`. Scryfall's side adds `game:paper` unless the search names `game:`, since our database holds paper printings only (decision 31). So a difference is never just digital-only cards.
+**Counted like for like.** Our side runs each search with `include:unstocked` and in an area holding no shop, so it counts printings alone, as Scryfall does (`docs/agents/search-words.md`, step 6 and "Measuring"); with `include:extras` and `unique:` when the line gives Scryfall `--extras` or `--unique`. Scryfall's side adds `game:paper` unless the search names `game:`, since our database holds paper printings only. So a difference is never just digital-only cards.
 
 ## Results
 
@@ -393,6 +393,6 @@ Both sides ran at 02:05 Chicago time, Nov 3: ours on the full card database load
 
 **j08 and j09: content warnings.** A set word naming lea shows its content-warning cards on Scryfall, which we never show (decision 49): Crusade and Pradesh Gypsies (`b:alpha is:contentwarning` gives those two there, `g:alpha is:contentwarning` Crusade). `b:lea` and `g:lea` give the same counts on both sides as `b:alpha` and `g:alpha`, so the nickname reads the same set.
 
-**j14–j16: extras.** Scryfall's `s:` shows a set's extras when it names the set by code alone (`s:sld` 1,827, `s:secretlair` 1,793), while `b:` and `g:` show them by any name (`b:sld`, `b:secretlair` and `b:"secret lair drop"` 1,827; `g:` 1,941 each). Before #167 ours showed them for `b:` and `g:` by code alone ([November 3 change to extras](https://github.com/Local-Cardboard/localcardboard/blob/8d4a1b885629f0ad1b0324516858eb3e692a8709/docs/adr/0059-extras-left-out.md)), so `b:"secret lair drop"` would have hidden them.
+**j14–j16: extras.** Scryfall's `s:` shows a set's extras when it names the set by code alone (`s:sld` 1,827, `s:secretlair` 1,793), while `b:` and `g:` show them by any name (`b:sld`, `b:secretlair` and `b:"secret lair drop"` 1,827; `g:` 1,941 each). Before #167 ours showed them for `b:` and `g:` by code alone ([November 3 change to extras](https://github.com/Local-Cardboard/localcardboard-api/blob/8d4a1b885629f0ad1b0324516858eb3e692a8709/docs/adr/0059-extras-left-out.md)), so `b:"secret lair drop"` would have hidden them.
 
 **j19: `in:4th`.** `4th` isn't one of Scryfall's nicknames (`s:4th` finds nothing there), so it stays unknown: Scryfall finds nothing, and ours ignores it with a warning, as it does `in:zzz` (#124).

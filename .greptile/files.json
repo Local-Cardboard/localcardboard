@@ -18,7 +18,7 @@
     },
     {
       "path": "docs/architecture.md",
-      "description": "System design; links the decisions (docs/adr/) each area follows"
+      "description": "System design, data sources and deployment plans"
     }
   ]
 }

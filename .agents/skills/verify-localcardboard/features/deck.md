@@ -12,7 +12,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-area` limits shops by distance and breaks coverage ties by distance, then slug.
 - `deck-lines` shows the stock lines taken and when each arrived.
 - `deck-not-found` keeps unmatched cards visible.
-- `deck-no-stock-yet` separates a missing stock report from covering none (decision 162).
+- `deck-no-stock-yet` separates a missing stock report from covering none.
 - `deck-refused` exits 1 for invalid flags.
 - `deck-route` checks a JSON post and answers with `Cache-Control: no-store`.
 - `deck-route-repeat` can share identical posts in one process.

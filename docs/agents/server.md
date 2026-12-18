@@ -124,7 +124,7 @@ From the repository root, use a quiet box with the production build, the full ca
 1. Start the site with the socket of a published daemon and `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs http://127.0.0.1:3000 daemon`.
 2. Restart the site with `LCB_SEARCH_SOCKET=` to force Postgres. Run `$B probe deploy/check/broad-search.mjs http://127.0.0.1:3000 postgres`.
 
-The probe checks health before and after. It warms each search once, then times 20 requests in turn, rotating which comes first. Each JSON line gives a search, its total, the response hash, p95 and maximum in milliseconds. Compare hashes across paths. A refusal, a short page, a changed answer or a miss of [either speed target](../adr/0167-broad-search-speed.md) makes the command fail. `npm run bench:search` times the engine alone and reports medians for the same list.
+The probe checks health before and after. It warms each search once, then times 20 requests in turn, rotating which comes first. Each JSON line gives a search, its total, the response hash, p95 and maximum in milliseconds. Compare hashes across paths. Each search must return the full page in under 50 ms on the daemon and under 750 ms on Postgres in at least 19 of 20 requests. A combined p95 can hide one slow search. A refusal, a short page, a changed answer or a missed target makes the command fail. `npm run bench:search` times the engine alone and reports medians for the same list.
 
 ## What the box cannot show
 

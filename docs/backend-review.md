@@ -42,7 +42,7 @@ I narrowed the search area to one shop and refreshed the snapshot after each cha
 | An accepted empty file | Same response, byte for byte | `noStockYet: false` |
 | Two copies at $1.23 each | One result at $1.23 | Deck check covered both copies |
 
-The empty responses follow [decision 162](adr/0162-listed-shops-with-no-stock-arrival-are-marked.md). A search area with no shops also returned no results and one card left out. Adding `include:unstocked` found the card. A client cannot infer “sold out” from any of those empty results.
+The empty responses follow [decision 162](https://github.com/Local-Cardboard/localcardboard-api/blob/7c3388b60b25b3a9c260b342edb7502a299cd664/docs/adr/0162-listed-shops-with-no-stock-arrival-are-marked.md). A search area with no shops also returned no results and one card left out. Adding `include:unstocked` found the card. A client cannot infer “sold out” from any of those empty results.
 
 Use the counted shops and their stock arrivals to distinguish **no shops in the area**, **stock unknown** and **no matching copies reported**. Where coverage is partial, show how many shops supplied stock. Report last updated separately. Having received a file once says little about how current it is.
 
@@ -50,7 +50,7 @@ Use the counted shops and their stock arrivals to distinguish **no shops in the 
 
 At `7c3388b`, search fallback, deck checks, shop lookups and redirects shared the main database pool. A deck check could delay a shop link past its one-second limit ([LCB-307](https://linear.app/local-cardboard/issue/LCB-307)). The load findings came from existing reports. This review exercised normal requests and fallback.
 
-**Update after [#955](https://github.com/Local-Cardboard/localcardboard-api/pull/955).** At `be71c32`, shop links and their clicks have a [dedicated connection](../src/db/client.ts). The [redirect](../src/db/go-endpoint.ts) still sends the player to the shop if the click write fails or stores no row. The [request log](../src/lib/request-log.ts) now records that loss as `clickLost: true`. See [decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) for the deck limit and rehearsal results.
+**Update after [#955](https://github.com/Local-Cardboard/localcardboard-api/pull/955).** At `be71c32`, shop links and their clicks have a [dedicated connection](../src/db/client.ts). The [redirect](../src/db/go-endpoint.ts) still sends the player to the shop if the click write fails or stores no row. The [request log](../src/lib/request-log.ts) now records that loss as `clickLost: true`. See [decision 164](https://github.com/Local-Cardboard/localcardboard-api/blob/be71c32468d4176a1b767870a062616b83123853/docs/adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) for the deck limit and rehearsal results.
 
 Keep checking redirects with the daemon down. Overloaded searches ([LCB-311](https://linear.app/local-cardboard/issue/LCB-311)) and heavy shop traffic on the web server ([LCB-312](https://linear.app/local-cardboard/issue/LCB-312)) remain separate risks.
 
@@ -92,7 +92,7 @@ I traced the local imports under `src/`. I found no cycle among the static runti
 | Search area | Search calls [a command argument parser](../src/lib/command-args.ts). [Shops](../src/db/shops-endpoint.ts) parses the same query independently. Share one URL reader before adding a third caller. Keep the deck's POST body separate and share the geographic checks. |
 | Frontend contract | Publish tested examples for success, missing data, refusal and busy responses. Search can refuse with HTTP 200. Deck checks can return 503. Search returns decimal shop prices as text. Deck lines use integer cents. Make units explicit and test the conversions once. |
 | Events | Five [Oinkers Island events](../data/shops.json) name a second address only in a note. Sunday Commander starts at 11 am while the listed address opens at noon. Give events a venue before using shop hours or distance to recommend a trip. |
-| Imports and operations | Keep the per-source lock, atomic saves, run log and [stock arrival rules](adr/0142-a-sources-latest-stock-is-the-one-that-arrived-last.md). Replaying the same file did nothing. Forcing an older one failed and left the newer copies intact. Before a real feed, test printing resolution, unmatched lines and an unexpectedly empty file. |
+| Imports and operations | Keep the per-source lock, atomic saves, run log and [stock arrival rules](https://github.com/Local-Cardboard/localcardboard-api/blob/7c3388b60b25b3a9c260b342edb7502a299cd664/docs/adr/0142-a-sources-latest-stock-is-the-one-that-arrived-last.md). Replaying the same file did nothing. Forcing an older one failed and left the newer copies intact. Before a real feed, test printing resolution, unmatched lines and an unexpectedly empty file. |
 
 ## Recommended order
 

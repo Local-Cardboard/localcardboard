@@ -16,10 +16,10 @@ December 15, 2026. This is the API audit from section 1 of the engineering [road
 
 The audit changed no production code, no production record and no shared service. The journey ran on a disposable copy made by [lcb-verify.sh](../../src/tools/lcb-verify.sh). The test suite made its own test databases. One tracked file changed: `knip.jsonc` gains an entry for the table generator, so lint passes with these files in place.
 
-Three things go with this report:
+The classification and its script are preserved at the commit that landed this audit.
 
-- [Decision records by enforcement](decision-classification.md) classifies all 71 records and accounts for the other 99 numbers.
-- [decisions.mjs](decisions.mjs) rebuilds that table and checks it. Run `node docs/audit/decisions.mjs --check`.
+- [Decision records by enforcement](https://github.com/Local-Cardboard/localcardboard-api/blob/e60d604a38175f341ba31124a908c92e89071efb/docs/audit/decision-classification.md) classifies all 71 records and accounts for the other 99 numbers.
+- [decisions.mjs](https://github.com/Local-Cardboard/localcardboard-api/blob/e60d604a38175f341ba31124a908c92e89071efb/docs/audit/decisions.mjs) built and checked the table for the audit.
 - The `evidence` folder beside this file holds the commands and raw replies behind each result marked Verified.
 
 ## Result
@@ -287,8 +287,8 @@ Locally the full suite passed with the flag set: 2,775 of 2,775, none skipped.
 | `features/search-daemon.md:31,36` uses the dev site and `curl -s`, and expects `{"mode":"name"` first | The skill says to use the production site and `curl -q`. The reply starts `{"ok":true,"mode":"name"`. |
 | `features/README.md:23` asks recipe authors to cover every player entry point | No recipe covers `POST /api/places`. |
 | Decision 152 sets a five-minute hard stop for the required CI check | The job's limit is ten minutes (`.github/workflows/ci.yml:137`). |
-| The decision index says "Gaps reflect the original numbering" (`docs/adr/README.md:3`) | 79 records were removed. The file that mapped them was deleted in `4760ef04`. [The table](decision-classification.md#numbers-that-are-no-longer-in-docsadr) restores the map. |
-| Nine index rows link a test that does not hold the rule | Records 27, 30, 35, 43, 55, 58, 124, 125 and 127. Each record's block in the [table](decision-classification.md) names the test that does, or says none exists. |
+| The decision index says "Gaps reflect the original numbering" (`docs/adr/README.md:3`) | 79 records were removed. The file that mapped them was deleted in `4760ef04`. [The table](https://github.com/Local-Cardboard/localcardboard-api/blob/e60d604a38175f341ba31124a908c92e89071efb/docs/audit/decision-classification.md#numbers-that-are-no-longer-in-docsadr) restores the map. |
+| Nine index rows link a test that does not hold the rule | Records 27, 30, 35, 43, 55, 58, 124, 125 and 127. Each record's block in the [table](https://github.com/Local-Cardboard/localcardboard-api/blob/e60d604a38175f341ba31124a908c92e89071efb/docs/audit/decision-classification.md) names the test that does, or says none exists. |
 | Decision 1 names only one route and gives a reason that decision 159 weakened | The table quotes the lines. |
 
 Decision 4 says the site will serve its own copies of card symbols. Nothing in the backend does. Whether the web app does was not checked.
@@ -336,7 +336,7 @@ Decision 4 says the site will serve its own copies of card symbols. Nothing in t
 | A CI failure alert lands in Triage | 150 | `test/ci-failure-alert.test.ts` does not assert the state | No |
 | A search stops at 5 seconds | 71 | The time-limit test uses a 0 ms limit. No test pins the 5 s value. | No |
 
-**Follow-up.** The version check is a check that passes while the thing it checks is broken, so it has an issue. The other four are missing tests. They are listed here and in the [table](decision-classification.md), which carries a gap note for 36 enforced records in all.
+**Follow-up.** The version check is a check that passes while the thing it checks is broken, so it has an issue. The other four are missing tests. They are listed here and in the [table](https://github.com/Local-Cardboard/localcardboard-api/blob/e60d604a38175f341ba31124a908c92e89071efb/docs/audit/decision-classification.md), which carries a gap note for 36 enforced records in all.
 
 ### 15. Smaller items that still need a run
 
@@ -362,7 +362,7 @@ None of these has an issue. Only the deep page row was measured.
 
 ## Decision records
 
-The [decision table](decision-classification.md) has one row and one detail block for every record. Each block gives the rule, the reason the record gives for it, what holds it, the evidence and any gap.
+The [decision table](https://github.com/Local-Cardboard/localcardboard-api/blob/e60d604a38175f341ba31124a908c92e89071efb/docs/audit/decision-classification.md) has one row and one detail block for every record. Each block gives the rule, the reason the record gives for it, what holds it, the evidence and any gap.
 
 | Class | Records |
 | --- | ---: |
@@ -375,7 +375,7 @@ The numbers run to 170. 71 records are present. 79 were removed and 20 were neve
 
 - **No record is only history.** Every record still states a rule in force or was replaced. Decision 3 (one server in Dallas) is a plan that still guides the work, with nothing deployed to check it.
 - **Prior rationale is preserved.** Every removed record is still in git. The December 1 inventory that mapped 57 of them was deleted in `4760ef04`. The table restores that map and adds the 22 removed since. Eleven rows name a destination that no longer exists: six files and two guide sections. The table marks each one.
-- **Coverage is checked by script.** `node docs/audit/decisions.mjs --check` fails when a record in `docs/adr` is missing from the table or listed twice, when a number from 1 to 170 is unaccounted for, when a never-filed number has git history, or when an evidence file, line or quoted test title does not resolve. It checked 354 evidence files and 181 test titles.
+- **Historical coverage check.** `node docs/audit/decisions.mjs --check` checked for missing or duplicate records in the table, unaccounted numbers from 1 to 170, git history for never-filed numbers and broken evidence references. It checked 354 evidence files and 181 test titles.
 - **Two exceptions.** Decision 5 (credit MTGJSON and TCGplayer for prices) is held by a test in the web app, `test/pages.test.tsx:307` at `a95364c9`. Nothing in this repository checks it. Decision 167 (speed targets) is held only during a box rehearsal, where a probe fails when one search misses its target.
 - **Uncertainty.** Reviewers read each test. The suite passed as a whole. No test was run alone to prove it fails when its rule is broken.
 
@@ -472,6 +472,8 @@ Work that follows from row 3 beyond this repository: the web client resends a bu
 - **`main` moved by one commit.** The findings were not rerun at `22f9500a`. That commit changes guide text and one test.
 
 ## Repeat the checks
+
+These are the historical commands from the audit checkout. The classification check requires the audit files and the source and test titles as they stood then.
 
 ```sh
 bun install --frozen-lockfile

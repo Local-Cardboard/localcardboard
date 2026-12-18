@@ -14,7 +14,7 @@ Run `bun install --frozen-lockfile` in each checkout. Avoid editing installed de
 
 ## Choose a guide
 
-- [Architecture and decisions](docs/architecture.md), [player API contract](docs/api/README.md), [server rehearsal](docs/agents/server.md)
+- [Architecture](docs/architecture.md), [player API contract](docs/api/README.md), [server rehearsal](docs/agents/server.md)
 - [Stock, images and external requests](docs/agents/data-sources.md), [imports](docs/agents/database.md), [search words](docs/agents/search-words.md)
 - [Local development](docs/agents/local-dev.md), [Tests](docs/agents/testing.md), [Git and CI](docs/agents/git.md)
 - [Real app verification](.agents/skills/verify-localcardboard/SKILL.md), [snapshot and fallback checks](.agents/skills/verify-search-fallback/SKILL.md)

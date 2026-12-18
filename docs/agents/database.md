@@ -1,21 +1,21 @@
 # Database and imports
 
-Read the command's usage notes in [src/imports](../../src/imports/) and its test before changing an import. Keep the notes current. Cite any decision the code departs from. Never label the live database as a development one.
+Read the command's usage notes in [src/imports](../../src/imports/) and its test before changing an import. Keep the notes current. Explain any exceptions to the import rules beside the code. Never label the live database as a development one.
 
 ## Cards, tags and market prices
 
-- Before changing the [card import](../../src/imports/scryfall.ts), read the [catalogue decisions](../adr/README.md#update-the-catalogue-and-tags), [import rules](../adr/README.md#run-an-import) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson).
+- Before changing the [card import](../../src/imports/scryfall.ts), check the [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson).
 - An unchanged card file can still [update sets and types](../../src/lib/scryfall/import.ts). Check those results before deciding whether search needs a new snapshot.
 - For [tags](../../src/imports/tags.ts) and [market prices](../../src/imports/prices.ts), check the source's safety brake and [data terms](data-sources.md).
 
 ## Shops and stock
 
 - To hide a shop, set `listed` to `false`. Omitting it leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
-- Preserve the [stock file's modified time](../adr/0163-a-stock-arrivals-time-is-its-files-modified-time.md) with `cp -p`. An [accepted empty list](../adr/README.md#read-stock-and-accept-a-delivery) withdraws that source's stock.
+- Preserve the stock file's modified time with `cp -p`. A plain copy can make an old list look fresh to players. An accepted empty list withdraws that source's stock.
 
 ## Refresh search after an import
 
-Check [publication](../../src/db/publish-search.ts) even on a replay. A failed tag import can publish the other tag file because the two commit separately. A dry run never publishes.
+The import saves its search revision in the same transaction as the data. A stop after commit leaves work pending, so check [publication](../../src/db/publish-search.ts) even on a replay. A failed tag import can publish the other tag file because the two commit separately. A dry run never publishes.
 
 - For Postgres alone, leave both `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset.
 - For the daemon, give the importer the site's database and socket. Set `LCB_SEARCH_SNAPSHOT` to the absolute path of the permanent snapshot. Use the daemon's operating system user, with `flock` and a built `lcb-search`. Only the owner can reload the daemon. A missing setting in the pair fails publication after commit.
@@ -26,7 +26,7 @@ Check [publication](../../src/db/publish-search.ts) even on a replay. A failed t
 
 If the importer has column-level `INSERT` grants on `import_run`, extend them to `search_revision` and `published_at` after migration. The importer names both columns even when it records a failed attempt. A table-level `INSERT` grant already covers them.
 
-Check the database role that publishes search changes. It must be able to read `import_run.search_revision` and `import_run.published_at` and update `published_at`. The [publication trigger](../adr/0165-record-pending-search-changes-with-the-import.md) uses that role to date each confirmed import. If the write fails, the revision stays pending. Restore access before retrying.
+Check the database role that publishes search changes. It must be able to read `import_run.search_revision` and `import_run.published_at` and update `published_at`. The [publication trigger](../../drizzle/20261212050803_import_publication/migration.sql) uses that role to date each confirmed import. If the write fails, the revision stays pending. Restore access before retrying.
 
 Stop older publishers and migrate before starting the new site. Publish once in a quiet window to verify the generation. If an older command later advances the published revision alone, Postgres clears the old generation. The site treats the snapshot as stale until the current publisher confirms a new one.
 
@@ -45,7 +45,7 @@ $V run publish -- npm run -s searchd:publish -- --out "$RUN/search.lcb-snap.bin"
 $V sql revisions 'SELECT revision, full_revision, published_revision, generation FROM search_publication'
 ```
 
-- `published` gives the [revision](../adr/0165-record-pending-search-changes-with-the-import.md), refresh kind, and generation the daemon confirmed. The publisher checks that the daemon serves the new generation before replacing the old file. It then reloads the permanent path. Only a matching generation advances `published_revision`.
+- `published` gives the revision, refresh kind, and generation the daemon confirmed. The publisher checks that the daemon serves the new generation before replacing the old file. It then reloads the permanent path. Only a matching generation advances `published_revision`.
 - If `pending` is true, a newer revision existed when the publisher acknowledged this one. Run the publisher again. A pending full build takes precedence. A stock refresh requires a valid file with the generation the daemon serves.
 - `idle` means the revisions match and the recorded generation matches the file and the reader used for publication.
 - With two readers, check both entries in `/api/health` after five seconds. A failed second reload leaves the publication in place. Start a missing reader and run the same publisher again. Even an `idle` run can move a reader from a deleted build file back to the permanent one. If confirmation takes over half a second the publisher warns, so check health before restarting a slow reader.
