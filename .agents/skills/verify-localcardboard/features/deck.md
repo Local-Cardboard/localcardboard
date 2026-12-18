@@ -19,7 +19,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-route-refused` rejects bad requests (400) and bodies over 200,000 bytes (413).
 - `deck-route-left` logs an interrupted upload as 499.
 - `deck-route-busy` returns 503 before reading the body when four checks are running or waiting (decision 164).
-- `deck-route-client` limits a tunnel client to two checks at once (decision 166).
+- `deck-route-client` limits a tunnel client address to two checks at once.
 - `deck-route-link-refused` gives a [reason](../../../../docs/api/README.md#read-a-reply) and lets the player paste instead.
 
 ## How to get to it (user POV)
@@ -134,7 +134,7 @@ $V sql after 'SELECT count(*) FROM shop_click'
 grep -c clickLost "$RUN/web.log"
 ```
 
-Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, status, seconds), expect only 200 or 503 under 5 s. Worker 0 should get 200 within 1 s or 503 within 50 ms. For 503s check `web.log` for `busy` (`late: false`) versus timeouts (`late: true`). See [decision 166](../../../../docs/adr/0166-limit-concurrent-deck-checks-per-client.md) for tunnel checks and rollback.
+Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, status, seconds), expect only 200 or 503 under 5 s. Worker 0 should get 200 within 1 s or 503 within 50 ms. For 503s check `web.log` for `busy` (`late: false`) versus timeouts (`late: true`). See the [server guide](../../../../docs/agents/server.md#per-client-deck-check-limit) for tunnel checks and rollback.
 
 ### Moxfield link, for Ronny only
 

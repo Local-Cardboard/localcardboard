@@ -132,6 +132,22 @@ The probe checks health before and after. It warms each search once, then times 
 - A change to the checkout after `up` may show in the box, but the overlay does not promise it. Build the site and the search daemon on this machine before `up`, and send later files in with `put`.
 - The image sets no `LANG`. A Vultr image may differ.
 
+## Per-client deck check limit
+
+The pilot tunnel is planned. Neither the app nor the rehearsal box can verify it. Leave `LCB_DECK_CLIENT_SOURCE` empty in development and wherever the backend accepts direct traffic.
+
+Before enabling the limit, verify all three conditions.
+
+- The browser posts directly to `/api/deck` on the player site. A UI server forwarding posts would give players one address.
+- Cloudflare Tunnel is the only way in. The backend listens only on loopback on a trusted host. Confirm from outside that the origin is unreachable directly.
+- Cloudflare supplies exactly one visitor IP in `CF-Connecting-IP`. No Worker or rule removes or rewrites it.
+
+Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` and restart the backend. Before opening traffic, use two browsers on separate networks with different public addresses. Send distinct pasted lists to the same backend process. While two checks from one address are running or waiting for Postgres, a third should get `busy` and the other network should still get a result. Repeat with the other network running the first two checks.
+
+Players sharing an address share the allowance. One player with several addresses can still fill all four places.
+
+If verification fails or the route changes, clear `LCB_DECK_CLIENT_SOURCE` and restart the backend to restore the global limit alone. For `unavailable`, check the server log for the setting or header name.
+
 ## Rehearse a missed stock delivery
 
 The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. They serve one synthetic shop, `rehearsal-tulsa`. There is no external alert destination.
