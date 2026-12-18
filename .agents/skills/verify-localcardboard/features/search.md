@@ -1,82 +1,130 @@
 # Card search
 
-A player types a search in Scryfall's search syntax. Each card gets one line with its name, the printing that represents it, its release date and the shops that have it in stock, with their lowest shop price. By default the results leave out cards with no matching copies reported. The command and `/api/search` agree on the cards. They handle a page past the last differently.
+A player searches for a card, opens its pictured printing and compares shop prices. By default each card needs a matching copy reported at a listed shop in the search area.
 
 ## Sub-features
 
-- `search-name` finds cards by a word of the name, ignoring case, accents, punctuation and spaces, and by an exact name with `!`.
-- `search-words` narrows by search words (`t:`, `c:`, `mv`, `o:`, `is:` and the rest) joined by spaces, `or`, brackets and a minus sign.
-- `search-paging` reports the total and the page, and `--page` moves through the pages, refusing a page past the last.
-- `search-did-you-mean` suggests a name when a misspelled one finds nothing.
-- `search-ignored` runs the rest of a search when one term can't be answered, and names the term and the reason.
-- `search-nothing` names a kept term that can match nothing.
-- `search-refused` refuses a search it can't run, with the reason, and exits 1.
-- `search-each` runs several searches, one line each, with the time each took.
-- `search-stock` lists the shops that have each card, and `include:unstocked` adds the cards with no matching copies reported.
-- `search-coverage` counts listed shops in the area and those with an accepted stock arrival.
-- `search-area` keeps only shops inside a search area, shows their distance, and lists them nearest first.
-- `search-shop` narrows to one shop with `shop:`, and says when that shop is outside the search area.
-- `search-endpoint` serves the same answer as JSON at `/api/search`, at most 175 cards a page, and never lets it be kept.
+- `search-name` ignores case, accents, punctuation and spaces and supports exact names.
+- `search-words` combines filters, alternatives and exclusions.
+- `search-paging` reports totals and moves between pages.
+- `search-did-you-mean` offers a correction after a miss.
+- `search-ignored` skips a term and explains why.
+- `search-nothing` explains a kept term that matches nothing.
+- `search-refused` explains a search that cannot run.
+- `search-each` times several searches separately.
+- `search-stock` lists shops and prices and can include cards without reported copies.
+- `search-coverage` counts listed shops and those with an accepted stock arrival.
+- `search-area` limits distance and lists nearer shops first.
+- `search-shop` selects one shop and explains when it falls outside the area.
+- `search-endpoint` serves up to 175 results per page without caching.
 
 ## How to get to it (user POV)
 
-- Run `npm run search -- '<search>'` in the checkout.
-- Add `--page <n>` or `--page all` for other pages, and `--ids` for Scryfall IDs.
-- Run `npm run search -- --each '<search>' '<search>'` for one line per search.
-- Run `npm run search -- --place <latitude>,<longitude> --miles <n> '<search>'` for a search area.
-- Open `/api/search?q=<search>` on the site. Add `page`, `place` and `miles` as query parameters. Only the site accepts `pageSize`.
+Run `npm run search -- '<search>'`. Add `--page <n>`, `--page all`, `--ids` or `--place <latitude>,<longitude> --miles <n>`. Use `--each '<search>' '<search>'` to compare searches. Open `/api/search?q=<search>` with optional `page`, `pageSize`, `place` and `miles`.
 
 ## Driving it with lcb-verify
 
 Preconditions:
 
-- `$V doctor` exits 0, with printings above 100,000 and stock lines above 0.
-- Every step works the same with or without the daemon. Cite each evidence file's `search daemon:` line for the path that answered.
-- The endpoint steps need the production site from `$V web prod`. Read `<port>` from doctor's `prod site` line and `<run folder>` from its `run folder` line.
+Require `$V doctor` exit 0, over 100,000 printings and made-up stock. Check for Lightning Bolt at two shops within ten miles of downtown Tulsa and Sol Ring at Dragonslayer. Use `$V web prod` for HTTP. Either reader works for basic checks. Use a published daemon for timings and coverage changes. Follow [search path proof](../SKILL.md#prove-the-search-path) and keep [evidence](../SKILL.md#evidence).
 
-- **Name word.** Run `$V search bolt`, then `$V search BOLT`. Both first lines give the same total and page count, such as `31 cards, page 1 of 1`. Run `$V search 'limdulsvault include:unstocked'`. Expect `1 card, page 1 of 1` and a `Lim-Dûl's Vault` line.
-- **Exact name.** Run `$V search '!"Lightning Bolt" (s:lea or s:m11) include:unstocked'`. Expect `1 card, page 1 of 1` and one Lightning Bolt line. Exact names also match card faces, so the set restriction keeps this example to one card.
-- **Search words.** Run `$V search 't:goblin c:r mv<=2'`. Expect exit 0 and a card count. Run `$V search 't:goblin c:r mv<=2 -t:goblin'`. Expect `0 cards, page 1 of 1`.
-- **Or and brackets.** Run `$V search --each 't:elf' 't:goblin' '(t:elf or t:goblin)'`. Expect three lines. The third count is at most the sum of the first two and at least the larger one.
-- **Printing IDs.** Run `$V search --page all --ids 'name:/^Lightning Bolt$/'`. Expect `1 card, every page` and the representative printing's Scryfall ID, set, number and name. Open the [printing](cards.md).
-- **Second page.** Run `$V search t:creature` and read P from `page 1 of P`. Run `$V search --page 2 t:creature`. The first line reads `page 2 of P` with the same total, and no card line repeats one from page 1.
-- **Past the last page.** Run `$V search --page <P+1> t:creature`. Expect exit 1, no card lines, and `search: page <P+1> isn't a page; the last is page <P>`. Run `$V search --page 0 t:creature`. Expect exit 1 and `search: page 0 of 175 cards isn't a page`.
-- **Did you mean.** Run `$V search 'lightnig bolt'`. Expect `0 cards, page 1 of 1`, then `Did you mean Lightning Bolt? Search: lightning bolt`.
-- **Ignored term.** Run `$V search 'cube:vintage bolt'`. Expect exit 0, the same cards as `bolt`, then `Ignored:` and `  cube:vintage: Scryfall doesn't publish its cube lists`.
-- **Matches nothing.** Run `$V search 'shop:nosuchshop bolt'`. Expect `0 cards`, then `Matches nothing:` and `  shop:nosuchshop: no shop matches "nosuchshop"`.
-- **Refused.** Run `$V search '(order:cmc bolt)'`. Expect exit 1 and `Refused: order: may not be used inside brackets.` Run `$V search '(t:elf'`. Expect exit 1 and `Refused: This search has a ( that no ) closes.` Run `$V search 't:elf)'`. Expect exit 1, `Refused: This search has a ) that closes no bracket.`, and `  ): has no opening bracket` under `Ignored:`.
-- **In stock only.** Run `$V search bolt` and read M from the line `M more with no matching copies reported; add include:unstocked to see them`. Run `$V search 'bolt include:unstocked'`. Its total is the first total plus M, and M of its lines end with `no matching copies reported`.
-- **Stored stock agrees.** Include extras because the SQL counts their stock too. Run `$V search 'name:/^Lightning Bolt$/ include:extras'` and note its shops and shop prices. Run `$V sql bolt-stock "SELECT s.slug, min(l.shop_price) FROM stock_line l JOIN shop s ON s.id = l.shop_id JOIN card_printing p ON p.scryfall_id = l.scryfall_id WHERE p.name = 'Lightning Bolt' AND NOT p.content_warning AND p.missing_since IS NULL AND l.in_stock AND s.listed GROUP BY s.slug ORDER BY s.slug"`. The slugs and lowest shop prices match the search line.
-- **Search area.** Run `$V search --place 36.154,-95.9928 --miles 10 'name:/^Lightning Bolt$/'`. Each shop ends with a distance such as `3.8 mi`, at most `10.0 mi`, and the distances never decrease along the line.
-- **Area needs both flags.** Run `$V search --place 36.154,-95.9928 bolt`, then `$V search --miles 10 bolt`. Each exits 1, with `search: --place needs --miles` and `search: --miles needs --place`.
-- **Area out of range.** Run `$V search --place 999,999 --miles 10 bolt`. Expect exit 1 and an error that starts `search: --place takes a latitude from -90 to 90 and a longitude from -180 to 180`. Run `$V search --place 36.154,-95.9928 --miles 0 bolt`. Expect exit 1 and `search: --miles takes a distance above 0, not 0`.
-- **One shop.** Run `$V search 'shop:dragonslayer-games-tulsa !"Sol Ring"'`. Expect at least one card line, and every line lists only `dragonslayer-games-tulsa`.
-- **Shop outside the area.** Run `$V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'`. Expect `0 cards` and `  shop:"board wipe": Board Wipe is 12.5 miles away, outside the 1-mile search area` under `Matches nothing:`.
-- **Endpoint.** Run `$V run endpoint-search -- curl -s -i 'http://127.0.0.1:<port>/api/search?q=lightning%20bolt&place=36.154,-95.9928&miles=30'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, `content-type: application/json`, and a body that starts `{"ok":true,"cards":[`. Each shop's `goPath` ends `&from=search&printing=<the pictured printing>`. Its `"total"` is the total that `$V search --place 36.154,-95.9928 --miles 30 'lightning bolt'` prints.
-- **Coverage.** Compare the command's `Coverage:` line and the endpoint's `coverage` with [the card and shop counts](cards.md#read-stock-coverage) for the same area. Repeat with no area. Try `shop:dragonslayer-games-tulsa`, `include:unstocked`, a search with no matches and a page past the last. The counts and status stay the same. Check that a refusal has no `coverage`.
-- **Missing and empty reports.** Follow [the empty delivery recipe](cards.md#compare-a-missing-report-with-an-empty-one) last. At each card request also run `$V run coverage -- curl -qfsS "$BASE/api/search?q=lightning+bolt&$NEAR"` with the same area as the card. Use `$AREA` for the wider search. Expect `partial` there, `unknown` near the shop before the import and `all-reported` after it. With `place=0,0&miles=1` expect `no-shops`. Check both readers before cleanup.
-- **Endpoint page cap.** Run the same address with `&pageSize=5000` added. Expect `HTTP/1.1 400 Bad Request`, `cache-control: no-store`, and `{"ok":false,"refusal":"bad-request","message":"pageSize takes a whole number from 1 to 175, not 5000"}`.
-- **Old page link.** Run `$V run past -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=lightning+order:name+direction:desc+include:unstocked&place=36.154,-95.9928&miles=10&pageSize=2&page=9999'`. Expect 200, `no-store`, `ok: true`, `page: 9999` and `cards: []`. Check that `lastPage` equals `total / 2` rounded up. Change only `page` to that number. Check for one or two cards and the same `total`. With `q=lightnig+bolt`, expect `total: 0`, `lastPage: 1` and a suggestion for Lightning Bolt.
-- **Refusal.** Run `$V run refused -- curl -qsSi 'http://127.0.0.1:<port>/api/search?q=%28'`. Expect 200, `ok: false`, `unpaired-bracket` and a `message`. Repeat with `?q=bolt&miles=10`. Expect 400, `bad-request` and a `message` with `miles needs place`. The [status rule](../../../../docs/api/README.md#read-a-reply) explains the split. Check `no-store` on both. For a 503, see [pending work](search-daemon.md#check-a-pending-publication).
-- **Endpoint log.** Run `$V run endpoint-log -- grep -c '"route":"/api/search"' <run folder>/web.log`. Expect one line per request. Run `$V run endpoint-log-text -- grep -c lightning <run folder>/web.log`. Expect `0` and exit 1 from grep. The log holds no typed text and no place.
+### Find a card
+
+Run `$V search` with each argument list. Expect exit 0 unless marked otherwise.
+
+| Arguments | Check |
+| --- | --- |
+| `bolt` then `BOLT` | Same cards, total and pages. Keep the number left out for lack of copies. |
+| `'limdulsvault include:unstocked'` | Lim-Dûl's Vault despite punctuation, spaces and accent. |
+| `'!"Lightning Bolt" (s:lea or s:m11) include:unstocked'` | One Lightning Bolt from either set. |
+| `'t:goblin c:r mv<=2 include:unstocked'` | Expect red Goblins with mana value at most two. Add `-t:goblin` inside the quotes for zero. |
+| `--each 't:elf include:unstocked' 't:goblin include:unstocked' '(t:elf or t:goblin) include:unstocked'` | Three timed lines. The third count is at least the larger of the first two and at most their sum. |
+| `--page all --ids 'name:/^Lightning Bolt$/'` | One card, every page. Open the [printing](cards.md) by Scryfall ID and check set, number and name. |
+| `'lightnig bolt'` | Zero cards. Run the suggested `$V search 'lightning bolt'` and find Lightning Bolt. |
+| `'cube:vintage bolt'` | Same cards as `bolt`. `Ignored` explains the unpublished cube list. |
+| `'shop:nosuchshop bolt'` | Zero cards. `Matches nothing` names the unknown shop. |
+| `'(order:cmc bolt)'` and `'t:elf)'` | Each exits 1 with `Refused`. Check the option inside brackets and the unmatched closing bracket respectively. The latter also appears under `Ignored`. |
+
+Run `$V search 't:creature include:unstocked'`. Set `P` to the reported last page (at least 2). Repeat with `--page 2` before the query. Expect the same total and page count with no repeated cards. With `--page "$((P+1))"` expect exit 1, no cards and the last page number. With `--page 0` expect exit 1 naming the invalid page.
+
+### Check stock and distance
+
+Run `$V search --page all 'bolt include:unstocked'`. The total increases by the number left out. That many lines say `no matching copies reported`. If none were left out, use a search with both kinds of result.
+
+```sh
+$V search 'name:/^Lightning Bolt$/ include:extras'
+$V sql bolt-stock "SELECT s.slug, min(l.shop_price)
+  FROM stock_line l JOIN shop s ON s.id=l.shop_id JOIN card_printing p USING (scryfall_id)
+  WHERE p.name='Lightning Bolt' AND NOT p.content_warning AND p.missing_since IS NULL
+    AND l.in_stock AND s.listed GROUP BY s.slug ORDER BY s.slug"
+$V search --place 36.154,-95.9928 --miles 10 'name:/^Lightning Bolt$/'
+$V search 'shop:dragonslayer-games-tulsa !"Sol Ring"'
+$V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'
+```
+
+- Match the first line of shops and lowest prices to SQL, including extras. A null minimum leaves the price blank.
+- Expect distances in miles, nearest first and none over 10.0. Sol Ring must show only Dragonslayer. Board Wipe must give zero cards and a `Matches nothing` reason with distance and radius.
+- Repeat the ten-mile command omitting each area flag and its value in turn. Then try `--place 999,999` and `--miles 0` separately with the other flag valid. Each exits 1 and names the missing flag or valid range.
+
+### Open a result and an old page
+
+```sh
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
+AREA='place=36.154,-95.9928&miles=30'
+SEARCH="$BASE/api/search"
+OLD="q=lightning+order:name+direction:desc+include:unstocked&place=36.154,-95.9928&miles=10&pageSize=2"
+$V search --place 36.154,-95.9928 --miles 30 'lightning bolt'
+$V run endpoint-search -- curl -qsSi "$SEARCH?q=lightning+bolt&$AREA"
+$V run past -- curl -qsSi "$SEARCH?$OLD&page=9999"
+$V run typo -- curl -qsSi "$SEARCH?q=lightnig+bolt"
+```
+
+Require JSON and `no-store` on every search reply. These three return 200 and `ok: true`.
+
+- Compare cards, shops, prices and total with the command. Each `goPath` names the shop, `from=search` and the pictured `printing.scryfallId`. The lowest price may belong to another printing.
+- Expect `page: 9999`, `cards: []` and `lastPage` equal to the positive total divided by two, rounded up. Change only `page` to that last page. Expect one or two cards and the same total.
+- The typo has `total: 0`, `lastPage: 1` and `didYouMean.name` of Lightning Bolt.
+
+Compare CLI `Coverage` and HTTP `coverage` with [card and shop counts](cards.md#read-stock-coverage) for the same area and again without an area. Within one area expect unchanged status and counts for `shop:dragonslayer-games-tulsa bolt`, `bolt include:unstocked`, `t:elf -t:elf` and an HTTP page past the end.
+
+```sh
+$V run refused -- curl -qsSi "$SEARCH?q=%28"
+$V run cap -- curl -qsSi "$SEARCH?q=bolt&pageSize=5000"
+$V run area -- curl -qsSi "$SEARCH?q=bolt&miles=10"
+$V run endpoint-log -- grep '"route":"/api/search"' "$RUN/web.log"
+```
+
+Check the [status rule](../../../../docs/api/README.md#read-a-reply). Require `ok: false`, a message and no coverage. Expect 200 `unpaired-bracket`, then 400 `bad-request` for both the page size outside 1–175 and missing place. Check one new log line per request. Run `$V run privacy -- grep -Ei 'lightning|36[.]154|-95[.]9928' "$RUN/web.log"`. Expect no matches (exit 1). For 503 see [pending work](search-daemon.md#check-a-pending-publication).
 
 ### Time broad searches
 
-Use a published daemon and a production build (`$V web prod`). Each search needs 175 matches within 30 miles of Tulsa. Read the port from `$V doctor` after each start.
+Each query needs 175 results within 30 miles of Tulsa. Use the current production build. Read the new URL after each start.
 
-1. Run `$V web start prod LCB_SEARCH_FALLBACK=off`, then `$V run broad-daemon -- node deploy/check/broad-search.mjs http://127.0.0.1:<port> daemon`.
-2. Run `$V web start prod LCB_SEARCH_SOCKET=`, then `$V run broad-postgres -- node deploy/check/broad-search.mjs http://127.0.0.1:<port> postgres`.
-3. Even if a check failed, restore the daemon with `$V web start prod`. Check that `$V doctor` says `searching on daemon`. Compare the hashes for each search across the two evidence files.
+```sh
+$V web start prod LCB_SEARCH_FALLBACK=off
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+$V run broad-daemon -- node deploy/check/broad-search.mjs "$BASE" daemon
+$V web start prod LCB_SEARCH_SOCKET=
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+$V run broad-postgres -- node deploy/check/broad-search.mjs "$BASE" postgres
+```
 
-The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the [rehearsal box](../../../../docs/agents/server.md#time-broad-searches).
+Even on failure, restore with `$V web start prod` and check `$V doctor`. Require daemon activity with fallback off. Compare totals and hashes by query. Record p95 and failures. The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the [rehearsal box](../../../../docs/agents/server.md#time-broad-searches).
+
+### Compare missing and empty reports
+
+Run the [empty delivery recipe](cards.md#compare-a-missing-report-with-an-empty-one) last. Start with all shops reporting. Keep the Lightning Bolt key from [the card check](cards.md#page-and-switch). After removing the report and again after importing the empty list, use both site starts above. Refresh `BASE` and `CARD="$BASE/api/cards/$KEY"` each time. Compare each card reply with the corresponding search.
+
+```sh
+for region in "$AREA" "$NEAR" 'place=0,0&miles=1'; do
+  $V run coverage -- curl -qfsS "$BASE/api/search?q=lightning+bolt&$region" | jq '.coverage, .total'
+done
+```
+
+Expect `partial` across `$AREA` after removal, `unknown` in `$NEAR` before delivery and `all-reported` there after it. Neither small-area search finds copies. Check `no-shops` with `place=0,0&miles=1`. Run `$V web start prod` and `$V cleanup` even on failure.
 
 ## Gotchas
 
-- A missing card may have no reported copies. Add `include:unstocked` before you call it a search bug.
-- The search command has no `--help`. An unknown flag exits 1 with one `search:` line.
-- `--place 36.154,-95.9928` is downtown Tulsa. With `--miles 3` it can hold no shop that stocks a given card, so `0 cards` with a `more with no matching copies reported` line is correct there.
-- `npm run dev-stock` makes up the stock until shops send real stock (M4). It proves how stock is read and shown, not how a shop's file matches printings.
-- Searches and their warnings share a five-second limit. Run a timed-out search again on its own before you report it.
-- A change to what every search runs also needs `$V search --every-word`. It exits 1 on a refusal, a slow search, or a missed land-list or exact name. It includes unstocked cards. A zero result counts in the summary and does not fail the check by itself.
-- A count can differ from Scryfall's because the run's database holds an older day's cards. Compare on data loaded the same day before you call a difference a search bug.
-- `/api/search` answers a syntax refusal, an empty search, or a search that ran out of time with `200` and `"ok":false`. Read `refusal`, not the status. When the search line is full, `/api/search` returns `503` with `Retry-After: 1` and `refusal: "busy"`. Only a bad `page`, `pageSize`, `place` or `miles` gets `400`.
+- Changes affecting every search also require `$V search --every-word`. Investigate zero matches. Refusals, slow searches and missed land-list or exact names fail the check.
+- An empty query gives 200 `empty` and a search timeout gives 200 `too-slow`. A full search line gives 503 `busy` with `Retry-After: 1`. Save the failure before retrying.
