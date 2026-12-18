@@ -15,7 +15,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-no-stock-yet` separates a missing stock report from covering none (decision 162).
 - `deck-refused` exits 1 for invalid flags.
 - `deck-route` checks a JSON post and answers with `Cache-Control: no-store`.
-- `deck-route-repeat` shares identical posts on one process (decision 171).
+- `deck-route-repeat` can share identical posts in one process.
 - `deck-route-refused` rejects bad requests (400) and bodies over 200,000 bytes (413).
 - `deck-route-left` logs an interrupted upload as 499.
 - `deck-route-busy` returns 503 before reading the body when four checks are running or waiting (decision 164).

@@ -58,7 +58,7 @@ $V sql last 'SELECT s.slug, c.page, c.scryfall_id FROM shop_click c
 )
 ```
 
-Expect 302 to that shop and one new row with the slug, the link's `from` (`card`, `deck`, `search` or `shop`) and the link's `printing`. A prefetch adds none. Check [redirects](../../test/go-endpoint.test.ts), [clicks](../../test/clicks.test.ts) and [pool isolation](../../test/pools.test.ts) against [161](../adr/0161-clicks-counted-by-our-own-redirect.md) and [164](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md).
+Expect 302 to that shop and one new row with the slug, the link's `from` (`card`, `deck`, `search` or `shop`) and the link's `printing`. A prefetch adds none. Check [redirects](../../test/go-endpoint.test.ts), [clicks](../../test/clicks.test.ts) and [pool isolation](../../test/pools.test.ts) against [decision 164](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md).
 
 ## Publish stock
 

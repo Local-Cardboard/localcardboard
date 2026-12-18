@@ -4,9 +4,8 @@ import { errorMessage } from "@/lib/error-message";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { claimMoxfieldSlot, finishMoxfieldSlot } from "@/lib/moxfield/pace";
 
-// Moxfield bans our address and revokes our user-agent past one call a second (decision
-// 125). A second request for a deck already waiting or in flight shares its answer, which
-// is never kept once the call ends: Moxfield answers no-store.
+// Requests for the same deck share a queued or in-flight call. Moxfield answers
+// no-store, so the gate drops the upstream reply as soon as the call ends.
 
 const GAP_MS = 1_100;
 const MAX_WAITING = 4;
@@ -100,7 +99,7 @@ function follow(
   if (!signal) return answer;
   return new Promise((resolve, reject) => {
     const leave = () => {
-      // The read is spent once sent, so its follower waits for the answer (decision 171).
+      // The read is spent once sent, so its follower waits for the answer.
       if (call.sent) return;
       call.requests--;
       if (call.requests === 0 && !call.sent) {

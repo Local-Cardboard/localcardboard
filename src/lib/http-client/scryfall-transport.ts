@@ -12,7 +12,7 @@ import { Readable } from "node:stream";
 // fetch sends a request again by itself: after a 421 it sends the same one on a new
 // connection, and its caller sees one call. To Scryfall that is a second request in one
 // turn. So createHttpClient sends to Scryfall's hosts through node:http and node:https,
-// which send each request once and follow no redirect (decision 139).
+// which send each request once and follow no redirect.
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const TIMEOUT_MS = 300_000;

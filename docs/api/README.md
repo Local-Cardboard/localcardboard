@@ -86,11 +86,11 @@ A `busy` reply carries `retryAfterSeconds`. So can `timed-out` and `paused`. Wai
 
 A dropped connection is the one other reason to resend by yourself. If the connection breaks before the whole reply arrives, you may resend a read once. This resend is allowed, not required. Never resend a POST or a shop link this way. The server may already have acted on it.
 
-Each request gets at most one automatic extra attempt in total. It is either the resend after a dropped connection or the resend after a short wait, never both. So one request reaches the server at most twice. If the second attempt also fails, stop. After a refusal, take the next action its code names under [Refusals](#refusals). After a lost connection, keep the player's input and let them try again.
+Each request gets at most one automatic extra attempt in total. It is either the resend after a dropped connection or the resend after a short wait, never both. If the second attempt also fails, stop. After a refusal, take the next action its code names under [Refusals](#refusals). After a lost connection, keep the player's input and let them try again.
 
 The [example client](card-trip.ts) follows this rule. It resends after a wait of five seconds or less.
 
-One site process [shares an answer](../adr/0171-share-repeated-deck-submissions.md) across byte-for-byte identical deck posts while it makes the answer and for up to two seconds afterward. A player who presses again within two seconds gets the held answer, with no change to the client rules.
+Browsers can silently repeat deck posts after a connection reset. To save work and Moxfield reads, one process may [share a check for identical body bytes](../../GLOSSARY.md#decks) or reuse its reply for up to two seconds afterward. A restart, another process or early eviction can mean a fresh check. Oversized replies, 503s and aborted checks are never kept for reuse. The retry rules above still apply.
 
 ### Suggestions answer in time or with no names
 
@@ -269,7 +269,7 @@ Used unresolved, the path points at the web app's own address. That works only w
 | The shop list | `/api/go?shop={slug}&from=shop` | None |
 
 - A shop price match can be another printing than the picture. Use the match's own `goPath`. When several matches tie, each has its own link.
-- Let the player follow the link. The route [counts an eligible click](../adr/0161-clicks-counted-by-our-own-redirect.md), so fetching it first can count one the player never made.
+- Let the player follow the link. Fetching it first can count a click the player never made.
 - A 302 has no body. On 404 the shop is no longer listed. Refresh the page the link came from.
 
 ## Made-up stock in development

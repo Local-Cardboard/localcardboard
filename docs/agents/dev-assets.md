@@ -39,7 +39,7 @@ Keep images [unaltered](data-sources.md#shops-and-images) with artist and copyri
 
 ## Reuse cached assets
 
-Cold images and rulings share the machine's one Scryfall request per second. A large batch can time out. Check `X-Image-Cache` and `X-Rulings-Cache` for `hit` or `miss`.
+Cold images and rulings share the [Scryfall request limit](data-sources.md#scryfall-and-mtgjson). A large batch can time out. Check `X-Image-Cache` and `X-Rulings-Cache` for `hit` or `miss`.
 
 - Cached images have no age limit. A changed source URL selects a new file. The server rechecks visibility before replying `304` to a browser.
 - Fetch the relative `rulings` path on demand. Printings with the same card key share cached rulings. Once the file is seven days old, the next request tries to refresh it. Expiry doesn't delete it. Use `?refresh=1` to bypass the cached answer.

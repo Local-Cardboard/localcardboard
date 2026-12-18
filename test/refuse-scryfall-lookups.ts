@@ -1,7 +1,7 @@
 import dns, { type LookupOptions } from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
 
-// No test sends to Scryfall (decision 139), MTGJSON or Moxfield. Every connection Node's network
+// No test sends to Scryfall, MTGJSON or Moxfield. Every connection Node's network
 // modules open by a host name looks it up first, fetch's included: node:http, node:https,
 // node:net, node:tls, node:http2 and undici.
 //

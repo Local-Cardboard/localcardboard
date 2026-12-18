@@ -10,7 +10,7 @@ const TIME_LIMIT_MS = 1_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
 
 // A complete shop link: the page the player clicks on, and the printing they looked at
-// there when the page shows one (decision 161).
+// there when the page shows one.
 export function goPath(slug: string, from: ClickPage, printing?: string): string {
   return `/api/go?${new URLSearchParams({ shop: slug, from, ...(printing && { printing }) })}`;
 }

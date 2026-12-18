@@ -84,7 +84,7 @@ On success, `shops` lists only counted shops reporting copies of `printing.scryf
 
 Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is [decimal USD text](README.md#money) per copy or `null` for no quoted price. The deck check uses the same text. For two copies at `"1.23"`, `pricedSubtotal` is `"2.46"`. A made-up development line carries [`madeUp: true`](README.md#made-up-stock-in-development).
 
-For a player click, [resolve the shop's `goPath`](README.md#follow-a-shop-link) against the reply's URL and change nothing else. It already names this page and the selected printing. The [shop link](../adr/0161-clicks-counted-by-our-own-redirect.md) checks the current listing. Refresh the shops on a 404. For a price click, use the [matching copy's link](README.md#follow-a-shop-link) instead.
+For a player click, [resolve the shop's `goPath`](README.md#follow-a-shop-link) against the reply's URL and change nothing else. It already names this page and the selected printing. The shop link checks the current listing. Refresh the shops on a 404. For a price click, use the [matching copy's link](README.md#follow-a-shop-link) instead.
 
 ## Open a picture or a shop price
 

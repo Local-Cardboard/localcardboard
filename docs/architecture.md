@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Pilot in development. See the [backend review](backend-review.md) for verified player journeys and proposed work. Linear team LCB tracks the work. |
 | **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 15, 2026 |
+| **Last updated** | Dec 18, 2026 |
 | **Next review** | Before connecting the first agreed inventory route |
 | **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
 
@@ -98,16 +98,20 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 [`data/source-terms.json`](../data/source-terms.json) lists where each source's terms are, the date they were last read and what changed. It names each approver by role and never by name.
 
 - **US Census Bureau.** The [Gazetteer files](adr/0170-typed-places.md) supply public place names and representative points.
-- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent, downloads too since Oct 14, 2026, and the whole machine sends at most one request a second ([decision 139](adr/0139-one-scryfall-request-a-second-from-the-machine.md)). Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)).
+- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent and follows the [shared request limit](agents/data-sources.md#scryfall-and-mtgjson), including downloads. Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)).
 - **MTGJSON.** Its developer approved our use (Oct 19, 2026) on one condition: the site credits MTGJSON and TCGplayer visibly, with the [brand assets](https://mtgjson.com/brand-assets/) unaltered and no implied endorsement. The developer, not a lawyer, sees no restriction on fees, and asked us to consider their [Patreon](https://patreon.com/mtgjson).
-- **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We send at most 1 call a second, or Moxfield bans our IP. The user-agent it issued stays a server secret. A shop listing fee fits, as long as players never pay (decisions [124](adr/0124-moxfield-node-https-boundary.md)–[127](adr/0127-deck-matching-existing-tables.md)). Other deck sites have no agreement, so players paste a deck list.
+- **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We follow the [request limit and user-agent rules](agents/data-sources.md#moxfield). A shop listing fee fits, as long as players never pay. Other deck sites have no agreement, so players paste a deck list.
 - **Wizards of the Coast.** The Fan Content Policy covers card names and images and constrains any future shop fee. Every page's footer shows the Fan Content notice, word for word: "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC."
 
 ## 6. Security, privacy and recovery
 
 **Security**, set up before launch: SSH keys only, a firewall, automatic updates, and Postgres closed to the internet. Shop API credentials live only on the server.
 
-**Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). The [request log](../src/lib/request-log.ts) keeps the time, route, status, duration and whether the answer was late. If an eligible click write fails or stores no row, the player still gets the redirect and the log adds `clickLost: true`. When a deck post shares work or a held answer, the log adds `repeat: true`. One site process holds the salted digest and reply in memory for up to two seconds after the check ([decision 171](adr/0171-share-repeated-deck-submissions.md)). Search and shop URLs can contain coordinates. Check proxy logs before launch. Typed places, deck lists and Moxfield links travel in a POST body. A click keeps the shop, time, printing and page ([decision 161](adr/0161-clicks-counted-by-our-own-redirect.md)).
+**Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). Search and shop URLs can contain coordinates. Check proxy logs before launch. Typed places, deck lists and Moxfield links travel in a POST body.
+
+The [request log](../src/lib/request-log.ts) marks shared deck checks and replies with `repeat: true`. Keep deck submissions, digests and replies out of logs and off disk. Sharing across processes through Postgres would persist a digest of the deck.
+
+Each `shop_click` row counts one eligible click, including repeats. The total measures neither unique players nor shop visits. We keep the shop, time and optional printing and page. To avoid tracking visitors, we omit IP addresses, user agents and other visitor identifiers. Before adding a field, consider whether it could tie clicks to a person. A failed write still lets the player through and adds `clickLost: true` to the log.
 
 **Recovery.** The [rehearsal](agents/server.md#rehearse-a-restore) restores a trusted export to a new database inside the box. The operator compares the saved records, rebuilds search and checks the public trip through the counted shop link. Ronny reviews the backup age, later changes and time to the first correct visit before any traffic switch.
 

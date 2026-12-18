@@ -22,7 +22,7 @@ export const userAgent = `LocalCardboard/${appVersion} (+https://localcardboard.
 const MAX_RETRY_AFTER_MS = 60_000;
 
 // After a 429, Scryfall locks a client out for 30 seconds and says retrying through
-// that isn't acceptable, so a 429 is never retried sooner (decision 139).
+// that isn't acceptable, so a 429 is never retried sooner.
 const RATE_LIMIT_LOCKOUT_MS = 30_000;
 
 // fetch would follow a redirect itself: a second request to Scryfall in the same turn, or
@@ -170,7 +170,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const retryable = limited || response.status >= 500;
       const asked = retryAfterMs(response);
       try {
-        // Scryfall locks out our address, not one process: every process here waits it out.
+        // Share the lockout with other callers using the same pace directory.
         if (limited && paced) await paced.pause(Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS));
       } finally {
         await response.body?.cancel();
