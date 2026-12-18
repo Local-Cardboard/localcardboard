@@ -1,225 +1,85 @@
-# Local Cardboard
+# Local Cardboard glossary
 
-Shows Magic players which local game shops have a card in stock, then sends them to the shop to buy it.
+Use **player** for the person looking for cards and **shop** for a local game shop they can visit.
 
-## Language
+## Cards
 
-### People
+A **card** is the game piece a player knows, such as Lightning Bolt. A **printing** is a version of a card in a set, with a collector number and its own **Scryfall ID**. A **copy** is one physical card.
 
-**Player**:
-Someone who uses the site to find cards.
-_Avoid_: user, customer, buyer
+The **oracle ID** identifies a card across printings. It serves as the **card key**. A printing without one uses its Scryfall ID instead.
 
-**Shop**:
-A local game shop players can visit in person to buy cards.
-_Avoid_: store, LGS, seller, retailer
+A **reversible card** has a complete card on each side. Only these printings may lack a top-level oracle ID on import. In that case we use the oracle ID shared by both faces, if any. A double-faced card has two faces of one card.
 
-**Format**:
-A way of playing Magic with its own rules for which cards are allowed, e.g. Commander, Modern or Draft.
-_Avoid_: game type, event type
+A **shown printing** is eligible for display. It has no Scryfall **content warning** and isn't **missing**. We mark printings, sets and symbols missing when Scryfall drops them. We keep hidden printings so stock can still refer to them.
 
-### Cards
+- A **set** has a Scryfall ID. Its code can be reused. Tokens, promos and Commander decks can have sets of their own.
+- A **set group** joins a set with related products released alongside it. A **block** groups sets in a storyline, such as Zendikar, Worldwake and Rise of the Eldrazi.
+- A **card symbol** appears in a mana cost or rules text. Even `{T}` counts. A **set symbol** identifies the set beside the type line.
+- A **finish** is nonfoil, foil or etched. Special foils such as surge and textured count as foil. MTGJSON calls nonfoil `normal`.
+- **Condition** describes wear, such as Near Mint or Lightly Played. **Language** records what is printed on the copy. Copies in different languages can share a printing. Alternate art can have its own printing.
 
-**Card**:
-A game piece as players know it, e.g. Lightning Bolt, whatever set it was printed in. All its printings share one oracle ID. One search result is one card.
+## Stock
 
-**Printing**:
-One specific version of a card: its set, collector number and art. Stock lines and market prices each belong to one printing.
-_Avoid_: card (Scryfall's word for one printing)
+A **stock line** groups one shop's copies of one printing with the same finish, condition and language. Two Near Mint copies and one Lightly Played copy need two lines.
 
-**Oracle ID**:
-Scryfall's ID for a card as a game piece. Every printing of Lightning Bolt shares one oracle ID; each printing has its own Scryfall ID.
+**In stock** means a positive quantity or an in-stock flag without a count. With `inStock: true`, `quantity: null` means at least one. Zero or an out-of-stock flag means none reported.
 
-**Reversible card**:
-A printing with a whole card on each side, usually the same card with different art, e.g. Secret Lair's Reckoner Bankbuster.
-_Avoid_: double-faced card (one card with two faces, a different thing)
+A **stock arrival** is a complete list accepted for one shop from one **source**, such as the shop's file feed. For a file, arrival time is its [modified time](docs/agents/database.md#shops-and-stock). A newer list withdraws omitted lines that source still owns. An empty list withdraws all its remaining lines. The same source can't change the list at the same arrival time.
 
-**Extras**:
-Cards Scryfall leaves out of results unless a search names them, such as tokens, emblems and art-series cards (Scryfall's word). Un-set cards are not extras, and `src/db/search/extras.ts` holds the full list.
+When sources list the same line, the latest listing wins. Ties go to the first source in byte order. Never add counts across sources. A withdrawal doesn't hand the line back to an earlier source. Compare [late arrivals](test/stock.test.ts) with the last listing time, even after withdrawal.
 
-**Content warning**:
-Scryfall's flag on a printing it advises against using, e.g. the printings of the seven cards Wizards removed from play in 2020 over racist depictions.
+**Last updated** dates the arrival behind that line, even if the quantity and price stayed the same. Loading or reading it later doesn't make it fresher.
 
-**Shown printing**:
-A printing search and screens may show: one with no content warning that isn't missing.
-_Avoid_: searchable printing, visible printing
+[**Stock coverage**](docs/api/README.md#page-through-results) says how many counted shops have ever sent an accepted list, regardless of age or matches. A first empty list counts. A refused first list leaves the shop's `noStockYet` flag set. Distinguish no counted shops (`no-shops`) from shops with no reports (`unknown`).
 
-**Set**:
-Printings released together under one Scryfall code, e.g. BLB. Token, promo and Commander-deck products count as sets of their own.
-_Avoid_: expansion, edition
+The **inventory route** is how a shop agrees to share stock from its **inventory system**, such as Square or a spreadsheet. It starts at `none`. **Store access** uses a read-only API key. A **scheduled export** comes automatically. The shop sends a **spreadsheet export** itself. [Never scrape a storefront](docs/agents/data-sources.md#shops-and-images).
 
-**Set group**:
-A set plus the products released with it (Commander decks, tokens, promos, art series), e.g. everything that came out with Bloomburrow. What players usually mean by a set.
+## Prices
 
-**Block**:
-Wizards' old storyline grouping of consecutive sets (1997–2019), e.g. Zendikar, Worldwake and Rise of the Eldrazi.
+A **shop price** is what a shop asks per copy on a stock line. A **market price** is TCGplayer's reference price from MTGJSON for a printing and finish. We keep the latest market price and its date, even when the next feed omits it. Name the price you mean. Either can be unknown. Never treat a missing price as zero.
 
-**Finish**:
-How a printing's surface is made: nonfoil, foil or etched. A printing comes in one or more finishes. Special foils (surge, galaxy, textured, …) are foil.
-_Avoid_: normal (MTGJSON's word for nonfoil)
+A **TCGplayer product ID** is distinct from a set number. An etched finish can have its own ID. Some older printings share one with a foil twin, so it needn't identify a single printing.
 
-**Condition**:
-Wear on a physical copy: Near Mint, Lightly Played, etc. Belongs only to a stock line; a printing has no condition.
+## Search
 
-**Language**:
-The language a copy is printed in, recorded on its stock line. An English and a Japanese copy of the same printing are one printing, but a Japanese alternate-art card is a printing of its own.
+**Search syntax** is the Scryfall syntax we support, plus local words. In the **term** `t:creature`, the **search word** is `t`. For `is:`, `has:` and `not:`, include the value, as in `is:foil`. A **keyword** is a Magic ability such as flying.
 
-**Card symbol**:
-A symbol used in mana costs and card text, e.g. {T}, {W} or {2/G}.
-_Avoid_: mana symbol ({T} isn't mana)
+A **nickname** is a search word such as `is:fetchland`. We define membership locally because Scryfall doesn't publish every rule or list.
 
-**Set symbol**:
-The small icon beside a card's type line that shows which set it is from.
-_Avoid_: set icon (Scryfall's word), expansion symbol
+A **search area** is a place and distance, separate from the search text. A **counted shop** is a listed shop inside that area. Without an area all listed shops count.
 
-### Stock
+By default each result needs a **fitting copy**. One copy at a counted shop must meet all required copy filters. The **representative printing** supplies the picture. A shop's lowest matching price can belong to [another printing](docs/api/cards.md#open-a-picture-or-a-shop-price).
 
-**Copy**:
-One physical card a shop has. A shop's copies of one printing in one finish, condition and language make up one stock line.
-_Avoid_: card (the game piece, whatever its printing), item
+**Display options** control order (`order:`, `direction:`), printing choice (`prefer:`), grouping and which results qualify.
 
-**Stock line**:
-One shop's copies of one printing in one finish, condition and language, with a quantity (or just "in stock") and a shop price. Two Near Mint copies and one Lightly Played copy of the same printing are two stock lines.
-_Avoid_: stock item, listing (whether a shop is listed), inventory item
+- Search groups by card key by default (`unique:cards`). `unique:prints` separates printings.
+- `unique:art` groups by illustration IDs, including whether the back repeats the front. Printings without art IDs form one group. The group's price can come from another card.
+- **Extras** include tokens, emblems and art-series cards. Search normally omits them unless the [query calls for them](src/db/search/extras.ts). Un-set cards aren't automatically extras. Both `include:extras` and `unique:art` admit extras.
+- `include:unstocked` also shows matches without a reported fitting copy. A term like `shop:` still needs a copy.
 
-**In stock**:
-A shop has a card, or one printing of it, in stock when it has a stock line for it with at least one copy, according to the latest stock the shop gave us.
-_Avoid_: available
+A Scryfall **function tag** describes what a card does. An **art tag** describes a picture. A **tagging** links a tag to a card by oracle ID or to artwork by illustration ID.
 
-**Stock arrival**:
-One whole list of a shop's stock lines as it reached us, with the time it reached us. A newer arrival replaces the older one, and a stock line it leaves out is gone.
+A **tag name** can be a short name, display name or alias. Names can change, so we disable a **hidden tag** by its stable ID. Its own names and taggings stop counting. A broader tag still reaches its narrower **child tags** through a hidden tag.
 
-**Last updated**:
-When the latest stock a shop gave us that holds a stock line reached us. Every line in it shares that time, whether or not it changed.
-_Avoid_: last changed
+## Decks
 
-**Shop price**:
-What a shop asks for one copy on a stock line.
-_Avoid_: price on its own (say which)
+A **deck list** gives cards, quantities and sections such as commander, main deck and sideboard. A player submits pasted text or a Moxfield link to **check a deck** against stock. `shopsLeftOut` counts shops the check didn't reach. An in-stock line without a count covers one copy. `mayHaveMore` flags a possible undercount. Unpriced copies help cover the deck but stay out of the priced subtotal.
 
-**Inventory system**:
-The software a shop keeps its stock in: Shopify, Square, Lightspeed, TCGplayer Pro, or a spreadsheet.
-_Avoid_: shop system
+Byte-for-byte identical submissions can [share a check](src/lib/deck/same-submission.ts) in one server process, even across players. For up to two seconds after completion, the process can hold a salted request digest and a reply containing deck entries in memory. A repeat can reuse that reply without another Moxfield read. The API never holds a 503 for reuse or saves decks or links to disk. [Retry rules](docs/api/README.md#wait-and-resend) still apply.
 
-**Inventory route**:
-How a shop's stock reaches us from its inventory system; `none` until the shop agrees to one.
-_Avoid_: stock route
+## Shops
 
-**Store access**:
-An inventory route where the shop gives us a read-only key to its inventory system. Never reading the shop's website.
+A **slug** is a shop's permanent short name, usually its name and city, such as `board-wipe-owasso`. Keep it through renames and moves. Hide a shop by setting **listed** to false. Never delete it. Omitting it from an import leaves it unchanged.
 
-**Scheduled export**:
-An inventory route where the inventory system sends us a stock file on a schedule.
+A **schedule** combines opening hours and **weekly events**, recurring Magic sessions. A **format** is a way of playing Magic, such as Commander or Draft.
 
-**Spreadsheet export**:
-An inventory route where the shop exports a stock file and sends it.
+- **Open now** uses the shop's local time. Overnight hours extend into the next morning. Missing hours mean unknown.
+- **Events this week** covers today and the next six days in the shop's time zone, in date order. Events earlier today still count.
 
-### Prices
+## Imports
 
-**Market price**:
-TCGplayer's price for a printing in one finish, worked out from recent sales on TCGplayer. The only reference price we keep.
-_Avoid_: price on its own (say which)
+An **import run** processes one source. One command can run several imports. The log distinguishes success, unchanged input and failure.
 
-**TCGplayer product ID**:
-TCGplayer's number for one product it sells, carried by many inventory systems. Usually one per printing, though an etched version can have its own, and some old printings share one with a twin, usually their ★ foil version.
-_Avoid_: TCGplayer ID on its own (a set has a TCGplayer number too)
+An **odd record** is an entry the importer skips and reports. A readable ID can protect the stored row from being marked missing. Too many odd records can signal a format change and stop the run.
 
-### Search
-
-**Search syntax**:
-Scryfall's search language, e.g. `id<=bg t:creature o:dies`, as our search understands it.
-
-**Search word**:
-The label that says what a term tests, e.g. `t` in `t:creature` or `usd` in `usd<5`. For `is:`, `has:` and `not:`, the word includes what follows the colon: `is:foil` and `is:fetchland` are two different search words.
-_Avoid_: keyword (in Magic, a keyword is an ability like flying)
-
-**Term**:
-One part of the search syntax that tests one thing about a card: a search word, a comparison and a value, e.g. `t:creature` or `usd<5`.
-
-**Display option**:
-A search word that changes how results are shown, not which cards match: `order:`, `direction:`, `prefer:`, `unique:` and `include:` (Scryfall's name for them).
-_Avoid_: display keyword (in Magic, a keyword is an ability), option on its own
-
-**Search area**:
-A place and a distance from it, chosen by the player. Only listed shops inside it count when search shows who has a card in stock.
-_Avoid_: range, radius, location (the place alone)
-
-**Representative printing**:
-The printing whose image stands for a card in search results.
-
-**Function tag**:
-A community-written Scryfall tag for what a card does in the game, e.g. sacrifice outlet.
-_Avoid_: oracle tag (Scryfall's name), art tag (describes the picture instead)
-
-**Art tag**:
-A community-written Scryfall tag for what a card's picture shows, e.g. squirrel.
-_Avoid_: illustration tag, function tag (describes what the card does instead)
-
-**Child tag**:
-A narrower tag filed under a broader one, e.g. blood-artist-ability under death-trigger. Searching for a tag also finds the cards of its child tags.
-
-**Tagging**:
-One link between a tag and what it describes: a card, for a function tag, or an artwork, for an art tag.
-_Avoid_: tag (the label itself), card tag
-
-**Tag name**:
-Any name a tag answers to in search: its short name, its display name or one of its other names. Names can change; the tag's Scryfall ID doesn't.
-_Avoid_: slug (a shop's permanent short name), label
-
-**Hidden tag**:
-A tag switched off by us. Its own name and taggings stop counting; the child tags under it still count.
-
-**Nickname**:
-A search word for a named group of cards that Scryfall doesn't define publicly, e.g. `is:fetchland` or `is:commander`.
-
-### Decks
-
-**Deck list**:
-The cards of one deck a player brings us, each with its quantity and its board (main deck, commander, sideboard, maybeboard and the rest), read from a Moxfield deck or from pasted text. We never save one.
-_Avoid_: decklist
-
-**Check a deck**:
-What a player does with a deck list: we show which counted shops have its cards in stock. A Moxfield deck is read from Moxfield once per check.
-_Avoid_: deck import (an import loads Scryfall, MTGJSON or shop data on a schedule)
-
-### Shops
-
-**Slug**:
-A shop's permanent short name: its common name plus city, e.g. `board-wipe-owasso`. Never changes, even if the shop renames itself or moves.
-
-**Listed**:
-Whether a shop is shown on the site. Shops are hidden, never deleted. A shop's listing is whether it is listed, e.g. a shop that loses its listing is hidden.
-
-**Counted shop**:
-A listed shop inside the search area, or any listed shop when there is no search area: the only shops whose stock players are shown.
-_Avoid_: nearby shop
-
-**Weekly event**:
-A game night that repeats every week at the same time, e.g. Commander on Thursdays at 6 pm.
-
-**Schedule**:
-A shop's opening hours and weekly events together.
-_Avoid_: calendar
-
-**Open now**:
-Whether a shop is open at the moment a player asks, by its opening hours in its own time zone: open, closed, or unknown when we have no hours for it. Hours that close after midnight run on into the next morning.
-_Avoid_: open status
-
-**Events this week**:
-A shop's weekly events, each with its date, over the seven days from today in the shop's time zone, soonest first. An event earlier today still counts.
-_Avoid_: upcoming events (an event earlier today counts too)
-
-### Imports
-
-**Odd record**:
-A record in a source file that doesn't look right. It is skipped and listed; a few are allowed per run.
-
-**Safety brake**:
-An import's stop when a run would remove or drop too much at once: nothing changes until a person checks and reruns it.
-
-**Missing**:
-A printing, set or card symbol that Scryfall no longer lists. It is kept, never deleted, and search and screens never show a missing printing.
-
-**Import run**:
-One run of one import for one source (the Scryfall card file, MTGJSON's prices, one tag file, the shop file, one shop's stock), recorded in the run log, skipped and failed runs too.
-_Avoid_: job (the command, which can hold several import runs), sync
+A **safety brake** blocks a suspect import, for example when the number of prices drops sharply or too many prices lack a matching printing. Check the cause before overriding it.
