@@ -90,7 +90,7 @@ Each request gets at most one automatic extra attempt in total. It is either the
 
 The [example client](card-trip.ts) follows this rule. It resends after a wait of five seconds or less.
 
-Browsers can silently repeat deck posts after a connection reset. To save work and Moxfield reads, one process may [share a check for identical body bytes](../../GLOSSARY.md#decks) or reuse its reply for up to two seconds afterward. A restart, another process or early eviction can mean a fresh check. Oversized replies, 503s and aborted checks are never kept for reuse. The retry rules above still apply.
+Browsers can silently repeat deck posts after a connection reset. In one process, [byte-for-byte identical submissions](../../GLOSSARY.md#decks) can share a check or reuse its reply for up to two seconds after the check finishes. Repeats don't extend that window. A restart, another process or early eviction can mean a fresh check. Oversized replies, 503s and aborted checks are never kept for reuse. The retry rules above still apply.
 
 ### Suggestions answer in time or with no names
 
@@ -169,21 +169,11 @@ Show each picture as supplied, with the artist and copyright visible. Never crop
 
 ## Choose the printing to open
 
-A suggestion gives a card key without a printing. `GET /api/cards/{cardKey}` then opens the card's first printing in this order.
+Open a suggestion with `GET /api/cards/{cardKey}`. Without `printing` the route considers every [shown printing](../../GLOSSARY.md#cards). It opens the first in [printing order](cards.md#switch-printings), giving priority to stock at counted shops. With stock unknown or no copies reported, the usual order applies.
 
-1. Printings a counted shop has in stock come first.
-2. Then the [usual order](cards.md#switch-printings): released, English, traditional treatment, latest release.
+Plain search skips [extras](../../GLOSSARY.md#search). If a stocked extra is the default, search in the same area can picture another printing or omit the card when only extras are in stock. Add `include:extras` to make them eligible. Filters such as `set:sta` can also change the picture.
 
-So a card opens on a printing the player can buy nearby when there is one. With stock unknown or no stock, the usual printing opens.
-
-A plain search for the card pictures the same printing in the same area, with one exception. A plain search leaves out [extras](../../GLOSSARY.md), such as art-series cards and gold-bordered memorabilia. The card route counts every shown printing, so it can open on an extra that is in stock. The plain search then pictures another printing, or leaves the card out when no other printing is in stock. With `include:extras` the search pictures the same one.
-
-To open what the search pictured, send that printing's ID.
-
-- **An explicit choice wins.** `?printing=` or the printing route opens that printing, in stock or not.
-- **A filtered search can picture another printing.** `set:sta` pictures the STA printing. Send the pictured ID to keep it.
-- **The picture is not the copy behind a price.** A shop's `lowestShopPrice` can belong to another printing. The [shop price check](cards.md#open-a-picture-or-a-shop-price) names the matching printing.
-- **The choice follows stock.** A link without `printing` can open another printing tomorrow. To keep what the player saw, save the printing ID.
+The default can change with stock. To keep the picture, save `printing.scryfallId`. Pass it as `printing` on the card route or open `/api/printings/{printingId}`, even if the printing is out of stock. For a shop's `lowestShopPrice`, [check the offer](cards.md#open-a-picture-or-a-shop-price).
 
 ## Page through results
 
@@ -216,7 +206,7 @@ For example, with `leftOut: 4` on a plain search, say "Four more cards match, wi
 
 In a deck reply, `leftOut` lists lines the server couldn't read and boards it didn't recognize.
 
-**Reopen a saved search.** A saved link can ask for page 3 after the matches shrink to two pages. The reply keeps `page: 3`, gives `lastPage: 2` and has no cards. Offer `lastPage`. Change nothing else in the link.
+**Reopen a saved search.** If `page > lastPage`, [offer the last page](cards.md#open-a-saved-search) when matches remain.
 
 **Continue a list of printings.** Send the previous `nextCursor` as `cursor` and stop at `null`. Each request reads current records, and the order puts stocked printings first. So a printing that gains or loses stock between two requests can move across the cursor.
 
@@ -251,7 +241,7 @@ A line the server can't read goes in `leftOut`. Even `{"list":"???"}` gives 200 
 
 ## Follow a shop link
 
-Every `goPath` is a complete link, as a path on the API's origin. It names the shop, the page and the printing the click is about. Resolve it against the URL of the reply that carried it, and change nothing else.
+Use the `goPath` for the action the player chose. Links to the same shop can differ by page and printing. Resolve the path against the reply URL and use it unchanged as the link's `href`.
 
 ```ts
 const href = new URL(match.goPath, response.url).href;
@@ -268,9 +258,8 @@ Used unresolved, the path points at the web app's own address. That works only w
 | A deck's shop | `/api/go?shop={slug}&from=deck` | None |
 | The shop list | `/api/go?shop={slug}&from=shop` | None |
 
-- A shop price match can be another printing than the picture. Use the match's own `goPath`. When several matches tie, each has its own link.
 - Let the player follow the link. Fetching it first can count a click the player never made.
-- A 302 has no body. On 404 the shop is no longer listed. Refresh the page the link came from.
+- A 302 has no body. Its `Location` points to the listed shop's current `website`. A 404 means no listed shop has that slug. Refresh the page the link came from.
 
 ## Made-up stock in development
 
