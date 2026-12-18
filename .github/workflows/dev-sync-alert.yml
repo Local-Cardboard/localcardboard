@@ -2,8 +2,7 @@ name: Dev sync alert
 
 # Files one Linear issue in LCB's Triage when the shared dev API's updater has failed for over
 # an hour (LCB-385). deploy/dev/tell.sh on the dev machine starts it at most once a day per streak of failed
-# runs, with gh. .github/dev-sync-alert.ts writes the issue and files it through the CI
-# alert's fileOnce, so while an issue with its fixed title is open, a run adds nothing.
+# runs, with gh. While an issue with the fixed title is open, a run adds nothing.
 on:
   workflow_dispatch:
     inputs:
@@ -47,7 +46,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .nvmrc
-            .github/ci-failure-alert.ts
             .github/dev-sync-alert.ts
           sparse-checkout-cone-mode: false
 
