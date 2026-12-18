@@ -8,6 +8,7 @@ import { cardName } from "@/db/card-names";
 import { count, rows, type Db } from "@/db/query";
 import { DaemonConnection } from "@/db/search/daemon-connection";
 import { suggest } from "@/db/search/suggest";
+import { RESPONSES } from "@/lib/contract";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
@@ -303,14 +304,19 @@ function sendToEndpoint(): Send {
   return async (text) => {
     const url = `${SITE}/api/suggest?q=${encodeURIComponent(text)}`;
     const response = await http.getResponse(url, "application/json");
-    const body = await response.text();
-    const answer = JSON.parse(body) as SuggestResponse;
-    if (response.headers.get("Cache-Control") !== "no-store") return { answer };
-    const noNames: SuggestResponse = { mode: "name", query: text, names: [], confident: false };
-    if (!isDeepStrictEqual(answer, noNames))
-      throw new Error(`a late answer that isn't empty: ${body}`);
-    return { late: true };
+    return readSuggestion(text, response);
   };
+}
+
+export async function readSuggestion(text: string, response: Response): Promise<Outcome> {
+  const body = await response.text();
+  if (response.status !== 200) throw new Error(`GET /api/suggest: HTTP ${response.status}`);
+  const { ok: _ok, ...answer } = RESPONSES["GET /api/suggest"][200].parse(JSON.parse(body));
+  if (response.headers.get("Cache-Control") !== "no-store") return { answer };
+  const noNames: SuggestResponse = { mode: "name", query: text, names: [], confident: false };
+  if (!isDeepStrictEqual(answer, noNames))
+    throw new Error(`a late answer that isn't empty: ${body}`);
+  return { late: true };
 }
 
 const sendToSuggest =
@@ -372,7 +378,8 @@ async function timeRun(
   };
 }
 
-const lateAnswers = (run: Run) => run.outcomes.filter((outcome) => "late" in outcome).length;
+const lateAnswers = (run: Pick<Run, "outcomes">) =>
+  run.outcomes.filter((outcome) => "late" in outcome).length;
 
 const errorsOf = (run: Pick<Run, "outcomes">) =>
   run.outcomes.flatMap((outcome) => ("error" in outcome ? [outcome.error] : []));
@@ -479,7 +486,7 @@ interface Checks {
 
 function check(
   texts: readonly BenchText[],
-  runs: readonly Run[],
+  runs: readonly Pick<Run, "kind" | "outcomes">[],
   cardNames: ReadonlySet<string>,
 ): Checks {
   const checks: Checks = {
@@ -514,6 +521,26 @@ function check(
     }
   });
   return checks;
+}
+
+export function checkBenchmark(
+  texts: readonly BenchText[],
+  runs: readonly Pick<Run, "kind" | "outcomes">[],
+  cardNames: ReadonlySet<string>,
+  hard: readonly Pick<HardText, "outcomes">[],
+  observed: ObservedEngine,
+) {
+  const checks = check(texts, runs, cardNames);
+  const errors = [...runs, ...hard].flatMap(errorsOf);
+  const late = runs.reduce((sum, run) => sum + lateAnswers(run), 0);
+  const failed =
+    errors.length +
+    late +
+    checks.differing.length +
+    checks.notCards.length +
+    checks.badStarts.length +
+    (observed.unexpectedFallback ? 1 : 0);
+  return { checks, errors, late, exitCode: failed === 0 ? 0 : 1 };
 }
 
 function listed(label: string, items: readonly string[]): string[] {
@@ -598,9 +625,13 @@ async function main(): Promise<number> {
         )
       ).map(({ name }) => name),
     );
-    const checks = check(texts, runs, cardNames);
-    const errors = [...runs, ...hard].flatMap(errorsOf);
-    const late = runs.reduce((sum, run) => sum + lateAnswers(run), 0);
+    const { checks, errors, late, exitCode } = checkBenchmark(
+      texts,
+      runs,
+      cardNames,
+      hard,
+      observed,
+    );
     console.log("\nchecks:");
     for (const line of [
       `  answered by: ${observed.line}`,
@@ -623,14 +654,7 @@ async function main(): Promise<number> {
       return `${kind} p95 at most ${ms(worst)} ms: ${worst < TARGET_P95_MS ? "under" : "over"} the ${TARGET_P95_MS} ms target`;
     };
     console.log(`\n${verdict("warm")}; ${verdict("cold")}`);
-    const failed =
-      errors.length +
-      late +
-      checks.differing.length +
-      checks.notCards.length +
-      checks.badStarts.length +
-      (observed.unexpectedFallback ? 1 : 0);
-    return failed === 0 ? 0 : 1;
+    return exitCode;
   } finally {
     await db.$client.end();
   }

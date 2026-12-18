@@ -65,5 +65,5 @@ On unchanged full card data require exit 0. Compare entry and held-out counts, t
 ## Gotchas
 
 - `--write-cards` rewrites golden test fixtures. Leave it off for verification.
-- `bench:suggest` compares HTTP replies containing `ok` with internal results without it. It also misreads late replies. Use the checks above for parity and path evidence. Follow the [site steps](../SKILL.md#site) if investigating.
+- `bench:suggest` overwrites `.next`. Follow the [site steps](../SKILL.md#site) to stop the site before the benchmark and rebuild it afterward.
 - Run the [typing probe](../../../../deploy/check/suggest-load.mjs) for eight players on the [rehearsal box](../../../../docs/agents/server.md#check-the-rush-with-both-readers-frozen) with both readers running, then paused with fallback on. Require zero `non200` and `late`, compare `foundAt6to8Letters` and resume both readers.
