@@ -40,20 +40,17 @@ Preconditions:
 - **goPath.** Run `$V run shops -- curl -qs 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso&from=shop`. Follow it with `-A "$FIREFOX"`. Expect 302 and one new row with page `shop` and no printing.
 - **Log.** Run `grep -c '"route":"/api/go"' <run folder>/web.log`. Expect the number of requests sent to `/api/go`. Run `grep -c 'shop=' <run folder>/web.log`. Expect 0.
 
-**While searches wait.** Start from `$V launch --daemon --web` and `$V web prod` for this check. Use a copy with synthetic Lightning Bolt stock at Board Wipe. Stop the daemon after reading the production URL. Keep the default fallback.
+**While searches wait.** Use the [production site](../SKILL.md#site) above on a quiet Postgres-only run with no overrides. Board Wipe needs an in-stock, made-up Lightning Bolt line. Leave services as they are. If doctor reports a problem, follow [recovery](../SKILL.md#recover-a-launch).
 
 ```sh
-BASE=$($V doctor | awk '/^prod site / {print $3}')
 (
-  set -e
-  $V daemon stop
-  trap '$V daemon start' EXIT
+  set -eo pipefail
+  BASE=$($V doctor | awk '/^prod site / {print $3}')
   $V run go-during-search -- node deploy/check/blocked-search.mjs "$BASE"
-  $V sql last 'SELECT count(*) OVER (), slug, page, scryfall_id FROM shop_click JOIN shop ON shop.id = shop_click.shop_id ORDER BY clicked_at DESC LIMIT 1'
 )
 ```
 
-Expect the same two waiting sessions before and after the 302 to `https://boardwipe.com/`. Check that the click count rose by one. The last click should match the probe's shop, page and printing. All four searches for `bolt` should finish after the lock lifts. Check `web.log` for the Postgres fallback warning and no `"clickLost":true`.
+Expect the same two search PIDs waiting across one 302 to `https://boardwipe.com/` in under a second. Both `clicks` and `matching` must rise by one for the printed shop, search page and printing. All four searches must return Lightning Bolt after release. Never follow the redirect or retry a lost visit.
 
 **Lookup and write timeouts.** On the disposable production copy, run these after the other log checks. Each transaction holds a lock only during one request. Use the same `FIREFOX` value as above.
 
