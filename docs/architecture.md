@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Pilot in development. See the [backend review](backend-review.md) for verified player journeys and proposed work. Linear team LCB tracks the work. |
+| **Status** | Pilot in development. Linear team LCB tracks the work. |
 | **Owner** | Ronny Huddleston |
 | **Last updated** | Dec 18, 2026 |
 | **Next review** | Before connecting the first agreed inventory route |
@@ -91,7 +91,7 @@ The pilot will take real stock only through a route the shop agrees to. Shop rep
 | Scheduled export | The shop's inventory system emails or drops a stock file on a schedule | Daily or weekly | Depends on the inventory system |
 | Spreadsheet export | The shop exports a file and sends it | As fresh as the last export | Any shop, TCGplayer Pro shops included |
 
-Each planned route will match the shop's records to exact printings before calling the same stock module. The proposed lookup uses a TCGplayer product ID when present, otherwise name, set and collector number. The current file reader expects that work to be done already.
+Each planned route will match the shop's records to exact printings before calling the same stock module. The proposed lookup uses a TCGplayer product ID when present, otherwise name, set and collector number. Before connecting a real feed, verify the matches and test how the route handles unmatched lines and unexpectedly empty exports.
 
 Reading a storefront or shop website is ruled out, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues. Shop hours and weekly events come from the shops, or from web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
 

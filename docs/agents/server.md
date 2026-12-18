@@ -130,7 +130,7 @@ The probe checks health before and after. It warms each search once, then times 
 
 - A container is not Vultr's kernel, disk, network or vCPU. Times do not carry over.
 - Cloudflare, the Vultr firewall and Vultr's backups cannot be rehearsed here.
-- systemd puts `/tmp` in memory inside the box, so a file unpacked there counts against the 4 GB. Unpack under `/srv`.
+- Inside the box, `/tmp` counts against the 4 GB memory limit. Unpack under `/srv`. For bulk imports, set `TMPDIR` to a writable directory under `/srv` to keep downloads off `/tmp`.
 - A change to the checkout after `up` may show in the box, but the overlay does not promise it. Build the site and the search daemon on this machine before `up`, and send later files in with `put`.
 - The image sets no `LANG`. A Vultr image may differ.
 
@@ -152,7 +152,9 @@ If verification fails or the route changes, clear `LCB_DECK_CLIENT_SOURCE` and r
 
 ## Rehearse a missed stock delivery
 
-The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. They serve one synthetic shop, `rehearsal-tulsa`. There is no external alert destination.
+The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. They serve one synthetic shop, `rehearsal-tulsa`. Alerts and recoveries stay in a local file. Before the first shop goes live, [LCB-369](https://linear.app/local-cardboard/issue/LCB-369) calls for verifying that notices reach Ronny directly and setting up escalation.
+
+Check deliveries separately. A missed file can leave `/api/health` reporting success. Read `ok` and `searches` in the response body. Health can return HTTP 200 even when search has fallen back to Postgres or is unavailable.
 
 Use a box with a migrated copy, the listed synthetic shop, zoneinfo and a [verified search daemon](database.md#publish-pending-imports). The `rehearsal` account runs both commands. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, access to the stock file and ownership of the daemon and snapshot.
 

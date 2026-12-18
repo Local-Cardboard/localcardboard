@@ -20,7 +20,9 @@ The import saves its search revision in the same transaction as the data. A stop
 - For Postgres alone, leave both `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset.
 - For the daemon, give the importer the site's database and socket. Set `LCB_SEARCH_SNAPSHOT` to the absolute path of the permanent snapshot. Use the daemon's operating system user, with `flock` and a built `lcb-search`. Only the owner can reload the daemon. A missing setting in the pair fails publication after commit.
 - With a [standby](server.md#check-the-search-standby), give the site, importers and publisher the same two socket settings. Keep `--socket` pointed at the primary even when it is down. Run one publisher. Give it only sockets it owns. It can direct either reader to the permanent file.
-- Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The command holds full builds by default to protect deck checks under load. A held build leaves the revision pending and exits 1. Nothing schedules it. In a quiet window, use the command below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
+- Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The importer holds full builds by default to protect deck checks under load. A held build leaves the revision pending. In a quiet window, run the publisher manually or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
+
+Nothing schedules publication today. The plan in [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) keeps the daytime hold and runs `searchd:publish` in a quiet window after nightly imports. That includes imports that committed changes but exited 1 because the full build was held.
 
 ### Publish pending imports
 
@@ -47,7 +49,7 @@ $V sql revisions 'SELECT revision, full_revision, published_revision, generation
 
 - `published` gives the revision, refresh kind, and generation the daemon confirmed. The publisher checks that the daemon serves the new generation before replacing the old file. It then reloads the permanent path. Only a matching generation advances `published_revision`.
 - If `pending` is true, a newer revision existed when the publisher acknowledged this one. Run the publisher again. A pending full build takes precedence. A stock refresh requires a valid file with the generation the daemon serves.
-- `idle` means the revisions match and the recorded generation matches the file and the reader used for publication.
+- `idle` means the revisions match and the recorded generation matches the file and the reader used for publication. If `db:migrate` rebuilds the card name index, compare suggestions from the daemon and Postgres. The rebuild alone does not advance the search revision.
 - With two readers, check both entries in `/api/health` after five seconds. A failed second reload leaves the publication in place. Start a missing reader and run the same publisher again. Even an `idle` run can move a reader from a deleted build file back to the permanent one. If confirmation takes over half a second the publisher warns, so check health before restarting a slow reader.
 - A second import waits for the publisher. A second manual publisher exits with an error. A reload can succeed just before the publisher stops. Retry in a quiet window if the generations disagree.
 
