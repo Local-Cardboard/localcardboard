@@ -42,20 +42,29 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/moxfield-read-deck.test.ts \
   test/deck-endpoint.test.ts test/deck-check.test.ts test/deck-read-paste.test.ts test/deck-cover.test.ts
 ```
 
-The [local stand-in](../../../../test/moxfield-stand-in.ts) lets the tests cover link failures, pauses, conflicting inputs and a missing user-agent. Use real Postgres for concurrent deliveries and [pool isolation](../../../../test/pools.test.ts).
+The [stand-in](../../../../test/moxfield-stand-in.ts) covers link failures, pauses and an unset user-agent on the route. PGlite skips concurrent deliveries and [pool isolation](../../../../test/pools.test.ts). Point `TEST_PG_URL` at a dedicated throwaway Postgres database for those checks.
 
-**Compare the same paste and area on the command line and the built site.**
+```sh
+DATABASE_URL="${TEST_PG_URL:?}" npm test -- test/deck-check.test.ts test/pools.test.ts
+```
+
+**Compare one synthetic paste and area.** Pass `LIST` as an argument so `$V run` keeps it in each command's evidence.
 
 ```sh
 RUN=$($V doctor | sed -n 's/^run folder //p')
 BASE=$($V doctor | awk '/^prod site / {print $3}')
 LIST=$'4 Lightning Bolt\n2 Counterspell (DMR) 45\n1 Not A Real Card Name\n???\nSideboard\n1 Pyroblast'
-$V run deck-paste -- npm run -s deck -- --paste - --place 36.154,-95.9928 --miles 10 --lines <<<"$LIST"
+deck_paste() {
+  local label=$1
+  shift
+  $V run "$label" -- env LIST="$LIST" bash -c 'npm run -s deck -- --paste - "$@" <<<"$LIST"' _ "$@"
+}
+deck_paste deck-paste --place 36.154,-95.9928 --miles 10 --lines
 BODY=$(jq -Rs '{list: ., area: {place: {lat: 36.154, lng: -95.9928}, miles: 10}}' <<<"$LIST")
 $V run deck-route -- curl -qsSi -H 'Content-Type: application/json' --data-binary "$BODY" "$BASE/api/deck"
 ```
 
-Expect 7 of 8 copies found, including the sideboard. Counterspell matches by set and number. The invented name stays unmatched. Line 4 goes in `leftOut`.
+Expect 7 of 8 copies found including the sideboard. Counterspell matches by set and number. The invented name stays unmatched. Line 4 goes in `leftOut`.
 
 Expect 200, `ok: true` and `no-store`. Compare coverage, priced subtotals and unpriced copies within 10 miles. The command groups shops covering none. Check `shopsLeftOut`, `noStockYet` and `mayHaveMore` before reporting a shortage.
 
@@ -68,15 +77,15 @@ $V sql bolt-lines "SELECT p.set_code, p.collector_number, l.finish, l.condition,
   WHERE s.slug='<shop>' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"
 ```
 
-Use the line's unchanged `goPath` for the [shop visit](../../../../docs/agents/journeys.md#follow-a-shop-link). Expect one 302 and one click for page `deck` and that printing. Never follow the redirect. The [card trip](card-trip.md) compares an exact subtotal with a quoted shop price.
+Use the line's unchanged `goPath` for one [shop visit](../../../../docs/agents/journeys.md#follow-a-shop-link), during the load check if running it. Expect 302 and one click for page `deck` and that printing. Never follow the redirect. The [card trip](card-trip.md) checks the exact subtotal.
 
 **Check exact printings, the saved fixture and refusals.**
 
 ```sh
-$V run deck-exact -- npm run -s deck -- --paste - --mode exact <<<"$LIST"
+deck_paste deck-exact --mode exact
 $V run deck-saved -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include maybe
 $V run deck-route-refused -- curl -qsSi -H 'Content-Type: application/json' --data '{"list":"1 Shock\u0000"}' "$BASE/api/deck"
-$V run deck-refused -- npm run -s deck -- --paste - --include nope <<<"$LIST"
+deck_paste deck-refused --include nope
 ```
 
 - Exact mode leaves five matched copies without a printing (Bolt and Pyroblast).
@@ -88,10 +97,44 @@ Check `$RUN/web.log` before restarting. Expect one line per post and no deck tex
 
 ### For changes to stock, requests or load
 
-- **Changed stock.** During [No stock yet](shops.md), repeat the paste without the area. Expect a missing report. After `$V run restock -- npm run -s dev-stock`, check coverage and new line times against SQL. Refresh any daemon before searching.
+- **Changed stock.** During [No stock yet](shops.md), run `deck_paste deck-no-stock-yet --lines`. Expect `trade-routes-tulsa: we do not have its stock yet`. After `$V run restock -- npm run -s dev-stock`, repeat the paste. The message should disappear. Check new lines and times against SQL. If the shop covers nothing, the count covering none rises by one. Refresh any daemon before searching.
 - **Repeated posts.** Wait three seconds after the last post or stock change. Post the identical `$BODY` twice within two seconds. Expect two 200s and `"repeat":true` only on the second log line. A browser reset through Cloudflare remains unverified.
 - **Interrupted upload.** Run `node -e 'const r=require("node:http").request(process.argv[1],{method:"POST"}); r.on("error",e=>console.log(e.code)); r.write(" ".repeat(50000)); setTimeout(()=>r.destroy(),300)' "$BASE/api/deck"`. Expect a client reset and 499 in `web.log` without a server error.
-- **Load.** For independent checks, post `src/tools/bench/deck-65.txt` as `list` concurrently with different JSON whitespace. The [mixed load probe](go.md#driving-it-with-lcb-verify) repeats one deck, so replies can be shared. Check for redirects under one second and no lost clicks. Separate fast 503 `busy` (`Retry-After: 1`, `late: false`) from timeouts (`late: true`). See [decision 166](../../../../docs/adr/0166-limit-concurrent-deck-checks-per-client.md) for tunnel checks and rollback.
+
+**Load on a quiet copy.** Run 50 workers for 20 seconds plus a sampler (worker 0). Vary whitespace because the [mixed load probe](go.md#driving-it-with-lcb-verify) can share answers. Set `GO` to the line's path and `FIREFOX` as in [shop links](go.md).
+
+```sh
+$V sql before 'SELECT count(*) FROM shop_click'
+$V run deck-load -- bash -c '
+  url=$1
+  body=$(jq -Rs "{list: .}" src/tools/bench/deck-65.txt) || exit 1
+  worker() {
+    local n=0 pad row
+    while (( SECONDS < 20 )); do
+      printf -v pad "%*s\t%*s" "$1" "" "$((++n))" ""
+      row=$(curl -qsS --max-time 6 -o /dev/null -w "%{http_code} %{time_total}" \
+        -H "Content-Type: application/json" --data-binary "$body$pad" "$url")
+      echo "$1 $row"
+      if [[ $1 == 0 || $row == 503* ]]; then sleep 1; fi
+    done
+  }
+  for i in {1..50}; do worker "$i" & done
+  worker 0
+  wait
+' _ "$BASE/api/deck" >/dev/null &
+load=$!
+```
+
+Once the workers start, make the single visit by hand in the same shell.
+
+```sh
+curl -qsS -o /dev/null -w '%{http_code} %{time_total}\n' -A "${FIREFOX:?}" "$BASE${GO:?}"
+wait "$load"
+$V sql after 'SELECT count(*) FROM shop_click'
+grep -c clickLost "$RUN/web.log"
+```
+
+Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, status, seconds), expect only 200 or 503 under 5 s. Worker 0 should get 200 within 1 s or 503 within 50 ms. For 503s check `web.log` for `busy` (`late: false`) versus timeouts (`late: true`). See [decision 166](../../../../docs/adr/0166-limit-concurrent-deck-checks-per-client.md) for tunnel checks and rollback.
 
 ### Moxfield link, for Ronny only
 
@@ -101,23 +144,27 @@ Run once by hand in a private shell with tracing off. Allow three real calls at 
 
 Keep the secret, links and deck out of files, history and chat. Never use `$V run` for these submissions. It records commands and output. Never pass links to npm or npx. They save arguments in `~/.npm/_logs`.
 
-1. Enter the issued server secret with `read -rs MOXFIELD_USER_AGENT`. Run `$V web start prod MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT"`. Read `BASE` and `RUN` again from doctor. Check `$V sql pace "SELECT blocked_until, last_reason FROM moxfield_pace"` before and after. Expect no active pause.
-2. Use `read -rs LINK` for a public deck and `read -rs MISSING` for a missing one. Use links ending in the ID. Send the public link once. Expect 200 and the same shops, coverage and totals as the pasted list without an area. For that comparison, pipe the list from stdin through `jq -Rs '{list: .}'` to the same curl command. Send once with `"$MISSING"` replacing `"$LINK"`. Expect 404 `not-found-or-private` with a plain reason.
+1. Read `RUN` from doctor. Run `$V sql pace "SELECT blocked_until, last_reason, now() FROM moxfield_pace"` before and after. **Stop before sending anything if a pause is active.**
+2. Use `read -rs MOXFIELD_USER_AGENT` for the issued secret, `read -rs LINK` for a public deck and `read -rs MISSING` for a missing one. Stop on a failed or empty read. Run `$V web start prod MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT"`. Read `BASE` again from doctor.
+3. Post the public link once. Expect 200 and the same shops, coverage and totals as the list piped through `jq -Rs '{list: .}'` to the same curl command. Substitute `"$MISSING"` once. Expect 404 `not-found-or-private` with a plain reason.
 
    ```sh
    printf '%s' "$LINK" | jq -Rs '{link: .}' | curl -qsSi -H 'Content-Type: application/json' --data-binary @- "$BASE/api/deck"
    ```
 
-3. Check the public deck on the same copy with local `tsx`. Compare shops, coverage and totals.
+4. First run the command below with the assignment changed to `MOXFIELD_USER_AGENT=`. Expect exit 1, `MOXFIELD_USER_AGENT is not set` and no upstream call. Then run as written and compare shops, coverage and totals.
 
    ```sh
    (vars=$($V env) && eval "$vars" && MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT" ./node_modules/.bin/tsx src/lib/deck/command.ts --link "$LINK")
    ```
 
-Even on failure, check both deck IDs and the secret against the run folder, including `web.log` and evidence. Expect no filenames (grep exits 1). Record only statuses and whether results matched.
+Even on failure, check the run folder including `web.log` and evidence. Strip query strings, fragments and trailing slashes before matching IDs. Expect no filenames (grep exits 1). Record only statuses and whether results matched.
 
 ```sh
-printf '%s\n' "${LINK##*/}" "${MISSING##*/}" "$MOXFIELD_USER_AGENT" | grep -rFl -f - "$RUN"
+{
+  printf '%s\n' "$LINK" "$MISSING" | sed -E 's/[?#].*//; s:/*$::; s:.*/::'
+  printf '%s\n' "$MOXFIELD_USER_AGENT"
+} | sed '/^$/d' | grep -rFl -f - "$RUN"
 unset LINK MISSING MOXFIELD_USER_AGENT
 $V cleanup
 ```
