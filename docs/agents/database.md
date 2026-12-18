@@ -22,7 +22,7 @@ The import saves its search revision in the same transaction as the data. A stop
 - With a [standby](server.md#check-the-search-standby), give the site, importers and publisher the same two socket settings. Keep `--socket` pointed at the primary even when it is down. Run one publisher. Give it only sockets it owns. It can direct either reader to the permanent file.
 - Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The importer holds full builds by default to protect deck checks under load. A held build leaves the revision pending. In a quiet window, run the publisher manually or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
 
-Nothing schedules publication today. The plan in [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) keeps the daytime hold and runs `searchd:publish` in a quiet window after nightly imports. That includes imports that committed changes but exited 1 because the full build was held.
+Nothing currently schedules a full build after nightly imports. The plan in [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) keeps the daytime hold and runs `searchd:publish` in a quiet window after nightly imports. That includes imports that committed changes but exited 1 because the full build was held.
 
 ### Publish pending imports
 
