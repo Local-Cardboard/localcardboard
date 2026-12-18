@@ -32,7 +32,9 @@ Linux limits the daemon's socket path to 107 bytes, including the run folder and
 
 The dev site asks the daemon only when it started after the daemon. `launch --daemon --web` starts them in that order. Doctor flags a site that started first, and `$V web start [prod]` starts it again.
 
-Launch records the Postgres cluster, database and owner IDs in the run’s `state` file as soon as it creates the copy. Running `launch` again keeps a matching copy and only migrates it. Run `cleanup` first for a fresh copy.
+Launch records the Postgres cluster, database and owner IDs in the run's `state` file as soon as it creates the copy. Relaunch keeps a matching copy, runs migrations, seeds data according to the flags you pass now and starts the requested services.
+
+Both `--empty` and `--fresh` load shops only if there are none. `--fresh` imports cards, prices and tags and generates stock only if there are no printings. If an import stopped after loading printings, relaunch skips those steps and can leave data incomplete. Run `cleanup`, then `launch --fresh` to start over.
 
 Doctor and launch compare each applied migration's name and SQL hash, in order, with the checkout's. If the copy lacks only the checkout's later migrations, doctor says `STALE` and `launch` applies them. On `CHANGED`, `DIVERGED` or `AHEAD`, launch stops before migrating and keeps the copy. Go back to the migrations it applied, or run `cleanup` and the printed launch command for a new copy. It keeps the original `--empty` or `--fresh` choice. If the source of a clone also differs, use `--empty`.
 

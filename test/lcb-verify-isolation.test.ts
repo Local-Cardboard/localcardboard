@@ -217,6 +217,42 @@ describe("lcb-verify's run for each checkout", () => {
     }
   });
 
+  it("keeps recovery files when an older run has no DB_ID and another server has no copy", () => {
+    const copy = checkout("old-state-other-server");
+    const run = copy.runFolder();
+    const other = join(root, "empty-server");
+    mkdirSync(other);
+    copy.passes("launch", "--empty");
+    const state = join(run, "state");
+    const original = readFileSync(state, "utf8");
+    const older = original.replace(/^DB_ID=.*\n/m, "");
+    writeFileSync(state, older);
+    writeFileSync(join(run, "migrate.log"), "recovery");
+    writeFileSync(join(run, "search.lcb-snap.bin"), "snapshot");
+    try {
+      for (const args of [["cleanup"], ["launch", "--empty"]]) {
+        const result = copy.verify(args, { env: { FAKE_PG: other } });
+        expect(existsSync(state), result.out).toBe(true);
+        expect(result.code, result.out).toBe(1);
+        expect(result.out).toContain("ownership");
+        expect(readFileSync(state, "utf8")).toBe(older);
+        expect(readFileSync(join(run, "migrate.log"), "utf8")).toBe("recovery");
+        expect(readFileSync(join(run, "search.lcb-snap.bin"), "utf8")).toBe("snapshot");
+        expect(readdirSync(other)).toEqual([]);
+      }
+    } finally {
+      writeFileSync(state, original);
+      copy.passes("cleanup");
+    }
+  });
+
+  it("leaves a genuinely unused checkout alone on cleanup", () => {
+    const copy = checkout("unused");
+    copy.passes("cleanup");
+    expect(existsSync(copy.runFolder())).toBe(false);
+    expect(databases()).toEqual([]);
+  });
+
   it("keeps the original run when another server has the same name, database OID and owner", () => {
     const copy = checkout("other-server");
     const other = join(root, "other");

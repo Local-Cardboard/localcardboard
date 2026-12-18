@@ -47,12 +47,12 @@ ownership_error() {
 }
 valid_db_id() { [[ "$DB_ID" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; }
 check_ownership() {
+  # Older runs have state but no DB_ID. A failed clone can leave an empty file.
+  if [ -z "$DB_ID" ] && [ ! -s "$STATE" ]; then return 1; fi
   local saved=""
   if [ -f "$STATE" ]; then
     saved=$(sed -n '/^DB_ID=/p' "$STATE") || ownership_error
   fi
-  # Only a missing copy with no recorded identity is a new run.
-  if [ -z "$DB_ID" ] && [ -z "$saved" ]; then return 1; fi
   valid_db_id && [ "$saved" = "DB_ID=$DB_ID" ] || ownership_error
 }
 our_database() {
