@@ -5,7 +5,7 @@ A player opens a suggestion, checks the picture and switches printings. The list
 ## Sub-features
 
 - `card-page` keeps the selected printing while the player pages through alternatives.
-- `card-default` opens a printing a counted shop has in stock when the request names none, the one an unfiltered search pictures.
+- `card-default` prefers stock at counted shops when the player chooses no printing.
 - `card-faces` gives each face its picture: its own, a shared one or `null`.
 - `card-selection` opens the same printing by either route and offers alternatives for a lost selection.
 - `card-coverage` distinguishes missing stock reports from reports with no copies.
@@ -20,11 +20,12 @@ Open `GET /api/cards/{cardKey}` from a [suggestion](suggest.md). Choose a printi
 Preconditions:
 
 - Run `$V web prod`. Use Bash and jq. Keep the same search area on both routes.
-- Use Lightning Bolt with at least two shown printings. Both routes read Postgres and return `Cache-Control: no-store`.
+- Use Lightning Bolt with stock in the area and at least two shown printings. Both routes read Postgres and return `Cache-Control: no-store`.
 
 ### Page and switch
 
 ```sh
+set -eo pipefail
 BASE=$($V doctor | awk '/^prod site / {print $3}')
 AREA='place=36.154,-95.9928&miles=30'
 KEY=$($V run choose -- curl -qfsS "$BASE/api/suggest?q=lightnig%20bolt" |
@@ -33,21 +34,23 @@ CARD="$BASE/api/cards/$KEY"
 first=$($V run first -- curl -qfsS "$CARD?$AREA&pageSize=1")
 ID=$(jq -er '.printing.scryfallId' <<<"$first")
 CURSOR=$(jq -er .nextCursor <<<"$first")
+jq -e --arg id "$ID" '
+  .printings[0].scryfallId == $id and .nextCursor == $id and (.shops | length > 0)
+' <<<"$first"
 second=$($V run second -- curl -qfsS "$CARD?$AREA&pageSize=1&printing=$ID&cursor=$CURSOR")
 NEXT=$(jq -er '.printings[0].scryfallId' <<<"$second")
+jq -e --arg id "$ID" '.printing.scryfallId == $id and .printings[0].scryfallId != $id' <<<"$second"
 byCard=$($V run select -- curl -qfsS "$CARD?$AREA&printing=$NEXT")
 byId=$($V run printing -- curl -qfsS "$BASE/api/printings/$NEXT?$AREA")
 diff <(jq -S . <<<"$byCard") <(jq -S . <<<"$byId")
-pictured=$($V run pictured -- curl -qfsS "$BASE/api/search?q=Lightning%20Bolt&$AREA" |
-  jq -er --arg key "$KEY" '.cards[] | select(.cardKey==$key) | .printing.scryfallId')
-[[ $ID == "$pictured" ]] && jq -e '.shops | length > 0' <<<"$first"
+jq -e --arg key "$KEY" --arg next "$NEXT" '.card.cardKey == $key and .printing.scryfallId == $next' <<<"$byId"
 FACES='[.faces[] | .image.urls.grid]'
 $V run shared -- curl -qfsS "$BASE/api/printings/18303862-4726-4136-814f-157aa7006579?$AREA" | jq -c "$FACES"
 ```
 
-`ID` is the default printing. With stock in the area it equals the unfiltered search's picture and has at least one shop. Fire // Ice gives the same picture URL for both faces. A printing of Delver of Secrets gives two. Check the [default printing tests](../../../../test/card-default-printing.test.ts) for unknown stock, no stock and stock that changes.
+`ID` is the default printing. Plain search skips extras, so it can picture another printing or omit the card. Fire // Ice gives the same picture URL for both faces. A printing of Delver of Secrets gives two. Check the [default printing tests](../../../../test/card-default-printing.test.ts) for unknown stock, no stock and stock that changes.
 
-Expect `ID` to equal the cursor. Page two keeps `ID` selected while its one summary gives a different ID. Both ways of selecting `NEXT` must return that printing, the same card key, faces, stock and market prices. Compare the summary's `shopCount` with the length of `byId.shops`. If a shop just opened or closed, repeat both requests.
+Compare the summary's `shopCount` with the length of `byId.shops`. If a shop just opened or closed, repeat both requests.
 
 ### Recover a selection
 

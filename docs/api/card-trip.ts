@@ -122,8 +122,7 @@ export async function cardTrip(site: string, shop: string, build: string, filter
     coverage: page.coverage,
     warnings: results.warnings,
   };
-  // The quoted price came from the search that pictured the lost printing. With
-  // unique:prints or unique:art it covers that printing alone, so it can't be reused.
+  // The original quote may not apply to the replacement.
   if (next) return { ...details, step: "replaced" };
   const other = page.printings.find((p) => p.scryfallId !== picture)?.scryfallId;
   if (other) {
