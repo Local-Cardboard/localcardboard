@@ -4,7 +4,7 @@ Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even 
 
 | GET request | Selected printing |
 | --- | --- |
-| `/api/cards/{cardKey}` | The [default printing](README.md#choose-the-printing-to-open): one a counted shop has in stock, when there is one |
+| `/api/cards/{cardKey}` | The [default printing](README.md#choose-the-printing-to-open) |
 | `/api/cards/{cardKey}?printing={scryfallId}` | That printing of this card, even if it falls outside the current page |
 | `/api/printings/{printingId}` | The printing with this Scryfall ID, together with its card |
 
@@ -18,7 +18,7 @@ With no matches, `total` is zero and `lastPage` is 1. Show any warnings and spel
 
 ## Try the client
 
-Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. Run it from that copy's checkout, so `.next/BUILD_ID` names the copy's build. **The client requests one counted visit and stops at the redirect.** It first asks the site for that build's manifest and stops if the site does not serve it. Each production build gets a new ID, so the shared development site cannot pass. Check the new `shop_click` row and look for `clickLost` in the request log to confirm the visit was recorded.
+Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. Run it from that copy's checkout, so `.next/BUILD_ID` names the copy's build. **The client requests one counted visit and stops at the redirect.** It first asks the site for that build's manifest and stops if the site does not serve it. Each production build gets a new ID, so the shared development site cannot pass. [Verify the redirect and recorded click](../agents/journeys.md#follow-a-shop-link) without repeating the visit.
 
 ```sh
 node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat .next/BUILD_ID)"
@@ -28,13 +28,11 @@ The [example](card-trip.ts) runs on its own. Its only import is [contract.ts](co
 
 The client chooses Lightning Bolt for `lightnig bolt`. It opens the card by the suggestion's key with no printing. `opened` is the default printing, `openedAt` its shops and `pictures` one resolved picture URL per face. It then uses the key to find the search result. It opens the picture, switches to another printing if possible and checks the original shop price. It opens the first matching printing to read that shop's name, whether it is open now and its stock. The picture's shops can be different.
 
-The example keeps the exact request and makes [at most one extra attempt](README.md#wait-and-resend) per request, whatever the reason. A resend after a broken connection and a resend after a wait never follow each other. For reads, it waits and resends once when a refusal gives a `retryAfterSeconds` of five or less. It sends only pasted lists for deck checks. It resends a list once only if a `busy` reply asks for a wait of five seconds or less. It waits the full time first. If the connection breaks, it can repeat any read, including a printing switch or a check of the exact copy behind a price. It never resends a deck after a lost reply or repeats a shop visit. A change in price still stops the trip.
+The client keeps the original quote on a [retry](README.md#wait-and-resend). It submits only pasted lists and never repeats a shop visit.
 
-The pictured printing can leave the card between the search and the next request. The card route then answers `printing-unavailable`. The example has no player to ask, so it opens the first printing that reply lists and names the missing one as `gone`. It then stops at `step: "replaced"`, before the price check and the visit. The quoted price came from the search that pictured the lost printing. With `unique:prints` or `unique:art` that price covers the lost printing alone. In the web app, say that the printing is gone and let the player choose. Search again before quoting a price.
+If the picture request returns `printing-unavailable`, the example opens the first alternative and stops at `step: "replaced"` before checking the price or visiting the shop. Never carry the [original quote](#open-a-picture-or-a-shop-price) over to a replacement.
 
-For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. The deck's exact mode fixes the printing. The client checks each deck line against the offer because another finish, condition or language can have the same price. It also checks the count, the price per copy and `pricedSubtotal: "37.10"`. Only then does it request the first match's `goPath`, resolved against the API's origin and otherwise unchanged. That link names the **matched printing**. Expect `step: "visit"`, `status: 302` and a `location`.
-
-In a browser, make the shop visit a normal link. [Resolve the match's `goPath`](README.md#follow-a-shop-link) against the reply's URL and use the result as the link’s `href`. Let the player follow it. Fetching it first can count an extra visit.
+For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. It checks each line's printing, finish, condition, language and price against the offer. It also checks the count and `pricedSubtotal: "37.10"`. Only then does it request the [first match's `goPath`](README.md#follow-a-shop-link). Expect `step: "visit"`, `status: 302` and the shop's website in `location`.
 
 When several printings tie, the example asks for two copies of the first one. One copy of each of two printings cannot fill that exact request. Show the tied options so the player can choose.
 
@@ -44,9 +42,9 @@ When several printings tie, the example asks for two copies of the first one. On
 | `step: "search"`, `refusal: "busy"`, `retryAfterSeconds: 1` | Keep the search. The one automatic extra attempt met a full line. Wait at least one second before trying again. |
 | `step: "no-match"` | This response had no match for the card and shop together. Check the search results, warnings and [coverage](#find-copies-of-the-selected-printing) before describing what the shop has. |
 | `step: "unpriced"` | Show stock without a price link. |
-| `step: "replaced"` with `gone` | The pictured printing left the card. `picture` is the printing opened in its place. Say so, then search again for a current price. |
+| `step: "replaced"` with `gone` | `gone` names the missing printing and `picture` the one the example opened. In the web app, explain what disappeared, let the player choose and search again before quoting a price. |
 | `step: "picture"`, `refusal: "printing-unavailable"` | The replacement left the card too. Show the other printings and wait for a choice. |
-| `step: "price"` with a changed or unavailable offer | Show the [new price or withdrawal](#open-a-picture-or-a-shop-price). |
+| `step: "price"` with a changed or unavailable offer | [Ask for confirmation or refresh search](#open-a-picture-or-a-shop-price). |
 | `step: "deck"`, `refusal: "busy"`, `retryAfterSeconds: 1` | Keep the list. The automatic retry also met a full line. Wait at least one second before trying again. |
 | `step: "deck"`, `refusal: "unavailable"` | Keep the list and stop automatic retries. On a local copy, check the [deck client setting](../agents/server.md#per-client-deck-check-limit). |
 | `step: "deck"` with a different cover, or `step: "refresh"` | Check current stock before making a visit. |
@@ -55,7 +53,7 @@ When several printings tie, the example asks for two copies of the first one. On
 
 Each success includes `card`, the selected `printing`, its ordered `faces`, a page of `printings` and `nextCursor`. The page includes the selected printing only at its normal position. Use each summary's `scryfallId` to open that printing. Art variants and languages can have different IDs even when set and collector number agree.
 
-Printings a counted shop has in stock come first. Within each group the page follows [the representative printing order](../../src/db/search/representative.ts) without search filters. Released printings come first. Then prefer English, a traditional treatment and the latest release date. Set code, collector number and finally Scryfall ID settle ties. The first printing in this order is the [default printing](README.md#choose-the-printing-to-open). A filtered search can picture another one. To keep the picture the player saw, send its ID.
+Printings a counted shop has in stock come first. Within each group the page follows [the representative printing order](../../src/db/search/representative.ts) without search filters. Released printings come first. Then prefer English, a traditional treatment and the latest release date. Set code, collector number and finally Scryfall ID settle ties.
 
 Both routes accept `pageSize` from 1 to 48, with 24 by default. Use decimal digits without a leading zero. To continue, keep the same URL and selection and set `cursor` to the previous `nextCursor`. Stop at `null`. The cursor is the last shown ID on the page. A new request sees current records, so a change in stock can [move a printing across the cursor](README.md#page-through-results). Restart without a cursor after a catalogue change or a new release if you need the full list again.
 
@@ -84,7 +82,7 @@ On success, `shops` lists only counted shops reporting copies of `printing.scryf
 
 Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is [decimal USD text](README.md#money) per copy or `null` for no quoted price. The deck check uses the same text. For two copies at `"1.23"`, `pricedSubtotal` is `"2.46"`. A made-up development line carries [`madeUp: true`](README.md#made-up-stock-in-development).
 
-For a player click, [resolve the shop's `goPath`](README.md#follow-a-shop-link) against the reply's URL and change nothing else. It already names this page and the selected printing. The shop link checks the current listing. Refresh the shops on a 404. For a price click, use the [matching copy's link](README.md#follow-a-shop-link) instead.
+For a visit from this printing, use the [shop's `goPath`](README.md#follow-a-shop-link).
 
 ## Open a picture or a shop price
 
@@ -98,19 +96,21 @@ For a picture click, open the card with `printing` set to the result's `printing
 
 When `lowestShopPrice` is `null`, the shop gave no matching price. Don't make a price link or use zero. Only the card route accepts a price selection. It requires `printing`, even for a search grouped by card.
 
-The picture, `shops` and page of alternatives stay the same. A price request adds `offer`, a `ShopOffer` in the [contract](contract.ts). Show its search warnings. The server checks the current stock lines at that counted shop against the original filters. One copy must meet all the conditions of an AND. For example, a cheap nonfoil and a costly foil cannot satisfy `is:foil shopprice<10`.
+The price request adds `offer`, a `ShopOffer` in the [contract](contract.ts). The picture and `shops` still describe the selected printing. Show the offer's search warnings. The server checks current stock at the chosen shop against the original area and filters. One copy must meet all the conditions of an AND. For example, a cheap nonfoil and a costly foil cannot satisfy `is:foil shopprice<10`.
+
+By default, a shop's lowest price can come from another printing of the same card. With `unique:prints`, only the pictured printing qualifies.
+
+With `unique:art`, search groups printings by artwork, even across cards. Printings without illustration IDs form one group. The quote can come from any matching card in the group. The card route checks only the requested card within that group, so the offer can be `changed` or `unavailable` even with unchanged stock.
 
 | `offer.status` | What to show |
 | --- | --- |
 | `unchanged` | The current lowest matching shop price equals `previousPrice`. Show all copies tied at `currentPrice`. |
 | `changed` | Show both amounts and ask the player to confirm the new price before choosing a copy. |
-| `unavailable` | No priced match remains. `currentPrice` is `null` and `matches` is empty. Refresh search. The shop may have left the area or stopped quoting a price. |
+| `unavailable` | No priced copy qualifies. `currentPrice` is `null` and `matches` is empty. Refresh search. The shop may have left the area or stopped quoting a price. |
 
 The old amount never filters stock. A new, cheaper copy can win. An equal amount proves nothing about which printing, finish or condition the shop offered earlier. Search has no historical stock line ID.
 
-With `unique:prints`, only the displayed printing qualifies. With `unique:art`, matches must share its artwork. Search can group different cards with the same artwork, including cards without art. That group's price may come from a different card. The card route keeps only the requested card, so the price can differ or be unavailable even on unchanged data.
-
-Each match names a printing, even off the current page. Ties follow the search's printing preference, then Scryfall ID, finish, condition and language. Open `/api/printings/{match.scryfallId}` with the same area to check its market prices and local stock. For a visit, use that match's own `goPath`. It records the match's printing, not the picture's.
+Each match names a printing, even off the current page. Ties follow the search's printing preference, then Scryfall ID, finish, condition and language. Open `/api/printings/{match.scryfallId}` with the same area to check its market prices and local stock. For a visit, use [the chosen match's `goPath`](README.md#follow-a-shop-link).
 
 ## Recover from an error
 
