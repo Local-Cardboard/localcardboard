@@ -4,10 +4,16 @@ Start with the [player journey](journeys.md) and its endpoint tests. Then run th
 
 ## Running tests
 
-- Stage new guides and link targets so the guide check can see them. Check the instructions against what players see.
-- `TEST_DATABASE=pglite` runs on PGlite instead of local Postgres, needs about 10.5 GB of RAM for a full run, and takes about four times as long.
-- Two runs at once in one checkout need a throwaway `DATABASE_URL` each.
+A nonempty `DATABASE_URL` takes precedence over `TEST_DATABASE=pglite`. To use PGlite, clear the URL for this run only.
+
+```sh
+DATABASE_URL= TEST_DATABASE=pglite npm test
+```
+
+- For Postgres, point `DATABASE_URL` at a dedicated throwaway database. Use a different base for each concurrent run. The runner keeps the explicit base, but setup and teardown can drop any database named `<base>_w<number>`, including the `_w0` template.
+- While holding the local Postgres lock, setup also drops stale `lcb_test_` databases owned by the current role. It protects the running base, this clone’s listed worktrees and their workers. Another clone’s databases can look stale because `git worktree list` omits that clone.
 - The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
+- Stage new guides and link targets so the guide check can see them. Check the instructions against what players see.
 
 ## Writing and debugging tests
 
