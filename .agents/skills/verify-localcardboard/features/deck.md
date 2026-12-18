@@ -1,87 +1,128 @@
 # Deck check
 
-A player checks which shops have the cards in their deck, how many copies each shop has and what those copies cost.
+A player compares nearby shops by copies covered and cost, then opens a shop link for a printing.
 
 ## Sub-features
 
-- `deck-paste` reads a pasted deck list, by name or by set code and collector number, with a sideboard.
-- `deck-saved` reads a saved Moxfield deck file and leaves the maybeboard out unless asked.
-- `deck-link` reads a public or unlisted deck from its Moxfield link, with `--link` or as `link` in the body of `/api/deck`, and checks it as its deck list.
-- `deck-include` counts optional boards with `--include`.
-- `deck-exact` counts only the exact printings a list names, with `--mode exact`.
-- `deck-area` limits the counted shops to a search area and shows their distance.
-- `deck-lines` lists, under each shop, the stock lines it took for each entry and each line's last updated time, with `--lines`.
-- `deck-not-found` lists an entry it can't find, and still checks the rest.
-- `deck-no-stock-yet` says of a counted shop with no stock arrival on record that we do not have its stock yet, and counts it in no "cover none" line (decision 162).
-- `deck-refused` refuses a wrong flag, with one `deck:` line and exit 1.
-- `deck-route` answers a pasted deck list posted as JSON to `/api/deck`, with the search area in the body and `Cache-Control: no-store`.
-- `deck-route-repeat` shares identical posts on one site process during a check and for up to two seconds after the answer (decision 171).
-- `deck-route-refused` refuses a body over 200,000 bytes with 413, and a wrong body or any query string with 400.
-- `deck-route-left` logs a post whose player left before sending the whole body as 499, not 500, and prints no error.
-- `deck-route-busy` answers `busy` with 503 at once while four deck checks run or wait, before it reads the body, with `Retry-After: 1` and `no-store` (decision 164).
-- `deck-route-client` limits a tunnel client to two checks at once (decision 166). Other clients can use the two remaining places.
-- `deck-route-link-refused` answers a body with both `list` and `link`, or neither, with 400. A list or link the player wrote that can't be read gets 200 with `ok: false` and `unreadable-list` or `unreadable-link`. A private or missing deck gets 404. Moxfield busy, paused or no `MOXFIELD_USER_AGENT` gets 503, with `Retry-After` when the pause has an end. Any other Moxfield trouble gets 502. Each holds the plain reason and `no-store`.
+- `deck-paste` reads names and printings across boards.
+- `deck-saved` reads Moxfield JSON without contacting Moxfield.
+- `deck-link` reads a public or unlisted deck on explicit submission.
+- `deck-include` adds optional boards.
+- `deck-exact` counts only the named printings.
+- `deck-area` limits shops by distance and breaks coverage ties by distance, then slug.
+- `deck-lines` shows the stock lines taken and when each arrived.
+- `deck-not-found` keeps unmatched cards visible.
+- `deck-no-stock-yet` separates a missing stock report from covering none (decision 162).
+- `deck-refused` exits 1 for invalid flags.
+- `deck-route` checks a JSON post and answers with `Cache-Control: no-store`.
+- `deck-route-repeat` shares identical posts on one process (decision 171).
+- `deck-route-refused` rejects bad requests (400) and bodies over 200,000 bytes (413).
+- `deck-route-left` logs an interrupted upload as 499.
+- `deck-route-busy` returns 503 before reading the body when four checks are running or waiting (decision 164).
+- `deck-route-client` limits a tunnel client to two checks at once (decision 166).
+- `deck-route-link-refused` gives a [reason](../../../../docs/api/README.md#read-a-reply) and lets the player paste instead.
 
 ## How to get to it (user POV)
 
-- Run `npm run deck -- --paste <file>`, or `--paste -` to read the list from stdin.
-- Run `npm run deck -- --saved <Moxfield deck JSON file>`.
-- A deck from its Moxfield link is for Ronny only. Agents give no command a deck link and send Moxfield no requests ([data sources](../../../../docs/agents/data-sources.md#moxfield)). To check link reading, use the saved deck above, the Two inputs and Link with no user-agent steps below, and `npm test -- test/moxfield-read-deck.test.ts test/deck-endpoint.test.ts test/deck-check.test.ts`. The tests answer a made-up link from a stand-in on this machine.
-- Add `--include maybe,tokens,planes,schemes`, `--mode exact`, `--place <latitude>,<longitude> --miles <n>`, or `--lines`.
-- Post `{"list": "<pasted deck list>"}` to `/api/deck` on the production site, with the optional `"mode": "exact"`, `"include": ["maybe"]` and `"area": {"place": {"lat": 36.154, "lng": -95.9928}, "miles": 10}`. A body with `{"link": "<Moxfield deck link>"}` in place of `list` checks a deck from its link. Only Ronny posts a real link, in the Moxfield link step.
+Run `npm run deck -- --paste <file>` (use `-` for stdin) or `npm run deck -- --saved <file>`. For [POST /api/deck](../../../../docs/api/README.md#check-a-pasted-deck-list), keep the list and area in the JSON body. A query string gets 400 and can already be in a proxy log.
+
+**Agents** use synthetic lists, the saved fixture and local stand-ins only. Never contact [Moxfield](../../../../docs/agents/data-sources.md#moxfield), ask for a deck link or handle one. Give no command a link, even a dummy one.
 
 ## Driving it with lcb-verify
 
 Preconditions:
 
-- `$V doctor` exits 0, with stock lines above 0 and 16 shops.
-- The deck check reads Postgres only. Its evidence files show `sent 0 replies` on a run with the daemon.
+- Run [tests](../../../../docs/agents/testing.md) outside `$V`. They reset tables.
+- Use `$V launch --web`, then `$V web prod`. The dev site logs addresses. Expect `$V doctor` to exit 0 with cards, Tulsa shops and made-up stock. Deck checks use Postgres directly (zero daemon replies).
 
-- **Pasted list.** Run `$V run deck-paste -- sh -c 'printf "4 Lightning Bolt\n1 Sol Ring\n2 Counterspell (DMR) 45\n1 Not A Real Card Name\n\nSideboard\n1 Pyroblast\n" | npm run -s deck -- --paste -'`. Expect exit 0, `Counted: 9 copies in 5 entries`, `  4 Lightning Bolt: by name`, `  2 Counterspell (DMR 45): by set and number, as dmr 45 <Scryfall ID>`, `  1 Not A Real Card Name: not found`, `sideboard: 1 copy in 1 entry`, a `Found: <n> of 9 copies` line, and `Shops, most copies covered first:` with one line per shop, such as `  trade-routes-tulsa: <n> of 9 copies, $<total>`.
-- **Short copies.** In the same output, a shop that lacks a card has a `    short:` line under it, such as `    short: 1 Pyroblast`.
-- **Saved Moxfield deck.** Run `$V run deck-saved -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json`. Expect `Fixture Test Deck (commander, unlisted)`, `Counted: 18 copies in 17 entries`, `Not counted: maybe, 1 copy; add --include maybe`, and `Found: 18 of 18 copies`.
-- **Optional board.** Run `$V run deck-maybe -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include maybe`. Expect `Counted: 19 copies in 18 entries`, `maybe: 1 copy in 1 entry` and `Found: 19 of 19 copies`.
-- **Exact printings.** Run `$V run deck-exact -- sh -c 'printf "2 Counterspell (DMR) 45\n4 Lightning Bolt\n" | npm run -s deck -- --paste - --mode exact'`. Expect `Exact printings only: 4 copies name no printing we hold.`, because the Lightning Bolt entry names no printing.
-- **Search area.** Run `$V run deck-area -- sh -c 'printf "4 Lightning Bolt\n1 Sol Ring\n" | npm run -s deck -- --paste - --place 36.154,-95.9928 --miles 10'`. Expect each shop line to end with a distance such as `3.8 mi`, at most `10.0 mi`, nearest first among shops that cover the same number of copies.
-- **Stock lines taken.** Run `$V run deck-lines -- sh -c 'printf "4 Lightning Bolt\n" | npm run -s deck -- --paste - --lines'`. Expect under each shop line a `    4 Lightning Bolt` line, then one line per stock line taken, cheapest first, such as `      2 of m11 149, nonfoil, near_mint, en, $1.25 each, last updated 2026-12-10T08:00:00.000Z`, or `no shop price` in place of the price. The copies under a shop add up to the copies it covers. Check one shop's lines against `$V sql bolt-lines "SELECT p.set_code, p.collector_number, l.finish, l.condition, l.lang, l.quantity, l.shop_price, l.updated_at AT TIME ZONE 'UTC' AS last_updated FROM stock_line l JOIN card_printing p USING (scryfall_id) JOIN shop s ON s.id = l.shop_id WHERE s.slug = '<shop>' AND p.name = 'Lightning Bolt' AND l.in_stock ORDER BY l.shop_price NULLS LAST"`. Each line's time is the UTC `last_updated` there. Run `$V run restock -- npm run -s dev-stock` and list again. Every time moves to the new stock's. No snapshot is needed: the deck check reads Postgres.
-- **No stock yet.** Take trade-routes-tulsa's stock away as the shops feature's No stock yet step does, then run `$V run deck-no-stock-yet -- sh -c 'printf "1 Abhorrent Oculus\n" | npm run -s deck -- --paste -'`. Expect `  trade-routes-tulsa: we do not have its stock yet` after the shops that cover the copy, then `  <n> more counted shops cover none`. Put the stock back with `$V run restock -- npm run -s dev-stock` and run the deck again. Expect no line for trade-routes-tulsa and `<n + 1> more counted shops cover none`. On Dec 10, 2026 that was 12, then 13.
-- **Deck route.** Needs `$V launch --web`, then `$V web prod`. Save the pasted list as `<run folder>/deck.txt` and build the body: `jq -Rs '{list: ., area: {place: {lat: 36.154, lng: -95.9928}, miles: 10}}' <run folder>/deck.txt > <run folder>/deck-body.json`. Run `$V run deck-route -- curl -s -i --data-binary @<run folder>/deck-body.json -H 'content-type: application/json' 'http://127.0.0.1:<port>/api/deck'`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store`, and a body with `ok: true`, `entries` (each `entry` and its `card`), `notCounted`, `leftOut`, `exactShortfall`, `shops` and `shopsLeftOut`. Each shop has its `shop` with `noStockYet`, `covered`, `pricedSubtotal` as decimal dollars such as `"12.50"`, a `goPath` ending `&from=deck`, and `needs`, each pointing at its entry by place in `entries`, with the `lines` taken. Each line has its `language`, its `shopPrice` as decimal dollars or `null`, a `goPath` that names its printing, `madeUp: true` on made-up stock, and its `lastUpdated` time, such as `"2026-12-10T08:00:00.000Z"`, the same time `--lines` prints. Compare with `$V run deck-route-command -- npm run -s deck -- --paste <run folder>/deck.txt --place 36.154,-95.9928 --miles 10`: the same shops, copies covered and totals.
-- **Repeated posts.** On the quiet production build from Deck route, wait three seconds. Run `for i in 1 2 3; do curl -qfsS -o /dev/null -w '%{http_code}\n' -H 'content-type: application/json' --data-binary @<run folder>/deck-body.json http://127.0.0.1:<port>/api/deck; done`. Expect three 200s. Check `grep '"route":"/api/deck"' <run folder>/web.log | tail -3`. Only the last two lines should have `"repeat":true`. This shows reuse on one process. It cannot count database checks or reproduce a browser reset through Cloudflare.
-- **Exact request.** Run `$V run deck-route-exact -- curl -qfsS -H 'content-type: application/json' --data '{"list":"4 Lightning Bolt\n1 Sol Ring\n2 Counterspell (DMR) 45","mode":"exact","include":["maybe"]}' http://127.0.0.1:<port>/api/deck`. Expect `exactShortfall: 5` for the copies without a printing. The [card trip](card-trip.md) checks an exact subtotal against a quoted shop price.
-- **Two inputs.** Run `$V run deck-both -- curl -qsSi -H 'content-type: application/json' --data '{"list":"1 Forest","link":"https://moxfield.com/decks/abc123abc123"}' http://127.0.0.1:<port>/api/deck`. Expect 400, `bad-request` and `no-store`. No Moxfield call is needed. Then post `{"list":"1 Shock\u0000"}`, a list holding a NUL character. Expect 200, `ok: false` and `unreadable-list`: the player's own text can't be read, so the [status](../../../../docs/api/README.md#read-a-reply) is 200. Post `{"list":"???"}`. Expect 200 and `ok: true`, with `line 1` in `leftOut` as an `unparsed-line`: a line that can't be read is left out, never refused.
-- **Deck route refusals.** Build a 3.9 MB body: `head -c 3900000 /dev/zero | tr '\0' 'a' | jq -Rs '{list: .}' > <run folder>/big.json`, and post it the same way. Expect `HTTP/1.1 413 Payload Too Large` and `cache-control: no-store`. Post the deck body to `/api/deck?miles=10`. Expect `HTTP/1.1 400 Bad Request`.
-- **Player leaves mid-upload.** Send part of a body, then drop the connection: `node -e 'const r=require("http").request({port:<port>,path:"/api/deck",method:"POST",headers:{"content-type":"application/json","transfer-encoding":"chunked"}});r.on("error",e=>console.log(e.code));r.write("{\"list\":\""+"a".repeat(50000));setTimeout(()=>r.destroy(),300)'`. Expect `ECONNRESET`. `tail -2 <run folder>/web.log` shows the post's line with `"status":499`, and no `Error: aborted` after it.
-- **Nothing of the deck in the log.** `grep -c '"route":"/api/deck"' <run folder>/web.log` counts one line per post. `grep -c '<a card name from the list>' <run folder>/web.log` and `grep -c 36.154 <run folder>/web.log` print 0.
-- **Deck route flood.** Build the body from the 65-entry list: `jq -Rs '{list: ., area: {place: {lat: 36.154, lng: -95.9928}, miles: 10}}' src/tools/bench/deck-65.txt > <run folder>/deck-65-body.json`. Save this loop as `<run folder>/flood.sh`. The loop adds different JSON whitespace for each worker and post so each needs its own check. After a 503 it waits one second.
+### Agent checks
 
-  ```sh
-  end=$(( $(date +%s) + 20 ))
-  n=0
-  while [ "$(date +%s)" -lt "$end" ]; do
-    n=$((n + 1))
-    line=$({ cat <run folder>/deck-65-body.json; printf '%*s\t%*s' "$1" '' "$n" ''; } |
-      curl -s -o /dev/null -w '%{http_code} %{time_total}' --data-binary @- -H 'content-type: application/json' http://127.0.0.1:<port>/api/deck)
-    echo "$line"
-    case "$line" in 503*) sleep 1 ;; esac
-  done
-  ```
+```sh
+DATABASE_URL= TEST_DATABASE=pglite npm test -- test/moxfield-read-deck.test.ts \
+  test/deck-endpoint.test.ts test/deck-check.test.ts test/deck-read-paste.test.ts test/deck-cover.test.ts
+```
 
-  Run 50 at once: `$V run deck-flood -- sh -c 'seq 50 | xargs -P 50 -n 1 sh <run folder>/flood.sh'`. Beside it, send one post a second for 20 s with a separate worker number and the same loop. Add a one-second wait after a 200 too. Expect every line to start with `200` or `503` and none to take 5 s or more. Expect each single post to get `200` within 1 s or `503` within 50 ms. The pool runs two checks at a time. Two more can wait (decision 164). In `web.log` a busy answer has `"status":503`, `"late":false` and an `"ms"` of a few at most (0 to 3 on Dec 11, 2026). A check past its time limit has `"late":true`. During the flood, post the body with `curl -s -i` until one gets `HTTP/1.1 503 Service Unavailable`. Expect `cache-control: no-store`, `retry-after: 1` and `"refusal":"busy"`.
-- **Shop link during the deck flood.** Deck checks read through a pool of their own, so the flood must not slow the shop link (decision 164). Run `$V sql clicks "SELECT count(*) FROM shop_click"` before the flood. While the flood runs, follow a shop link once a second for 20 s: `$V run go-in-flood -- sh -c 'for i in $(seq 20); do curl -qs -o /dev/null -w "%{http_code} %{time_total}\n" -A "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0" "http://127.0.0.1:<port>/api/go?shop=board-wipe-owasso&from=deck"; sleep 1; done'`. Expect 20 lines that start with `302` and take under 1 s. Run the count again. Expect it up by 20. `grep -c clickLost <run folder>/web.log` prints 0: a click the site could not store is logged with `"clickLost":true`.
-- **Two clients on a local copy.** Run `$V web start prod LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel`. Repeat the deck route post with no extra header. Expect `503` and `"refusal":"unavailable"`. Add `-H 'CF-Connecting-IP: 192.0.2.1'` to the flood script. Send a separate post with `-H 'CF-Connecting-IP: 192.0.2.2'` during the flood. The first client should see some `503 busy` replies. The second should get a deck answer. Check that neither address appears in `web.log`. Run `$V web start prod` to clear the override. This checks the app only. It cannot check the real tunnel.
-- **Link with no user-agent.** Run `$V web start prod MOXFIELD_USER_AGENT=` to clear the setting for this check. Read the port again. Run `$V run deck-link-unset -- curl -s -i --data-binary '{"link":"https://moxfield.com/decks/abc123abc123"}' -H 'content-type: application/json' 'http://127.0.0.1:<port>/api/deck'`. Expect `HTTP/1.1 503 Service Unavailable`, `cache-control: no-store` and `"refusal":"unconfigured"`. For the command, run `$V run cli-link-unset -- env MOXFIELD_USER_AGENT= ./node_modules/.bin/tsx src/lib/deck/command.ts --link https://moxfield.com/decks/abc123abc123`. Expect exit 1 and `MOXFIELD_USER_AGENT is not set`. Both checks use a dummy ID. Nothing is sent to Moxfield. On a fresh run `$V sql pace "SELECT count(*) FROM moxfield_pace"` prints 0. `grep -c '"route":"/api/deck"' <run folder>/web.log` counts the post, and `grep -ci moxfield <run folder>/web.log` and `grep -c abc123 <run folder>/web.log` print 0. A deck ID is 10 to 40 letters, digits, `-` or `_`, so `moxfield.com/decks/abc123` gets 200 with `ok: false` and `"refusal":"unreadable-link"` before the user-agent is read.
-- **Moxfield link, for Ronny only.** Ronny runs this step by hand. An agent never runs it, never asks for the link and never holds it. It sends three real calls to Moxfield, so it runs once. A 429 or 403 pauses every link for 15 minutes. A longer `Retry-After` extends a 429 pause. Upstream `trouble` pauses links for 30 seconds. During a pause expect 503 `paused` with `Retry-After`. Export `MOXFIELD_USER_AGENT` and a public deck's link as `LINK` in the shell first, so no file holds either. Run `$V launch --web`, `$V web prod`, then `$V web start prod MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT"`, which keeps the value out of its output. Send links from the shell, never through `$V run`: its evidence file keeps each command and its output. Run `jq -n --arg link "$LINK" '{link: $link}' | curl -s -w '\n%{http_code}\n' --data-binary @- -H 'content-type: application/json' 'http://127.0.0.1:<port>/api/deck'`. Expect `200` with shops, and the same shops, copies covered and totals as that deck's list posted as `list`. Send the link of a deck that does not exist the same way. Expect `404` with `"refusal":"not-found-or-private"` and a plain reason. Run `vars=$($V env) && eval "$vars" && ./node_modules/.bin/tsx src/lib/deck/command.ts --link "$LINK"`, not `npm` or `npx`: they keep each command's arguments in `~/.npm/_logs`. Expect the same shops. `$V sql pace "SELECT blocked_until, last_reason FROM moxfield_pace"` shows no pause. From the shell, `grep -rl "${LINK##*/}" <run folder>` lists no file: neither `web.log` nor the evidence holds the deck ID. Write down only the statuses and whether the shops match.
-- **Wrong flags.** Run `$V run deck-include-wrong -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include nope`. Expect exit 1 and `deck: --include takes maybe, tokens, planes, schemes, not "nope"`. Run `$V run deck-no-deck -- npm run -s deck`. Expect exit 1 and `deck: --saved, --paste or --link names the deck to read`.
+The [local stand-in](../../../../test/moxfield-stand-in.ts) lets the tests cover link failures, pauses, conflicting inputs and a missing user-agent. Use real Postgres for concurrent deliveries and [pool isolation](../../../../test/pools.test.ts).
+
+**Compare the same paste and area on the command line and the built site.**
+
+```sh
+RUN=$($V doctor | sed -n 's/^run folder //p')
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+LIST=$'4 Lightning Bolt\n2 Counterspell (DMR) 45\n1 Not A Real Card Name\n???\nSideboard\n1 Pyroblast'
+$V run deck-paste -- npm run -s deck -- --paste - --place 36.154,-95.9928 --miles 10 --lines <<<"$LIST"
+BODY=$(jq -Rs '{list: ., area: {place: {lat: 36.154, lng: -95.9928}, miles: 10}}' <<<"$LIST")
+$V run deck-route -- curl -qsSi -H 'Content-Type: application/json' --data-binary "$BODY" "$BASE/api/deck"
+```
+
+Expect 7 of 8 copies found, including the sideboard. Counterspell matches by set and number. The invented name stays unmatched. Line 4 goes in `leftOut`.
+
+Expect 200, `ok: true` and `no-store`. Compare coverage, priced subtotals and unpriced copies within 10 miles. The command groups shops covering none. Check `shopsLeftOut`, `noStockYet` and `mayHaveMore` before reporting a shortage.
+
+For one shop covering Lightning Bolt, check `madeUp: true`. Compare copies taken, shop prices and UTC `lastUpdated` against the command and stock rows.
+
+```sh
+$V sql bolt-lines "SELECT p.set_code, p.collector_number, l.finish, l.condition, l.lang,
+  l.quantity, l.shop_price, l.updated_at AT TIME ZONE 'UTC'
+  FROM stock_line l JOIN card_printing p USING (scryfall_id) JOIN shop s ON s.id=l.shop_id
+  WHERE s.slug='<shop>' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"
+```
+
+Use the line's unchanged `goPath` for the [shop visit](../../../../docs/agents/journeys.md#follow-a-shop-link). Expect one 302 and one click for page `deck` and that printing. Never follow the redirect. The [card trip](card-trip.md) compares an exact subtotal with a quoted shop price.
+
+**Check exact printings, the saved fixture and refusals.**
+
+```sh
+$V run deck-exact -- npm run -s deck -- --paste - --mode exact <<<"$LIST"
+$V run deck-saved -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include maybe
+$V run deck-route-refused -- curl -qsSi -H 'Content-Type: application/json' --data '{"list":"1 Shock\u0000"}' "$BASE/api/deck"
+$V run deck-refused -- npm run -s deck -- --paste - --include nope <<<"$LIST"
+```
+
+- Exact mode leaves five matched copies without a printing (Bolt and Pyroblast).
+- Expect all 19 fixture copies found with the maybeboard (18 by default).
+- A NUL rejects the whole list with 200, `ok: false` and `unreadable-list`.
+- The invalid board exits 1 with one `deck:` error.
+
+Check `$RUN/web.log` before restarting. Expect one line per post and no deck text, coordinates or digest.
+
+### For changes to stock, requests or load
+
+- **Changed stock.** During [No stock yet](shops.md), repeat the paste without the area. Expect a missing report. After `$V run restock -- npm run -s dev-stock`, check coverage and new line times against SQL. Refresh any daemon before searching.
+- **Repeated posts.** Wait three seconds after the last post or stock change. Post the identical `$BODY` twice within two seconds. Expect two 200s and `"repeat":true` only on the second log line. A browser reset through Cloudflare remains unverified.
+- **Interrupted upload.** Run `node -e 'const r=require("node:http").request(process.argv[1],{method:"POST"}); r.on("error",e=>console.log(e.code)); r.write(" ".repeat(50000)); setTimeout(()=>r.destroy(),300)' "$BASE/api/deck"`. Expect a client reset and 499 in `web.log` without a server error.
+- **Load.** For independent checks, post `src/tools/bench/deck-65.txt` as `list` concurrently with different JSON whitespace. The [mixed load probe](go.md#driving-it-with-lcb-verify) repeats one deck, so replies can be shared. Check for redirects under one second and no lost clicks. Separate fast 503 `busy` (`Retry-After: 1`, `late: false`) from timeouts (`late: true`). See [decision 166](../../../../docs/adr/0166-limit-concurrent-deck-checks-per-client.md) for tunnel checks and rollback.
+
+### Moxfield link, for Ronny only
+
+Run once by hand in a private shell with tracing off. Allow three real calls at most. Keep other callers idle. Moxfield bans our IP above one call per second. Never automate or retry a submission, even after a lost reply.
+
+**Stop on unexpected failure.** A 403 or 429 pauses all links for 15 minutes. A longer 429 `Retry-After` extends the pause. Upstream `trouble` (502) pauses links for 30 seconds. During a pause expect 503 `paused` with `Retry-After`. Respect the full pause across restarts and copies. Paste the list instead.
+
+Keep the secret, links and deck out of files, history and chat. Never use `$V run` for these submissions. It records commands and output. Never pass links to npm or npx. They save arguments in `~/.npm/_logs`.
+
+1. Enter the issued server secret with `read -rs MOXFIELD_USER_AGENT`. Run `$V web start prod MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT"`. Read `BASE` and `RUN` again from doctor. Check `$V sql pace "SELECT blocked_until, last_reason FROM moxfield_pace"` before and after. Expect no active pause.
+2. Use `read -rs LINK` for a public deck and `read -rs MISSING` for a missing one. Use links ending in the ID. Send the public link once. Expect 200 and the same shops, coverage and totals as the pasted list without an area. For that comparison, pipe the list from stdin through `jq -Rs '{list: .}'` to the same curl command. Send once with `"$MISSING"` replacing `"$LINK"`. Expect 404 `not-found-or-private` with a plain reason.
+
+   ```sh
+   printf '%s' "$LINK" | jq -Rs '{link: .}' | curl -qsSi -H 'Content-Type: application/json' --data-binary @- "$BASE/api/deck"
+   ```
+
+3. Check the public deck on the same copy with local `tsx`. Compare shops, coverage and totals.
+
+   ```sh
+   (vars=$($V env) && eval "$vars" && MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT" ./node_modules/.bin/tsx src/lib/deck/command.ts --link "$LINK")
+   ```
+
+Even on failure, check both deck IDs and the secret against the run folder, including `web.log` and evidence. Expect no filenames (grep exits 1). Record only statuses and whether results matched.
+
+```sh
+printf '%s\n' "${LINK##*/}" "${MISSING##*/}" "$MOXFIELD_USER_AGENT" | grep -rFl -f - "$RUN"
+unset LINK MISSING MOXFIELD_USER_AGENT
+$V cleanup
+```
 
 ## Gotchas
 
-- A pasted printing is written `(DMR) 45`, with the collector number after the bracket. `(dmr 45)` reads as part of the name and gives `not found`.
-- `--saved` reads a file that holds a Moxfield deck's JSON. It never calls Moxfield. `--link` and `link` call Moxfield with the issued user-agent, at most one call a second for the whole site ([data sources](../../../../docs/agents/data-sources.md)). The deck route checks both the site limit and any client limit before calling Moxfield. If either is full, it answers `busy`. The link holds no place while it waits. The route checks both limits again when the list arrives.
-- Never give `npm` or `npx` a deck link. They keep each command's arguments in `~/.npm/_logs`. `$V run` keeps each command in its evidence file.
-- The site logs no deck text, link, deck ID, place or digest. It holds the salted digest and reply in memory for up to two seconds after answering. The request log marks a shared answer with `repeat: true`.
-- `--parse-only` prints the counted entries without checking stock or opening the database.
-- Shops that cover the same number of copies are listed nearest first, then by slug. Without a search area, that is by slug.
-- Check `/api/deck` on the production site only. The dev site's own request log prints each address.
-- Time the deck route flood on a quiet machine. The site serves every request on one Node thread, which the flood keeps busy, so a busy answer waits behind the checks the site is finishing.
-- `/api/deck` takes only POST, and only its body. Clients send the place in the body, and the app's request log leaves it out. A place in the address gets 400, but by then a proxy log or browser history may already hold it.
-- `npm run dev-stock` makes up the stock. Shop prices and copies change when the run's database is rebuilt from a newer development database.
+- Paste `(DMR) 45`. The reader treats `(dmr 45)` as part of the name.
+- `--parse-only` skips stock checks. With `--paste` or `--saved` it skips the database too. `--link` still opens the database for pacing and can call Moxfield.
