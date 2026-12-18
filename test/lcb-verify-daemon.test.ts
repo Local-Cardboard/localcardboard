@@ -104,7 +104,7 @@ const LISTENERS = {
 };
 
 function daemonLeft() {
-  writeFileSync(copy.state, "MODE=clone\nHEAD=abcdef\nDAEMON_PID=2147483647\nSEARCH_VIA=daemon\n");
+  copy.writeState("MODE=clone\nHEAD=abcdef\nDAEMON_PID=2147483647\nSEARCH_VIA=daemon\n");
 }
 
 // A socket whose program was killed, so connecting to it is refused.

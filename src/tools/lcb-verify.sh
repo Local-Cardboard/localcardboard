@@ -36,7 +36,39 @@ db_exists() {
     die "couldn't ask Postgres whether $1 is there (psql's error is above)"
   [ "$found" = 1 ]
 }
-need_launch() { db_exists "$DB" || die "no database $DB: run 'lcb-verify.sh launch' first"; }
+
+# OIDs are local to a Postgres cluster. Keep the cluster, database and owner
+# together, even if launch stops before the copy is ready (MODE).
+DB_ID_SQL="SELECT system_identifier || ':' || oid || ':' || datdba
+  FROM pg_database, pg_control_system() WHERE datname = '$DB'"
+in_postgres() { psql -X -qAt -v ON_ERROR_STOP=1 -d postgres "$@"; }
+ownership_error() {
+  die "can't verify ownership of $DB. Check PGHOST, PGPORT and $STATE. Leaving the database and run files in place"
+}
+valid_db_id() { [[ "$DB_ID" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; }
+check_ownership() {
+  # Older runs have state but no DB_ID. A failed clone can leave an empty file.
+  if [ -z "$DB_ID" ] && [ ! -s "$STATE" ]; then return 1; fi
+  local saved=""
+  if [ -f "$STATE" ]; then
+    saved=$(sed -n '/^DB_ID=/p' "$STATE") || ownership_error
+  fi
+  valid_db_id && [ "$saved" = "DB_ID=$DB_ID" ] || ownership_error
+}
+our_database() {
+  DB_ID=$(in_postgres -c "$DB_ID_SQL") || ownership_error
+  check_ownership
+}
+drop_database() {
+  check_ownership || ownership_error
+  # Recheck on the connection that drops it, after stopping processes or a failed dump.
+  in_postgres -c "DO \$\$ BEGIN
+    IF ($DB_ID_SQL) IS DISTINCT FROM '$DB_ID' THEN RAISE EXCEPTION 'database ownership changed'; END IF;
+    END \$\$" -c "DROP DATABASE \"$DB\"" || die "couldn't drop $DB. Kept $RUN_DIR for recovery"
+  sed -i '/^DB_ID=/d' "$STATE"
+}
+
+need_launch() { our_database || die "no database $DB: run 'lcb-verify.sh launch' first"; }
 in_db() { psql -X -d "$DB" -v ON_ERROR_STOP=1 -At "$@"; }
 rows() {
   local count
@@ -150,20 +182,20 @@ served_since() {
   echo $((now - $1 - 1))
 }
 
-# createdb -T refuses while another session is connected to the source, and only
-# after Postgres itself has waited up to 5 seconds for it to leave: four tries wait
-# about 20 seconds in all.
-template_copy() {
-  local error
+# Read the identity on the connection that created the copy. A busy template
+# waits up to five seconds per attempt before we fall back to pg_dump.
+create_database() {
+  local template=${1:-template1} error="$RUN_DIR/create.log"
   for _ in 1 2 3 4; do
-    error=$(createdb -T "$SOURCE_DB" "$DB" 2>&1) && return
-    case $error in
-    *"is being accessed by other users"*) ;;
-    *)
-      say "$error" >&2
-      die "createdb couldn't copy $SOURCE_DB to $DB (its error is above)"
-      ;;
-    esac
+    if DB_ID=$(in_postgres -c "CREATE DATABASE \"$DB\" TEMPLATE \"${template//\"/\"\"}\"" -c "$DB_ID_SQL" 2>"$error"); then
+      valid_db_id || ownership_error
+      set_state DB_ID "$DB_ID" || ownership_error
+      return 0
+    fi
+    if [ $# = 0 ] || ! grep -q 'is being accessed by other users' "$error"; then
+      cat "$error" >&2
+      die "couldn't create $DB from $template (Postgres's error is above)"
+    fi
   done
   return 1
 }
@@ -187,14 +219,14 @@ launch() {
   done
   if [ "$daemon" = 1 ]; then check_socket_path; fi
   mkdir -p "$EVIDENCE"
-  if db_exists "$DB"; then
+  if our_database; then
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
   else
     if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
       die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
     fi
     if [ "$mode" = clone ]; then
-      if template_copy; then
+      if create_database "$SOURCE_DB"; then
         say "copied $SOURCE_DB to $DB"
       else
         say "$SOURCE_DB is in use, so launch copies it with pg_dump (1 to 1.5 minutes). Connected to it:"
@@ -203,19 +235,19 @@ launch() {
           while IFS='|' read -r pid since client; do
             say "  pid $pid  ${client:-(no name)}  since $since"
           done
-        createdb "$DB"
+        create_database
         # The new database gets its extensions from template1, owned by postgres, so the
         # dump leaves out what only their owner may write: their comments and PostGIS's
         # spatial_ref_sys rows, which template1 has already.
         if ! pg_dump --no-comments --exclude-table-data=public.spatial_ref_sys -d "$SOURCE_DB" |
           psql -X -q -d "$DB" -v ON_ERROR_STOP=1 >/dev/null; then
-          dropdb "$DB"
+          drop_database
           die "pg_dump couldn't copy $SOURCE_DB (its error is above); dropped the unfinished $DB"
         fi
         say "copied $SOURCE_DB to $DB with pg_dump (the source was in use)"
       fi
     else
-      createdb "$DB"
+      create_database
       say "created the empty database $DB"
     fi
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
@@ -612,7 +644,7 @@ doctor() {
   say "checkout   $ROOT"
   say "run folder $RUN_DIR"
   older_run
-  if ! db_exists "$DB"; then
+  if ! our_database; then
     say "database   MISSING: $DB (run 'launch')"
     return 1
   fi
@@ -710,10 +742,12 @@ sql() {
 }
 
 cleanup() {
+  local drop=0
+  if our_database; then drop=1; fi
   stop_web
   stop_daemon
-  if db_exists "$DB"; then
-    dropdb "$DB"
+  if [ "$drop" = 1 ]; then
+    drop_database
     say "dropped $DB"
   fi
   rm -f "$STATE" "$RUN_DIR"/*.log "$SNAPSHOT" "$SNAPSHOT".*
@@ -748,7 +782,7 @@ lcb-verify.sh web dev                           serve the dev site
 lcb-verify.sh web start [prod] [NAME=value…]    start the site again with no build; pairs hold for this start
 lcb-verify.sh web stop                          stop only the site
 lcb-verify.sh env                               the variables, to eval for a shell
-lcb-verify.sh cleanup                           stop everything, drop the database, keep evidence
+lcb-verify.sh cleanup                           stop this run, drop its verified copy, keep evidence
 EOF
   ;;
 esac
