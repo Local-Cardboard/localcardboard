@@ -1,48 +1,69 @@
 # Name suggestions
 
-While a player types a card's name, Local Cardboard suggests up to 10 card names, best first, and says whether it is confident that the first is the card the player meant. Text written in search syntax gets no names. The site serves these names as JSON at `/api/suggest`.
+A player types a name, picks a suggestion and searches for the card. Local Cardboard ranks up to ten names and marks whether it is confident in the first.
 
 ## Sub-features
 
-- `suggest-prefix` suggests names that start with the typed letters.
-- `suggest-typo` suggests the intended name for a misspelled one, and marks it confident.
-- `suggest-face` finds a card by the name of its back face.
-- `suggest-or-name` treats a name that contains "or" as a name.
-- `suggest-syntax` gives no names for search syntax.
-- `suggest-endpoint` serves the same names as JSON at `/api/suggest?q=<text>`, cached for an hour.
-- `suggest-eval` scores the suggestions on the golden list of typed names, and on the adversarial list of harder ones.
+- `suggest-prefix` matches the start of a name.
+- `suggest-typo` ranks a likely correction first.
+- `suggest-face` finds a card by its back face.
+- `suggest-or-name` recognizes “or” in a name.
+- `suggest-syntax` leaves search syntax to search.
+- `suggest-endpoint` serves names and card keys at `/api/suggest`.
+- `suggest-eval` scores the golden and adversarial lists.
 
 ## How to get to it (user POV)
 
-- Run `npm run suggest -- '<text>'` in the checkout.
-- Open `/api/suggest?q=<text>` on the run's site.
-- Run `npm run eval:suggest` for the scores. Add `-- --suite adversarial` for the adversarial list, or `-- --suite all` for both.
+Run `npm run suggest -- '<text>'` or open `/api/suggest?q=<text>`. Run `npm run eval:suggest` for the golden list. Add `-- --suite adversarial` for harder cases or `-- --suite all` for both.
 
 ## Driving it with lcb-verify
 
 Preconditions:
 
-- `$V doctor` exits 0. Read `<port>` from the `dev site` or `prod site` line. After `$V web prod`, read the port again.
-- Cite each evidence file's `search daemon:` line for the path that answered. The answers are the same on both paths.
+Use the baseline with a published daemon. Run `$V web prod`. Follow [search path proof](../SKILL.md#prove-the-search-path) and keep [evidence](../SKILL.md#evidence) with the card file date.
 
-- **Prefix.** Run `$V run suggest-prefix -- npm run -s suggest -- lightn`. Expect exit 0, `"lightn": 10 names, none confident`, and `Lightning Bolt (prefix)` among the first five lines.
-- **Typo.** Run `$V run suggest-typo -- npm run -s suggest -- 'lightnig bolt'`. Expect `the first confident` and line 1 `   1. Lightning Bolt (fuzzy)`. With the Dec 7, 2026 card file, expect **nine** names, all fuzzy, with Twin Bolt second and Beacon Bolt last. With other data, record the card file date and compare the full list with a known good run on that file. Investigate any missing names. Ten is the limit.
-- **Back face.** Run `$V run suggest-face -- npm run -s suggest -- insectile`. Expect line 1 `   1. Delver of Secrets // Insectile Aberration (prefix, by Insectile Aberration)`.
-- **A name with "or".** Run `$V run suggest-or-name -- npm run -s suggest -- 'fact or f'`. Expect `"fact or f": 1 name, the first confident` and `   1. Fact or Fiction (prefix)`.
-- **Search syntax.** Run `$V run suggest-syntax -- npm run -s suggest -- t:goblin`, then `$V run suggest-or-syntax -- npm run -s suggest -- 'bolt or shock'`. Expect `"t:goblin" is search syntax: no names` and `"bolt or shock" is search syntax: no names`.
-- **Endpoint names.** Run `$V run endpoint-typo -- curl -s -i 'http://127.0.0.1:<port>/api/suggest?q=lightnig%20bolt'`. Expect `HTTP/1.1 200 OK`, `cache-control: public, max-age=3600`, `content-type: application/json`, and a body that starts `{"ok":true,"mode":"name","query":"lightnig bolt","names":[{"name":"Lightning Bolt","face":"Lightning Bolt",` and ends `"confident":true}`. Compare the count, order, names and tiers with the Typo command above. Each `cardKey` must be distinct.
-- **Endpoint syntax and empty text.** Run `$V run endpoint-syntax -- curl -s 'http://127.0.0.1:<port>/api/suggest?q=t:goblin'`. Expect `{"ok":true,"mode":"syntax","query":"t:goblin"}`. Run `$V run endpoint-empty -- curl -s 'http://127.0.0.1:<port>/api/suggest?q='`. Expect `{"ok":true,"mode":"name","query":"","names":[],"confident":false}`.
-- **Unreadable text.** Run `$V run endpoint-invalid -- curl -qsSi 'http://127.0.0.1:<port>/api/suggest?q=light%00n'`. Expect 200, no names, `confident: false` and an hour of caching.
-- **Log.** On the production site repeat the typo request. Run `$V run suggest-log -- grep '"route":"/api/suggest"' <run folder>/web.log`. Expect status 200 and `"late":false`, with no typed text. Doctor and startup also request this route. For 503 with fallback off, see [pending work](search-daemon.md#check-a-pending-publication). For `search unavailable`, check the [database and fallback settings](health.md#gotchas).
-- **Scores.** Run `$V run eval-suggest -- npm run -s eval:suggest`. Expect exit 0, a line with the entry and held-out counts, a `tuning` row, a `held out` row, an `all entries` row and a row for each group. Run `$V run eval-all -- npm run -s eval:suggest -- --suite all` and `$V run eval-postgres -- env LCB_SEARCH_SOCKET= npm run -s eval:suggest -- --suite all`. Expect identical score rows on the same card data. On the Dec 7, 2026 card file, the golden `all entries` row had 209 entries, top-1 99.3%, MRR 0.997 and 137 confident answers. The floors in `test/suggest-eval.test.ts` use a smaller fixture and omit "the monarch". Run that test separately for those floors.
-- **Adversarial scores.** Run `$V run eval-adversarial -- npm run -s eval:suggest -- --suite adversarial`. Expect exit 0, `637 entries, 190 held out (test/fixtures/suggest-adversarial.json)`, the same three rows and a row for each of its 23 groups. With the Dec 7, 2026 card file, the `all entries` row read top-1 99.0%, recall@5 99.8%, precision 99.8%, empty 0 and composite 0.9931, through the daemon and on Postgres alike.
-- **Names in the lists.** Run `$V run check-names -- npm run -s eval:suggest -- --check-names --suite all`. Expect exit 0 and, for each list, a count of names checked with 0 problems.
+### Type a name
+
+Run `$V run suggest-prefix -- npm run -s suggest -- lightn`. Use that form for the remaining rows. Expect exit 0.
+
+| Label | Text | Check |
+| --- | --- | --- |
+| `suggest-prefix` | `lightn` | Ten names, none confident. Lightning Bolt ranks in the first five as a prefix. |
+| `suggest-typo` | `'lightnig bolt'` | Lightning Bolt first, fuzzy and confident. Keep the whole list. |
+| `suggest-face` | `insectile` | Delver of Secrets // Insectile Aberration first, by the back face's prefix. |
+| `suggest-or-name` | `'fact or f'` | Only Fact or Fiction, prefix and confident. |
+| `suggest-syntax` | `t:goblin` and `'bolt or shock'` separately | Search syntax, no names. |
+
+### Use the site
+
+```sh
+BASE=$($V doctor | awk '/^prod site / {print $3}')
+RUN=$($V doctor | sed -n 's/^run folder //p')
+$V run typo -- curl -qsSi "$BASE/api/suggest?q=lightnig%20bolt"
+$V run syntax -- curl -qsSi "$BASE/api/suggest?q=t:goblin"
+$V run empty -- curl -qsSi "$BASE/api/suggest?q="
+$V run invalid -- curl -qsSi "$BASE/api/suggest?q=light%00n"
+$V run suggest-log -- grep '"route":"/api/suggest"' "$RUN/web.log"
+```
+
+Expect 200 JSON, `ok: true`, the decoded `query` and `Cache-Control: public, max-age=3600`. Match the new log lines by time. Expect `late: false` and no typed text. Startup and doctor also ask for empty text.
+
+- The typo has `mode: "name"` and `confident: true`. Require Lightning Bolt as the first name and face. Compare count, order, names and tiers with the command (at most ten names). Require distinct `cardKey` values. Search with `$V search 'Lightning Bolt'` and [open the first suggestion's key](cards.md).
+- Syntax has `mode: "syntax"` with neither `names` nor `confident`. Empty and unreadable text have `mode: "name"`, `names: []` and `confident: false`.
+- A 200 ms timeout gives the same empty name result with `no-store` and `late: true`. Save it and retry. The [endpoint test](../../../../test/suggest-endpoint.test.ts) forces this case. For 503 see [pending work](search-daemon.md#check-a-pending-publication) and [database and fallback settings](health.md#gotchas).
+
+### Score both lists
+
+```sh
+LCB_SEARCH_FALLBACK=off $V run eval-daemon -- npm run -s eval:suggest -- --suite all
+$V run eval-pg -- env LCB_SEARCH_SOCKET= npm run -s eval:suggest -- --suite all
+$V run check-names -- npm run -s eval:suggest -- --check-names --suite all
+```
+
+On unchanged full card data require exit 0. Compare entry and held-out counts, tuning, held out, all entries and each group across readers. Expect identical rows and zero name problems on both lists. Outside the copy, run `npm test -- test/suggest-eval.test.ts test/suggest-endpoint.test.ts` for fixture floors and timeout behavior.
 
 ## Gotchas
 
-- `eval:suggest` scores the database it is pointed at. Its scores mean something only on the full card data, such as the run's copy.
-- `eval:suggest -- --write-cards` rewrites the test cards in `test/fixtures/`. Run it only to refresh them after changing the golden list or the ranking. It takes only the golden list.
-- A browser or a proxy can answer a repeated `/api/suggest` query from its cache for an hour. `curl` never does.
-- The endpoint gives up after 200 ms and then answers no names with `cache-control: no-store`. Expect `"late":true` in `web.log`. The [endpoint test](../../../../test/suggest-endpoint.test.ts) forces this timeout. Run a query that came back that way again before you report it.
-- To check eight people typing together, run the [typing probe](../../../../deploy/check/suggest-load.mjs) on a [rehearsal box](../../../../docs/agents/server.md#check-the-rush-with-both-readers-frozen) with both readers running, then with both paused and Postgres fallback on. Check `non200` and `late` are zero and compare `foundAt6to8Letters`. An empty list alone does not mean a timeout.
-- Time the endpoint only on a production build, with `npm run bench:suggest`. The dev site compiles routes on first use. `bench:suggest` prints which search path answered, then p50, p95, p99 and max for each kind of run, and the times of a few hard texts sent straight to suggest.
+- `--write-cards` rewrites golden test fixtures. Leave it off for verification.
+- `bench:suggest` compares HTTP replies containing `ok` with internal results without it. It also misreads late replies. Use the checks above for parity and path evidence. Follow the [site steps](../SKILL.md#site) if investigating.
+- Run the [typing probe](../../../../deploy/check/suggest-load.mjs) for eight players on the [rehearsal box](../../../../docs/agents/server.md#check-the-rush-with-both-readers-frozen) with both readers running, then paused with fallback on. Require zero `non200` and `late`, compare `foundAt6to8Letters` and resume both readers.
