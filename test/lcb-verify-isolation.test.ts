@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -28,7 +29,32 @@ if [ "$db" != postgres ] && [ ! -d "$FAKE_PG/$db" ]; then
   echo "psql: error: database \\"$db\\" does not exist" >&2
   exit 2
 fi
+case "$*" in
+*pg_control_system*)
+  name="$*"
+  name=\${name#*"datname = '"}
+  name=\${name%%"'"*}
+  dir="$FAKE_PG/$name"
+  case "$*" in
+  *'TEMPLATE "busy"'*) echo "is being accessed by other users" >&2; exit 1 ;;
+  *"CREATE DATABASE"*)
+    mkdir "$dir" || exit 1
+    echo 1:42:10 >"$dir/id" ;;
+  esac
+  [ -d "$dir" ] || exit 0
+  id=$(cat "$dir/id") || exit 1
+  case "$sql" in
+  "DROP DATABASE"*)
+    case "$*" in
+    *"IS DISTINCT FROM '$id'"*) rm -r "$dir" ;;
+    *) echo "database ownership changed" >&2; exit 1 ;;
+    esac ;;
+  *) echo "$id" ;;
+  esac
+  exit 0 ;;
+esac
 case "$sql" in
+*"COMMENT ON DATABASE"*) if [ "$INTERRUPT" = yes ]; then exit 1; fi ;;
 *"FROM pg_database WHERE datname = '"*)
   name=\${sql#*"datname = '"}
   [ ! -d "$FAKE_PG/\${name%"'"}" ] || echo 1 ;;
@@ -37,15 +63,16 @@ case "$sql" in
 esac
 exit 0
 `,
+  pg_dump: `#!/bin/sh
+if [ -n "$REPLACE" ]; then echo 1:43:10 >"$FAKE_PG/$REPLACE/id"; fi
+exit 1
+`,
   createdb: `#!/bin/sh
 for name; do :; done
-[ "\${#name}" -le 63 ] || { echo "createdb: $name is over Postgres's 63 bytes" >&2; exit 1; }
-mkdir "$FAKE_PG/$name" 2>/dev/null || { echo "createdb: error: database \\"$name\\" already exists" >&2; exit 1; }
+mkdir "$FAKE_PG/$name" || exit 1
+echo 1:42:10 >"$FAKE_PG/$name/id"
 `,
-  dropdb: `#!/bin/sh
-[ -d "$FAKE_PG/$1" ] || { echo "dropdb: error: database \\"$1\\" does not exist" >&2; exit 1; }
-rm -r "$FAKE_PG/$1"
-`,
+  dropdb: '#!/bin/sh\nrm -r "$FAKE_PG/$1"\n',
   npm: "#!/bin/sh\n",
 };
 
@@ -147,6 +174,117 @@ describe("lcb-verify's run for each checkout", () => {
     first.passes("cleanup");
     expect(databases()).toEqual([]);
   });
+
+  it.each([
+    "missing state",
+    "old state",
+    "duplicate identity",
+    "failed identity query",
+    "changed owner",
+    "replaced database",
+  ])("refuses cleanup and relaunch with %s", (problem) => {
+    const copy = checkout(problem);
+    const target = join(pg, copy.database());
+    const run = copy.runFolder();
+    const state = join(run, "state");
+    const log = join(run, "migrate.log");
+    copy.passes("launch", "--empty");
+    const original = readFileSync(state, "utf8");
+    if (problem === "missing state") rmSync(state);
+    if (problem === "old state") writeFileSync(state, "MODE=empty\nHEAD=abcdef\n");
+    if (problem === "duplicate identity") writeFileSync(state, original + original);
+    if (problem === "failed identity query") rmSync(join(target, "id"));
+    if (problem === "changed owner") writeFileSync(join(target, "id"), "1:42:99");
+    if (problem === "replaced database") {
+      rmSync(target, { recursive: true });
+      mkdirSync(target);
+      writeFileSync(join(target, "id"), "1:43:10");
+    }
+    const saved = () => existsSync(state) && readFileSync(state, "utf8");
+    const before = saved();
+    writeFileSync(log, "recovery");
+    try {
+      for (const args of [["cleanup"], ["launch", "--empty"], ["doctor"]]) {
+        const result = copy.verify(args);
+        expect(result.code, result.out).toBe(1);
+        expect(result.out).toContain("ownership");
+        expect(existsSync(target)).toBe(true);
+        expect(saved()).toBe(before);
+        expect(readFileSync(log, "utf8")).toBe("recovery");
+      }
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the original run when another server has the same name, database OID and owner", () => {
+    const copy = checkout("other-server");
+    const other = join(root, "other");
+    const name = copy.database();
+    const state = join(copy.runFolder(), "state");
+    copy.passes("launch", "--empty");
+    const original = readFileSync(state, "utf8");
+    mkdirSync(other);
+    for (const present of [false, true]) {
+      if (present) {
+        mkdirSync(join(other, name));
+        writeFileSync(join(other, name, "id"), "2:42:10");
+      }
+      for (const args of [["cleanup"], ["launch", "--empty"]]) {
+        const result = copy.verify(args, { env: { FAKE_PG: other } });
+        expect(result.code, result.out).toBe(1);
+        expect(result.out).toContain("ownership");
+        expect(existsSync(join(other, name))).toBe(present);
+        expect(readFileSync(state, "utf8")).toBe(original);
+      }
+    }
+    copy.passes("cleanup");
+    expect(existsSync(join(pg, name))).toBe(false);
+    expect(existsSync(state)).toBe(false);
+    expect(existsSync(join(other, name))).toBe(true);
+  });
+
+  it("cleans up a copy interrupted before its launch mode was recorded", () => {
+    const copy = checkout("interrupted");
+    const state = join(copy.runFolder(), "state");
+    const interrupted = copy.verify(["launch", "--empty"], { env: { INTERRUPT: "yes" } });
+    expect(interrupted.code, interrupted.out).toBe(1);
+    expect(readFileSync(state, "utf8")).toBe("DB_ID=1:42:10\n");
+    const result = copy.verify(["launch"]);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("didn't finish");
+    copy.passes("cleanup");
+    expect(existsSync(join(pg, copy.database()))).toBe(false);
+    expect(existsSync(state)).toBe(false);
+  });
+
+  it.each([false, true])(
+    "checks the unfinished copy after pg_dump fails (replaced: %s)",
+    (replace) => {
+      const copy = checkout("dump-" + replace);
+      const name = copy.database();
+      const state = join(copy.runFolder(), "state");
+      mkdirSync(join(pg, "busy"));
+      try {
+        const result = copy.verify(["launch"], {
+          env: { LCB_VERIFY_SOURCE_DB: "busy", REPLACE: replace ? name : "" },
+        });
+        expect(result.code, result.out).toBe(1);
+        expect(result.out).toContain(replace ? "ownership changed" : "dropped the unfinished");
+        expect(existsSync(join(pg, name))).toBe(replace);
+        if (replace) {
+          expect(readFileSync(state, "utf8")).toBe("DB_ID=1:42:10\n");
+          expect(copy.verify(["cleanup"]).code).toBe(1);
+        } else {
+          copy.passes("launch", "--empty");
+          copy.passes("cleanup");
+        }
+      } finally {
+        rmSync(join(pg, "busy"), { recursive: true });
+        rmSync(join(pg, name), { recursive: true, force: true });
+      }
+    },
+  );
 
   it("names each copy and run folder for the whole path, case and punctuation included", () => {
     const long = "Long-Checkout-Name".repeat(11);

@@ -68,7 +68,7 @@ beforeEach(() => {
   rmSync(copy.pg, { recursive: true, force: true });
   mkdirSync(copy.pg);
   writeFileSync(join(copy.pg, "journal"), journal().join("\n") + "\n");
-  writeFileSync(copy.state, "MODE=clone\nHEAD=abcdef\n");
+  copy.writeState("MODE=clone\nHEAD=abcdef\n");
 });
 
 afterAll(() => {
@@ -86,7 +86,7 @@ function sendsToLaunch(toApply: number) {
 }
 
 function refuses(reason: string) {
-  writeFileSync(copy.state, "MODE=clone\nHEAD=other-branch\n");
+  copy.writeState("MODE=clone\nHEAD=other-branch\n");
   const doctor = copy.verify("doctor");
   expect(doctor.code, doctor.out).toBe(1);
   expect(doctor.out).toContain(reason);
@@ -149,7 +149,7 @@ describe("lcb-verify's migration check", () => {
   });
 
   it.each(["empty", "fresh"])("keeps --%s in the recovery command", (mode) => {
-    writeFileSync(copy.state, `MODE=${mode}\nHEAD=abcdef\n`);
+    copy.writeState(`MODE=${mode}\nHEAD=abcdef\n`);
     copyApplied([...journal().slice(0, 2), ` ${"0".repeat(64)}`]);
     const result = copy.verify("doctor");
     expect(result.code, result.out).toBe(1);
@@ -170,7 +170,7 @@ describe("lcb-verify's migration check", () => {
   });
 
   it("gives the same recovery for an interrupted launch in both commands", () => {
-    writeFileSync(copy.state, "");
+    copy.writeState("");
     for (const command of ["doctor", "launch"]) {
       const result = copy.verify(command);
       expect(result.code, result.out).toBe(1);

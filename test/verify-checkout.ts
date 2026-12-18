@@ -30,7 +30,10 @@ export function verificationCheckout(commands: Record<string, string>) {
   mkdirSync(bin);
   const git =
     '#!/bin/sh\ncase "$*" in *--show-toplevel) pwd ;; *HEAD) echo abcdef ;; *) exit 1 ;; esac\n';
-  for (const [name, body] of Object.entries({ git, ...commands })) {
+  const psql = `#!/bin/sh
+case "$*" in *pg_control_system*) echo 1:2:3; exit 0 ;; esac
+${commands.psql}`;
+  for (const [name, body] of Object.entries({ git, ...commands, psql })) {
     writeFileSync(join(bin, name), body, { mode: 0o755 });
   }
   function verifyWith(env: Record<string, string | undefined>, ...args: string[]) {
@@ -51,11 +54,13 @@ export function verificationCheckout(commands: Record<string, string>) {
   const runFolder = /^run folder (.+)$/m.exec(verify("doctor").out)![1]!;
   const state = join(runFolder, "state");
   mkdirSync(runFolder, { recursive: true });
-  writeFileSync(state, "MODE=clone\nHEAD=abcdef\n");
+  const writeState = (fields: string) => writeFileSync(state, "DB_ID=1:2:3\n" + fields);
+  writeState("MODE=clone\nHEAD=abcdef\n");
   return {
     checkout,
     pg,
     state,
+    writeState,
     verify,
     verifyWith,
     cleanup: () => rmSync(root, { recursive: true, force: true }),

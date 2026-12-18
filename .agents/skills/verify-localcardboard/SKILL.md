@@ -32,7 +32,7 @@ Linux limits the daemon's socket path to 107 bytes, including the run folder and
 
 The dev site asks the daemon only when it started after the daemon. `launch --daemon --web` starts them in that order. Doctor flags a site that started first, and `$V web start [prod]` starts it again.
 
-Running `launch` again keeps the database and only migrates it. Run `cleanup` first for a fresh copy.
+Launch records the Postgres cluster, database and owner IDs in the run’s `state` file as soon as it creates the copy. Running `launch` again keeps a matching copy and only migrates it. Run `cleanup` first for a fresh copy.
 
 Doctor and launch compare each applied migration's name and SQL hash, in order, with the checkout's. If the copy lacks only the checkout's later migrations, doctor says `STALE` and `launch` applies them. On `CHANGED`, `DIVERGED` or `AHEAD`, launch stops before migrating and keeps the copy. Go back to the migrations it applied, or run `cleanup` and the printed launch command for a new copy. It keeps the original `--empty` or `--fresh` choice. If the source of a clone also differs, use `--empty`.
 
@@ -94,6 +94,8 @@ When the data lacks something a journey needs, report the failure and add the re
 ```sh
 $V cleanup
 ```
+
+If ownership cannot be verified, launch and cleanup stop and keep the run files. Check `PGHOST`, `PGPORT` and `LCB_VERIFY_HOME` against the original launch. A missing state file or a run from before these IDs were recorded needs manual review. Leave the database alone unless you can independently identify it as your disposable copy.
 
 Remove any input files you made in the run folder. Cleanup drops the copy and removes the snapshot, state and logs. It keeps the evidence and the socket lock file. A daemon starting at the same time must take that same lock. Cleanup and `$V daemon stop` remove a socket only if they hold the lock and the connection is refused. Otherwise they say `left <socket> in place`.
 
