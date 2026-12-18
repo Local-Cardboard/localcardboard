@@ -7,14 +7,14 @@ import {
   editedLine,
   loadPrintings,
   loadStock,
+  manaSearches,
   printingId,
   searchLine,
   searchLines,
   testShops,
 } from "./search-fixtures";
 
-// Colour, colour identity and produced mana (#55), as Scryfall matches them
-// (research note §1.1, §1.2 and §7). Each expected list is worked out by hand from
+// Colour, colour identity and produced mana (#55). Expected matches come from
 // the fixture printings' Scryfall data.
 
 searchData({ printings: searchLines, control: "Shock", controlSearch: "!shock" });
@@ -299,6 +299,15 @@ describe("produces:", () => {
     expect(await names("bolt produces<1")).toEqual(bolts);
     expect(await names("bolt produces!=1")).toEqual(bolts);
   });
+
+  // Scryfall once returned the same lands for <0, !=0 and =0 (#599). Keep ordinary
+  // comparisons at zero. Shock makes none and Wasteland makes one kind, colourless.
+  it.each(manaSearches.produced)(
+    "compares the number of kinds at zero for $text",
+    async ({ text, expected }) => {
+      expect(await search(database.db, { text })).toMatchObject(expected);
+    },
+  );
 
   it("takes m as two kinds of mana or more, and leaves out a card that makes none", async () => {
     const multicolour = ["Adarkar Wastes", "Azorius Signet", INVASION, ULVENWALD];

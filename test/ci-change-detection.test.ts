@@ -125,7 +125,7 @@ it.each([
   ["docs/agents/git.md", ["docs_only"]],
   ["AGENTS.md", ["docs_only"]],
   [".agents/skills/verify-search-fallback/SKILL.md", ["docs_only"]],
-  ["docs/research/scryfall-search.md", ["docs_only"]],
+  ["docs/research/example-note.md", ["docs_only"]],
   ["docs/api/card-trip.ts", []],
   ["docs/api/contract.ts", []],
   ["docs/api/README.md", []],

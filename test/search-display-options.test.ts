@@ -1,13 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { database, names, searchData } from "./search-data";
-import { searchLines } from "./search-fixtures";
+import { matchingPrintings, printingId, searchLines } from "./search-fixtures";
 
-// Scryfall's display options inside brackets (#135), as Scryfall answers them (research
-// note §2, "Display options inside brackets"). Which terms count as inside brackets is
-// the display options module's rule, tested in display-options.test.ts.
+// The display options module decides which terms are inside brackets (#135).
+// See display-options.test.ts for that rule.
 
 searchData({ printings: searchLines, control: "Lightning Bolt" });
+
+// Scryfall treated the option as a true alternative and returned every printing (#138).
+// Here it changes grouping without letting unrelated cards through the name filter.
+it("applies unique:prints after OR without widening the matches", async () => {
+  const emeritus = printingId("Emeritus of Conflict // Lightning Bolt");
+  const bolt = printingId("Lightning Bolt", "m11");
+  const text = "include:unstocked !lightningbolt";
+  expect(await search(database.db, { text: "include:unstocked !shock" })).toMatchObject(
+    matchingPrintings(printingId("Shock")),
+  );
+  expect(await search(database.db, { text })).toMatchObject(matchingPrintings(emeritus, bolt));
+  expect(await search(database.db, { text: `${text} or unique:prints` })).toMatchObject(
+    matchingPrintings(emeritus, bolt, printingId("Lightning Bolt", "lea")),
+  );
+});
 
 describe("display options alone", () => {
   it("leave nothing to search, and the search is refused, as include: alone is", async () => {

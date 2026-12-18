@@ -22,7 +22,13 @@ import {
   priceRow,
   tokenIdentifierLines,
 } from "./mtgjson-fixtures";
-import { fakeScryfall, fixtureTypeCatalogs, syntheticId } from "./scryfall-fixtures";
+import {
+  fakeScryfall,
+  fixtureTypeCatalogs,
+  ids,
+  line as scryfallLine,
+  syntheticId,
+} from "./scryfall-fixtures";
 import { fakeScryfallTags } from "./tag-fixtures";
 
 // 24 real printings for name search, colours, mana and stats (#55–#57).
@@ -769,3 +775,63 @@ export const newPrintingLines: string[] = jsonLines("test/fixtures/search/new-pr
 
 // 8 real printings for the land nicknames (#127).
 export const landListLines: string[] = jsonLines("test/fixtures/search/land-lists.jsonl");
+
+// The complete page for an unstocked search, in the default name order.
+export function matchingPrintings(...printingIds: string[]) {
+  return {
+    ok: true,
+    warnings: [],
+    total: printingIds.length,
+    leftOut: 0,
+    page: 1,
+    cards: printingIds.map((scryfallId) => ({ printing: { scryfallId } })),
+  };
+}
+
+// The mana tests already have Shock, Wasteland and Kitchen Finks. The daemon's
+// suggestion fixtures omit produced_mana and need all six printings.
+const shock = searchLine("Shock");
+const wasteland = searchLine("Wasteland");
+const finks = manaLines.find((row) => fixturePrinting(row).name === "Kitchen Finks")!;
+const jinnie = scryfallLine(ids.reversible);
+const ishgard = typeRuleLines.find((row) => fixturePrinting(row).name.startsWith("Ishgard,"))!;
+const plargg = statManaRuleLines.find((row) => fixturePrinting(row).name.startsWith("Plargg,"))!;
+export const manaFaceLines = [ishgard, jinnie, plargg];
+export const daemonManaLines = [shock, wasteland, finks, ...manaFaceLines];
+
+// The empty filter checks that every intended printing is eligible on each path.
+function manaCases(group: string, matches: Record<string, string[]>) {
+  const base = `(${group}) include:unstocked unique:prints`;
+  return Object.entries(matches).map(([term, rows]) => ({
+    text: term ? `${term} ${base}` : base,
+    expected: matchingPrintings(...rows.map((row) => fixturePrinting(row).id)),
+  }));
+}
+
+export const manaSearches = {
+  produced: manaCases("!shock or !wasteland", {
+    "": [shock, wasteland],
+    "produces<0": [],
+    "produces<=0": [shock],
+    "produces!=0": [wasteland],
+  }),
+  costs: manaCases("ishgard or jinniefay or !wasteland", {
+    "": [ishgard, jinnie, wasteland],
+    "m<{W}": [wasteland],
+    "m<={W}": [wasteland],
+    "m={R/G}{G}{G/W}": [jinnie],
+    "m={3}{W}{W}": [ishgard],
+    "mv=0": [ishgard, wasteland],
+  }),
+  permanents: manaCases("ishgard or !kitchenfinks or plargg", {
+    "": [ishgard, finks, plargg],
+    "devotion:{W}": [finks, plargg],
+    "devotion<{W}": [ishgard, plargg],
+  }),
+  hybrid: manaCases("jinniefay or !kitchenfinks", {
+    "": [jinnie, finks],
+    "devotion={G/W}{G/W}": [finks],
+    "devotion<={G/W}{G/W}": [finks],
+    "devotion={R/W}{R/W}": [jinnie, finks],
+  }),
+};

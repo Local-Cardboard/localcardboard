@@ -5,11 +5,15 @@ For local checks use `npm run search` or `npm run side-by-side -- --ours`.
 Plain `side-by-side` and `scryfall:search` can [contact Scryfall](data-sources.md#scryfall-and-mtgjson). They reuse [saved answers](../../src/lib/scryfall/saved-answers.ts) for the same query and options in the current half-day window. Each uncached page costs a request. `--ask-again` bypasses saved answers. `scryfall:get` requests the URL directly.
 
 1. Check example cards in the local catalogue first. With `npm run scryfall:search`, measure each comparison, a bad value, a pattern (`/…/`), negation and every requested value. For folding, test each kind of character present. Scryfall keeps brackets in set names (#167).
-2. Add a dated block with a bold title to [research §2](../research/scryfall-search.md#2-the-grammar). Explain differences under “What we do” or “Not followed”. Ronny allows ignoring a value with a warning where Scryfall silently finds nothing. Follow Scryfall for comparisons read as names, such as `is>land` matching `island` (LCB-168).
+2. Within the data we support and our local stock rules, follow consistent measurements of Scryfall unless a product decision overrides them. Investigate contradictory answers before copying them.
 3. Write the group tests first. Register the [word](../../src/lib/search/words.ts) and route new groups through [WORD_GROUPS](../../src/db/search/engine.ts). Keep shared SQL in [sql-helpers.ts](../../src/db/search/sql-helpers.ts).
 4. Repeat the measurements on the full local catalogue in one `npm run search -- --each` call. Quote each query separately. This gives summaries only.
 5. For changes shared by all searches, run `npm run search -- --every-word`. It times [each listed value the registry implements](../../test/search-word-list.test.ts) with `include:unstocked`. Display options run on `game:paper`. Test free text, aliases and comparisons separately. Slow or refused searches, unmatched land names and missed exact names fail the check. Investigate zero matches even though they pass.
 6. The tools default to `game:paper` on Scryfall's side to match our catalogue. Locally use **both** `--place 0,0 --miles 1` to exclude shop copies and `include:unstocked` to admit matches without copies. Omitting the area counts all listed shops. Verify `Coverage: no-shops` on a single query. Match `--extras` with `include:extras`.
+
+An unsupported value may be ignored with a warning where Scryfall silently finds nothing. Never drop a valid filter just because it finds nothing. An [unknown shop](../../test/search-shops.test.ts) keeps its warning and matches nothing. Refuse a search if every term is ignored.
+
+Outside regular expressions, keep the [reader's name rule](../../src/lib/search/words.ts) for unsupported `<`, `>`, `<=`, `>=` and `!=` comparisons (LCB-168). `is>land` becomes `island`. The equals sign stays, so `def>=5` searches for `def=5` without warning. `def=3` still warns. The local exceptions `shop>foo` and `include>unstocked` warn instead of becoming names.
 
 ## Check both search paths
 
@@ -47,4 +51,4 @@ diff -u scryfall.ids ours.ids
 
 Check ID counts against the totals. If only the second diff changes, the same printings moved. A sorted difference means a printing or its frequency changed. For results grouped by card, compare [card keys](../../GLOSSARY.md#cards) for the differing IDs. The same cards can match with different representative printings.
 
-Keep dated comparison results and routine measurements in the PR. Record consequential decisions and their reasons beside the affected test or implementation.
+Keep routine measurements and experiments in the PR and Git history. Record consequential decisions and their reasons beside the affected test or implementation. Include the evidence and when to reconsider if the code alone can't explain the choice.

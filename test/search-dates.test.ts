@@ -11,8 +11,7 @@ import {
   searchSetData,
 } from "./search-set-data";
 
-// Dates (#74), as Scryfall matches them (research note §1.5 and §2). Each expected
-// list is worked out by hand from the fixture printings' and sets' Scryfall data.
+// Release dates (#74) come from the fixture printings and sets.
 
 searchSetData();
 
@@ -93,11 +92,19 @@ describe("date", () => {
     expect(await names("date!=2026 date!=2010")).toEqual(OLD);
   });
 
-  // As on Scryfall, with no warning.
+  // Keep months and full dates before year 1000 in calendar order (#594).
+  // Comparing unpadded years as text put 0100-06-15 before 0050-06-15 on Scryfall.
   it("takes a year from 0001 to 0999 as that year, before every card", async () => {
     const everyCard = await names("date>=1000");
     await expectNames(["date>=0001", "date>=0070", "date>=0099", "date>=0001-01-01"], everyCard);
-    for (const text of ["date<=0099", "date<0050", "date=0009", "date<=0009"]) {
+    for (const text of [
+      "date<=0099",
+      "date<0050",
+      "date=0009",
+      "date<=0009",
+      "date<0050-06",
+      "date<0050-06-15 date>0100-06-15",
+    ]) {
       await expectFinds(text, []);
     }
   });
