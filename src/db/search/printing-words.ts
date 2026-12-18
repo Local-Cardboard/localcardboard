@@ -152,7 +152,7 @@ function yearCondition(term: Term): SQL {
 
 // `date>=2021-04-23` compares the release date. A year, or a year and month, is that
 // whole stretch of time. `now` and `today` are today by the database's clock. A set code
-// is that set's release date, from the set table (decision 52).
+// is that set's release date, from the set table.
 function dateCondition(term: Term): SQL {
   const period = readDate(term.value);
   if (period === "invalid") return sql`false`;

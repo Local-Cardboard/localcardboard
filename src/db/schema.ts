@@ -339,6 +339,8 @@ export function mightGiveType(printing: { faceTildeOracleText: SQLWrapper }): SQ
   return sql`(${sql.join(faces, sql` OR `)})`;
 }
 
+// The importer skips unchanged Scryfall objects. Change lookup formulas in a
+// migration so Postgres recomputes the generated columns for existing rows too.
 export const cardPrinting = pgTable(
   "card_printing",
   {

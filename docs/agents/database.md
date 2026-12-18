@@ -4,7 +4,7 @@ Read the command's usage notes in [src/imports](../../src/imports/) and its test
 
 ## Cards, tags and market prices
 
-- Before changing the [card import](../../src/imports/scryfall.ts), read the [catalogue decisions](../adr/README.md#update-the-catalogue-and-tags) and [import rules](../adr/README.md#run-an-import), especially 33, 34, 35, 36 and 39. Check the [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson).
+- Before changing the [card import](../../src/imports/scryfall.ts), read the [catalogue decisions](../adr/README.md#update-the-catalogue-and-tags), [import rules](../adr/README.md#run-an-import) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson).
 - An unchanged card file can still [update sets and types](../../src/lib/scryfall/import.ts). Check those results before deciding whether search needs a new snapshot.
 - For [tags](../../src/imports/tags.ts) and [market prices](../../src/imports/prices.ts), check the source's safety brake and [data terms](data-sources.md).
 

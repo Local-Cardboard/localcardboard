@@ -97,7 +97,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 [`data/source-terms.json`](../data/source-terms.json) lists where each source's terms are, the date they were last read and what changed. It names each approver by role and never by name.
 
-- **US Census Bureau.** The [Gazetteer files](adr/0170-typed-places.md) supply public place names and representative points.
+- **US Census Bureau.** The national Gazetteer files supply [place names and representative points](../src/tools/gazetteer.ts) for cities and ZIP Code Tabulation Areas.
 - **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent and follows the [shared request limit](agents/data-sources.md#scryfall-and-mtgjson), including downloads. Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)).
 - **MTGJSON.** Its developer approved our use (Oct 19, 2026) on one condition: the site credits MTGJSON and TCGplayer visibly, with the [brand assets](https://mtgjson.com/brand-assets/) unaltered and no implied endorsement. The developer, not a lawyer, sees no restriction on fees, and asked us to consider their [Patreon](https://patreon.com/mtgjson).
 - **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We follow the [request limit and user-agent rules](agents/data-sources.md#moxfield). A shop listing fee fits, as long as players never pay. Other deck sites have no agreement, so players paste a deck list.
@@ -155,7 +155,7 @@ Shop locations already support distance searches. Before expanding beyond Tulsa,
 | Which inventory route each pilot shop will use | First shop integration | After the outreach replies | Ronny |
 | How the business makes money (maybe a small shop fee that keeps card data free), and whether to support MTGJSON on Patreon | Nothing in the pilot | After the pilot | Ronny |
 | Uptime monitoring and import-failure alerts (M7) | Recovery | Before launch | Ronny |
-| Move to TypeScript 7 (decision 95) and Drizzle 1.0 final ([decision 52](adr/0052-generated-lookup-columns.md)) | Nothing | Once each is released | Agents |
+| Move to TypeScript 7 and Drizzle 1.0 final | Nothing | Once each is released | Agents |
 | How shop details stay current at scale | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny |
 | Host our own copy of Scryfall's card images (about 10–11 GB)? Scryfall has said it will ask large apps to (decision 4) | Nothing | Before a wider launch, or when Scryfall makes it a rule | Ronny |
 | How to list a shop with several locations (Oinkers Island is one shop for now) | Accurate directions to events at another address | Before recommending a trip to an event or showing stock by location | Ronny |

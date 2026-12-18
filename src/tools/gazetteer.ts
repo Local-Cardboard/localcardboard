@@ -1,3 +1,9 @@
+// Rebuild data/places.tsv from the repo root with unzip installed.
+//   node --import tsx src/tools/gazetteer.ts
+// Before changing the year and both SHA-256 hashes, review the new edition's
+// columns, name endings, typedNames overrides and terms in data/source-terms.json.
+// Check the diff, then test lookup and how a new choice changes nearby shops.
+//   npm test -- test/places-endpoint.test.ts test/shops-endpoint.test.ts
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
