@@ -21,7 +21,9 @@ Add the same case to the group tests and [daemon comparisons](../../test/search-
 
 ## Measuring against Scryfall
 
-`npm run side-by-side` compares counts for the [query list](../../src/tools/side-by-side.txt). It applies step 6 automatically. `--only q01,q02` narrows either mode. Explain differences in [the comparison notes](../research/search-vs-scryfall.md). Keep each ticket's additions in separate blocks for merging.
+`npm run side-by-side` compares counts for the [query list](../../src/tools/side-by-side.txt). It applies step 6 automatically. `--only q01,q02` narrows either mode.
+
+Before attributing a difference to search logic, check `import_run` for the dates and results of the relevant [card, set, type, tag and market price imports](database.md#cards-tags-and-market-prices). Account for the age of any saved Scryfall pages. Confirm whether Postgres or the daemon answered and [which search revision it served](database.md#refresh-search-after-an-import).
 
 For `prefer:`, `unique:` or `order:`, compare every page of one query at a time. Spell out `game:paper` because Scryfall rejects display options inside the helper's brackets. Use `unique:art` in the query. Scryfall's `--unique art` treats extras differently.
 
@@ -31,7 +33,7 @@ npm run -s scryfall:search -- --names all --ids "$q game:paper" > scryfall.txt
 npm run -s search -- --page all --ids --place 0,0 --miles 1 "$q include:unstocked" > ours.txt
 ```
 
-Check for refusals even at zero results. Review totals, warnings, printing details and cache messages separately. Extract only IDs, keeping duplicates.
+Check for refusals and warnings even at zero results. Review totals, printing details and cache messages separately. Extract only IDs, keeping duplicates.
 
 ```sh
 for side in scryfall ours; do
@@ -43,4 +45,6 @@ diff -u scryfall.sorted ours.sorted
 diff -u scryfall.ids ours.ids
 ```
 
-Check ID counts against the totals. A sorted difference means a printing or its frequency changed. If only the second diff changes, the same printings moved.
+Check ID counts against the totals. If only the second diff changes, the same printings moved. A sorted difference means a printing or its frequency changed. For results grouped by card, compare [card keys](../../GLOSSARY.md#cards) for the differing IDs. The same cards can match with different representative printings.
+
+Keep dated comparison results and routine measurements in the PR. Record consequential decisions and their reasons beside the affected test or implementation.

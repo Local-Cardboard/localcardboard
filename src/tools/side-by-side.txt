@@ -1,21 +1,16 @@
-# The test searches `npm run side-by-side` runs on our side and Scryfall's.
-# One a line: a label, then any of Scryfall's options as `npm run scryfall:search` takes
-# them (--extras, --unique prints, --unique art), then the search, as typed on Scryfall.
-# Our side counts the same way (include:extras, unique:). Except --unique art: on
-# Scryfall's side that option shows no extras, while the word unique:art does and our
-# side always does, so the counts would be unlike; write
-# `unique:art game:paper` in the search instead (g14, #154). Lines starting with # are
-# comments. Each ticket adds its own block, headed by a comment naming it, at the end of
-# the file and with a blank line before it, so tickets built side by side merge cleanly.
-# Results and explanations: docs/research/search-vs-scryfall.md.
+# `npm run side-by-side` compares counts. `npm run bench:search` uses these searches too.
+# Write one label per line, then any options (--extras, --unique prints), then the query.
+# Start each ticket's block with a blank line and a # comment naming the ticket.
+# Counts alone can't check order: or prefer:. Compare printing IDs across all pages
+# as described in docs/agents/search-words.md#measuring-against-scryfall.
 
-# #148 (15a): searches the search research note measured (docs/research/scryfall-search.md §7)
+# #148 (15a): colour identity, creature types and function tags.
 q01 id<=bg t:pest
 q02 otag:death-trigger
 q03 otag:sacrifice-matters
 
-# #149 (15b): the rest of q01-q14 (docs/research/scryfall-search.md §7), and the Beledros
-# Witherbloom searches of spec #35 (A id<=bg, B t:pest, C otag:death-trigger). AB is q01,
+# #149 (15b): q04-q14 and the Beledros Witherbloom searches of spec #35
+# (A id<=bg, B t:pest, C otag:death-trigger). AB is q01,
 # C is q02 and A is q29 (#151's block), so only the others are listed here.
 q04 art:animal
 q05 id<=bg otag:blood-artist-ability
@@ -33,8 +28,9 @@ bAC id<=bg otag:death-trigger
 bBC t:pest otag:death-trigger
 bABC id<=bg t:pest otag:death-trigger
 
-# #150 (15c): searches q15-q28 the search research note measured (§7). q20 and q26 hold a
-# display or include word in the search itself, so they name game:paper there too.
+# #150 (15c): q15-q28. In q18, Scryfall can ignore the artist pattern and still
+# count every paper card because the helper adds game:paper.
+# q20 and q26 name game:paper to keep unique: and include: outside the helper's brackets.
 q15 !"Ulvenwald Captive" c:c
 q16 o:"~ enters tapped"
 q17 t:pest foo:bar
@@ -50,8 +46,7 @@ q26 t:pest include:extras game:paper
 q27 t:pest t:token
 q28 id:bg
 
-# #151 (15d): searches q29-q42 the search research note measured (§7). q41 holds a
-# display word (dir:) in the search itself, so it names game:paper there too.
+# #151 (15d): q29-q42. q41 names game:paper to keep dir: outside the helper's brackets.
 q29 id<=bg
 q30 is:fetchland
 q31 is:watermark
@@ -67,9 +62,8 @@ q40 o:/\yample\y/
 q41 t:battle def>=5 dir:desc game:paper
 q42 t:battle def>=5
 
-# #152 (15e): the first word groups, one or two searches each, each testing the group's
-# own rule: names, colours, mana, stats, rules and flavour text, sets, blocks, rarity,
-# formats and dates. Where docs/research/scryfall-search.md §1–§2 measured one, it's reused.
+# #152 (15e): names, colours, mana, stats, rules and flavour text, sets, blocks,
+# rarity, formats and dates.
 e01 name:/^.{1,4}$/
 e02 c=rg
 e03 c:m
@@ -91,11 +85,8 @@ e18 t:pest year<=2021
 e19 t:pest date=stx
 e20 !"Voldaren Bloodcaster" ft:/doves/
 
-# #153 (15f): the next word groups, one or two searches each, each testing the group's
-# own rule: how a printing looks (artist, watermark, border, stamp, frame), content
-# warnings, layouts, type rules, stat and mana rules, kinds of set, flags, kinds of
-# promo, the picture and the special foils. Each was measured in
-# docs/research/scryfall-search.md §2, and is reused from there.
+# #153 (15f): artists, watermarks, borders, stamps, frames, content warnings,
+# layouts, types, stats, mana, set types, flags, promos, pictures and special foils.
 f01 --unique prints a:grantwest
 f02 --unique prints artists>=2
 f03 --unique prints wm:orzhov
@@ -115,13 +106,9 @@ f16 is:pwdeck
 f17 is:full
 f18 is:galaxyfoil
 
-# #154 (15g): the last word groups, one or two searches each, each testing the group's
-# own rule: has: fields, default printings, the copy words Scryfall also has (finishes,
-# lang:, usd), tags, printing history and unique:. Where docs/research/scryfall-search.md
-# §2 measured one, it's reused. g14 holds unique:art in the search itself, with game:paper
-# beside it, as Scryfall's --unique art option shows no extras where the word does.
-# prefer: and order: change no count, so they're compared by their first names in the
-# research note instead.
+# #154 (15g): has: fields, default printings, finishes, lang:, usd, tags,
+# printing history and unique:. Use `unique:art game:paper` inline as in g14.
+# Scryfall's --unique art omits extras that unique:art includes.
 g01 has:flavorname
 g02 has:related
 g03 is:default
@@ -140,7 +127,6 @@ g15 --unique prints t:creature
 
 # #155 (15h): the land nicknames, one search each, in data/land-lists.json's order.
 # is:fetchland, the first, is q30 (#151's block), so it isn't listed twice.
-# docs/research/scryfall-search.md §2, "Land nicknames", measured each on Nov 2.
 h01 is:dual
 h02 is:shockland
 h03 is:checkland
@@ -163,11 +149,8 @@ h19 is:tangoland
 h20 is:tricycleland
 h21 is:triland
 
-# #156 (15i): the rule nicknames, one search each: the commander roles, the card shapes
-# and the printing nicknames (src/db/search/is-words.ts and
-# printing-nicknames.ts), and is:fwb, which ours ignores. Each was measured in
-# docs/research/scryfall-search.md §2 ("Commander roles", "Card shapes", "Printing
-# nicknames"), and is reused from there.
+# #156 (15i): commander roles, card shapes and printing nicknames.
+# Our search ignores is:fwb (i13).
 i01 is:commander
 i02 is:brawler
 i03 is:duelcommander
@@ -185,8 +168,7 @@ i14 is:extra
 
 # #167 (16b): Scryfall's set nicknames and squashed set names, by s:, e:, b:, g: and in:
 # (src/db/search/set-nicknames.ts), whether they show a set's extras (s: by code alone,
-# b: and g: by any name), and two words that aren't nicknames. Measured in
-# docs/research/scryfall-search.md §2, "Set nicknames", on Nov 3.
+# b: and g: by any name), and two words that aren't nicknames.
 j01 s:alpha
 j02 s:beta
 j03 s:unlimited
