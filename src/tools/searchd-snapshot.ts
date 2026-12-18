@@ -29,7 +29,7 @@ export function buildSnapshot(
 ) {
   const databaseUrl = getDatabaseUrl();
   const socket = values.socket === undefined ? [] : ["--socket", values.socket];
-  // An online rebuild shares two CPUs with searches and deck checks (decision 164).
+  // An online rebuild shares two CPUs with searches and deck checks.
   const readers = values.socket === undefined ? [] : ["--jobs", "1"];
   // Pass the plan through a temp file instead of stdin: if lcb-search exits early
   // (missing or damaged snapshot, bad flags) before reading stdin, spawnSync can hit EPIPE.

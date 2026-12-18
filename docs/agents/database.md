@@ -19,7 +19,7 @@ Check [publication](../../src/db/publish-search.ts) even on a replay. A failed t
 
 - For Postgres alone, leave both `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset.
 - For the daemon, give the importer the site's database and socket. Set `LCB_SEARCH_SNAPSHOT` to the absolute path of the permanent snapshot. Use the daemon's operating system user, with `flock` and a built `lcb-search`. Only the owner can reload the daemon. A missing setting in the pair fails publication after commit.
-- With a [standby](../adr/0168-search-standby.md), give the site, importers and publisher the same two socket settings. Keep `--socket` pointed at the primary even when it is down. Run one publisher. Give it only sockets it owns. It can direct either reader to the permanent file.
+- With a [standby](server.md#check-the-search-standby), give the site, importers and publisher the same two socket settings. Keep `--socket` pointed at the primary even when it is down. Run one publisher. Give it only sockets it owns. It can direct either reader to the permanent file.
 - Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The command holds full builds by default to protect deck checks under load. A held build leaves the revision pending and exits 1. Nothing schedules it. In a quiet window, use the command below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
 
 ### Publish pending imports
@@ -53,7 +53,7 @@ $V sql revisions 'SELECT revision, full_revision, published_revision, generation
 
 Each build gets a private directory beside the snapshot. Leave the destination lock file in place. On retry, the publisher takes that lock and removes interrupted builds marked with a hard link to it. A stop during setup or cleanup can leave an empty, unmarked directory. It does not block a retry.
 
-[Check the result in search](journeys.md#publish-stock). A [read](../adr/0159-rust-search-daemon.md) needs matching revisions and the confirmed generation. Otherwise Postgres answers, or the site returns 503 with `LCB_SEARCH_FALLBACK=off`. Health can lag by five seconds.
+[Check the result in search](journeys.md#publish-stock). A [daemon lookup](../../src/db/search/daemon-client.ts) needs matching revisions and the confirmed generation. Otherwise Postgres answers, or the site returns 503 with `LCB_SEARCH_FALLBACK=off`. Health can lag by five seconds.
 
 ### Build a snapshot directly
 

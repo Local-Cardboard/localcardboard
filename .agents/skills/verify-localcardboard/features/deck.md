@@ -18,7 +18,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-route-repeat` can share identical posts in one process.
 - `deck-route-refused` rejects bad requests (400) and bodies over 200,000 bytes (413).
 - `deck-route-left` logs an interrupted upload as 499.
-- `deck-route-busy` returns 503 before reading the body when four checks are running or waiting (decision 164).
+- `deck-route-busy` returns 503 before reading the body when four checks are running or waiting.
 - `deck-route-client` limits a tunnel client address to two checks at once.
 - `deck-route-link-refused` gives a [reason](../../../../docs/api/README.md#read-a-reply) and lets the player paste instead.
 

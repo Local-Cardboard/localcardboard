@@ -114,6 +114,8 @@ export async function suggestCandidates(
   return candidatesOf(found.map(({ row }) => row));
 }
 
+// Prepare only common shapes and bind probe counts as parameters. Each extra
+// variation in the SQL text costs memory on every connection that prepares it.
 function commonNameQuery(plan: SuggestPlan) {
   return (
     plan.words.length <= 2 &&

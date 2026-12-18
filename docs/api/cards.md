@@ -127,7 +127,7 @@ Check `ok` before displaying a printing. Each error has `ok: false`, a `refusal`
 
 Only the card route can answer 409, because it knows the card. A saved `/api/printings/{printingId}` link to a printing that disappeared gives 404. Refresh the search it came from.
 
-The [two routes share one connection](../adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#card-details). Four requests can be in progress, including waits for that connection. Up to 44 more can wait for a place for up to 750 ms. If the line fills or stops moving for 200 ms, extra requests get `busy`. The one-second deadline includes both waits. A late read returns `timed-out`.
+The [two routes share one connection](../../src/db/client.ts). Four requests can be in progress, including waits for that connection. Up to 44 more can wait for a place for up to 750 ms. If the line fills or stops moving for 200 ms, extra requests get `busy`. The one-second deadline includes both waits. A late read returns `timed-out`.
 
 ## Response sizes
 

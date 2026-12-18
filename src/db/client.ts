@@ -13,9 +13,9 @@ const IDLE_TIMEOUT_SECONDS = 20;
 // Fail a read that can't get a new connection in this time, instead of waiting 30 s.
 const CONNECT_TIMEOUT_SECONDS = 5;
 
-// Each heavy kind of request gets a small pool of its own, so a flood of one kind can't
-// take the connections the others need. On a 2-CPU server, 2 busy connections already
-// keep Postgres busy; more only make each read slower. ADR 0164 holds the measurements.
+// Give each heavy workload a small pool so it can't take the connections other
+// requests need, especially shop links and clicks. Two busy connections can
+// already use both CPUs on the pilot server.
 const POOL_SIZES = {
   cards: 1,
   deck: 2,
@@ -41,6 +41,8 @@ function openPool(name: PoolName): Db {
     // A batch of shop lists keeps Node busy formatting replies while shop links wait.
     max_pipeline: name === "shops" ? 1 : undefined,
     idle_timeout: getDatabaseIdleConnections() === "keep" ? null : IDLE_TIMEOUT_SECONDS,
+    // Even with "keep", the driver's staggered max_lifetime limits session memory
+    // growth and gives the cards connection a fresh set of offer plans.
     onclose: name === "cards" ? () => forgetOfferPlans(db) : undefined,
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.

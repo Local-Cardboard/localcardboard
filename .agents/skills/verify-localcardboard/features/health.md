@@ -38,6 +38,7 @@ Preconditions:
 
 ## Gotchas
 
+- Health can reuse an open connection even when Postgres refuses new ones. If requests fail while health says `ok`, try opening a fresh session as the site user.
 - Time the route only on the production site. The dev site compiles the route on its first request.
 - A step that asks within 5 s of the last one gets the kept answer. It shows the state from before the change.
 - A reachable daemon with pending work or a different generation gives `stale`. Turn off fallback with `$V web start prod LCB_SEARCH_FALLBACK=off`. With no current daemon expect `"searches":"unavailable"` and status 503 on searches and suggestions. Only a failed Postgres check makes health return 503.

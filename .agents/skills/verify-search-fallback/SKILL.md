@@ -184,7 +184,7 @@ The model assumes:
 - Which cards, shops or warnings a search returns. `test/search-daemon.test.ts` covers that against Postgres.
 - Which saves need a refresh, wall-clock times, missed delivery alerts or the contents of a snapshot. Follow a [real import through failure and replay](../verify-localcardboard/features/search-daemon.md). Check dates with `test/import-stock.test.ts` and alerts with `test/check-stock.test.ts`.
 - Suggestion ranking, HTTP bodies and request logs. The drift check pins the route handlers. Exercise both routes with the [search](../verify-localcardboard/features/search.md) and [suggestion](../verify-localcardboard/features/suggest.md) recipes.
-- Whether a search gets a place in the [HTTP queue](../../../docs/adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md#searches). A full line can give `busy` even after the client selects Postgres.
+- Whether a search gets a place in the [HTTP queue](../../../src/db/search/search-endpoint.ts). A full line can give `busy` even after the client selects Postgres.
 - How often Postgres answers. Clearing `this.tables` on a stale reply or a closed socket only saves later searches from retrying. Removing either clear breaks no property here.
 - That a search ever gets an answer. The model checks safety, not progress.
 - An older file put back at a path by hand: renamed over it, or restored from a backup. That is a rollback. The daemon serves what the path holds, and its generation still keeps each search on one snapshot.
@@ -193,7 +193,7 @@ The model assumes:
 - Invalid settings, a missing socket setting and requests inside transactions. Without a configured daemon or inside a transaction the client uses Postgres directly. This includes the shop price read on the card route.
 - Whether Postgres answers after the client chooses it. The model's `postgres` state records the choice. [Route tests](../../../test/search-outage.test.ts) check the separate 503 for bad settings and connection failures.
 - More than one Node process. Each has its own cache, and they share only the daemon. One process with two searches shares more state.
-- How long publication takes or whether anyone retries. Imports can publish automatically after commit. See [decision 159](../../../docs/adr/0159-rust-search-daemon.md).
+- How long publication takes or whether anyone retries. Imports can [publish automatically after commit](../../../docs/agents/database.md#refresh-search-after-an-import).
 
 ## Result at the sync commit
 

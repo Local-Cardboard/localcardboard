@@ -70,6 +70,8 @@ $B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
 
 ## Check the search standby
 
+Run this rehearsal after changing either reader, publication or search admission limits.
+
 Use a production build in a disposable box with a [published snapshot](database.md#publish-pending-imports) and generated stock. Start two copies of the same binary as the site user. Both must use the permanent file, never a copy of it. For example, in separate services inside the box run these commands with the same absolute `LCB_SEARCH_SNAPSHOT` path.
 
 ```sh
@@ -247,7 +249,7 @@ SQL
 BOX
 ```
 
-Start the source site on loopback with Postgres alone and `LCB_DB_IDLE_CONNECTIONS=keep` ([decision 169](../adr/0169-keep-idle-server-connections-open.md)). Use the [public client](../../.agents/skills/verify-localcardboard/features/card-trip.md) once the site is ready. The source can import stock. The recovered site's rights cover reads, click inserts and [publication](database.md#publish-pending-imports).
+Start the source site on loopback with Postgres alone and `LCB_DB_IDLE_CONNECTIONS=keep`. Use the [public client](../../.agents/skills/verify-localcardboard/features/card-trip.md) once the site is ready. The source can import stock. The recovered site's rights cover reads, click inserts and [publication](database.md#publish-pending-imports).
 
 ```bash
 $B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout \

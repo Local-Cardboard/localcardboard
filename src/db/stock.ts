@@ -377,13 +377,11 @@ export function stockCoverage(countedShops: number, shopsWithArrivals: number): 
   return { status, countedShops, shopsWithArrivals };
 }
 
-// Every shop, as the search daemon's snapshot holds them (decision 159).
 export const snapshotShopsQuery: SQL = sql`SELECT ${shop.id} AS id, ${shop.slug} AS slug,
   ${shop.name} AS name, ST_Y(${shop.location}::geometry) AS lat,
   ST_X(${shop.location}::geometry) AS lng, ${shop.listed} AS listed, ${hasArrival(shop.id)} AS arrived
   FROM ${shop} ORDER BY ${shop.id}`;
 
-// The stock lines in stock, as the search daemon's snapshot holds them (decision 159).
 export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} AS scryfall_id,
   ${stockLine.shopId} AS shop_id, ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
   ${stockLine.shopPrice}::text AS price

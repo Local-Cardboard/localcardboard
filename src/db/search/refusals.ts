@@ -52,6 +52,8 @@ export function searchedPart(
   // `(` left open first.
   const unpaired = unpairedBracket(reading);
   if (unpaired) return refuse("unpaired-bracket", unpairedMessage(unpaired, reading.unclosed));
+  // After syntax checks, warn and skip terms the catalogue can't answer.
+  // The rest of a pasted search can still find local copies.
   const filter = withoutIgnored(withoutDisplayOptions(reading.root));
   if (!filter && warnings.length > 0) {
     return refuse(

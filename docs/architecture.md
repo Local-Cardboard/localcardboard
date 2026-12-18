@@ -71,7 +71,9 @@ The [player API contract](api/README.md) types every reply of the player routes 
 | [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
 | [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres answers and the daemon serves the published generation | Database reads and a daemon stats request |
 
-Postgres owns the data. The [daemon decision](adr/0159-rust-search-daemon.md) covers search and fallback. An [optional second reader](adr/0168-search-standby.md) can serve the same snapshot when the first stops. For a stale result, check [publication after import](agents/database.md#refresh-search-after-an-import). Health can lag behind requests.
+The Rust daemon scans a memory-mapped snapshot to keep [broad searches](agents/server.md#time-broad-searches) fast. Postgres remains the [reference for search results](agents/search-words.md#check-both-search-paths). It owns the data, defines [rules used to build the snapshot](../src/db/search/closed-sql.ts) and must give the same answers when it handles searches itself.
+
+A [standby](agents/server.md#check-the-search-standby) can take over when one reader stops or freezes, sparing Postgres the search load. Both readers depend on the same host, snapshot file and [publication in Postgres](agents/database.md#refresh-search-after-an-import).
 
 **External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
 
@@ -136,8 +138,6 @@ The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. 
 | Cloudflare free plan | $0 |
 | Domain (already owned) | paid |
 | **Total** | **about $28.80** |
-
-[Decision 164](adr/0164-each-heavy-kind-of-request-gets-a-pool-of-its-own.md) records the load tests behind the [connection limits](../src/db/client.ts), and [decision 169](adr/0169-keep-idle-server-connections-open.md) keeps those pooled connections open on the server.
 
 Scale up only when testing or traffic calls for it, cheapest first:
 
