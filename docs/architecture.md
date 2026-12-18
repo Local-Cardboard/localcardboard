@@ -75,7 +75,7 @@ The Rust daemon scans a memory-mapped snapshot to keep [broad searches](agents/s
 
 A [standby](agents/server.md#check-the-search-standby) can take over when one reader stops or freezes, sparing Postgres the search load. Both readers depend on the same host, snapshot file and [publication in Postgres](agents/database.md#refresh-search-after-an-import).
 
-**External requests.** Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The plan for card images is to link directly to Scryfall ([decision 4](adr/0004-scryfall-bulk-files-and-linked-images.md)). The [development asset server](../src/tools/dev-assets-server.ts) runs separately on loopback. Its printing, image and ruling routes are development tools.
+**External requests.** We import Scryfall's bulk card file to avoid a request per printing. Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The player API returns Scryfall image URLs. Only previews use the [development asset server](agents/dev-assets.md).
 
 **Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. The pilot will route browser API calls through [Cloudflare Tunnel](agents/server.md#per-client-deck-check-limit) to the Vultr server. The tunnel and scheduled production imports are planned work.
 
@@ -157,7 +157,7 @@ Shop locations already support distance searches. Before expanding beyond Tulsa,
 | Uptime monitoring and import-failure alerts (M7) | Recovery | Before launch | Ronny |
 | Move to TypeScript 7 and Drizzle 1.0 final | Nothing | Once each is released | Agents |
 | How shop details stay current at scale | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny |
-| Host our own copy of Scryfall's card images (about 10–11 GB)? Scryfall has said it will ask large apps to (decision 4) | Nothing | Before a wider launch, or when Scryfall makes it a rule | Ronny |
+| Should we host card images ourselves? | Nothing | Before a wider launch | Ronny |
 | How to list a shop with several locations (Oinkers Island is one shop for now) | Accurate directions to events at another address | Before recommending a trip to an event or showing stock by location | Ronny |
 
 ## 10. Risks
@@ -170,7 +170,7 @@ Ordered by likely impact.
 4. **Memory may be tight** with Postgres, the backend server and imports on one server ([decision 3](adr/0003-one-vultr-server-in-dallas.md)). Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.
 5. **Scryfall's rules can change.** Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". The site sells nothing to players. Imports fail loudly on a format change ([decision 39](adr/0039-shape-checks-and-odd-records.md)).
 6. **Community tags can be wrong or vandalised.** Hide a bad tag by its ID.
-7. **Scryfall's Jan 1, 2027 image change** drops the JPEG sizes and PNG hotlinking. Picture links use the WebP `thumb`, `grid` and `display` images.
+7. **Image formats can change.** The import checks each picture's WebP links (`thumb`, `grid`, `display`).
 8. **MTGJSON's `csv/` folder isn't on its downloads page** ([decision 43](adr/0043-mtgjson-csv-folder-nightly.md)). If it moves, prices go stale until M7's alert reports it.
 9. **Moxfield's API can change or vanish** without notice. A failed check tells the player to paste the deck list.
 10. **Hosting and pricing figures** were checked Oct 27, 2026 and will drift.

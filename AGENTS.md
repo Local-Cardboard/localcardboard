@@ -10,7 +10,7 @@ Write anything worth keeping into this repository. Do not keep it in agent memor
 
 After a handoff or provider switch, read your own thread with `t3_thread_read` before editing. After compaction, read only what the summary leaves unclear. Share files in the worktree or `~/.t3/userdata/attachments`. Never use `$TMPDIR` or `/tmp` for handoffs.
 
-Install with `bun install --frozen-lockfile`. Use `sudo agent-pkg-install <name>` for system packages. Use `npx skills add <repo> -s <skill> -a universal --copy -y` or `npx skills remove <skill> -y` for skills.
+Run `bun install --frozen-lockfile` in each checkout. Avoid editing installed dependencies in place. Hard links can carry edits into other worktrees. Use `sudo agent-pkg-install <name>` for system packages. Use `npx skills add <repo> -s <skill> -a universal --copy -y` or `npx skills remove <skill> -y` for skills.
 
 ## Choose a guide
 

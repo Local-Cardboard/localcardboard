@@ -11,10 +11,8 @@ const TURN_MS = SCRYFALL_GAP_MS + SEND_WINDOW_MS + CLOCK_SLACK_MS;
 
 const LONGEST_PAUSE_MS = 60_000;
 
-// The machine's monotonic clock, in milliseconds: one clock for every process, which
-// setting the date never moves back. Node reads it as the time since the machine
-// started; Bun's process.hrtime counts from the process's own start, so a turn would mean
-// something else there, and Node runs everything (decision 86).
+// All callers need the same monotonic clock to share turns. Node's process.hrtime
+// uses the machine's clock. Bun counts from each process's own start.
 function monotonicNow(): number {
   if (process.versions.bun) {
     throw new Error(
