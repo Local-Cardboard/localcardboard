@@ -394,6 +394,27 @@ stop_web() {
 
 web() {
   case "${1:-status}" in
+  check-prod)
+    # A counted probe needs the checkout's exact copy and unmodified production site.
+    [ "${DATABASE_URL:-}" = "$URL" ] || die "expected this checkout's verification database"
+    need_launch
+    local port build stale environ
+    port=$(state WEB_PORT)
+    build=$(state BUILD_ID)
+    [[ "$port" =~ ^31[0-9]{2}$ && "${2:-}" = "http://127.0.0.1:$port" ]] ||
+      die "expected this run's site URL"
+    [ "$(state WEB_MODE)" = prod ] && [ "$(grep '^WEB_SETTING_NAMES=' "$STATE")" = "WEB_SETTING_NAMES=" ] ||
+      die "need a production site without overrides"
+    [[ "$build" =~ ^[a-zA-Z0-9_-]+$ && "$build" != development ]] || die "invalid production build"
+    stale=$(stale_build)
+    [ -z "$stale" ] || die "STALE: $stale"
+    site_listens_on "$port" || die "this run's site isn't listening"
+    environ="/proc/$(state WEB_PID)/environ"
+    grep -zFxq "DATABASE_URL=$URL" "$environ" && grep -zFxq "PGHOST=$PGHOST" "$environ" &&
+      [ "$(grep -az '^PGPORT=' "$environ" | tr -d '\0')" = "${PGPORT+PGPORT=$PGPORT}" ] ||
+      die "site started with different Postgres settings"
+    say "$DB_ID $build"
+    ;;
   status)
     need_launch
     web_status
@@ -439,7 +460,7 @@ web() {
     [ $# -eq 1 ] || die "web stop takes nothing more"
     stop_web
     ;;
-  *) die "web takes status, prod, dev, start or stop, not $1" ;;
+  *) die "web takes status, check-prod, prod, dev, start or stop, not $1" ;;
   esac
 }
 
@@ -777,6 +798,7 @@ lcb-verify.sh sql <label> '<statement>'         one SQL statement, as proof of w
 lcb-verify.sh daemon [status|start|stop]        the run's search daemon
 lcb-verify.sh daemon snapshot [--stock-only]    reload the daemon from the run's database
 lcb-verify.sh web [status]                      the run's site
+lcb-verify.sh web check-prod <url>              check the run's database and production site for a probe
 lcb-verify.sh web prod                          build, then serve the production site
 lcb-verify.sh web dev                           serve the dev site
 lcb-verify.sh web start [prod] [NAME=value…]    start the site again with no build; pairs hold for this start
